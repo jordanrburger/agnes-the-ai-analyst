@@ -63,6 +63,7 @@ export interface MetricTileProps {
   onRemove?: () => void
   problem?: MetricProblem
   select?: MetricTileSelect
+  after?: ReactNode
 }
 
 export interface MetricTileSelect {
@@ -311,6 +312,7 @@ function ReadyTile({
     >
       {state.note && <p className="metric-tile__why">{state.note}</p>}
       {problem && <Problem problem={problem} />}
+      {props.after}
     </MetricCard>
   )
 }
@@ -344,6 +346,7 @@ export function MetricTile(props: MetricTileProps) {
       ) : (
         <Unavailable state={state} />
       )}
+      {props.after}
     </MetricCard>
   )
 }

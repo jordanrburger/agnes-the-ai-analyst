@@ -12,8 +12,8 @@ from src.standing_instructions import settings
 logger = logging.getLogger(__name__)
 
 RULES_FILENAME = "standing_instructions.md"
-HUMAN_ORIGINS = frozenset({"session", "slack_dm", "user_pat"})
-HUMAN_SURFACES = frozenset({"web", "slack_dm", "api"})
+HUMAN_ORIGINS = frozenset({"session", "slack_dm", "teams_dm", "user_pat"})
+HUMAN_SURFACES = frozenset({"web", "slack_dm", "teams_dm", "api"})
 NON_HUMAN_RUN_KINDS = ("manual", "schedule", "webhook", "delegation", "api", "event")
 
 HEADER = (
@@ -97,7 +97,9 @@ def session_surface(session: Any) -> str:
     return str(getattr(surface, "value", surface) or "")
 
 
-PUBLIC_ORIGINS = frozenset({"slack_thread", "slack_routed", "unknown_slack_thread", "shared", "foreign_driver"})
+PUBLIC_ORIGINS = frozenset(
+    {"slack_thread", "slack_routed", "unknown_slack_thread", "teams_thread", "shared", "foreign_driver"}
+)
 MAX_DELEGATION_HOPS = 5
 
 
@@ -106,7 +108,7 @@ def _is_public_session(session: Any) -> bool:
 
     return (
         bool(getattr(session, "is_co_session", False))
-        or session_surface(session) == "slack_thread"
+        or session_surface(session) in ("slack_thread", "teams_thread")
         or effective_origin(session) in PUBLIC_ORIGINS
     )
 

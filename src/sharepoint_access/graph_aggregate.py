@@ -15,6 +15,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 from app.instance_config import get_value
+from src import graph_document_status
 from src.graph_read_bounds import read_timeout_hint
 from src.sharepoint_access.scope import ReadScope, Sql, gated_edges_select, merge_params
 from src.source_anchors import without_source_node_keys
@@ -29,11 +30,12 @@ DEFAULT_PAGE = 50
 MAX_CONCURRENT_DEFAULT = 4
 MAX_CONCURRENT_CEILING = 15
 SCOPE_NOTE = (
-    "Exact over what this caller can read, not the company's true number: evidence this caller can't read isn't in "
-    "the answer, and nothing here says whether any exists."
+    "Exact over what this caller can read and what the graph holds, not the company's true number: evidence this "
+    "caller can't read isn't in the answer, facts extraction missed aren't either, and one thing recorded under "
+    "several ids counts more than once. Nothing here says whether any of that happened."
 )
 PLAIN_NUMBER = "^[+-]?[0-9]{1,30}([.][0-9]{1,30})?$"
-_COUNTED, _CONFLICTED, _UNPARSED, _NO_VALUE, _FILTERED = range(5)
+_COUNTED, _CONFLICTED, _UNPARSED, _NO_VALUE, _PROVISIONAL, _FILTERED = range(6)
 
 
 class AggregateBusy(RuntimeError):
@@ -88,6 +90,7 @@ class AggregateSpec:
     limit: int = DEFAULT_PAGE
     rows_after: str | None = None
     groups_after: str | None = None
+    include_provisional: bool = False
 
 
 def validate(spec: AggregateSpec) -> None:
@@ -179,6 +182,7 @@ def parse_spec(payload: dict[str, Any]) -> AggregateSpec:
         limit=int(payload.get("limit") or DEFAULT_PAGE),
         rows_after=payload.get("rows_after"),
         groups_after=payload.get("groups_after"),
+        include_provisional=bool(payload.get("include_provisional")),
     )
 
 
@@ -222,6 +226,8 @@ class _Builder:
         self.unparsed: list[str] = []
         self.missing: list[str] = []
         self.failed: list[str] = []
+        self.provisional: list[str] = []
+        self.status_on = graph_document_status.enabled()
         self.count = 0
 
     def _column(self, on: str) -> str:
@@ -248,12 +254,14 @@ class _Builder:
             subjects=f"SELECT DISTINCT {column} AS subject_id FROM population",
             attr_bind=attr_bind,
             period_clause=period_clause,
+            provisional=graph_document_status.provisional_sql("c") if self.status_on else None,
         )
         self.params.update(claims.params)
         self.ctes.append(f"{alias}_claims AS MATERIALIZED ({claims})")
+        status_column = ", provisional" if self.status_on else ""
         self.ctes.append(
             f"""{alias}_parsed AS MATERIALIZED (
-                SELECT subject_id, val,
+                SELECT subject_id, val{status_column},
                        CASE
                          WHEN jsonb_typeof(val) = 'number' THEN (val #>> ARRAY[]::text[])::numeric
                          WHEN jsonb_typeof(val) = 'string' AND (val #>> ARRAY[]::text[]) ~ '{PLAIN_NUMBER}'
@@ -262,13 +270,28 @@ class _Builder:
                 FROM {alias}_claims
             )"""
         )
+        values = f"{alias}_parsed"
+        status_aggregate = ""
+        if self.status_on:
+            values = f"{alias}_kept"
+            status_aggregate = ", bool_and(provisional) AS provisional"
+            self.ctes.append(
+                f"""{alias}_kept AS MATERIALIZED (
+                    SELECT k.* FROM (
+                        SELECT p.*, bool_and(p.provisional) OVER (PARTITION BY p.subject_id) AS only_provisional
+                        FROM {alias}_parsed p
+                    ) k
+                    WHERE NOT k.provisional OR k.only_provisional
+                )"""
+            )
+            self.provisional.append(f"COALESCE({alias}.provisional, FALSE)")
         self.ctes.append(
             f"""{alias} AS MATERIALIZED (
                 SELECT subject_id,
                        COUNT(DISTINCT COALESCE(trim_scale(num)::text, val #>> ARRAY[]::text[])) AS n,
                        MIN(COALESCE(trim_scale(num)::text, val #>> ARRAY[]::text[])) AS canon,
-                       MIN(num) AS num
-                FROM {alias}_parsed
+                       MIN(num) AS num{status_aggregate}
+                FROM {values}
                 GROUP BY subject_id
             )"""
         )
@@ -322,9 +345,28 @@ class _Builder:
             self.params[bind] = str(item.value).lower() if isinstance(item.value, bool) else str(item.value)
             self.failed.append(f"({alias}.n = 1 AND {alias}.canon <> :{bind})")
 
+    def _presence_cte(self) -> None:
+        kind, column = ("fact", "unit") if self.spec.node_type else ("edge", "edge_id")
+        claims = self.scope.attribute_claims(
+            kind=kind,
+            subjects=f"SELECT DISTINCT {column} AS subject_id FROM population",
+            attr_bind=None,
+            period_clause="",
+            provisional=graph_document_status.provisional_sql("c"),
+        )
+        self.params.update(claims.params)
+        self.ctes.append(
+            f"presence AS MATERIALIZED (SELECT subject_id, bool_and(provisional) AS provisional FROM ({claims}) pc "
+            "GROUP BY subject_id)"
+        )
+        self.joins.append(f"LEFT JOIN presence ON presence.subject_id = p.{column}")
+        self.provisional.append("COALESCE(presence.provisional, FALSE)")
+
     def build(self, edge_gate: Callable[..., Sql]) -> sa.TextClause:
         spec = self.spec
         self._population(edge_gate)
+        if self.status_on:
+            self._presence_cte()
         measure = "NULL::numeric"
         if spec.attribute:
             on = "node" if spec.node_type else spec.of
@@ -353,13 +395,16 @@ class _Builder:
             if spec.edge_type
             else "NULL::text AS edge_id, NULL::text AS src, NULL::text AS dst"
         )
+        provisional = any_of(self.provisional)
+        leave_out = provisional if self.status_on and not spec.include_provisional else "FALSE"
         self.ctes.append(
             f"""classified AS MATERIALIZED (
-                SELECT p.unit, {group} AS grp, {measure} AS value, {src_dst},
+                SELECT p.unit, {group} AS grp, {measure} AS value, {src_dst}, ({provisional}) AS prov,
                        CASE
                          WHEN {any_of(self.failed)} THEN {_FILTERED}
-                         WHEN {any_of(self.conflicted)} THEN {_CONFLICTED}
                          WHEN {any_of(self.missing)} THEN {_NO_VALUE}
+                         WHEN {leave_out} THEN {_PROVISIONAL}
+                         WHEN {any_of(self.conflicted)} THEN {_CONFLICTED}
                          WHEN {any_of(self.unparsed)} THEN {_UNPARSED}
                          ELSE {_COUNTED}
                        END AS status
@@ -370,15 +415,19 @@ class _Builder:
         self.ctes.append(
             f"""facts AS MATERIALIZED (
                 SELECT unit, grp, MIN(status) AS status, MIN(value) FILTER (WHERE status = {_COUNTED}) AS value,
-                       MIN(edge_id) AS edge_id, MIN(src) AS src, MIN(dst) AS dst
+                       MIN(edge_id) AS edge_id, MIN(src) AS src, MIN(dst) AS dst,
+                       COALESCE(bool_and(prov) FILTER (WHERE status IN ({_COUNTED}, {_PROVISIONAL})), FALSE) AS prov
                 FROM classified GROUP BY unit, grp
             )"""
         )
         self.ctes.append(
-            """units AS MATERIALIZED (
-                SELECT unit, MIN(status) AS status, MIN(value) AS value FROM facts GROUP BY unit
+            f"""units AS MATERIALIZED (
+                SELECT unit, MIN(status) AS status, MIN(value) AS value,
+                       COALESCE(bool_and(prov) FILTER (WHERE status IN ({_COUNTED}, {_PROVISIONAL})), FALSE) AS prov
+                FROM facts GROUP BY unit
             )"""
         )
+        provisional_count = f"(status = {_PROVISIONAL} OR (status = {_COUNTED} AND prov))"
         metric = _metric_sql(spec.metric)
         self.params["ag_page"] = spec.limit + 1
         group_after = _decode_cursor(spec.groups_after) if spec.groups_after else None
@@ -396,6 +445,7 @@ class _Builder:
                        COUNT(*) FILTER (WHERE status = {_CONFLICTED}) AS conflicted,
                        COUNT(*) FILTER (WHERE status = {_UNPARSED}) AS unparsed,
                        COUNT(*) FILTER (WHERE status = {_NO_VALUE}) AS no_value,
+                       COUNT(*) FILTER (WHERE {provisional_count}) AS provisional,
                        trim_scale(({metric})::numeric)::text AS value
                 FROM facts WHERE status <> {_FILTERED} GROUP BY grp
             )"""
@@ -412,7 +462,7 @@ class _Builder:
         )
         self.ctes.append(
             f"""row_page AS (
-                SELECT unit, grp, trim_scale(value)::text AS value, edge_id, src, dst
+                SELECT unit, grp, trim_scale(value)::text AS value, edge_id, src, dst, prov
                 FROM facts
                 WHERE status = {_COUNTED}
                   AND (CAST(:ag_rows_after_unit AS text) IS NULL
@@ -427,11 +477,12 @@ class _Builder:
         self.params.update(names.params)
         row_json = (
             f"jsonb_build_object('id', rp.unit, 'group', rp.grp, 'value', rp.value, "
-            f"'src', rp.src, 'dst', rp.dst, 'aliases', {names})"
+            f"'src', rp.src, 'dst', rp.dst, 'aliases', {names}, 'provisional', rp.prov)"
         )
         group_json = (
             "jsonb_build_object('group', gp.grp, 'value', gp.value, 'counted', gp.counted, "
-            "'conflicted', gp.conflicted, 'unparsed', gp.unparsed, 'no_value', gp.no_value)"
+            "'conflicted', gp.conflicted, 'unparsed', gp.unparsed, 'no_value', gp.no_value, "
+            "'provisional', gp.provisional)"
         )
         return sa.text(
             f"""WITH {", ".join(self.ctes)}
@@ -440,6 +491,7 @@ class _Builder:
               (SELECT COUNT(*) FROM units WHERE status = {_CONFLICTED}) AS conflicted,
               (SELECT COUNT(*) FROM units WHERE status = {_UNPARSED}) AS unparsed,
               (SELECT COUNT(*) FROM units WHERE status = {_NO_VALUE}) AS no_value,
+              (SELECT COUNT(*) FROM units WHERE {provisional_count}) AS provisional,
               (SELECT trim_scale(({metric})::numeric)::text FROM units) AS value,
               (SELECT COUNT(*) FROM group_stats) AS group_count,
               (SELECT COALESCE(jsonb_agg({group_json} ORDER BY gp.grp IS NOT NULL, COALESCE(gp.grp, '')), '[]'::jsonb) FROM group_page gp) AS groups,
@@ -488,8 +540,10 @@ def _number(text: str | None) -> int | float | str | None:
     return as_float if math.isfinite(as_float) else text
 
 
-def _clean_row(row: dict[str, Any], *, edge_unit: bool) -> dict[str, Any]:
+def _clean_row(row: dict[str, Any], *, edge_unit: bool, status_on: bool = False) -> dict[str, Any]:
     out: dict[str, Any] = {"id": row["id"]}
+    if status_on and row.get("provisional"):
+        out["provisional"] = True
     if row.get("value") is not None:
         out["value"] = _number(row["value"])
     if row.get("group") is not None:
@@ -515,18 +569,25 @@ def read(engine: Engine, scope: ReadScope, spec: AggregateSpec, *, edge_gate: Ca
     with _slot(), read_timeout_hint("aggregate read", "graph_aggregate_timeout"), engine.begin() as conn:
         conn.execute(sa.text(f"SET LOCAL statement_timeout = {_STATEMENT_TIMEOUT_MS}"))
         row = conn.execute(statement, builder.params).mappings().one()
-    return _result(spec, row)
+    return _result(spec, row, status_on=builder.status_on)
 
 
 def _decoded(value: Any) -> list[dict[str, Any]]:
     return json.loads(value) if isinstance(value, str) else list(value)
 
 
-def _result(spec: AggregateSpec, row: Any) -> dict[str, Any]:
+def _clean_group(group: dict[str, Any], *, status_on: bool) -> dict[str, Any]:
+    out = {**group, "value": _number(group.get("value"))}
+    if not status_on:
+        out.pop("provisional", None)
+    return out
+
+
+def _result(spec: AggregateSpec, row: Any, *, status_on: bool = False) -> dict[str, Any]:
     edge_unit = spec.of == "edge"
     raw_rows = _decoded(row["rows"])
     page, more_rows = raw_rows[: spec.limit], len(raw_rows) > spec.limit
-    rows = [_clean_row(r, edge_unit=edge_unit) for r in page]
+    rows = [_clean_row(r, edge_unit=edge_unit, status_on=status_on) for r in page]
     result: dict[str, Any] = {
         "metric": spec.metric,
         "value": _number(row["value"]),
@@ -540,9 +601,11 @@ def _result(spec: AggregateSpec, row: Any) -> dict[str, Any]:
         "rows_truncated": more_rows,
         "next_rows_after": row_cursor(rows[-1]) if more_rows and rows else None,
     }
+    if status_on:
+        result.update(provisional=int(row["provisional"]), provisional_included=spec.include_provisional)
     if spec.group_by is not None:
         raw_groups = _decoded(row["groups"])
-        groups = [{**g, "value": _number(g.get("value"))} for g in raw_groups[: spec.limit]]
+        groups = [_clean_group(g, status_on=status_on) for g in raw_groups[: spec.limit]]
         more_groups = len(raw_groups) > spec.limit
         result.update(
             group_count=int(row["group_count"]),

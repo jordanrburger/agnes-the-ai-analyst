@@ -572,12 +572,14 @@ class TestBrokerAndWorkspace:
 
 class TestCliValues:
     def test_numbers_and_booleans_keep_their_type_and_words_stay_strings(self):
+        import typer
+
         from cli.commands.agent import _scalar
         from src.agent_action_policy import argument_violation
 
         assert [_scalar(v) for v in ("1", "true", "C1", '"7"')] == [1, True, "C1", "7"]
         for bad in ("NaN", "Infinity", "1e309"):
-            with pytest.raises(Exception):
+            with pytest.raises(typer.BadParameter):
                 _scalar(bad)
         assert argument_violation({"count": {"fixed": _scalar("1")}}, {"count": 1}) is None
         assert argument_violation({"count": {"fixed": _scalar("1")}}, {"count": "1"}) is not None

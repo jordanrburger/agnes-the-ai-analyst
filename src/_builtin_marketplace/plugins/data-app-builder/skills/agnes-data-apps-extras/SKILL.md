@@ -357,6 +357,14 @@ env={...})` (visible to the owner and admins, so never a credential); names
 starting `AGNES_` are reserved. `idle_timeout_s` and `sleep_mode` apply live,
 `env` needs a redeploy (`redeploy_required` in the answer).
 
+## 12. Scheduled jobs
+
+For work the app does on its own (a nightly import, rows appended to its
+tables), declare jobs in `agnes-config/jobs.json`; each run is a one-off
+container from the deployed code with the app's secrets and its own token.
+Read `references/jobs.md` before writing one, and print a short last line:
+it becomes the run's summary.
+
 ## References
 
 - `references/path-d.md` — how Agnes shows up as a deployment path in the
@@ -370,3 +378,5 @@ starting `AGNES_` are reserved. `idle_timeout_s` and `sleep_mode` apply live,
 - `references/caching.md` — caching `runQuery` results (TTL, owner identity
   only, refresh), replacing the Keboola-specific caching guide.
 - `references/promote-flow.md` — the exact draft→prod git sequence.
+- `references/jobs.md` — the `agnes-config/jobs.json` format, what a job's
+  container gets, and how its runs are recorded.

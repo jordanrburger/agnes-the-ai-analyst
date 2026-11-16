@@ -125,6 +125,8 @@ jobs:
                   "generated_at": recall.get("generated_at"),
                   "overall": recall.get("overall"),
                   "misses": recall.get("misses", []),
+                  "miss_prs": recall.get("miss_prs", []),
+                  "coverage_selector": recall.get("coverage_selector"),
               },
               "flaky": {
                   "generated_at": flaky.get("generated_at"),

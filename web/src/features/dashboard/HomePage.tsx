@@ -83,7 +83,7 @@ const DAY_KEY = (kind: DayFeedKind) => ['home-dashboard', 'day', kind] as const
 export function useHomeSummary(api: ApiClient, client: Client, isAdmin = false) {
   const queryClient = useQueryClient()
   const [retries, setRetries] = useState<Partial<Record<DayFeedKind, number>>>({})
-  const needs = useNeedsYou(api, isAdmin)
+  const needs = useNeedsYou(api, isAdmin, {}, { agentProfiles: client.features.agents })
   const connections = useQuery({
     queryKey: ['home-dashboard', 'connections'],
     queryFn: client.connections,
@@ -217,8 +217,6 @@ export function TodayLine({
   layout: HomeLayout
 }) {
   const live = useLivePins(client)
-  const needsGone = home.needs.failed && home.needs.total === undefined
-  if ((home.needs.total === undefined && !needsGone) || !live.settled) return null
   const meeting = sectionOn(layout, 'today') ? dayGroups(home.summary, layout)[0] : undefined
   const tasks = sectionOn(layout, 'tasks') ? tasksGroup(home.summary) : undefined
   const facts = dayLine({
@@ -248,13 +246,6 @@ function MorningBrief({
 }) {
   const live = useLivePins(client)
   const updates = useQuery({ queryKey: UPDATES_KEY, queryFn: client.updates })
-  const needsGone = home.needs.failed && home.needs.total === undefined
-  const pending =
-    (home.needs.total === undefined && !needsGone) ||
-    !live.settled ||
-    updates.isPending ||
-    home.summary.schedules === undefined
-  if (pending) return null
   const items = morningBrief({
     since,
     schedules: home.summary.schedules,

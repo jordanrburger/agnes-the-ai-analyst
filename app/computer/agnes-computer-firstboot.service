@@ -1,0 +1,12 @@
+[Unit]
+Description=Agnes computer first boot (agent uid, docker proxy)
+After=local-fs.target incus-agent.service cloud-init.service
+Before=docker.service agnes-computer-agent.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/opt/agnes-computer/firstboot.sh
+
+[Install]
+WantedBy=multi-user.target

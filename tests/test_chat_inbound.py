@@ -708,6 +708,34 @@ class TestCrossGatewayRouting:
 
         asyncio.run(_run())
 
+    def test_forwarded_reply_origin_seats_one_teams_sink_on_owner(self, two_gateways, monkeypatch):
+        from services.teams_bot.sink import TeamsSinkBridge
+
+        mgr_a, mgr_b = two_gateways
+        origin = {"kind": "teams", "service_url": "https://smba.trafficmanager.net/emea/", "conversation_id": "a:1"}
+
+        async def _run():
+            _as_gateway(monkeypatch, "gw-a")
+            chat_id, handle_a = await _spawn_owned_session(mgr_a)
+
+            _as_gateway(monkeypatch, "gw-b")
+            await mgr_b.send_user_message(chat_id, "hi", reply_origin=origin)
+
+            _as_gateway(monkeypatch, "gw-a")
+            await _wait_until(lambda: _stdin_texts(handle_a) == ["hi"])
+            live = mgr_a._live[chat_id]
+            assert sum(isinstance(e.sink, TeamsSinkBridge) for e in live.sinks) == 1
+
+            _as_gateway(monkeypatch, "gw-b")
+            await mgr_b.send_user_message(chat_id, "again", reply_origin=origin)
+            _as_gateway(monkeypatch, "gw-a")
+            await _wait_until(lambda: _stdin_texts(handle_a) == ["hi", "again"])
+            assert sum(isinstance(e.sink, TeamsSinkBridge) for e in live.sinks) == 1
+
+            await mgr_a.kill(chat_id, reason="test_done")
+
+        asyncio.run(_run())
+
     def test_a_failed_forwarded_delivery_replays_the_stall_to_the_rebuilt_bridge(self, two_gateways, monkeypatch):
         """review on #2460 (round 2): `_ensure_slack_sink` withholds a
         pending `confirmation_required` replay from a bridge it just built,

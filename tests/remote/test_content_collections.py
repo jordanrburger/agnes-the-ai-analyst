@@ -494,6 +494,13 @@ def test_near_limit_file_is_processed(admin, seeder, remote_config, tmp_path, ex
     nbytes = int(cc.UPLOAD_LIMIT_BYTES * cc.NEAR_LIMIT_FRACTION)
     local = _corpus.sized_file(tmp_path, ext, nbytes, seed=SIZED_SEED)
     collection_id = cc.create_collection(admin, seeder, remote_config, f"sized-{ext}", cleanup=admin)
+    try:
+        _check_near_limit_upload(admin, collection_id, local, ext)
+    finally:
+        delete_action(admin, f"/api/collections/{collection_id}")()
+
+
+def _check_near_limit_upload(admin, collection_id: str, local, ext: str) -> None:
     if ext in cc.NEAR_LIMIT_ACCEPT_ONLY_FORMATS:
         row = _accepted_upload(admin, collection_id, [local])[0]
         listed = {r.get("file_id"): r.get("filename") for r in cc.list_files(admin, collection_id)}

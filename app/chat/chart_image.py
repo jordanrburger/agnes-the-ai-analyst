@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import functools
+import io
 import logging
 import math
 from pathlib import Path
 from xml.sax.saxutils import escape
 
-from PIL import ImageFont
+from PIL import Image, ImageFont
 
 from app.chat.reply_cards import Chart
 
@@ -307,7 +308,7 @@ def chart_svg(chart: Chart) -> str | None:
     return _line_svg(chart)
 
 
-def chart_png(chart: Chart) -> bytes | None:
+def chart_png(chart: Chart, *, zoom: float = ZOOM, colors: int = 0) -> bytes | None:
     svg = chart_svg(chart)
     if svg is None:
         return None
@@ -320,12 +321,20 @@ def chart_png(chart: Chart) -> bytes | None:
         data = resvg_py.svg_to_bytes(
             svg_string=svg,
             font_files=[str(f) for f in FONT_FILES],
-            zoom=ZOOM,
+            zoom=zoom,
         )
     except Exception:
         logger.warning("chart image render failed for %r", chart.title, exc_info=True)
         return None
-    return bytes(data)
+    return _palette_png(bytes(data), colors) if colors else bytes(data)
+
+
+def _palette_png(png: bytes, colors: int) -> bytes:
+    with Image.open(io.BytesIO(png)) as image:
+        paletted = image.convert("RGB").quantize(colors=colors, method=Image.Quantize.MEDIANCUT)
+    out = io.BytesIO()
+    paletted.save(out, "PNG", optimize=True)
+    return out.getvalue()
 
 
 def chart_alt_text(chart: Chart, limit: int = 1900) -> str:

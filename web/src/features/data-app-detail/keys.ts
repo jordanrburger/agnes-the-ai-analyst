@@ -14,6 +14,14 @@ export const DEPLOYMENT_DETAIL_QUERY_KEY = (slug: string, deploymentId: string) 
   deploymentId,
 ]
 export const TABLES_QUERY_KEY = (slug: string) => ['data-app-tables', slug]
+export const JOBS_QUERY_KEY = (slug: string) => ['data-app-jobs', slug]
+export const JOB_RUNS_QUERY_KEY = (slug: string, job: string) => ['data-app-job-runs', slug, job]
+export const JOB_RUN_QUERY_KEY = (slug: string, job: string, runId: string) => [
+  'data-app-job-run',
+  slug,
+  job,
+  runId,
+]
 export const READINESS_QUERY_KEY = (slug: string) => ['data-app-readiness', slug]
 export const FILES_QUERY_KEY = (slug: string) => ['data-app-files', slug]
 export const COLLABORATORS_QUERY_KEY = (slug: string) => ['data-app-collaborators', slug]

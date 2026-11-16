@@ -37,6 +37,7 @@ logger = logging.getLogger(__name__)
 # `data_apps_broker`).
 _SCOPE_FOR_PREFIX = {
     "/anthropic": "main",
+    "/openai": "main",
     "/agnes-api": "main",
     "/agnes-mcp": "mcp",
     "/data-apps": "data_apps",
@@ -61,7 +62,8 @@ _SCOPE_FOR_PREFIX = {
 _GIT_LEG_PREFIXES = frozenset({"/git", "/knowledge-repository"})
 
 _FOUNDATION_PREFIX = "/agnes-foundation"
-_STREAMING_TRANSPARENT_PREFIXES = frozenset({"/anthropic", _FOUNDATION_PREFIX})
+_MODEL_PREFIXES = frozenset({"/anthropic", "/openai"})
+_STREAMING_TRANSPARENT_PREFIXES = _MODEL_PREFIXES | {_FOUNDATION_PREFIX}
 
 # Prefixes whose broker route replays a ``{method, path, body}`` envelope
 # in-process under the ticket's resolved identity (live RBAC). The in-sandbox
@@ -418,7 +420,7 @@ class Relay:
                 # the upstream response WITHOUT reading the body; if it is
                 # an event stream, forward chunks as they arrive.
                 url, out_headers = self._transparent_request(path, headers)
-                verb = "POST" if prefix == "/anthropic" else method.upper()
+                verb = "POST" if prefix in _MODEL_PREFIXES else method.upper()
                 req = self._client.build_request(verb, url, content=body, headers=out_headers)
                 resp = await self._client.send(req, stream=True)
                 ctype = resp.headers.get("content-type", "")

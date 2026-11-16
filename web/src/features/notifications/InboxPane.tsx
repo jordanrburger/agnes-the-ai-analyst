@@ -2,6 +2,7 @@ import { Button, Tooltip } from '@keboola/design'
 import { ChevronLeftIcon, Maximize2Icon, XIcon } from '@keboola/design/icons'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { PaneHostContext } from '../../patterns/PaneHost'
+import { RecordTitle } from '../../patterns/RecordTitle'
 import { StateView } from '../../patterns'
 import type { ApiClient } from '../../api/client'
 import type { NotificationItem } from './api'
@@ -22,6 +23,7 @@ export interface InboxPaneProps {
   loading: boolean
   content: PaneContent
   fullScreen: boolean
+  agentProfiles: boolean
   now: Date
   onClose: () => void
   onOpenPage: (item: NotificationItem, href: string) => void
@@ -62,6 +64,7 @@ export function InboxPane({
   loading,
   content,
   fullScreen,
+  agentProfiles,
   now,
   onClose,
   onOpenPage,
@@ -152,21 +155,9 @@ export function InboxPane({
           />
         )}
         {item && (
-          <span
-            title={displayTitle(item)}
-            style={{
-              flex: '1 1 auto',
-              minWidth: 0,
-              fontSize: 14,
-              fontWeight: 500,
-              color: 'var(--ds-text-primary)',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
-            }}
-          >
+          <RecordTitle variant="bar" title={displayTitle(item)}>
             {displayTitle(item)}
-          </span>
+          </RecordTitle>
         )}
         <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 4 }}>
           {item && content.kind === 'panel' && content.panel.name === 'share_request' && (
@@ -257,6 +248,7 @@ export function InboxPane({
               api={api}
               item={item}
               panel={content.panel}
+              agentProfiles={agentProfiles}
               now={now}
               onMarkRead={onMarkRead}
               onViewDetails={setDetailsId}

@@ -116,7 +116,7 @@ def test_non_bq_query_skips_quota_path(seeded_app, fresh_quota, mock_dry_run):
 
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
-    r = c.post(
+    c.post(
         "/api/query",
         json={"sql": "SELECT 1 AS x"},
         headers=_auth(token),

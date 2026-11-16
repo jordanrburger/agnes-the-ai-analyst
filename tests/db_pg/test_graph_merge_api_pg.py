@@ -139,3 +139,61 @@ def test_a_real_apply_is_refused_while_a_batch_is_in_flight(seeded_app_both):
         assert dry.status_code == 200
         assert dry.json()["extraction_in_flight"]["reason"] == "facts_batch_in_flight"
         assert dry.json()["totals"]["merged"] == 1
+
+
+def _stack_admin() -> dict[str, str]:
+    import hashlib
+    import uuid
+
+    from app.auth.jwt import create_access_token
+    from src.repositories import access_token_repo
+
+    token_id = str(uuid.uuid4())
+    token = create_access_token(user_id="admin1", email="admin@test.com", token_id=token_id, typ="pat", omit_exp=True)
+    access_token_repo().create(
+        id=token_id,
+        user_id="admin1",
+        name="stack",
+        token_hash=hashlib.sha256(token.encode()).hexdigest(),
+        prefix=token_id[:8],
+        surface="stack",
+    )
+    return {"Authorization": f"Bearer {token}"}
+
+
+def test_the_merge_tools_answer_only_a_full_surface_admin(seeded_app_both):
+    from app.auth.jwt import create_access_token
+
+    canonical, merged = _seed_pair(seeded_app_both)
+    client = seeded_app_both["client"]
+    entry = {"canonical_id": canonical, "merged_id": merged}
+    agent = {
+        "Authorization": "Bearer "
+        + create_access_token("admin1", "admin@test.com", extra_claims={"scope": "chat", "chat_session_id": "s1"})
+    }
+    narrowed = _stack_admin()
+    with _switch(True):
+        applied = client.post(APPLY, json={"merges": [entry]}, headers=_admin(seeded_app_both))
+        assert applied.status_code == 200
+        merge_id = applied.json()["results"][0]["merge_id"]
+        full = client.get(LIST, headers=_admin(seeded_app_both))
+        log = client.get(LIST, headers=narrowed)
+        log_by_agent = client.get(LIST, headers=agent)
+        writes = [
+            client.post(APPLY, json={"merges": [entry], "dry_run": True}, headers=narrowed),
+            client.post(f"{LIST}/{merge_id}/undo", headers=narrowed),
+            client.post(
+                f"/api/admin/graph/nodes/{canonical}/separate",
+                json={"aliases": ["client:northwind-trading"], "file_glob": "*"},
+                headers=narrowed,
+            ),
+        ]
+        after = client.get(LIST, headers=_admin(seeded_app_both))
+
+    assert "client:northwind-trading-co" in full.json()["data"][0]["aliases"]
+    assert log.status_code == 403
+    assert "northwind" not in log.text
+    assert log_by_agent.json()["detail"]["code"] == "sandbox_credential_not_allowed"
+    assert [w.status_code for w in writes] == [403, 403, 403]
+    assert after.json()["data"][0]["undone_at"] is None
+    assert len(after.json()["data"]) == 1

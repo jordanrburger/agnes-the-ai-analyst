@@ -132,8 +132,31 @@ credential, and an operator's ATTACH host pin is about DuckDB endpoints, not
 git remotes. Names belonging to another boundary are subtracted out even if an
 override lists them.
 
-A public repository with no `token_env` needs no configuration — the common
+A public repository with no credential needs no configuration — the common
 case still works out of the box.
+
+A private repository takes its credential from the vault. With the
+`semantic_source_vault_token` switch on (`features.semantic_source_vault_token_enabled`),
+an admin stores the access token on the source (the **Set token** action on
+`/admin/semantic-sources`, the token field of **Add semantic source**, or
+`agnes admin semantic source set-secret <id> --token-stdin`) and no operator
+has to name a server environment variable or recreate the VM. The token is a
+`system_secrets` row named `semantic_source/<id>/git_token`, encrypted at
+rest, write-only and never shown again; the source summary reports only
+`secret_stored`. A sync resolves the credential in this order: the vault token
+of that source, then the variable named by `token_env`, then none. The vault
+token goes through the same two host checks as `token_env`:
+
+| Check | Applies to a vault token |
+|---|---|
+| URL scheme | yes, before any egress |
+| Repository host is pinned | yes — `PUT …/secret` is refused `400` when `AGNES_SEMANTIC_GIT_HOST_ALLOWLIST` is set and the host is not on it, and the transport re-checks on every sync; with no pin the same "credential with no host pin" warning is logged (naming "vault token", never the value) |
+| `token_env` allowlist | not applicable — no environment variable is read |
+
+Because the value cannot be read back, changing the host of `config.repo_url`
+removes the stored token (re-enter it for the new host), and so does deleting
+the source. `token_env` stays as the advanced fallback; with the switch off it
+is the only way to give a source a credential.
 
 ### Scheduled refresh
 
@@ -662,6 +685,44 @@ finding, or ended with a `retire` one.
 Design: [`superpowers/specs/2026-10-08-semantic-layer-edits-from-findings-design.md`](superpowers/specs/2026-10-08-semantic-layer-edits-from-findings-design.md).
 HTTP reference: [`api-reference.md`](api-reference.md), *Semantic annotations*.
 
+## Dataset links: when a dataset matches no table
+
+A dataset is resolved to a registered table in this order: an admin-set link,
+then an exact match of its `source` (or name) on the table id or name, then
+`DATABASE.SCHEMA.TABLE` matched against the registered schema and table name.
+A model imported from a BI tool often matches none of these: the tool's own
+table name sits in `source`. The agent then cannot tell where the data
+lives, the model's metrics do not bind and the table looks uncovered.
+
+A **dataset link** closes the gap. It is kept in `semantic_dataset_links`,
+keyed by the stored model id and the dataset name, apart from the document, so
+a sync never touches it and a model a source owns can be linked without
+detaching it. It can only point at a registered table.
+
+```bash
+agnes admin semantic link unmapped
+agnes admin semantic link set git/repo-a/retail orders orders_fact
+agnes admin semantic link list git/repo-a/retail
+agnes admin semantic link clear git/repo-a/retail orders
+```
+
+Setting or clearing a link re-projects the model: its metrics bind to the
+table and its column descriptions are stored under the table's id. A dataset
+with neither a link nor a match is **unmapped** and carries a reason:
+`no_source`, `not_db_schema_table`, `no_registered_table` or
+`link_target_missing` (the linked table was deleted). A link whose dataset the
+model no longer has is reported as `link_dataset_missing`. Unmapped datasets
+are listed in the health report (`unmapped_datasets`), on the model's Datasets
+tab and, as `resolved_table`, in `get_semantic_context` and the `agnes pull`
+copy, where an unmapped dataset reads "unknown, do not guess".
+
+Changing a link moves the model's column descriptions to the new table and removes them from the old one. A link whose dataset the model no longer has can still be cleared by the dataset name the health report shows. Turning the switch off stops serving link information at once; the metric and column projections made through links follow at the model's next projection.
+
+Off by default (`semantic_dataset_links`, `semantic_layer.dataset_links_enabled`,
+see [`feature-flags.md`](feature-flags.md)) and Postgres-only. Reference:
+[`api-reference.md`](api-reference.md), *Semantic dataset links*. Automatic
+mapping from Power Query partitions is a separate piece of work.
+
 ## Export
 
 ```bash
@@ -874,6 +935,11 @@ Coverage (above) only *reports* a table with zero semantic-layer coverage; a
 scheduled sweep (`POST /api/admin/semantic-auto-draft-sweep`,
 `services/scheduler/__main__.py` fires it every 55 minutes; an admin can also
 trigger it on demand) is what actually tries to close the gap, unattended.
+
+A table with an access policy (`access_policy_sql`) is never drafted and is left
+out of the drafter-access list: the drafting session reads sample values to
+write a model every reader sees, so those values could be ones some people
+cannot see. Model such a table by hand.
 
 Each tick takes up to three uncovered, eligible tables and runs a headless
 `semantic-model-builder` chat session per table

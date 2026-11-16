@@ -124,7 +124,7 @@ def running(svc):  # noqa: F811
 
 @pytest.fixture
 def switch_on(monkeypatch):
-    monkeypatch.setattr("app.instance_config.get_agent_workflows_enabled", lambda: True)
+    monkeypatch.setattr("app.instance_config.get_agent_workflows_works", lambda: True)
 
 
 def _agent(owner: str = OWNER) -> str:
@@ -254,7 +254,7 @@ def test_an_expired_approval_never_approves_and_the_switch_off_blocks_the_gate(r
     late = A.WorkflowApprovalGate(clock=lambda: now + A.approval_ttl() + timedelta(seconds=1))
     assert late.evaluate(ctx, invocation, _plan(payload, specs)).status == "expired"
 
-    monkeypatch.setattr("app.instance_config.get_agent_workflows_enabled", lambda: False)
+    monkeypatch.setattr("app.instance_config.get_agent_workflows_works", lambda: False)
     assert gate.evaluate(ctx, invocation, _plan(payload, specs)).status == "pending"
 
 
@@ -263,7 +263,7 @@ def test_a_person_decides_only_the_content_they_reviewed_and_only_when_eligible(
     from src.workflows.engine import jobs
 
     woken: list[str] = []
-    monkeypatch.setattr(jobs, "kick_run", lambda root: woken.append(root))
+    monkeypatch.setattr(jobs, "kick_run", lambda root, **_: woken.append(root))
     from src.workflows.errors import NotEligible
 
     payload = {"contract": CONTRACT, "input": {"channel": "#alerts", "text": "x"}}
@@ -478,7 +478,7 @@ def _client(monkeypatch, user_id: str):
     from app.api.workflow_approvals import router
     from app.auth.dependencies import get_current_user
 
-    monkeypatch.setattr("app.instance_config.get_agent_workflows_enabled", lambda: True)
+    monkeypatch.setattr("src.workflows.exposure.mode", lambda: "full")
     app = FastAPI()
     app.include_router(router)
     app.dependency_overrides[get_current_user] = lambda: {"id": user_id, "email": f"{user_id}@example.com"}

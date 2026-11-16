@@ -1,14 +1,13 @@
-import { Badge, Button, Checkbox } from '@keboola/design'
-import { X } from '@keboola/design/icons'
+import { Button, Checkbox, Select } from '@keboola/design'
+import { Check } from '@keboola/design/icons'
 import { useQueries } from '@tanstack/react-query'
 import { useEffect, useState, type ReactNode } from 'react'
 import { DialogShell } from './DialogShell'
-import { ChoiceList } from './ChoiceList'
 import { KindGlyph, type KindGlyphName } from './KindGlyph'
-import { ListSearch, LongList } from './LongList'
+import { KindTile } from './KindTile'
+import { ListSearch } from './LongList'
 import { QUICK_FILTER_THRESHOLD, matchesAllTerms } from './quickFilter'
 import { StateView } from './StateView'
-import { pluralize } from './pluralize'
 
 export interface PickerItem {
   id: string
@@ -40,15 +39,18 @@ export interface ResourcePickerProps {
   unavailable?: (item: PickerItem) => string | null
   held?: (item: PickerItem) => boolean
   footer?: ReactNode
+  lead?: ReactNode | ((chosen: PickerItem[]) => ReactNode)
   submitLabel: (count: number) => string
   busyLabel?: string
   empty?: string
+  single?: boolean
   onSubmit: (chosen: PickerItem[]) => Promise<void> | void
   onDismiss: () => void
   source?: string
 }
 
 const ALL = '__all__'
+const GROUP_LIMIT = 25
 const SEARCH_MIN_CHARS = 2
 const SETTLE_MS = 250
 const ITEMS = { one: 'item', other: 'items' }
@@ -129,9 +131,11 @@ export function ResourcePicker({
   unavailable,
   held,
   footer,
+  lead,
   submitLabel,
   busyLabel = 'Saving…',
   empty = 'Nothing to choose from yet.',
+  single = false,
   onSubmit,
   onDismiss,
   source = title,
@@ -140,12 +144,10 @@ export function ResourcePicker({
   const showAll = listed.filter((kind) => kind.items?.length).length > 1
   const defaultKind = showAll ? ALL : (listed[0]?.key ?? ALL)
   const [pickedKind, setKindKey] = useState<string | null>(null)
-  const kindKey =
-    pickedKind !== null && (pickedKind === ALL ? showAll : listed.some((k) => k.key === pickedKind))
-      ? pickedKind
-      : defaultKind
   const [term, setTerm] = useState('')
   const [chosen, setChosen] = useState<PickerItem[]>([])
+  const [snapshot, setSnapshot] = useState<PickerItem[] | null>(null)
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | undefined>()
   useEffect(() => {
@@ -156,32 +158,62 @@ export function ResourcePicker({
     })
   }, [unavailable])
 
-  const current = kinds.find((kind) => kind.key === kindKey)
-  const searchKinds = current?.search
-    ? [current]
-    : kindKey === ALL
-      ? listed.filter((kind) => kind.search)
-      : []
+  const kindKey =
+    pickedKind !== null && (pickedKind === ALL ? showAll : listed.some((k) => k.key === pickedKind))
+      ? pickedKind
+      : defaultKind
+  const reviewing = snapshot !== null
+  const reasons = new Map<string, string | null>()
+  const reasonOf = (item: PickerItem) => {
+    const key = pickerKey(item)
+    if (!reasons.has(key)) reasons.set(key, unavailable?.(item) ?? null)
+    return reasons.get(key) ?? null
+  }
+  const pickable = (items: readonly PickerItem[]) => items.filter((item) => !reasonOf(item)).length
+
+  const current = reviewing ? undefined : kinds.find((kind) => kind.key === kindKey)
+  const searchKinds = reviewing
+    ? []
+    : current?.search
+      ? [current]
+      : kindKey === ALL
+        ? listed.filter((kind) => kind.search)
+        : []
   const server = useServerSearch(source, searchKinds, term)
-  const glyphOf = (item: PickerItem) =>
-    kinds.find((kind) => kind.key === item.kind)?.glyph ?? 'fallback'
-  const rows: PickerItem[] = current?.search
-    ? server.items
-    : kindKey === ALL
-      ? listed.flatMap((kind) => kind.items ?? [])
-      : [...(current?.items ?? [])]
+  const kindOf = (item: PickerItem) => kinds.find((kind) => kind.key === item.kind)
+  const rows: PickerItem[] =
+    snapshot ??
+    (current?.search
+      ? server.items
+      : kindKey === ALL
+        ? listed.flatMap((kind) => kind.items ?? [])
+        : [...(current?.items ?? [])])
   const chosenKeys = new Set(chosen.map(pickerKey))
 
   const close = () => {
     setChosen([])
+    setSnapshot(null)
+    setExpanded(new Set())
     setTerm('')
     setError(undefined)
     setKindKey(null)
     onDismiss()
   }
+  const review = () => {
+    if (reviewing) {
+      setSnapshot(null)
+      return
+    }
+    setTerm('')
+    setSnapshot(chosen)
+  }
   const toggle = (item: PickerItem, on: boolean) =>
     setChosen((now) =>
-      on ? [...now, item] : now.filter((other) => pickerKey(other) !== pickerKey(item)),
+      on
+        ? single
+          ? [item]
+          : [...now, item]
+        : now.filter((other) => pickerKey(other) !== pickerKey(item)),
     )
   const submit = async () => {
     setBusy(true)
@@ -196,27 +228,118 @@ export function ResourcePicker({
     }
   }
 
-  const kindChoices = [
+  const query = term.trim()
+  const grouped = reviewing || kindKey === ALL
+  const seen = new Set<string>()
+  const unique = (items: readonly PickerItem[]) =>
+    items.filter((item) => {
+      const key = pickerKey(item)
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+  const matched = current?.search
+    ? unique(rows)
+    : unique([
+        ...(query
+          ? rows.filter((item) =>
+              matchesAllTerms(`${item.name} ${item.meta ?? ''} ${item.keywords ?? ''}`, query),
+            )
+          : rows),
+        ...(kindKey === ALL && !reviewing && server.ready ? server.items : []),
+      ])
+  const ordered = (items: readonly PickerItem[]) =>
+    reviewing
+      ? [...items]
+      : [...items.filter((item) => !reasonOf(item)), ...items.filter((item) => reasonOf(item))]
+  const groups = (
+    grouped
+      ? kinds.map((kind) => ({
+          key: kind.key,
+          label: kind.label,
+          items: ordered(matched.filter((item) => item.kind === kind.key)),
+        }))
+      : [{ key: kindKey, label: current?.label ?? '', items: ordered(matched) }]
+  ).filter((group) => group.items.length > 0)
+  const searching = !reviewing && kindKey === ALL && server.active && !server.short
+  const waiting = searching && !server.ready && !server.failed
+
+  const allItems = listed.flatMap((kind) => kind.items ?? [])
+  const total = pickable(allItems)
+  const kindMenu = listed.length > 1
+  const searchable =
+    listed.some((kind) => kind.search) || allItems.length > QUICK_FILTER_THRESHOLD || term !== ''
+  const toolbar = searchable || kindMenu
+  const firstOpen = rows.find((item) => !reasonOf(item))
+  const kindOptions = [
+    ...(showAll ? [{ value: ALL, label: `All kinds · ${total}` }] : []),
+    ...listed.map((kind) => ({
+      value: kind.key,
+      label: kind.search ? kind.label : `${kind.label} · ${pickable(kind.items ?? [])}`,
+    })),
+  ]
+  const leadNode = typeof lead === 'function' ? lead(chosen) : lead
+  const navItems = [
     ...(showAll
       ? [
           {
             value: ALL,
-            title: 'All',
-            leading: <KindGlyph kind="library" size={16} />,
-            description: count(
-              listed.reduce((sum, kind) => sum + (kind.items?.length ?? 0), 0),
-              noun,
-            ),
+            label: 'All',
+            count: total as number | null,
+            icon: 'library' as KindGlyphName,
           },
         ]
       : []),
     ...listed.map((kind) => ({
       value: kind.key,
-      title: kind.label,
-      leading: <KindGlyph kind={kind.glyph} size={16} />,
-      description: kind.search ? 'Search to find one' : count(kind.items?.length ?? 0, noun),
+      label: kind.label,
+      count: kind.search ? null : pickable(kind.items ?? []),
+      icon: kind.glyph,
     })),
   ]
+
+  function firstRow() {
+    document
+      .querySelector<HTMLElement>('.resource-picker__rows button[role="checkbox"]:not(:disabled)')
+      ?.focus()
+  }
+
+  function renderRow(item: PickerItem) {
+    const reason = reasonOf(item)
+    const label = kindOf(item)?.label
+    const meta = [item.meta === label ? null : item.meta, reason].filter(Boolean).join(' · ')
+    const name = (
+      <span className="resource-picker__name">
+        <KindTile kind={kindOf(item)?.glyph ?? 'fallback'} size={24} />
+        <span className="resource-picker__text">
+          <span className="resource-picker__title">{item.name}</span>
+          {meta && <span className="resource-picker__meta">{meta}</span>}
+        </span>
+      </span>
+    )
+    if (reason) {
+      return (
+        <li key={pickerKey(item)} className="resource-picker__row resource-picker__row--off">
+          <span className="resource-picker__slot" aria-hidden="true">
+            {held?.(item) === true && <Check size={14} />}
+          </span>
+          {name}
+        </li>
+      )
+    }
+    return (
+      <li key={pickerKey(item)} className="resource-picker__row">
+        <Checkbox
+          id={`pick-${pickerKey(item)}`}
+          checked={chosenKeys.has(pickerKey(item))}
+          disabled={busy}
+          onCheckedChange={(checked) => toggle(item, checked === true)}
+        >
+          {name}
+        </Checkbox>
+      </li>
+    )
+  }
 
   const list = current?.search ? (
     server.failed ? (
@@ -230,83 +353,20 @@ export function ResourcePicker({
         }
       />
     ) : server.short ? (
-      <StateView state="empty" message={`Type at least ${SEARCH_MIN_CHARS} letters to search.`} />
+      <p className="resource-picker__hint">
+        Type at least {SEARCH_MIN_CHARS} letters to search {current.label.toLowerCase()}.
+      </p>
     ) : !server.ready ? (
       <StateView state="loading" message="Searching…" />
     ) : server.items.length === 0 ? (
       <StateView state="nothing_found" message="Nothing matches your search." />
-    ) : (
-      renderRows(rows)
-    )
-  ) : (
-    <LongList
-      rows={rows}
-      term={term}
-      noun={noun}
-      matches={(item, query) =>
-        matchesAllTerms(`${item.name} ${item.meta ?? ''} ${item.keywords ?? ''}`, query)
-      }
-    >
-      {(visible, state) =>
-        state === 'nothing_found' ? (
-          server.active && !server.short && (!server.ready || server.items.length > 0) ? null : (
-            <StateView state="nothing_found" message="Nothing matches your search." />
-          )
-        ) : (
-          renderRows(visible)
-        )
-      }
-    </LongList>
-  )
-  const alsoFound =
-    !current?.search && server.active && !server.short ? (
-      server.failed ? (
-        <StateView
-          state="failed"
-          message="Searching the larger kinds failed."
-          action={
-            <Button variant="secondary" onClick={server.retry}>
-              Try again
-            </Button>
-          }
-        />
-      ) : !server.ready ? (
-        <StateView state="loading" message="Searching…" />
-      ) : (
-        renderRows(server.items)
-      )
     ) : null
-
-  function renderRows(items: PickerItem[]) {
-    return (
-      <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-2 tw:p-0">
-        {items.map((item) => {
-          const reason = unavailable?.(item) ?? null
-          return (
-            <li key={pickerKey(item)}>
-              <Checkbox
-                id={`pick-${pickerKey(item)}`}
-                checked={
-                  chosenKeys.has(pickerKey(item)) || (Boolean(reason) && held?.(item) === true)
-                }
-                disabled={Boolean(reason) || busy}
-                description={[item.meta, reason].filter(Boolean).join(' · ') || undefined}
-                onCheckedChange={(checked) => toggle(item, checked === true)}
-              >
-                <span className="tw:inline-flex tw:items-center tw:gap-2">
-                  <KindGlyph kind={glyphOf(item)} size={16} />
-                  {item.name}
-                </span>
-              </Checkbox>
-            </li>
-          )
-        })}
-      </ul>
-    )
-  }
-
-  const searchable =
-    Boolean(current?.search) || server.active || rows.length > QUICK_FILTER_THRESHOLD || term !== ''
+  ) : groups.length === 0 && !waiting && !server.failed ? (
+    <StateView
+      state={query ? 'nothing_found' : 'empty'}
+      message={query ? 'Nothing matches your search.' : empty}
+    />
+  ) : null
 
   return (
     <DialogShell
@@ -315,13 +375,25 @@ export function ResourcePicker({
       title={title}
       error={error}
       onDismiss={busy ? () => {} : close}
-      initialFocusId={searchable ? SEARCH_ID : undefined}
+      onEscape={() => {
+        if (!term) return false
+        setTerm('')
+        return true
+      }}
+      initialFocusId={
+        searchable ? SEARCH_ID : firstOpen ? `pick-${pickerKey(firstOpen)}` : undefined
+      }
       actions={
         <>
+          {leadNode && <div className="resource-picker__lead">{leadNode}</div>}
           <Button variant="invisible" onClick={close} disabled={busy}>
             Cancel
           </Button>
-          <Button disabled={chosen.length === 0 || busy} onClick={submit}>
+          <Button
+            disabled={chosen.length === 0 || busy}
+            disabledReason={chosen.length === 0 ? 'Tick at least one first.' : undefined}
+            onClick={submit}
+          >
             {busy ? busyLabel : submitLabel(chosen.length)}
           </Button>
         </>
@@ -330,34 +402,135 @@ export function ResourcePicker({
       {listed.length === 0 ? (
         <StateView state="empty" message={empty} />
       ) : (
-        <div className="resource-picker">
-          {kindChoices.length > 1 && (
-            <div className="resource-picker__kinds">
-              <ChoiceList
-                label="Kind"
-                items={kindChoices}
-                value={kindKey}
-                onChange={(next) => {
-                  setKindKey(next)
-                  setTerm('')
-                }}
-              />
-            </div>
+        <div className={kindMenu ? 'resource-picker resource-picker--kinds' : 'resource-picker'}>
+          {kindMenu && (
+            <nav className="resource-picker__nav" aria-label="Kind">
+              {navItems.map((entry) => (
+                <button
+                  key={entry.value}
+                  type="button"
+                  className="resource-picker__nav-item"
+                  aria-current={!reviewing && kindKey === entry.value ? 'true' : undefined}
+                  onClick={() => {
+                    setSnapshot(null)
+                    setKindKey(entry.value)
+                  }}
+                >
+                  <span className="resource-picker__nav-icon" aria-hidden="true">
+                    <KindGlyph kind={entry.icon} size={18} />
+                  </span>
+                  <span className="resource-picker__nav-label">{entry.label}</span>
+                  {entry.count !== null && entry.count > 0 && (
+                    <span className="resource-picker__nav-count">{entry.count}</span>
+                  )}
+                </button>
+              ))}
+              {(reviewing || chosen.length > 0) && (
+                <button
+                  type="button"
+                  className="resource-picker__nav-item resource-picker__nav-item--selected"
+                  aria-current={reviewing ? 'true' : undefined}
+                  onClick={review}
+                >
+                  <span className="resource-picker__nav-icon" aria-hidden="true">
+                    <Check size={18} />
+                  </span>
+                  <span className="resource-picker__nav-label">Selected</span>
+                  <span className="resource-picker__nav-count">{chosen.length}</span>
+                </button>
+              )}
+            </nav>
           )}
-          <div className="resource-picker__list">
-            {searchable && (
-              <ListSearch
-                count={current?.search ? server.items.length : rows.length}
-                noun={noun}
-                value={term}
-                onChange={setTerm}
-                id={SEARCH_ID}
-                placeholder={current?.search ? `Search ${current.label.toLowerCase()}` : undefined}
-              />
+          <div className="resource-picker__main">
+            {toolbar && (
+              <div className="resource-picker__tools">
+                {searchable && (
+                  <div
+                    className="resource-picker__search"
+                    onKeyDown={(event) => {
+                      if (event.key !== 'ArrowDown') return
+                      event.preventDefault()
+                      firstRow()
+                    }}
+                  >
+                    <ListSearch
+                      count={current?.search ? server.items.length : pickable(rows)}
+                      noun={noun}
+                      value={term}
+                      onChange={setTerm}
+                      id={SEARCH_ID}
+                      placeholder={
+                        current?.search ? `Search ${current.label.toLowerCase()}` : undefined
+                      }
+                    />
+                  </div>
+                )}
+                {kindMenu && (
+                  <div className="resource-picker__compact">
+                    <div className="resource-picker__kind">
+                      <Select
+                        aria-label="Kind"
+                        items={kindOptions}
+                        value={kindKey}
+                        disabled={reviewing}
+                        onValueChange={(next) => next && setKindKey(next)}
+                      />
+                    </div>
+                    <Button
+                      variant={reviewing ? 'secondary' : 'invisible'}
+                      size="small"
+                      aria-pressed={reviewing}
+                      disabled={!reviewing && chosen.length === 0}
+                      onClick={review}
+                    >
+                      Selected {chosen.length}
+                    </Button>
+                  </div>
+                )}
+              </div>
             )}
             <div className="resource-picker__rows">
-              {list}
-              {alsoFound}
+              {list ??
+                groups.map((group) => {
+                  const capped =
+                    !query && !expanded.has(group.key) && group.items.length > GROUP_LIMIT
+                  return (
+                    <div
+                      key={group.key}
+                      className="resource-picker__group"
+                      role="group"
+                      aria-label={group.label}
+                    >
+                      {grouped && <p className="resource-picker__label">{group.label}</p>}
+                      <ul className="resource-picker__list">
+                        {(capped ? group.items.slice(0, GROUP_LIMIT) : group.items).map(renderRow)}
+                      </ul>
+                      {capped && (
+                        <div className="resource-picker__more">
+                          <Button
+                            variant="invisible"
+                            size="small"
+                            onClick={() => setExpanded((now) => new Set(now).add(group.key))}
+                          >
+                            Show all {group.items.length}
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
+              {searching && server.failed && (
+                <StateView
+                  state="failed"
+                  message="Searching the larger kinds failed."
+                  action={
+                    <Button variant="secondary" onClick={server.retry}>
+                      Try again
+                    </Button>
+                  }
+                />
+              )}
+              {waiting && <StateView state="loading" message="Searching…" />}
               {server.ready && (server.hasMore || server.loadingMore) && (
                 <Button
                   variant="secondary"
@@ -373,30 +546,7 @@ export function ResourcePicker({
           </div>
         </div>
       )}
-      {chosen.length > 0 && (
-        <div className="resource-picker__tray" aria-label="Chosen" role="group">
-          {chosen.map((item) => (
-            <Badge key={pickerKey(item)} variant="tag" color="gray-inverse">
-              <span className="tw:inline-flex tw:items-center tw:gap-1">
-                <KindGlyph kind={glyphOf(item)} size={12} />
-                {item.name}
-              </span>
-              <Badge.Button
-                aria-label={`Remove ${item.name}`}
-                disabled={busy}
-                onClick={() => toggle(item, false)}
-              >
-                <X aria-hidden size={12} />
-              </Badge.Button>
-            </Badge>
-          ))}
-        </div>
-      )}
       {footer}
     </DialogShell>
   )
-}
-
-function count(n: number, noun: { one: string; other: string }) {
-  return pluralize(n, noun.one, noun.other)
 }

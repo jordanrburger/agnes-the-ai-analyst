@@ -257,6 +257,11 @@ def test_a_cli_write_takes_no_outcome_from_stdout():
     ]
 
 
+def test_a_cli_read_of_the_html_page_counts_whatever_the_option_order():
+    html_first = _tool("Bash", {"command": "agnes artifact read --html shr_1 --version 4"}, "page")
+    assert artifact_uses([html_first]) == [ArtifactUse(ref="shr_1", role=ROLE_READ, version=4)]
+
+
 def test_a_cli_read_takes_its_version_from_the_clis_own_header_only():
     """`agnes artifact read X` without `--version` reads the head; the version
     it read is on the CLI's own `Artifact: <title> (vN)` header line (or in

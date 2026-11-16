@@ -33,14 +33,6 @@ del _blas_env_var
 # but the directory still has to exist for the JSON state files.
 import tempfile as _tf
 
-# Per-xdist-worker isolation: the on-disk system.duckdb takes an exclusive
-# file lock, so two workers sharing one DATA_DIR race on every
-# get_system_db() open (sporadic "Could not set lock" failures whose
-# incidence depends on test scheduling). The xdist controller imports this
-# conftest first and its DATA_DIR is INHERITED by worker processes, so the
-# worker suffix must be applied even when DATA_DIR is already set — but only
-# when it points at our shared default, never at an operator-provided path.
-#
 # Per-CHECKOUT isolation on top of that: the worker suffix alone is not
 # enough once a second git worktree runs its own suite concurrently, because
 # `gw0` in worktree A and `gw0` in worktree B resolve to the SAME
@@ -55,8 +47,11 @@ _default_data_dir = os.path.join(_tf.gettempdir(), f".agnes-test-data-{_checkout
 _xdist_worker = os.environ.get("PYTEST_XDIST_WORKER", "")
 if "DATA_DIR" not in os.environ:
     os.environ["DATA_DIR"] = _default_data_dir
-if _xdist_worker and os.path.normpath(os.environ["DATA_DIR"]) == _default_data_dir:
-    os.environ["DATA_DIR"] = os.path.join(_default_data_dir, _xdist_worker)
+for _isolated_var in ("DATA_DIR", "STATE_DIR") if _xdist_worker else ():
+    _isolated_marker = f"AGNES_TEST_WORKER_{_isolated_var}"
+    if os.environ.get(_isolated_var) and os.environ.get(_isolated_marker) != os.environ[_isolated_var]:
+        os.environ[_isolated_var] = os.path.join(os.path.normpath(os.environ[_isolated_var]), _xdist_worker)
+        os.environ[_isolated_marker] = os.environ[_isolated_var]
 os.makedirs(os.path.join(os.environ["DATA_DIR"], "notifications"), exist_ok=True)
 os.makedirs(os.path.join(os.environ["DATA_DIR"], "state"), exist_ok=True)
 os.environ["UV_TOOL_DIR"] = os.path.join(os.environ["DATA_DIR"], "uv-tools")
@@ -189,7 +184,7 @@ def _system_db_template() -> Path | None:
     try:
         import tempfile
 
-        from src.db import _apply_memory_caps, _ensure_schema  # noqa: PLC0415
+        from src.db import _apply_memory_caps, _ensure_schema, _seed_system_groups  # noqa: PLC0415
 
         template_dir = Path(tempfile.mkdtemp(prefix="agnes-system-template-"))
         # ~7 MB per pytest PROCESS, and `-n auto` means six of them per run.
@@ -201,6 +196,7 @@ def _system_db_template() -> Path | None:
         try:
             _apply_memory_caps(conn, _SYSTEM_DB_TEMPLATE_MEMORY_LIMIT, label="system_db_template")
             _ensure_schema(conn)
+            _seed_system_groups(conn)
             conn.execute("CHECKPOINT")
         finally:
             conn.close()  # clean close → WAL flushed, safe to copy
@@ -234,7 +230,7 @@ if _TEMPLATE_ENABLED:
           cleanly, so both would only re-check what the copy already is.
         """
         target = Path(db_path)
-        if not target.exists():
+        if not target.exists() and not _src_db._state_backend_is_pg():
             template = _system_db_template()
             if template is not None and template.exists():
                 try:

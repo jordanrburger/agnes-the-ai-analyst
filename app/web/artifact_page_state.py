@@ -28,6 +28,7 @@ READER_MENU_ITEM_META: dict[str, tuple[str, str]] = {
     "present": ("read", "Present as slides"),
     "versions": ("read", "Version history"),
     "markdown": ("read", "Download Markdown"),
+    "xlsx": ("read", "Download xlsx"),
     "chat": ("ai", "Ask {brand} / {brand} chat"),
     "copy_for_ai": ("ai", "Copy for an AI assistant"),
     "about": ("footer", "About artifacts"),
@@ -41,6 +42,7 @@ def artifact_public_links_enabled() -> bool:
 
 
 def artifact_backing_accounts() -> list[dict]:
+    from app.auth.group_sources import group_labels
     from src.repositories import user_groups_repo, users_repo
 
     try:
@@ -48,7 +50,7 @@ def artifact_backing_accounts() -> list[dict]:
     except Exception:
         return []
     try:
-        group_names = {g["id"]: g["name"] for g in user_groups_repo().list_all()}
+        group_names = {g["id"]: group_labels.display_name(g) or g["name"] for g in user_groups_repo().list_all()}
     except Exception:
         group_names = {}
     for account in accounts:
@@ -88,6 +90,7 @@ def any_remote_table_registered() -> bool:
 
 def artifact_shared_with(repo, artifact_id: str, granted_group_ids: "set[str] | None" = None) -> list[dict]:
     from app.services.library_sharing import current_share_group_ids
+    from app.auth.group_sources import group_labels
     from src.grant_scopes import EVERYONE_TARGET_ID
     from src.repositories import user_groups_repo
 
@@ -100,15 +103,26 @@ def artifact_shared_with(repo, artifact_id: str, granted_group_ids: "set[str] | 
     if not all_group_ids:
         return []
     try:
-        names = {g["id"]: g["name"] for g in user_groups_repo().list_all()}
+        names = {g["id"]: group_labels.group_label(g) for g in user_groups_repo().list_all()}
     except Exception:
         names = {}
+    try:
+        from src.repositories import artifact_access_ends_repo
+
+        ended = {
+            ("" if row["target_kind"] == "everyone" else row["target_id"]): bool(row["ended"])
+            for row in artifact_access_ends_repo().list_for(artifact_id)
+            if row["target_kind"] in ("everyone", "group")
+        }
+    except Exception:
+        ended = {}
     rows = [
         {
             "id": gid,
             "name": "Everyone" if gid == EVERYONE_TARGET_ID else names.get(gid, gid),
             "level": levels.get(gid, "read"),
             "is_everyone": gid == EVERYONE_TARGET_ID,
+            "ended": ended.get("" if gid == EVERYONE_TARGET_ID else gid, False),
         }
         for gid in all_group_ids
     ]
@@ -145,6 +159,8 @@ def reader_menu_items_context(pub: dict, brand: str) -> list[dict]:
     hidden = set(pub.get("reader_menu_hidden") or [])
     items = []
     for key in READER_MENU_ITEMS:
+        if key == "xlsx" and pub.get("content_kind") != "sheet":
+            continue
         group, _ = READER_MENU_ITEM_META[key]
         items.append(
             {
@@ -241,3 +257,110 @@ def artifact_ask_refusal(request: Request, user: dict, pub: dict) -> dict:
 def bound_artifact_chat_url(ref: str, version: int | None) -> str:
     url = f"/chat?artifact={quote(str(ref), safe='')}&ask=1"
     return url if version is None else f"{url}&v={int(version)}"
+
+
+def artifact_settings_context(user: dict, pub: dict, level: str, svc: Any) -> dict:
+    """The settings sheet's server-computed values for the artifact viewer (``include=settings``)."""
+    from app.artifacts.access import at_least, human_id
+    from app.artifacts.page_context import chat_agent_options, owner_label_for, people_for
+    from app.artifacts.reach_summary import reach_summary_for
+    from app.auth.elevation import admin_reach
+    from app.instance_config import artifact_chat_enabled, artifacts_config
+    from src.repositories import RequiresPostgresBackend, agents_repo
+
+    me = human_id(user)
+    page_admin = admin_reach(user, rolling_out=True)
+    decorated = svc._decorated(pub)
+    owner_label = owner_label_for(pub)
+    shared_with = artifact_shared_with(svc.repo, pub["id"])
+    people = people_for(svc, pub["id"])
+    try:
+        data_settings = svc.data_settings(pub["id"])
+    except RequiresPostgresBackend:
+        data_settings = None
+    except Exception:
+        logger.exception("artifact settings: data settings lookup failed for artifact=%s", pub.get("id"))
+        data_settings = None
+    reach = reach_summary_for(
+        pub,
+        svc=svc,
+        viewer_id=me,
+        level=level,
+        owner_label=owner_label,
+        shared_with=shared_with,
+        data_settings=data_settings,
+        people=people,
+    )
+    limits = chat_questions_limits()
+    public_links = (artifacts_config() or {}).get("external_access") != "deny"
+    if not at_least(level, "manage"):
+        return {
+            "reach": reach,
+            "public_links": public_links,
+            "chat_switch": False,
+            "chat_agent_options": [],
+            "chat_questions_max": limits["max"],
+            "chat_question_max_chars": limits["max_chars"],
+            "remind_agent_ref": None,
+            "author_slides": None,
+            "reader_menu_items": [],
+            "cadence_choices": [],
+            "backing_accounts": [],
+            "other_service_accounts": 0,
+            "remote_tables_available": False,
+            "viewer_authors": None,
+        }
+    chat_switch = artifact_chat_enabled()
+    options = chat_agent_options(user, decorated, level, chat_switch)
+    remind_ref = pub.get("expiry_reminder_agent_id") or None
+    if remind_ref:
+        try:
+            agent = agents_repo().get_by_id(remind_ref) or {}
+            remind_ref = agent.get("slug") or remind_ref
+        except Exception:
+            logger.exception("artifact settings: reminder agent lookup failed for artifact=%s", pub.get("id"))
+    author_slides = None
+    if pub.get("head_version"):
+        from src.artifacts.errors import ArtifactError
+        from src.artifacts.slides import author_slide_count
+
+        try:
+            author_slides = author_slide_count(svc.read_html_text(pub["id"])) or 0
+        except (ArtifactError, KeyError, OSError):
+            author_slides = None
+    accounts = artifact_backing_accounts()
+    mark_unreadable_tables(accounts, svc, pub)
+    from src.artifacts.viewer_authors import AUTHORS_GROUP, authors_group_id, is_approved_author
+
+    viewer_authors = {
+        "approved": is_approved_author(me),
+        "group": AUTHORS_GROUP,
+        "group_id": authors_group_id() if page_admin else None,
+    }
+    from app.instance_config import get_instance_brand_short
+
+    brand = get_instance_brand_short() or "Agnes"
+    return {
+        "reach": reach,
+        "public_links": public_links,
+        "chat_switch": chat_switch,
+        "chat_agent_options": options,
+        "chat_questions_max": limits["max"],
+        "chat_question_max_chars": limits["max_chars"],
+        "remind_agent_ref": remind_ref,
+        "author_slides": author_slides,
+        "reader_menu_items": reader_menu_items_context(decorated, brand),
+        "cadence_choices": [{"value": str(v), "label": label} for v, label in ARTIFACT_CADENCE_CHOICES],
+        "backing_accounts": [
+            {
+                "id": a["id"],
+                "label": a.get("name") or a.get("email") or a["id"],
+                "audience_names": a.get("audience_names") or [],
+                "unreadable_tables": a.get("unreadable_tables"),
+            }
+            for a in accounts
+        ],
+        "other_service_accounts": artifact_unoffered_service_accounts(len(accounts)) if page_admin else 0,
+        "remote_tables_available": any_remote_table_registered(),
+        "viewer_authors": viewer_authors,
+    }

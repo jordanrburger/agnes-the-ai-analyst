@@ -76,6 +76,19 @@ class CorpusFileSourcesPgRepository:
             ).all()
         return {row[0]: row[1] for row in rows}
 
+    def source_modified_at_for(self, corpus_file_ids: list[str]) -> dict[str, Any]:
+        if not corpus_file_ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT corpus_file_id, source_modified_at FROM corpus_file_sources "
+                    "WHERE corpus_file_id = ANY(:ids) AND source_doc_id IS NOT NULL"
+                ),
+                {"ids": list(corpus_file_ids)},
+            ).all()
+        return {str(row[0]): row[1] for row in rows}
+
     def set_source_modified_at(self, corpus_file_id: str, modified_at: datetime | None) -> None:
         with self._engine.begin() as conn:
             conn.execute(

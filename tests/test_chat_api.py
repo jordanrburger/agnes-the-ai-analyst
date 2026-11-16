@@ -2073,9 +2073,9 @@ def test_sessions_page_projects_only_the_returned_rows(api_client: TestClient, l
     calls: list[str] = []
     original = chat_api._session_row
 
-    def _counting(s, cache, *rest):
+    def _counting(s, cache, *rest, **kwargs):
         calls.append(s.id)
-        return original(s, cache, *rest)
+        return original(s, cache, *rest, **kwargs)
 
     monkeypatch.setattr(chat_api, "_session_row", _counting)
     body = api_client.get("/api/chat/sessions", params={"limit": 2}).json()

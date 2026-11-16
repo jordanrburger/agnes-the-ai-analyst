@@ -385,6 +385,18 @@ class ChatRepository:
         ).fetchone()
         return _row_to_session(row) if row else None
 
+    def get_teams_dm_session(self, user_email: str) -> Optional[ChatSession]:
+        if self._sessions_pg is not None:
+            return self._sessions_pg.get_teams_dm_session(user_email)
+        row = self._conn.execute(
+            _SESSION_SELECT
+            + " WHERE s.surface = 'teams_dm' AND s.user_email = ? AND s.archived = FALSE"
+            + _SESSION_GROUP
+            + " ORDER BY s.started_at DESC, s.id DESC LIMIT 1",
+            [user_email],
+        ).fetchone()
+        return _row_to_session(row) if row else None
+
     def get_slack_thread_session(
         self,
         slack_channel_id: str,
@@ -582,6 +594,10 @@ class ChatRepository:
     def record_shared_reads(self, chat_id: str, owner_user_id: str, paths: list[str]) -> None:
         if self._sessions_pg is not None:
             self._sessions_pg.record_shared_reads(chat_id, owner_user_id, paths)
+
+    def set_model(self, chat_id: str, model: str | None) -> None:
+        if self._sessions_pg is not None:
+            self._sessions_pg.set_model(chat_id, model)
 
     def shared_reads(self, chat_id: str) -> dict[str, list[str]]:
         return self._sessions_pg.shared_reads(chat_id) if self._sessions_pg is not None else {}

@@ -991,6 +991,26 @@ def test_register_csv_under_a_path_with_an_apostrophe(tmp_path: Path) -> None:
     assert _registered_rows(uploads, "cities") == 2
 
 
+def test_register_csv_keeps_whole_numbers_beyond_bigint_exact(tmp_path: Path) -> None:
+    from app.api.chat_uploads import _register_workspace_table
+    from src.duckdb_conn import _open_duckdb
+
+    uploads = _apostrophe_uploads_dir(tmp_path)
+    f = uploads / "ids.csv"
+    f.write_text("a,big\n1,1234567890123456789\n2,9007199254740993\n3,18446744073709551615\n")
+    _register_workspace_table(uploads, f, "ids")
+    conn = _open_duckdb(str(uploads / "extract.duckdb"))
+    try:
+        assert conn.execute("SELECT typeof(big) FROM ids LIMIT 1").fetchone()[0] == "DECIMAL(38,0)"
+        assert conn.execute("SELECT big::VARCHAR FROM ids ORDER BY a").fetchall() == [
+            ("1234567890123456789",),
+            ("9007199254740993",),
+            ("18446744073709551615",),
+        ]
+    finally:
+        conn.close()
+
+
 def test_register_parquet_under_a_path_with_an_apostrophe(tmp_path: Path) -> None:
     from app.api.chat_uploads import _register_workspace_table
     from src.duckdb_conn import _open_duckdb
@@ -1112,7 +1132,7 @@ def test_a_refused_registration_keeps_the_upload_and_reports_the_error(
 
 
 def test_a_failed_replacement_keeps_the_previous_table(tmp_path: Path) -> None:
-    from app.api.chat_uploads import _register_workspace_table
+    from app.api.chat_uploads import UnreadableUpload, _register_workspace_table
 
     uploads = tmp_path / "uploads"
     uploads.mkdir()
@@ -1121,7 +1141,7 @@ def test_a_failed_replacement_keeps_the_previous_table(tmp_path: Path) -> None:
     _register_workspace_table(uploads, good, "cities")
     broken = uploads / "cities.parquet"
     broken.write_bytes(b"PAR1" + b"\x00" * 64)
-    with pytest.raises(Exception):
+    with pytest.raises(UnreadableUpload):
         _register_workspace_table(uploads, broken, "cities")
     assert _registered_rows(uploads, "cities") == 2
     from src.duckdb_conn import _open_duckdb

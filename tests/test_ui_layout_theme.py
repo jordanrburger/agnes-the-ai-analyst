@@ -282,31 +282,6 @@ class TestRailChatHistory:
         assert ".rail-getstarted.is-complete {" in css
         assert "display: none" in css.split(".rail-getstarted.is-complete {", 1)[1].split("}", 1)[0]
 
-    def test_onboarding_row_progress_is_js_driven_and_its_title_is_fixed(self, web_client, admin_cookie, monkeypatch):
-        """The COUNT is written by the script; the TITLE no longer moves.
-
-        It used to flip "Set up {brand}" → "Continue setup" on the first step,
-        reading the brand seam (`brandShort()`, fed by `data-brand-short`) so an
-        operator's brand survived the rewrite. Both halves of that are retired
-        because the title is now the constant "Getting started" — which is what
-        keeps it distinguishable from the chat hero's INSTANCE card, "Set up
-        {brand}", when an admin sees both at once.
-
-        A fixed title also removes the brand-seam hazard this test was half
-        about: there is no brand in the string to replace with a literal.
-        """
-        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-        js = web_client.get("/static/js/chat_onboarding.js").text
-        body = js.split("function updateGetStartedIndicator(", 1)[1].split("\n}", 1)[0]
-        # Comments explain the retired flip by name, so only code is under test —
-        # the same stripping tests/test_brand_prose_sweep.py does.
-        code = "\n".join(ln for ln in body.splitlines() if not ln.strip().startswith("//"))
-        assert 'const titleText = "Getting started";' in code
-        assert "${done} of ${total} steps complete" in body
-        # The retired flip, in either direction.
-        assert '"Continue setup"' not in code
-        assert "`Set up ${brandShort()}`" not in code
-
     def test_the_zone_labels_pinned_and_recent(self, web_client, admin_cookie, monkeypatch):
         css = web_client.get("/static/css/rail.css").text
         assert 'html[data-ui-layout="rail"] .rail-chatsec-hd {' in css
@@ -487,47 +462,6 @@ class TestRailTwoZones:
             "the account block must derive its height from the row ladder, not pick one"
         )
 
-    def test_recents_are_capped_by_a_destination_not_by_an_expander(self, web_client, admin_cookie, monkeypatch):
-        """The region still fills the free space between the two zones and scrolls
-        inside its own box, in ONE state — so the bottom zone never moves.
-
-        What changed with /chats: the recent feed is capped again. The cap that
-        was removed had nowhere to go (five rows on a screen with room for nine,
-        plus a "Show more" whose only job was to undo a limit we imposed
-        ourselves); this one hands the long tail to a page built for it. So the
-        contract is: a cap, and a DESTINATION — never a second state of this
-        list. The two-state machinery stays retired in CSS and in JS.
-
-        The destination is `.rail-history-all`, a link at the foot of the region,
-        with the Chats row in the nav zone as its COLLAPSED form — the link is
-        inside the part of the rail that collapse hides, so the icon row stands in
-        there and neither is ever conditional on having used it."""
-        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-        css = web_client.get("/static/css/rail.css").text
-        body = css.split('html[data-ui-layout="rail"] .rail-history-body {', 1)[1].split("}", 1)[0]
-        assert "flex: 1 1 0" in body
-        assert "overflow-y: auto" in body
-        # min-height:0 (and no floor) so a short viewport shrinks the list rather
-        # than pushing the bottom zone past the fold — `.rail` cannot scroll.
-        assert "min-height: 0" in body
-        # No collapsed/expanded pair, and no in-place expander.
-        assert ".rail-history.is-expanded" not in css
-        assert "rail-history-more" not in css
-        js = web_client.get("/static/js/rail_history.js").text
-        assert "recentsExpanded" not in js
-        # The constructor CALL, not the bare word: the comment that records why
-        # the observer was removed names it, and asserting on the name alone
-        # would forbid explaining the removal.
-        assert "new MutationObserver" not in js
-        assert "applyTruncation()" not in js
-        # The cap itself, and its destination.
-        assert "slice(0, RAIL_RECENT_LIMIT)" in js
-        # The destination is the foot-of-the-list link, and it is STATIC markup:
-        # the renderer has no say in whether it shows, which is what made the
-        # first version of it unreachable on a first run.
-        assert 'html[data-ui-layout="rail"] .rail-history-all {' in css
-        assert "rail-history-all" not in js, "the link must not be conditional on a render"
-
 
 class TestRailHelpMenuAndAccountMenu:
     """The sidebar's bottom zone: one `?` for support and orientation, one
@@ -583,38 +517,6 @@ class TestRailHelpMenuAndAccountMenu:
         assert "border-top" not in block_for('html[data-ui-layout="rail"] .rail-help {')
         assert "border-top" not in block_for('html[data-ui-layout="rail"] .rail-user-menu {')
 
-    def test_nothing_behind_an_open_menu_may_open_itself(self, web_client):
-        """A real overlap, not a precaution.
-
-        The Help panel is painted over the onboarding card one row above it, and
-        that card reveals on CSS `:hover` — which does not care what is on top.
-        Moving the pointer INTO the open menu put it over the card underneath,
-        which opened its own popover at the same layer and painted it across the
-        menu the caller was reading. Two cards over each other, from the other
-        direction.
-
-        js/rail_menu.js flags the rail while any surface is open; the flag turns
-        that one reveal off for the duration."""
-        css = web_client.get("/static/css/rail.css").text
-        # The stronger form of the same guarantee: the onboarding steps have NO
-        # hover reveal left to leak. They expand in flow now, and a disclosure
-        # that pushes the layout must be asked for — opening it on hover would
-        # re-lay the sidebar out every time a pointer crossed the row on its way
-        # to the account block.
-        assert ".rail-getstarted:hover .rail-getstarted-panel" not in css, (
-            "an in-flow disclosure must not open on hover"
-        )
-        assert ".rail-getstarted:focus-within .rail-getstarted-panel" not in css
-        assert 'html[data-ui-layout="rail"] .rail-getstarted.is-open .rail-getstarted-panel' in css
-
-        # The flag stays, and so does its rule: it is what proves the overlap
-        # cannot come back if anything in this column ever floats again.
-        js = Path("app/web/static/js/rail_menu.js").read_text()
-        assert 'classList.toggle("rail-menu-open"' in js
-        # Shared by every surface, so it may only come off when the LAST one
-        # closes — otherwise closing one menu lifts a suppression another needs.
-        assert "anyOpen(surface)" in js
-
     def test_the_rail_has_one_stacking_scale(self, web_client):
         """It was five ad-hoc numbers whose gaps were not decisions but the
         order the features happened to be written in. Two layers is all this
@@ -665,71 +567,6 @@ class TestRailHelpMenuAndAccountMenu:
         )[0]
         assert "left: calc(100% + 14px)" in collapsed
         assert "bottom: 0" in collapsed
-
-    def test_an_open_flyout_needs_no_peek_gate(self, web_client):
-        css = web_client.get("/static/css/rail.css").text
-        js = Path("app/web/static/js/rail_menu.js").read_text()
-        assert "rail-flyout-open" not in css
-        assert "rail-flyout-open" not in js
-        assert "rail-no-peek" not in css
-
-    def test_arrow_keys_walk_menu_items_and_tab_walks_everything(self):
-        """The account panel holds a control that is IN it without being an item
-        OF it: the theme switcher, a radiogroup with its own arrow semantics.
-        Sweeping every focusable into the arrow cycle walked those three radios
-        as if they were menu items and preventDefault'd their native selection
-        away. Restricting the TAB cycle the same way would have put the one
-        non-menu-item control out of keyboard reach entirely — so the two lists
-        are deliberately different."""
-        js = Path("app/web/static/js/rail_menu.js").read_text()
-        items = js.split("function itemsIn(panel) {", 1)[1].split("}", 1)[0]
-        assert "'[role=\"menuitem\"]'" in items or '"[role="menuitem"]"' in items
-        assert "input" not in items, "arrow navigation must not sweep in form controls"
-        assert "function focusablesIn(panel) {" in js
-        tab = js.split('if (e.key === "Tab") {', 1)[1].split("}", 1)[0]
-        assert "focusablesIn(panel)" in tab, "the Tab trap must cycle every focusable, not only menu items"
-
-    def test_a_modified_click_on_the_chats_row_is_left_alone(self):
-        """Cmd/Ctrl/Shift-click on a link is the caller asking for a new tab.
-        The flyout used to swallow it — `preventDefault()` ran for every
-        left-click while the rail was collapsed — and a comment claimed the
-        guard lived somewhere it did not."""
-        js = Path("app/web/static/js/rail_menu.js").read_text()
-        handler = js.split('trigger.addEventListener("click", function (e) {', 1)[1]
-        # Split on the CALL, not the word: the comment above the guard names
-        # `shouldIntercept` too, and splitting on the bare identifier cut the
-        # block in half before the checks it was meant to find.
-        guard = handler.split("opts.shouldIntercept()", 1)[0]
-        for mod in ("metaKey", "ctrlKey", "shiftKey", "altKey"):
-            assert mod in guard, f"{mod} must be checked BEFORE the click is intercepted"
-
-    def test_the_shortcut_does_not_fire_from_under_a_modal(self):
-        """`?` opening the help menu behind a focus-trapping dialog gives the
-        caller a menu they can neither reach nor dismiss — including, pointedly,
-        the dialog this menu's own "Report a problem" just opened."""
-        js = Path("app/web/static/js/rail_menu.js").read_text()
-        shortcut = js.split('if (e.key !== "?"', 1)[1].split("});", 1)[0]
-        # Code only: the guard's own comment quotes the selector it replaced.
-        shortcut = "\n".join(ln for ln in shortcut.splitlines() if not ln.strip().startswith("//"))
-        assert "isTyping(document.activeElement)" in shortcut
-        # "Open" is a STATE. #issue-dialog is a `<div role="dialog">` that sits
-        # in the DOM closed, without `hidden`, shown off `.is-open` — so a guard
-        # on `[role="dialog"]:not([hidden])` blocked the shortcut on every page
-        # with issue reporting (Devin Review on #2523). The guard has to read
-        # whether a dialog is actually rendered, native `<dialog open>` included.
-        assert "modalOpen()" in shortcut
-        guard = js.split("function modalOpen() {", 1)[1].split("\n  }\n", 1)[0]
-        assert '[role="dialog"], dialog' in guard
-        assert "dlg.open" in guard and "offsetWidth > 0" in guard
-        assert ":not([hidden])" not in guard, "an attribute-only guard is the bug"
-
-    def test_the_flyout_opens_on_the_conversations(self):
-        js = Path("app/web/static/js/rail_menu.js").read_text()
-        css = Path("app/web/static/css/rail.css").read_text()
-        assert "data-chats-flyout-new" not in js
-        assert "rail-history-new" not in css
-        on_open = js.split("onOpen: function () {", 1)[1].split("},", 1)[0]
-        assert ".cloud-chat-list-link" in on_open and "[data-chats-flyout-all]" in on_open
 
 
 class TestRailBrandMark:
@@ -833,121 +670,6 @@ class TestRailChatsDestination:
         import app.web.router as _router
 
         monkeypatch.setitem(_router.templates.env.globals, "admin_setup_rail", lambda: None)
-
-    def test_the_chain_is_wired_end_to_end_without_a_stub(self, web_client, admin_cookie, monkeypatch):
-        """The two tests around this one inject the chain through the Jinja
-        global, which proves the ROW renders and proves nothing about how the
-        row gets its data.
-
-        That gap is not hypothetical: it let a build pass every test while the
-        row appeared on no page at all, and the twenty minutes that followed
-        went on debugging a template that was fine. So this one calls the real
-        registered global — resolver, memo and registration included — and
-        only asserts the shape, because the numbers depend on the fixture's
-        instance and pinning them would make this a test of the seed data.
-        """
-        import app.web.router as _router
-        from tests._wait import wait_until
-
-        chain = wait_until(_router.templates.env.globals["admin_setup_rail"], timeout=10)
-        assert chain["total"] > 0
-        assert isinstance(chain["steps"], list) and chain["steps"]
-        for st in chain["steps"]:
-            assert st["label"], "a step with no label renders as an empty row"
-            assert st["href"], "every step is a door — one with no href is a dead line of text"
-
-    def test_both_launcher_cards_share_one_popover_implementation(self):
-        """The chain card must be openable and collapsible, like its twin.
-
-        It reuses `.rail-getstarted` for its LOOK but carries its own ids so
-        chat_onboarding.js cannot write analyst numbers into it — and those
-        distinct ids also took it out of the only wiring that made the panel
-        clickable, which lived inline in rail_history.js bound to
-        `rail-getstarted-*`. The chain could be previewed on hover and never
-        opened, pinned or collapsed: two cards that are the same object
-        visually, behaving differently, the second one worse.
-
-        Asserted structurally rather than by driving a browser: that the
-        behaviour has ONE definition and both cards call it. A copy in the
-        second file would pass any behavioural test and drift on the next fix.
-        """
-        js = Path(__file__).resolve().parents[1] / "app/web/static/js"
-        helper = (js / "rail_popover.js").read_text()
-        history = (js / "rail_history.js").read_text()
-        chain = (js / "rail_setupchain.js").read_text()
-
-        # The behaviour lives in the helper…
-        for behaviour in ("is-open", "is-closed", "Escape", "mouseleave", "aria-expanded"):
-            assert behaviour in helper, f"the shared popover lost its {behaviour} handling"
-
-        # …and BOTH cards reach it through the same call.
-        assert "railPopover.wire" in history, "the analyst card no longer uses the shared popover"
-        assert "railPopover.wire" in chain, "the chain card is not wired for click/collapse"
-
-        # No second copy: `.is-closed` is the tell — it is the one class only
-        # this behaviour touches, so a file setting it is a file that
-        # reimplemented the behaviour rather than calling it. Matched as a
-        # string LITERAL, not as prose: both files discuss the class in
-        # comments (rail_setupchain.js's explains why it stopped setting it by
-        # hand), and a guard that cannot tell code from a comment about code
-        # fires on the very note that documents the fix.
-        for name, src in (("rail_history.js", history), ("rail_setupchain.js", chain)):
-            assert '"is-closed"' not in src and "'is-closed'" not in src, (
-                f"{name} manipulates `.is-closed` directly — that is the shared "
-                "popover's business, and a second copy of it will drift"
-            )
-
-    def test_the_analyst_panel_advertises_the_collapse(self):
-        """A chevron, last in the actions row, on the onboarding launcher's panel.
-
-        The panel closed four ways before this — a second click on the
-        launcher, click-away, Escape, mouse-leave — and advertised none of
-        them, so the card read as something that opens and then stays. The
-        chevron is the only visible affordance for putting it away.
-
-        It goes LAST in the actions row, past the ↻ replay button: the chevron
-        acts on the panel, ↻ acts on the panel's contents, so the outermost
-        control sits furthest right. Asserted by index rather than by eye,
-        because the two are adjacent in one template string and a later edit
-        reorders them without looking wrong.
-
-        Only the analyst panel is checked. The admin setup chain has no panel
-        in the rail any more — it is the "Finish setup" row leading to /admin —
-        so there is no second launcher to hold to the same rule.
-        """
-        js = Path(__file__).resolve().parents[1] / "app/web/static/js"
-        onboarding = (js / "chat_onboarding.js").read_text()
-
-        actions = onboarding.split("cloud-chat-journey-actions", 1)[1].split("</div>", 1)[0]
-        assert "data-rail-popover-collapse" in actions
-        assert actions.index("data-journey-replay") < actions.index("data-rail-popover-collapse"), (
-            "the chevron must sit to the RIGHT of the refresh button"
-        )
-
-        # Rail only: the inline /chat panel is part of the page, not a popover
-        # hanging off a launcher, so it keeps "×" (a different action) instead.
-        assert "data-journey-close" in actions
-
-    def test_the_collapse_chevron_is_delegated_not_bound(self):
-        """chat_onboarding.js rebuilds the analyst panel's innerHTML on every
-        journey update, so a handler attached to the chevron would be discarded
-        with the button the first time a step completed — the control would work
-        until the user did something, then quietly stop. The listener lives on
-        the document instead.
-
-        Asserted because the failure is invisible: a per-button handler passes
-        every "does the chevron close the panel" check on a freshly loaded page.
-        """
-        js = Path(__file__).resolve().parents[1] / "app/web/static/js"
-        popover = (js / "rail_popover.js").read_text()
-        onboarding = (js / "chat_onboarding.js").read_text()
-
-        assert 'document.addEventListener("click"' in popover
-        assert "data-rail-popover-collapse" in popover
-        # The renderer supplies the attribute and nothing else — no
-        # addEventListener on the chevron it just built.
-        rendered = onboarding.split("data-rail-popover-collapse", 1)[1].split("</div>", 1)[0]
-        assert "addEventListener" not in rendered
 
         # (The Getting started row that takes the slot carries its OWN count —
         # steps left on the analyst checklist — which is a different number.)
@@ -1158,21 +880,10 @@ class TestPaperThemeAssets:
             assert token in body, f"paper theme must override {token}"
 
     def test_bases_load_rail_and_paper_sheets(self):
-        for base in ("app/web/templates/base_ds.html", "app/web/templates/base.html"):
-            html = open(base).read()
-            assert "css/rail.css" in html, f"{base} must load rail.css"
-            assert "css/paper-skin.css" in html, f"{base} must load paper-skin.css"
-            assert "css/detail-page.css" in html, f"{base} must load detail-page.css"
-
-    def test_detail_page_sheet_loads_before_head_extra(self):
-        """The detail pages emit `detail.styles()` from `head_extra`, so the
-        shared sheet must be linked ABOVE that block — otherwise every rule
-        it overrides would lose the cascade to a per-page <style>."""
-        for base in ("app/web/templates/base_ds.html", "app/web/templates/base.html"):
-            html = open(base).read()
-            assert html.index("css/detail-page.css") < html.index("{% block head_extra %}"), (
-                f"{base} must link detail-page.css before the head_extra block"
-            )
+        html = open("app/web/templates/spa_document.html").read()
+        assert "css/rail.css" in html, "spa_document.html must load rail.css"
+        assert "css/paper-skin.css" in html, "spa_document.html must load paper-skin.css"
+        assert "css/detail-page.css" in html, "spa_document.html must load detail-page.css"
 
     @staticmethod
     def _selectors(path: str) -> list[str]:
@@ -1450,12 +1161,3 @@ class TestSidebarShortcutsMenusAndCounts:
 
     def _dialog(self, page):
         return page.split('<dialog class="rail-shortcuts" id="rail-shortcuts"', 1)[1].split("</dialog>", 1)[0]
-
-    def test_new_chat_has_a_shortcut_that_works_while_typing(self):
-        js = Path("app/web/static/js/rail_menu.js").read_text()
-        handler = js.split("function startNewChat(e) {", 1)[1].split("\n  }\n", 1)[0]
-        assert '"KeyO"' in handler and "e.shiftKey" in handler
-        assert "isTyping" not in handler
-        assert "modalOpen()" in handler
-        assert 'getElementById("new-chat")' in handler and "link.click()" in handler
-        assert 'document.addEventListener("keydown", startNewChat);' in js

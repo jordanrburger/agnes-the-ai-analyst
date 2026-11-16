@@ -485,13 +485,25 @@ _ALLOWED = [{"type": "approval_decision", "request_id": "appr-1", "decision": "a
 _SHARE_EVERYONE = {"arguments": {"slug": "sales", "everyone": True}}
 
 
+_SHARE_CALL = {"tool": "mcp__agnes__data_app_share", **_SHARE_EVERYONE}
+_DELETE_AGENT_CALL = {"tool": "Bash", "command": "agnes agent delete pipeline-watch --yes"}
+
+
 @pytest.mark.parametrize(
-    "by_person,decision,permits,delivered",
-    [(False, "allow", None, "allow"), (True, "allow_session", "1", "allow")],
-    ids=["an-agent-credential-cannot-approve-its-own-critical-card", "a-person-allows-one-critical-call-only"],
+    "call,by_person,decision,permits,delivered",
+    [
+        (_SHARE_CALL, False, "allow", None, "allow"),
+        (_SHARE_CALL, True, "allow_session", "1", "allow"),
+        (_DELETE_AGENT_CALL, True, "allow", None, "allow"),
+    ],
+    ids=[
+        "an-agent-credential-cannot-approve-its-own-critical-card",
+        "a-person-allows-one-critical-call-only",
+        "an-approved-card-that-shares-nothing-opens-no-share-with-everyone",
+    ],
 )
 def test_only_a_persons_allow_on_a_critical_card_lets_the_server_through(
-    manager, approvals, levels, by_person, decision, permits, delivered
+    manager, approvals, levels, call, by_person, decision, permits, delivered
 ):
     from app.coordination.factory import coordination
 
@@ -499,7 +511,7 @@ def test_only_a_persons_allow_on_a_critical_card_lets_the_server_through(
 
     async def _run():
         live = await _web_live(manager)
-        frame = _mcp_approval_frame(tool="mcp__agnes__data_app_share", **_SHARE_EVERYONE)
+        frame = _mcp_approval_frame(**call)
         await _pump_one_frame(manager, live, frame, expect_decision=False)
         assert live.pending_approvals["appr-1"]["allow_session"] is False
         await manager.deliver_approval_decision(live.chat_id, "appr-1", decision, by_person=by_person)

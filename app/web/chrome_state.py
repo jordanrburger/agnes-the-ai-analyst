@@ -139,8 +139,19 @@ def agent_panel_nav_enabled() -> bool:
         return False
 
 
+def computers_nav_enabled() -> bool:
+    try:
+        from src.computers.config import enabled
+
+        return enabled()
+    except Exception:
+        logger.warning("computers visibility could not be resolved", exc_info=True)
+        return False
+
+
 def rail_capabilities(user: dict | None) -> dict[str, bool]:
     return {
+        "can_computers": computers_nav_enabled(),
         "can_agent_panel": agent_panel_nav_enabled(),
         "can_agent_conversations": bool(agent_conversations_nav_enabled(user)),
         "can_agent_topics": bool(agent_topics_nav_enabled(user)),

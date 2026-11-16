@@ -37,10 +37,14 @@ resolved it, or **Automation** when their system closed it automatically.
 
 A report marked **Waiting for your reply** needs an answer from you. The
 support team can mark it, and so, if your admin has turned this on, can your
-admins or the team that answers it. You and everyone added to the report get a
+admins, the team that answers it or an automated answer. You and everyone added to the report get a
 notification with the same words, under **Needs you** in the [Inbox](/inbox),
 until one of you replies or the report stops waiting. When the team or an admin
 asked, a reply from any of you sets it back to Open.
+
+A report may first get an automated answer: a thanks closes it, and any other
+reply or **Ask for a person** sends it to the team at once. With no reply it is
+resolved after 7 working days, and a reply reopens it.
 
 You can't close your own report. If the problem is sorted, reply and say so.
 

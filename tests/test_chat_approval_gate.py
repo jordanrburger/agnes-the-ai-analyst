@@ -246,26 +246,23 @@ def test_timeout_denies(tmp_path):
     asyncio.run(_run())
 
 
-@pytest.mark.parametrize(
-    ("reply", "ending"),
-    [
-        (runner.TIMEOUT_REPLY_CARD, "without writing anything"),
-        (runner.TIMEOUT_REPLY_SENTENCE, "one short plain sentence"),
-    ],
-)
+@pytest.mark.parametrize("reply", [runner.TIMEOUT_REPLY_CARD, runner.TIMEOUT_REPLY_SENTENCE])
 @pytest.mark.parametrize(
     "request_payload", [_bash("askme"), {"tool_name": "ExitPlanMode", "tool_input": {"plan": "p"}}]
 )
-def test_timeout_retries_only_when_the_person_asks(tmp_path, reply, ending, request_payload):
+def test_timeout_retries_only_when_the_person_asks(tmp_path, reply, request_payload):
     async def _run():
         gate = ApprovalGate([].append, _write_hook(tmp_path), timeout_seconds=0.05, timeout_reply=reply)
         out = await gate.check(request_payload, None, {})
         reason = out["hookSpecificOutput"]["permissionDecisionReason"]
         assert _decision_of(out) == "deny"
-        assert "on your own" in reason
-        assert "If the person later asks you to try it again" in reason
-        assert ending in reason
-        assert "you will continue when they are back" not in reason
+        other = next(e for r, e in runner._TIMEOUT_REPLY_ENDINGS.items() if r != reply)
+        assert reason.endswith(runner._TIMEOUT_REPLY_ENDINGS[reply])
+        assert other not in reason
+        copy = runner._PLAN_COPY if request_payload["tool_name"] == "ExitPlanMode" else runner._COMMAND_COPY
+        retry_instruction = copy.timeout_retry.split("{seconds}s.", 1)[1].strip()
+        assert retry_instruction in reason
+        assert copy.timeout.split("{seconds}s", 1)[1].strip() not in reason
         if reply == runner.TIMEOUT_REPLY_CARD:
             assert out["continue_"] is False
             assert out["stopReason"] == reason

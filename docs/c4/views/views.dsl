@@ -21,16 +21,16 @@ views {
     }
 
     component worker "agnes-c4-component-data" "Inside role: worker — the data path and the document path, sharing one job runtime." {
-        include wkRuntime wkKeboola wkBigQuery wkDatabricks wkSnowflake wkOrchestrator wkExtractContract wkMirror
+        include wkRuntime wkKeboola wkBigQuery wkDatabricks wkSnowflake wkClaudeEnterprise wkOrchestrator wkExtractContract wkMirror
         include wkCrawler wkConvert wkAnonymize wkFacts wkLlmClient
-        include keboola bigquery databricks snowflake sharepoint anthropic vertex objectStore
+        include keboola bigquery databricks snowflake claudeAnalytics sharepoint anthropic vertex objectStore
         include extracts analytics appState
         autoLayout tb
     }
 
     component gateway "agnes-c4-component-agent" "Inside role: gateway — one agent turn, from the session API through ChatManager to its sandbox or kai-agent engine." {
         include gwChatApi gwAgentSessions gwChatManager gwRouting gwReplay gwProvider gwWorkspace gwAgentRuns gwTurnHandoff gwArtifacts
-        include api appsRunner kaiAgent sandbox egressProxy coordination appState stateDisk objectStore anthropic vertex
+        include api appsRunner kaiAgent sandbox sandboxMetadataGuard egressProxy coordination appState stateDisk objectStore anthropic vertex
         autoLayout tb
     }
 

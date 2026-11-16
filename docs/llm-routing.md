@@ -298,7 +298,9 @@ involved because it needs free-form `messages.create()` rather than
 
 **Interactive chat and the agent-as-API runtime use a *separate* config
 surface** — `chat.llm.provider: vertex` / `chat.llm.vertex.*`, not `ai:` —
-documented in `docs/cloud-chat.md` under *LLM provider: Google Vertex AI*.
+documented in `docs/cloud-chat.md` under *LLM provider: Google Vertex AI*,
+unless `chat.llm.provider: main` makes chat follow the `ai:` provider (*LLM
+provider: the main provider*).
 That path already covers `app/chat/auto_title.py` (auto-title generation),
 `app/chat/readiness.py`'s admin diagnostics probe, and
 `POST /api/v1/agents/{slug}/responses` (the agent-as-API runtime spawns a
@@ -494,7 +496,9 @@ Behind the `llm_model_routing` rollout switch (off by default, see
 kind of server-side AI call instead of every call using the model its feature
 setting or `ai.model` names. Nothing changes until `ai.routes`, `ai.tiers` or
 `ai.prices` is set. Chat, Slack and every sandboxed agent run keep their own
-engine and are not routed.
+engine and are not routed. The one exception is a conversation on the Copilot
+chat engine whose model a named provider lists; see *Chat on the Copilot
+engine* under *Named providers*.
 
 ### Keys
 
@@ -758,12 +762,53 @@ ai:
 - **What is recorded.** A call made on a named provider carries the span
   attribute `agnes.named_provider`, and its `llm_calls` row has the provider's
   name in `upstream`.
+- **Chat on the Copilot engine.** Behind the `copilot_model_providers` rollout
+  switch, an agent on the Copilot chat engine that pins a model an
+  `openai_compat` or `openai` provider lists runs its conversations on that
+  provider, through the chat broker with the provider's own key: Chat
+  Completions for `openai_compat`, the Responses API for `openai`. A `vertex`
+  provider's models that are not Claude run there too, on Vertex AI's
+  OpenAI-compatible endpoint with the server's Google credentials and no
+  key. A provider
+  takes one more setting for this, `reasoning_effort` (`low`, `medium` or
+  `high`, on those three kinds only), sent with every chat call for its models;
+  the server-side calls above ignore it. A provider with `verify_ssl: false`
+  is refused for chat. `chat.copilot.conversation.model` and
+  `chat.copilot.work.model` take such a model too, and every conversation
+  with no pinned model then runs on it. The three automatic model tiers
+  (`chat.copilot.routing`) take such models as well. Removing a model that a sandbox agent
+  still pins (`ai_provider_model_still_pinned`) or that one of those two
+  settings names (`ai_provider_model_still_default`) is refused on save while
+  the Copilot engine is selected. Details:
+  [`cloud-chat.md`](cloud-chat.md#llm-provider-a-named-providers-model-copilot-engine).
 - **With the switch off** `ai.providers` is ignored at call time, the key
   routes answer `404 llm_model_routing_disabled`, the key cards are not shown
   and the overview lists no provider problems. A save is still checked, and
   still asks for the acknowledgement: turning the switch on later starts
   routing to the stored providers without another question, so the question
   is asked when a provider is saved.
+- **Editing them without JSON.** Behind the `ai_settings_redesign` rollout
+  switch, the AI page of `/admin/server-config` lists every provider (the
+  `ai:` one as the main provider, each named provider, and chat's
+  `chat.llm.provider` while chat is on) with what uses it, and adds, edits and
+  removes named providers in a form: name, kind, the fields that kind takes
+  (`base_url`; `vertex.project_id` and `vertex.region`), the `models` list,
+  `reasoning_effort` and the key. The form writes the same `ai.providers`
+  block through `POST /api/admin/server-config` and the key through
+  `PUT /api/admin/ai/providers/{name}/key`, so every check above still applies
+  and the export is unchanged. `structured_output` and `verify_ssl` keep the
+  values already saved. What uses each provider is computed on the server and
+  returned as `ai_providers` by `GET /api/admin/server-config/overview`
+  (`app/api/server_config_ai_providers.py`). Under the list the same switch
+  shows `ai.model` as the model for Agnes's own work and, on the Copilot chat
+  engine, chat's model settings as pickers; `chat_models` in the same module
+  lists the models chat can run, with the reason each other one cannot, and
+  the overview returns it as `ai_chat`. See
+  [`cloud-chat.md`](cloud-chat.md#where-an-admin-sets-these). The list also
+  lets chat use the main provider (`chat.llm.provider: main`) and go back;
+  `chat_main` in the same module says whether chat can, and the overview
+  returns it as `ai_chat_main`
+  ([`cloud-chat.md`](cloud-chat.md#llm-provider-the-main-provider)).
 
 ### Call sites with special rules
 
@@ -1084,7 +1129,10 @@ session analysis audit before routing.
 
 Chat does not use the `ai:` factory: the chat broker forwards the Anthropic
 Messages calls of the docker sandbox's CLI and of the kai-agent engine to one
-upstream, picked by `chat.llm.provider` (`anthropic`, `vertex` or `gateway`).
+upstream, picked by `chat.llm.provider` (`anthropic`, `vertex`, `gateway`, or
+`main`, which follows the main provider of the `ai:` section when it is
+Anthropic or Vertex; see
+[`cloud-chat.md`](cloud-chat.md#llm-provider-the-main-provider)).
 `gateway` sends them to an Anthropic-compatible endpoint the instance's owner
 runs (a LiteLLM proxy, a corporate AI gateway), so chat needs no egress to the
 model provider. It is behind the `chat_llm_gateway` rollout switch (ruling 5 of

@@ -69,6 +69,12 @@ effect. Admin mutations replayed through the secret broker are refused
 separately, with `admin_mutations_require_interactive_auth`, which is by
 design.
 
+A table your own data app declares is not a registration. The owner of a data
+app creates its app-owned tables themselves, by declaring them in the app's
+`agnes-config/tables.json` and deploying the draft, with no admin involved; do
+not send that to an admin or refuse it as an admin action. Registering a table
+from an upstream source is the admin action above.
+
 There is no tool here for managing users, group membership or grants —
 creating a user, adding somebody to a group, issuing a grant. Inspecting them
 is a different question: where `admin_*` tools are available,

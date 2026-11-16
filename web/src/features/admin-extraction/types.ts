@@ -33,6 +33,8 @@ export interface FactsInfo {
   docs_done?: number | null
   docs_total?: number | null
   orphans_swept?: number | null
+  coverage_docs_flagged?: number | null
+  coverage_rows_untied?: number | null
   facts_passes_total?: number | null
   facts_passes_running?: number | null
   facts_docs_per_hour?: number | null
@@ -132,9 +134,21 @@ export interface CompletenessRow {
   status: string
 }
 
+export interface UncoveredFolder {
+  drive_id: string
+  parent_id: string
+  parent_path: string
+  item_id: string
+  name: string
+  path: string
+  scoped_siblings: number
+  nested_scopes: number
+}
+
 export interface CompletenessBody {
   rows: CompletenessRow[]
   total: CompletenessRow
+  uncovered_folders?: UncoveredFolder[]
   provisional?: boolean
   cached?: boolean
   as_of?: string | null

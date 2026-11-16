@@ -73,7 +73,7 @@ Pick a registered table that holds one row per organisation, such as your CRM's 
   anyone.
 - **A skill or an organisational memory item is linked** to an organisation when it names exactly one row.
   The name has to be written whole and capitalised as on the list. A one-word name counts only with its legal
-  form, as in "Quillfeather, Inc.", or written with an inner capital, as in "TessaLoop", so a skill that says "heron
+  form, as in "Quillfeather, Inc." or "Quillfeather a.s.", or written with an inner capital, as in "TessaLoop", so a skill that says "heron
   sightings" is not linked to an account called Heron. A memory item's listed entities count however they're
   written.
 - **A name that matches two or more rows links to neither.** "Acme Ltd" and "Acme Inc" have the same name
@@ -93,6 +93,9 @@ may read:
   `"allow_disjoint": false`. As for any merge across collections, set `allow_disjoint` to `true` on each
   merge only after you've checked that the document really is about that organisation; until then the merge
   is refused. The sweep never merges these itself.
+
+A merge can take a document's organisation into a list row, but never merges a list row away, because each
+row stays its own Organisation. If two rows are the same organisation, correct the list.
 
 **Who sees them.** Someone sees the list's organisations only if they may read the list table, and then
 they see all of them. Someone who may read a memory item that mentions an organisation, but not the list,

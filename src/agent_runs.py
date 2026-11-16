@@ -198,6 +198,11 @@ FIX_ACTIONS: dict[str, tuple[str, str, str | None]] = {
     "wait_exhausted": ("retry", "Open the conversation — it may have finished", None),
     "human_input_timeout": ("retry", "Try again — nobody was there to answer", None),
     "start_deadline_passed": ("retry", "Try again — it waited too long to start and never ran", None),
+    "tool_budget_stalled": (
+        "retry",
+        "Open the conversation and reply to continue — the turn hit its tool-call budget",
+        None,
+    ),
 }
 
 
@@ -236,7 +241,7 @@ def fix_for(row: Mapping[str, Any], agent_id: str | None = None) -> dict[str, An
     if action is not None:
         kind, label, section = action
         href = builder(section) if kind == "section" else None
-        if kind == "retry" and row.get("error_code") == "wait_exhausted" and session:
+        if kind == "retry" and row.get("error_code") in ("wait_exhausted", "tool_budget_stalled") and session:
             return {"kind": "conversation", "label": label, "href": f"/chat?session={quote(str(session), safe='')}"}
         return {"kind": kind, "label": label, "href": href}
     if session:

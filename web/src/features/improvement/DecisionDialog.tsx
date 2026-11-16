@@ -1,4 +1,4 @@
-import { Button, FormGroup, Label, Select, Textarea } from '@keboola/design'
+import { Button, FormGroup, Label, Select, Textarea, ToggleGroup } from '@keboola/design'
 import { useState } from 'react'
 import { FactList, Note } from '../../patterns'
 import { DialogShell } from '../../patterns/DialogShell'
@@ -230,6 +230,31 @@ export function DecisionDialog({
             onTitleChange={(title) => set({ title })}
             onStatementChange={(statement) => set({ statement })}
           />
+          {(proposal.team_hint_choices ?? []).length > 0 && (
+            <FormGroup>
+              <Label id="imp-scope-choice">Suggested scope</Label>
+              <ToggleGroup
+                type="single"
+                aria-labelledby="imp-scope-choice"
+                aria-describedby="imp-scope-choice-help"
+                value={draft.scope}
+                disabled={busy}
+                onValueChange={(value: string) => value && set({ scope: value })}
+              >
+                <ToggleGroup.Item value={EVERYONE}>
+                  {effects ? 'No extra limit' : 'Everyone'}
+                </ToggleGroup.Item>
+                {(proposal.team_hint_choices ?? []).map((choice) => (
+                  <ToggleGroup.Item key={choice.id} value={GROUP_PREFIX + choice.id}>
+                    {choice.name}
+                  </ToggleGroup.Item>
+                ))}
+              </ToggleGroup>
+              <FormGroup.Help id="imp-scope-choice-help">
+                Hinted as one team's knowledge, and the author is in each of these groups.
+              </FormGroup.Help>
+            </FormGroup>
+          )}
           <FormGroup>
             <Label htmlFor="imp-scope">Scope</Label>
             <Select

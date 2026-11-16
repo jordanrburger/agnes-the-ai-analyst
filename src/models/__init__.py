@@ -16,6 +16,7 @@ from src.models.agent_credentials import AgentCredential
 from src.models.agent_exchanges import AgentChannel, AgentExchange, AgentExchangePolicy, AgentThreadWatch
 from src.models.agent_handoffs import AgentHandoff, AgentHandoffPermission
 from src.models.agent_execution_profiles import AgentExecutionProfile
+from src.models.computers import Computer, ComputerAssignment, ComputerLogin, ComputerRecording
 from src.models.agent_avatars import AgentAvatar
 from src.models.agent_instruction_revisions import AgentInstructionRevision
 from src.models.agent_pauses import AgentPause
@@ -42,6 +43,14 @@ from src.models.agents import (
     LlmUsage,
 )
 from src.models.artifact_access_requests import ArtifactAccessRequest
+from src.models.artifact_guests import (
+    ArtifactGuest,
+    ArtifactGuestChallenge,
+    ArtifactGuestEpoch,
+    ArtifactGuestInvite,
+)
+from src.models.artifact_ownership_transfers import ArtifactOwnershipTransfer
+from src.models.artifact_sheets import ArtifactSheetDraft, ArtifactSheetDraftChange
 from src.models.artifacts import (
     Artifact,
     ArtifactBlobDeletion,
@@ -114,7 +123,10 @@ from src.models.connections import ConnectionSecret, SourceConnection
 from src.models.data_app_collaborators import DataAppCollaborator
 from src.models.data_app_deployments import DataAppDeployment
 from src.models.data_app_files import DataAppFile
+from src.models.access_policy_writers import AccessPolicyWriter
+from src.models.data_app_jobs import DataAppJob, DataAppJobRun
 from src.models.data_app_tables import DataAppTable
+from src.models.data_app_path_usage_days import DataAppPathUsageDay
 from src.models.data_app_usage_days import DataAppUsageDay
 from src.models.data_apps import DataApp
 from src.models.knowledge_repositories import (
@@ -124,6 +136,7 @@ from src.models.knowledge_repositories import (
     KnowledgeRepositoryLink,
 )
 from src.models.knowledge_repository_leases import KnowledgeRepositoryLease
+from src.models.knowledge_repository_share_stops import KnowledgeRepositoryShareStop
 from src.models.data_packages import DataPackage, DataPackageTable, DataPackageTool
 from src.models.agent_action_policy import AgentActionTool
 from src.models.agent_connection_sign_ins import AgentConnectionSignIn
@@ -132,6 +145,7 @@ from src.models.design_systems import DesignSystem, DesignSystemVersion
 from src.models.export_watermarks import ExportWatermark
 from src.models.extraction import ExtractionRun
 from src.models.extraction_conditions import ExtractionCondition
+from src.models.extraction_coverage import ExtractionCoverage
 from src.models.graph_collection_stats import (
     EdgeCollectionMembership,
     NodeCollectionMembership,
@@ -139,8 +153,15 @@ from src.models.graph_collection_stats import (
     NodeCollectionTypeCounts,
 )
 from src.models.graph import Claim, Correction, Edge, Node, NodeAlias, NodeAliasFileSource, NodeAliasSource, IngestRun
-from src.models.graph_merge import GraphMergeLog, GraphMergeRetainedClaim
+from src.models.graph_merge import (
+    GraphKeepApart,
+    GraphMergeLog,
+    GraphMergeRetainedClaim,
+    NodeMatchKey,
+    NodeMatchKeySource,
+)
 from src.models.facts_llm_cache import FactsLlmCache
+from src.models.google_chat import GoogleChatBinding
 from src.models.google_group_sync_state import GoogleGroupSyncState
 from src.models.directory import OrgSource, UserOrgAttributes
 from src.models.source_access import (
@@ -152,8 +173,33 @@ from src.models.source_access import (
 from src.models.group_sync_state import GroupSyncState
 from src.models.home_layouts import HomeLayout
 from src.models.home_pins import HomePin
+from src.models.monitoring import (
+    MonitoringDeliveryReceipt,
+    MonitoringEvaluation,
+    MonitoringEvaluationRequest,
+    MonitoringFinding,
+    MonitoringFindingState,
+    MonitoringIndicator,
+    MonitoringSelection,
+    MonitoringSet,
+)
+from src.models.issue_connectors import (
+    IssueConnector,
+    IssueConnectorEvent,
+    IssueConnectorFeedState,
+    IssueConnectorLink,
+    IssueConnectorMessage,
+    IssueConnectorPerson,
+)
 from src.models.issue_reports import IssueComment, IssueCommentAttachment, IssueReport
-from src.models.issue_triage import IssueReleasedKey, IssueResponderMove, IssueTriage, IssueTriageRubric
+from src.models.support_pull_state import SupportPullState
+from src.models.issue_triage import (
+    IssueAnswerHold,
+    IssueReleasedKey,
+    IssueResponderMove,
+    IssueTriage,
+    IssueTriageRubric,
+)
 from src.models.jobs import Job
 from src.models.knowledge import (
     MemoryDomain,
@@ -240,11 +286,12 @@ from src.models.recipes import Recipe
 from src.models.semantic import DataPackageSemanticModel, SemanticModel, SemanticSource
 from src.models.semantic_annotations import SemanticAnnotation
 from src.models.semantic_coverage import ResourceSourceTag
+from src.models.semantic_dataset_links import SemanticDatasetLink
 from src.models.semantic_feedback import SemanticFeedback, SemanticFeedbackOccurrence, SemanticFeedbackVote
 from src.models.semantic_health_mutes import SemanticHealthMute
 from src.models.session_annotations import SessionAnnotation
 from src.models.session_facets import SessionFacet
-from src.models.session_failure_issues import SessionFailureIssue
+from src.models.session_failure_issues import SessionFailureIssue, SessionFailureIssueConversation
 from src.models.session_saved_views import SessionSavedView
 from src.models.session_taxonomy import SessionTaxonomyEvent, SessionTaxonomyNode
 from src.models.session_topic_findings import SessionTopicFinding
@@ -285,7 +332,7 @@ from src.models.telemetry import (
     UsageTurn,
     UserObservabilityView,
 )
-from src.models.teams import TeamsBindingCode, TeamsIdentity
+from src.models.teams import TeamsBindingCode, TeamsIdentity, TeamsThread
 from src.models.user_journey import UserJourneyState
 from src.models.user_memory_settings import UserMemorySetting
 from src.models.user_preferences import UserAgentApprovalLevel, UserPreference
@@ -342,9 +389,15 @@ from src.models.workflows import (
 from src.models.ui_preview_feedback import UiPreviewFeedback
 
 __all__ = [
+    "AccessPolicyWriter",
+    "AgentActionTool",
+    "AgentConnectionSignIn",
     "AgentSettingsChange",
     "GraphMergeLog",
     "GraphMergeRetainedClaim",
+    "GraphKeepApart",
+    "NodeMatchKey",
+    "NodeMatchKeySource",
     "Workflow",
     "WorkflowActivation",
     "WorkflowApproval",
@@ -392,10 +445,15 @@ __all__ = [
     "AgentHandoffPermission",
     "AgentThreadWatch",
     "AgentExecutionProfile",
+    "Computer",
+    "ComputerAssignment",
+    "ComputerLogin",
+    "ComputerRecording",
     "AgentContact",
     "AgentAvatar",
     "AgentPause",
     "AgentRunShadow",
+    "AgentPriorities",
     "AgentSettingsVersion",
     "AgentQuestion",
     "CantAnswerReport",
@@ -417,6 +475,11 @@ __all__ = [
     "Artifact",
     "ArtifactBlobDeletion",
     "ArtifactAccessRequest",
+    "ArtifactGuest",
+    "ArtifactGuestChallenge",
+    "ArtifactGuestEpoch",
+    "ArtifactGuestInvite",
+    "ArtifactOwnershipTransfer",
     "ArtifactCommentMention",
     "ArtifactCommentReply",
     "ArtifactCommentThread",
@@ -436,6 +499,8 @@ __all__ = [
     "ArtifactUserTag",
     "ArtifactVersion",
     "ArtifactWorkingCopy",
+    "ArtifactSheetDraft",
+    "ArtifactSheetDraftChange",
     "ArtifactWatch",
     "ArtifactWatchChannel",
     "ArtifactWebhook",
@@ -492,9 +557,13 @@ __all__ = [
     "KnowledgeRepositoryFile",
     "KnowledgeRepositoryLink",
     "KnowledgeRepositoryLease",
+    "KnowledgeRepositoryShareStop",
     "DataAppDeployment",
     "DataAppFile",
+    "DataAppJob",
+    "DataAppJobRun",
     "DataAppTable",
+    "DataAppPathUsageDay",
     "DataAppUsageDay",
     "DataPackage",
     "DataPackageSemanticModel",
@@ -507,6 +576,7 @@ __all__ = [
     "EdgeCollectionMembership",
     "ExportWatermark",
     "ExtractionCondition",
+    "ExtractionCoverage",
     "ExtractionRun",
     "Node",
     "NodeAlias",
@@ -536,10 +606,26 @@ __all__ = [
     "IssueCommentAttachment",
     "HomeLayout",
     "HomePin",
+    "MonitoringDeliveryReceipt",
+    "MonitoringEvaluation",
+    "MonitoringEvaluationRequest",
+    "MonitoringFinding",
+    "MonitoringFindingState",
+    "MonitoringIndicator",
+    "MonitoringSelection",
+    "MonitoringSet",
     "IssueReport",
+    "IssueConnector",
+    "IssueConnectorEvent",
+    "IssueConnectorFeedState",
+    "IssueConnectorLink",
+    "IssueConnectorMessage",
+    "IssueConnectorPerson",
+    "SupportPullState",
     "IssueReleasedKey",
     "IssueResponderMove",
     "IssueTriage",
+    "IssueAnswerHold",
     "IssueTriageRubric",
     "Job",
     "KnowledgeDigest",
@@ -608,6 +694,7 @@ __all__ = [
     "ResourceSourceTag",
     "ScriptRegistry",
     "SemanticAnnotation",
+    "SemanticDatasetLink",
     "SemanticFeedback",
     "SemanticFeedbackOccurrence",
     "SemanticFeedbackVote",
@@ -625,6 +712,7 @@ __all__ = [
     "SessionAnnotation",
     "SessionFacet",
     "SessionFailureIssue",
+    "SessionFailureIssueConversation",
     "SessionFacetEmbedding",
     "SessionProcessorState",
     "SessionSavedView",
@@ -701,5 +789,7 @@ __all__ = [
     "VoiceDtmfFailure",
     "VoiceOutboundCall",
     "TeamsIdentity",
+    "GoogleChatBinding",
     "TeamsBindingCode",
+    "TeamsThread",
 ]

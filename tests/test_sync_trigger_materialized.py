@@ -272,7 +272,6 @@ def test_run_sync_keboola_timeout_does_not_skip_materialized(tmp_path, monkeypat
     the next trigger."""
     import subprocess as _sp
 
-
     db_path = tmp_path / "system.duckdb"
     conn = migrated_system_db(str(db_path))
 
@@ -312,7 +311,7 @@ def test_run_sync_keboola_timeout_does_not_skip_materialized(tmp_path, monkeypat
     materialized_called = {"count": 0}
     orchestrator_called = {"count": 0}
 
-    def _spy_materialized(_conn, _bq, *, tables=None, source_type=None):
+    def _spy_materialized(_conn, _bq, *, tables=None, source_type=None, cancel_event=None):
         materialized_called["count"] += 1
         return {"materialized": ["m1"], "skipped": [], "errors": []}
 
@@ -355,7 +354,6 @@ def test_run_sync_runs_materialized_pass_on_bq_only_deployment(
     Post-fix: run_extractor_subprocess flag skips just the Keboola
     subprocess, and the materialized pass still fires."""
 
-
     db_path = tmp_path / "system.duckdb"
     conn = migrated_system_db(str(db_path))
 
@@ -380,7 +378,7 @@ def test_run_sync_runs_materialized_pass_on_bq_only_deployment(
     materialized_called = {"count": 0}
     orchestrator_called = {"count": 0}
 
-    def _spy_materialized_pass(_conn, _bq, *, tables=None, source_type=None):
+    def _spy_materialized_pass(_conn, _bq, *, tables=None, source_type=None, cancel_event=None):
         materialized_called["count"] += 1
         return {"materialized": ["m1"], "skipped": [], "errors": []}
 
@@ -420,7 +418,6 @@ def test_run_sync_result_sink_captures_materialized_summary(tmp_path, monkeypatc
     server logs) so `app.worker.kinds._run_data_refresh` can thread it
     into `GET /api/jobs/{id}`'s stored result."""
 
-
     db_path = tmp_path / "system.duckdb"
     conn = migrated_system_db(str(db_path))
     repo = TableRegistryRepository(conn)
@@ -444,7 +441,7 @@ def test_run_sync_result_sink_captures_materialized_summary(tmp_path, monkeypatc
         "errors": [],
     }
 
-    def _spy_materialized_pass(_conn, _bq, *, tables=None, source_type=None):
+    def _spy_materialized_pass(_conn, _bq, *, tables=None, source_type=None, cancel_event=None):
         return fake_summary
 
     class _OrchStub:

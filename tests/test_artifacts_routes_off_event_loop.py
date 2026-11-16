@@ -34,7 +34,11 @@ def _routers():
     ]
 
 
-_BODY_STREAMING_HANDLERS = {"/api/artifacts/imports"}
+_BODY_STREAMING_HANDLERS = {
+    "/api/artifacts/imports",
+    "/api/artifacts/{artifact_id}/comment-images",
+    "/api/artifacts/{artifact_id}/comments/{thread_id}/images/{sha256}",
+}
 
 
 def test_main_origin_artifact_handlers_are_sync():
@@ -48,23 +52,28 @@ def test_main_origin_artifact_handlers_are_sync():
 
 
 def test_reader_host_async_handlers_are_only_the_body_readers():
+    from fastapi.routing import APIRoute
+
     from app.api import artifacts_reader
 
     still_async = sorted(
         route.endpoint.__name__
         for route in artifacts_reader.router.routes
-        if inspect.iscoroutinefunction(getattr(route, "endpoint", None))
+        if isinstance(route, APIRoute) and inspect.iscoroutinefunction(getattr(route, "endpoint", None))
     )
     # These await the request body, then run their service call through
     # asyncio.to_thread — see each handler.
     assert still_async == [
         "artifact_asset",
+        "comment_image",
         "comment_status",
         "create_comment",
         "create_form_response",
         "data_filtered_run",
         "engagement_report",
+        "presence_visibility",
         "reply",
+        "upload_comment_image",
     ]
 
 

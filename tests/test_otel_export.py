@@ -713,15 +713,16 @@ def test_summarize_sse_reassembles_text_and_tool_use():
     assert summary["blocks"][1]["input"] == {"cmd": "ls"}
 
 
-def test_summarize_sse_reads_an_in_band_error_type_and_never_its_message():
+def test_summarize_sse_reads_an_in_band_error_type_and_a_bounded_message():
     body = (
         'event: message_start\ndata: {"type":"message_start","message":{"model":"m"}}\n\n'
         'event: error\ndata: {"type":"error","error":{"type":"rate_limit_error","message":"PROMPT TEXT"}}\n\n'
     ).encode()
     summary = otel.summarize_completion(body, "text/event-stream")
     assert summary["error_type"] == "rate_limit_error"
-    assert "PROMPT TEXT" not in json.dumps(summary)
+    assert summary["error_message"] == "PROMPT TEXT"
     assert otel.sse_error_type(body) == "rate_limit_error"
+    assert otel.sse_error_message(body) == "PROMPT TEXT"
 
 
 def test_summarize_sse_bounds_an_unshaped_error_type_and_ignores_clean_streams():
@@ -1488,7 +1489,7 @@ def _workflow_run_row(**over):
 
 @pytest.fixture
 def workflows_on(monkeypatch):
-    monkeypatch.setattr("app.instance_config.get_agent_workflows_enabled", lambda: True)
+    monkeypatch.setattr("app.instance_config.get_agent_workflows_works", lambda: True)
 
 
 def test_workflow_run_span_carries_only_allowlisted_attributes(otel_exporter, workflows_on):
@@ -1577,7 +1578,7 @@ def test_nothing_is_emitted_or_queried_while_otlp_is_not_configured():
 def test_nothing_is_emitted_while_the_workflows_switch_is_off(otel_exporter, monkeypatch):
     from src.workflows.engine import telemetry
 
-    monkeypatch.setattr("app.instance_config.get_agent_workflows_enabled", lambda: False)
+    monkeypatch.setattr("app.instance_config.get_agent_workflows_works", lambda: False)
     engine = _RowsEngine([_workflow_run_row(state="cancelled")])
     telemetry.runs_finished(engine, ["wfr_1"])
     assert engine.connects == 0
