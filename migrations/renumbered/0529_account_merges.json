@@ -40,7 +40,8 @@
     "0566_monitored_indicators",
     "0567_artifact_text_edits",
     "0568_artifact_edit_details",
-    "0569_render_jobs"
+    "0569_render_jobs",
+    "0570_artifact_composed_parts"
   ],
-  "stamp": "0570_account_merges"
+  "stamp": "0571_account_merges"
 }

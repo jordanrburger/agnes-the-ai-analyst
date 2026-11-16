@@ -431,8 +431,28 @@ What Agnes answers for every Artifact edit, computed by the server: the version 
 _Avoid_: summary, confirmation, "design check"
 
 **Outline** (of an Artifact version):
-The list of editable text spans of one version of an HTML Artifact, each with its text as a reader sees it and an id that a Text edit can use instead of the text; any reader may list it. Not the section outline of a Markdown Page.
+The list of editable text spans of one version of an HTML Artifact, each with its text as a reader sees it and an id that a Text edit can use instead of the text; any reader may list it. For a Composed artifact it lists the blocks with their ids, the Static datasets and the Parts with their fingerprints. Not the section outline of a Markdown Page.
 _Avoid_: table of contents, structure
+
+**Composed artifact**:
+An HTML Artifact whose versions are published as Parts (design, behaviour, content and data) that Agnes compiles into the page readers get, so words, numbers and look can change separately. Its reading Markdown is derived by Agnes, never written by the author.
+_Avoid_: template, layered artifact, structured artifact
+
+**Part** (of a composed artifact):
+One of the four pieces of a Composed artifact version: the design (CSS, optionally on a pinned design system), the behaviour (the page script), the content (tagged text with block ids) or one Static dataset. Each is stored by its fingerprint and shared by the versions that use the same bytes.
+_Avoid_: layer, component, section
+
+**Manifest** (of a composed version):
+The record of which Parts make up one Composed artifact version, with their fingerprints, the design system it pins, the compiler and the fingerprint of the compiled page.
+_Avoid_: bundle (a design system's file), index
+
+**Lock the look**:
+The owner's setting on a Composed artifact that refuses every new version whose design or behaviour Part differs from the locked ones, on every publish path, until the owner unlocks it. It does not freeze how the page looks: text and data can still change it.
+_Avoid_: freeze, final (a final artifact refuses every change)
+
+**Static dataset**:
+A named JSON table stored as a Part of a Composed artifact version and embedded in its page, which charts and the page script read with `Agnes.dataset(name)`. Every reader of the artifact can read it, like its text. Not live data: it changes only with a new version.
+_Avoid_: query, live data, snapshot
 
 **Revision properties**:
 A small flat map of an author's own fields attached to one revision of an Artifact home page or Page, such as a kind, a language or tags. They are replaced as a whole with each revision and describe it; they grant no access and do not change lifecycle, approval or search. Not the Attributes of a Knowledge Graph Entity.

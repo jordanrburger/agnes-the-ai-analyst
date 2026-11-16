@@ -8,11 +8,13 @@ from app.auth.agent_management import person_agent_credential
 from app.auth.dependencies import (
     get_current_user,
     require_human_credential,
+    require_own_person_credential,
     require_session_or_user_pat,
     require_session_token,
 )
 
 SWITCH = "agent_surface_parity"
+DISABLED_CODE = "agent_surface_parity_disabled"
 
 Gate = Callable[[Request, dict], dict]
 
@@ -21,6 +23,11 @@ def enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value(SWITCH))
+
+
+def require_enabled() -> None:
+    if not enabled():
+        raise HTTPException(status_code=404, detail={"code": DISABLED_CODE})
 
 
 def parity_gate(off: Gate, on: Gate) -> Callable[..., dict]:
@@ -50,3 +57,5 @@ def human_person_credential(request: Request, user: dict) -> dict:
 
 
 require_human_credential_to_raise = parity_gate(require_session_token, human_person_credential)
+require_session_or_person_credential = parity_gate(require_session_token, person_agent_credential)
+require_session_or_own_person_credential = parity_gate(require_session_token, require_own_person_credential)

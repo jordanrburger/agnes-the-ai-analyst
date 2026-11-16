@@ -287,6 +287,7 @@ _ARTIFACT_REFS: tuple[Ref, ...] = (
     _handler("artifact_access_ends", "target_id", "artifact_user_ends"),
     *_moves("artifact_access_ends", "set_by"),
     *_moves("artifact_webhooks", "created_by"),
+    *_moves("artifact_look_locks", "locked_by_user_id"),
     *_moves("design_system_versions", "author_user_id"),
     *_moves("content_system_example_imports", "imported_by"),
     *_moves("data_apps", "owner_user_id"),

@@ -6,7 +6,7 @@ import {
   rowStatus,
   type AgentIndexRow,
 } from '../agents-list/model'
-import { STATUS_WORDS } from '../../patterns/statusWords'
+import { STATUS_WORDS, TASK_WAITING_END } from '../../patterns/statusWords'
 import { nextRunWords } from '../agents-list/when'
 import type { ScheduleRow } from '../agent-schedules/types'
 import type { ConversationArtifact } from '../chat/model'
@@ -104,6 +104,11 @@ function nextRunAt(schedules: readonly ScheduleRow[]): string | null {
   )
 }
 
+export function waitingOnHandoff(agent: AgentIndexRow, schedules: readonly ScheduleRow[]): boolean {
+  if (rowStatus(agent) || isUnpublished(agent)) return false
+  return schedules.some((s) => s.last_run?.end_reason === TASK_WAITING_END)
+}
+
 export const withLiveWork = (agent: AgentIndexRow, working: boolean): AgentIndexRow =>
   working && !agent.running ? { ...agent, running: true } : agent
 
@@ -119,7 +124,11 @@ export function statusLine(
   }
   const draft = isUnpublished(agent) ? STATUS_WORDS.draft : null
   if (compact) return rowStatus(agent)?.label ?? draft ?? ''
-  const word = rowStatus(agent) ? agentStatusLabel(agent) : draft
+  const word = waitingOnHandoff(agent, schedules)
+    ? STATUS_WORDS.waiting
+    : rowStatus(agent)
+      ? agentStatusLabel(agent)
+      : draft
   const next = nextRunAt(schedules)
   const when = next ? nextRunWords(next, now) : ''
   return [word, when || null].filter(Boolean).join(' · ')
