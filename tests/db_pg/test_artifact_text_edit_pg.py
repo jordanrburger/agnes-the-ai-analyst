@@ -1,0 +1,275 @@
+from __future__ import annotations
+
+import threading
+
+import pytest
+
+from src.artifacts.errors import ArtifactError
+from tests.db_pg.test_artifact_import_pg import (  # noqa: F401
+    _artifacts_env,
+    _auth,
+    _one,
+    _pg,
+    _service,
+    _sql,
+    fake_store,
+)
+
+pytestmark = pytest.mark.pg_only
+
+OWNER = {"id": "analyst1", "agent_id": None, "level": "owner"}
+HTML = (
+    "<!doctype html><html><head><style>h1{color:#123}</style><script>const k='Q3';</script></head>"
+    "<body><h1>Q3 revenue</h1><p>EMEA total: 4.1M</p></body></html>"
+)
+COMPANION = "# Q3 revenue\n\nEMEA total: 4.1M\n"
+EDIT = [{"old_text": "EMEA total: 4.1M", "new_text": "EMEA total: 4.3M"}]
+
+
+@pytest.fixture
+def store(request):
+    return request.getfixturevalue("fake_store")
+
+
+def _switch(monkeypatch, on: bool = True) -> None:
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(
+        switches,
+        "switch_value",
+        lambda name: on if name == "artifact_content_and_design_separation" else real(name),
+    )
+
+
+def _env(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    _switch(monkeypatch)
+    return seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+
+
+def _create(c, tok, **content) -> str:
+    made = c.post("/api/artifacts", json=content or {"html": HTML, "markdown_source": COMPANION}, headers=tok)
+    assert made.status_code == 201, made.text
+    return made.json()["id"]
+
+
+def _edit(aid: str, *, base: int = 1, key: str = "key-1", replacements=None, actor=OWNER):
+    from src.artifacts.text_edit import TextEditor
+
+    return TextEditor(_service()).edit(
+        actor=actor,
+        artifact_id=aid,
+        base_version=base,
+        replacements=EDIT if replacements is None else replacements,
+        idempotency_key=key,
+    )
+
+
+def _live(aid: str) -> int:
+    return _one("SELECT count(*) FROM artifact_versions WHERE artifact_id = :a AND state = 'live'", a=aid)
+
+
+def _receipts(aid: str) -> int:
+    return _one("SELECT count(*) FROM artifact_text_edits WHERE artifact_id = :a", a=aid)
+
+
+def _stored(aid: str, number: int, column: str) -> str:
+    row = _service().repo.get_version(aid, number)
+    return _service().store.get_bytes(row[column]).decode("utf-8")
+
+
+def _editor(aid: str):
+    from src.repositories import artifacts_repo, users_repo
+
+    users_repo().create(id="editor1", email="editor@test.com", name="Editor")
+    repo = artifacts_repo()
+
+    def grant(levels: dict) -> None:
+        with repo.engine.begin() as conn:
+            repo.replace_user_grants(conn, aid, levels, actor_id="analyst1")
+
+    grant({"editor1": "manage"})
+    return {"id": "editor1", "agent_id": None}, grant
+
+
+def test_the_route_publishes_only_the_text_change_and_is_gone_when_the_switch_is_off(
+    state_backend, seeded_app_both, monkeypatch
+):
+    c, tok = _env(state_backend, seeded_app_both, monkeypatch)
+    aid = _create(c, tok)
+    url = f"/api/artifacts/{aid}/text-edits"
+
+    response = c.post(url, json={"base_version": 1, "replacements": EDIT, "idempotency_key": "route-1"}, headers=tok)
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert (body["published_version"], body["companion"], body["replayed"]) == (2, "patched", False)
+    assert "has not been checked" in body["notice"]
+    assert _stored(aid, 2, "html_key") == HTML.replace("4.1M", "4.3M")
+    assert _stored(aid, 2, "source_key") == COMPANION.replace("4.1M", "4.3M")
+    assert _service().repo.get_version(aid, 2)["note"] == "Text edit: 1 replacement"
+    empty = c.post(url, json={"base_version": 2, "replacements": [], "idempotency_key": "route-2"}, headers=tok)
+    assert empty.status_code == 422
+    _switch(monkeypatch, on=False)
+    off = c.post(url, json={"base_version": 2, "replacements": EDIT, "idempotency_key": "route-3"}, headers=tok)
+    assert off.status_code == 404
+    assert off.json()["detail"]["error"] == "artifact_content_and_design_separation_disabled"
+    assert _live(aid) == 2
+
+
+def test_a_retry_after_a_lost_response_replays_the_first_result_even_after_newer_versions(
+    state_backend, seeded_app_both, monkeypatch
+):
+    from src.artifacts.text_edit import TextEditor
+
+    c, tok = _env(state_backend, seeded_app_both, monkeypatch)
+    aid = _create(c, tok)
+    real = TextEditor._answer
+    lost = {"armed": True}
+
+    def lose_the_response(self, *args, **kwargs):
+        if lost["armed"] and not kwargs.get("replayed"):
+            lost["armed"] = False
+            raise RuntimeError("connection dropped")
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(TextEditor, "_answer", lose_the_response)
+    with pytest.raises(RuntimeError):
+        _edit(aid)
+    newer = c.post(f"/api/artifacts/{aid}/versions", json={"html": HTML, "base_version": 2}, headers=tok)
+    assert newer.status_code == 201, newer.text
+
+    again = _edit(aid)
+
+    assert (again["published_version"], again["replayed"]) == (2, True)
+    assert _live(aid) == 3 and _receipts(aid) == 1
+
+
+def test_the_same_key_with_a_different_request_is_a_conflict(state_backend, seeded_app_both, monkeypatch):
+    c, tok = _env(state_backend, seeded_app_both, monkeypatch)
+    aid = _create(c, tok)
+    assert _edit(aid)["published_version"] == 2
+
+    with pytest.raises(ArtifactError) as refused:
+        _edit(aid, base=2, replacements=[{"old_text": "Q3 revenue", "new_text": "Q4 revenue"}])
+
+    assert (refused.value.code, refused.value.status) == ("idempotency_conflict", 409)
+    assert _live(aid) == 2 and _receipts(aid) == 1
+
+
+def test_concurrent_requests_with_the_same_key_publish_one_version(state_backend, seeded_app_both, monkeypatch, store):
+    c, tok = _env(state_backend, seeded_app_both, monkeypatch)
+    aid = _create(c, tok)
+    uploading, release = threading.Event(), threading.Event()
+    real = store.put_bytes
+
+    def held(key, data, md5):
+        if key.endswith("/v2/index.html"):
+            uploading.set()
+            assert release.wait(30)
+        return real(key, data, md5)
+
+    monkeypatch.setattr(store, "put_bytes", held)
+    out: dict = {}
+
+    def first() -> None:
+        try:
+            out["value"] = _edit(aid)
+        except Exception as exc:  # noqa: BLE001
+            out["error"] = exc
+
+    worker = threading.Thread(target=first)
+    worker.start()
+    try:
+        assert uploading.wait(30)
+        with pytest.raises(ArtifactError) as busy:
+            _edit(aid)
+        assert busy.value.code == "publish_in_progress"
+    finally:
+        release.set()
+        worker.join(30)
+
+    assert out["value"]["published_version"] == 2, out
+    assert _edit(aid)["replayed"] is True
+    assert _live(aid) == 2 and _receipts(aid) == 1
+
+
+@pytest.mark.parametrize("stop", ["plan", "upload"])
+def test_access_revoked_before_the_publish_transaction_publishes_nothing(
+    stop, state_backend, seeded_app_both, monkeypatch, store
+):
+    from src.artifacts import text_edit
+
+    c, tok = _env(state_backend, seeded_app_both, monkeypatch)
+    aid = _create(c, tok)
+    editor, grant = _editor(aid)
+    if stop == "plan":
+        real_plan = text_edit.plan
+
+        def revoke_after_plan(*args, **kwargs):
+            out = real_plan(*args, **kwargs)
+            grant({})
+            return out
+
+        monkeypatch.setattr(text_edit, "plan", revoke_after_plan)
+    else:
+        real_put = store.put_bytes
+
+        def revoke_on_upload(key, data, md5):
+            if key.endswith("/v2/index.html"):
+                grant({})
+            return real_put(key, data, md5)
+
+        monkeypatch.setattr(store, "put_bytes", revoke_on_upload)
+
+    with pytest.raises(ArtifactError) as refused:
+        _edit(aid, actor=editor)
+
+    assert refused.value.status in {403, 404}
+    assert _live(aid) == 1 and _receipts(aid) == 0
+
+
+def test_the_switch_turned_off_during_the_upload_publishes_nothing(state_backend, seeded_app_both, monkeypatch, store):
+    c, tok = _env(state_backend, seeded_app_both, monkeypatch)
+    aid = _create(c, tok)
+    real_put = store.put_bytes
+
+    def switch_off_on_upload(key, data, md5):
+        if key.endswith("/v2/index.html"):
+            _switch(monkeypatch, on=False)
+        return real_put(key, data, md5)
+
+    monkeypatch.setattr(store, "put_bytes", switch_off_on_upload)
+
+    with pytest.raises(ArtifactError) as refused:
+        _edit(aid)
+
+    assert refused.value.code == "artifact_content_and_design_separation_disabled"
+    assert _live(aid) == 1 and _receipts(aid) == 0
+
+
+def test_a_pinned_head_is_reported_as_what_readers_still_see(state_backend, seeded_app_both, monkeypatch):
+    c, tok = _env(state_backend, seeded_app_both, monkeypatch)
+    aid = _create(c, tok)
+    _service().set_head(actor=OWNER, artifact_id=aid, mode="pinned", number=1)
+
+    saved = _edit(aid)
+
+    assert (saved["published_version"], saved["head_version"], saved["pinned_head"]) == (2, 1, 1)
+
+
+def test_final_artifacts_and_versions_that_are_not_html_are_refused(state_backend, seeded_app_both, monkeypatch):
+    c, tok = _env(state_backend, seeded_app_both, monkeypatch)
+    final = _create(c, tok)
+    _sql("UPDATE artifacts SET status = 'final' WHERE id = :a", a=final)
+    markdown = _create(c, tok, markdown="# Q3 revenue\n\nEMEA total: 4.1M\n")
+
+    with pytest.raises(ArtifactError) as frozen:
+        _edit(final)
+    with pytest.raises(ArtifactError) as not_html:
+        _edit(markdown)
+
+    assert (frozen.value.code, frozen.value.status) == ("finalized", 409)
+    assert (not_html.value.code, not_html.value.status) == ("not_an_html_version", 409)
+    assert _live(final) == 1 and _live(markdown) == 1
