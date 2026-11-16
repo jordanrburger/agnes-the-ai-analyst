@@ -360,9 +360,6 @@ SWEEP: dict[str, SweptFlag] = {
         surface_needs_on=("artifacts",),
     ),
     "workflow_shared_agents": SweptFlag(("features", "workflow_shared_agents"), surface_needs_on=("agent_workflows",)),
-    "workflow_version_test_runs": SweptFlag(
-        ("features", "workflow_version_test_runs"), surface_needs_on=("agent_workflows",)
-    ),
     "agnes_features": SweptFlag(
         ("features", "agnes_features"),
         (StatusProbe("analyst_a", "/api/agnes-features", (404,), (200,)),),

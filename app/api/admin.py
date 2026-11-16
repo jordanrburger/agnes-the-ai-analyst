@@ -10882,16 +10882,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Needs agent_workflows. OFF by default. Off: the action does not exist. Read on every call."
             ),
         },
-        "workflow_version_test_runs": {
-            "kind": "bool",
-            "default": _flag_default("features", "workflow_version_test_runs", False),
-            "hint": (
-                "Workflow test runs of any saved version: the owner and the workflow's Editors test any saved "
-                "version, not only the active one; reads run for real, writes are simulated. Needs "
-                "agent_workflows. OFF by default. Off: only the owner tests, and only the active version. "
-                "Read on every request."
-            ),
-        },
         "workflow_phone_calls": {
             "kind": "bool",
             "default": _flag_default("features", "workflow_phone_calls", False),

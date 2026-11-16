@@ -62,9 +62,8 @@ class TestRunStart(RunStart):
     version: int | None = Field(
         default=None,
         ge=1,
-        description="A saved version to test instead of the active one, while the workflow_version_test_runs "
-        "switch is on. Its readiness check must show no problem except the data-sharing acknowledgements. "
-        "Not combined with from_step, seed_run_id or replay_run_id.",
+        description="A saved version to test instead of the active one. Its readiness check must show no problem "
+        "except the data-sharing acknowledgements. Not combined with from_step, seed_run_id or replay_run_id.",
     )
 
 

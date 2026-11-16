@@ -47,18 +47,12 @@ def svc(state_backend, pg_engine):
 def switch(monkeypatch):
     from app import switches
 
-    state = {"versions": False}
     real = switches.switch_value
-
-    def value(name, *a, **k):
-        if name == "agent_workflows":
-            return True
-        if name == "workflow_version_test_runs":
-            return state["versions"]
-        return real(name, *a, **k)
-
-    monkeypatch.setattr(switches, "switch_value", value)
-    return state
+    monkeypatch.setattr(
+        switches,
+        "switch_value",
+        lambda name, *a, **k: True if name == "agent_workflows" else real(name, *a, **k),
+    )
 
 
 def _token(user_id: str) -> dict:
@@ -100,11 +94,6 @@ def test_owner_and_editor_test_a_saved_version_on_a_snapshot_only_test_runs_use(
     owner, editor = _token(OWNER), _token(OTHER)
     path = f"/api/workflows/{aid}/test-runs"
 
-    off = client.post(path, json={"version": 2}, headers=owner)
-    assert (off.status_code, off.json()["detail"]["error"]) == (409, "feature_disabled")
-    assert client.get(f"/api/workflows/{aid}", headers=owner).json()["can_test_versions"] is False
-
-    switch["versions"] = True
     started = client.post(path, json={"version": 2, "idempotency_key": "k1"}, headers=owner)
     assert started.status_code == 201, started.text
     run = started.json()
@@ -154,7 +143,6 @@ def test_a_version_with_a_blocker_or_combined_with_a_seed_is_refused(svc, seeded
         note=None,
         artifacts_service=svc,
     )
-    switch["versions"] = True
     owner = _token(OWNER)
     path = f"/api/workflows/{aid}/test-runs"
 

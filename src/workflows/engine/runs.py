@@ -91,14 +91,8 @@ def _require_owner(workflow: dict[str, Any], caller_user_id: str, principal: Any
         raise RunRefused("not_owner", "only the workflow's owner starts a run", 403)
 
 
-def version_tests_on() -> bool:
-    from app.instance_config import get_workflow_version_test_runs_enabled
-
-    return get_workflow_version_test_runs_enabled()
-
-
 def may_test_versions(user: Any, workflow: dict[str, Any] | None, caller_user_id: str) -> bool:
-    if workflow is None or not version_tests_on():
+    if workflow is None:
         return False
     try:
         _require_tester(workflow, caller_user_id, user, editors=True)
@@ -235,17 +229,12 @@ def start_test_run(
     from src.workflows import service as workflow_service
 
     workflow = _workflow(artifact_id)
-    versions_on = version_tests_on()
     plain = from_step is None and seed_run_id is None and replay_run_id is None
-    if version_number is not None and not versions_on:
-        raise RunRefused(
-            "feature_disabled", "a test run of a version that is not active is switched off on this instance"
-        )
     if version_number is not None and not plain:
         raise RunRefused(
             "invalid_request", "version cannot be combined with from_step, seed_run_id or replay_run_id", 422
         )
-    _require_tester(workflow, caller_user_id, user, editors=versions_on and plain)
+    _require_tester(workflow, caller_user_id, user, editors=plain)
     current = workflow_activations_repo().get_active(artifact_id)
     if version_number is not None and (current is None or int(current["version_number"]) != version_number):
         return _start_version_test(
@@ -255,7 +244,7 @@ def start_test_run(
             idempotency_key=idempotency_key,
             input_value=input_value,
         )
-    if current is None and versions_on and plain:
+    if current is None and plain:
         raise RunRefused("not_activated", "this workflow has no active version; name a saved version to test")
     activation = _active(artifact_id)
     if (from_step is None) != (seed_run_id is None):
@@ -647,5 +636,4 @@ __all__ = [
     "runs_exist",
     "start_run",
     "start_test_run",
-    "version_tests_on",
 ]
