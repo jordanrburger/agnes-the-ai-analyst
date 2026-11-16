@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 from src.artifacts.errors import ArtifactError
@@ -12,7 +13,14 @@ _ENTITIES = {"&": "&amp;", "<": "&lt;", ">": "&gt;", "[": "&#91;", "]": "&#93;",
 _BACKSLASHED = frozenset("`*_|~")
 _IGNORED_ATTRS = frozenset({("heading_open", "id")})
 
-Structure = tuple[list[tuple[Any, ...]], list[str], str]
+_INLINE_TAG = re.compile(r"<(/?)([A-Za-z][A-Za-z0-9-]*)")
+_VOID = frozenset(
+    {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
+)
+_BREAKS = frozenset({"softbreak", "hardbreak"})
+_SPACE = " \t"
+
+Structure = tuple[list[tuple[Any, ...]], list[str], str, list[tuple[bool, bool]]]
 
 
 def conflict(index: int, reason: str, message: str) -> ArtifactError:
@@ -46,19 +54,37 @@ def escape_strict(value: str) -> str:
     return "".join(entity(char) for char in lead) + escaped + "".join(entity(char) for char in trail)
 
 
+def _inline_depth(open_tags: list[str], content: str) -> None:
+    matched = _INLINE_TAG.match(content)
+    if matched is None:
+        return
+    name = matched.group(2).lower()
+    if matched.group(1):
+        if name in open_tags:
+            del open_tags[len(open_tags) - 1 - open_tags[::-1].index(name) :]
+        return
+    if name not in _VOID and not content.rstrip().endswith("/>"):
+        open_tags.append(name)
+
+
 def structure(text: str) -> Structure:
     from src.artifacts.builder import make_markdown
 
     env: dict[str, Any] = {}
-    tokens = make_markdown(math=True).parse(text, env)
+    tokens = make_markdown(sized_images=True, math=True).parse(text, env)
     shape: list[tuple[Any, ...]] = []
     texts: list[str] = []
+    edges: list[tuple[bool, bool]] = []
 
     def walk(sequence: list[Any], depth: int) -> None:
-        for token in sequence:
-            if token.type == "text":
+        open_tags: list[str] = []
+        for position, token in enumerate(sequence):
+            if token.type == "text" and not open_tags:
                 shape.append(("text", depth))
                 texts.append(token.content)
+                before = sequence[position - 1].type if position > 0 else None
+                after = sequence[position + 1].type if position + 1 < len(sequence) else None
+                edges.append((before is None or before in _BREAKS, after is None or after in _BREAKS))
             else:
                 attrs = tuple(
                     sorted(
@@ -69,11 +95,24 @@ def structure(text: str) -> Structure:
                 )
                 content = None if token.type == "inline" else token.content
                 shape.append((token.type, token.tag, token.nesting, token.markup, token.info, attrs, content, depth))
+            if token.type == "html_inline":
+                _inline_depth(open_tags, token.content)
             if token.children:
                 walk(token.children, depth + 1)
 
     walk(tokens, 0)
-    return shape, texts, json.dumps(env.get("references", {}), sort_keys=True, default=str)
+    return shape, texts, json.dumps(env.get("references", {}), sort_keys=True, default=str), edges
+
+
+def _normalised(texts: list[str], edges: list[tuple[bool, bool]]) -> list[str]:
+    result: list[str] = []
+    for content, (lead, trail) in zip(texts, edges):
+        if lead:
+            content = content.lstrip(_SPACE)
+        if trail:
+            content = content.rstrip(_SPACE)
+        result.append(content)
+    return result
 
 
 def occurrences(text: str, needle: str) -> list[int]:
@@ -104,10 +143,10 @@ def _expected(texts: list[str], pairs: list[tuple[str, str]]) -> list[str] | Non
 
 
 def _changed_as_expected(before: Structure, after: Structure, pairs: list[tuple[str, str]]) -> bool:
-    if before[0] != after[0] or before[2] != after[2]:
+    if before[0] != after[0] or before[2] != after[2] or before[3] != after[3]:
         return False
     expected = _expected(before[1], pairs)
-    return expected is not None and expected == after[1]
+    return expected is not None and _normalised(expected, before[3]) == _normalised(after[1], after[3])
 
 
 def patch_companion(text: str, pairs: list[tuple[str, str]]) -> str:
