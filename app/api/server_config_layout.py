@@ -3,6 +3,8 @@ from __future__ import annotations
 import re
 from typing import TypedDict
 
+from app.switches import switch_value
+
 
 class _Field(TypedDict, total=False):
     label: str
@@ -280,6 +282,10 @@ CARDS: list[_Card] = [
         "items": ["Initial workspace moved"],
     },
 ]
+
+CARD_SWITCHES: dict[str, str] = {
+    "google-group-source-section": "google_group_source",
+}
 
 FIELDS: dict[str, _Field] = {
     "chat.max_message_chars": {
@@ -7945,3 +7951,8 @@ def setting_label(key: str) -> str:
 def setting_path(key: str) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", key.lower())
     return f"/admin/server-config/{FIELDS[key]['area']}#setting-{slug}"
+
+
+def card_shown(card_id: str) -> bool:
+    switch = CARD_SWITCHES.get(card_id)
+    return switch is None or bool(switch_value(switch))
