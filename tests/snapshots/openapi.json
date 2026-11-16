@@ -40847,6 +40847,17 @@
             "title": "Kind",
             "type": "string"
           },
+          "logo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logo"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -40930,6 +40941,17 @@
           "attached": {
             "title": "Attached",
             "type": "boolean"
+          },
+          "logo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logo"
           },
           "name": {
             "title": "Name",
@@ -68832,7 +68854,7 @@
           "on": {
             "anyOf": [
               {
-                "pattern": "^(node|src|dst|edge)$",
+                "pattern": "^(node|src|dst|edge|far|via)$",
                 "type": "string"
               },
               {
@@ -68892,6 +68914,17 @@
           "no_value": {
             "title": "No Value",
             "type": "integer"
+          },
+          "no_via": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "No Via"
           },
           "provisional": {
             "anyOf": [
@@ -68954,7 +68987,7 @@
           "node": {
             "anyOf": [
               {
-                "pattern": "^(src|dst)$",
+                "pattern": "^(src|dst|far)$",
                 "type": "string"
               },
               {
@@ -68966,7 +68999,7 @@
           "on": {
             "anyOf": [
               {
-                "pattern": "^(node|src|dst|edge)$",
+                "pattern": "^(node|src|dst|edge|far|via)$",
                 "type": "string"
               },
               {
@@ -69028,6 +69061,17 @@
             ],
             "title": "Groups"
           },
+          "groups_overlap": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Groups Overlap"
+          },
           "groups_truncated": {
             "anyOf": [
               {
@@ -69068,6 +69112,17 @@
           "no_value": {
             "title": "No Value",
             "type": "integer"
+          },
+          "no_via": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "No Via"
           },
           "provisional": {
             "anyOf": [
@@ -69299,6 +69354,14 @@
               }
             ]
           },
+          "row_attributes": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 5,
+            "title": "Row Attributes",
+            "type": "array"
+          },
           "rows_after": {
             "anyOf": [
               {
@@ -69346,6 +69409,16 @@
               }
             ],
             "title": "Type"
+          },
+          "via": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GraphAggregateVia"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -69369,6 +69442,18 @@
               }
             ],
             "title": "Aliases"
+          },
+          "attributes": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attributes"
           },
           "dst": {
             "anyOf": [
@@ -69440,6 +69525,52 @@
           "id"
         ],
         "title": "GraphAggregateRow",
+        "type": "object"
+      },
+      "GraphAggregateVia": {
+        "additionalProperties": false,
+        "properties": {
+          "edge_type": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Edge Type",
+            "type": "string"
+          },
+          "far_id": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Far Id"
+          },
+          "far_type": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Far Type"
+          },
+          "from": {
+            "default": "dst",
+            "pattern": "^(src|dst)$",
+            "title": "From",
+            "type": "string"
+          }
+        },
+        "required": [
+          "edge_type"
+        ],
+        "title": "GraphAggregateVia",
         "type": "object"
       },
       "GraphCorrectionRequest": {
@@ -109347,6 +109478,18 @@
             "description": "Connections that run with the owner's login only: the sentence to show about it, whose account it uses, or that it fails on the owner's side.",
             "title": "Acts As Sentence"
           },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Connections only: the name people know the service by, e.g. `Slack`.",
+            "title": "Display Name"
+          },
           "fix_href": {
             "anyOf": [
               {
@@ -130309,6 +130452,17 @@
               }
             ],
             "title": "Detail"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
           },
           "group_has": {
             "anyOf": [
@@ -155960,7 +156114,7 @@
             "type": "array"
           },
           "available": {
-            "description": "False when an action or a workflow feature the template uses is off here.",
+            "description": "True when nothing it uses is off here.",
             "title": "Available",
             "type": "boolean"
           },
@@ -155978,7 +156132,7 @@
             "type": "string"
           },
           "missing": {
-            "description": "Those of its actions this instance does not offer now.",
+            "description": "The actions and workflow features it uses that are off on this instance.",
             "items": {
               "type": "string"
             },
@@ -156047,7 +156201,7 @@
             "type": "array"
           },
           "available": {
-            "description": "False when an action or a workflow feature the template uses is off here.",
+            "description": "True when nothing it uses is off here.",
             "title": "Available",
             "type": "boolean"
           },
@@ -156060,7 +156214,7 @@
             "type": "string"
           },
           "missing": {
-            "description": "Those of its actions this instance does not offer now.",
+            "description": "The actions and workflow features it uses that are off on this instance.",
             "items": {
               "type": "string"
             },
