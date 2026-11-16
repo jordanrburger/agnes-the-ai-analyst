@@ -41,6 +41,7 @@ def google_callback_env(tmp_path, monkeypatch, shared_app):
             return_value={
                 "userinfo": {
                     "email": "tester@example.com",
+                    "email_verified": True,
                     "name": "Tester",
                 }
             }

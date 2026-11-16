@@ -56,6 +56,7 @@ import {
   type StreamPhase,
   type StreamStatus,
 } from './stream'
+import { ModelChoiceRefused } from './modelChoice'
 import { stopProofCandidates, transcriptReducer } from './transcriptReducer'
 import { uploadsApi, type UploadsApi } from './uploadsApi'
 import {
@@ -106,6 +107,8 @@ export interface ChatSessionOptions {
   memoryOff: () => boolean
   pickedAgent: () => string | null
   onAgentRefused: () => void
+  adoptModel?: (chatId: string) => void
+  applyModel?: (chatId: string) => Promise<void>
   onRestoreContext: (taken: ComposerContext) => void
   onFrame?: (frame: ServerFrame) => void
   openSocket?: OpenSocket
@@ -241,6 +244,8 @@ export const useChatSession = ({
   memoryOff,
   pickedAgent,
   onAgentRefused,
+  adoptModel,
+  applyModel,
   onRestoreContext,
   onFrame: onFrameOption,
   openSocket = browserSocket,
@@ -300,6 +305,8 @@ export const useChatSession = ({
     memoryOff,
     pickedAgent,
     onAgentRefused,
+    adoptModel,
+    applyModel,
     onRestoreContext,
     onFrame: onFrameOption,
   })
@@ -363,6 +370,8 @@ export const useChatSession = ({
       memoryOff,
       pickedAgent,
       onAgentRefused,
+      adoptModel,
+      applyModel,
       onRestoreContext,
       onFrame: onFrameOption,
     }
@@ -1037,6 +1046,7 @@ export const useChatSession = ({
   useEffect(() => {
     live.current.chatId = chatId
     if (created.current === chatId && chatId !== null) return
+    if (chatId === null && creating.current !== null) return
     historyRequest.current += 1
     for (const timer of deferred.current) clearTimeout(timer)
     deferred.current.clear()
@@ -1158,6 +1168,7 @@ export const useChatSession = ({
     if (agent && agent === live.current.embeddedAgent && live.current.agentConversations) {
       const mainId = await openMainConversation(live.current.client, agent)
       if (mainId) {
+        live.current.adoptModel?.(mainId)
         created.current = mainId
         live.current.chatId = mainId
         live.current.journeys.end('chat_new')
@@ -1182,6 +1193,7 @@ export const useChatSession = ({
     const id = session.id
     if (live.current.conversationPrewarm && !stream.isRuntimeReady(id)) beginPreparation(id)
     if (warm) preparationTarget.current = id
+    live.current.adoptModel?.(id)
     created.current = id
     live.current.chatId = id
     setToolsNotes((prev) => ({ ...prev, [session.id]: session }))
@@ -1213,6 +1225,7 @@ export const useChatSession = ({
       let id: string
       try {
         id = await ensureChat()
+        await live.current.applyModel?.(id)
         await carryUploads(uploads, extras, id)
       } catch (error: unknown) {
         const typed = stripLines(text, extras.uploads)
@@ -1228,6 +1241,10 @@ export const useChatSession = ({
         if (handleAccess(error, [typed], stash)) return
         live.current.onRestoreAttachments(extras)
         live.current.onRestoreContext(context)
+        if (error instanceof ModelChoiceRefused) {
+          live.current.onRestoreDraft(typed)
+          return
+        }
         if (errorStatus(error) === 404 && errorCode(error) === 'agent_not_found') {
           live.current.onRestoreDraft(typed)
           live.current.onAgentRefused()

@@ -28,6 +28,7 @@ jobs:
       RECALL_COVERAGE_GREEN_SAMPLE: "60"
       RECALL_SLACK_GREEN: "#2EB67D"
       RECALL_SLACK_RED: "#E01E5A"
+      RECALL_PR_SELECTOR: ${{ vars.PR_SELECTION }}
       RECALL_SLACK_MAX_MISSES: "8"
       RECALL_SLACK_MAX_FLAKY: "5"
       RECALL_SLACK_GATE_RUNS: "30"
@@ -78,7 +79,7 @@ jobs:
           python3 -m scripts.ci.recall_slack --repo "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" --sha "$GITHUB_SHA"
           --recall shadow-recall.json --flaky flakiness-report.json --slack-out "$RUNNER_TEMP/recall-slack.json"
           --green "$RECALL_SLACK_GREEN" --red "$RECALL_SLACK_RED" --max-misses "$RECALL_SLACK_MAX_MISSES"
-          --max-flaky "$RECALL_SLACK_MAX_FLAKY" --gate-runs "$RECALL_SLACK_GATE_RUNS"
+          --max-flaky "$RECALL_SLACK_MAX_FLAKY" --gate-runs "$RECALL_SLACK_GATE_RUNS" --pr-selector "$RECALL_PR_SELECTOR"
 
       - name: Check the message for secrets
         id: scan
@@ -91,7 +92,7 @@ jobs:
           python3 -m scripts.ci.recall_slack --repo "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" --sha "$GITHUB_SHA"
           --recall shadow-recall.json --flaky flakiness-report.json --slack-out "$RUNNER_TEMP/recall-slack.json"
           --green "$RECALL_SLACK_GREEN" --red "$RECALL_SLACK_RED" --max-misses "$RECALL_SLACK_MAX_MISSES"
-          --max-flaky "$RECALL_SLACK_MAX_FLAKY" --gate-runs "$RECALL_SLACK_GATE_RUNS" --withhold-details
+          --max-flaky "$RECALL_SLACK_MAX_FLAKY" --gate-runs "$RECALL_SLACK_GATE_RUNS" --pr-selector "$RECALL_PR_SELECTOR" --withhold-details
           && python3 scripts/rc/scan_secrets.py "$RUNNER_TEMP/recall-slack.json"
 
       - name: Send the message to Slack

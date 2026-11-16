@@ -436,14 +436,14 @@ def scan_raw_state_sql(files) -> dict[str, set[str]]:
         # map every call to its innermost enclosing function (module-level → <module>)
         parents: dict[ast.AST, str] = {}
 
-        def _walk(node, fname):
+        def _walk(node, fname, parents):
             for child in ast.iter_child_nodes(node):
                 cf = child.name if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) else fname
                 parents[child] = cf
-                _walk(child, cf)
+                _walk(child, cf, parents)
 
         parents[tree] = "<module>"
-        _walk(tree, "<module>")
+        _walk(tree, "<module>", parents)
         for call in ast.walk(tree):
             if (
                 isinstance(call, ast.Call)
@@ -676,7 +676,7 @@ def test_no_real_secret_in_sandbox_spawn_env():
     real ``ANTHROPIC_API_KEY``/``AGNES_TOKEN`` values must never be assigned
     into that env dict — only a dummy (or absence) is allowed."""
     targets = [
-        (REPO_ROOT / "app/chat/manager.py", "_spawn_runner"),
+        (REPO_ROOT / "app/chat/manager.py", "_spawn_runner_unnoted"),
         (REPO_ROOT / "app/chat/runner.py", "_agnes_mcp_servers"),
     ]
     for path, func_name in targets:

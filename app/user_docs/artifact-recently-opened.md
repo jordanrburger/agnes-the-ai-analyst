@@ -1,0 +1,77 @@
+---
+title: Finding artifacts you opened recently
+summary: See the artifacts you opened in the browser, newest first, remove one or clear the list, and choose how long it is kept.
+section: Building with Agnes
+order: 37
+requires: artifact_recently_opened
+---
+
+Every artifact you open in the browser, as a reader page or on its details page
+in [Artifacts](/artifacts), goes into your own Recently opened list. Only you see
+it: the artifact's owner, its editors and the admins of this instance never do.
+Opening an artifact from the command line or through an agent does not add it.
+
+## Seeing the list
+
+In [Artifacts](/artifacts), open the **Recently opened** tab. It lists what you
+opened, newest first, each with when you last opened it; select a row to open
+the artifact again. Search, filters and saved views do not apply to this tab.
+
+From a terminal:
+
+```bash
+agnes artifact recent
+agnes artifact recent --limit 20 --json
+```
+
+The newest open comes first. Opens within about a minute of each other count
+once. An artifact you can still open shows its current title, its owner and a
+link. One you can no longer open, because it was unshared, moved to Trash or
+its public link changed, keeps the title it had when you opened it and has no
+link; on the web tab it shows a lock and "You no longer have access" and cannot
+be opened from the list. Being in the list never gives you access: opening an artifact always checks
+your access again.
+
+Your own personal artifact agent can read the list when you ask it about
+something you looked at earlier. It sees only the artifacts it can reach itself,
+and it does not copy the list into its digests.
+
+## Removing entries
+
+On the Recently opened tab, the × at the end of a row removes that entry, and
+**Clear history…** in the ⋯ menu at the top of the page removes everything after
+you confirm it.
+
+From a terminal:
+
+```bash
+agnes artifact recent remove <artifact id>
+agnes artifact recent clear
+```
+
+Removing one entry takes it off the list until you open that artifact again.
+Clearing removes everything at once and cannot be undone; an open that was
+already on its way when you cleared is not added back.
+
+## How long it is kept
+
+This instance keeps the list for a number of days its admins set (90 by default).
+You can choose a shorter time for your own list. On the Recently opened tab,
+open **History settings…** in the ⋯ menu at the top of the page, set the number
+of days and select **Save**; **Follow server default** goes back to the
+instance's limit. From a terminal:
+
+```bash
+agnes artifact recent retention
+agnes artifact recent retention --days 14
+agnes artifact recent retention --reset
+```
+
+A shorter time deletes older entries straight away, and they do not come back if
+you later choose a longer time. `--reset` follows the instance's limit again. If
+an admin lowers the instance limit below your choice, the lower limit applies
+until it is raised.
+
+The same actions are available to assistants as the `artifact_recent`,
+`artifact_recent_remove`, `artifact_recent_clear` and `artifact_recent_settings`
+tools.

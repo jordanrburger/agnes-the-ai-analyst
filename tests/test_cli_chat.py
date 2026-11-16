@@ -1198,7 +1198,9 @@ class TestCardDeterminismUnderAdverseScheduling:
             posted: list[tuple[str, dict]] = []
             monkeypatch.setattr(chat_mod, "_iter_turn_events", lambda *a, **k: iter(events))
             monkeypatch.setattr(
-                chat_mod, "api_post", lambda path, **kw: posted.append((path, kw.get("json"))) or _ok202()
+                chat_mod,
+                "api_post",
+                lambda path, posted=posted, **kw: posted.append((path, kw.get("json"))) or _ok202(),
             )
             source = _LineSource(stream=io.StringIO("a\n"))
             # Pin the scenario down to the drain path, not the reader-thread
@@ -1242,7 +1244,9 @@ class TestCardDeterminismUnderAdverseScheduling:
             posted: list[tuple[str, dict]] = []
             monkeypatch.setattr(chat_mod, "_iter_turn_events", lambda *a, **k: iter(events))
             monkeypatch.setattr(
-                chat_mod, "api_post", lambda path, **kw: posted.append((path, kw.get("json"))) or _ok202()
+                chat_mod,
+                "api_post",
+                lambda path, posted=posted, **kw: posted.append((path, kw.get("json"))) or _ok202(),
             )
             source = _LineSource(stream=io.StringIO("1\nno\n"))
             # See the comment in test_typed_allow_is_deterministic above —
@@ -2804,6 +2808,12 @@ class TestSingleTurnKeepsSessionWhenCompletionUnknown:
         result, deleted = self._run(monkeypatch, "piped", _SUCCESS, stdin="  \n")
         assert result.exit_code == 2
         assert deleted == ["/api/v1/sessions/sess-1"]
+
+    def test_a_blank_once_message_opens_no_session(self):
+        with patch("cli.commands.chat.api_post") as mock_post:
+            result = runner.invoke(app, ["chat", "myagent", "--once", " \ufeff "])
+        assert result.exit_code == 2
+        mock_post.assert_not_called()
 
     @pytest.mark.parametrize(
         "fake_sse",

@@ -10,6 +10,7 @@ import {
   type ActivityItem,
   type OverflowMenuItem,
 } from '../../patterns'
+import { SectionTitle } from '../../patterns/RecordTitle'
 import { runStatus, STATUS_WORDS, type StatusTone } from '../../patterns/statusWords'
 import { cadenceWords } from '../agent-schedules/cadence'
 import { isStuck, scheduleHealth } from '../agent-schedules/attention'
@@ -49,7 +50,7 @@ export function SectionHead({
 }) {
   return (
     <div className="agent-detail__section-head">
-      <h2 className="agent-detail__section-label">{label}</h2>
+      <SectionTitle className="agent-detail__section-label">{label}</SectionTitle>
       {actions.map((a) => (
         <span key={a.label} className="agent-detail__section-action">
           <Dot />

@@ -24,6 +24,7 @@ BODIES = {
     "answer": "Answered",
     "approval": "Needs your approval",
     "question": "Needs your answer",
+    "hand": "Needs you to take over its computer",
 }
 BAD_TOKEN_REASONS = frozenset({"BadDeviceToken", "DeviceTokenNotForTopic"})
 RETRYABLE_AUTH_REASONS = frozenset({"ExpiredProviderToken", "InvalidProviderToken"})

@@ -100,6 +100,22 @@ def require_person(user: Any) -> str:
     return human_id(user)
 
 
+def real_person(user: Any) -> str | None:
+    return None if isinstance(user, PRINCIPAL_TYPES) else human_id(user)
+
+
+UNKNOWN_PERSON = "Unknown author"
+
+
+def person_label(person: dict | None, *, signed_in: bool, fallback: str | None = UNKNOWN_PERSON) -> str | None:
+    row = person or {}
+    if row.get("name"):
+        return str(row["name"])
+    if signed_in and row.get("email"):
+        return str(row["email"])
+    return fallback
+
+
 def artifacts_enabled() -> bool:
     from app.instance_config import artifacts_config
 
@@ -125,10 +141,73 @@ def _group_ids(user_id: str) -> list[str]:
     return sorted(_user_group_ids(user_id))
 
 
-def _read_grant_matches(artifact_id: str, group_ids: list[str]) -> bool:
-    from src.repositories import resource_grants_repo
+def _reaches_everyone(user_id: str) -> bool:
+    from app.auth.access import _reaches_everyone_scope
 
-    return resource_grants_repo().has_grant(group_ids, "artifact", artifact_id, include_everyone=True)
+    return _reaches_everyone_scope(user_id)
+
+
+def _instant_passed(value: Any) -> bool:
+    from datetime import UTC, datetime
+
+    if value is None:
+        return False
+    moment = datetime.fromisoformat(value) if isinstance(value, str) else value
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    return moment <= datetime.now(UTC)
+
+
+def _target_ended(artifact: dict, flag: str, at_key: str, kind: str) -> bool:
+    if artifact.get(flag) is True:
+        return True
+    if _instant_passed(artifact.get(at_key)):
+        return True
+    if artifact.get(flag) is False and at_key in artifact:
+        return False
+    from src.repositories import RequiresPostgresBackend, artifact_access_ends_repo
+
+    if not artifact.get("id"):
+        return False
+    try:
+        return bool(artifact_access_ends_repo().is_ended(str(artifact["id"]), kind))
+    except RequiresPostgresBackend:
+        return False
+
+
+def access_end_rows(artifact_id: str) -> list[dict]:
+    from src.repositories import RequiresPostgresBackend, artifact_access_ends_repo
+
+    try:
+        return artifact_access_ends_repo().list_for(artifact_id)
+    except RequiresPostgresBackend:
+        return []
+
+
+def public_link_ended(artifact: dict) -> bool:
+    return _target_ended(artifact, "public_link_ended", "public_link_ends_at", "public_link")
+
+
+def everyone_ended(artifact: dict) -> bool:
+    return _target_ended(artifact, "everyone_ended", "everyone_ends_at", "everyone")
+
+
+def public_link_active(artifact: dict) -> bool:
+    return artifact.get("visibility") == "public" and not public_link_ended(artifact)
+
+
+def everyone_column_active(artifact: dict) -> bool:
+    return (
+        artifact.get("visibility") == "instance"
+        and artifact.get("instance_audience") == "everyone"
+        and not everyone_ended(artifact)
+    )
+
+
+def _read_grant_matches(artifact_id: str, group_ids: list[str], *, include_everyone: bool) -> bool:
+    from src.repositories import artifacts_repo
+
+    return artifacts_repo().has_read_grant(artifact_id, group_ids, include_everyone=include_everyone)
 
 
 def _level_for_groups(artifact_id: str, group_ids: list[str]) -> str | None:
@@ -207,7 +286,8 @@ def effective_levels(user: Any, artifacts: dict[str, dict], *, repo: Any = None)
 
         repo = artifacts_repo()
     uid = human_id(user)
-    grants = repo.levels_for_artifacts(list(artifacts), uid, _group_ids(uid))
+    reach = _reaches_everyone(uid)
+    grants = repo.levels_for_artifacts(list(artifacts), uid, _group_ids(uid), include_everyone=reach)
     levels: dict[str, str | None] = {}
     for key, artifact in artifacts.items():
         if artifact.get("import_state"):
@@ -217,9 +297,7 @@ def effective_levels(user: Any, artifacts: dict[str, dict], *, repo: Any = None)
         elif artifact.get("status") == "trashed":
             levels[key] = None
         else:
-            levels[key] = grants.get(key) or (
-                "read" if artifact["visibility"] == "instance" and artifact["instance_audience"] == "everyone" else None
-            )
+            levels[key] = grants.get(key) or ("read" if reach and everyone_column_active(artifact) else None)
     return levels
 
 
@@ -235,7 +313,9 @@ def readable_artifact_ids(user: Any) -> frozenset[str] | None:
     if admin_sees_every_artifact(user) and admin_reach(user, rolling_out=True):
         return None
     uid = human_id(user)
-    return frozenset(artifacts_repo().reachable_ids_for_user(uid, _group_ids(uid)))
+    return frozenset(
+        artifacts_repo().reachable_ids_for_user(uid, _group_ids(uid), include_everyone=_reaches_everyone(uid))
+    )
 
 
 def admin_sees_every_artifact(user: Any) -> bool:
@@ -287,10 +367,11 @@ def _person_level(user: Any, artifact: dict) -> str | None:
     if artifact["owner_user_id"] == uid:
         return "owner"
     groups = _group_ids(uid)
+    reach = _reaches_everyone(uid)
     granted = _level_for_groups(artifact["id"], groups)
-    if not granted and _read_grant_matches(artifact["id"], groups):
+    if not granted and _read_grant_matches(artifact["id"], groups, include_everyone=reach):
         granted = "read"
-    if not granted and artifact["visibility"] == "instance" and artifact["instance_audience"] == "everyone":
+    if not granted and reach and everyone_column_active(artifact):
         granted = "read"
     if granted == "manage":
         # A direct grant is capped at GRANTABLE_LEVELS (read/contribute/
@@ -344,7 +425,7 @@ def agent_read_level(user: Any, artifact: dict, ref: str) -> str | None:
         return None
     from src.artifacts.secrets import password_active
 
-    if artifact.get("visibility") == "public" and artifact.get("status") != "trashed" and not password_active(artifact):
+    if public_link_active(artifact) and artifact.get("status") != "trashed" and not password_active(artifact):
         from app.instance_config import artifacts_config
 
         if artifacts_config().get("external_access") != "deny":

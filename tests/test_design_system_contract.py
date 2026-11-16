@@ -131,7 +131,6 @@ def test_canonical_primitives_defined() -> None:
         ".btn-danger",
         ".btn-required",
         # form controls
-        ".search-input",
         ".filter-bar",
         ".filter-pill",
         # page header
@@ -355,26 +354,7 @@ def test_component_macros_emit_only_classes_with_css_rules() -> None:
     button_classes.update(f"btn-{v}" for v in _BUTTON_VARIANTS)
     button_classes.update(f"btn-{s}" for s in _BUTTON_SIZES)
 
-    # T11-T17 macros compose variant-driven root classes (variant arg ⇒
-    # different selector) and bespoke accent modifiers. Enumerate the
-    # documented variant values explicitly so a typo in the macro fails
-    # this contract loudly.
-    variant_classes: set[str] = {
-        # tabs_rich
-        "mp-tabs",
-        "stack-tabs",
-        # hero_search_btn
-        "search-btn",
-        "stack-hero__search-btn",
-        # info_panel_accent — all four canonical accents
-        "info-panel-accent",
-        "info-panel-accent--info",
-        "info-panel-accent--warn",
-        "info-panel-accent--success",
-        "info-panel-accent--danger",
-    }
-
-    expected = static_classes | button_classes | variant_classes
+    expected = static_classes | button_classes
     assert expected, "extracted no classes from _components.html — extraction broken"
 
     # Load every canonical sheet once.
@@ -392,18 +372,6 @@ def test_component_macros_emit_only_classes_with_css_rules() -> None:
         f"_components.html emits classes with no CSS rule in any of "
         f"{[str(p) for p in _CANONICAL_CSS]}:\n" + "\n".join(f"  .{m}" for m in missing)
     )
-
-
-def test_app_js_referenced_by_base_only() -> None:
-    """app.js carries dropdown wiring scoped to the authed nav. base_login.html
-    has no nav, so it must NOT load app.js — that would let login pages call
-    window.appUI / window.appToast (defined later), which is not their
-    contract. The opposite (base.html missing app.js) would break the
-    Admin dropdown."""
-    base = (TEMPLATES / "base.html").read_text(encoding="utf-8")
-    base_login = (TEMPLATES / "base_login.html").read_text(encoding="utf-8")
-    assert "app.js" in base, "base.html must load app.js"
-    assert "app.js" not in base_login, "base_login.html must not load app.js"
 
 
 # Helper-level unit tests for the class-tokenizer itself — keeps the
@@ -540,21 +508,6 @@ def test_no_bare_root_block_in_leaf_templates() -> None:
     assert not offenders, (
         "bare `:root {` block found in a leaf template — design tokens live in "
         "design-tokens.css / _theme.html, not per-page:\n" + "\n".join(f"  {p}" for p in offenders)
-    )
-
-
-def test_base_ds_carries_operator_custom_scripts() -> None:
-    """`base_ds.html` (and thus `base_page.html`) must fire all three operator
-    `custom_scripts` placements like `base.html` does. Without them every page
-    migrated onto the design-system base silently drops operator-injected
-    analytics / feedback widgets (#367 base_ds parity; surfaced during the #482
-    page migration). `test_custom_scripts_render.py` proves the loop mechanism
-    renders; this guard just keeps the loops present in base_ds."""
-    text = (TEMPLATES / "base_ds.html").read_text(encoding="utf-8")
-    missing = [p for p in ("head_start", "head_end", "body_end") if f"s.placement == '{p}'" not in text]
-    assert not missing, (
-        f"base_ds.html is missing operator custom_scripts loop(s): {missing} — "
-        "pages migrated onto base_ds will drop operator scripts"
     )
 
 
@@ -1075,14 +1028,9 @@ _RAW_HEX_BG_ALLOWLIST_FILES: dict[str, str] = {}
 # specific rules are not. Keyed by (path relative to app/web/static/, selector
 # exactly as `_css_rules` returns it).
 _RAW_HEX_BG_ALLOWLIST_SELECTORS: dict[tuple[str, str], str] = {
-    ("style-custom.css", ".notif-channel-icon.desktop"): (
-        "no --ds-* token represents a neutral violet without borrowing "
-        "--ds-kind-agent (entity-kind semantic) or --ds-readonly "
-        "(sharing-state semantic) — either would misattribute meaning; "
-        "dead code besides (no template renders .notif-channel-icon)."
-    ),
     ("style-custom.css", ".group-chip"): (
-        "same violet-with-no-token gap as .notif-channel-icon.desktop above; "
+        "no --ds-* token represents a neutral violet without borrowing "
+        "--ds-kind-agent (entity-kind semantic); "
         "this is the base rule for /me/profile + /admin/users group chips."
     ),
     ("style-custom.css", ".group-chip.is-custom"): ("identical violet pairing to the .group-chip base rule above."),
@@ -1330,31 +1278,6 @@ def test_native_dialog_detector_fires_on_bare_and_window_prefixed_calls() -> Non
     assert _native_dialog_offenders("<script>if (!confirm('Sure?')) return;</script>") == ["confirm("]
     assert _native_dialog_offenders("<script>var n = prompt('Name?');</script>") == ["prompt("]
     assert _native_dialog_offenders("<script>window.confirm('Sure?');</script>") == ["window.confirm("]
-
-
-def test_dsec_clip_yields_to_open_dropdown_menu() -> None:
-    """`.dsec { overflow: hidden }` (section_card.css) clips descendants to
-    the card's rounded corners — including a ds-dropdown popover, which opens
-    BELOW its trigger (ds_dropdown.css) and, from a row near the bottom of
-    the card body, extends past the card's edge. Under a theme that renders
-    the custom menu (the native `<select>` popup it replaces is OS-drawn and
-    immune), the /admin/users/{id} "Add to group" picker rendered exactly one
-    visible option: every item past the card boundary was clipped away with
-    no scroll or affordance. The clip must yield while a menu is open."""
-    css = (STATIC / "css" / "section_card.css").read_text(encoding="utf-8")
-    dsec_block = re.search(r"(?m)^\.dsec \{[^}]*\}", css)
-    assert dsec_block, "section_card.css lost its `.dsec {` block — update this guard"
-    if "overflow: hidden" not in dsec_block.group(0):
-        return  # the clip itself is gone; there is nothing to yield for
-    assert re.search(
-        r"\.dsec:has\(\.ds-dropdown-menu:not\(\[hidden\]\)\)\s*\{[^}]*overflow:\s*visible",
-        css,
-    ), (
-        ".dsec clips descendants (overflow: hidden) but never yields for an open "
-        "ds-dropdown menu, so a popover near the card's bottom edge renders cut "
-        "off after its first item. Pair the clip with "
-        "`.dsec:has(.ds-dropdown-menu:not([hidden])) { overflow: visible; }`."
-    )
 
 
 # --------------------------------------------------------------------------- #

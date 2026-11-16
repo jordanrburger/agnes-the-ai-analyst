@@ -21,6 +21,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 
+import duckdb
 import pytest
 
 from src.access_policy_udf import (
@@ -189,7 +190,7 @@ class TestKeySecrecy:
         c = _open_duckdb(":memory:")
         try:
             register_policy_udfs(c)
-            with pytest.raises(Exception):
+            with pytest.raises(duckdb.InvalidInputException):
                 c.execute(f"SELECT {POLICY_HMAC_FUNCTION}('x')").fetchall()
             state["fail"] = False
             assert c.execute(f"SELECT {POLICY_HMAC_FUNCTION}('x')").fetchone()[0] == _expected("x")

@@ -127,6 +127,92 @@ prefer to start from scratch. A design system's short name for links uses
 lower-case letters, digits and hyphens; `resolve` is reserved and refused,
 whether you create a design system or fork one.
 
+For agents and CLI users, `agnes design-system register <starter.json>` and
+`design_system_create` with a bundle create the design system and its first
+version together. A refused bundle or failed storage write leaves no empty
+design system holding the short name. Against an older server, the CLI and
+MCP tool use two calls instead; if the upload fails, inspect it with
+`agnes design-system show <slug>` before retrying. Upgrade the server for
+atomic registration.
+
+### Embedding a video, a design or a Google file
+
+Where your administrator has turned on embeds, an HTML page can show a video,
+a design or a Google file. Mark an ordinary link with `data-agnes-embed` and
+write the title you want readers to see as its text:
+
+```html
+<a href="https://www.youtube.com/watch?v=dQw4w9WgXcQ" data-agnes-embed>How the budget works</a>
+```
+
+What a reader sees depends on the link:
+
+- **YouTube, Vimeo, Loom and Figma** show as a card with the provider's name
+  and your title. Pressing **Play** opens the video in a separate window (a new
+  tab on a phone). Inside {{ brand }}, for example in the preview, a compare or
+  a chat, it opens in a dialog instead; unless the reader has just clicked inside the
+  page itself, the dialog first shows a **Play** button and loads nothing from
+  the provider until the reader presses it. **Open on** the provider's site is always on the
+  card. Unlisted Vimeo links keep their hash, Figma links keep their frame
+  (`node-id`).
+- **Google Sheets and Google Docs** links (`.../spreadsheets/d/ID`,
+  `.../document/d/ID`, with `/edit`, `/view` or `/preview`) show inside the
+  page, with an **Open on Google Sheets** link below. This works only on a page
+  that has no live data and no form responses; on any other page, and in the
+  small previews on the Artifacts page, the reader gets the link and a note.
+  When you publish such a page the response says so (`embeds_google_hidden`).
+- Anything else with the marker, and every link when embeds are off, in a
+  program that does not run the page's scripts, or when an agent reads the
+  page, stays an ordinary link that works.
+
+Limits and what to expect:
+
+- Up to 50 marked links are processed on a page and up to 10 Google files are
+  shown inline; the rest stay links. Links your own script adds after the page
+  loaded are not picked up.
+- Google, YouTube and the others follow their own sharing rules. A file
+  restricted to your organisation asks a reader who is signed in to another
+  Google account to sign in, and some browsers block that inside a page; the
+  link below the frame always works. Embedding a file does not share it, and
+  taking someone's access to the artifact away does not take back a link they
+  copied.
+- YouTube plays from its privacy-enhanced address, which limits what YouTube
+  stores but is not a promise of no tracking. A video its owner has not allowed
+  to be embedded shows YouTube's own message; use **Open on YouTube**.
+- Google Forms, Slides, Drive, published-to-web links and Looker are not
+  supported and stay links.
+
+#### In a Markdown page and in the web editor
+
+In Markdown, write `{embed}` right after the link, with no space between:
+
+```markdown
+[How the budget works](https://www.youtube.com/watch?v=dQw4w9WgXcQ){embed}
+```
+
+A reference link works the same way (`[How the budget works][video]{embed}`).
+The link then behaves exactly like a marked link in an HTML page, with the
+same limits. On a link that is not an `http` or `https` address, such as a
+link to one of your pages or to a file stored with the artifact, `{embed}` is
+removed and has no effect. A bare web address never becomes an embed on its
+own.
+
+`{embed}` right after a link is always read as this marker and removed from
+the text, even where embeds are off. To keep the text `{embed}` after a link,
+for example in a page that explains this syntax, write `\{embed}`. A page that
+already had `{embed}` right after a link loses that text the next time it is
+published.
+
+In the web editor, select a link and open the link dialog. For an address
+{{ brand }} can embed it offers **Show as embed** or **Keep as link**; a new
+link starts as a link. A link shown as an embed carries a small "embed" label
+in the editor, while the page itself shows the card or the Google file only
+once it is published or previewed. Changing the address to one {{ brand }}
+cannot embed turns the embed back into a link. Where embeds are off, the
+choice is not offered and a link that is already marked keeps its marker.
+When you publish from the editor and a Google file will only show as a link,
+the publish dialog says so.
+
 ## Writing and editing in the browser
 
 Where your administrator has turned on the browser editor, you can write a
@@ -461,6 +547,8 @@ styles, scripts, SVG and images. Supply the HTML together with its Markdown
 companion. Pages use the same sandbox as an artifact's authored content.
 They do not inherit the homepage's live-query or form-response helper.
 
+To link one page to another, in Markdown or in HTML, see [Page links and backlinks](/documentation/artifact-page-links#writing-a-link-to-another-page).
+
 ## Spaces
 
 When your instance enables Spaces, an artifact can serve as a
@@ -510,6 +598,25 @@ Large branches have links to explore more in the full-screen map. The current
 view says when more items remain. Ordinary links between loaded Artifacts can
 be shown separately and start hidden. This view uses the existing Artifact
 reference index; it does not claim to include links written inside Pages.
+
+### Spaces in the Artifacts list
+
+Spaces sit in the [Artifacts](/artifacts) list next to everything else. A
+space's cover shows a small stack of the first artifacts in it, and its row
+says how many of its artifacts you can open. An artifact's row names the
+spaces it sits in.
+
+Pick **Kind: Space** in the filter to see only spaces, or **In space** to see
+what one space holds. To change which spaces an artifact is in, choose
+**Add to space…** from its row's menu, or tick several rows and use the
+selection bar. The dialog lists the spaces you can edit. The ones it is already
+in come first, ticked: tick a space to add it, untick one to remove it. When
+several artifacts are selected, a space that holds only some of them shows a
+dash; click it to put all of them in, again to take them all out. Each row
+says what saving will do, the button names the change, and the confirmation
+offers **Undo**. **New space** at the bottom names a new space; it is made
+when you save. Adding or removing never changes who can open an artifact. If
+you can't edit any space, the action isn't shown.
 
 ### Publishing a space homepage
 
@@ -575,6 +682,26 @@ missing access is resolved; it cannot silently remove hidden members.
 
 ## Sharing
 
+### The Share dialog
+
+Where your administrator has turned on the Share dialog, **Share** at the top of
+an artifact you own opens one dialog, the way a shared document does elsewhere.
+**Share…** in an artifact's ⋯ menu on the [Artifacts](/artifacts) list opens the
+same dialog:
+
+- **People who ask for access** are listed first. Pick a role for each and
+  choose **Share**, or **Decline**.
+- **Add people and groups** finds people by name or email and groups by name.
+  Someone you add starts as Reader.
+- **People with access** lists you as the owner and everyone else with a role.
+  Change a role, or choose **Remove access**.
+- **General access** decides who can open the link: **Private** (only the
+  people and groups listed), **Everyone** signed in to {{ brand }}, or a
+  **Public link** that opens without signing in.
+- **Copy link** copies the saved link. **Save** keeps your changes; **Done**
+  closes the dialog when nothing changed. **More options** opens the full
+  sharing section for passwords and access end dates.
+
 Where focused artifact settings are enabled, **Share** takes you to the inline
 **Sharing** section. Choose who can open the document, add people or groups,
 and set their roles. **Save sharing** saves the requested changes; **Cancel**
@@ -595,6 +722,8 @@ people — one of three roles. One **Save** at the bottom of the dialog saves
 everything in it: people, groups, who can open the link, and comment rules. If a
 setting is invalid, such as a link password that is too short, nothing is saved
 and the dialog shows what to fix:
+
+These roles are for people and groups in {{ brand }}:
 
 | Role | Can |
 |---|---|
@@ -624,11 +753,42 @@ external-access setting, so sharing reports it as a public link instead. An
 artifact in the bin can be opened only by its owner and admins, whatever its
 settings say.
 
-People outside {{ brand }} can read a public link but cannot comment.
+### Access end dates
+
+Any way into an artifact can stop on a date: the **public link**, **Everyone
+signed in**, one **group** or one **person**. Where focused artifact settings are enabled, open the **Sharing** section and
+pick a day under **Access ends** next to that choice or row. The **People &
+access** section shows an end date of the link read-only. Access lasts through the
+whole of that day and stops at midnight in your time zone; the row shows the
+resolved moment, for example "Access ends Dec 31, 2026, 11:59 PM CET". Choose a
+different day to change it, or **Clear** to remove it, then save. A date
+that was not touched is left as it is when you save, including one set from the
+command line to a time of day.
+
+After the date, that way into the artifact opens for nobody, on every path
+(the web, the API, the agent and anonymous readers of a public link). It shows
+as **Ended on** the date and stays listed until you remove it or set a new
+date. Someone who also has access another way, through another group, a direct
+role, Everyone or the public link, keeps it, and you are never affected. A page
+someone already opened, a file they downloaded, a notification already sent and
+a cover image cached up to five minutes earlier are not taken back.
+
+The date needs access to end, so share with the group or person first. The
+owner and admins can set, change and clear dates; an Editor cannot change who
+Everyone reaches while it has a date. The date is separate from **Valid until**,
+which says how long the document's content stays valid and does not remove anyone's access.
+
+An artifact shared with everyone does not reach service accounts: share it
+with the service account's own group or with the account directly.
+
+People outside {{ brand }} who open a public link can read it but cannot comment. Where your admins
+have turned on artifact guests, an Editor can also invite a person outside {{ brand }} by email as a
+guest of one artifact; guests have their own rules, described in
+[Guests on an artifact](/documentation/artifact-guests).
 Only the owner can share, make the link public, set a password or
 **rotate the link** (issue a new address and retire the old one). People you
 add directly can be notified — by email, or in their linked Slack or
-Telegram — when your instance has those set up.
+Telegram, or in Google Chat — when your instance has those set up.
 
 ### Cover image and link previews
 
@@ -683,19 +843,37 @@ access, you can ask the owner for it. Sign in, then use the request page at
 [/artifacts-access](/artifacts-access) that the link sends you to, add a short
 message if you like (up to 1000 characters) and send it. The owner is told
 by their usual channels, and you see on the same page when the request is
-decided. Access is granted as **Reader**. A declined request cannot be sent
+decided. You ask only to read it; the owner chooses your role when sharing
+(**Reader** unless they pick another). A declined request cannot be sent
 again for seven days. You can only ask while you are signed in and hold the
 current link; a link that was rotated no longer works for this.
+
+When your administrator has turned on the Request access context, the page also
+shows who owns the artifact, who your request goes to and when the artifact was
+last updated. If the owner cannot take requests, the request goes to the
+instance administrators, who see it in {{ brand }} but are not notified
+automatically. The owner's email is never shown.
 
 ### Answering access requests
 
 As the owner you see pending requests in the **Access requests** section of the
 artifact's page, which opens directly from the notification. Each row shows who
 asked, their message and when. **Approve as Reader** gives them Reader access;
-**Decline** closes the request. If you change the artifact's sharing so the
+**Decline** closes the request.
+
+Where the Share dialog is turned on, you choose the role instead: Reader,
+Commenter or Editor, then **Share**. You can also answer straight from the
+request email: **Share as Reader**, **Share as Commenter**, **Share as Editor**
+and **Decline** each open the request in {{ brand }} with that choice made, and
+one more click shares or declines. Nothing changes until you click, so a link
+that someone else opens, or a mail scanner follows, does nothing. If the
+request was already answered, the page says how. If you change the artifact's sharing so the
 person can already open it, the request closes by itself. Admins see and can
 answer the requests of artifacts whose owner has been deactivated.
-From a terminal, use `agnes artifact access-requests`.
+From a terminal, use `agnes artifact access-requests` (`approve --role commenter` gives a role other than Reader).
+
+To hand an artifact you own to someone else, offer it to them; it changes hands only when they accept
+and you stay an Editor. See [Handing an artifact to someone else](/documentation/artifact-ownership-offers).
 
 Two more switches control comments: whether anyone who can open the
 artifact may comment, and whether everyone sees all comments or each person
@@ -720,6 +898,16 @@ export and import.
 
 Comments and replies are written in Markdown — headings, lists, bold,
 `code`, quotes and links show formatted on the review page.
+
+**Images in a comment.** Where your administrator has turned on Spaces, you can
+add a picture to a comment or a reply: paste a screenshot into the comment box,
+drop an image file onto it, or use **Add image** to pick one. PNG, JPEG, GIF and
+WebP images up to 10 MB work (your administrator can change the limit). While
+the image uploads, the box shows a placeholder; then it holds a line like
+`![chart](agnes-asset:…)`, which shows as the picture once you post. Everyone
+who can see your comment sees the image, and no one else can open it. Deleting
+the comment removes its images. You need to be signed in: an anonymous visitor
+of a public link cannot add images.
 
 When you ask {{ brand }} in a [chat](/documentation/chats) to comment,
 reply or publish a version for you, it first asks for your approval;
@@ -928,6 +1116,55 @@ same status again does not repeat it; choose **New version** too if the receiver
 should react to later updates. This is an integration hook, not automatic
 publication to the Library or an external catalog.
 
+## Changing an HTML artifact from the command line
+
+An Editor can publish a new version of an HTML artifact, not only of a Markdown
+one. A designed page is usually published together with a Markdown companion,
+the text agents read. `agnes artifact read --source` gives you that companion,
+and republishing it as Markdown would lose the design, so read the page itself
+with `--html`. An agent acting for you can do the same while it has Editor
+access; an agent content editing grant lets it publish but not read the stored page.
+
+1. Find the newest version with `agnes artifact versions <id>`. Use that number,
+   here `12`, in every step, so the page and its companion come from the same
+   version.
+2. Read the page and its companion into files:
+
+   ```bash
+   agnes artifact read <id> --html --version 12 --all --raw > page.html
+   agnes artifact read <id> --source --version 12 --all --raw > page.md
+   ```
+
+   A page over five million characters needs `--max-chars` as well. The second
+   command prints `This is not the HTML page` when it found a companion. If it
+   prints nothing, the version has none and `page.md` holds the HTML again:
+   replace it with text you write yourself. Agents read that text, so it should
+   say what the page says.
+3. Change both files, so the page and its companion stay in agreement.
+4. Publish them, repeating the summary, which a new version does not inherit:
+
+   ```bash
+   agnes artifact update <id> --base-version 12 --html page.html --markdown-source page.md --summary "What this document says" --note "What changed"
+   ```
+
+Tags, the design system, the content system and live-data queries carry over
+when you leave them out. The cover does not: a new version takes the picture the
+page itself names, or shows the generated card, and an uploaded cover stays. The
+publish is refused with `base_not_head` if someone else published in the
+meantime; start again from step 1 so you do not overwrite their change.
+
+The rules for a page you publish are the same as for its owner. Live data for
+each reader waits for the security check of the new version, and is shown only
+if you are an approved live-data author. A Reader or Commenter cannot read the
+stored page this way or publish; they can suggest the change in a comment.
+
+Before you edit, ask how the document is made. If its owner generates it from
+their own files, the next generated version replaces your edit, so a comment is
+the better way to reach them.
+
+`--html` needs the Space reader, which your administrator turns on. Without it
+the command answers `404`.
+
 ## Decisions
 
 Comments say what people think; **decisions** record what was decided. Open
@@ -1070,6 +1307,10 @@ settings until you choose **Save data settings**.
 
 Live data is easiest to set up with an assistant: ask it to add live
 queries to your artifact, or use the `agnes artifact data-settings` command.
+A query over a warehouse table that is queried live can be published in one
+step when you create the artifact: `agnes artifact create ... --queries q.json
+--mode viewer --remote`. Live data for each reader (`viewer`) needs an author an
+admin approved; if you are not one, nothing is published.
 
 Each query returns at most as many rows as your admin allows per live-data
 query (5,000 unless they changed it). A query can ask for fewer with its own
@@ -1084,13 +1325,25 @@ with. A report starts with live data off, so its numbers appear once its
 queries are published and a mode is chosen. Per-reader numbers are computed
 when a reader first opens the report: nothing runs when you publish. If the
 version's security check is still running, the page shows the data as held and
-loads the numbers by itself when the check passes. For shared data, the first
+loads the numbers by itself when the check passes. If your administrator has
+turned on keeping readers on the last approved version, readers instead keep
+seeing the newest version whose check passed, with its numbers, until the new
+one passes; you and other Editors see the new version and a line saying which
+version readers see and why (still being checked, flagged, waiting for an
+admin, or its author is not approved). The version history marks that version
+"readers see this version". The check is queued ahead of the
+instance's background work, so it does not wait for that work to drain. A report built only from
+Agnes's report components (`<agnes-kpi>`, `<agnes-table>`, `<agnes-chart>`, the
+filters) passes the check at once; a report with scripts of its own waits for
+the check to read them. For shared data, the first
 run is queued as soon as the queries and settings are valid. A new version
 with unchanged queries keeps its numbers; with changed queries the numbers are
 computed again on the next open (per reader) or queued when you publish
 (shared).
 
-The author sets how often the data may be refreshed. Until the next refresh
+The author sets how often the data may be refreshed, no more often than the
+floor an admin sets for the instance (every 60 seconds by default); a shorter
+interval is refused. Until the next refresh
 is allowed, *Refresh data* in the document menu stays greyed out and says, in
 your local time, when it becomes available again; it turns back on by itself
 at that time.
@@ -1177,7 +1430,9 @@ container; a design system can restyle the grid and card sizes.
 
 A report can also offer filters, such as a region or a period. Choosing one
 re-runs the numbers it covers and shows what was applied; while it runs the
-cards say so instead of showing old numbers. A card the filter does not
+cards say so instead of showing old numbers. A long period can take a few
+minutes: the cards then say it is still running and fill in when the numbers
+are ready, so there is no need to pick it again. A card the filter does not
 apply to says which restriction stops it: the metric's owner has switched that
 filter off, the number does not support that dimension, or the report does not
 offer that filter for it. A target that ignores the filter says so. *Reset* returns to the report as published, and *Check numbers*
@@ -1190,6 +1445,57 @@ container, a card or a table, and `data-agnes-key="<row key>"` on anything
 that shows one row — or call `Agnes.bind(element, name, key)` from the
 document's script. A Chart.js or ECharts chart names the clicked bar by
 itself; a hand-drawn SVG needs the key on each bar's group.
+
+### Numbers from your connected tools
+
+When your admin has turned this on, a report can also take its numbers from
+a tool you are signed in to, such as Linear or GitHub: open issues by
+status, pull requests merged this month. The report asks the tool as you,
+with your own sign-in, so you see only what that tool lets you see, and
+nobody else sees your numbers. This works only in a report that shows each
+reader their own data, and only with tools your admin has approved as
+read-only. Anyone opening the report through a public link sees no numbers.
+
+While the report is asking your tools, its status bar shows how far it has
+got, for example **Fetching numbers from Linear and GitHub: 1 of 2 sources
+done, 9 pages received**, then **Computing numbers…** while it works out
+the figures. The line goes away when the numbers arrive.
+
+The report's status bar tells you when something stands in the way, whether
+or not the report shows its document menu:
+
+- **Connect** *tool* **to see these numbers.** (with the tool's name, such
+  as github). You have not connected that tool yet, or your connection
+  expired. The **Connect** link next to it opens
+  [Connections](/settings/connections) for that tool in a new tab; connect,
+  come back and reload the report.
+- **No access to** *tool* **for these numbers.** The tool, your access to
+  it, or the report's permission to use it was turned off. Connecting again
+  does not help; ask the report's author or your admin.
+- **Numbers may be incomplete.** The tool returned more results than the
+  report reads, or said itself that its answer was incomplete. The numbers
+  shown are real but may undercount.
+- **Daily limit reached for these numbers.** The report has used up its
+  calls to the tool for today (the day is counted in UTC). It keeps showing
+  the numbers from its last refresh, with their date, until they expire,
+  which is at most two refresh periods after that refresh.
+
+When the last refresh failed for a passing reason, such as the tool being
+slow or busy, the report keeps showing the last numbers it had, with their
+date; the document menu says they are from an earlier refresh.
+
+When your admin changes something on the {{ brand }} side (turns the feature
+or the tool off, removes your access, or you disconnect the tool), the report
+stops showing those numbers the next time it is opened. Signing in to the
+tool again also computes your numbers afresh; the automatic renewal of your
+sign-in does not. A change made inside the tool itself, such as being
+removed from a Linear team, shows up only when the report next asks the
+tool, which is at most two refresh periods later.
+
+Asking a tool page by page is not an exact snapshot: an item that changes
+while the report reads can be repeated or missed. Use these reports
+for an up-to-date view, not as a record you need to reconcile to the last
+item.
 
 ### Actions in a report
 
@@ -1269,6 +1575,12 @@ document follows) and writing styles (how its sentences read) you can use,
 built in and from the Store, each with a link to its guide.
 **Trash** holds what you moved to the trash.
 
+The public design-system gallery on the reader host shows the most recently
+updated systems first, up to 200 at a time. Select **Next page** to browse
+older systems. A system edited while you browse moves to the first page;
+start again from the gallery if you need to see those changes. If a later
+page has no more systems, select **Back to the gallery** to start again.
+
 #### Saving a view
 
 The filters you apply sit together in one bar under the search box. When you
@@ -1313,8 +1625,9 @@ document, the matching passage is shown under the title.
 **Filter** (or press F) works like the filter on the [Library](/library). It
 lists the things you can filter by: **My labels** (your own, private; they
 can be put on apps too, see [data apps](/documentation/data-apps)),
-**Kind** (page, report or app; report only when your instance has metric
-governance on), **Status** (draft or final), **Data** (live or static), **Owner**, **Agent**,
+**Kind** (artifact, space, report or app; space only when your instance has
+Spaces on, report only when it has metric governance on), **In space** (the
+spaces an artifact sits in), **Status** (draft or final), **Data** (live or static), **Owner**, **Agent**,
 **Tags** (the public tags an artifact carries, the same for everyone, unlike
 your labels; where the web editor is on, clicking a tag on an artifact's page
 or in the list filters the list by it, and clicking it in the list again
@@ -1349,14 +1662,13 @@ look through everything; the other filters look at the loaded artifacts, and a
 count with a + means more may match further down.
 
 **Display** first chooses the **Layout**: **Grid**, the default, where each
-artifact is a card that opens with a small preview of how it looks now, or
-**List** (a table). The layout you pick applies on every tab and is remembered
-in this browser. A preview loads once its card comes on screen and is let go
-when it scrolls away, so a long grid stays quick. When the
-`artifact_static_previews` switch is on, a card shows its cover image, or a
-placeholder when it has none, and loads no live preview. A preview is read
-only: live data and the reader menu load only when you open the artifact
-itself. Select a card or a row, anywhere outside its checkbox and buttons,
+artifact is a card that shows its cover image, or a sheet with its title and
+summary when it has none, or **List** (a table). The layout you pick applies on
+every tab and is remembered in this browser. An admin can turn off the
+`artifact_static_previews` switch to show a live, read-only preview of each
+artifact instead; a live preview loads once its card comes on screen and is let
+go when it scrolls away, and live data and the reader menu load only when you
+open the artifact itself. Select a card or a row, anywhere outside its checkbox and buttons,
 to open the artifact in a new tab; its **…** menu has **Open settings** for its page.
 A trashed artifact cannot be opened, so its card or row opens its details
 page instead. Each card has a checkbox
@@ -1537,6 +1849,71 @@ labels**, and **Share…**, which opens it at **People & access**. **Add my labe
 the bar for ticked rows adds a label to all of them. While you filter by labels,
 those labels are shown first on every row.
 
+### The artifact viewer
+
+Where an admin has turned on the new artifact viewer, selecting an artifact
+on the Artifacts page opens it in {{ brand }} on the whole screen, with live
+data and forms working as on its own link. A slim bar on top has Back, the
+title, its status, the version picker (pick an older version to read it in
+place), **Ask {{ brand }}**, **Present** (full screen, Escape to leave),
+**Share**, a **⋯** menu with the links to copy, **Watch…**, **Settings…**,
+**Rename…**, the link and password actions and the trash, and the panel
+button at the far right. Where the web editor is on, an Editor also sees a
+pencil: it opens the editor, or editing with {{ brand }} when the page has
+content the editor can't keep, and on a Final artifact it opens Settings so
+you can reopen it as a draft first. One notice under the bar tells you what changed
+since you last looked, that you are on an older version, that someone asked
+for access, or that the artifact is in the trash. The panel button opens the
+panel on the right with four tabs: **Comments** (narrow them with the filter
+button), **Versions** (with **Compare**), **Decisions** and **Details**
+(summary, related artifacts, facts and your tags). **Settings…** opens one
+sheet for who sees it, comment rules, lifecycle, readers, Ask {{ brand }},
+live data, who opened it and notifications; each change applies as soon as
+you make it, with no Save button.
+
+A reader opens the version readers see; an Editor reads the current version,
+and the version picker says which version readers see when it is another one.
+When a new version is published while you read, the page stays where it is and
+a notice says so, with **Show it** to load the new version. A draft carries a
+Draft mark, and a Final artifact shows a warning shortly before it expires and
+once it has expired. A link to a heading in the document
+(`#section`) opens the viewer at that heading. A video embedded in the document
+plays in a window over the page; when the page asks for it without your click,
+the window waits for **Play**. A password-protected public link asks for its password
+inside the viewer: **Enter password** opens the password page, and once it is
+unlocked you are back in the viewer.
+
+An artifact with live data shows when its data was last updated next to the
+**Live data** mark; that menu has **Refresh data**, or says when the next
+refresh may run when the author limits how often it refreshes, how a refresh
+is going, and whether numbers may be incomplete, older or cut at a row limit.
+The notice under the bar says when a source needs connecting (**Connect …**
+opens Settings → Connections in a new tab), when you have no access to a
+source, when the daily limit was reached, and when a refresh did not start or
+failed. While a version's live data
+is held for a check, a note says so with **Contact the author**, and it stays
+on screen while presenting. **Present** shows the same page full screen: the
+arrow keys move between slides and Escape leaves; an artifact the author set
+to open as a presentation starts presenting by itself, and a link ending in
+`#present=3` starts on slide 3. Pages can be presented too. When live cursors
+are on, the bar shows who is reading now, and the first time you are asked
+whether to show your cursor and name to others; you can change it from the
+same menu at any time. A link inside the document to another page or version
+of an artifact opens it in the viewer when you click it; where the browser
+can't tell it was your click, you are asked first. In the **⋯** menu, **Copy
+link** copies the page and version you are reading, **Print…** opens the
+document on its own in a new tab to print it, **Open in {{ brand }} chat**
+starts a chat about it when Ask {{ brand }} is not offered, and **About
+artifacts** explains artifacts; an author can hide the copy link, chat and
+About items from readers. A comment's author and an Editor can delete it, and
+**Copy link** on a comment copies a link straight to that thread. When a space
+turns its navigation off, readers do not see the space trail or the space's
+contents.
+
+On the
+Artifacts page, Space (or the expand button on a row) opens a **Quick look**
+of the artifact, and ← and → step through the list.
+
 ### Working on several at once
 
 Tick the boxes at the start of the rows, or the box in the header to tick
@@ -1672,7 +2049,8 @@ copies any of the four. In the command line the Knowledge map is
 - Once you follow something, {{ brand }} gives you a **personal agent** (see
   [Agents](/documentation/agents)). It reads the changes on what you follow and
   sends you a message in {{ brand }} only when one matters to you; an
-  important one also reaches Slack or Telegram if you have linked them. A
+  important one also reaches Slack or Telegram if you have linked them, and
+  Google Chat where your instance has set it up. A
   mention or a share reaches you once: through your agent's message, or the
   usual notice when the agent has not written about it within about five
   minutes. It can
@@ -1902,6 +2280,10 @@ succeeds but readers keep seeing the pinned one. `agnes artifact update` and
 `agnes artifact page update` on the home page then print which version readers still see and how to
 show the new one (`agnes artifact head <id> latest`); the API and the `artifact_update`
 and `artifact_page_publish` tools return `head_version` and `head_pinned` for the same purpose.
+
+To publish a report from a nightly job or a CI pipeline, run it as a service
+account rather than with your own token, so it keeps working when you leave; see
+[Publishing an artifact on a schedule](/documentation/artifact-scheduled-publishing).
 
 Wherever a command takes `<id>`, the reader link works too. In Claude Code,
 the bundled artifact publishing skills let your assistant create, update and

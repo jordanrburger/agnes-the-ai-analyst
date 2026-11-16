@@ -181,7 +181,6 @@ def _ins_audit(conn, *, action, resource, bytes_scanned, ts):
 def test_summary_query_telemetry_pg(tel_engine):
     from datetime import timedelta
     from src.repositories.usage_pg import UsagePgRepository
-    import sqlalchemy as sa
 
     now = datetime.now(timezone.utc)
     with tel_engine.begin() as conn:

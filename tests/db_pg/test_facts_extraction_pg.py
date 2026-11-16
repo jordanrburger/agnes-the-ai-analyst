@@ -2625,6 +2625,60 @@ def test_an_excluded_path_is_skipped_only_while_the_switch_is_on(pg_env, monkeyp
     assert count_pending_documents(CONNECTION_ID) == 1
 
 
+def test_a_start_date_holds_back_older_documents_only_while_the_switch_is_on(pg_env, monkeypatch):
+    from datetime import UTC, datetime
+
+    from connectors.sharepoint.facts_extraction import count_pending_documents, save_state
+    from src.repositories import corpus_file_sources_repo, source_connections_repo
+
+    _seed_two_documents_one_in_a_data_room()
+    corpus_file_sources_repo().set_source_modified_at("cf_own", datetime(2026, 11, 12, tzinfo=UTC))
+    corpus_file_sources_repo().set_source_modified_at("cf_room", datetime(2025, 3, 1, tzinfo=UTC))
+    source_connections_repo().config_patch(CONNECTION_ID, {"extraction": {"facts": {"extract_since": "2026-11-10"}}})
+
+    monkeypatch.setattr("connectors.sharepoint.facts_exclusions.extract_since_enabled", lambda: False)
+    assert count_pending_documents(CONNECTION_ID) == 2
+
+    monkeypatch.setattr("connectors.sharepoint.facts_exclusions.extract_since_enabled", lambda: True)
+    assert count_pending_documents(CONNECTION_ID) == 1
+    on = StubExtractor([_stream(_OWN_NODE)])
+    report = _run(on)
+    assert report["docs_extracted"] == 1
+    assert report["docs_skipped_before_since"] == 1
+    assert all("Contoso" not in message for message in on.seen)
+    assert count_pending_documents(CONNECTION_ID) == 0
+
+    trial = StubExtractor([_stream(_ROOM_NODE)])
+    assert _run(trial, doc_ids=["doc_room"])["docs_extracted"] == 1
+
+    save_state(CONNECTION_ID, {"version": 1, "docs": {}})
+    source_connections_repo().config_patch(CONNECTION_ID, {"extraction": {"facts": {}}})
+    assert count_pending_documents(CONNECTION_ID) == 2
+
+
+def test_a_document_with_no_known_change_date_is_held_back_by_a_start_date():
+    from datetime import UTC, datetime
+
+    from connectors.sharepoint.facts_exclusions import modified_before
+
+    since = datetime(2026, 11, 10, tzinfo=UTC)
+    assert modified_before(None, since)
+    assert modified_before("not a date", since)
+    assert modified_before("2026-11-09T23:59:59", since)
+    assert not modified_before("2026-11-10T00:00:00+00:00", since)
+    assert not modified_before(datetime(2026, 11, 11, tzinfo=UTC).replace(tzinfo=None), since)
+    assert not modified_before(None, None)
+
+
+def test_a_start_date_must_be_written_in_full():
+    from connectors.sharepoint.facts_exclusions import normalize_extract_since
+
+    assert normalize_extract_since(" 2026-11-10 ") == "2026-11-10"
+    for bad in ("20261110", "2026-W46-1", "2026-02-30", "10 Nov"):
+        with pytest.raises(ValueError):
+            normalize_extract_since(bad)
+
+
 def test_prune_removes_excluded_evidence_and_sweeps_what_it_orphaned(pg_env, monkeypatch):
     _seed_two_documents_one_in_a_data_room()
     monkeypatch.setattr("connectors.sharepoint.facts_exclusions.exclude_paths_enabled", lambda: True)
@@ -2980,3 +3034,88 @@ def test_a_batch_pass_merges_every_part_under_one_document(pg_env, table_parts):
     entry = load_state(CONNECTION_ID)["docs"]["cf_1"]
     assert entry["status"] == "done"
     assert entry["parts"] == 3
+
+
+_LONG_PROSE = "\n\n".join(
+    [
+        "The Northwind rollout began in March.",
+        *[f"Paragraph {i} restates the plan for the quarter and names nobody new." for i in range(12)],
+    ]
+)
+_ROLLOUT = {
+    "id": "engagement:northwind-rollout",
+    "type": "engagement",
+    "attrs": {},
+    "evidence": [{"doc_id": "doc1", "quote": "rollout began in March"}],
+}
+
+
+@pytest.fixture
+def empty_reply_guard(monkeypatch):
+    monkeypatch.setattr("connectors.sharepoint.facts_empty_reply.min_chars", lambda: 300)
+    monkeypatch.setattr(
+        "connectors.sharepoint.facts_table_parts._positive_setting",
+        lambda key, default: {"table_part_rows": 50, "table_part_chars": 250}.get(key, default),
+    )
+
+
+def _claim_quotes() -> list[str]:
+    from src.db_pg import get_engine
+
+    with get_engine().connect() as conn:
+        return [r[0] for r in conn.execute(sa.text("SELECT quote FROM claims")).fetchall()]
+
+
+def test_an_empty_reply_on_a_long_document_keeps_its_claims_and_is_not_cached(pg_env, empty_reply_guard):
+    from connectors.sharepoint.facts_extraction import load_state, save_state
+    from src.repositories import facts_llm_cache_repo
+
+    _seed_collection()
+    _seed_connection()
+    _seed_ontology()
+    _seed_document(file_id="cf_1", doc_id="doc1", text=_LONG_PROSE)
+    _run(StubExtractor([_stream(_ROLLOUT)]))
+    assert _claim_quotes() == ["rollout began in March"]
+    facts_llm_cache_repo().clear()
+    save_state(CONNECTION_ID, {"version": 1, "docs": {}})
+
+    document_only = _stream({"id": "document:doc1", "type": "document", "attrs": {}, "evidence": []})
+    extractor = StubExtractor(["NODES\nEDGES", document_only])
+    report = _run(extractor, concurrency=1)
+
+    assert _claim_quotes() == ["rollout began in March"]
+    assert len(extractor.seen) > 2
+    assert all('"part": "' in message for message in extractor.seen[1:])
+    assert (report["empty_replies"], report["empty_replies_rescued"], report["empty_replies_still_empty"]) == (1, 0, 1)
+    assert report["docs_extracted"] == 0
+    entry = load_state(CONNECTION_ID)["docs"]["cf_1"]
+    assert entry["status"] == "empty_reply"
+    assert entry["attempts"] == 1
+    assert facts_llm_cache_repo().stats()["rows"] == len(extractor.seen) - 1
+    again = StubExtractor(["NODES\nEDGES"])
+    assert _run(again)["docs_unchanged"] == 1
+    assert again.seen == []
+
+
+@pytest.mark.parametrize("transport", ["sync", "batch"])
+def test_facts_from_the_sections_mark_an_empty_reply_document_done(pg_env, empty_reply_guard, transport):
+    from connectors.sharepoint.facts_extraction import load_state
+
+    _seed_collection()
+    _seed_connection()
+    _seed_ontology()
+    _seed_document(file_id="cf_1", doc_id="doc1", text=_LONG_PROSE)
+
+    if transport == "sync":
+        report = _run(StubExtractor({'"part": "': _stream(_ROLLOUT), "Metadata row": "NODES\nEDGES"}))
+    else:
+        client = SyncRetryBatchClient(
+            FakeBatchesAPI({"cf_1": ("succeeded", "NODES\nEDGES")}), retry_reply=_stream(_ROLLOUT)
+        )
+        report = _run_batch(client)
+        assert client.sync_calls
+
+    assert (report["empty_replies"], report["empty_replies_rescued"], report["empty_replies_still_empty"]) == (1, 1, 0)
+    assert report["docs_extracted"] == 1
+    assert _claim_quotes() == ["rollout began in March"]
+    assert load_state(CONNECTION_ID)["docs"]["cf_1"]["status"] == "done"

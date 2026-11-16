@@ -29,7 +29,7 @@ import hmac
 import secrets as _secrets
 import time
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from argon2 import PasswordHasher
@@ -53,6 +53,28 @@ def comment_author_key(artifact_id: str, user_id: str | None) -> str | None:
     message = b"\x00".join([_AUTHOR_KEY_DOMAIN, str(artifact_id).encode(), str(user_id).encode()])
     digest = hmac.new(get_signing_secret().encode(), message, hashlib.sha256).hexdigest()
     return digest[:_AUTHOR_KEY_HEX_CHARS]
+
+
+_PAGE_ID_DOMAIN = b"agnes-artifacts:reserved-page-id:v1"
+
+
+def _page_id_mac(artifact_id: str, nonce: str) -> str:
+    message = b"\x00".join([_PAGE_ID_DOMAIN, str(artifact_id).encode(), nonce.encode()])
+    return hmac.new(get_signing_secret().encode(), message, hashlib.sha256).hexdigest()[:16]
+
+
+def reserved_page_id(artifact_id: str) -> str:
+    nonce = _secrets.token_hex(8)
+    return f"ap_{nonce}{_page_id_mac(artifact_id, nonce)}"
+
+
+def is_reserved_page_id(artifact_id: str, page_id: str) -> bool:
+    if not isinstance(page_id, str) or len(page_id) != 35 or not page_id.startswith("ap_"):
+        return False
+    body = page_id[3:]
+    if any(c not in "0123456789abcdef" for c in body):
+        return False
+    return hmac.compare_digest(body[16:], _page_id_mac(artifact_id, body[:16]))
 
 
 def password_active(artifact: dict) -> bool:
@@ -80,6 +102,12 @@ ASSET_TOKEN_TYPE = "artasset"
 
 ENGAGEMENT_TOKEN_TYPE = "artengage"
 ENGAGEMENT_TOKEN_TTL_SECONDS = 24 * 60 * 60
+PRESENCE_TOKEN_TYPE = "artpresence"
+PRESENCE_TOKEN_TTL_SECONDS = 15 * 60
+PRESENCE_TICKET_TYPE = "artpresticket"
+PRESENCE_TICKET_TTL_SECONDS = 30
+FRAME_TICKET_TYPE = "artframe"
+FRAME_TICKET_TTL_SECONDS = 12 * 60 * 60
 
 #: The host-binding claim. NOT the reserved ``aud``, deliberately: PyJWT
 #: validates ``aud`` automatically and the shared ``verify_token`` decodes
@@ -387,6 +415,104 @@ def mint_engagement_token(
 
 def read_engagement_token(value: str) -> dict[str, Any] | None:
     return _payload(value, ENGAGEMENT_TOKEN_TYPE)
+
+
+def mint_presence_token(
+    artifact: dict,
+    *,
+    user_id: str,
+    version_number: int,
+    page_id: str | None,
+    binding: dict[str, Any],
+) -> str:
+    claims: dict[str, Any] = {
+        "art": str(artifact["id"]),
+        "shr": str(artifact["share_id"]),
+        "gen": int(artifact.get("share_generation") or 0),
+        "pep": int(artifact.get("password_epoch") or 0),
+        "usr": str(user_id),
+        "ver": int(version_number),
+        "pag": page_id or "",
+        "bnd": dict(binding),
+    }
+    return create_access_token(
+        "", "", timedelta(seconds=PRESENCE_TOKEN_TTL_SECONDS), typ=PRESENCE_TOKEN_TYPE, extra_claims=claims
+    )
+
+
+def read_presence_token(value: str) -> dict[str, Any] | None:
+    return _payload(value, PRESENCE_TOKEN_TYPE)
+
+
+def mint_presence_ticket(claims: dict[str, Any]) -> str:
+    return create_access_token(
+        "",
+        "",
+        timedelta(seconds=PRESENCE_TICKET_TTL_SECONDS),
+        token_id=_secrets.token_urlsafe(18),
+        typ=PRESENCE_TICKET_TYPE,
+        extra_claims=dict(claims),
+    )
+
+
+def read_presence_ticket(value: str) -> dict[str, Any] | None:
+    return _payload(value, PRESENCE_TICKET_TYPE)
+
+
+def mint_frame_ticket(claims: dict[str, Any]) -> str:
+    return create_access_token(
+        "", "", timedelta(seconds=FRAME_TICKET_TTL_SECONDS), typ=FRAME_TICKET_TYPE, extra_claims=dict(claims)
+    )
+
+
+def read_frame_ticket(value: str) -> dict[str, Any] | None:
+    if not isinstance(value, str) or len(value) > 4096:
+        return None
+    return _payload(value, FRAME_TICKET_TYPE)
+
+
+GUEST_TOKEN_TYPE = "artguest"
+
+
+@dataclass(frozen=True)
+class GuestSession:
+    guest_id: str
+    artifact_id: str
+    generation: int
+    epoch: int
+    session_id: str
+    expires_s: int
+
+
+def mint_guest_cookie(
+    *, guest_id: str, artifact_id: str, generation: int, epoch: int, host: str, expires_at: datetime
+) -> str:
+    claims: dict[str, Any] = {
+        HOST_CLAIM: host,
+        "gid": str(guest_id),
+        "art": str(artifact_id),
+        "gen": int(generation),
+        "gep": int(epoch),
+        "gsid": _secrets.token_urlsafe(16),
+        ISSUED_MS_CLAIM: int(time.time() * 1000),
+    }
+    return create_access_token("", "", typ=GUEST_TOKEN_TYPE, extra_claims=claims, expires_at=expires_at)
+
+
+def read_guest_claims(value: str, host: str) -> GuestSession | None:
+    payload = _payload(value, GUEST_TOKEN_TYPE)
+    if payload is None or not host or payload.get(HOST_CLAIM) != host or payload.get("sub"):
+        return None
+    guest_id, artifact_id, session_id = payload.get("gid"), payload.get("art"), payload.get("gsid")
+    if not (isinstance(guest_id, str) and guest_id and isinstance(artifact_id, str) and artifact_id):
+        return None
+    if not (isinstance(session_id, str) and session_id):
+        return None
+    try:
+        generation, epoch, expires_s = int(payload["gen"]), int(payload["gep"]), int(payload.get("exp") or 0)
+    except (KeyError, TypeError, ValueError):
+        return None
+    return GuestSession(guest_id, artifact_id, generation, epoch, session_id, expires_s)
 
 
 def read_asset_token(value: str, host: str) -> dict[str, Any] | None:

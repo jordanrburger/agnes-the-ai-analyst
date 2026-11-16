@@ -274,6 +274,20 @@ def test_empty_tabular_is_needs_review_not_indexed(e2e_env, tmp_path):
     assert leaked == []
 
 
+def test_csv_with_a_huge_whole_number_after_the_sniffing_sample_is_indexed(e2e_env, tmp_path):
+    from src.ingest.runner import ingest_file
+    from src.repositories import corpus_files_repo
+
+    corpus_id = _new_corpus("ing-late-huge-csv")
+    csv = tmp_path / "late.csv"
+    rows = [f"{i},{i}" for i in range(25000)] + ["25000,12345678901234567890"]
+    csv.write_text("a,big\n" + "\n".join(rows) + "\n", encoding="utf-8")
+    file_id = _add_file(corpus_id, "late.csv", "csv", str(csv))
+
+    assert ingest_file(file_id) == "indexed"
+    assert corpus_files_repo().get(file_id)["processing_status"] == "indexed"
+
+
 def test_zero_chunk_document_is_needs_review(e2e_env, tmp_path, monkeypatch):
     """Extractor succeeds but yields no text → needs_review, not indexed."""
     import src.ingest.runner as runner_mod

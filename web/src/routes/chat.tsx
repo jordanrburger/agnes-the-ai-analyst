@@ -73,6 +73,7 @@ function ChatRoute() {
   const designer = useWorkflowSession(client, workflow)
   const navigate = Route.useNavigate()
   const { user, instance } = bootstrap
+  const agentProfiles = bootstrap.flags?.guards.agent_profiles !== false
   const onThreadChange = useCallback(
     (id: string | null) => {
       if ((id ?? undefined) === thread) return
@@ -93,6 +94,7 @@ function ChatRoute() {
         viewerEmail={user.email ?? undefined}
         brand={instance.brand_short ?? instance.brand}
         agentPanel={bootstrap.flags?.guards.agent_panel === true}
+        channelsOn={bootstrap.flags?.guards.chat_channels !== false}
         onThreadChange={onThreadChange}
         onLeave={() => void navigate({ search: {} })}
       />
@@ -116,8 +118,8 @@ function ChatRoute() {
       landingPreview={preview ?? null}
       viewer={{ name: user.name ?? undefined, email: user.email ?? undefined }}
       embeddedAgent={framed ? (agent ?? null) : null}
-      agentProfiles={bootstrap.flags?.guards.agent_profiles !== false}
-      agentConversations={bootstrap.agent_conversations === true}
+      agentProfiles={agentProfiles}
+      agentConversations={bootstrap.agent_conversations === true && agentProfiles}
       conversationPrewarm={bootstrap.switches?.copilot_conversation_prewarm === true}
       backgroundRuns={bootstrap.switches?.copilot_conversation_background_runs === true}
       link={search}
@@ -132,6 +134,7 @@ function ChatRoute() {
       voice={bootstrap.voice}
       agentPanel={bootstrap.flags?.guards.agent_panel === true}
       agentFirstPrompts={bootstrap.switches?.agent_first_prompts === true}
+      handoffChains={bootstrap.flags?.guards.agent_handoff_chains === true}
       quickChoices={bootstrap.chat_quick_choices === true}
       onCreated={(id) => void navigate({ search: { session: id, ...paneAgent }, replace: true })}
       onOpen={(id) => void navigate({ search: { session: id, ...paneAgent } })}

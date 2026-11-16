@@ -21,7 +21,8 @@ reader's control over their own session are not the author's to remove.
 Rows backed by their own feature switch (``comment`` ↔ ``comments_open``,
 ``present`` ↔ ``presentation``, ``chat`` ↔ ``chat_enabled``) are shown only
 when BOTH allow it: this list decides placement, the feature switch decides
-availability, and neither ever flips the other.
+availability, and neither ever flips the other. ``xlsx`` is shown only on a
+Sheet version, whatever the switch: a document never offers it.
 """
 
 from __future__ import annotations
@@ -40,6 +41,7 @@ READER_MENU_ITEMS: tuple[str, ...] = (
     "present",
     "versions",
     "markdown",
+    "xlsx",
     "chat",
     "copy_for_ai",
     "about",

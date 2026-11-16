@@ -72,6 +72,7 @@ export function ResourceName({
   const card = variant === 'card'
   const titleNode = href ? (
     <a
+      title={title}
       {...linkProps}
       href={href}
       className="resource-name__title"
@@ -81,7 +82,7 @@ export function ResourceName({
       {title}
     </a>
   ) : (
-    <span className="resource-name__title" data-card-title="">
+    <span className="resource-name__title" title={title} data-card-title="">
       {title}
     </span>
   )

@@ -228,6 +228,11 @@ def test_owner_direct_call_sees_the_full_grant(pg_env, repo, mcp_call):
     ids = {s["id"] for s in result["subjects"]}
     assert ids == {fact_a, fact_b}
 
+    from src.repositories import audit_repo
+
+    rows, _ = audit_repo().query(action="graph.search", limit=5)
+    assert [(r["user_id"], r["params"]["result_count"]) for r in rows] == [(owner_id, 2)]
+
 
 def test_fact_search_q_reaches_the_repository(pg_env, repo, mcp_call):
     """`q` on the `graph_search` MCP tool reaches `GraphPgRepository.search`

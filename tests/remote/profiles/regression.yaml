@@ -18,6 +18,9 @@ switches:
   agent_profiles:
     path: agent_profiles.enabled
     value: true
+  product_events:
+    path: product_events.enabled
+    value: false
   stack_auto_membership:
     path: features.stack_auto_membership
     value: true
@@ -59,7 +62,7 @@ switches:
     value: false
   graph:
     path: graph.enabled
-    value: false
+    value: true
   sharepoint:
     path: sharepoint.enabled
     value: false

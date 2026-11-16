@@ -44,6 +44,7 @@ function app(over: Partial<DataAppRow> = {}): DataAppRow {
 const page = (id: string, updated: string, title = id): ArtifactRowData => ({
   id,
   title,
+  content_kind: 'document',
   updated_at: updated,
   created_at: updated,
 })

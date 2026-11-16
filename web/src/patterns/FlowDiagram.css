@@ -110,7 +110,7 @@ a.flow-diagram__node:focus-visible {
 }
 
 [data-tone='trigger'] {
-  --tone: var(--ds-primary);
+  --tone: var(--ds-accent);
   --tone-soft: var(--ds-primary-light);
 }
 
@@ -131,8 +131,9 @@ a.flow-diagram__node:focus-visible {
   gap: 8px;
   padding: 0 12px 0 7px;
   border-radius: var(--ds-radius-pill);
-  font-size: 12.5px;
-  font-weight: 600;
+  font-size: var(--fs-12-5, 12.5px);
+  line-height: var(--lhr-12-5);
+  font-weight: var(--fw-600, 600);
 }
 
 .flow-diagram__node--pill {
@@ -183,8 +184,9 @@ a.flow-diagram__node:focus-visible {
 
 .flow-diagram__kind {
   color: var(--tone);
-  font-size: 10px;
-  font-weight: 650;
+  font-size: var(--fs-10, 10px);
+  line-height: var(--lhr-10);
+  font-weight: var(--fw-650, 650);
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
@@ -194,15 +196,16 @@ a.flow-diagram__node:focus-visible {
   overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
-  font-size: 13.5px;
-  font-weight: 600;
-  line-height: 1.25;
+  font-size: var(--fs-13-5, 13.5px);
+  font-weight: var(--fw-600, 600);
+  line-height: var(--lhr-13-5, 1.25);
 }
 
 .flow-diagram__detail {
   overflow: hidden;
   color: var(--ds-text-muted);
-  font-size: 11.5px;
+  font-size: var(--fs-11-5, 11.5px);
+  line-height: var(--lhr-11-5);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -229,8 +232,9 @@ a.flow-diagram__node:focus-visible {
   align-items: center;
   gap: 6px;
   color: var(--ds-text-secondary);
-  font-size: 11.5px;
-  font-weight: 650;
+  font-size: var(--fs-11-5, 11.5px);
+  line-height: var(--lhr-11-5);
+  font-weight: var(--fw-650, 650);
 }
 
 .flow-diagram__group-title {
@@ -242,7 +246,7 @@ a.flow-diagram__node:focus-visible {
 .flow-diagram__group-detail {
   overflow: hidden;
   color: var(--ds-text-muted);
-  font-weight: 500;
+  font-weight: var(--fw-500, 500);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -258,8 +262,9 @@ a.flow-diagram__node:focus-visible {
   border: 2px solid var(--ds-surface-sunken);
   border-radius: var(--ds-radius-pill);
   background: var(--ds-surface);
-  font-size: 10.5px;
-  font-weight: 700;
+  font-size: var(--fs-10-5, 10.5px);
+  line-height: var(--lhr-10-5);
+  font-weight: var(--fw-700, 700);
   box-shadow: var(--ds-shadow-sm);
   pointer-events: none;
 }
@@ -287,8 +292,9 @@ a.flow-diagram__node:focus-visible {
   border-radius: var(--ds-radius-pill);
   background: var(--ds-surface);
   color: var(--ds-text-secondary);
-  font-size: 11px;
-  font-weight: 600;
+  font-size: var(--fs-11, 11px);
+  line-height: var(--lhr-11);
+  font-weight: var(--fw-600, 600);
   pointer-events: all;
   white-space: nowrap;
 }
@@ -301,7 +307,8 @@ a.flow-diagram__node:focus-visible {
 .flow-diagram__hint {
   margin: 6px 0 0;
   color: var(--ds-text-muted);
-  font-size: 12px;
+  font-size: var(--fs-12, 12px);
+  line-height: var(--lhr-12);
   text-align: center;
 }
 
@@ -331,8 +338,9 @@ a.flow-diagram__node:focus-visible {
   max-width: calc(var(--flow-lane-label-w) - 2 * var(--flow-lane-pad));
   overflow: hidden;
   color: var(--ds-text-secondary);
-  font-size: 12px;
-  font-weight: 650;
+  font-size: var(--fs-12, 12px);
+  line-height: var(--lhr-12);
+  font-weight: var(--fw-650, 650);
   letter-spacing: 0.06em;
   text-overflow: ellipsis;
   text-transform: uppercase;

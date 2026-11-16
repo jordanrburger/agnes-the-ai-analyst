@@ -10,7 +10,14 @@ just wires the repositories + extractor to it.
 
 from __future__ import annotations
 
+import functools
+from collections.abc import Callable
+from typing import TYPE_CHECKING
+
 import typer
+
+if TYPE_CHECKING:
+    from src.source_access.modes import ModeResolver
 
 
 def _build_extractor():
@@ -41,6 +48,22 @@ def _build_extractor():
     return create_routed_extractor("knowledge", purpose="autodoc", ai_config=ai_config)
 
 
+def _skip_reason(row: dict, resolver: Callable[[], ModeResolver]) -> str | None:
+    from src.source_access.refusals import EnforcementUnresolvable, is_materialized_bigquery
+
+    if (row.get("access_policy_sql") or "").strip():
+        return "has an access policy; its sample rows may hold values some people cannot see"
+    if not is_materialized_bigquery(row):
+        return None
+    try:
+        passthrough = resolver().is_passthrough(row)
+    except EnforcementUnresolvable as exc:
+        return f"BigQuery read mode is unresolvable ({exc.cause})"
+    if passthrough:
+        return "BigQuery reads as each person (passthrough); its stored profile was read under the service account"
+    return None
+
+
 def autodoc_tables(
     table: str | None = typer.Option(None, "--table", help="Only document this one table id."),
     dry_run: bool = typer.Option(False, "--dry-run", help="Print the generated descriptions; save nothing."),
@@ -49,8 +72,9 @@ def autodoc_tables(
     """Generate descriptions for undescribed tables from their sample data.
 
     Only tables whose ``description`` is empty are touched, and only those that
-    have already been profiled (so sample rows exist). Re-run any time; an
-    existing description is never clobbered.
+    have already been profiled (so sample rows exist). Tables with an access
+    policy are skipped, so a description never shows values some people cannot see.
+    Re-run any time; an existing description is never clobbered.
     """
     from cli.lib.local_state import require_local_state
     from connectors.llm.exceptions import LLMError
@@ -87,27 +111,15 @@ def autodoc_tables(
     described = 0
     skipped = 0
     from src.source_access import modes
-    from src.source_access.refusals import EnforcementUnresolvable, is_materialized_bigquery
 
-    resolver: modes.ModeResolver | None = None
+    resolver = functools.cache(modes.ModeResolver)
     for r in targets:
         tid = r["id"]
-        if is_materialized_bigquery(r):
-            try:
-                resolver = resolver or modes.ModeResolver()
-                passthrough = resolver.is_passthrough(r)
-            except EnforcementUnresolvable as exc:
-                typer.echo(f"  skip {tid}: BigQuery read mode is unresolvable ({exc.cause})", err=True)
-                skipped += 1
-                continue
-            if passthrough:
-                typer.echo(
-                    f"  skip {tid}: BigQuery reads as each person (passthrough); "
-                    "its stored profile was read under the service account",
-                    err=True,
-                )
-                skipped += 1
-                continue
+        reason = _skip_reason(r, resolver)
+        if reason:
+            typer.echo(f"  skip {tid}: {reason}", err=True)
+            skipped += 1
+            continue
         profile = profiles.get(tid)
         if not profile or not (profile.get("sample_rows") or profile.get("columns")):
             typer.echo(

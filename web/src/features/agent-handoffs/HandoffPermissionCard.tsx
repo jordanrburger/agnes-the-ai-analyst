@@ -1,10 +1,20 @@
 import { Button, ButtonInline, ChatNotice } from '@keboola/design'
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
+import { ApiError } from '../../api/errors'
 import { handoffKeys, type HandoffPermission, type HandoffsApi } from './api'
 import { permissionOutcome } from './chainStatus'
 
 const DECIDE_FAILED = 'Couldn’t save your answer. Try again.'
+const SENDER_FULL =
+  'This agent already has as much handed-off work running as it may. Allow this once some of it finishes.'
+
+const senderFull = (error: unknown) =>
+  error instanceof ApiError &&
+  typeof error.detail === 'object' &&
+  error.detail !== null &&
+  'code' in error.detail &&
+  error.detail.code === 'handoff_limit_open'
 const ONCE_NOTE = 'You decide once; after that these two agents work together on their own.'
 
 export const HandoffPermissionCard = ({
@@ -31,9 +41,9 @@ export const HandoffPermissionCard = ({
         setState(outcome.state)
         void queryClient.invalidateQueries({ queryKey: handoffKeys.all })
       },
-      () => {
+      (failure: unknown) => {
         setBusy(false)
-        setError(DECIDE_FAILED)
+        setError(senderFull(failure) ? SENDER_FULL : DECIDE_FAILED)
       },
     )
   }

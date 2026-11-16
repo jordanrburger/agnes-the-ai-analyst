@@ -140,6 +140,7 @@ import logging
 import os
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
 import threading
@@ -174,6 +175,7 @@ _PASSTHROUGH_MIMES = frozenset(
 )
 
 _PDF_MIMES = frozenset({"application/pdf", "application/x-pdf"})
+_SHELL_EXIT_ON_SIGNAL = 128
 
 #: Office formats Docling is offered before markitdown when it is installed.
 #: Exactly the formats it reads better than markitdown — never ``.pdf`` (the
@@ -1290,21 +1292,10 @@ def _libreoffice_profile_dir() -> str:
 
 
 def _libreoffice_exit_error_class(returncode: int) -> str:
-    """Classify a non-zero ``soffice`` exit for :func:`_run_libreoffice_convert`.
-
-    A NEGATIVE returncode (POSIX: ``subprocess`` reports ``-N`` for a
-    process killed by signal ``N``) means something outside the document
-    killed the subprocess — ``SIGKILL`` (``-9``) is this pool's own memory
-    guard or the kernel's OOM killer (:data:`ERROR_CLASS_MEMORY_KILL`, same
-    reasoning as the conversion pool's own ``_ConvertMemoryGuard``), any
-    other signal is an ordinary crash (:data:`ERROR_CLASS_WORKER_CRASH`).
-    Both are ENVIRONMENTAL, not a property of the file, and stay retryable.
-    A POSITIVE returncode means ``soffice`` ran to completion and refused
-    the file on its own — the file itself is the reason
-    (:data:`ERROR_CLASS_LIBREOFFICE_NO_OUTPUT`, deterministic).
-    """
+    if returncode in (-signal.SIGKILL, _SHELL_EXIT_ON_SIGNAL + signal.SIGKILL):
+        return ERROR_CLASS_MEMORY_KILL
     if returncode < 0:
-        return ERROR_CLASS_MEMORY_KILL if returncode == -9 else ERROR_CLASS_WORKER_CRASH
+        return ERROR_CLASS_WORKER_CRASH
     return ERROR_CLASS_LIBREOFFICE_NO_OUTPUT
 
 

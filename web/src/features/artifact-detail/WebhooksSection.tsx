@@ -23,6 +23,7 @@ export interface WebhooksSectionProps {
   apiClient: ApiClient
   artifact: { id: string; title: string }
   trashed: boolean
+  agentProfiles: boolean
   finalEventsEnabled?: boolean
 }
 
@@ -52,6 +53,7 @@ export function WebhooksSection({
   apiClient,
   artifact,
   trashed,
+  agentProfiles,
   finalEventsEnabled = false,
 }: WebhooksSectionProps) {
   const queryClient = useQueryClient()
@@ -160,6 +162,7 @@ export function WebhooksSection({
         onOpenChange={setChannelOpen}
         client={apiClient}
         artifact={artifact}
+        agentProfiles={agentProfiles}
         canManage
         onWatched={(_channelId, _madeDefault, _events, kind) => {
           toast.success(WATCHED_TOAST[kind])

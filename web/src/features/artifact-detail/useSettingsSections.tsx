@@ -49,6 +49,7 @@ export function useSettingsSections(
   artifactId: string,
   redesigned = false,
   reminderOwner = false,
+  agentProfiles = false,
 ): SettingsSections {
   const forms = useFormSections()
   const formRecord = useRef<{ artifact: ArtifactDetail; context: PageContext } | null>(null)
@@ -56,7 +57,7 @@ export function useSettingsSections(
   const agents = useQuery({
     queryKey: ['artifact-detail', artifactId, 'reminder-agents'],
     queryFn: () => client.reminderAgents(),
-    enabled: redesigned && reminderOwner,
+    enabled: redesigned && reminderOwner && agentProfiles,
   })
   const saved = (message: string) => {
     toast.success(message)
@@ -161,7 +162,7 @@ export function useSettingsSections(
               options: agentOptions,
               help: agents.isError
                 ? 'Could not load agents. Your current choice is preserved; reload to try again.'
-                : agents.isPending
+                : agents.isPending && agentProfiles
                   ? 'Loading available agents…'
                   : 'Choose an agent you can run. The reminder uses the artifact owner’s access.',
             }

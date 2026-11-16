@@ -67,15 +67,24 @@ export function SharingDecisionPanel({
   const wanted = (event.group ?? '').toLowerCase()
   const wantsEveryone = wanted === 'everyone'
   const targetList = targets.data ?? []
-  const target = wantsEveryone
-    ? targetList.find((t) => t.is_everyone)
-    : targetList.find((t) => t.name.toLowerCase() === wanted)
-  const targetIds = wantsEveryone ? ['everyone', target?.id ?? ''] : [target?.id ?? '']
+  const named = targetList.filter((t) => t.name.toLowerCase() === wanted)
+  const candidates = wantsEveryone
+    ? targetList.filter((t) => t.is_everyone).slice(0, 1)
+    : named.length
+      ? named
+      : targetList.filter((t) => (t.key ?? '').toLowerCase() === wanted)
+  const targetIds = [...(wantsEveryone ? ['everyone'] : []), ...candidates.map((t) => t.id)]
   const declines = state.data?.declined ?? []
   const decline =
     declines.find((d) => targetIds.includes(d.group_id)) ??
     (wantsEveryone && declines.length === 1 ? declines[0] : undefined)
-  const matchIds = [...targetIds, decline?.group_id ?? ''].filter(Boolean)
+  const oneGroup = wantsEveryone || candidates.length === 1
+  const matchIds =
+    decline && !wantsEveryone
+      ? [decline.group_id]
+      : oneGroup
+        ? [...targetIds, decline?.group_id ?? ''].filter(Boolean)
+        : []
   const pending = matchIds.some((id) => (state.data?.pending_group_ids ?? []).includes(id))
   const shared = matchIds.some((id) => (state.data?.group_ids ?? []).includes(id))
 

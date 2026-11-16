@@ -24,7 +24,7 @@ class DockerContainers:
     def __init__(self, rows):
         self.rows = rows
 
-    def list(self, all=False):
+    def list(self, all=False, ignore_removed=False):
         return list(self.rows)
 
     def get(self, name):

@@ -23,7 +23,7 @@ your work, see [Privacy and your data](/documentation/privacy-and-your-data).
 - **A few lists of recent rows**, one row each, with opaque ids only: recent LLM
   calls and errors, sessions, audit errors, signals, proposals, memory items and
   checks. Also the newest 2,000 chat turns (start, end, duration, how each ended,
-  call counts and cost) and, for the newest 200 failed calls, the turn and session
+  call counts, cost, the model and the token counts) and, for the newest 200 failed calls, the turn and session
   each ran in, how many calls of the same purpose that turn made and how many
   later succeeded. Turns of private conversations are left out; a failed call in
   one keeps its id and time but loses its link to the turn. Calls for a person's own
@@ -32,10 +32,23 @@ your work, see [Privacy and your data](/documentation/privacy-and-your-data).
   off with `include_recent` and send totals only.
 - **One row of state per day**: the {{ brand }} version and build, whether the
   instance reports itself healthy, and counts of accounts and active people.
+- **The chat settings**, one row per day: the chat engine and provider, the daily spend
+  cap per person, the hourly message limit and whether the Copilot engine is on. These
+  are the values configured on the instance; a setting changed since the gateway last
+  started can show here before it applies.
 - **The model routing snapshot**, while model routing is on: the model each tier
   resolves to and, for each workload and purpose seen in the last 30 days or
   configured explicitly, its model, cascade model, why it was chosen and counts of
   format-check failures and of successful calls on the current cascade model.
+- **The size of the knowledge graph**, one row per day: the totals of nodes, edges and
+  claims, the number of documents that gave a claim, and whether the graph is on (the
+  counts are zero while it is off). No type names.
+- **Graph search outcome**, one row per day for the last 90 days: how many searches ran,
+  how many found nothing, the median and the 95th percentile of the number of results,
+  and the number of people who searched, as a count. It covers searches made through the
+  web app, the CLI, the REST API and an AI client over MCP, and only those that recorded
+  their result count (since about 2 November 2026 for the first three, since the release
+  that added MCP recording for the last). No query text and no filter.
 - **Product events**, only while `ops_export.include_product_events` is on (it is off
   unless the operator's provisioning turned it on), product events are on and no receiver endpoint is
   set: one row per event, with its time, name, client, tool name, outcome and the

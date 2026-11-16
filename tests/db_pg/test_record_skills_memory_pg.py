@@ -796,6 +796,7 @@ def test_removing_a_kind_returns_admins_to_the_fast_path_and_leaves_no_claim_beh
         "anchors_removed": 0,
         "collection_removed": False,
         "orphans_deleted": 0,
+        "orphan_sweep_skipped": False,
     }
 
     _write_config(True, extra=ON)

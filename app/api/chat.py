@@ -29,6 +29,7 @@ from app.api.chat_models import (
     ChatCost,
     ChatLanding,
     ChatMessage,
+    ChatModelChoices,
     ChatSessionRow,
     ChatSessionsPage,
     ChatSkillsCatalog,
@@ -40,6 +41,7 @@ from app.api.chat_models import (
     MessagesPage,
     NextActionRecorded,
     PrepareStarted,
+    SessionModelResponse,
     SessionRuntimeUnavailableError,
     StatusStreamTicket,
 )
@@ -94,6 +96,7 @@ from app.chat.manager import (
     SessionRuntimeUnavailable,
     UserMessageClaimBusy,
     UserMessagePersistedButUndelivered,
+    content_refusal,
 )
 from app.chat.message_parts import (
     artifact_read_uses_at_or_before,
@@ -102,6 +105,7 @@ from app.chat.message_parts import (
     tool_history_at_or_before,
 )
 from app.chat.persistence import ChatRepository
+from app.chat.provider import SandboxCapacityError
 from app.chat.profile_context import (
     profile_subject_id,
     profile_subject_summary,
@@ -111,8 +115,9 @@ from app.chat.profile_context import (
 from app.chat.profiles import ARTIFACT_COMPANION_SLUG, ARTIFACT_DISCUSS_SLUG, WORKFLOW_DESIGNER_SLUG, get_profile
 from app.chat.record_sources import RecordClaimResolver, attach_record_sources
 from app.chat.replay import GapReplayGate, replay_since
+from app.chat.sandbox_runner_client import SandboxRunnerError, SandboxRunnerUnavailable
 from app.chat.session_export import PERMANENT_DELETE_KILL_REASON
-from app.chat.session_status import read_session_status, status_channel
+from app.chat.session_status import read_session_status, read_session_statuses, status_channel
 from app.chat.skills_catalog import (
     BUNDLED_TEMPLATE_DIR,
     marketplace_delivery,
@@ -349,6 +354,7 @@ class CreateSessionBody(BaseModel):
     #: wired to it, which is why agents could be configured but not used.
     agent_slug: str | None = None
     memory_off: bool = False
+    model: str | None = Field(default=None, max_length=128)
     attach_upload_ids: list[str] = Field(default_factory=list, max_length=8)
     #: A draft SKILL to make invokable in this session only — what backs the
     #: /skills builder's Preview. The skills catalog reports what is on disk
@@ -627,6 +633,12 @@ async def create_session(
         action_run = await asyncio.to_thread(_action_preview_for_create, body.action_preview, user, request)
         agent_slug = str(action_run["agent_id"])
     agent_id = _resolve_agent_id(agent_slug, user)
+    wanted = body.model.strip() if body.model else ""
+    chosen = (
+        await asyncio.to_thread(_checked_model_choice, wanted, agent_id=agent_id, surface=body.surface)
+        if wanted
+        else None
+    )
     carried = uploads_for_new_chat(user, body.attach_upload_ids)
     try:
         s = await mgr.create_session(
@@ -648,9 +660,13 @@ async def create_session(
         raise HTTPException(status_code=403, detail={"kind": exc.code, "hint": str(exc)}) from exc
     except InstructionsUnavailable as exc:
         raise HTTPException(status_code=503, detail={"kind": exc.code, "hint": exc.message}) from exc
+    if chosen is not None:
+        await asyncio.to_thread(_get_repo(request).set_model, s.id, chosen)
     attached = attach_uploads_to_new_chat(user["email"], carried, s.id) if carried else []
     ticket = _issue_ticket(s.id, user["email"], by_person=is_person_credential(request, user))
     audit_params: dict[str, Any] = {"surface": body.surface}
+    if chosen is not None:
+        audit_params["model"] = chosen
     if action_run is not None:
         audit_params.update(
             {
@@ -1271,9 +1287,56 @@ def _project_sessions(
     the floor because that endpoint filters tombstones out. See
     `app.chat.agent_display` for why that mattered.
     """
+    from app.chat import copilot_choice
+
     unattended = unattended_session_ids(s.id for s in rows)
     display = resolve_agent_display(user_id, (s.agent_id for s in rows))
-    return [_session_row(s, agent_label_cache, subject_of) | _attribution_fields(s, display, unattended) for s in rows]
+    offered = frozenset(copilot_choice.models())
+    statuses = read_session_statuses([s.id for s in rows])
+    return [
+        _session_row(s, agent_label_cache, subject_of, status=statuses.get(s.id))
+        | _attribution_fields(s, display, unattended)
+        | _model_fields(s, display, offered)
+        for s in rows
+    ]
+
+
+def _model_fields(s: Any, display: dict[str, AgentDisplay], offered: frozenset[str]) -> dict:
+    from app.chat import copilot_choice
+
+    shown = display.get(s.agent_id) if s.agent_id else None
+    fixed = shown.model if shown is not None and not shown.deleted else None
+    return {
+        "model": None if fixed else copilot_choice.chosen_model(s, offered=offered),
+        "agent_model": fixed,
+    }
+
+
+def _checked_model_choice(model: str, *, agent_id: str | None, surface: str) -> str:
+    from app.chat import copilot_choice
+    from src.repositories import agents_repo
+
+    offered = copilot_choice.models()
+    agent = agents_repo().get_by_id(agent_id, include_managed=True) if agent_id else None
+    if not offered or agent is None or agent.get("deleted_at") is not None or surface != Surface.WEB.value:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "kind": "model_choice_unavailable",
+                "hint": "A model can be chosen only for a web conversation with an agent, while model choice is on.",
+            },
+        )
+    if agent.get("model"):
+        raise HTTPException(
+            status_code=409,
+            detail={"kind": "model_choice_locked", "hint": f"This agent always runs on {agent['model']}."},
+        )
+    if model not in offered:
+        raise HTTPException(
+            status_code=422,
+            detail={"kind": "model_not_allowed", "hint": "Choose one of: " + ", ".join(offered)},
+        )
+    return model
 
 
 def _with_answered(rows: list[dict], heads: dict[str, ConversationHead] | None) -> list[dict]:
@@ -1367,6 +1430,8 @@ def _session_row(
     s: Any,
     agent_label_cache: dict[str, str],
     subject_of: Callable[[Any], dict | None] | None = None,
+    *,
+    status: dict | None,
 ) -> dict:
     """One conversation row, the shape both the legacy bare-array listing and
     the paged envelope project (spec §5.3)."""
@@ -1398,15 +1463,7 @@ def _session_row(
         # Guaranteed boolean (never absent) so a client never has to special
         # case a row with no key here (spec §5.3).
         "archived": bool(s.archived),
-        # The last status the manager published for this conversation
-        # (see app/chat/session_status.py), or None when it has never
-        # run a turn / the snapshot aged out. This is the FIRST-PAINT
-        # source for the rail's status icons — the live updates arrive
-        # on the status WebSocket below, which the client opens after
-        # this list has already been drawn. One KV read per row: the
-        # coordination ABC has no multi-get, and the row count here is
-        # the rail's own page of conversations, not the whole history.
-        "status": read_session_status(s.id),
+        "status": status,
         # See create_session: lets a REOPENED artifact-discuss conversation
         # show the same "Discussing" line it opened with. None otherwise.
         "subject": subject_of(s) if subject_of is not None else None,
@@ -2189,6 +2246,45 @@ class SessionRenamedResponse(BaseModel):
 
     id: str
     title: str
+
+
+@router.get("/models", response_model=ChatModelChoices)
+def list_model_choices(user: dict = Depends(require_chat_access)):
+    """The models a person may choose for a conversation, and how long a provider keeps a conversation cached."""
+    from app.chat import copilot_choice
+
+    return {"models": copilot_choice.models(), "cache_seconds": copilot_choice.CACHE_SECONDS}
+
+
+class SessionModelBody(BaseModel):
+    model: str | None = Field(default=None, max_length=128)
+
+
+@router.put("/sessions/{chat_id}/model", response_model=SessionModelResponse)
+def set_session_model(
+    chat_id: str,
+    body: SessionModelBody,
+    request: Request,
+    user: dict = Depends(require_chat_access),
+):
+    """Choose the model of one of the caller's conversations, or clear the choice with ``null``."""
+    from app.chat.session_status import read_executing_turn
+
+    _reject_restricted_principal(user, "choose a conversation's model")
+    repo = _get_repo(request)
+    s = repo.get_session(chat_id)
+    if s is None or s.user_email != user["email"]:
+        raise HTTPException(404)
+    model = body.model.strip() if body.model and body.model.strip() else None
+    if model is not None:
+        model = _checked_model_choice(model, agent_id=s.agent_id, surface=s.surface.value)
+    if read_executing_turn(chat_id) is not None:
+        raise HTTPException(
+            status_code=409,
+            detail={"kind": "turn_in_progress", "hint": "Wait for the reply to finish, then change the model."},
+        )
+    repo.set_model(chat_id, model)
+    return {"id": chat_id, "model": model}
 
 
 @router.put("/sessions/{chat_id}/title", response_model=SessionRenamedResponse)
@@ -4256,6 +4352,8 @@ async def _send_answer_frame(ws: WebSocket, chat_id: str, frame: dict[str, Any])
 #: client neither retries nor reports a dropped connection.
 WS_CLOSE_COMPANION_REFUSED = 4409
 
+WS_CLOSE_SANDBOX_START_FAILED = 4513
+
 
 async def _close_session_runtime_unavailable(ws: WebSocket, chat_id: str, exc: SessionRuntimeUnavailable) -> None:
     try:
@@ -4441,7 +4539,7 @@ async def _compose_user_msg(
     audit rows record the verdict and lengths, or the artifact ids and a
     count — a quote or a title is content and never enters ``params``.
     """
-    if raw_selection is None and raw_artifacts is None:
+    if raw_selection is None and raw_artifacts is None and content_refusal(text) is None:
         # An accepted frame all the same: it clears the socket's run of
         # refusals (Devin on #3021 — without this, eight refused attachments
         # locked the next valid one out for the whole window, however many
@@ -4470,6 +4568,10 @@ async def _compose_user_msg(
     if budget is not None and budget.exhausted():
         await _refuse("rate_limit", _REFUSAL_BUDGET_MESSAGE)
         return None
+    if raw_selection is None and raw_artifacts is None:
+        if budget is not None:
+            budget.note_refused()
+        return text
 
     def _compose() -> tuple[str, Any, list[Any]]:
         from app.chat.artifact_attachments import parse_refs, render_attached, resolve_attachments
@@ -4526,8 +4628,10 @@ async def _compose_user_msg(
                 {"type": "user_message_nack", "client_msg_id": client_msg_id, "reason": "companion_access"},
             )
         return None
-    if budget is not None:
+    if budget is not None and content_refusal(composed) is None:
         budget.note_accepted()
+    elif budget is not None:
+        budget.note_refused()
     if grounded is not None:
         # Verdict, lengths and counts only — a text selection's quote, a
         # pick's keys and rows are content and never enter ``params`` (each
@@ -4698,6 +4802,26 @@ async def _submit_with_selection(
 #: (``UserMessageClaimBusy``) — before answering the submit as not delivered.
 _DELIVER_RETRY_ATTEMPTS = 60
 _DELIVER_RETRY_SLEEP_S = 0.5
+_DELIVER_COMPUTER_WAIT_S = 180.0
+_COMPUTER_START_HEARTBEAT_S = 15.0
+
+
+async def _computer_start_heartbeat(ws: WebSocket, mgr: Any, chat_id: str, stop: asyncio.Event) -> None:
+    starting = getattr(mgr, "starting_on_computer", None)
+    if not callable(starting):
+        return
+    while not stop.is_set():
+        wait = 0.5
+        if starting(chat_id):
+            try:
+                await _send_answer_frame(ws, chat_id, {"type": "ready", "heartbeat": True})
+            except Exception:
+                return
+            wait = _COMPUTER_START_HEARTBEAT_S
+        try:
+            await asyncio.wait_for(stop.wait(), wait)
+        except TimeoutError:
+            continue
 
 
 async def _deliver_user_msg(
@@ -4729,6 +4853,7 @@ async def _deliver_user_msg(
     """
     waiting_on = "runner"
     attempts_left = _DELIVER_RETRY_ATTEMPTS  # up to 30 s total at 0.5 s ticks
+    computer_wait_left = _DELIVER_COMPUTER_WAIT_S
     while attempts_left > 0:
         attempts_left -= 1
         try:
@@ -4737,6 +4862,10 @@ async def _deliver_user_msg(
             )
         except SessionNotFound:
             waiting_on = "runner"
+            starting = getattr(mgr, "starting_on_computer", None)
+            if computer_wait_left > 0 and callable(starting) and starting(chat_id):
+                attempts_left += 1
+                computer_wait_left -= _DELIVER_RETRY_SLEEP_S
             await asyncio.sleep(_DELIVER_RETRY_SLEEP_S)
             continue
         except UserMessageClaimBusy:
@@ -5402,7 +5531,13 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
             raise
 
     async def attach_and_replay() -> None:
-        await mgr.attach(chat_id_v, gate)
+        stop = asyncio.Event()
+        heartbeat = asyncio.create_task(_computer_start_heartbeat(ws, mgr, chat_id_v, stop))
+        try:
+            await mgr.attach(chat_id_v, gate)
+        finally:
+            stop.set()
+            await heartbeat
         await _flush_gap_replay(ws, gate, mgr, chat_id_v, last_seq)
         from app.chat.steering import steering_supported
 
@@ -5420,6 +5555,9 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
         await _close_session_runtime_unavailable(ws, chat_id_v, exc)
     except SessionNotFound:
         await ws.close(code=4404, reason="session_not_found")
+    except (SandboxRunnerError, SandboxRunnerUnavailable, SandboxCapacityError) as exc:
+        logger.warning("chat sandbox could not start chat_id=%s error_type=%s", chat_id_v, type(exc).__name__)
+        await ws.close(code=WS_CLOSE_SANDBOX_START_FAILED, reason="sandbox_start_failed")
     except CompanionRefused as refused:
         # An `artifact-companion` that cannot be made live (spawn, resume,
         # takeover, reconnect — Ask Agnes phase 2, B6). Told on the socket

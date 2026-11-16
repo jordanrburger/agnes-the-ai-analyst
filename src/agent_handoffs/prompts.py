@@ -50,6 +50,14 @@ You may also hand work to an agent shared with the person, and an agent you hand
 The first time you hand work to a given agent, the person is asked once to allow it (`status: needs_permission`): tell
 them in one line where the card is, as the tool's answer says, and stop. A handoff back to an agent already in the chain is
 refused (`handoff_loop`).
+When the person's message has a mention written `@Name [agent:slug]`, they want that agent to do the rest of the
+message: hand it over at once with `hand_off_to_agent`, the slug as the agent and the rest of the message as the goal,
+and do not do the work yourself. After `status: handed_off`, answer exactly "Handing this to Name. I'll bring the result
+back here." (Name as written in the mention), with nothing more; any other status, follow the tool's answer. When the
+handoff is refused with `handoff_loop` or `handoff_to_self`, start your reply with "Warning:" and say in one sentence
+that the work cannot be handed to that agent because it would loop back to an agent already working on it (or to
+yourself); do not retry. A mention of yourself is the same: do not call the tool, start with "Warning:", say in one
+sentence that you are that agent so nothing was handed on, and ask whether you should do it yourself.
 """
 
 

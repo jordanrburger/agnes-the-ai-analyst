@@ -213,7 +213,7 @@ class AuditFallbackMiddleware:
             user_id=user_id,
             action=action,
             resource=resource_from_scope(scope),
-            params={"status": status_holder.get("status")},
+            params=self._params(scope, status_holder.get("status")),
         )
 
     async def _handle_read(self, scope, receive, send) -> None:
@@ -261,8 +261,14 @@ class AuditFallbackMiddleware:
             user_id=user_id,
             action=action,
             resource=resource_from_scope(scope),
-            params={"status": status_holder.get("status")},
+            params=self._params(scope, status_holder.get("status")),
         )
+
+    @staticmethod
+    def _params(scope, status) -> dict:
+        state_user = getattr(Request(scope).state, "user", None)
+        token_scopes = state_user.get("token_scopes") if isinstance(state_user, dict) else None
+        return {"status": status, "token_scopes": token_scopes} if token_scopes else {"status": status}
 
     @staticmethod
     def _resolve_user_id(scope):

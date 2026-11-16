@@ -10,6 +10,8 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.db_pg import create_pg_engine
+
 _COLUMNS = (
     "id, agent_id, owner_user_id, session_id, status, origin, critical, patch, before, "
     "created_at, expires_at, decided_at, decided_by_user_id"
@@ -30,7 +32,7 @@ def _lock_engine(engine: Engine) -> Engine:
     key = engine.url.render_as_string(hide_password=False)
     with _lock_engines_guard:
         if key not in _lock_engines:
-            _lock_engines[key] = sa.create_engine(
+            _lock_engines[key] = create_pg_engine(
                 engine.url,
                 pool_size=LOCK_POOL_SIZE,
                 max_overflow=0,
@@ -172,18 +174,33 @@ class AgentSettingsChangesPgRepository:
             )
         return _decode(row, datetime.now(UTC))
 
-    def transition(self, change_id: str, from_status: str, to_status: str, by_user_id: str) -> dict[str, Any] | None:
+    def transition(
+        self,
+        change_id: str,
+        from_status: str,
+        to_status: str,
+        by_user_id: str,
+        patch: dict[str, Any] | None = None,
+    ) -> dict[str, Any] | None:
         now = datetime.now(UTC)
         with self._engine.begin() as conn:
             row = (
                 conn.execute(
                     sa.text(
-                        "UPDATE agent_settings_changes SET status = :to, decided_at = :now, decided_by_user_id = :by "
+                        "UPDATE agent_settings_changes SET status = :to, decided_at = :now, decided_by_user_id = :by, "
+                        "patch = COALESCE(CAST(:patch AS jsonb), patch) "
                         "WHERE id = :id AND status = :from "
                         "AND (:from <> 'pending' OR expires_at IS NULL OR expires_at > :now) "
                         f"RETURNING {_COLUMNS}"
                     ),
-                    {"id": change_id, "from": from_status, "to": to_status, "now": now, "by": by_user_id},
+                    {
+                        "id": change_id,
+                        "from": from_status,
+                        "to": to_status,
+                        "now": now,
+                        "by": by_user_id,
+                        "patch": None if patch is None else json.dumps(patch, ensure_ascii=False, default=str),
+                    },
                 )
                 .mappings()
                 .first()

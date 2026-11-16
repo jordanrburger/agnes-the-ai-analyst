@@ -45,7 +45,7 @@ _CORPUS_CHUNKS_UNSCOPED = _Methods(
         "set_missing_embeddings",
     )
 )
-_CORPUS_FILES_COLLECTION_ONLY = _Methods(("list_for_corpora",))
+_CORPUS_FILES_COLLECTION_ONLY = _Methods(("list_for_corpora", "subfolders"))
 _CORPUS_CHUNKS_COLLECTION_ONLY = _Methods(
     (
         "count_for_corpora",
@@ -63,6 +63,7 @@ _CORPUS_FILE_SOURCES_UNSCOPED = _Methods(
         "pending_extraction_candidates",
         "resolve",
         "resolve_doc_labels",
+        "source_modified_at_for",
     )
 )
 
@@ -72,10 +73,13 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
             "src/sharepoint_access/scope.py",
             "src/sharepoint_access/acl_facets.py",
             "src/repositories/sp_origin_pg.py",
+            "src/repositories/ops_export_pg.py",
             "src/repositories/graph_alias_provenance_pg.py",
             "src/repositories/graph_merge_pg.py",
             "src/facts/merge_plan.py",
             "scripts/facts_merge_plan.py",
+            "src/repositories/graph_resolution_pg.py",
+            "scripts/facts_resolution_plan.py",
             "src/repositories/source_anchors_pg.py",
             "src/source_anchors.py",
             "src/models/",
@@ -89,6 +93,7 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
             "tests/",
             "scripts/syncmap_read_guards.py",
             "scripts/facts_quality_report.py",
+            "scripts/eval/graph_reader.py",
         ),
         "functions": (
             *_pairs(
@@ -116,6 +121,13 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
                 "GraphPgRepository._node_visible_sql",
                 "GraphPgRepository.facet_top_values_for_collections",
                 "_latest_date_attribute_conflicts_sql",
+            ),
+            *_pairs(
+                "scripts/eval/coverage_check.py",
+                "StoredReader.documents",
+                "StoredReader.documents_by_id",
+                "StoredReader.chunks_for",
+                "StoredReader.batch",
             ),
             *_pairs("src/repositories/file_corpora_pg.py", "FileCorporaPgRepository.retire_if_empty"),
             *_pairs("src/repositories/file_corpora.py", "FileCorporaRepository.retire_if_empty"),

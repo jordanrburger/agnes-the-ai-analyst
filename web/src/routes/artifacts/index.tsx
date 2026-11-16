@@ -16,10 +16,13 @@ function ArtifactsFiltersRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const routed = Route.useSearch()
   const isAdmin = bootstrap.user.is_admin
+  const recentlyOpened = bootstrap.switches?.artifact_recently_opened === true
   const search = useMemo(() => {
     const valid = validateSearch(routed)
-    return valid.view === 'instance' && !isAdmin ? { ...valid, view: undefined } : valid
-  }, [routed, isAdmin])
+    if (valid.view === 'instance' && !isAdmin) return { ...valid, view: undefined }
+    if (valid.view === 'recent' && !recentlyOpened) return { ...valid, view: undefined }
+    return valid
+  }, [routed, isAdmin, recentlyOpened])
   const navigate = Route.useNavigate()
   const params = new URLSearchParams(useLocation().searchStr)
   const legacy =
@@ -47,8 +50,11 @@ function ArtifactsFiltersRoute() {
       isAdmin={bootstrap.user.is_admin}
       instanceName={bootstrap.instance.name}
       instanceSettings={bootstrap.artifacts}
+      appTrash={bootstrap.switches?.data_app_trash === true}
       newArtifactRequest={newRequest}
       canChat={bootstrap.user.can_chat !== false}
+      agentProfiles={bootstrap.flags?.guards.agent_profiles !== false}
+      recentlyOpened={recentlyOpened}
       onSearch={(next, options) =>
         navigate({
           search: nextSearch(next),

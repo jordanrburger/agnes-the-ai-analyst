@@ -70,6 +70,11 @@ except ImportError:
     from dev.desktop_parity import LEDGER_PATH as DESKTOP_PARITY_LEDGER
     from dev.desktop_parity import ledger_problems
 
+try:
+    from scripts import css_unused
+except ImportError:
+    import css_unused  # type: ignore[no-redef,import-not-found]
+
 BLOCKING = "BLOCKING"
 WARN = "WARN"
 
@@ -891,7 +896,7 @@ _PYTHON_DIRECTIVE_RE = re.compile(
     r"^#(?:!|\s*(?:noqa|type:\s*ignore|pragma\b|nosec|fmt:|isort:|pyright:|mypy:|pylint:|-\*-\s*coding))"
 )
 _DIRECTIVE_RE = re.compile(
-    r"^\s*#!|eslint-(?:disable|enable)|@ts-expect-error|@ts-ignore|prettier-ignore|biome-ignore|"
+    r"^\s*#!|^#cloud-config\b|eslint-(?:disable|enable)|@ts-expect-error|@ts-ignore|prettier-ignore|biome-ignore|"
     r"shellcheck\s|#\s*syntax=|yaml-language-server:|tflint-ignore|SPDX-License-Identifier|^\s*///\s*<reference"
 )
 _HASH = re.compile(r"^\s*#")
@@ -1007,6 +1012,38 @@ def check_code_comments(added: dict[str, list[tuple[int, str]]], sources: dict[s
                     f"directives (`# noqa`, `# type: ignore[...]`) are not comments."
                 ),
                 mirror="CONTRIBUTING.md#no-comments-in-code",
+            )
+        )
+    return findings
+
+
+_RAW_HEADING_RE = re.compile(r"<h[12](?![\w-])|['\"]h[12]['\"]")
+_RAW_HEADING_ROOTS = ("web/src/routes/", "web/src/features/")
+
+
+def check_raw_page_headings(added: dict[str, list[tuple[int, str]]]) -> list[Finding]:
+    findings: list[Finding] = []
+    for path, lines in added.items():
+        if not path.startswith(_RAW_HEADING_ROOTS) or not path.endswith(".tsx"):
+            continue
+        if path.endswith((".test.tsx", ".stories.tsx")):
+            continue
+        hits = [n for n, text in lines if _RAW_HEADING_RE.search(text)]
+        if not hits:
+            continue
+        shown = ", ".join(str(n) for n in hits[:15]) + (", …" if len(hits) > 15 else "")
+        findings.append(
+            Finding(
+                file=path,
+                line=hits[0],
+                severity=WARN,
+                rule="Page and record titles come from the shared heading patterns",
+                message=(
+                    f"Added raw h1/h2 on line(s) {shown}. Use PageHeader, ListPaneHeader, ActorHeader or "
+                    f"RecordTitle for a title and SectionTitle or IndexSection for a section under it: they "
+                    f"pick the level from the layout and take their look from a class."
+                ),
+                mirror="web/src/patterns/README.md#headings",
             )
         )
     return findings
@@ -1558,6 +1595,29 @@ def check_desktop_parity_ledger(changed_paths: list[str], *, repo_root: Path = R
     return findings
 
 
+def check_css_unused() -> list[Finding]:
+    added, gone = css_unused.compare(css_unused.census(), css_unused.read_snapshot())
+    snapshot = str(css_unused.SNAPSHOT_PATH.relative_to(REPO_ROOT))
+    fix = "python3 scripts/css_unused.py --write"
+    return [
+        *(
+            Finding(
+                snapshot,
+                1,
+                BLOCKING,
+                "css-unused",
+                f"{entry} is defined in app/web/static but nothing uses it: delete its rules, or keep its consumer",
+                fix,
+            )
+            for entry in added
+        ),
+        *(
+            Finding(snapshot, 1, BLOCKING, "css-unused", f"{entry} is no longer unused: drop it from the snapshot", fix)
+            for entry in gone
+        ),
+    ]
+
+
 def check_migration_head(name_status: str) -> list[Finding]:
     added: list[str] = []
     head_changed = False
@@ -1713,6 +1773,7 @@ def collect_findings(base: str, *, agent_rules_only: bool = False) -> list[Findi
     order = {BLOCKING: 0, WARN: 1}
     agent_rule_findings = [
         *check_code_comments(added, sources),
+        *check_raw_page_headings(added),
         *check_cloud_provider_dependencies(added, sources),
         *check_new_env_reads(added, _env_name_exists_at(base), sources),
         *check_async_route_blocking_repo(added, sources),
@@ -1751,6 +1812,7 @@ def collect_findings(base: str, *, agent_rules_only: bool = False) -> list[Findi
     findings += check_shipped_markers(name_status)
     findings += check_migration_head(name_status)
     findings += check_desktop_parity_ledger(changed_paths)
+    findings += check_css_unused()
     findings += check_label_exemptions(
         _git_or_empty("show", f"{base}:{LABELS_PATH}"),
         _read_or_empty(REPO_ROOT / LABELS_PATH),

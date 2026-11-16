@@ -131,10 +131,14 @@ def records_remove(
     if as_json:
         typer.echo(json_lib.dumps(data, indent=2))
         return
+    cleared = (
+        "empty graph entries not cleared, because another sweep held the lock; a later sweep clears them"
+        if data.get("orphan_sweep_skipped")
+        else f"{data['orphans_deleted']} empty graph entries cleared"
+    )
     typer.echo(
         f"{data['kind']}: {data['anchors_removed']} records removed, "
-        f"collection {'removed' if data['collection_removed'] else 'already gone'}, "
-        f"{data['orphans_deleted']} empty graph entries cleared"
+        f"collection {'removed' if data['collection_removed'] else 'already gone'}, {cleared}"
     )
 
 
@@ -273,7 +277,8 @@ def graph_merge(
     merge runs on its own, so it is safe to stop and run again: merges already
     applied are skipped. It stops at the next merge if a facts-extraction pass
     starts. Stop extraction workers before a real run. Needs the
-    graph_merge_tools switch on.
+    graph_merge_tools switch on and a full-surface admin credential: run
+    `agnes init --as-admin`.
     """
     try:
         entries = _flatten_plan(json_lib.loads(plan.read_text(encoding="utf-8")))
@@ -355,7 +360,8 @@ def graph_merges(
     """List past Knowledge Graph merges and separations.
 
     Merges live on the server and are never pulled locally, so there is
-    nothing to scope. Text output ends with `source: server`.
+    nothing to scope. Text output ends with `source: server`. Needs a
+    full-surface admin credential: run `agnes init --as-admin`.
     """
     resp = api_get("/api/admin/graph/merges", params={"limit": limit})
     if resp.status_code != 200:
@@ -383,6 +389,7 @@ def graph_undo(
 
     A merged node comes back under a new id. Undo the newest change to a node
     first. Evidence whose document has since gone is reported, not restored.
+    Needs a full-surface admin credential: run `agnes init --as-admin`.
     """
     resp = api_post(f"/api/admin/graph/merges/{merge_id}/undo", timeout=300.0)
     if resp.status_code != 200:
@@ -416,6 +423,7 @@ def graph_separate(
 
     Choose claims with --claim-id or --file-glob. Claims on the node's edges
     cannot be divided automatically: they stay on the original and are reported.
+    Needs a full-surface admin credential: run `agnes init --as-admin`.
     """
     body: dict = {"aliases": list(alias), "dry_run": dry_run}
     if claim_id:

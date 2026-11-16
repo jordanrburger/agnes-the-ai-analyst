@@ -162,7 +162,7 @@ jobs:
 
           # Idempotent: the label may already exist from a previous run.
           gh label create release-cut --color 0e8a16 \
-            --description "Version bump + CHANGELOG rename — approved by release-cut-approve.yml; a human queues it" \
+            --description "Version bump + CHANGELOG rename — approved by release-cut-approve.yml; queued, never auto-merged" \
             2>/dev/null || true
 
           # GitHub caps a PR body at 65,536 characters. The 0.93.0 cut carried
@@ -198,7 +198,7 @@ jobs:
             echo
             echo "**Queue this PR once its checks are green — that is the only thing it needs from you.**"
             echo
-            echo "With \`RELEASE_CUT_APPROVE_TOKEN\` configured, \`release-cut-approve.yml\` approves this PR against the verified commit and starts its CI; without it, approve it and click **Approve workflows to run** yourself. Then queue it — **Merge when ready**, or \`gh pr merge <N> --merge\` — once the approval names the current head (auto-merge is deliberately not armed). Merging then fires \`tag-release.yml\` off this version bump: it creates \`v${VERSION}\`, starts the \`:v${VERSION}\` image build, publishes the GitHub Release, and pushes \`server.json\` to the MCP registry. Nothing else to run."
+            echo "With \`RELEASE_CUT_APPROVE_TOKEN\` configured, \`release-cut-approve.yml\` approves this PR against the verified commit and starts its CI; without it, approve it and click **Approve workflows to run** yourself. Then queue it — **Merge when ready**, or \`gh pr merge <N> --merge --match-head-commit <approved sha>\` — once the approval names the current head (auto-merge is deliberately not armed). Merging then fires \`tag-release.yml\` off this version bump: it creates \`v${VERSION}\`, starts the \`:v${VERSION}\` image build, publishes the GitHub Release, and pushes \`server.json\` to the MCP registry. Nothing else to run."
             echo
             echo "If that automatic run ever fails, the repair is the same command it would have run:"
             echo

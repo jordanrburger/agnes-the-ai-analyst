@@ -83,6 +83,7 @@ from src.chat_upload_types import (
     is_accepted,
 )
 from src.corpus_allowlist import library_refusal
+from src.ingest.csv_types import csv_relation
 from src.ingest.spreadsheet import (
     LEGACY_XLS_REFUSAL,
     TEXT_COLUMNS_NOTE,
@@ -397,7 +398,12 @@ def _register_workspace_table(
             """
         )
         source_relation = f"{reader}(?)"
-        source_params = [str(source)]
+        source_params: list = [str(source)]
+        if reader == "read_csv_auto":
+            try:
+                source_relation, source_params = csv_relation(conn, source)
+            except duckdb.Error as exc:
+                raise UnreadableUpload(_unreadable_upload_message(file_path.name)) from exc
         columns_read_as_text = False
         if reader == "read_xlsx":
             try:

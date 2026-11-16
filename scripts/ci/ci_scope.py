@@ -14,6 +14,7 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import NamedTuple
 
+from scripts.ci.selection_rules import load_rules
 from scripts.ci.shard_files import ID_SEPARATOR, file_weights, is_test_id, node_base, select_units, weights_for
 from scripts.dev.impacted_tests import (
     ALWAYS_RUN,
@@ -33,6 +34,7 @@ SAMPLE = "sample"
 COVERAGE = "coverage"
 SAMPLE_TIME_SHARE = 0.30
 SAMPLE_MIN_SHARE = 0.15
+TESTS_ARG_MAX_BYTES = 100_000
 
 _SHA_PATTERN = re.compile(r"^[0-9a-f]{7,40}$")
 _TEST_FILE = re.compile(r"^(tests|connectors)/(?:[A-Za-z0-9_.-]+/)*test_[A-Za-z0-9_]+\.py$")
@@ -414,6 +416,17 @@ def queue_selected(value: str) -> bool:
     return value == "selected"
 
 
+def _fits(tests: list[str], limit: int) -> bool:
+    return len(" ".join(tests).encode()) <= limit
+
+
+def fit_argument_limit(tests: list[str], limit: int) -> list[str] | None:
+    if _fits(tests, limit):
+        return tests
+    widened = list(dict.fromkeys(entry.split(ID_SEPARATOR, 1)[0] for entry in tests))
+    return widened if _fits(widened, limit) else None
+
+
 def coverage_scope(
     repo_dir: Path, base_sha: str, head_sha: str, map_path: Path | None, sample_hot_scopes: bool = False
 ) -> tuple[str, list[str], str]:
@@ -675,6 +688,14 @@ def plan(
     if extra and scope in (IMPACTED, DOCS, SAMPLE):
         scope, tests = (SAMPLE if scope == SAMPLE else IMPACTED), sorted({*tests, *extra})
         reason = f"{reason}; plus {len(extra)} test files the merge queue left failed or unfinished"
+    if scope in (IMPACTED, SAMPLE):
+        fitted = fit_argument_limit(tests, TESTS_ARG_MAX_BYTES)
+        if fitted is None:
+            scope, tests = FULL, []
+            reason = f"{reason}; the selection is too long to hand to the test jobs, so the full suite runs"
+        elif fitted is not tests:
+            tests = fitted
+            reason = f"{reason}; test ids widened to their files to fit the argument limit"
     if scope == FULL:
         try:
             web = touches_web(changed_paths(repo_dir, base_sha, head_sha))
@@ -699,6 +720,33 @@ def plan(
         f"~{selection_share(durations, tests):.1%} of the recorded runtime"
     )
     return Plan(scope, tests, main_groups, pg_groups, web, reason, lane, summary)
+
+
+def renumber_plan(
+    repo_dir: Path, base_sha: str, head_sha: str, parent_sha: str, *, main_shards: int, pg_shards: int
+) -> Plan | None:
+    if not all(_SHA_PATTERN.match(sha) for sha in (base_sha, head_sha, parent_sha)):
+        return None
+    try:
+        renumbered = set(changed_paths(repo_dir, parent_sha, head_sha))
+        own = set(changed_paths(repo_dir, base_sha, parent_sha))
+        tracked = set(tracked_test_files(repo_dir))
+        durations = json.loads((repo_dir / DURATIONS).read_text())
+    except (OSError, ValueError, RuntimeError):
+        return None
+    lane = [path for path in load_rules()["renumber_lane"] if path in tracked]
+    rewritten = sorted(path for path in renumbered & own & tracked if path not in lane)
+    tests = [*lane, *rewritten]
+    main_groups = suite_groups(repo_dir, MAIN_SUITE, tests, durations, main_shards)
+    pg_groups = suite_groups(repo_dir, PG_SUITE, tests, durations, pg_shards)
+    reason = (
+        f"the migration-renumber bot merged main into {parent_sha[:9]}, whose test check passed: "
+        f"the renumber lane plus {len(rewritten)} test files both main and the branch changed"
+    )
+    summary = (
+        f"renumber lane, {len(tests)} test files, ~{selection_share(durations, tests):.1%} of the recorded runtime"
+    )
+    return Plan(IMPACTED, tests, main_groups, pg_groups, False, reason, "renumber", summary)
 
 
 def in_cq_plus(head_sha: str, percent: int) -> bool:
@@ -757,6 +805,11 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         help="table from scripts/ci/markdown_reads.py; the markdown lane runs the tests measured reading the changed files",
     )
+    parser.add_argument(
+        "--renumbered-from",
+        metavar="SHA",
+        help="pull requests only: the head is the migration-renumber bot's proven merge of main into this commit",
+    )
     parser.add_argument("shas", nargs="*", metavar="SHA", help="<base_sha> <head_sha>; none runs the full suite")
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     also = args.also_file.read_text(encoding="utf-8").split() if args.also_file else []
@@ -769,7 +822,21 @@ def main(argv: list[str] | None = None) -> int:
         impacted = queue_selected(args.queue_scope)
         selector = COVERAGE if impacted else IMPACTED
         cq_plus_percent = cq_plus_percent if impacted else 0
-    if args.shas:
+    renumbered = (
+        renumber_plan(
+            Path.cwd(),
+            args.shas[0],
+            args.shas[1],
+            args.renumbered_from,
+            main_shards=args.main_shards,
+            pg_shards=args.pg_shards,
+        )
+        if args.renumbered_from and len(args.shas) == 2 and not also
+        else None
+    )
+    if renumbered:
+        result, docker_build = renumbered, False
+    elif args.shas:
         result = plan(
             Path.cwd(),
             *args.shas,

@@ -218,7 +218,10 @@ def test_the_health_route_serves_admins_only_within_its_window_bounds(seeded_app
     world.node("invoices", "topic", parent="billing")
     world.run({1: "invoices"})
     world.conversation("c1", cluster=1)
-    world._exec("UPDATE session_facets SET conversation_end = now() - interval '1 hour'")
+    world._exec(
+        "UPDATE session_facets SET conversation_start = now() - interval '1 hour', "
+        "conversation_end = now() - interval '1 hour'"
+    )
     client = seeded_app_both["client"]
     url = "/api/admin/session-analysis/taxonomy/health"
 

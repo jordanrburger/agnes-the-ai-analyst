@@ -153,8 +153,8 @@ docker run --rm \
 > and are unaffected.
 
 For rollback discipline: every Alembic revision in this repo has a
-real `downgrade()` body, validated by `test_full_chain_roundtrip` and
-`test_pairwise_roundtrip` on every PR. To roll a database back, stop every app
+real `downgrade()` body, validated by `test_full_chain_roundtrip` on every PR and by
+`test_pairwise_roundtrip` on every PR that changes a migration. To roll a database back, stop every app
 process and use the helper, which takes the schema to the exact revision set of
 a release (run it from the image you are leaving, so it knows every applied
 revision):
@@ -379,9 +379,38 @@ old parent, and renumbers it itself when merging `main` conflicts in
    the run goes red.
 
 CI runs again on the new head. A person's approval carries over, because
-`main`'s ruleset has `dismiss_stale_reviews_on_push: false`; an approval from
-Devin's verdict is withdrawn and comes back once Devin has analysed the new
-head clean. The author pulls before their next push. Anything the workflow
+`main`'s ruleset has `dismiss_stale_reviews_on_push: false`. The author pulls
+before their next push.
+
+**A bot renumber costs no new review and a short CI.** The proof is the
+repository's push history (the activity API), which records who pushed each
+head of a branch and cannot be written from a pull request.
+`scripts/ci/renumber_proven.py` follows it back from the head through every
+push by the `migration-renumber` bot to the last head someone else pushed, and
+checks each bot push: it is a merge whose first parent is the previous head
+and whose second parent is on `main`, and it changes no file outside
+`migrations/` that neither `main` nor the branch changed. Two places use it:
+
+- The Devin approval bridge (`devin-clean-approves.yml`) keeps an approval it
+  gave on one of those earlier heads instead of withdrawing it until Devin
+  analyses the bot's head, as long as Devin has posted no verdict since that
+  approval, that verdict lists no security issue, and every Devin thread is
+  still resolved. Without
+  this, a renumber during Devin's auto-review spend limit left the pull request
+  unapproved for good. The bridge runs the script from its own workflow commit,
+  never from the pull request.
+- The `decide` job of `ci.yml`, when the `test` check passed on the previous
+  head in a pull request run that ran test shards (a draft's light lane does
+  not count) and no tests are left to retry after a merge-queue ejection, runs
+  the renumber lane (`renumber_lane` in
+  `scripts/ci/selection_rules.json`, plus the test files both `main` and the
+  branch changed) instead of the selected suite. The merge queue still tests
+  `main` with the pull request as before.
+
+Any other push, a renumber by hand included, takes the normal path: a new
+Devin review and the selected suite. Both are off until the repository variable
+`MIGRATION_RENUMBER_BOT_USER_ID` holds the bot's user id (`gh api
+users/<app-slug>[bot] --jq .id`); clearing it turns them off. Anything the workflow
 refuses gets the notice below, with the reason on top. Without the `migration-renumber` environment's
 `MIGRATION_RENUMBER_APP_CLIENT_ID` variable and
 `MIGRATION_RENUMBER_APP_PRIVATE_KEY` secret, it pushes nothing and only comments:

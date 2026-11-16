@@ -18,7 +18,7 @@ const HANDLE_STYLE =
 const SIZE_ATTR = /[)\]]\{width=([1-9][0-9]|100)%\}/
 const WIDTH_STYLE = /^([1-9][0-9]|100)%$/
 const LOOKALIKE = /^\{width=/
-const ESCAPE_MARK = '\uE000'
+export const ESCAPE_MARK = '\uE000'
 
 export function clampWidth(value: number): number {
   return Math.min(MAX_IMAGE_WIDTH, Math.max(MIN_IMAGE_WIDTH, Math.round(value)))
