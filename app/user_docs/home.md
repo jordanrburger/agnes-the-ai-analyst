@@ -17,6 +17,14 @@ requires: home_dashboard
 - **Tasks**: with Linear connected, your open issues in two groups. **Your move** comes first: blocked, overdue, due today and issues on today's meeting agenda at the top, then work in progress, then what's still to do by priority. **Waiting on review** holds issues in a review, QA or verify status. Backlog issues are counted behind a link to Linear instead of listed. Each row shows its Linear status with Linear's icons, Urgent or High priority and the issue key, and **Help me** opens a chat about the issue. **All issues** opens your list in Linear. Both lists read through your own connection, so they show only what you can see there. When a read fails the card says so with **Retry**; when your sign-in has expired it asks you to sign in again.
 - Each meeting or issue row carries at most one fact, such as **Starts in 10 min**, **Overdue**, **In the 15:00 meeting** (the issue comes up in one of today's meetings) or **No update in 9 days** (started work nobody has touched for a week or more).
 
+## Home in one column
+
+When your admin turns on the one-column Home, the page reads top to bottom in one column:
+
+- **The date, a greeting and the ask box.**
+- **Up next**: one list of what needs you. Numbers that need attention come first, named with what was found, then the rest of today's meetings, then decisions, approvals, questions and agents waiting on you, then your tasks. **All**, **Needs you**, **Meetings** and **Tasks** narrow the list, each with its count. The first eight show; **See all** opens the rest in a panel. Admins see the workspace upkeep (proposals, store submissions, admin checks) as one line under the list, each part a link.
+- **Your numbers** and **Your artifacts**, which you can reorder or hide from **Customize**.
+
 ## A meeting or issue up close
 
 Click a meeting or an issue to open it in a panel beside Home (the whole screen on a phone). A meeting shows who is invited and where, then the agenda. An issue shows how long it has been in its status, what blocks it, today's meeting that mentions it, its priority, due date, parent and labels, then the newest comment, linked pull requests and documents, and the issue text, all read live from your own Linear connection.

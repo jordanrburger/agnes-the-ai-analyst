@@ -3,11 +3,18 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ALL_FEATURES, homeDashboardApi } from '../features/dashboard/api'
 import { Composer } from '../features/dashboard/HomeAsk'
 import { CustomizeLink, HomeArrangeBar } from '../features/dashboard/HomeCustomize'
-import { DayLead, HomeBlocks, daySignals, useHomeSummary } from '../features/dashboard/HomePage'
+import {
+  DayLead,
+  HomeBlocks,
+  HomeColumn,
+  daySignals,
+  useHomeSummary,
+} from '../features/dashboard/HomePage'
 import { DEFAULT_LAYOUT, useHomeLayout, type HomeLayout } from '../features/dashboard/homeLayout'
 import { firstName, greeting } from '../features/dashboard/model'
 import { MonitoringHome } from '../features/dashboard/MonitoringHome'
 import { LandingPage } from '../patterns/LandingPage'
+import { formatTimestamp } from '../patterns/timeFormat'
 import { toast } from '../patterns/toast'
 
 export const Route = createFileRoute('/dashboard')({
@@ -29,6 +36,7 @@ function DashboardRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const features = bootstrap.home ?? ALL_FEATURES
   const guidedAdd = !!bootstrap.home?.guided_add
+  const column = !!bootstrap.home?.focus
   const client = useMemo(
     () =>
       homeDashboardApi(api, {
@@ -96,8 +104,12 @@ function DashboardRoute() {
           <CustomizeLink onClick={() => setArranging(true)} />
         )
       }
+      variant={column ? 'column' : undefined}
+      eyebrow={column ? formatTimestamp(now, { mode: 'absolute', dateOnly: true }) : undefined}
       lead={
-        <DayLead client={client} home={home} layout={layout} userId={bootstrap.user.id ?? ''} />
+        column ? undefined : (
+          <DayLead client={client} home={home} layout={layout} userId={bootstrap.user.id ?? ''} />
+        )
       }
       hero={
         bootstrap.user.can_chat !== false ? (
@@ -134,24 +146,38 @@ function DashboardRoute() {
           })
         }
       >
-        <HomeBlocks
-          client={client}
-          home={home}
-          isAdmin={!!bootstrap.user.is_admin}
-          layout={layout}
-          onCustomize={() => setArranging(true)}
-          askHref={askHref}
-          editing={arranging}
-          onLayout={change}
-          userId={bootstrap.user.id ?? ''}
-          brand={brand}
-          onTrack={onTrack}
-          onAsk={
-            bootstrap.user.can_chat !== false
-              ? (text) => setDraft({ text, caret: text.length, at: Date.now() })
-              : undefined
-          }
-        />
+        {column ? (
+          <HomeColumn
+            client={client}
+            home={home}
+            isAdmin={!!bootstrap.user.is_admin}
+            layout={layout}
+            askHref={askHref}
+            editing={arranging}
+            onLayout={change}
+            brand={brand}
+            onTrack={onTrack}
+          />
+        ) : (
+          <HomeBlocks
+            client={client}
+            home={home}
+            isAdmin={!!bootstrap.user.is_admin}
+            layout={layout}
+            onCustomize={() => setArranging(true)}
+            askHref={askHref}
+            editing={arranging}
+            onLayout={change}
+            userId={bootstrap.user.id ?? ''}
+            brand={brand}
+            onTrack={onTrack}
+            onAsk={
+              bootstrap.user.can_chat !== false
+                ? (text) => setDraft({ text, caret: text.length, at: Date.now() })
+                : undefined
+            }
+          />
+        )}
       </MonitoringHome>
       {arranging && (
         <HomeArrangeBar
@@ -161,6 +187,7 @@ function DashboardRoute() {
           onDone={() => setArranging(false)}
           features={client.features}
           numbers={{ client, brand, onTrack }}
+          column={column}
         />
       )}
     </LandingPage>

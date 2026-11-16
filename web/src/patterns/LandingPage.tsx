@@ -12,21 +12,33 @@ import './LandingPage.css'
 
 export interface LandingPageProps {
   title: string
+  eyebrow?: ReactNode
   lead?: ReactNode
   aside?: ReactNode
   hero?: ReactNode
   notice?: ReactNode
+  variant?: 'column'
   children: ReactNode
 }
 
-export function LandingPage({ title, lead, aside, hero, notice, children }: LandingPageProps) {
+export function LandingPage({
+  title,
+  eyebrow,
+  lead,
+  aside,
+  hero,
+  notice,
+  variant,
+  children,
+}: LandingPageProps) {
   return (
-    <div className="landing-page">
+    <div className="landing-page" data-variant={variant}>
       <div className="landing-page__surface" aria-hidden="true">
         <Iridescence fade="none" follow={1.4} strength={1} detail={5} warp={1.4} sheen={0.22} />
       </div>
       <section className="landing-hero" aria-labelledby="landing-title">
         <div className="landing-hero__text">
+          {eyebrow && <p className="landing-hero__eyebrow">{eyebrow}</p>}
           <div className="landing-hero__head">
             <h1 id="landing-title" className="landing-hero__title">
               {title}

@@ -40,6 +40,8 @@ export const HOME_SECTIONS: { key: HomeSection; label: string; description: stri
 
 const ARTIFACT_SECTIONS: ReadonlySet<HomeSection> = new Set(['numbers', 'pickup'])
 
+export const COLUMN_SECTIONS: readonly HomeSection[] = ['numbers', 'pickup']
+
 export const sectionAvailable = (features: HomeFeatures, key: HomeSection) =>
   features.artifacts || !ARTIFACT_SECTIONS.has(key)
 

@@ -20,6 +20,7 @@ import { usePointerOpen } from '../../patterns/triggerFocus'
 import type { ConnectionSource } from '../my-connections/api'
 import { ALL_FEATURES, type HomeFeatures, type homeDashboardApi } from './api'
 import {
+  COLUMN_SECTIONS,
   layoutPresets,
   presetOf,
   sectionAvailable,
@@ -102,6 +103,7 @@ export function HomeArrangeBar({
   onDone,
   features = ALL_FEATURES,
   numbers,
+  column = false,
 }: {
   layout: HomeLayout
   onLayout: (layout: HomeLayout, message?: string) => void
@@ -109,11 +111,15 @@ export function HomeArrangeBar({
   onDone: () => void
   features?: HomeFeatures
   numbers?: AddNumberEntry
+  column?: boolean
 }) {
   const [adding, setAdding] = useState(false)
   const canAddNumber = numbers && sectionAvailable(features, 'numbers')
   const hidden = sectionOrder(layout).filter(
-    (key) => sectionAvailable(features, key) && !sectionOn(layout, key),
+    (key) =>
+      sectionAvailable(features, key) &&
+      !sectionOn(layout, key) &&
+      (!column || COLUMN_SECTIONS.includes(key)),
   )
   const current = presetOf(layout, features)
   const presets = layoutPresets(features)
@@ -122,21 +128,26 @@ export function HomeArrangeBar({
       title="Arranging Home"
       hint="Drag sections and numbers by their handles, hide what you don’t need"
     >
-      <LandingArrangeMenu
-        label="Layouts"
-        heading="Start from a layout"
-        icon={<LayoutTemplate size={14} aria-hidden />}
-        options={presets.map((preset) => ({
-          key: preset.key,
-          label: preset.label,
-          description: preset.description,
-          current: preset.key === current,
-        }))}
-        onSelect={(key) => {
-          const preset = presets.find((p) => p.key === key)
-          onLayout(withPreset(layout, key as LayoutPreset), `${preset?.label ?? 'Layout'} applied`)
-        }}
-      />
+      {!column && (
+        <LandingArrangeMenu
+          label="Layouts"
+          heading="Start from a layout"
+          icon={<LayoutTemplate size={14} aria-hidden />}
+          options={presets.map((preset) => ({
+            key: preset.key,
+            label: preset.label,
+            description: preset.description,
+            current: preset.key === current,
+          }))}
+          onSelect={(key) => {
+            const preset = presets.find((p) => p.key === key)
+            onLayout(
+              withPreset(layout, key as LayoutPreset),
+              `${preset?.label ?? 'Layout'} applied`,
+            )
+          }}
+        />
+      )}
       <LandingArrangeMenu
         add
         keepFocus

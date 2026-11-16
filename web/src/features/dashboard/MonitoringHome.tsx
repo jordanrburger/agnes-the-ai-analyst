@@ -27,7 +27,7 @@ import { SidePanel, SidePanelSection } from '../../patterns/SidePanel'
 import { toast } from '../../patterns/toast'
 import { changeOf, formatValue, tileLabel } from './tileView'
 import { metricHref } from './metricTiles'
-import { PINS_KEY, type HomePin } from './api'
+import { PINS_KEY, type HomePin, type HomePinList } from './api'
 
 type Source = components['schemas']['MonitoringSourceOut']
 type Observation = components['schemas']['MonitoringObservationOut']
@@ -134,6 +134,7 @@ interface MonitoringSurface {
   tracks: (pin: HomePin) => boolean
   matchesSearch: (pin: HomePin) => boolean
   decoration: (pin: HomePin) => ReactNode
+  describeFinding: (findingId: string) => { name: string; headline: string } | undefined
   extras: (pins: HomePin[]) => Array<{ key: string; label: string; node: ReactNode }>
   controls: ReactNode
   followSets: () => void
@@ -485,6 +486,19 @@ export function MonitoringHome({
   const surface: MonitoringSurface = {
     matches: () => true,
     tracks: (pin) => forPin(pin).length > 0,
+    describeFinding: (findingId) => {
+      const finding = brief.data?.findings.find((row) => row.id === findingId)
+      if (!finding) return undefined
+      const indicator = brief.data?.data
+        .flatMap((set) => set.indicators ?? [])
+        .find((row) => row.id === finding.indicator_id)
+      const pinId = indicator?.source.home_pin_id
+      const pin = pinId
+        ? cache.getQueryData<HomePinList>(PINS_KEY)?.pins.find((row) => row.id === pinId)
+        : undefined
+      const name = pin ? tileLabel(pin.query_name, pin.query_description) : indicator?.name
+      return name ? { name, headline: finding.headline } : undefined
+    },
     matchesSearch: (pin) => !!query.numbers?.trim() && forPin(pin).length > 0,
     decoration: (pin) => {
       const entries = forPin(pin)

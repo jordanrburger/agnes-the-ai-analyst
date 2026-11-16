@@ -104,6 +104,7 @@ class HomePageData(BaseModel):
     agents: bool
     guided_add: bool
     monitored_indicators: bool = False
+    focus: bool = False
 
 
 class NotSharedReason(BaseModel):

@@ -29,6 +29,7 @@ import { toast } from '../../patterns/toast'
 import { movedOrder, movedSentence, urgentSections, useUrgentDay, type MovedUp } from './urgent'
 import { ConnectGroupTile, NeedsYouCard, TasksCard, TodayCard } from './YourDay'
 import { DayPanelProvider } from './DayPanel'
+import { UpNext } from './UpNext'
 import { connectionGroup, withFeed, withMentions, type DayGroup } from './dayModel'
 import { useNeedsYou } from './needsYouSource'
 import { dayLine } from './dayLine'
@@ -50,6 +51,7 @@ import { CustomizeLink, TodaySources } from './HomeCustomize'
 import { AddTileDialog, Tiles } from './Tiles'
 import {
   isDefaultLayout,
+  COLUMN_SECTIONS,
   reordered,
   sectionAvailable,
   sectionChosen,
@@ -761,6 +763,91 @@ export function HomeBlocks({
             : undefined
         }
       />
+    </DayPanelProvider>
+  )
+}
+
+export function HomeColumn({
+  client,
+  home,
+  isAdmin,
+  layout,
+  askHref = '/library',
+  editing = false,
+  onLayout,
+  onTrack,
+  brand = 'Agnes',
+}: {
+  client: Client
+  home: ReturnType<typeof useHomeSummary>
+  isAdmin: boolean
+  layout: HomeLayout
+  askHref?: string
+  editing?: boolean
+  onLayout?: (layout: HomeLayout, message?: string) => void
+  onTrack?: (text: string) => void
+  brand?: string
+}) {
+  const now = useNow()
+  const { summary } = home
+  const { features } = client
+  const noData = useNoData(client, home)
+  if (noData && !isAdmin) return <NoDataYet askHref={askHref} />
+  const on = (key: HomeSection) => sectionOn(layout, key) && sectionAvailable(features, key)
+  const blocks: Partial<Record<HomeSection, ReactNode>> = {
+    numbers: on('numbers') ? (
+      <Tiles
+        client={client}
+        isAdmin={isAdmin}
+        editing={editing}
+        results={summary.schedules ? agentResults(summary.schedules, now) : []}
+        onTrack={onTrack}
+        brand={brand}
+      />
+    ) : null,
+    pickup: on('pickup') ? <PickUp client={client} /> : null,
+  }
+  const items = sectionOrder(layout)
+    .filter((key) => COLUMN_SECTIONS.includes(key))
+    .flatMap((key) => {
+      const node = blocks[key]
+      return node ? [{ key, label: sectionLabel(key), width: 'full' as const, node }] : []
+    })
+  const hidden = COLUMN_SECTIONS.filter(
+    (key) => sectionAvailable(features, key) && !sectionOn(layout, key),
+  ).map((key) => ({ key, label: sectionLabel(key) }))
+  return (
+    <DayPanelProvider client={client}>
+      <UpNext
+        needs={home.needs.group}
+        meetings={dayGroups(summary, layout)[0]}
+        tasks={tasksGroup(summary)}
+        now={now}
+        onRetryNeeds={home.retryAgents}
+        onRetryMeetings={home.retryMeetings}
+        onRetryTasks={home.retryTasks}
+      />
+      {items.length > 0 || editing ? (
+        <LandingArrange
+          label="Home sections"
+          items={items}
+          editing={editing}
+          memory="home"
+          hidden={hidden}
+          onReorder={
+            onLayout ? (keys) => onLayout(reordered(layout, keys as HomeSection[])) : undefined
+          }
+          onHide={
+            onLayout
+              ? (key) =>
+                  onLayout(
+                    toggled(layout, `section:${key}`, false),
+                    `${sectionLabel(key as HomeSection)} hidden`,
+                  )
+              : undefined
+          }
+        />
+      ) : null}
     </DayPanelProvider>
   )
 }

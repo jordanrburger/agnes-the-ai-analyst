@@ -2210,6 +2210,7 @@ def _home_features() -> dict[str, bool]:
         "agents": safe(get_agent_profiles_enabled),
         "guided_add": safe(_home_guided_add_enabled),
         "monitored_indicators": safe(_home_monitoring_enabled),
+        "focus": safe(_home_focus_enabled),
     }
 
 
@@ -2217,6 +2218,12 @@ def _home_guided_add_enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("home_numbers_guided_add"))
+
+
+def _home_focus_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("home_focus_layout"))
 
 
 def _home_monitoring_enabled() -> bool:

@@ -48,7 +48,18 @@ def test_dashboard_is_the_home_page_when_switched_on(home_env, monkeypatch):
         "agents",
         "guided_add",
         "monitored_indicators",
+        "focus",
     }
+
+
+def test_one_column_home_follows_its_switch(home_env, monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: name in ("home_dashboard", "home_focus_layout") or real(name)
+    )
+    assert _get(home_env, "/api/page-data/home", home_env["analyst_token"]).json()["focus"] is True
 
 
 def test_dashboard_still_requires_sign_in_when_switched_on(home_env, monkeypatch):
