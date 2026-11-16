@@ -671,8 +671,15 @@ class ArtifactNotice(_Out):
     message: str
 
 
+_COMPOSED_DESCRIPTION = (
+    "Only when the version was published from parts: the hash of each part (design, behaviour, content, each "
+    "dataset) and of the compiled page."
+)
+
+
 class ArtifactCreated(ArtifactOut):
     notices: list[ArtifactNotice] = Field(default_factory=list)
+    composed: dict[str, Any] | None = Field(default=None, description=_COMPOSED_DESCRIPTION)
 
 
 class ArtifactVersionPublished(ArtifactVersion, ArtifactReaderUrls):
@@ -685,6 +692,7 @@ class ArtifactVersionPublished(ArtifactVersion, ArtifactReaderUrls):
     head_version: int | None = None
     head_pinned: bool = False
     notices: list[ArtifactNotice] = Field(default_factory=list)
+    composed: dict[str, Any] | None = Field(default=None, description=_COMPOSED_DESCRIPTION)
 
 
 class ArtifactVersionListed(ArtifactVersion):

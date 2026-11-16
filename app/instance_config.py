@@ -3735,6 +3735,8 @@ _ARTIFACTS_LIMIT_DEFAULTS: dict[str, int] = {
     "max_sections_per_revision": 2000,
     "max_media_conversions_per_call": 200,
     "max_concurrent_media_conversions": 2,
+    "max_composed_part_bytes": 5242880,
+    "max_composed_total_bytes": 31457280,
     "max_sheet_cells": 100000,
     "max_sheet_tabs": 50,
     "max_sheet_import_bytes": 10485760,
