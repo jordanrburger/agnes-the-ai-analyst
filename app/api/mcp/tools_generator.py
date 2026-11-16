@@ -204,7 +204,7 @@ def _authorize_call(
     if row is not None and any(row.get(name) != fresh.get(name) for name in _IDENTITY_FIELDS):
         _note_unavailable(caller, caller_agent_id, tool_id, "tool_changed")
         raise PassthroughRefusal(TOOL_CHANGED_MESSAGE)
-    if fresh.get("mutating") and _edge_call_is_active():
+    if fresh.get("mutating") and _edge_call_is_active() and not _edge_full_tools():
         raise EdgeToolNotAllowed(str(fresh.get("exposed_name") or tool_id))
     caller = _active_caller(caller)
     if caller_agent_id is None:
@@ -724,16 +724,26 @@ def _edge_call_is_active() -> bool:
     return current_call_is_edge()
 
 
+def _edge_full_tools() -> bool:
+    from app.auth.mcp_edge_identity import full_tools
+
+    return full_tools()
+
+
 def _read_only_names(tools: list[Any]) -> frozenset[str]:
     return frozenset(
         tool.name for tool in tools if getattr(getattr(tool, "annotations", None), "read_only_hint", None) is True
     )
 
 
-def _edge_allowed(read_only: frozenset[str], hidden: set[str]) -> frozenset[str]:
-    from app.auth.mcp_edge_identity import load
+def _edge_permits(read_only: frozenset[str], hidden: set[str]) -> Callable[[str], bool]:
+    from app.auth.mcp_edge_identity import full_tools, load
 
-    return (frozenset(load().tool_allowlist) & read_only) - _admin_hidden_tool_names(None) - hidden
+    allowlist = frozenset(load().tool_allowlist)
+    if full_tools():
+        return lambda name: name not in hidden and (not allowlist or name in allowlist)
+    allowed = (allowlist & read_only) - _admin_hidden_tool_names(None) - hidden
+    return allowed.__contains__
 
 
 def _edge_audit_params(context: Any) -> dict[str, str]:
@@ -821,7 +831,7 @@ def install_passthrough(
 
     def _passthrough_caller() -> Any:
         caller = _caller()
-        if isinstance(caller, str) and _edge_call_is_active():
+        if isinstance(caller, str) and _edge_call_is_active() and not _edge_full_tools():
             from app.api.mcp_policy import CallerAuthority
 
             user_id = _active_caller(caller)
@@ -871,11 +881,11 @@ def install_passthrough(
         return [tool for tool in tools if tool.name not in hidden] if hidden else tools
 
     def _edge_visible(tools: list[Any], read_only: frozenset[str]) -> list[Any]:
-        allowed = _edge_allowed(read_only, _hidden())
-        return [tool for tool in tools if tool.name in allowed]
+        permits = _edge_permits(read_only, _hidden())
+        return [tool for tool in tools if permits(tool.name)]
 
     def _edge_may_call(name: str, read_only: frozenset[str]) -> bool:
-        return name in _edge_allowed(read_only, _hidden())
+        return _edge_permits(read_only, _hidden())(name)
 
     def _list(all_tools: list[Any]) -> list[Any]:
         if _edge_call_is_active():
@@ -932,7 +942,7 @@ def install_passthrough(
     async def _filter_tools_list_response(ctx: Any, call_next: Callable[[Any], Any]) -> Any:
         result = await call_next(ctx)
         if ctx.method in _INSTRUCTION_METHODS:
-            if _edge_call_is_active():
+            if _edge_call_is_active() and not _edge_full_tools():
                 return result
             return await _add_source_instructions(result)
         if ctx.method != "tools/list":

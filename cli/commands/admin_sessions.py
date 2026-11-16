@@ -112,7 +112,7 @@ def list_sessions(
     model: str | None = typer.Option(
         None,
         "--model",
-        help="Filter by primary model name (e.g. 'claude-sonnet-4-6')",
+        help="Filter by primary model name (e.g. 'claude-sonnet-5-5')",
     ),
     source: str | None = typer.Option(
         None,

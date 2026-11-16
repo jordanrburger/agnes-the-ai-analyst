@@ -88,9 +88,9 @@ class VersionOutline(BaseModel):
     kind: Literal["html"]
     html_sha256: str
     total_spans: int
-    offset: int
-    spans: list[OutlineSpan]
-    next_offset: int | None = None
+    data: list[OutlineSpan]
+    has_more: bool
+    next_cursor: str | None = None
 
 
 @router.post("/{artifact_id}/edits", response_model=EditResult)
@@ -150,14 +150,15 @@ def create_edit(body: EditRequest, ctx: Any = Depends(_require_read), svc: Any =
 @router.get("/{artifact_id}/versions/{number}/outline", response_model=VersionOutline)
 def version_outline(
     number: int,
-    offset: int = Query(default=0, ge=0, le=1_000_000),
+    cursor: str | None = Query(default=None, max_length=200),
     limit: int = Query(default=200, ge=1, le=MAX_OUTLINE_LIMIT),
     ctx: Any = Depends(_require_read),
     svc: Any = Depends(_service),
 ) -> dict:
     """The editable text spans of one version of an HTML artifact, paged.
 
-    Any reader. Each span is the text of one text node as a reader sees it (trimmed, at most 300 characters
+    Any reader. The spans are in `data`, paged with `limit` and the opaque `next_cursor` while `has_more` is true
+    (`400 invalid_cursor` for a cursor this outline did not issue). Each span is the text of one text node as a reader sees it (trimmed, at most 300 characters
     shown, `truncated` when longer) with an opaque `id` that `POST .../edits` accepts as
     `{"op": "replace_text", "span": id, "new": ...}`. Span ids belong to this version's exact page and are
     refused for any other. Text in scripts, styles, comments, attributes, the page title, form fields,
@@ -169,7 +170,7 @@ def version_outline(
     user, pub, level = ctx
     try:
         return ArtifactEditor(svc).outline(
-            actor=_actor(user, level=level), artifact_id=pub["id"], version=number, offset=offset, limit=limit
+            actor=_actor(user, level=level), artifact_id=pub["id"], version=number, cursor=cursor, limit=limit
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc
