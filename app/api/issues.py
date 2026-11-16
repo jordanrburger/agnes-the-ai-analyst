@@ -347,9 +347,10 @@ class IssueResponderMoveView(BaseModel):
     confidence: float | None = None
     reason: str | None = None
     actor: str | None = None
-    actor_source: Literal["agnes", "support_tracker"] | None = Field(
+    actor_source: Literal["agnes", "support_tracker", "issue_connector"] | None = Field(
         default=None,
-        description="Where `actor` comes from: an Agnes user, or a name the support tracker sent (who declined).",
+        description="Where `actor` comes from: an Agnes user, a name the support tracker sent (who declined), "
+        "or the Issue Connector that answered or passed the report on.",
     )
     from_support: bool = Field(
         default=False, description="The move came from the support tracker: a decline, or its resolve or reopen."
@@ -2235,6 +2236,7 @@ async def get_issue(
     """
     row = _owned_or_admin(repo, issue_id, user)
     comments = repo.list_comments(row["id"])
+    _fill_author_names(comments)
     for comment in comments:
         own = _is_comment_author(comment, user)
         for upload in comment["uploads"]:
@@ -2271,6 +2273,19 @@ async def get_issue(
         "external_reporter": external_reporter,
         "responder": triage["responder"] if triage else None,
     }
+
+
+def _fill_author_names(comments: list[dict]) -> None:
+    unnamed = [c for c in comments if c["author_id"] and not c["author_display_name"]]
+    if not unnamed:
+        return
+    from src.repositories import users_repo
+
+    info = users_repo().get_info_by_ids(sorted({c["author_id"] for c in unnamed}))
+    for comment in unnamed:
+        name = (info.get(comment["author_id"], {}).get("name") or "").strip()
+        if name:
+            comment["author_display_name"] = name
 
 
 def _connector_view(
@@ -2670,7 +2685,9 @@ async def add_comment(
         )
 
     await after_comment(background, repo, row, comment, kind=kind, author_id=author_id, hold_effect=hold_effect)
-    return {**comment, "uploads": uploads}
+    shown = {**comment, "uploads": uploads}
+    _fill_author_names([shown])
+    return shown
 
 
 def _notify_resolved_by_reply(repo: Any, issue_id: str, author_id: str | None) -> None:
