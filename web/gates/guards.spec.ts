@@ -44,6 +44,7 @@ test.describe('gates: a page must still be itself when it is measured', () => {
       message = (error as Error).message
     }
 
+    await page.waitForURL(`**${ELSEWHERE}`)
     expect(new URL(page.url()).pathname, 'the synthetic page did not actually redirect').toBe(
       ELSEWHERE,
     )
