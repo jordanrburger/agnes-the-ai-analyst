@@ -336,7 +336,7 @@ def test_a_failure_mid_replay_hides_the_artifact_and_the_sweep_purges_rows_and_b
     real_put = fake_store.put_bytes
 
     def failing_put(key, data, md5):
-        if "/v2/" in key:
+        if key.startswith(f"artifacts/{new}/v3/"):
             raise RuntimeError("store down")
         real_put(key, data, md5)
 
