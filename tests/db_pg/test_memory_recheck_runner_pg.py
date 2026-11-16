@@ -154,6 +154,38 @@ def test_a_group_item_is_never_rechecked(world):
         assert conn.execute(sa.text("SELECT count(*) FROM memory_check_evaluations")).scalar() == 1
 
 
+def test_an_emptied_group_item_waits_without_failing_and_is_checked_once_its_group_refills(world, monkeypatch):
+    from app import switches
+    from src.repositories import memory_checks_repo, user_group_members_repo
+
+    real = switches.switch_value
+    monkeypatch.setattr(
+        switches,
+        "switch_value",
+        lambda name: (
+            name == "memory_group_checks"
+            or (name not in ("memory_group_scoped_knowledge", "memory_team_hint_scope") and real(name))
+        ),
+    )
+    group_id = world.add_group("Finance", [], [])
+    item_id = _item(world, "Bench is anyone without hours.", audience=f"group:{group_id}")
+    _request(item_id)
+    executor = _executor()
+    assert _run(executor)["not_checkable"] == 1
+    assert executor.calls == 0
+    latest = memory_checks_repo().latest_recheck(item_id, reader=MemoryReader.organisation())
+    assert latest["reason"] == "audience_group_unavailable"
+    assert _get(item_id)["verification"] != "failing"
+    assert _open(item_id) == []
+
+    world.add_user("fin1")
+    user_group_members_repo().add_member("fin1", group_id, "admin", "admin1")
+    _request(item_id)
+    stats = _run(_executor(prefix="t"))
+    assert stats["failing"] == 1
+    assert _get(item_id)["verification"] == "failing"
+
+
 def test_a_zero_budget_runs_nothing(world):
     world.config.update(check_daily_budget_usd=0.0)
     item_id = _item(world)

@@ -37080,6 +37080,7 @@ export interface components {
         KnowledgeMemoryItemOut: {
             applies_to: string;
             can_retire: boolean;
+            check_blocked?: "group_unavailable" | null;
             checked_at: string | null;
             conflicts_with: components["schemas"]["KnowledgeMemoryConflictSide"][];
             dismissed: boolean;

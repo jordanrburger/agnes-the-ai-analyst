@@ -1093,8 +1093,11 @@ everyone plus that group's, never another group's or anyone's personal
 notes). A group that was deleted or has no active members is never checked as
 everyone: the evaluation ends `audience_group_unavailable`, the proposal gets
 `needs_person: group_unavailable`, and a re-check of an applied item records
-the same reason. Each tick re-queues such a proposal once its group has an
-active member again. A proposal in any memory domain is checked, including
+the same reason, never a failing verdict and never a proposal; the Knowledge
+item list returns `check_blocked: group_unavailable` for it. Each tick re-queues
+such a proposal once its group has an active member again, within the daily
+check budget and the usual three proposals per tick. An item applied without
+checks has no checks to re-run, so this switch does not draft checks for it. A proposal in any memory domain is checked, including
 a domain shared only with a staff group: a check session sees the memory
 domains the runner reaches (granted to the `Everyone` group or with the
 everyone scope) plus the proposal's own domains, the same in both arms. That is

@@ -53,12 +53,27 @@ def _group_id(subject: Mapping) -> str | None:
     return parsed.group_id if parsed.kind == KIND_GROUP else None
 
 
-def _members_reader(group_id: str) -> MemoryReader | None:
+def unavailable_groups(group_ids: Iterable[str]) -> frozenset[str]:
     from src.repositories import user_group_members_repo, user_groups_repo
 
-    if user_groups_repo().get(group_id) is None:
-        return None
-    if not user_group_members_repo().list_active_member_ids_by_group([group_id]).get(group_id):
+    wanted = list(dict.fromkeys(str(g) for g in group_ids if g))
+    if not wanted:
+        return frozenset()
+    groups = user_groups_repo()
+    active = user_group_members_repo().list_active_member_ids_by_group(wanted)
+    return frozenset(g for g in wanted if not active.get(g) or groups.get(g) is None)
+
+
+def check_blocked_scopes(scopes: Iterable[str]) -> frozenset[str]:
+    if not group_checks_on():
+        return frozenset()
+    by_scope = {scope: _group_id({"scope": scope}) for scope in set(scopes)}
+    gone = unavailable_groups(g for g in by_scope.values() if g)
+    return frozenset(scope for scope, group_id in by_scope.items() if group_id in gone)
+
+
+def _members_reader(group_id: str) -> MemoryReader | None:
+    if group_id in unavailable_groups((group_id,)):
         return None
     return MemoryReader.member((group_id,))
 

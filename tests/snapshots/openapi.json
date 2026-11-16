@@ -77535,6 +77535,19 @@
             "title": "Can Retire",
             "type": "boolean"
           },
+          "check_blocked": {
+            "anyOf": [
+              {
+                "const": "group_unavailable",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the item's checks cannot run: group_unavailable when it is shared with a group that was deleted or has no active members. Null otherwise, and always null while the `memory_group_checks` switch is off.",
+            "title": "Check Blocked"
+          },
           "checked_at": {
             "anyOf": [
               {
