@@ -1879,9 +1879,9 @@ Draft mark, and a Final artifact shows a warning shortly before it expires and
 once it has expired. A link to a heading in the document
 (`#section`) opens the viewer at that heading. A video embedded in the document
 plays in a window over the page; when the page asks for it without your click,
-the window waits for **Play**. A password-protected public link cannot be read inside
-the viewer: **Open to unlock** opens it on its own page, where you enter the
-password.
+the window waits for **Play**. A password-protected public link asks for its password
+inside the viewer: **Enter password** opens the password page, and once it is
+unlocked you are back in the viewer.
 
 An artifact with live data shows when its data was last updated next to the
 **Live data** mark; that menu has **Refresh data**, or says when the next

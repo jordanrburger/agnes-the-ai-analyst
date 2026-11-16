@@ -8290,13 +8290,15 @@ with access to the viewer. Three reader-host cookies steer this, each
 - `pub_member` (180 days, `HttpOnly`): set by a completed handoff, it marks a
   browser that has signed in before, so an anonymous open is checked on the
   main origin instead of showing the guest page. It grants nothing.
-- `pub_stay_<share id>` (browser session, `HttpOnly`): "Open in the reader"
-  (`?reader=1`) sets it for that one artifact, and every top-level reader
-  page of that artifact (document, Page, version history, Pages list, review
-  page, guest page, Space index) renews it. While it is present, links of
-  that artifact stay on the reader; another artifact, in this tab or
-  another, is unaffected. It only steers navigation: access is decided
-  exactly as without it.
+- `pub_stay_<share id>` (30 minutes, sliding, `HttpOnly`): "Open in the
+  reader" (`?reader=1`) sets it for the one reader page it opened, and
+  opening that same page again renews it. Only that page stays on the
+  reader; the artifact's other pages and its plain link still open the
+  viewer, and another artifact is unaffected. It only steers navigation:
+  access is decided exactly as without it.
+- `pub_unlocked` (1 minute, `HttpOnly`): set by a successful unlock so the
+  redirect back to the artifact opens the viewer for a member instead of
+  being treated as a move inside the reader. It grants nothing.
 - `pub_anchor` (5 minutes): the comment thread, `#present[=N]` or section
   anchor a reader opened before signing in, written by the sign-in gate's
   script as `<share id>:<anchor>`, honoured only for that share and only for a
