@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { DayGroup, DayItem } from './dayModel'
+import { columnOrder, columnReordered } from './homeLayout'
 import { upkeepLinks, upNextRows } from './UpNext'
 
 const now = new Date('2026-11-16T09:00:00Z')
@@ -70,5 +71,18 @@ describe('Up next order', () => {
       inbox('c', 'admin_queue', 'proposals'),
     ])
     expect(links.map((link) => link.label)).toEqual(['2 store submissions to review', 'c'])
+  })
+})
+
+describe('Column order', () => {
+  it('keeps Done for you between numbers and artifacts until moved, and keeps a moved order', () => {
+    expect(columnOrder({ sections: {}, today: {} })).toEqual(['numbers', 'done', 'pickup'])
+    const moved = columnReordered({ sections: {}, today: {}, order: ['needs'] }, [
+      'pickup',
+      'numbers',
+      'done',
+    ])
+    expect(columnOrder(moved)).toEqual(['pickup', 'numbers', 'done'])
+    expect(moved.order).toContain('needs')
   })
 })

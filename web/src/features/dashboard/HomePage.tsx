@@ -30,6 +30,7 @@ import { movedOrder, movedSentence, urgentSections, useUrgentDay, type MovedUp }
 import { ConnectGroupTile, NeedsYouCard, TasksCard, TodayCard } from './YourDay'
 import { DayPanelProvider } from './DayPanel'
 import { UpNext } from './UpNext'
+import { DoneForYou } from './DoneForYou'
 import { connectionGroup, withFeed, withMentions, type DayGroup } from './dayModel'
 import { useNeedsYou } from './needsYouSource'
 import { dayLine } from './dayLine'
@@ -52,6 +53,8 @@ import { AddTileDialog, Tiles } from './Tiles'
 import {
   isDefaultLayout,
   COLUMN_SECTIONS,
+  columnOrder,
+  columnReordered,
   reordered,
   sectionAvailable,
   sectionChosen,
@@ -662,6 +665,7 @@ export function HomeBlocks({
   const meetings = meetingGroup?.state === 'ready' ? meetingGroup.items : []
   const runsOn = todayOn(layout, 'runs')
   const fill: Record<HomeSection, Fill> = {
+    done: 'empty',
     numbers: fillOf(
       pins.isPending,
       pins.isError,
@@ -803,16 +807,25 @@ export function HomeColumn({
         results={summary.schedules ? agentResults(summary.schedules, now) : []}
         onTrack={onTrack}
         brand={brand}
+        byAttention
+      />
+    ) : null,
+    done: on('done') ? (
+      <DoneForYou
+        results={
+          summary.schedules === undefined || summary.schedules === null
+            ? summary.schedules
+            : agentResults(summary.schedules, now)
+        }
+        agents={summary.agents}
       />
     ) : null,
     pickup: on('pickup') ? <PickUp client={client} /> : null,
   }
-  const items = sectionOrder(layout)
-    .filter((key) => COLUMN_SECTIONS.includes(key))
-    .flatMap((key) => {
-      const node = blocks[key]
-      return node ? [{ key, label: sectionLabel(key), width: 'full' as const, node }] : []
-    })
+  const items = columnOrder(layout).flatMap((key) => {
+    const node = blocks[key]
+    return node ? [{ key, label: sectionLabel(key), width: 'full' as const, node }] : []
+  })
   const hidden = COLUMN_SECTIONS.filter(
     (key) => sectionAvailable(features, key) && !sectionOn(layout, key),
   ).map((key) => ({ key, label: sectionLabel(key) }))
@@ -835,7 +848,9 @@ export function HomeColumn({
           memory="home"
           hidden={hidden}
           onReorder={
-            onLayout ? (keys) => onLayout(reordered(layout, keys as HomeSection[])) : undefined
+            onLayout
+              ? (keys) => onLayout(columnReordered(layout, keys as HomeSection[]))
+              : undefined
           }
           onHide={
             onLayout

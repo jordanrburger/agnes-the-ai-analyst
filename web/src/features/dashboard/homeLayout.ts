@@ -3,7 +3,7 @@ import type { ConnectionSource } from '../my-connections/api'
 import type { LandingToggle } from '../../patterns/LandingPage'
 import { ALL_FEATURES, type HomeFeatures } from './api'
 
-export type HomeSection = 'numbers' | 'needs' | 'today' | 'tasks' | 'new' | 'pickup'
+export type HomeSection = 'numbers' | 'needs' | 'today' | 'tasks' | 'new' | 'pickup' | 'done'
 
 export interface HomeLayout {
   sections: Partial<Record<HomeSection, boolean>>
@@ -23,6 +23,7 @@ export const SECTION_WIDTH: Record<HomeSection, SectionWidth> = {
   tasks: 'half',
   new: 'half',
   pickup: 'full',
+  done: 'full',
 }
 
 export const HOME_SECTIONS: { key: HomeSection; label: string; description: string }[] = [
@@ -40,16 +41,34 @@ export const HOME_SECTIONS: { key: HomeSection; label: string; description: stri
 
 const ARTIFACT_SECTIONS: ReadonlySet<HomeSection> = new Set(['numbers', 'pickup'])
 
-export const COLUMN_SECTIONS: readonly HomeSection[] = ['numbers', 'pickup']
+export const COLUMN_SECTIONS: readonly HomeSection[] = ['numbers', 'done', 'pickup']
+
+const DONE_SECTION = {
+  key: 'done' as const,
+  label: 'Done for you',
+  description: 'What your agents finished this week, newest first',
+}
+
+export function columnOrder(layout: HomeLayout): HomeSection[] {
+  const saved = (layout.order ?? []).filter(
+    (key, index, all) => COLUMN_SECTIONS.includes(key) && all.indexOf(key) === index,
+  )
+  return COLUMN_SECTIONS.reduce<HomeSection[]>((order, key, index) => {
+    if (order.includes(key)) return order
+    const before = COLUMN_SECTIONS[index - 1]
+    const at = before ? order.indexOf(before) : -1
+    return [...order.slice(0, at + 1), key, ...order.slice(at + 1)]
+  }, saved)
+}
 
 export const sectionAvailable = (features: HomeFeatures, key: HomeSection) =>
-  features.artifacts || !ARTIFACT_SECTIONS.has(key)
+  (features.artifacts || !ARTIFACT_SECTIONS.has(key)) && (key !== 'done' || features.agents)
 
 export const availableSections = (features: HomeFeatures) =>
   HOME_SECTIONS.filter(({ key }) => sectionAvailable(features, key))
 
 export const sectionDescription = (key: HomeSection) =>
-  HOME_SECTIONS.find((section) => section.key === key)?.description ?? ''
+  [...HOME_SECTIONS, DONE_SECTION].find((section) => section.key === key)?.description ?? ''
 
 export type LayoutPreset = 'day' | 'numbers' | 'inbox'
 
@@ -74,6 +93,7 @@ export const LAYOUT_PRESETS: {
       new: 'half',
       numbers: 'full',
       pickup: 'full',
+      done: 'full',
     },
   },
   {
@@ -88,6 +108,7 @@ export const LAYOUT_PRESETS: {
       today: 'half',
       tasks: 'half',
       new: 'half',
+      done: 'full',
     },
   },
   {
@@ -102,6 +123,7 @@ export const LAYOUT_PRESETS: {
       tasks: 'half',
       numbers: 'full',
       pickup: 'full',
+      done: 'full',
     },
   },
 ]
@@ -142,7 +164,7 @@ export function presetOf(
 }
 
 export const sectionLabel = (key: HomeSection) =>
-  HOME_SECTIONS.find((section) => section.key === key)?.label ?? key
+  [...HOME_SECTIONS, DONE_SECTION].find((section) => section.key === key)?.label ?? key
 
 const TODAY_DEFAULTS: Record<string, boolean> = { runs: true, meeting: true }
 
@@ -181,6 +203,12 @@ export function widened(layout: HomeLayout, key: HomeSection, width: SectionWidt
   return next
 }
 
+export function columnReordered(layout: HomeLayout, shown: HomeSection[]): HomeLayout {
+  const rest = columnOrder(layout).filter((key) => !shown.includes(key))
+  const classic = (layout.order ?? []).filter((key) => !COLUMN_SECTIONS.includes(key))
+  return { ...layout, order: [...shown, ...rest, ...classic] }
+}
+
 export function reordered(layout: HomeLayout, shown: HomeSection[]): HomeLayout {
   const visible = new Set(shown)
   const queue = [...shown]
@@ -217,7 +245,9 @@ export function parseLayout(value: unknown): HomeLayout {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return DEFAULT_LAYOUT
   const parsed = value as Partial<HomeLayout>
   const order = Array.isArray(parsed.order)
-    ? parsed.order.filter((key): key is HomeSection => SECTION_KEYS.has(key))
+    ? parsed.order.filter(
+        (key): key is HomeSection => SECTION_KEYS.has(key) || key === DONE_SECTION.key,
+      )
     : []
   const widths = isWidths(parsed.widths) ? parsed.widths : {}
   return {

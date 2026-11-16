@@ -933,6 +933,7 @@ export function Tiles({
   results = [],
   brand = 'Agnes',
   onTrack,
+  byAttention = false,
 }: {
   client: Client
   isAdmin?: boolean
@@ -940,6 +941,7 @@ export function Tiles({
   results?: AgentResult[]
   brand?: string
   onTrack?: (text: string) => void
+  byAttention?: boolean
 }) {
   const queryClient = useQueryClient()
   const monitoring = useMonitoringHome()
@@ -1122,7 +1124,18 @@ export function Tiles({
   const matchedPins = new Set(
     list.filter((pin) => monitoring?.matchesSearch(pin)).map((pin) => pin.id),
   )
-  const shownCells = cells.filter(
+  const flagged = new Set(
+    byAttention && !editing
+      ? list.filter((pin) => monitoring?.attention(pin)).map((pin) => pin.id)
+      : [],
+  )
+  const ranked = flagged.size
+    ? [
+        ...cells.filter((cell) => flagged.has(cell.key)),
+        ...cells.filter((cell) => !flagged.has(cell.key)),
+      ]
+    : cells
+  const shownCells = ranked.filter(
     (cell) => matchesAllTerms([cell.label], numberSearch) || matchedPins.has(cell.key),
   )
   const shownExtras = monitoredExtras

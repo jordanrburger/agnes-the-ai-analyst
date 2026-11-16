@@ -1,6 +1,7 @@
 import { Button, Popover } from '@keboola/design'
 import {
   Bell,
+  Bot,
   CalendarDays,
   ChartLine,
   Check,
@@ -21,6 +22,7 @@ import type { ConnectionSource } from '../my-connections/api'
 import { ALL_FEATURES, type HomeFeatures, type homeDashboardApi } from './api'
 import {
   COLUMN_SECTIONS,
+  columnOrder,
   layoutPresets,
   presetOf,
   sectionAvailable,
@@ -44,6 +46,7 @@ const SECTION_ICON: Record<HomeSection, ReactNode> = {
   tasks: <ListChecks size={16} />,
   new: <Inbox size={16} />,
   pickup: <FileText size={16} />,
+  done: <Bot size={16} />,
 }
 
 export function CustomizeLink({ onClick }: { onClick: () => void }) {
@@ -115,7 +118,7 @@ export function HomeArrangeBar({
 }) {
   const [adding, setAdding] = useState(false)
   const canAddNumber = numbers && sectionAvailable(features, 'numbers')
-  const hidden = sectionOrder(layout).filter(
+  const hidden = (column ? columnOrder(layout) : sectionOrder(layout)).filter(
     (key) =>
       sectionAvailable(features, key) &&
       !sectionOn(layout, key) &&

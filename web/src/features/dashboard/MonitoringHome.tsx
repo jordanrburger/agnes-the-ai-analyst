@@ -132,6 +132,7 @@ function comparisons(observation?: Observation) {
 interface MonitoringSurface {
   matches: (pin: HomePin) => boolean
   tracks: (pin: HomePin) => boolean
+  attention: (pin: HomePin) => boolean
   matchesSearch: (pin: HomePin) => boolean
   decoration: (pin: HomePin) => ReactNode
   describeFinding: (findingId: string) => { name: string; headline: string } | undefined
@@ -486,6 +487,13 @@ export function MonitoringHome({
   const surface: MonitoringSurface = {
     matches: () => true,
     tracks: (pin) => forPin(pin).length > 0,
+    attention: (pin) =>
+      forPin(pin).some(
+        (entry) =>
+          entry.set.enabled !== false &&
+          !entry.set.evaluation?.outdated &&
+          assessmentFor(entry)?.status === 'attention',
+      ),
     describeFinding: (findingId) => {
       const finding = brief.data?.findings.find((row) => row.id === findingId)
       if (!finding) return undefined

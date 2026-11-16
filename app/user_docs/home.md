@@ -23,7 +23,9 @@ When your admin turns on the one-column Home, the page reads top to bottom in on
 
 - **The date, a greeting and the ask box.**
 - **Up next**: one list of what needs you. Numbers that need attention come first, named with what was found, then the rest of today's meetings, then decisions, approvals, questions and agents waiting on you, then your tasks. **All**, **Needs you**, **Meetings** and **Tasks** narrow the list, each with its count. The first eight show; **See all** opens the rest in a panel. Admins see the workspace upkeep (proposals, store submissions, admin checks) as one line under the list, each part a link.
-- **Your numbers** and **Your artifacts**, which you can reorder or hide from **Customize**.
+- **Your numbers**, with the numbers that need attention first and the rest in your order. While you arrange Home, they keep your order so you can drag them.
+- **Done for you**: what your agents finished this week, newest first, one line each with the outcome. Select one to open that run.
+- **Your artifacts**. Numbers, Done for you and artifacts can be reordered or hidden from **Customize**.
 
 ## A meeting or issue up close
 
