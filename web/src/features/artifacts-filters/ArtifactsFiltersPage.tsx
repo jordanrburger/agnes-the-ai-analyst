@@ -1241,6 +1241,12 @@ export function ArtifactsFiltersPage({
         return next
       }),
     detailsHref,
+    spaceHref: (id) => searchHref({ ...search, space: id, kind: undefined, sel: undefined }),
+    currentSpace: search.space,
+    onOpenSpace: (id) => {
+      patch({ space: id, kind: undefined, sel: undefined })
+      window.scrollTo({ top: 0 })
+    },
     watchPendingId: watch.isPending ? (watch.variables?.id ?? null) : null,
     onWatch: (row) => {
       if (!watch.isPending) watch.mutate(row)
@@ -1403,7 +1409,11 @@ export function ArtifactsFiltersPage({
       />
     </>
   ) : null
-  const drawn = rows.slice(0, shownCount)
+  const spacesFirst = !search.sort && !search.q && display.group === 'none'
+  const ordered = spacesFirst
+    ? [...rows.filter((row) => row.is_space), ...rows.filter((row) => !row.is_space)]
+    : rows
+  const drawn = ordered.slice(0, shownCount)
   const footer =
     searchCollapsed && moreResultsLabel(rows.length) ? (
       <div className="tw:mt-3">
@@ -1543,6 +1553,7 @@ export function ArtifactsFiltersPage({
         }}
         onRowActivate={(row) => {
           if (checked.size > 0) return toggleCheck(row, ctx)
+          if (row.is_space && ctx.onOpenSpace) return ctx.onOpenSpace(row.id)
           const url = readerUrl(
             row,
             searchMode !== null && instanceSettings?.space_reader_enabled === true,

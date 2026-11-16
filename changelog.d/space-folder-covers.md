@@ -10,6 +10,11 @@
   card's text on hover or focus, or from "N more" on tap, without moving the grid. Marks sit on the cover. Every card stays the same size
   whatever is shown, and Summary is no longer a grid option because the cover
   already shows it.
+- **Opening a space stays in Agnes.** Clicking a space, or a space's name on a
+  card, shows the Artifacts list filtered to that space, with a chip to clear it;
+  the space's own page is still in the card menu. Spaces are listed before other
+  artifacts, tags show on cards when Tags is on, and phones open in the compact
+  list until you pick a layout.
 - **Covers without an image or summary show a document glyph** instead of grey
   bars that looked like loading.
 - **Card polish.** Spaces no longer show a draft status, artifact cards and space

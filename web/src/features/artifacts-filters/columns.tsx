@@ -13,6 +13,7 @@ import {
   Shield,
   Users,
   FolderIcon,
+  TagIcon,
 } from '@keboola/design/icons'
 import {
   Fragment,
@@ -76,6 +77,9 @@ export interface RowContext {
   canWebEdit?: (row: ArtifactRowData) => boolean
   onWebEdit?: (row: ArtifactRowData) => void
   onAddToSpace?: (rows: ArtifactRowData[]) => void
+  spaceHref?: (id: string) => string
+  currentSpace?: string
+  onOpenSpace?: (id: string) => void
   modifierOpen?: boolean
   look?: boolean
   kinds?: boolean
@@ -349,25 +353,37 @@ function TitleLine({
   showFlags?: boolean
 }) {
   const flags = showFlags ? rowFlags(row, ctx.me, undefined, ctx.unpublished) : []
-  const opens = readerUrl(row, ctx.pageLinks)
-  const link = opens
+  const inApp = row.is_space && ctx.spaceHref && ctx.onOpenSpace ? ctx.spaceHref(row.id) : null
+  const opens = inApp ? null : readerUrl(row, ctx.pageLinks)
+  const link = inApp
     ? {
-        href: opens,
-        target: '_blank',
-        rel: 'noopener noreferrer',
-        onClick: toggleWhileSelecting(row, ctx),
-      }
-    : {
-        href: ctx.detailsHref(row),
+        href: inApp,
         onClick: (event: MouseEvent<HTMLAnchorElement>) => {
-          if (openByModifier(row, ctx, event)) return
           if (!isPlainClick(event)) return
-          if (ctx.checked.size > 0) {
-            event.preventDefault()
-            toggleCheck(row, ctx)
-          }
+          event.preventDefault()
+          event.stopPropagation()
+          if (ctx.checked.size > 0) toggleCheck(row, ctx)
+          else ctx.onOpenSpace?.(row.id)
         },
       }
+    : opens
+      ? {
+          href: opens,
+          target: '_blank',
+          rel: 'noopener noreferrer',
+          onClick: toggleWhileSelecting(row, ctx),
+        }
+      : {
+          href: ctx.detailsHref(row),
+          onClick: (event: MouseEvent<HTMLAnchorElement>) => {
+            if (openByModifier(row, ctx, event)) return
+            if (!isPlainClick(event)) return
+            if (ctx.checked.size > 0) {
+              event.preventDefault()
+              toggleCheck(row, ctx)
+            }
+          },
+        }
   return (
     <div className="tw:flex tw:min-w-0 tw:items-center tw:gap-2">
       {lead}
@@ -746,7 +762,7 @@ export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext })
         {row.url && !trashed && (
           <DropdownMenu.Item asChild>
             <AppLink href={row.url} external>
-              {app ? 'Open app' : 'Open in new tab'}
+              {app ? 'Open app' : row.is_space ? 'Open space page in new tab' : 'Open in new tab'}
             </AppLink>
           </DropdownMenu.Item>
         )}
@@ -1055,12 +1071,10 @@ type PeekRow = { key: string; label: string; value: ReactNode }
 
 function peekRows(row: ArtifactRowData, ctx: RowContext): PeekRow[] {
   const spaces = row.spaces ?? []
-  const topics = seen(ctx, 'topics') ? (row.all_topics ?? []) : []
-  const labels = seen(ctx, 'tags') ? (row.my_tags ?? []) : []
   const access =
     seen(ctx, 'access') && row.access_label !== 'everyone' ? accessShort(row) : undefined
   const pathShown = seen(ctx, 'spaces')
-  const others = pathShown ? spaces.slice(1) : []
+  const others = pathShown ? spaces.filter((space) => space.id !== ctx.currentSpace).slice(1) : []
   const createdAt = row.effective_created_at ?? row.created_at
   return [
     ...(seen(ctx, 'created')
@@ -1091,12 +1105,15 @@ function peekRows(row: ArtifactRowData, ctx: RowContext): PeekRow[] {
                   <Fragment key={space.id}>
                     {index > 0 && ', '}
                     <AppLink
-                      href={ctx.detailsHref({
-                        ...row,
-                        id: space.id,
-                        app: undefined,
-                        is_space: true,
-                      })}
+                      href={
+                        ctx.spaceHref?.(space.id) ??
+                        ctx.detailsHref({ ...row, id: space.id, app: undefined, is_space: true })
+                      }
+                      onClick={(event: MouseEvent<HTMLElement>) => {
+                        if (!ctx.onOpenSpace || !isPlainClick(event)) return
+                        event.preventDefault()
+                        ctx.onOpenSpace(space.id)
+                      }}
                     >
                       {space.title}
                     </AppLink>
@@ -1104,24 +1121,6 @@ function peekRows(row: ArtifactRowData, ctx: RowContext): PeekRow[] {
                 ))}
               </span>
             ),
-          },
-        ]
-      : []),
-    ...(topics.length > 0
-      ? [
-          {
-            key: 'topics',
-            label: 'Tags',
-            value: <CardTags row={row} ctx={ctx} only="topics" />,
-          },
-        ]
-      : []),
-    ...(labels.length > 0
-      ? [
-          {
-            key: 'labels',
-            label: 'My labels',
-            value: <CardTags row={row} ctx={ctx} only="tags" />,
           },
         ]
       : []),
@@ -1255,9 +1254,18 @@ function useCardDetails(row: ArtifactRowData, ctx: RowContext) {
   }
 }
 
+function CardTagLine({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
+  if (!seen(ctx, 'topics') && !seen(ctx, 'tags')) return null
+  return (
+    <span className="card-tagline">
+      <CardTags row={row} ctx={ctx} />
+    </span>
+  )
+}
+
 function SpacePath({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
   if (!seen(ctx, 'spaces')) return null
-  const spaces = row.spaces ?? []
+  const spaces = (row.spaces ?? []).filter((space) => space.id !== ctx.currentSpace)
   const first = spaces[0]
   if (!first) return null
   return (
@@ -1266,10 +1274,18 @@ function SpacePath({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
         <>
           <FolderIcon aria-hidden size={13} className="card-path__icon" />
           <AppLink
-            href={ctx.detailsHref({ ...row, id: first.id, app: undefined, is_space: true })}
+            href={
+              ctx.spaceHref?.(first.id) ??
+              ctx.detailsHref({ ...row, id: first.id, app: undefined, is_space: true })
+            }
             className="card-path__link"
             data-row-activate-ignore
-            onClick={(event: MouseEvent) => event.stopPropagation()}
+            onClick={(event: MouseEvent<HTMLElement>) => {
+              event.stopPropagation()
+              if (!ctx.onOpenSpace || !isPlainClick(event)) return
+              event.preventDefault()
+              ctx.onOpenSpace(first.id)
+            }}
           >
             <span className="tw:sr-only">In space </span>
             {first.title}
@@ -1354,9 +1370,12 @@ function SpaceCard({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
           <RowMenu row={row} ctx={ctx} />
         </>
       }
-      pocket={(sheets) => <PreviewLink row={row} ctx={ctx} preview={sheets} />}
     >
-      <span className="card-stack" data-path-slot={seen(ctx, 'spaces') ? '' : undefined}>
+      <span
+        className="card-stack"
+        data-path-slot={seen(ctx, 'spaces') ? '' : undefined}
+        data-tag-slot={seen(ctx, 'topics') || seen(ctx, 'tags') ? '' : undefined}
+      >
         <TitleLine
           row={row}
           ctx={ctx}
@@ -1364,6 +1383,7 @@ function SpaceCard({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
           showFlags={false}
         />
         <SpacePath row={row} ctx={ctx} />
+        <CardTagLine row={row} ctx={ctx} />
         <CardMeta parts={cardParts(row, ctx)} after={details.toggle} />
       </span>
       <SearchSnippet row={row} ctx={ctx} />
@@ -1377,38 +1397,36 @@ function SpaceCard({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
 function CardTags({
   row,
   ctx,
-  only,
+  limit = 2,
 }: {
   row: ArtifactRowData
   ctx: RowContext
-  only: 'topics' | 'tags'
+  limit?: number
 }) {
   const first = (tags: readonly string[], active: readonly string[] = []) => [
     ...tags.filter((t) => active.includes(t)),
     ...tags.filter((t) => !active.includes(t)),
   ]
   const all = [
-    ...(only !== 'tags' && seen(ctx, 'topics')
-      ? first(row.all_topics ?? [], ctx.activeTopics)
-      : []
-    ).map((tag) => ({
+    ...(seen(ctx, 'topics') ? first(row.all_topics ?? [], ctx.activeTopics) : []).map((tag) => ({
       tag,
       mine: false,
       active: (ctx.activeTopics ?? []).includes(tag),
     })),
-    ...(only !== 'topics' && seen(ctx, 'tags') ? first(row.my_tags ?? [], ctx.activeTags) : []).map(
-      (tag) => ({
-        tag,
-        mine: true,
-        active: (ctx.activeTags ?? []).includes(tag),
-      }),
-    ),
+    ...(seen(ctx, 'tags') ? first(row.my_tags ?? [], ctx.activeTags) : []).map((tag) => ({
+      tag,
+      mine: true,
+      active: (ctx.activeTags ?? []).includes(tag),
+    })),
   ]
   if (all.length === 0) return null
+  const shown = all.slice(0, limit)
+  const rest = all.slice(limit)
   return (
     <span className="card-tags">
+      <TagIcon aria-hidden size={13} className="card-tags__icon" />
       <span className="card-tags__list">
-        {all.map((item, i) => (
+        {shown.map((item, i) => (
           <Fragment key={`${item.mine ? 'mine' : 'public'}:${item.tag}`}>
             {i > 0 && ', '}
             {!item.mine && ctx.onTopic ? (
@@ -1442,6 +1460,11 @@ function CardTags({
           </Fragment>
         ))}
       </span>
+      {rest.length > 0 && (
+        <span className="card-tags__more" title={rest.map((item) => item.tag).join(', ')}>
+          {`+${rest.length}`}
+        </span>
+      )}
     </span>
   )
 }
@@ -1464,7 +1487,11 @@ function CoverCard({
       data-checked={ctx.checked.has(row.id) ? '' : undefined}
     >
       <div className="artifact-card__body">
-        <span className="card-stack" data-path-slot={seen(ctx, 'spaces') ? '' : undefined}>
+        <span
+          className="card-stack"
+          data-path-slot={seen(ctx, 'spaces') ? '' : undefined}
+          data-tag-slot={seen(ctx, 'topics') || seen(ctx, 'tags') ? '' : undefined}
+        >
           <TitleLine
             row={row}
             ctx={ctx}
@@ -1472,6 +1499,7 @@ function CoverCard({
             showFlags={false}
           />
           <SpacePath row={row} ctx={ctx} />
+          <CardTagLine row={row} ctx={ctx} />
           <CardMeta parts={parts} after={details.toggle} />
         </span>
         <SearchSnippet row={row} ctx={ctx} />
@@ -1537,11 +1565,15 @@ export function ArtifactCard({
           spaces={seen(ctx, 'spaces')}
         />
       )}
-      {flags.length + tags.length > 0 && (
-        <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
-          {flags}
-          {tags}
-        </span>
+      {flags.length > 0 && (
+        <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">{flags}</span>
+      )}
+      {ctx.look ? (
+        <CardTags row={row} ctx={ctx} limit={3} />
+      ) : (
+        tags.length > 0 && (
+          <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">{tags}</span>
+        )
       )}
       {(meta.length > 0 || stateShown) && (
         <span

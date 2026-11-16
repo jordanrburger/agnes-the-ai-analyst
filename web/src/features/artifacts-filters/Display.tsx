@@ -138,7 +138,9 @@ const LAYOUT_KEY = 'agnes.artifacts-filters.layout'
 
 export function readLayout(): Layout {
   try {
-    return window.localStorage.getItem(LAYOUT_KEY) === 'list' ? 'list' : 'grid'
+    const stored = window.localStorage.getItem(LAYOUT_KEY)
+    if (stored === 'list' || stored === 'grid') return stored
+    return window.matchMedia?.('(max-width: 640px)').matches ? 'list' : 'grid'
   } catch {
     return 'grid'
   }

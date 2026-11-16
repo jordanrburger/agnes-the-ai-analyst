@@ -722,7 +722,6 @@ describe('ArtifactsFiltersPage', () => {
     await screen.findByRole('link', { name: /^Rough notes/ })
     const tagButtons = () => screen.queryAllByRole('button', { name: 'Filter by tag pricing' })
     const peek = () => screen.queryByRole('button', { name: /more details about Rough notes/ })
-    await user.click(peek()!)
     expect(
       (await screen.findAllByRole('button', { name: 'Filter by tag pricing' })).length,
     ).toBeGreaterThan(0)
@@ -774,9 +773,6 @@ describe('ArtifactsFiltersPage', () => {
     cleanup()
     mount()
     await screen.findByRole('link', { name: /^Rough notes/ })
-    await userEvent
-      .setup()
-      .click(screen.getByRole('button', { name: /more details about Rough notes/ }))
     expect((await screen.findAllByText('pricing')).length).toBeGreaterThan(0)
   })
 
