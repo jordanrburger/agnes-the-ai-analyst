@@ -8,6 +8,7 @@ import { peopleApi, unitKey, type DirectoryUnit } from './api'
 import { personName, unitParam, unitPathOf } from './model'
 import { PersonFace } from './PeopleTable'
 import { UnitLinks } from './PersonFacts'
+import { ShowMoreRow, useShowMore } from './ShowMore'
 
 const FIRST = 5
 
@@ -97,6 +98,12 @@ function Home({
   const hiddenOwned = unit.owned_hidden_count ?? 0
   const operations = unit.operations
   const median = answerTime(operations?.median_answer_seconds)
+  const lines = useShowMore(responsibilities, FIRST)
+  const gaps = useShowMore(coverage, FIRST)
+  const members = useShowMore(unit.direct_members, FIRST)
+  const unitAgents = useShowMore(agents, FIRST)
+  const items = useShowMore(owned, FIRST)
+  const unlisted = Math.max((unit.responsibility_count ?? 0) - responsibilities.length, 0)
   return (
     <>
       <SidePanelSection title="Details">
@@ -121,7 +128,7 @@ function Home({
           title="Responsibilities"
           description={pluralize(unit.responsibility_count ?? responsibilities.length, 'line')}
         >
-          {responsibilities.slice(0, FIRST).map((item) => (
+          {lines.shown.map((item) => (
             <ListRow
               key={`${item.person.email}:${item.text}`}
               size="large"
@@ -131,12 +138,9 @@ function Home({
               onClick={() => onPick(item.person.email)}
             />
           ))}
-          {(unit.responsibility_count ?? 0) > FIRST && (
-            <ListRow
-              interactive={false}
-              muted
-              title={`${pluralize((unit.responsibility_count ?? 0) - FIRST, 'more line')}`}
-            />
+          <ShowMoreRow {...lines} singular="more line" />
+          {unlisted > 0 && (lines.open || lines.hidden === 0) && (
+            <ListRow interactive={false} muted title={pluralize(unlisted, 'more line')} />
           )}
         </SidePanelSection>
       )}
@@ -159,7 +163,7 @@ function Home({
         {coverage.length === 0 ? (
           <ListRow interactive={false} muted title="No gaps found." />
         ) : (
-          coverage.slice(0, FIRST).map((gap) => {
+          gaps.shown.map((gap) => {
             const person = gap.person
             const agent = gap.agent
             return (
@@ -180,13 +184,7 @@ function Home({
             )
           })
         )}
-        {coverage.length > FIRST && (
-          <ListRow
-            interactive={false}
-            muted
-            title={pluralize(coverage.length - FIRST, 'more gap')}
-          />
-        )}
+        <ShowMoreRow {...gaps} singular="more gap" />
       </SidePanelSection>
       {(unit.sub_units.length > 0 || unit.direct_members.length > 0 || agents.length > 0) && (
         <SidePanelSection title="People and agents">
@@ -198,7 +196,7 @@ function Home({
               onClick={() => onPickUnit(unitParam([...path, sub]))}
             />
           ))}
-          {unit.direct_members.slice(0, FIRST).map((member) => (
+          {members.shown.map((member) => (
             <ListRow
               key={member.email}
               size="large"
@@ -208,14 +206,8 @@ function Home({
               onClick={() => onPick(member.email)}
             />
           ))}
-          {unit.direct_members.length > FIRST && (
-            <ListRow
-              interactive={false}
-              muted
-              title={pluralize(unit.direct_members.length - FIRST, 'more person', 'more people')}
-            />
-          )}
-          {agents.slice(0, FIRST).map((agent) => (
+          <ShowMoreRow {...members} singular="more person" plural="more people" />
+          {unitAgents.shown.map((agent) => (
             <ListRow
               key={agent.id}
               size="large"
@@ -225,18 +217,12 @@ function Home({
               onClick={() => onPickAgent(agent.id)}
             />
           ))}
-          {agents.length > FIRST && (
-            <ListRow
-              interactive={false}
-              muted
-              title={pluralize(agents.length - FIRST, 'more agent')}
-            />
-          )}
+          <ShowMoreRow {...unitAgents} singular="more agent" />
         </SidePanelSection>
       )}
       {(owned.length > 0 || hiddenOwned > 0) && (
         <SidePanelSection title="Owned">
-          {owned.slice(0, FIRST).map((item) => (
+          {items.shown.map((item) => (
             <ListRow
               key={`${item.kind}:${item.id}`}
               title={item.name}
@@ -245,13 +231,7 @@ function Home({
               interactive={Boolean(item.href)}
             />
           ))}
-          {owned.length > FIRST && (
-            <ListRow
-              interactive={false}
-              muted
-              title={pluralize(owned.length - FIRST, 'more item')}
-            />
-          )}
+          <ShowMoreRow {...items} singular="more item" />
           {hiddenOwned > 0 && (
             <ListRow
               interactive={false}
