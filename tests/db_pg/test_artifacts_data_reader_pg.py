@@ -278,7 +278,7 @@ def test_a_data_read_loads_the_registry_and_the_manifest_once(client, stack, mon
 
 def test_a_data_read_without_rows_reads_no_snapshot_object_and_is_refused_alike(client, stack, monkeypatch):
     from app.auth.jwt import create_access_token
-    from src.repositories.users_pg import UsersPgRepository
+    from src.repositories import users_repo
 
     artifact = stack["artifact"]
     stack["live"].refresh_shared(artifact, actor_user_id=READER)
@@ -302,7 +302,7 @@ def test_a_data_read_without_rows_reads_no_snapshot_object_and_is_refused_alike(
         assert rowless[key] == snapshot[key]
     assert rowless["verification"]["status"] == snapshot["verification"]["status"]
 
-    UsersPgRepository(stack["data_repo"].engine).set_artifact_audience(SERVICE, [SHARE_GROUP])
+    users_repo().set_artifact_audience(SERVICE, [SHARE_GROUP])
     for path in ("data", "data?rows=false"):
         refused = api.get(f"/api/artifacts/{artifact['id']}/{path}", headers=headers)
         assert refused.status_code == 409
