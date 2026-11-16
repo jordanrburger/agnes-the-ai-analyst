@@ -6371,13 +6371,13 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
     },
     "features.artifact_content_and_design_separation": {
-        "label": "Text edit for HTML artifacts",
+        "label": "Edit operations for HTML artifacts",
         "area": "integrations",
         "group": "Artifacts",
         "tier": "advanced",
-        "help": "Editors and agents with a content grant change chosen text on the home page of an HTML artifact; "
-        "the new version keeps the page's markup, styles and scripts byte for byte. Off: text edits are refused and "
-        "published versions stay as they are.",
+        "help": "Editors and agents with a content grant change chosen text in any version of an HTML artifact and "
+        "publish it as the new version, with a receipt; markup, styles and scripts stay byte for byte. Off: edits are "
+        "refused and published versions stay as they are.",
         "control": "toggle",
     },
     "features.data_app_query_cost": {

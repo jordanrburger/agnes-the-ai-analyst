@@ -4843,11 +4843,12 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Text edit for HTML artifacts: an Editor or an agent with a content grant changes chosen text on the "
-            "home page of an HTML artifact, and Agnes publishes a new version in which only those text spans "
-            "changed; markup, styles and scripts keep their exact bytes, and a companion source.md is patched "
-            "the same way or the edit is refused. Off: the text edit route answers 404 "
-            "artifact_content_and_design_separation_disabled, the MCP tool is hidden, and published versions are "
+            "Artifact edits: an Editor or an agent with a content grant applies edit operations (today replace_text) "
+            "to any version of an HTML artifact, including an older one, and Agnes publishes the result as the new "
+            "version with a receipt; only the chosen text changes, markup, styles and scripts keep their exact bytes, "
+            "and a companion source.md is patched the same way or the edit is refused. Readers can list a "
+            "version's editable text spans. Off: the edit and outline routes answer 404 "
+            "artifact_content_and_design_separation_disabled, the MCP tools are hidden, and published versions are "
             "unaffected."
         ),
     ),

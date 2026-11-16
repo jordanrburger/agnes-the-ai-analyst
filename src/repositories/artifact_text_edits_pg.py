@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import sqlalchemy as sa
@@ -12,7 +13,7 @@ class ReceiptConflict(Exception):
         self.existing = existing
 
 
-_COLUMNS = "artifact_id, publish_token, request_sha256, revision, replacements, companion, created_at"
+_COLUMNS = "artifact_id, publish_token, request_sha256, revision, replacements, companion, details, created_at"
 
 
 class ArtifactTextEditsPgRepository:
@@ -29,11 +30,13 @@ class ArtifactTextEditsPgRepository:
         revision: int,
         replacements: int,
         companion: str,
+        details: dict[str, Any],
     ) -> None:
         inserted = conn.execute(
             sa.text(
                 "INSERT INTO artifact_text_edits (artifact_id, publish_token, request_sha256, revision, replacements, "
-                "companion) VALUES (:artifact, :token, :digest, :revision, :replacements, :companion) "
+                "companion, details) VALUES (:artifact, :token, :digest, :revision, :replacements, :companion, "
+                "CAST(:details AS jsonb)) "
                 "ON CONFLICT DO NOTHING RETURNING publish_token"
             ),
             {
@@ -43,6 +46,7 @@ class ArtifactTextEditsPgRepository:
                 "revision": revision,
                 "replacements": replacements,
                 "companion": companion,
+                "details": json.dumps(details, sort_keys=True),
             },
         ).first()
         if inserted is not None:

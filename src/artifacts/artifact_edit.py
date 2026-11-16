@@ -1,0 +1,514 @@
+from __future__ import annotations
+
+import dataclasses
+import hashlib
+import json
+import logging
+from typing import Any
+
+import sqlalchemy as sa
+
+from src.artifacts import text_edit
+from src.artifacts.errors import ArtifactError, BaseNotHead, Finalized, InvalidState, NotFound, StorageFailed
+from src.artifacts.text_edit import Planned, Replacement
+from src.artifacts.text_scan import SEPARATOR
+
+SWITCH = "artifact_content_and_design_separation"
+PREFIX = "txt:"
+SUPPORTED_OPS = ("replace_text",)
+MAX_OPS = 50
+MAX_TEXT_CHARS = 10_000
+MAX_KEY_CHARS = 200
+MAX_SPAN_CHARS = 64
+MAX_OUTLINE_LIMIT = 500
+NOTICE = (
+    "Only the selected text changed; markup, styles and scripts are unchanged. How the page looks has not been checked."
+)
+log = logging.getLogger(__name__)
+
+
+class EditDisabled(NotFound):
+    CODE = "artifact_content_and_design_separation_disabled"
+    STATUS = 404
+
+
+class ReceiptReplay(InvalidState):
+    CODE = "idempotency_conflict"
+
+
+def enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value(SWITCH))
+
+
+def require_enabled() -> None:
+    if not enabled():
+        raise EditDisabled("Editing artifacts this way is turned off on this instance")
+
+
+def _invalid(message: str, **extra: Any) -> ArtifactError:
+    return ArtifactError("invalid_edit", 422, message, extra=extra or None)
+
+
+def _storable(value: str, label: str) -> None:
+    if SEPARATOR in value:
+        raise _invalid(f"{label} contains a NUL character, which cannot be stored")
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise _invalid(f"{label} is not valid UTF-8 text") from exc
+
+
+def _version_number(value: Any, label: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise _invalid(f"{label} must be a version number from 1")
+    return value
+
+
+def _op(index: int, item: Any) -> dict[str, str]:
+    if not isinstance(item, dict) or item.get("op") not in SUPPORTED_OPS:
+        raise ArtifactError(
+            "unsupported_op",
+            422,
+            f"Operation {index + 1} is not a supported operation",
+            hint="send one of the supported operations",
+            extra={"operation": index, "supported_ops": list(SUPPORTED_OPS)},
+        )
+    old, span, new = item.get("old"), item.get("span"), item.get("new")
+    unknown = sorted(set(item) - {"op", "old", "span", "new"})
+    if unknown:
+        raise _invalid(
+            f"Operation {index + 1} has fields replace_text does not take: {', '.join(unknown)}", operation=index
+        )
+    if not isinstance(new, str) or (old is None) == (span is None):
+        raise _invalid(f"Operation {index + 1} needs new and exactly one of old or span", operation=index)
+    if old is not None and (not isinstance(old, str) or not old):
+        raise _invalid(f"Operation {index + 1} has an empty or non-text old", operation=index)
+    if span is not None and (not isinstance(span, str) or not 1 <= len(span) <= MAX_SPAN_CHARS):
+        raise _invalid(f"Operation {index + 1} has an invalid span id", operation=index)
+    target = old if isinstance(old, str) else str(span)
+    if len(target) > MAX_TEXT_CHARS or len(new) > MAX_TEXT_CHARS:
+        raise _invalid(f"Operation {index + 1} is longer than {MAX_TEXT_CHARS} characters", operation=index)
+    _storable(target, f"Operation {index + 1}")
+    _storable(new, f"Operation {index + 1} new")
+    return {"op": "replace_text", "new": new, ("old" if isinstance(old, str) else "span"): target}
+
+
+def validate(
+    ops: Any, idempotency_key: Any, note: Any, base_version: Any, from_version: Any
+) -> tuple[list[dict[str, str]], str, str | None, int, int]:
+    if not isinstance(ops, list) or not ops:
+        raise _invalid("Send at least one operation")
+    if len(ops) > MAX_OPS:
+        raise _invalid(f"Send at most {MAX_OPS} operations in one edit")
+    clean = [_op(index, item) for index, item in enumerate(ops)]
+    if not isinstance(idempotency_key, str) or not 1 <= len(idempotency_key) <= MAX_KEY_CHARS:
+        raise _invalid(f"An idempotency_key of 1 to {MAX_KEY_CHARS} characters is required")
+    _storable(idempotency_key, "The idempotency_key")
+    if note is not None:
+        from src.artifacts.service import MAX_NOTE_CHARS
+
+        if not isinstance(note, str) or len(note) > MAX_NOTE_CHARS:
+            raise _invalid(f"The note must be text of at most {MAX_NOTE_CHARS} characters")
+        _storable(note, "The note")
+    base = _version_number(base_version, "base_version")
+    source = base if from_version is None else _version_number(from_version, "from_version")
+    return clean, idempotency_key, note, base, source
+
+
+def request_digest(ops: list[dict[str, str]], base_version: int, from_version: int, note: str | None) -> str:
+    material = json.dumps(
+        {"base_version": base_version, "from_version": from_version, "note": note, "ops": ops},
+        sort_keys=True,
+        ensure_ascii=False,
+    )
+    return hashlib.sha256(material.encode("utf-8")).hexdigest()
+
+
+def publish_token(actor_key: str, agent_id: str | None, artifact_id: str, idempotency_key: str) -> str:
+    material = json.dumps([actor_key, agent_id or "", artifact_id, "edit", idempotency_key])
+    return PREFIX + hashlib.sha256(material.encode("utf-8")).hexdigest()
+
+
+def _replacements(ops: list[dict[str, str]]) -> list[Replacement]:
+    return [Replacement(new=op["new"], old=op.get("old"), span=op.get("span")) for op in ops]
+
+
+def _duplicate_reservation(exc: sa.exc.IntegrityError) -> bool:
+    diag = getattr(exc.orig, "diag", None)
+    return getattr(diag, "constraint_name", None) == "uq_artifact_versions_publish_token"
+
+
+def fresh_actor(actor: Any) -> Any:
+    from app.auth.session_principal import AgentPrincipal, SessionPrincipal
+
+    if not isinstance(actor, dict):
+        return actor
+    fresh = {key: value for key, value in actor.items() if key != "level"}
+    principal = fresh.get("principal")
+    if isinstance(principal, AgentPrincipal):
+        from src.agent_scope_intersection import resolve_caller_authority
+
+        caller = principal.caller_user_id or principal.owner_user_id
+        fresh["principal"] = dataclasses.replace(
+            principal, intersection=resolve_caller_authority(principal.agent_id, caller)
+        )
+    elif isinstance(principal, SessionPrincipal):
+        from src.grant_intersection import compute_grant_intersection
+
+        fresh["principal"] = dataclasses.replace(
+            principal, intersection=compute_grant_intersection(list(principal.participant_emails))
+        )
+    return fresh
+
+
+def _repo() -> Any:
+    from src.repositories import artifact_text_edits_repo
+
+    return artifact_text_edits_repo()
+
+
+def _refuse_final(artifact: dict) -> None:
+    if artifact.get("status") == "final":
+        raise Finalized("this artifact is final: it cannot be edited", hint="set status back to draft to reopen it")
+
+
+def _sha(value: str | None) -> str | None:
+    return None if value is None else hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def _not_html() -> ArtifactError:
+    return ArtifactError(
+        "not_an_html_version",
+        409,
+        "this operation works on versions published as HTML; this version is Markdown",
+        hint="edit a Markdown artifact by publishing a new version or replacing a section",
+    )
+
+
+class ArtifactEditor:
+    def __init__(self, artifacts: Any):
+        self.artifacts = artifacts
+
+    def _readable(self, actor: Any, artifact_id: str) -> dict:
+        from app.artifacts.access import at_least
+
+        artifact = self.artifacts.repo.get(artifact_id)
+        if artifact is None or not at_least(self.artifacts._level(actor, artifact), "read"):
+            raise NotFound("Artifact not found")
+        return artifact
+
+    def _target(self, actor: Any, artifact_id: str) -> dict:
+        from src.artifacts.content_access import ArtifactContentAccess
+
+        artifact = self._readable(actor, artifact_id)
+        ArtifactContentAccess(self.artifacts).require_edit(actor, artifact)
+        return artifact
+
+    def _version(self, artifact_id: str, number: int) -> dict:
+        row = self.artifacts.repo.get_version(artifact_id, number)
+        if row is None:
+            raise ArtifactError("version_not_found", 404, f"v{number} is not a version of this artifact")
+        if row.get("state") != "live":
+            raise ArtifactError("version_not_live", 409, f"v{number} is not a published version")
+        return row
+
+    def _load(self, row: dict) -> tuple[str, str | None]:
+        store = self.artifacts.store
+        raw = store.get_bytes(row["html_key"])
+        if raw is None:
+            raise StorageFailed("The page is unavailable")
+        companion = None
+        if row.get("source_key"):
+            side = store.get_bytes(row["source_key"])
+            if side is None:
+                raise StorageFailed("The page's Markdown companion is unavailable")
+            companion = side.decode("utf-8")
+        return raw.decode("utf-8"), companion
+
+    def outline(self, *, actor: Any, artifact_id: str, version: int, offset: int = 0, limit: int = 200) -> dict:
+        require_enabled()
+        if offset < 0 or not 1 <= limit <= MAX_OUTLINE_LIMIT:
+            raise _invalid(f"offset must be 0 or more and limit 1 to {MAX_OUTLINE_LIMIT}")
+        artifact = self._readable(actor, artifact_id)
+        self.artifacts._refuse_if_trashed(artifact)
+        row = self._version(artifact_id, version)
+        if row.get("source_type") != "html":
+            raise _not_html()
+        document, _ = self._load(row)
+        result = text_edit.outline(document, offset, limit)
+        self.artifacts.charge_export(
+            artifact_id, self.artifacts._actor_key(actor), once_per=f"outline:{version}:{offset}:{limit}"
+        )
+        return {"artifact_id": artifact_id, "version": version, "kind": "html", **result}
+
+    def _answer(self, artifact_id: str, record: dict, *, replayed: bool) -> dict:
+        parent = self.artifacts.repo.get(artifact_id) or {}
+        published = int(record["revision"])
+        head = parent.get("head_version")
+        pinned = parent.get("head_mode") == "pinned"
+        details = dict(record.get("details") or {})
+        return {
+            "artifact_id": artifact_id,
+            "published_version": published,
+            "head_version": head,
+            "head_pinned": pinned,
+            "replayed": replayed,
+            "receipt": {
+                "version": published,
+                "from_version": details.get("from_version"),
+                "base_version": details.get("base_version"),
+                "pinned_head": head if pinned and head != published else None,
+                "parts": details.get("parts") or {},
+                "markup_unchanged": bool(details.get("markup_unchanged")),
+                "text_changes": int(record["replacements"]),
+                "notice": NOTICE,
+            },
+        }
+
+    def _replay(self, artifact_id: str, token: str, digest: str) -> dict | None:
+        record = _repo().get(artifact_id, token)
+        if record is not None:
+            if record["request_sha256"] != digest:
+                raise ArtifactError(
+                    "idempotency_conflict",
+                    409,
+                    "This idempotency_key was already used for a different edit",
+                    hint="use a fresh idempotency_key for a new edit",
+                )
+            return self._answer(artifact_id, record, replayed=True)
+        existing = self.artifacts.repo.find_version_by_publish_token(token)
+        if existing is None:
+            return None
+        if existing["state"] != "live":
+            raise ArtifactError(
+                "publish_in_progress",
+                409,
+                "This edit is still being published",
+                hint="retry with the same idempotency_key in a moment",
+            )
+        raise ArtifactError(
+            "edit_receipt_missing",
+            409,
+            "This idempotency_key already published a version without an edit receipt",
+            hint="use a fresh idempotency_key",
+        )
+
+    def edit(
+        self,
+        *,
+        actor: Any,
+        artifact_id: str,
+        base_version: Any,
+        ops: Any,
+        idempotency_key: Any,
+        from_version: Any = None,
+        note: Any = None,
+    ) -> dict:
+        require_enabled()
+        clean, key, clean_note, base, source = validate(ops, idempotency_key, note, base_version, from_version)
+        artifact = self._target(actor, artifact_id)
+        digest = request_digest(clean, base, source, clean_note)
+        token = publish_token(self.artifacts._actor_key(actor), self.artifacts._agent_id(actor), artifact_id, key)
+        replayed = self._replay(artifact_id, token, digest)
+        if replayed is not None:
+            return replayed
+        try:
+            return self._edit_once(actor, artifact, base, source, clean, clean_note, token, digest)
+        except ArtifactError as exc:
+            if exc.code not in {"base_not_head", "publish_in_progress"}:
+                raise
+            replayed = self._replay(artifact_id, token, digest)
+            if replayed is None:
+                raise
+            return replayed
+        except sa.exc.IntegrityError as exc:
+            if not _duplicate_reservation(exc):
+                self._settle(token)
+                raise
+            replayed = self._replay(artifact_id, token, digest)
+            if replayed is None:
+                raise
+            return replayed
+        except Exception:
+            self._settle(token)
+            raise
+
+    def _settle(self, token: str) -> None:
+        row = self.artifacts.repo.find_version_by_publish_token(token)
+        if row is None or row.get("state") != "reserved":
+            return
+        try:
+            with self.artifacts.repo.engine.begin() as conn:
+                removed = self.artifacts.repo.delete_reserved_version(conn, row["artifact_id"], int(row["number"]))
+        except Exception:
+            log.exception("artifacts: could not remove the failed edit reservation %s", row["number"])
+            return
+        if not removed:
+            return
+        for key in (row.get("html_key"), row.get("source_key")):
+            if not key:
+                continue
+            try:
+                self.artifacts.store.delete_object(key)
+            except Exception:
+                log.exception("artifacts: cleanup of %s failed; reconcile will collect it", key)
+
+    def _newest(self, artifact_id: str) -> tuple[int | None, int | None]:
+        with self.artifacts.repo.engine.connect() as conn:
+            live, newest = conn.execute(
+                sa.text(
+                    "SELECT max(number) FILTER (WHERE state = 'live'), max(number) FROM artifact_versions "
+                    "WHERE artifact_id = :id AND state IN ('live', 'reserved')"
+                ),
+                {"id": artifact_id},
+            ).one()
+        return live, newest
+
+    def _edit_once(
+        self,
+        actor: Any,
+        artifact: dict,
+        base_version: int,
+        from_version: int,
+        ops: list[dict[str, str]],
+        note: str | None,
+        token: str,
+        digest: str,
+    ) -> dict:
+        from src import request_memo
+        from src.artifacts.errors import KindMismatch
+        from src.workflows.lifecycle import refuse_generic_publish
+
+        artifact_id = artifact["id"]
+        self.artifacts._refuse_if_trashed(artifact)
+        _refuse_final(artifact)
+        if artifact.get("content_kind") == "sheet":
+            raise KindMismatch("this artifact is a Sheet; these edits change HTML artifacts only")
+        refuse_generic_publish(artifact_id)
+        live, newest = self._newest(artifact_id)
+        if live is None:
+            raise NotFound("The artifact has no published version")
+        if newest is not None and newest > live:
+            raise ArtifactError(
+                "publish_in_progress",
+                409,
+                "Another version of this artifact is being published",
+                hint="retry in a moment with the same idempotency_key",
+            )
+        if base_version > live:
+            raise BaseNotHead(
+                f"base_version v{base_version} is ahead of the newest version v{live}",
+                hint="re-read the current version and edit against it",
+                extra={"head_version": live, "base_version": base_version},
+            )
+        self.artifacts._refuse_stale_base(base_version, int(live))
+        base_row = self._version(artifact_id, int(live))
+        source_row = base_row if from_version == live else self._version(artifact_id, from_version)
+        if source_row.get("source_type") != "html":
+            raise _not_html()
+        document, companion = self._load(source_row)
+        planned = text_edit.plan(document, companion, _replacements(ops))
+        request_memo.clear()
+        details = {
+            "from_version": from_version,
+            "base_version": base_version,
+            "parts": {
+                "html": {"before_sha256": _sha(document), "after_sha256": _sha(planned.html)},
+                "companion": {
+                    "state": planned.companion_state,
+                    "before_sha256": _sha(companion),
+                    "after_sha256": _sha(planned.companion),
+                },
+            },
+            "markup_unchanged": planned.markup_unchanged,
+        }
+        written = self._publish(actor, artifact_id, base_row, int(live), planned, note, token, digest, details)
+        record = _repo().get(artifact_id, token)
+        if record is None or int(record["revision"]) != int(written["number"]):
+            raise StorageFailed("The edit receipt was not recorded")
+        return self._answer(artifact_id, record, replayed=False)
+
+    def _publish(
+        self,
+        actor: Any,
+        artifact_id: str,
+        row: dict,
+        live: int,
+        planned: Planned,
+        note: str | None,
+        token: str,
+        digest: str,
+        details: dict[str, Any],
+    ) -> dict:
+        from src import request_memo
+        from src.artifacts.content_access import ArtifactContentAccess
+        from src.repositories.artifact_text_edits_pg import ReceiptConflict
+
+        expected = hashlib.sha256(planned.html.encode("utf-8")).hexdigest()
+        count = planned.text_changes
+
+        def check(conn: Any, published_id: str, number: int) -> None:
+            request_memo.clear()
+            current = self.artifacts.repo.get_in(conn, published_id, for_update=True)
+            if current is None:
+                raise NotFound("Artifact not found")
+            if not enabled():
+                raise EditDisabled("Editing was turned off; nothing was published")
+            self.artifacts._refuse_if_trashed(current)
+            _refuse_final(current)
+            ArtifactContentAccess(self.artifacts).require_edit(fresh_actor(actor), current)
+            stored = conn.execute(
+                sa.text("SELECT html_sha256 FROM artifact_versions WHERE artifact_id = :id AND number = :number"),
+                {"id": published_id, "number": number},
+            ).scalar()
+            if stored != expected:
+                raise InvalidState("the stored page differs from the edit; nothing was published")
+            try:
+                _repo().store(
+                    conn,
+                    published_id,
+                    token,
+                    request_sha256=digest,
+                    revision=number,
+                    replacements=count,
+                    companion=planned.companion_state,
+                    details=details,
+                )
+            except ReceiptConflict as exc:
+                raise ReceiptReplay(
+                    "Another request with this idempotency_key already recorded a different result",
+                    hint="use a fresh idempotency_key",
+                ) from exc
+
+        def guard(conn: Any, published_id: str, number: int) -> None:
+            try:
+                check(conn, published_id, number)
+            except ArtifactError:
+                raise
+            except Exception as exc:
+                raise InvalidState(
+                    "the edit could not be recorded; nothing was published",
+                    hint="retry with the same idempotency_key",
+                ) from exc
+
+        content: dict[str, Any] = {"html": planned.html}
+        if planned.companion is not None:
+            content["markdown_source"] = planned.companion
+        kept = row.get("summary") if row.get("summary_source") == "author" else None
+        return self.artifacts.submit_version(
+            actor=actor,
+            artifact_id=artifact_id,
+            content=content,
+            note=note if note is not None else f"Text edit: {count} replacement{'' if count == 1 else 's'}",
+            base_version=live,
+            title=None,
+            design_system_ref=None,
+            summary=kept,
+            keywords=list(row.get("keywords") or []),
+            publish_token=token,
+            in_version_txn=guard,
+            revision_title=row["title"],
+            inherit_design=True,
+        )

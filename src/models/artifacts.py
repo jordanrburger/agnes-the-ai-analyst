@@ -1618,6 +1618,7 @@ class ArtifactTextEdit(Base):
     revision: Mapped[int] = mapped_column(Integer, nullable=False)
     replacements: Mapped[int] = mapped_column(Integer, nullable=False)
     companion: Mapped[str] = mapped_column(Text, nullable=False)
+    details: Mapped[Any] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
 
 
