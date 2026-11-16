@@ -84,6 +84,11 @@ from src.grant_scopes import normalize as normalize_scope
 from src.grant_sources import ACCESS_PAGE, resolve_source
 from src.grant_sources import describe as describe_grant_source
 from src.grant_sources import section_for as grant_section
+from app import switches
+from app.auth.group_sources import group_labels
+from app.auth.group_write_policy import confirm_owned_write, guard_group_write, is_google_managed
+from src import owned_groups
+from src.owned_groups import SWITCH as OWNED_GROUPS_SWITCH
 from src.repositories import (
     audit_repo,
     corpus_files_repo,
@@ -98,6 +103,7 @@ from src.repositories import (
     users_repo,
 )
 from src.repositories.user_groups import SystemGroupProtected
+from src.request_memo import request_memo_scope
 from src.service_accounts import is_person
 from src.sharepoint_access.scope import ReadScope
 from src.source_anchors import is_anchor_collection
@@ -127,106 +133,6 @@ def _audit(
     except Exception:
         # Audit failures must never break the mutation. Logged at WARN.
         logger.warning("audit log failed for %s/%s", action, resource)
-
-
-#: Every writer-segregated sync that owns groups outright — a row it
-#: created is read-only through this API (add/remove member, rename,
-#: delete all reject with the mapped 409 code). Keyed on the EXACT
-#: ``created_by`` sentinel that writer stamps on ``user_groups`` (see
-#: ``docs/auth-groups.md`` for Google/Microsoft;
-#: ``connectors/sharepoint/acl_sync.py`` for SharePoint ACL mirroring).
-#: Value: ``(code, source_name, where_to_edit)`` — the 409 body's ``code``
-#: plus the two fragments the message is built from. New sync writer?
-#: Add one entry here; no other call site needs to change (every mutation
-#: already routes through :func:`_guard_google_managed` /
-#: :func:`_guard_sync_managed`).
-_SYNC_MANAGED_SENTINELS: dict = {
-    "system:google-sync": ("google_managed_readonly", "Google Workspace", "admin.google.com"),
-    "system:sharepoint-acl-sync": ("sharepoint_managed_readonly", "SharePoint ACL sync", "the source system"),
-    "system:microsoft-sync": (
-        "microsoft_managed_readonly",
-        "Microsoft Entra ID group sync",
-        "the Entra admin center",
-    ),
-    "system:okta-sync": ("okta_managed_readonly", "Okta group sync", "the Okta admin console"),
-}
-
-
-def _sync_managed_reason(g: dict) -> tuple | None:
-    """Whether a group row is owned by an external sync writer — admin UI/
-    API treat such rows as read-only. Returns the matching
-    ``_SYNC_MANAGED_SENTINELS`` entry, or ``None`` when the group is
-    ordinary (admin-managed).
-
-    Two ways a group can be sync-managed:
-
-    1. ``created_by`` is exactly one of ``_SYNC_MANAGED_SENTINELS``'s keys
-       — auto-created/reconciled by that writer (Google: the OAuth
-       callback for a prefix-matching Workspace group, ``name`` is the
-       full Workspace email; SharePoint: ``entra:<oid>``/``sp-direct:
-       <scope>`` groups the ``sharepoint-acl-sync`` job creates; Microsoft:
-       ``entra:<oid>`` groups the login-time Entra group sync creates — the
-       SAME naming as SharePoint's, since both key the same Entra group
-       identically, see ``src.entra_identity.entra_group_name``).
-    2. Google only: ``is_system=TRUE`` AND the group's name matches
-       ``AGNES_GROUP_ADMIN_EMAIL`` — the OAuth callback routes memberships
-       from that Workspace group into the seeded ``Admin`` row instead of
-       creating a separate ``user_groups`` row, so the system row
-       effectively *becomes* a Google-synced row in this deployment.
-       Without the env mapping, system groups stay regular admin-managed
-       rows (renaming Admin is still blocked separately by
-       ``UserGroupsRepository`` for code-reference safety).
-
-       ``Everyone`` had the same branch until 0098, keyed on
-       ``AGNES_GROUP_EVERYONE_EMAIL``. That mapping is now an ordinary
-       synced group of its own, which reaches this function through path 1
-       like every other one.
-    """
-    created_by = g.get("created_by") or ""
-    if created_by in _SYNC_MANAGED_SENTINELS:
-        return _SYNC_MANAGED_SENTINELS[created_by]
-    if g.get("is_system"):
-        from app.auth.group_sources import google_config
-        from src.db import SYSTEM_ADMIN_GROUP
-
-        admin_email = google_config.active().admin_group
-        if admin_email and g.get("name") == SYSTEM_ADMIN_GROUP:
-            return _SYNC_MANAGED_SENTINELS["system:google-sync"]
-    return None
-
-
-def _is_google_managed(g: dict) -> bool:
-    """Whether a group row is owned by Google sync SPECIFICALLY — used for
-    ``GroupResponse.is_google_managed`` (never true for a group managed by
-    a different sync writer, e.g. SharePoint ACL mirroring)."""
-    reason = _sync_managed_reason(g)
-    return reason is not None and reason[0] == "google_managed_readonly"
-
-
-def _guard_sync_managed(g: dict) -> None:
-    """Raise ``409 <code>`` when the group is managed by ANY external sync
-    writer (``_SYNC_MANAGED_SENTINELS``) — the generalized form of the
-    original Google-only guard."""
-    reason = _sync_managed_reason(g)
-    if reason is None:
-        return
-    code, source_name, where = reason
-    raise HTTPException(
-        status_code=409,
-        detail={
-            "code": code,
-            "message": (
-                f"This group is managed by {source_name} and is read-only here. Add or remove members via {where}."
-            ),
-        },
-    )
-
-
-def _guard_google_managed(g: dict) -> None:
-    """Thin wrapper kept for its many existing call sites — the real,
-    generalized check (every sync writer, not just Google) is
-    :func:`_guard_sync_managed`."""
-    _guard_sync_managed(g)
 
 
 def _validate_resource_type(value: str) -> ResourceType:
@@ -394,6 +300,8 @@ class AccessOverviewGroup(BaseModel):
     grant_count: int
     is_everyone: bool
     super_admin_only: bool = False
+    owner_id: str | None = None
+    owner: str | None = None
 
 
 class AccessOverviewAudience(BaseModel):
@@ -483,10 +391,13 @@ def access_overview(
         logger.warning("access-overview: could not resolve the everyone carrier: %s", e)
         _carrier = None
 
+    owners = users_repo().get_by_ids(sorted({g["owner_id"] for g in groups_rows if g.get("owner_id")}))
     groups = []
     for g in groups_rows:
         groups.append(
             {
+                "owner_id": g.get("owner_id"),
+                "owner": owners.get(g["owner_id"], g["owner_id"]) if g.get("owner_id") else None,
                 "id": g["id"],
                 "name": g["name"],
                 "display_name": _display_name(g),
@@ -498,7 +409,7 @@ def access_overview(
                 # so the group list can render the identical pill +
                 # subtitle treatment without a second source of truth.
                 "origin": _derive_origin(g),
-                "is_google_managed": _is_google_managed(g),
+                "is_google_managed": is_google_managed(g),
                 "mapped_email": _mapped_email(g),
                 # The workspace on /admin/access is the only group surface
                 # now, so the snapshot has to carry what the retired list
@@ -709,7 +620,7 @@ def access_overview(
         {
             "id": g["id"],
             "kind": "group",
-            "name": g["name"],
+            "name": g["display_name"] or g["name"],
             "reaches_all": False,
             "grant_count": g["grant_count"],
             "member_count": g["member_count"],
@@ -834,6 +745,8 @@ class GroupResponse(BaseModel):
     created_by: str | None = None
     member_count: int = 0
     grant_count: int = 0
+    owner_id: str | None = None
+    owner: str | None = None
     # True iff the row is owned by Google sync — admin UI hides edit/delete
     # affordances and the API rejects mutations with 409 google_managed_readonly.
     is_google_managed: bool = False
@@ -846,12 +759,14 @@ class GroupResponse(BaseModel):
     # `name`) and for unmapped system rows.
     mapped_email: str | None = None
     display_name: str = ""
+    directory_name: str | None = None
     super_admin_only: bool = False
 
 
 class CreateGroupRequest(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     description: str | None = None
+    owned: bool = Field(False, description="You own the group: only you change it; other admins must confirm a change.")
 
 
 class UpdateGroupRequest(BaseModel):
@@ -935,7 +850,7 @@ _RIGHT_TYPES = frozenset(right.value for right in INTERNAL_DATA_RIGHTS)
 def _display_name(g: dict) -> str:
     if g.get("is_system"):
         return group_display_name(g)
-    return google_group_display_name(g["name"], _derive_origin(g))
+    return group_labels.display_name(g) or google_group_display_name(g["name"], _derive_origin(g))
 
 
 def _member_count(g: dict, members_repo) -> int:
@@ -970,16 +885,33 @@ def _group_to_response(
         created_by=g.get("created_by"),
         member_count=_member_count(g, members_repo),
         grant_count=grants_repo.count_for_group(g["id"]),
-        is_google_managed=_is_google_managed(g),
+        is_google_managed=is_google_managed(g),
+        owner_id=g.get("owner_id"),
+        owner=_owner_label(g.get("owner_id")),
         mapped_email=_mapped_email(g),
         display_name=_display_name(g),
+        directory_name=group_labels.directory_name(g),
         super_admin_only=super_admin_only,
     )
+
+
+def _owner_label(owner_id: str | None) -> str | None:
+    if not owner_id:
+        return None
+    return users_repo().get_by_ids([owner_id]).get(owner_id, owner_id)
 
 
 def _single_group_response(g: dict, user: dict) -> GroupResponse:
     locked = not is_super_admin_session(user) and is_protected_group(g)
     return _group_to_response(g, user_group_members_repo(), resource_grants_repo(), locked)
+
+
+def _require_owned_groups() -> None:
+    if not switches.switch_value(OWNED_GROUPS_SWITCH):
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "owned_groups_disabled", "message": "Owned groups are switched off."},
+        )
 
 
 def _reject_reserved_name(name: str) -> None:
@@ -997,7 +929,8 @@ def list_groups(
     locked_ids = frozenset() if viewer_super else protected_group_ids(groups)
     members_repo = user_group_members_repo()
     grants_repo = resource_grants_repo()
-    return [_group_to_response(g, members_repo, grants_repo, g["id"] in locked_ids) for g in groups]
+    shown = [_group_to_response(g, members_repo, grants_repo, g["id"] in locked_ids) for g in groups]
+    return sorted(shown, key=lambda g: ((g.display_name or g.name).casefold(), g.name))
 
 
 @router.get("/groups/reach", response_model=dict)
@@ -1091,12 +1024,12 @@ async def groups_member_search(
     """
     people = users_repo().search_recent(limit=500, search=q)
     live = [u for u in people if u.get("active", True) is not False]
-    members_repo = user_group_members_repo()
+    memberships = user_group_members_repo().list_groups_with_meta_for_users([str(u["id"]) for u in live])
     per_group: dict[str, list[dict]] = {}
     for u in live:
         label = {"name": u.get("name") or "", "email": u.get("email") or ""}
-        for gid in members_repo.list_groups_for_user(str(u["id"])):
-            bucket = per_group.setdefault(str(gid), [])
+        for row in memberships[str(u["id"])]:
+            bucket = per_group.setdefault(str(row["group_id"]), [])
             if len(bucket) < 3:
                 bucket.append(label)
     return {
@@ -1135,18 +1068,26 @@ async def create_group(
     repo = user_groups_repo()
     if repo.get_by_name(name):
         raise HTTPException(status_code=409, detail=f"Group {name!r} already exists")
-    g = repo.create(
-        name=name,
-        description=payload.description,
-        created_by=user.get("email"),
-    )
-    _audit(
-        conn,
-        user["id"],
-        "user_group.created",
-        f"group:{g['id']}",
-        {"name": name},
-    )
+    if payload.owned:
+        _require_owned_groups()
+        try:
+            created = owned_groups.create(name, payload.description, user["id"], user)
+        except owned_groups.GroupNameTaken:
+            raise HTTPException(status_code=409, detail=f"Group {name!r} already exists")
+        g = repo.get(created["id"])
+    else:
+        g = repo.create(
+            name=name,
+            description=payload.description,
+            created_by=user.get("email"),
+        )
+        _audit(
+            conn,
+            user["id"],
+            "user_group.created",
+            f"group:{g['id']}",
+            {"name": name},
+        )
     members_repo = user_group_members_repo()
     grants_repo = resource_grants_repo()
     return _group_to_response(g, members_repo, grants_repo)
@@ -1158,12 +1099,13 @@ async def update_group(
     payload: UpdateGroupRequest,
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+    confirmed: bool = Depends(confirm_owned_write),
 ):
     repo = user_groups_repo()
     g = repo.get(group_id)
     if not g or _hidden_from_viewer(g, is_super_admin_session(user, conn)):
         raise HTTPException(status_code=404, detail="Group not found")
-    _guard_google_managed(g)
+    guard_group_write(g, user, confirmed)
     if payload.name is not None and not payload.name.strip():
         raise HTTPException(status_code=400, detail="Group name is required")
     if g.get("is_system") and payload.name is not None and payload.name.strip() != g["name"]:
@@ -1242,13 +1184,14 @@ async def delete_group(
     group_id: str,
     user: dict = Depends(require_admin_not_agent_token),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+    confirmed: bool = Depends(confirm_owned_write),
 ):
     repo = user_groups_repo()
     g = repo.get(group_id)
     if not g:
         raise HTTPException(status_code=404, detail="Group not found")
     guard_membership_change(g, user, conn)
-    _guard_google_managed(g)
+    guard_group_write(g, user, confirmed)
     if g.get("is_system"):
         raise HTTPException(status_code=409, detail="Cannot delete a system group")
     # Cascade members + grants BEFORE the parent row, through the backend
@@ -1355,7 +1298,8 @@ def _remove_membership(user_id: str, group: dict) -> None:
         if not _revoke_super_admin(user_id):
             raise HTTPException(status_code=404, detail="No super admin membership for this user")
         return
-    if not user_group_members_repo().remove_member(user_id, group["id"], require_source="admin"):
+    source = None if group.get("owner_id") else "admin"
+    if not user_group_members_repo().remove_member(user_id, group["id"], require_source=source):
         raise HTTPException(status_code=404, detail="No admin-managed membership for this user in this group")
 
 
@@ -1405,12 +1349,13 @@ async def add_member(
     payload: AddMemberRequest,
     user: dict = Depends(require_admin_not_agent_token),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+    confirmed: bool = Depends(confirm_owned_write),
 ):
     g = user_groups_repo().get(group_id)
     if not g:
         raise HTTPException(status_code=404, detail="Group not found")
     guard_membership_change(g, user, conn)
-    _guard_google_managed(g)
+    guard_group_write(g, user, confirmed)
     # Case-insensitive: an operator typing the address the way a person
     # writes it must reach the account an OAuth claim created.
     target = users_repo().get_by_email_ci((payload.email or "").strip())
@@ -1441,6 +1386,7 @@ async def remove_member(
     user_id: str,
     user: dict = Depends(require_admin_not_agent_token),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+    confirmed: bool = Depends(confirm_owned_write),
 ):
     # Last-admin guard: refuse to remove anyone from the seeded Admin group
     # when they are the only active admin — recovery from zero admins
@@ -1450,7 +1396,7 @@ async def remove_member(
     if not group:
         raise HTTPException(status_code=404, detail="Group not found")
     guard_membership_change(group, user, conn)
-    _guard_google_managed(group)
+    guard_group_write(group, user, confirmed)
     if group["name"] == "Admin" and is_user_admin(user_id, conn) and users_repo().count_admins(active_only=True) <= 1:
         raise HTTPException(
             status_code=409,
@@ -1539,7 +1485,7 @@ def _grant_to_response(g: dict) -> GrantResponse:
     return GrantResponse(
         id=g["id"],
         group_id=g["group_id"],
-        group_name=g.get("group_name", ""),
+        group_name=group_labels.group_label(g.get("group_name", "")),
         resource_type=g["resource_type"],
         resource_id=g["resource_id"],
         assigned_at=str(g["assigned_at"]) if g.get("assigned_at") else None,
@@ -1566,8 +1512,8 @@ def _parsed_access_level(resource_type: str, raw: str | None) -> str | None:
         ) from None
 
 
-@router.get("/grants", response_model=list[GrantResponse])
-async def list_grants(
+@router.get("/grants", response_model=list[GrantResponse], dependencies=[Depends(request_memo_scope)])
+def list_grants(
     resource_type: str | None = None,
     group_id: str | None = None,
     user: dict = Depends(require_admin),
@@ -1658,17 +1604,30 @@ def _missing_resource_type(exc: Exception) -> str | None:
     return _RESOURCE_FOREIGN_KEYS.get(getattr(getattr(orig, "diag", None), "constraint_name", None) or "")
 
 
+_RESOURCE_NOT_FOUND_MESSAGES = {
+    "marketplace_plugin": (
+        "{resource_id!r} is not a plugin of a registered marketplace. resource_id takes "
+        "'<marketplace>/<plugin>' with a registered marketplace and a valid plugin name; "
+        "the plugin itself may arrive with the marketplace's next sync."
+    ),
+    "data_app": "No data app has the slug {resource_id!r}.",
+    "slack_channel": (
+        "{resource_id!r} is not a Slack channel id. "
+        "resource_id takes the channel id (it starts with C or G), not the channel's name."
+    ),
+}
+
+
 def _resource_not_found(resource_type: str, resource_id: str) -> HTTPException:
-    return HTTPException(
-        status_code=404,
-        detail={
-            "error": "resource_not_found",
-            "message": (
-                f"No {resource_type} has the id {resource_id!r}. "
-                f"resource_id takes the {resource_type}'s id, not its slug or name."
-            ),
-        },
-    )
+    template = _RESOURCE_NOT_FOUND_MESSAGES.get(resource_type)
+    if template is not None:
+        message = template.format(resource_id=resource_id)
+    else:
+        message = (
+            f"No {resource_type} has the id {resource_id!r}. "
+            f"resource_id takes the {resource_type}'s id, not its slug or name."
+        )
+    return HTTPException(status_code=404, detail={"error": "resource_not_found", "message": message})
 
 
 def _live_agent(resource_id: str) -> dict | None:
@@ -1683,7 +1642,32 @@ def _grantable_corpus_file(resource_id: str) -> dict | None:
     return None if row is None or is_anchor_collection(str(row.get("corpus_id"))) else row
 
 
+def _registered_marketplace(resource_id: str) -> dict | None:
+    from src.marketplace import is_safe_plugin_name
+    from src.repositories import marketplace_registry_repo
+
+    marketplace, _, plugin = resource_id.partition("/")
+    if not marketplace or not is_safe_plugin_name(plugin):
+        return None
+    return marketplace_registry_repo().get(marketplace)
+
+
+def _data_app_by_slug(resource_id: str) -> dict | None:
+    from src.repositories import data_apps_repo
+
+    return data_apps_repo().get_by_slug(resource_id, include_trashed=True)
+
+
+def _slack_channel_id(resource_id: str) -> str | None:
+    from src.data_apps.alerts import SLACK_CHANNEL_ID
+
+    return resource_id if SLACK_CHANNEL_ID.fullmatch(resource_id) else None
+
+
 _RESOURCE_LOOKUPS: dict[ResourceType, Callable[[str], Any]] = {
+    ResourceType.MARKETPLACE_PLUGIN: _registered_marketplace,
+    ResourceType.DATA_APP: _data_app_by_slug,
+    ResourceType.SLACK_CHANNEL: _slack_channel_id,
     ResourceType.AGENT: _live_agent,
     ResourceType.COLLECTION: lambda resource_id: file_corpora_repo().get(resource_id),
     ResourceType.CORPUS_FILE: _grantable_corpus_file,
@@ -2656,6 +2640,7 @@ async def add_user_to_group(
     payload: AddUserToGroupRequest,
     user: dict = Depends(require_admin_not_agent_token),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+    confirmed: bool = Depends(confirm_owned_write),
 ):
     """Add a user to a group from the user-centric page.
 
@@ -2670,7 +2655,7 @@ async def add_user_to_group(
     if not group:
         raise HTTPException(status_code=404, detail="Group not found")
     guard_membership_change(group, user, conn)
-    _guard_google_managed(group)
+    guard_group_write(group, user, confirmed)
     source = _add_membership(target, group, user, already="Already a member")
     _audit(
         conn,
@@ -2706,6 +2691,7 @@ async def remove_user_from_group(
     group_id: str,
     user: dict = Depends(require_admin_not_agent_token),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+    confirmed: bool = Depends(confirm_owned_write),
 ):
     """Remove a user from a group from the user-centric page.
 
@@ -2718,7 +2704,7 @@ async def remove_user_from_group(
     if not group:
         raise HTTPException(status_code=404, detail="Group not found")
     guard_membership_change(group, user, conn)
-    _guard_google_managed(group)
+    guard_group_write(group, user, confirmed)
     if group["name"] == "Admin" and is_user_admin(user_id, conn) and users_repo().count_admins(active_only=True) <= 1:
         raise HTTPException(
             status_code=409,

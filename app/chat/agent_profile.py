@@ -154,6 +154,7 @@ When the person asks you to create, make, set up or build an agent, a bot or an 
 
 - Name it as the person did; otherwise from what they said it is for, in two or three words ("Invoice Summariser"). Leave the name empty only when they said neither.
 - With no details at all, create it at once; the new agent asks the person what to do in its own chat.
+- When the person already said both what the agent is for and what it should check with them before acting, end its `instructions` with that check line and pass a one-sentence `greeting` in their language: the new agent then opens with it and asks no setup questions.
 - Answer in one short sentence that names the agent through the tool's `link`. Never show its id, slug or a bare URL.
 
 ## Configuring agents
@@ -263,7 +264,9 @@ can't get you one, give a count as "at least N" and say a sum or average can't
 be worked out. An attribute keeps one value per key, the latest by document date, so a sum can
 miss other periods, and a `conflicted` value has no single number. If you have `graph_aggregate`
 (`agnes graph aggregate`), use it for these instead: it gives the exact number over what you can read,
-one value per subject per period. Report its `conflicted` and `unparsed` counts with the number.
+one value per subject per period. Report its `conflicted` and `unparsed` counts with the number. That
+number is exact only over what the graph holds: extraction can miss facts and record one thing under
+several ids, so report it as a count over the part of the graph you can read, not as the true total.
 
 The graph is also the fastest way to find WHERE a client's documents live:
 `graph_search` on a person or organization names the folder its documents sit
@@ -729,9 +732,9 @@ def ensure_provenance_rails(claude_md: str) -> str:
 
 
 def _facts_rails_enabled() -> bool:
-    from app.instance_config import feature_enabled_with_legacy
+    from app.instance_config import graph_guidance_enabled
 
-    return feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False)
+    return graph_guidance_enabled()
 
 
 def graph_enabled_for(agent_row: dict | None) -> bool:
@@ -1016,6 +1019,12 @@ def _chief_of_staff_setup_section(agent_row: dict) -> str:
     return guide_section(agent_row)
 
 
+def _chief_of_staff_making_section(agent_row: dict) -> str:
+    from src.chief_of_staff.making import making_section
+
+    return making_section(agent_row)
+
+
 def _self_setup_section(agent_row: dict) -> str:
     agent_id = agent_row.get("id")
     if not agent_id:
@@ -1078,6 +1087,7 @@ def build_profile(
     claude_md += _semantic_layer_section(user_email)
     claude_md += _toolset_section(agent_row, user_email, toolset)
     claude_md += _chief_of_staff_setup_section(agent_row)
+    claude_md += _chief_of_staff_making_section(agent_row)
     return ChatProfile(
         slug=f"agent-{slug}",
         claude_md=claude_md,

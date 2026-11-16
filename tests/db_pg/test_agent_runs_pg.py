@@ -195,12 +195,14 @@ class TestClosingARun:
         assert type(read) is type(outcome)
 
     def test_an_outcome_the_column_cannot_store_does_not_keep_the_run_open(self, repo):
+        from sqlalchemy.exc import DataError
+
         from app.chat.agent_run_close import close_run_with_outcome_fallback
 
         _open(repo, "run_1")
         # The premise: Postgres refuses a NUL inside a JSON string, and the failed
         # UPDATE takes the terminal status down with it.
-        with pytest.raises(Exception):
+        with pytest.raises(DataError):
             repo.close_run("run_1", "succeeded", outcome="a\u0000b")
         assert repo.get("run_1")["status"] == "queued"
         # The fallback closes the run WITHOUT the outcome instead of stranding it.

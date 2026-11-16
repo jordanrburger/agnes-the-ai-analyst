@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from typing import Any
 
 from app.chat import session_file_delivery
 from app.chat.chart_image import chart_png
@@ -28,6 +29,7 @@ from app.chat.reply_cards import (
     parse_elements,
     streaming_safe,
     visible_reply,
+    with_answer_card,
 )
 from app.chat.sources import strip_block, strip_next_actions_block, strip_run_report_block
 from services.slack_bot.blocks import (
@@ -250,7 +252,7 @@ class SlackSinkBridge:
                     return ts
         return None
 
-    async def _post_rich_answer(self, raw: str) -> bool:
+    async def _post_rich_answer(self, raw: str, sources: Any = None) -> bool:
         await self._settle_live()
         async with self._post_lock:
             live_ts = self._stop_msg_ts if not self._live_closed and self._live_text else None
@@ -258,7 +260,11 @@ class SlackSinkBridge:
             self._live_closed = True
             if self._live_segment_start:
                 raw = answer_after_tools(raw, self._live_text[self._live_segment_start :])
-            card = build_reply_card(raw, with_prompts=bool(self._chat_id))
+            card = with_answer_card(
+                build_reply_card(raw, with_prompts=bool(self._chat_id)),
+                sources,
+                web_base=self._web_base,
+            )
             if card.empty:
                 return True
             text = fallback_text(visible_reply(raw))
@@ -321,7 +327,7 @@ class SlackSinkBridge:
         if t == "assistant_message" and self._rich():
             raw = str(data.get("content") or "")
             try:
-                if await self._post_rich_answer(raw):
+                if await self._post_rich_answer(raw, data.get("sources")):
                     return
             except Exception:
                 logger.warning("rich Slack reply failed for %s; posting plain text", self._chat_id, exc_info=True)

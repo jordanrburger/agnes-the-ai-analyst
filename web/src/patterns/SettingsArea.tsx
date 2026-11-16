@@ -25,7 +25,7 @@ import {
   SearchBox,
   SearchResults,
   useOpenTopResult,
-  SettingRow,
+  ConfigRow,
   SettingsFrame,
   SettingsPending,
   settingAnchor,
@@ -50,6 +50,7 @@ export interface SettingsAreaProps<T> {
   notices?: (data: T) => { id: string; tone: 'bad' | 'warn'; text: string; action?: ReactNode }[]
   readOnly?: string
   connections?: (data: T) => ReactNode
+  connectionsFirst?: boolean
   restart?: (data: T) => RestartState
   historyHref?: string
   search?: SettingsSearch<T>
@@ -99,6 +100,7 @@ function SettingsAreaBody<T>({
   notices,
   readOnly,
   connections,
+  connectionsFirst,
   restart,
   historyHref,
   search,
@@ -242,7 +244,7 @@ function SettingsAreaBody<T>({
     const anchor = settingAnchor(item.key)
     return (
       <div key={item.key} className="settings__row-wrap" data-flash={flash === anchor || undefined}>
-        <SettingRow
+        <ConfigRow
           item={item}
           entry={draft[item.key]}
           value={value}
@@ -308,6 +310,7 @@ function SettingsAreaBody<T>({
             <SearchResults data={data} query={query} search={search} />
           ) : (
             <>
+              {connectionsFirst && connections?.(data)}
               {essentials.length > 0 && (
                 <SectionCard id="essentials" title="Essentials" meta="What most instances change">
                   {essentials
@@ -316,7 +319,7 @@ function SettingsAreaBody<T>({
                   {preview?.(data, view)}
                 </SectionCard>
               )}
-              {connections?.(data)}
+              {!connectionsFirst && connections?.(data)}
               {advanced.length > 0 && (
                 <SectionCard
                   id="advanced"

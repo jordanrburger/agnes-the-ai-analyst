@@ -574,6 +574,12 @@ export default defineConfig([
     },
   },
   {
+    files: ['src/features/artifact-sheet/engine.tsx'],
+    rules: {
+      'no-restricted-syntax': ['error', innerHtml, ...nativeElements, ...clipboard, rawErrorToast],
+    },
+  },
+  {
     files: ['src/**/*.{ts,tsx}'],
     ignores: [
       'src/patterns/**',

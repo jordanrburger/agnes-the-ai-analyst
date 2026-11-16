@@ -5,6 +5,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { StateView } from '../../patterns'
+import { PageTitledContext } from '../../patterns/PaneHost'
+import { RecordTitle } from '../../patterns/RecordTitle'
 import type { OverflowMenuItem } from '../../patterns/OverflowMenu'
 import { toast } from '../../patterns/toast'
 import { ActionNote } from './ActionNote'
@@ -21,6 +23,15 @@ import type { SendFeedback } from './AnswerFooter'
 import { adminReport, fixRequest, reportedQuestion, type SendBadAnswer } from './badAnswer'
 import { AgentPane } from './AgentPane'
 import { AgentPanelButton } from './AgentPanelButton'
+import {
+  ComputerPane,
+  ComputerPaneButton,
+  STARTING_COMPUTER_LABEL,
+  computerIsStarting,
+  usesTheBrowser,
+} from './ComputerPane'
+import { COMPUTERS_KEY, computersAvailable, useAgentComputer, useComputer } from '../computers/api'
+import { closeDock, useDockedComputer } from '../computers/dock'
 import { resolvePanelAgent } from './panelAgent'
 import { AppPreviewPane } from './AppPreviewPane'
 import { ArtifactDock } from './ArtifactDock'
@@ -128,6 +139,9 @@ import { useDiscussSubject } from './useDiscussSubject'
 import { useSidePane } from './useSidePane'
 import { stackApi } from './stackApi'
 import { useMemoryChoice, type MemoryChoice } from './useMemoryChoice'
+import { useModelChoice, type ModelChoice } from './useModelChoice'
+import { ModelPicker } from './ModelPicker'
+import { lastAnswerAt } from './modelChoice'
 import { useSlashCommands } from './useSlashCommands'
 import { uploadsApi } from './uploadsApi'
 import { useComposerShortcuts } from './useComposerShortcuts'
@@ -186,6 +200,7 @@ export interface ChatPageProps {
   voice: Bootstrap['voice']
   agentPanel: boolean
   agentFirstPrompts?: boolean
+  handoffChains?: boolean
   quickChoices?: boolean
   onCreated: (chatId: string) => void
   onOpen: (chatId: string) => void
@@ -302,6 +317,7 @@ export const ChatPage = ({
   voice,
   agentPanel,
   agentFirstPrompts = false,
+  handoffChains = false,
   quickChoices = false,
   onCreated,
   onOpen,
@@ -318,6 +334,7 @@ export const ChatPage = ({
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
   const attachmentsRef = useRef<ComposerAttachments | null>(null)
   const memoryRef = useRef<MemoryChoice | null>(null)
+  const modelRef = useRef<ModelChoice | null>(null)
   const agentPickRef = useRef<AgentPick | null>(null)
   const composerContext = useComposerContext()
   const agentPick = useAgentPick(chatId)
@@ -329,6 +346,8 @@ export const ChatPage = ({
   const [tool, setTool] = useState<UploadAction | null>(null)
   const sidePane = useSidePane()
   const { open: openSidePane, close: closeSidePane } = sidePane
+  const browserOpener = useRef<(tool: string) => void>(() => {})
+  const computerPaneDismissed = useRef<string | null>(null)
   const [preview, setPreview] = useState<PreviewTarget | null>(null)
   const deckPane = useDeckPane(chatId, sidePane)
   const citationPane = useCitationPane(client, chatId, sidePane)
@@ -458,11 +477,14 @@ export const ChatPage = ({
     memoryOff: () => memoryRef.current?.wantsOff() ?? false,
     pickedAgent: () => agentPickRef.current?.key ?? embeddedAgent,
     onAgentRefused: () => agentPickRef.current?.refuse(),
+    adoptModel: (id) => modelRef.current?.adopt(id),
+    applyModel: (id) => modelRef.current?.apply(id) ?? Promise.resolve(),
     onRestoreContext: (taken) => contextRestore.current(taken),
     onFrame: (frame) => {
       appPreview.onFrame(frame)
       workflowBridge(frame)
       participants.onFrame(frame)
+      if (frame.type === 'tool_call') browserOpener.current(frame.tool)
       if (
         backgroundRuns &&
         frame.type === 'tool_result' &&
@@ -627,6 +649,35 @@ export const ChatPage = ({
     return () => document.removeEventListener('keydown', onKey)
   }, [backgroundRuns, sidePane, closeSidePane])
   const panelInParent = embeddedAgent !== null && window.parent !== window
+  const chatComputer = useAgentComputer(agentId ?? '')
+  const dockedComputer = useDockedComputer()
+  const conversationComputerId = computersAvailable() && chatId ? chatComputer?.id : undefined
+  const paneComputerId = !panelInParent ? (conversationComputerId ?? null) : null
+  const chatComputerState = useComputer(conversationComputerId)
+  const startingComputer = session.state.turnInFlight && computerIsStarting(chatComputerState.data)
+  const computerPaneOpen = sidePane.isOpen('computer') && paneComputerId !== null
+  const openComputerPane = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: COMPUTERS_KEY, exact: true })
+    openSidePane('computer')
+  }, [queryClient, openSidePane])
+  const closeComputerPane = () => {
+    computerPaneDismissed.current = chatId
+    closeDock()
+    closeSidePane('computer')
+  }
+  const lastDocked = useRef(dockedComputer)
+  useEffect(() => {
+    const changed = dockedComputer !== lastDocked.current
+    lastDocked.current = dockedComputer
+    if (changed && dockedComputer && paneComputerId && !sidePane.isOpen('agent')) openComputerPane()
+  }, [dockedComputer, paneComputerId, sidePane, openComputerPane])
+  useEffect(() => {
+    browserOpener.current = (tool) => {
+      if (!usesTheBrowser(tool) || !paneComputerId || !session.state.turnInFlight) return
+      if (computerPaneDismissed.current === chatId || sidePane.active !== null) return
+      openComputerPane()
+    }
+  })
   const paneAgent = agentPanel ? panelAgent : null
   const openerAgent = panelInParent ? panelAgent : paneAgent
   const panelToggleAgent = panelInParent ? (embeddedIdentity?.id ?? null) : paneAgent
@@ -948,6 +999,26 @@ export const ChatPage = ({
       draft.claim(id)
       onCreated(id)
     },
+  })
+  const modelChoice = useModelChoice({
+    client,
+    chatId,
+    row,
+    agentModel:
+      (
+        agents.data?.find((a) => a.id === agentPick.id) ??
+        embeddedProfile ??
+        agents.data?.find((a) => a.is_default === true)
+      )?.model ?? null,
+    lastAnswerAt: lastAnswerAt(
+      session.state.items.flatMap((item) => (item.kind === 'message' ? [item.message] : [])),
+      row?.last_message_at,
+    ),
+    streaming: session.state.turnInFlight,
+    off: readOnly || paused || agentsPending || lookingForMain,
+  })
+  useEffect(() => {
+    modelRef.current = modelChoice
   })
 
   const paneAgentId = panelInParent
@@ -1309,6 +1380,8 @@ export const ChatPage = ({
       history={history}
       api={api}
       canMentionPeople={admin}
+      canMentionAgents={handoffChains}
+      selfAgentId={agentId ?? landingAgent?.id ?? null}
       brand={brand}
       chatId={chatId}
       sessions={sessions.data ?? []}
@@ -1341,6 +1414,7 @@ export const ChatPage = ({
       }
       dialog={tool === 'artifact' && canArtifacts.data !== true ? null : tool}
       onDialogChange={setTool}
+      model={<ModelPicker choice={modelChoice} busy={busy || session.state.turnInFlight} />}
       call={
         target ? (
           <CallButton
@@ -1385,6 +1459,7 @@ export const ChatPage = ({
       <ChatLayout
         sideKind={
           (sidePane.isOpen('agent') && paneAgent !== null) ||
+          computerPaneOpen ||
           (chatId !== null &&
             (sidePane.isOpen('artifact') ||
               (sidePane.isOpen('files') && !(lookNext && panelInParent)) ||
@@ -1438,6 +1513,13 @@ export const ChatPage = ({
             {sidePane.isOpen('app') && <AppPreviewPane preview={appPreview} />}
             {sidePane.isOpen('agent') && paneAgent && (
               <AgentPane api={api} agentId={paneAgent} onClose={() => sidePane.close('agent')} />
+            )}
+            {computerPaneOpen && paneComputerId && (
+              <ComputerPane
+                computerId={paneComputerId}
+                follow={{ sessionId: chatId, agentId }}
+                onClose={closeComputerPane}
+              />
             )}
             {backgroundRuns && sidePane.isOpen('run') && detailRunId && (
               <SidePanel
@@ -1531,13 +1613,19 @@ export const ChatPage = ({
                 ) : undefined
               }
               panelToggle={
-                (chatId && lookNext && !panelInParent) || panelToggleAgent ? (
+                (chatId && lookNext && !panelInParent) || panelToggleAgent || paneComputerId ? (
                   <>
                     {chatId && lookNext && !panelInParent && (
                       <FilesPanelButton
                         count={files.count + session.state.artifacts.length}
                         open={sidePane.isOpen('files')}
                         onClick={() => sidePane.set('files', !sidePane.isOpen('files'))}
+                      />
+                    )}
+                    {paneComputerId && (
+                      <ComputerPaneButton
+                        open={computerPaneOpen}
+                        onClick={computerPaneOpen ? closeComputerPane : openComputerPane}
                       />
                     )}
                     {panelToggleAgent && (
@@ -1684,44 +1772,50 @@ export const ChatPage = ({
             />
           </div>
         ) : showLanding ? (
-          <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-y-auto">
-            <ChatLanding
-              view={landing.view}
-              bare={discussing}
-              brand={brand}
-              branded={branded}
-              brandMark={brandMark}
-              agentId={landingAgent && !landingAgent.is_default ? landingAgent.id : null}
-              picker={
-                chatId ? (
-                  <h1 className="tw:m-0 tw:text-2xl tw:font-semibold">{agent.label}</h1>
-                ) : (
-                  <AgentPicker
-                    agents={agents.data ?? []}
-                    sessions={sessions.data ?? []}
-                    brand={brand}
-                    selectedId={agentPick.id}
-                    refused={agentPick.refused}
-                    onPick={(choice) => pickAgent(choice.id, choice.key)}
-                  />
-                )
-              }
-              composer={composer}
-              starters={
-                subjectStarters ??
-                (discussing ? null : (
-                  <StarterList
-                    row={landing.view.starters}
-                    loading={landing.view.loading}
-                    failure={landing.view.failed ? "Couldn't load the suggested questions." : null}
-                    disabled={readOnly || paused}
-                    onPick={pickStarter}
-                    onRetry={landing.retry}
-                  />
-                ))
-              }
-            />
-          </div>
+          <PageTitledContext.Provider value={Boolean(chatId || embeddedIdentity)}>
+            <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-y-auto">
+              <ChatLanding
+                view={landing.view}
+                bare={discussing}
+                brand={brand}
+                branded={branded}
+                brandMark={brandMark}
+                agentId={landingAgent && !landingAgent.is_default ? landingAgent.id : null}
+                picker={
+                  chatId ? (
+                    <RecordTitle className="chat-landing__agent tw:m-0 tw:text-2xl tw:font-semibold">
+                      {agent.label}
+                    </RecordTitle>
+                  ) : (
+                    <AgentPicker
+                      agents={agents.data ?? []}
+                      sessions={sessions.data ?? []}
+                      brand={brand}
+                      selectedId={agentPick.id}
+                      refused={agentPick.refused}
+                      onPick={(choice) => pickAgent(choice.id, choice.key)}
+                    />
+                  )
+                }
+                composer={composer}
+                starters={
+                  subjectStarters ??
+                  (discussing ? null : (
+                    <StarterList
+                      row={landing.view.starters}
+                      loading={landing.view.loading}
+                      failure={
+                        landing.view.failed ? "Couldn't load the suggested questions." : null
+                      }
+                      disabled={readOnly || paused}
+                      onPick={pickStarter}
+                      onRetry={landing.retry}
+                    />
+                  ))
+                }
+              />
+            </div>
+          </PageTitledContext.Provider>
         ) : firstPromptsAgent ? (
           <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-y-auto">
             <AgentFirstPrompts
@@ -1740,6 +1834,7 @@ export const ChatPage = ({
           <Transcript
             chatKey={chatId}
             state={session.state}
+            waitingLabel={startingComputer ? STARTING_COMPUTER_LABEL : null}
             identity={{
               seed: agent.seed,
               isDefault: agent.isDefault,

@@ -283,6 +283,13 @@ class TurnMergedFrame(_TurnStamped):
     type: Literal["turn_merged"]
 
 
+class FollowUpTakenFrame(_TurnStamped):
+    """The agent took these waiting messages into the answer it is writing; an unfinished answer restarts."""
+
+    type: Literal["follow_up_taken"]
+    turn_ids: list[str]
+
+
 class CancelResultFrame(_Frame):
     """What a ``cancel`` reached: the running turn, a turn that already changed, or nothing."""
 
@@ -419,6 +426,7 @@ ServerFrame = Annotated[
     | DoneFrame
     | CancelledFrame
     | TurnMergedFrame
+    | FollowUpTakenFrame
     | CancelResultFrame
     | ConfirmationRequiredFrame
     | ApprovalRequestFrame

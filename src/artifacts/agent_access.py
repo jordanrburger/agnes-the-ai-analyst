@@ -299,7 +299,9 @@ def read_content(
         raise ArtifactError("not_found", 404, "no such artifact")
 
     artifact_id = artifact["id"]
-    number = version if version is not None else artifact.get("head_version")
+    from src.artifacts.code_review import as_seen_at
+
+    number = version if version is not None else as_seen_at(artifact, level).get("head_version")
     if number is None:
         raise ArtifactError("not_found", 404, "this artifact has no published version")
 
@@ -406,6 +408,9 @@ def read_query(
     if not at_least(level, "read"):
         raise ArtifactError("not_found", 404, "no such artifact")
 
+    from src.artifacts.code_review import as_seen_at
+
+    artifact = as_seen_at(artifact, level)
     if live is None:
         from src.artifacts.live_data import live_data_service
 
@@ -447,8 +452,15 @@ def read_query(
         if http_request is not None:
             live.require_person_session(artifact, viewer, http_request)
         snapshot = live.snapshot(artifact, name, viewer=viewer)
-        if snapshot is None and compute:
-            refreshed = live.refresh_viewer(artifact, viewer=viewer, http_request=http_request)
+        parsed = live.manifest(artifact)
+        fetched = parsed.get(name) if parsed is not None else None
+        if snapshot is None and compute and not getattr(fetched, "over_fetches", False):
+            if getattr(parsed, "fetches", None):
+                refreshed = live.refresh_viewer(
+                    artifact, viewer=viewer, http_request=http_request, include_fetches=False
+                )
+            else:
+                refreshed = live.refresh_viewer(artifact, viewer=viewer, http_request=http_request)
             snapshot = (refreshed.get("results") or {}).get(name)
     else:
         raise ArtifactError("data_disabled", 409, f"unsupported data mode {mode!r}")
@@ -493,6 +505,10 @@ def read_query(
         )
     if "stale_seconds" in snapshot:
         result["stale_seconds"] = snapshot["stale_seconds"]
+    if snapshot.get("over") == "fetches":
+        for key in ("complete", "completeness", "stale", "run_date", "refusal"):
+            if key in snapshot:
+                result[key] = snapshot[key]
     connection = snapshot.get("error_connection") if mode == "viewer" and result["error"] else None
     if connection:
         result["error_connection"] = error_connection(connection)

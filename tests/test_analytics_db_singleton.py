@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import threading
 
+import duckdb
 import pytest
 
 
@@ -99,7 +100,7 @@ def test_get_analytics_db_reopens_on_data_dir_change(tmp_path, monkeypatch):
 
     assert conn_a is not conn_b, "singleton should have reopened on DATA_DIR change"
     # The new DB doesn't have marker_a — confirms it's a fresh DB at the new path.
-    with pytest.raises(Exception):
+    with pytest.raises(duckdb.CatalogException):
         cur2.execute("SELECT * FROM marker_a")
 
 

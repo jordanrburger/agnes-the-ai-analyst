@@ -35,6 +35,23 @@ _PUBLISH_SUFFIX = "/publish"
 _PUBLISH_OVERHEAD = 256 * 1024
 
 
+def _is_working_copy_publish(path: str) -> bool:
+    return path.startswith(_WORKING_COPY_PREFIX + "/") and path.endswith(_PUBLISH_SUFFIX)
+
+
+_SHEET_APPLY_OVERHEAD = 1024 * 1024
+_SHEET_UPLOAD_OVERHEAD = 64 * 1024
+
+
+def _sheet_route(path: str) -> str | None:
+    if path == "/api/artifacts/sheets":
+        return "upload"
+    parts = path.split("/")
+    if len(parts) == 6 and parts[:3] == ["", "api", "artifacts"] and parts[4] == "sheet":
+        return {"apply": "apply", "import": "upload"}.get(parts[5])
+    return None
+
+
 def _is_asset_upload(path: str) -> bool:
     parts = path.split("/")
     return len(parts) == 5 and parts[:3] == ["", "api", "artifacts"] and parts[4] == "assets"
@@ -44,14 +61,29 @@ def _body_cap(path: str = "") -> int:
     from app.instance_config import artifacts_limits
 
     limits = artifacts_limits()
+    sheet = _sheet_route(path)
+    if sheet == "apply":
+        return _ESCAPE_FACTOR * int(limits["max_sheet_diff_bytes"]) + _SHEET_APPLY_OVERHEAD
+    if sheet == "upload":
+        return int(limits["max_sheet_import_bytes"]) + _SHEET_UPLOAD_OVERHEAD
     if _is_asset_upload(path):
         return int(limits["max_asset_bytes"])
-    if path.startswith(_WORKING_COPY_PREFIX + "/") and path.endswith(_PUBLISH_SUFFIX):
+    if _is_working_copy_publish(path):
         return MAX_BASE64_CHARS + _PUBLISH_OVERHEAD
     if path == _WORKING_COPY_PREFIX or path.startswith(_WORKING_COPY_PREFIX + "/"):
         text_cap = min(int(limits["max_html_bytes"]), int(limits["max_working_copy_bytes"]))
         return _ESCAPE_FACTOR * text_cap + _WORKING_COPY_OVERHEAD
     return 2 * _ESCAPE_FACTOR * int(limits["max_html_bytes"]) + _OVERHEAD
+
+
+def _binding_text_setting(path: str) -> str:
+    from app.instance_config import artifacts_limits
+
+    if path == _WORKING_COPY_PREFIX or path.startswith(_WORKING_COPY_PREFIX + "/"):
+        limits = artifacts_limits()
+        if int(limits["max_working_copy_bytes"]) < int(limits["max_html_bytes"]):
+            return "max_working_copy_bytes"
+    return "max_html_bytes"
 
 
 class ArtifactsBodyLimitMiddleware:
@@ -108,11 +140,19 @@ class ArtifactsBodyLimitMiddleware:
 
     @staticmethod
     async def _refuse(send: Send, cap: int, path: str = "") -> None:
-        hint = (
-            "raise artifacts.limits.max_asset_bytes in /admin/server-config"
-            if _is_asset_upload(path)
-            else "split the document, or raise artifacts.limits.max_html_bytes in /admin/server-config"
-        )
+        if _is_asset_upload(path):
+            hint = "raise artifacts.limits.max_asset_bytes in /admin/server-config"
+        elif _is_working_copy_publish(path):
+            hint = "use a smaller cover image"
+        elif _sheet_route(path) == "apply":
+            hint = "send a smaller change, or ask an admin to raise artifacts.limits.max_sheet_diff_bytes"
+        elif _sheet_route(path) == "upload":
+            hint = "upload a smaller xlsx file, or ask an admin to raise artifacts.limits.max_sheet_import_bytes"
+        else:
+            hint = (
+                "split the document, or ask an admin to raise "
+                f"artifacts.limits.{_binding_text_setting(path)} in /admin/server-config"
+            )
         body = json.dumps(
             {
                 "detail": {

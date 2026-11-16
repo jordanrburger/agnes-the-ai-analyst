@@ -35,9 +35,8 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Optional
 
 import httpx
 
@@ -316,7 +315,7 @@ _IW_SYNC_SCHEDULE_DEFAULT = INITIAL_WORKSPACE_SYNC_SCHEDULE_DEFAULT
 _IW_SCHEDULE_UNSET = object()
 
 
-def _iw_sync_schedule() -> Optional[str]:
+def _iw_sync_schedule() -> str | None:
     """Resolve the Initial Workspace Template nightly auto-sync cadence
     (#622 Slice 3 PR-B).
 
@@ -369,7 +368,7 @@ def _iw_sync_schedule() -> Optional[str]:
     return _IW_SYNC_SCHEDULE_DEFAULT
 
 
-def _extraction_schedule() -> Optional[str]:
+def _extraction_schedule() -> str | None:
     """Resolve the document-extraction sweep's cadence (TCRD-226): a single
     instance-wide schedule (``extraction.schedule`` in the ``extraction:``
     config block, or ``SCHEDULER_EXTRACTION_SCHEDULE`` env override) applied
@@ -412,9 +411,8 @@ def _acl_sync_schedule() -> str:
     Deliberately NOT folded into the smallest-tick ``min()`` in
     :func:`build_jobs` — hour-grain cadence needs no minute-tick constraint.
     """
-    from src.scheduler import is_valid_schedule
-
     from app.instance_config import get_value
+    from src.scheduler import is_valid_schedule
 
     raw = os.environ.get("AGNES_ACL_SYNC_INTERVAL_HOURS") or get_value("acl_sync", "interval_hours", default=4)
     try:
@@ -463,7 +461,22 @@ def _support_sync_schedule() -> "str | None":
         return None
 
 
-def _conversation_export_schedule() -> Optional[str]:
+def _support_pull_schedule() -> "str | None":
+    try:
+        from app import support_config
+        from src.repositories import use_pg
+
+        if not support_config.pull_can_run():
+            return None
+        if not use_pg():
+            return None
+        return _seconds_to_schedule(support_config.pull_interval_seconds())
+    except Exception:
+        logger.exception("scheduler: failed to read the support pull config")
+        return None
+
+
+def _conversation_export_schedule() -> str | None:
     """``every Nm``/``every Nh`` row for the ``conversation-export`` push-sink
     job (design 2026-09-08 §3.12, Task 11), or ``None`` when
     ``observability.conversation_export.endpoint`` is unset — the row is
@@ -611,6 +624,30 @@ def _artifacts_expiry_reminders_schedule() -> "str | None":
     return "every 15m"
 
 
+def _computers_idle_sweep_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no computers-idle-sweep row")
+        return None
+    return "every 5m"
+
+
+def _artifacts_access_ends_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no artifacts-access-ends row")
+        return None
+    return "every 5m"
+
+
 def _artifact_visits_close_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
@@ -695,6 +732,18 @@ def _artifact_follow_maintenance_schedule() -> "str | None":
     return "every 1h"
 
 
+def _issue_connector_maintenance_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no issue-connector-maintenance row")
+        return None
+    return "every 1h"
+
+
 def _certified_queries_check_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
@@ -767,6 +816,33 @@ def _sharepoint_crawl_watch_schedule() -> "str | None":
         logger.exception("scheduler: could not tell the app-state backend; no sharepoint-crawl-watch row")
         return None
     return "every 1h"
+
+
+def _data_app_jobs_due_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the backend; no data-app-jobs-due row")
+        return None
+    return "every 1m"
+
+
+_SERVICE_ACCOUNT_TOKEN_EXPIRY_SCHEDULE = "daily 06:50"
+
+
+def _service_account_token_expiry_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no service-account-token-expiry row")
+        return None
+    return _SERVICE_ACCOUNT_TOKEN_EXPIRY_SCHEDULE
 
 
 def _sharepoint_origin_classify_schedule() -> "str | None":
@@ -1002,7 +1078,7 @@ def _sharepoint_webhook_feature_enabled() -> bool:
         return False
 
 
-def _subscription_renewal_schedule() -> Optional[str]:
+def _subscription_renewal_schedule() -> str | None:
     """Resolve the SharePoint Graph subscription renewal sweep's cadence.
 
     Graph expires a drive change-notification subscription (30-day ceiling;
@@ -1113,6 +1189,7 @@ def _agent_schedules_enabled() -> bool:
 # Full queued-vs-stays-HTTP classification of every scheduler row:
 # docs/jobs-classification.md.
 _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
+    "monitoring-sweep": {"kind": "monitoring-sweep", "idempotency_key": "monitoring-sweep"},
     "data-refresh": {"kind": "data-refresh", "idempotency_key": "sync"},
     "marketplaces": {"kind": "marketplaces-sync", "idempotency_key": "marketplaces-sync"},
     "session-collector": {"kind": "session-collector", "idempotency_key": "session-collector"},
@@ -1121,6 +1198,7 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     # no-ops when analytics.backend != "ducklake", so this row is enqueued
     # unconditionally — harmless on a legacy-backend instance.
     "ducklake-maintenance": {"kind": "ducklake-maintenance", "idempotency_key": "ducklake-maintenance"},
+    "jobs-prune": {"kind": "jobs-prune", "idempotency_key": "jobs-prune"},
     # Jira organizations dimension. Daily rather than interval-driven: organization
     # names and detail fields change on a scale of weeks, and the refresh costs one
     # API request per organization. The handler no-ops when Jira is unconfigured, so
@@ -1150,6 +1228,7 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     # when a tracker is configured AND the app-state backend is Postgres (see
     # _support_sync_schedule); the handler re-checks both itself.
     "support-sync": {"kind": "support-sync", "idempotency_key": "support-sync"},
+    "support-pull": {"kind": "support-pull", "idempotency_key": "support-pull"},
     # design 2026-09-14: chat-corpus conversation facet extraction. The
     # handler (app/worker/kinds_session_facets.py) no-ops when
     # session_analysis is off, when the chat corpus is excluded, or on a
@@ -1205,6 +1284,14 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
         "kind": "artifacts-expiry-reminders",
         "idempotency_key": "artifacts-expiry-reminders",
     },
+    "computers-idle-sweep": {
+        "kind": "computers-idle-sweep",
+        "idempotency_key": "computers-idle-sweep",
+    },
+    "artifacts-access-ends": {
+        "kind": "artifacts-access-ends",
+        "idempotency_key": "artifacts-access-ends",
+    },
     "artifact-visits-close": {
         "kind": "artifact-visits-close",
         "idempotency_key": "artifact-visits-close",
@@ -1216,6 +1303,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "artifact-follow-maintenance": {
         "kind": "artifact-follow-maintenance",
         "idempotency_key": "artifact-follow-maintenance",
+    },
+    "issue-connector-maintenance": {
+        "kind": "issue-connector-maintenance",
+        "idempotency_key": "issue-connector-maintenance",
     },
     "personal-agent-sweep": {
         "kind": "personal-agent-sweep",
@@ -1268,6 +1359,14 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "sharepoint-crawl-watch": {
         "kind": "sharepoint-crawl-watch",
         "idempotency_key": "sharepoint-crawl-watch",
+    },
+    "service-account-token-expiry": {
+        "kind": "service-account-token-expiry",
+        "idempotency_key": "service-account-token-expiry",
+    },
+    "data-app-jobs-due": {
+        "kind": "data-app-jobs-due",
+        "idempotency_key": "data-app-jobs-due",
     },
     "wallet-catalog-sync": {
         "kind": "wallet-catalog-sync",
@@ -1466,6 +1565,14 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             _ENQUEUE_TIMEOUT_SEC,
             _ENQUEUE_BODIES["ducklake-maintenance"],
         ),
+        (
+            "jobs-prune",
+            "every 1h",
+            "/api/jobs",
+            "POST",
+            _ENQUEUE_TIMEOUT_SEC,
+            _ENQUEUE_BODIES["jobs-prune"],
+        ),
         # 2026-08-31 plan, Task 2: SharePoint ACL mirroring's sync
         # (connectors/sharepoint/acl_sync.py::run_acl_sync), now hours-scale
         # rather than a fixed daily row — the source-side revocation window
@@ -1593,6 +1700,7 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
         # from audit-prune 05:30 / retention-prune 05:45 above).
         ("data-app-tables-compact", "daily 06:15", "/api/data-apps/compact-tables", "POST", 600),
         ("data-app-credential-rotate", "daily 06:30", "/api/data-apps/rotate-credentials", "POST", 600),
+        ("data-app-trash-cleanup", "daily 06:45", "/api/data-apps/purge-trash", "POST", 600),
         # Artifacts GC (Task 8, spec §6, §18): drains the two-phase
         # blob-deletion outbox, expires reserved versions whose upload
         # never landed, and reconciles the bucket against the metadata
@@ -1627,6 +1735,12 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
     # the minute, never more often than configured.
     if _agent_schedules_enabled():
         jobs.append(("agents:run-due", "every 1m", "/api/v1/agents/run-due", "POST", 600))
+
+    jobs.append(("monitoring-sweep", "every 1m", "/api/jobs", "POST", 60, _ENQUEUE_BODIES["monitoring-sweep"]))
+
+    autoscaling_sched = _autoscaling_schedule()
+    if autoscaling_sched is not None:
+        jobs.append(("data-app-autoscaling", autoscaling_sched, "/api/admin/data-apps/autoscaling/passes", "POST", 600))
 
     # Document extraction sweep (TCRD-226): fires `corpus-extraction` for
     # every SharePoint connection whose cadence says it's due (see
@@ -1708,6 +1822,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["support-sync"],
+            )
+        )
+
+    support_pull_sched = _support_pull_schedule()
+    if support_pull_sched is not None:
+        jobs.append(
+            (
+                "support-pull",
+                support_pull_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["support-pull"],
             )
         )
 
@@ -1866,6 +1993,32 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             )
         )
 
+    computers_sweep_sched = _computers_idle_sweep_schedule()
+    if computers_sweep_sched is not None:
+        jobs.append(
+            (
+                "computers-idle-sweep",
+                computers_sweep_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["computers-idle-sweep"],
+            )
+        )
+
+    access_ends_sched = _artifacts_access_ends_schedule()
+    if access_ends_sched is not None:
+        jobs.append(
+            (
+                "artifacts-access-ends",
+                access_ends_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["artifacts-access-ends"],
+            )
+        )
+
     visits_close_sched = _artifact_visits_close_schedule()
     if visits_close_sched is not None:
         jobs.append(
@@ -1889,6 +2042,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["artifact-event-sequence"],
+            )
+        )
+
+    connector_maintenance_sched = _issue_connector_maintenance_schedule()
+    if connector_maintenance_sched is not None:
+        jobs.append(
+            (
+                "issue-connector-maintenance",
+                connector_maintenance_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["issue-connector-maintenance"],
             )
         )
 
@@ -2042,6 +2208,32 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["sharepoint-crawl-watch"],
+            )
+        )
+
+    token_expiry_sched = _service_account_token_expiry_schedule()
+    if token_expiry_sched is not None:
+        jobs.append(
+            (
+                "service-account-token-expiry",
+                token_expiry_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["service-account-token-expiry"],
+            )
+        )
+
+    jobs_due_sched = _data_app_jobs_due_schedule()
+    if jobs_due_sched is not None:
+        jobs.append(
+            (
+                "data-app-jobs-due",
+                jobs_due_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["data-app-jobs-due"],
             )
         )
 
@@ -2302,7 +2494,7 @@ def _call_api(
     endpoint: str,
     method: str,
     timeout_sec: int,
-    json_body: Optional[dict] = None,
+    json_body: dict | None = None,
 ) -> bool:
     """Call the main app API. Returns True on success.
 
@@ -2461,7 +2653,7 @@ def _requested_since_start(pending: dict) -> bool:
     except ValueError:
         return False
     if requested.tzinfo is None:
-        requested = requested.replace(tzinfo=timezone.utc)
+        requested = requested.replace(tzinfo=UTC)
     return (requested - _process_started_at).total_seconds() >= -_RESTART_CLOCK_SKEW_SECONDS
 
 
@@ -2510,7 +2702,7 @@ def _exit_for_restart() -> None:
 
 def run():
     global _running, _restart_requested, _process_started_at
-    _process_started_at = datetime.now(timezone.utc)
+    _process_started_at = datetime.now(UTC)
     signal.signal(signal.SIGTERM, _signal_handler)
     signal.signal(signal.SIGINT, _signal_handler)
 
@@ -2566,7 +2758,7 @@ def run():
     if bqmeta_offset > 0 and last_run.get("bq-metadata-refresh") is None:
         from datetime import timedelta as _td
 
-        offset_ago = (datetime.now(timezone.utc) - _td(seconds=bqmeta_offset)).isoformat()
+        offset_ago = (datetime.now(UTC) - _td(seconds=bqmeta_offset)).isoformat()
         last_run["bq-metadata-refresh"] = offset_ago
 
     # Per-tick concurrency: one thread per job slot, so a 900s verification
@@ -2585,7 +2777,7 @@ def run():
 
     next_reconcile = time.monotonic() + RECONCILE_INTERVAL_SECONDS
     while _running:
-        now_iso = datetime.now(timezone.utc).isoformat()
+        now_iso = datetime.now(UTC).isoformat()
         for job in list(jobs):
             # Most rows are a 5-tuple; the four enqueue-migrated jobs
             # (see _ENQUEUE_BODIES) carry a 6th json_body element.
@@ -2645,6 +2837,14 @@ def run():
     logger.info("Scheduler stopped.")
 
 
+def _autoscaling_schedule() -> str | None:
+    from src.data_apps import autoscaling_run
+
+    if not autoscaling_run.enabled():
+        return None
+    return _seconds_to_schedule(autoscaling_run.interval_minutes() * 60)
+
+
 def _run_job(
     name: str,
     endpoint: str,
@@ -2654,7 +2854,7 @@ def _run_job(
     last_run: dict[str, "str | None"],
     in_flight: set[str],
     in_flight_lock: threading.Lock,
-    json_body: Optional[dict] = None,
+    json_body: dict | None = None,
 ) -> None:
     """Execute one scheduled job + bookkeeping. Lifted out of run() so it's
     unit-testable.

@@ -1039,6 +1039,8 @@ async def _sync_scope(
             description=f"Mirrored from Entra group {oid} by SharePoint ACL sync",
             created_by=ACL_SYNC_SENTINEL,
         )
+        if group is None:
+            continue
         group_id = group["id"]
         target_group_ids.append(group_id)
 
@@ -1064,13 +1066,15 @@ async def _sync_scope(
 
         _replace_membership_and_audit(members_repo, group_id, matched_ids, source_scope_id)
 
+    direct_group = None
     if classified.direct_user_emails:
-        group = groups_repo.ensure(
+        direct_group = groups_repo.ensure(
             name=direct_group_name(source_scope_id),
             description=f"Direct user role assignments on scope {source_scope_id}",
             created_by=ACL_SYNC_SENTINEL,
         )
-        group_id = group["id"]
+    if direct_group is not None:
+        group_id = direct_group["id"]
         target_group_ids.append(group_id)
 
         matched_ids = []

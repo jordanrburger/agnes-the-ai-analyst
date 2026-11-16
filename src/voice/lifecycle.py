@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from src.audit_helpers import log_safe
+from src.job_priority import PERSON_WAITING
 from src.source_access import session_audience
 from src.voice.config import VoiceNotConfigured, require_voice_ready, voice_config, voice_credentials
 from src.voice.instructions import (
@@ -614,6 +615,7 @@ def complete_post_end(call_id: str) -> None:
     jobs_repo().enqueue(
         POST_JOB_KIND,
         {"call_id": call_id},
+        priority=PERSON_WAITING,
         idempotency_key=f"{POST_JOB_KIND}:{call_id}",
         max_attempts=POST_JOB_MAX_ATTEMPTS,
     )

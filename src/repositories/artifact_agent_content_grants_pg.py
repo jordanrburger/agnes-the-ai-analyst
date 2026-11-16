@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 import sqlalchemy as sa
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 
 
 class ArtifactAgentContentGrantsPgRepository:
@@ -62,3 +62,11 @@ class ArtifactAgentContentGrantsPgRepository:
                 ),
                 {"id": artifact_id, "agent": agent_id, "by": granted_by},
             )
+
+    def delete_granted_by_in(self, conn: Connection, artifact_id: str, granted_by: str) -> int:
+        return int(
+            conn.execute(
+                sa.text("DELETE FROM artifact_agent_content_grants WHERE artifact_id = :id AND granted_by = :by"),
+                {"id": artifact_id, "by": granted_by},
+            ).rowcount
+        )

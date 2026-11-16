@@ -19,11 +19,20 @@ from urllib.parse import urlsplit
 from src.llm_pricing import resolve_price
 
 _MODELS = frozenset({"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"})
+_ANTHROPIC_WIRE = "anthropic"
+_OPENAI_COMPLETIONS_WIRE = "openai_completions"
+_OPENAI_RESPONSES_WIRE = "openai_responses"
+_OPENAI_WIRES = {
+    _OPENAI_COMPLETIONS_WIRE: ("completions", "/chat/completions"),
+    _OPENAI_RESPONSES_WIRE: ("responses", "/responses"),
+}
+_PROVIDER_MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@:/-]{0,127}")
 _RUNTIME_PATH = "/opt/agnes-copilot/copilot-runtime"
 _MAINTENANCE_DRAIN_SECONDS = 30.0
 _MAINTENANCE_CLEANUP_SECONDS = 5.0
 _MAINTENANCE_TRACKED_ATTEMPTS = 1024
 _CONTEXT_METADATA_SECONDS = 3.0
+_PAIRING_WAIT_SECONDS = 2.0
 _DEFAULT_BACKGROUND_FRACTION = 0.8
 _SERVERS = ("agnes-foundation", "agnes")
 _ROUTING_TOOL = "request_model_tier"
@@ -79,11 +88,28 @@ def canonical_tool(name: str, server: str | None = None, tool: str | None = None
     return None
 
 
-def _policy(value: dict, *, fast_conversation: bool = False) -> tuple[str, str]:
+def _wire(value: dict) -> str:
+    wire = value.get("copilot_wire", _ANTHROPIC_WIRE)
+    if wire != _ANTHROPIC_WIRE and wire not in _OPENAI_WIRES:
+        raise ValueError("Unsupported Copilot model provider")
+    return wire
+
+
+def _policy(value: dict, *, fast_conversation: bool = False) -> tuple[str, str | None]:
     from app.chat.copilot_policy import FAST_CONVERSATION_MODEL_POLICY
 
     model = value.get("model")
     effort = value.get("reasoning_effort")
+    if _wire(value) in _OPENAI_WIRES:
+        if (
+            fast_conversation
+            or value.get("copilot_fast_conversation", False)
+            or not isinstance(model, str)
+            or not _PROVIDER_MODEL.fullmatch(model)
+            or effort not in {None, "low", "medium", "high"}
+        ):
+            raise ValueError("Unsupported Copilot provider model or reasoning effort")
+        return model, effort
     if value.get("copilot_fast_conversation", False) is not fast_conversation or (
         fast_conversation
         and (
@@ -102,13 +128,20 @@ def _policy(value: dict, *, fast_conversation: bool = False) -> tuple[str, str]:
     return model, effort
 
 
-def _provider() -> dict:
+def _provider(wire: str = _ANTHROPIC_WIRE) -> dict:
     base = os.environ.get("ANTHROPIC_BASE_URL", "")
     parsed = urlsplit(base)
     if parsed.scheme != "http" or parsed.hostname != "127.0.0.1" or parsed.path != "/anthropic" or not parsed.port:
         raise ValueError("Copilot requires the Agnes loopback model relay")
     if parsed.username or parsed.password or parsed.query or parsed.fragment:
         raise ValueError("Invalid Copilot model relay")
+    if wire in _OPENAI_WIRES:
+        return {
+            "type": "openai",
+            "wire_api": _OPENAI_WIRES[wire][0],
+            "base_url": base[: -len("/anthropic")] + "/openai",
+            "api_key": "sk-dummy-broker",
+        }
     return {"type": "anthropic", "base_url": base, "api_key": "sk-dummy-broker"}
 
 
@@ -172,8 +205,9 @@ def _model_request_handler(bridge: Any) -> Any:
                 relay.hostname,
                 relay.port,
             )
-            inference = destination.path == relay.path + "/v1/messages"
-            count_tokens = destination.path == relay.path + "/v1/messages/count_tokens"
+            openai = bridge.wire in _OPENAI_WIRES
+            inference = destination.path == relay.path + (_OPENAI_WIRES[bridge.wire][1] if openai else "/v1/messages")
+            count_tokens = not openai and destination.path == relay.path + "/v1/messages/count_tokens"
             trace = trace_at_entry
             if (
                 trace is getattr(bridge, "turn_timing", None)
@@ -352,12 +386,14 @@ class CopilotBridge:
         self.last_activity = time.monotonic()
         self.turn_id: str | None = None
         self.model = ""
+        self.wire = _ANTHROPIC_WIRE
         self.effort = ""
         self.tools: dict[str, str] = {}
         self.completed_tools: set[str] = set()
         self.call_inputs: dict[str, str] = {}
         self.claimed_calls: set[str] = set()
         self.approved_calls: set[str] = set()
+        self.call_registered = asyncio.Event()
         self.native_session_id: str | None = None
         self.diagnostics: dict[str, int | float] = {}
         self.turn_timing: dict[str, Any] | None = None
@@ -378,9 +414,12 @@ class CopilotBridge:
         self.frame_seq = 0
         self.closing = False
         self.maintenance_interrupted = asyncio.Event()
+        self.mergeable = False
+        self.follow_ups: list[dict] = []
+        self.seen_user_messages: dict[str, tuple[int, int]] = {}
 
     def provider_config(self) -> dict:
-        return _provider()
+        return _provider(self.wire)
 
     def configured_servers(self) -> dict:
         from app.chat import runner
@@ -412,7 +451,15 @@ class CopilotBridge:
                 print("chat_timing_v1 " + json.dumps(trace, separators=(",", ":")), file=sys.stderr, flush=True)
             self.turn_timing = None
 
-    def begin(self, turn_id: str | None, model: str, effort: str, *, routing: dict | None = None) -> None:
+    def begin(
+        self,
+        turn_id: str | None,
+        model: str,
+        effort: str | None,
+        *,
+        routing: dict | None = None,
+        wire: str = _ANTHROPIC_WIRE,
+    ) -> None:
         if self.fast_conversation:
             _policy(
                 {
@@ -438,9 +485,10 @@ class CopilotBridge:
             "maintenance_cancellations",
             "maintenance_uncertainties",
             "executor_retired",
+            "unpaired_tool_calls",
         ):
             self.diagnostics[key] = 0
-        self.turn_id, self.model, self.effort = turn_id, model, effort
+        self.turn_id, self.model, self.effort, self.wire = turn_id, model, effort, wire
         self.routing_enabled = routing is not None
         self.routing_max_changes = int((routing or {}).get("max_changes", 8))
         self.routing_changes = 0
@@ -457,6 +505,9 @@ class CopilotBridge:
         self.budget_refusal = None
         self.messages: list[str] = []
         self.deltas: list[str] = []
+        self.mergeable = False
+        self.follow_ups.clear()
+        self.seen_user_messages.clear()
         self.tokens_in = self.tokens_out = self.cache_read = self.cache_write = 0
         self.tool_count = self.model_calls = self.compactions = 0
         self.tools.clear()
@@ -578,15 +629,7 @@ class CopilotBridge:
             if not root:
                 return {"permissionDecision": "deny", "permissionDecisionReason": "The root session is required"}
         confined = self.action_mode() and not runner._action_mode_tool_allowed(name)
-        if (
-            not self.active
-            or self.cancelled
-            or self.closing
-            or self.terminal
-            or self.stop_signal.stop_requested.is_set()
-            or name is None
-            or confined
-        ):
+        if self.halted() or name is None or confined:
             return {"permissionDecision": "deny", "permissionDecisionReason": "Tool is not authorized for this session"}
         self.tool_count += 1
         if self.tool_count > self.budget:
@@ -606,16 +649,20 @@ class CopilotBridge:
             or name in {"BackgroundRun", "BackgroundRunUpdate"}
             or (self.fast_conversation and data.get("toolName") == "agnes_tools_search")
         ):
-            key = self.permission_key(name, args)
-            candidates = [
-                ident for ident, value in self.call_inputs.items() if value == key and ident not in self.claimed_calls
-            ]
-            if len(candidates) != 1:
+            tool_id = await self.paired_call(self.permission_key(name, args))
+            if self.halted():
+                return {
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason": "Tool is not authorized for this session",
+                }
+            if not tool_id:
+                self.diagnostics["unpaired_tool_calls"] = min(
+                    100_000, int(self.diagnostics.get("unpaired_tool_calls", 0)) + 1
+                )
                 return {
                     "permissionDecision": "deny",
                     "permissionDecisionReason": "The tool call cannot be uniquely paired with its registered execution",
                 }
-            tool_id = candidates[0]
             self.claimed_calls.add(tool_id)
         result = await self.gate.check({"tool_name": name, "tool_input": args}, tool_id, {})
         verdict = result.get("hookSpecificOutput", {})
@@ -630,6 +677,44 @@ class CopilotBridge:
 
     def permission_key(self, name: str, args: dict) -> str:
         return name + ":" + json.dumps(args, sort_keys=True, separators=(",", ":"))
+
+    def halted(self) -> bool:
+        return (
+            not self.active
+            or self.cancelled
+            or self.closing
+            or self.terminal
+            or self.stop_signal.stop_requested.is_set()
+        )
+
+    def wake_pairing(self) -> None:
+        self.call_registered.set()
+        self.call_registered = asyncio.Event()
+
+    async def paired_call(self, key: str) -> str:
+        deadline = time.monotonic() + _PAIRING_WAIT_SECONDS
+        while not self.halted():
+            ident = next(
+                (
+                    ident
+                    for ident, value in self.call_inputs.items()
+                    if value == key and ident not in self.claimed_calls
+                ),
+                "",
+            )
+            remaining = deadline - time.monotonic()
+            if ident or remaining <= 0:
+                return ident
+            waiters = {
+                asyncio.ensure_future(self.call_registered.wait()),
+                asyncio.ensure_future(self.stop_signal.stop_requested.wait()),
+            }
+            try:
+                await asyncio.wait(waiters, timeout=remaining, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                for waiter in waiters:
+                    waiter.cancel()
+        return ""
 
     async def permission(self, request: Any, invocation: Any) -> Any:
         from copilot.generated.rpc import PermissionDecisionReject
@@ -699,6 +784,78 @@ class CopilotBridge:
             response["status"] = "delivered"
             response.pop("reason")
         self.emit(response)
+
+    def answer_running(self) -> bool:
+        return self.active and not (self.cancelled or self.closing or self.terminal or self.finished.is_set())
+
+    async def merge_follow_up(self, session: Any, frame: dict) -> bool:
+        if not (self.mergeable and frame.get("mergeable")) or not self.answer_running():
+            return False
+        from app.chat import runner
+
+        prompt = runner._merged_prompt([str(frame.get("text", ""))], cut_short=True)
+        entry = {"frame": frame, "prompt": prompt, "message_id": None, "state": "unconfirmed"}
+        self.follow_ups.append(entry)
+        try:
+            async with asyncio.timeout(5):
+                entry["message_id"] = await session.send(prompt, mode="immediate")
+        except TimeoutError:
+            logging.getLogger(__name__).exception("Copilot follow-up delivery is unconfirmed")
+            return True
+        except Exception:
+            logging.getLogger(__name__).exception("Copilot follow-up was not delivered")
+            entry["state"] = "failed"
+            return True
+        entry["state"] = "steered"
+        if entry["message_id"] in self.seen_user_messages:
+            self.take_follow_up(entry["message_id"], "steering")
+        return True
+
+    def take_follow_up(self, message_id: Any, delivery: Any) -> None:
+        if not isinstance(message_id, str) or not message_id or delivery not in (None, "steering"):
+            return
+        if not self.answer_running():
+            return
+        entry = next(
+            (e for e in self.follow_ups if e["message_id"] == message_id and e["state"] == "steered"),
+            None,
+        )
+        if entry is None:
+            self.seen_user_messages[message_id] = (len(self.messages), len(self.deltas))
+            return
+        from app.chat import runner
+
+        entry["state"] = "taken"
+        picked_messages, picked_deltas = self.seen_user_messages.pop(message_id, (len(self.messages), len(self.deltas)))
+        kept_messages = self.messages[picked_messages:]
+        kept_deltas = self.deltas[picked_deltas:]
+        resend = "".join(kept_deltas) or ("" if self.deltas else "\n\n".join(kept_messages))
+        self.messages[:] = kept_messages
+        self.deltas[:] = kept_deltas
+        self.emit(runner._follow_up_taken([entry["frame"]]))
+        if resend:
+            self.emit({"type": "token", "text": resend})
+
+    async def withdraw_follow_up(self, session: Any, entry: dict) -> bool:
+        from copilot.generated.rpc import QueueWithdrawMessageRequest
+
+        try:
+            async with asyncio.timeout(5):
+                result = await session.rpc.queue.withdraw_message(
+                    QueueWithdrawMessageRequest(expected_prompt=entry["prompt"], message_id=entry["message_id"])
+                )
+        except Exception:
+            logging.getLogger(__name__).exception("Copilot follow-up withdrawal is unconfirmed")
+            return False
+        if result.removed:
+            entry["state"] = "withdrawn"
+        return bool(result.removed)
+
+    def steered_follow_up(self, turn_id: Any) -> dict | None:
+        return next(
+            (e for e in self.follow_ups if e["frame"].get("turn_id") == turn_id and e["state"] in ("steered", "taken")),
+            None,
+        )
 
     async def bash(self, invocation: Any) -> Any:
         from copilot import ToolResult
@@ -821,6 +978,7 @@ class CopilotBridge:
         if not self.active or self.finalized or self.finished.is_set():
             return
         self.cancelled = True
+        self.wake_pairing()
         self.cause = self.cause or cause
         await self.settle_session(session)
 
@@ -828,6 +986,7 @@ class CopilotBridge:
         if not self.active or self.finalized or self.retired:
             return
         self.closing = True
+        self.wake_pairing()
         self.routing_pending = None
         self.routing_enabled = False
         self.routing_tier, self.routing_reason = "light", "routine"
@@ -985,6 +1144,7 @@ class CopilotBridge:
             self.tools[tool_id] = name
             if tool_id and name != "unauthorized_tool":
                 self.call_inputs[tool_id] = self.permission_key(name, data.get("arguments") or {})
+                self.wake_pairing()
             self.emit(
                 {
                     "type": "tool_call",
@@ -1021,7 +1181,9 @@ class CopilotBridge:
             self.cache_write += int(data.get("cacheWriteTokens") or 0)
         if child:
             return
-        if kind == "assistant.message_delta":
+        if kind == "user.message":
+            self.take_follow_up(data.get("messageId"), data.get("delivery"))
+        elif kind == "assistant.message_delta":
             text = data.get("deltaContent", "")
             self.deltas.append(text)
             if text:
@@ -1049,6 +1211,7 @@ class CopilotBridge:
             )
         elif kind == "session.idle":
             self.terminal = True
+            self.wake_pairing()
             self.settle()
 
     def finish(self) -> None:
@@ -1177,7 +1340,7 @@ def _background_fraction(model: str, context: dict[str, int] | None) -> float:
 def _session_options(
     bridge: CopilotBridge,
     workdir: Path,
-    policy: tuple[str, str],
+    policy: tuple[str, str | None],
     *,
     include_restore: bool,
     context: str,
@@ -1185,6 +1348,7 @@ def _session_options(
     background_fraction: float = _DEFAULT_BACKGROUND_FRACTION,
     background_runs: bool = False,
     context_files: tuple[str, str, list[str]] | None = None,
+    wire: str = _ANTHROPIC_WIRE,
 ) -> tuple[dict[str, Any], str]:
     from copilot import Tool
 
@@ -1255,7 +1419,7 @@ def _session_options(
     options: dict[str, Any] = {
         "model": policy[0],
         "reasoning_effort": policy[1],
-        "provider": bridge.provider_config(),
+        "provider": _provider(wire),
         "streaming": True,
         "on_event": bridge.observe,
         "hooks": {"on_pre_tool_use": bridge.pre_tool},
@@ -1346,7 +1510,7 @@ def _session_options(
     ]
     if lazy:
         prompt.append(
-            "Use agnes_tools_search for a capability whose concrete tool is not listed, including agent creation, skills, schedules, jobs and external services. It only discovers metadata; call the returned canonical tool separately with its required approval."
+            'Your listed tools are only a starting subset of what Agnes can do. When a request needs a capability whose concrete tool is not listed, including agent creation, skills, schedules, jobs, artifacts and external services, call agnes_tools_search first, naming the action rather than only the object, for example "share artifact" or "artifact_settings" rather than "artifact". When more_available is true and the tool you need is not in the result, search again with narrower words. Never tell the person a tool does not exist or that you cannot do something until those searches came back without it. It only discovers metadata; call the returned canonical tool separately with its required approval.'
         )
     if instructions:
         prompt.append(instructions)
@@ -1369,6 +1533,7 @@ def _session_options(
                 "system": options["system_message"],
                 "servers": servers,
                 "skills": options["skill_directories"],
+                **({"wire": wire} if wire != _ANTHROPIC_WIRE else {}),
             },
             sort_keys=True,
         ).encode()
@@ -1396,7 +1561,7 @@ def _session_context_files(
 
 
 async def _async_session_options(
-    bridge: CopilotBridge, workdir: Path, policy: tuple[str, str], **options: Any
+    bridge: CopilotBridge, workdir: Path, policy: tuple[str, str | None], **options: Any
 ) -> tuple[dict[str, Any], str]:
     context_files = await asyncio.to_thread(
         _session_context_files, bridge, workdir, include_restore=options["include_restore"]
@@ -1496,7 +1661,7 @@ async def copilot_agent_loop(
         incoming: asyncio.Task | None = None
         pending: list[dict] = []
         turn_timings: dict[str, dict[str, Any]] = {}
-        current_policy: tuple[str, str] | None = None
+        current_policy: tuple[str, str | None] | None = None
         prepared_fingerprint: str | None = None
         include_restore: bool | None = None
         current_background_fraction = _DEFAULT_BACKGROUND_FRACTION
@@ -1528,7 +1693,7 @@ async def copilot_agent_loop(
 
         async def open_session(
             frame: dict, background_fraction: float = _DEFAULT_BACKGROUND_FRACTION
-        ) -> tuple[Any, tuple[str, str], str, float]:
+        ) -> tuple[Any, tuple[str, str | None], str, float]:
             nonlocal include_restore
             bridge.mark_turn_phase("session_open_enter")
             await refresh_lazy_config()
@@ -1550,6 +1715,7 @@ async def copilot_agent_loop(
                 routing=frame.get("copilot_routing"),
                 background_fraction=background_fraction,
                 background_runs=frame.get("copilot_background_runs") is True,
+                wire=_wire(frame),
             )
             bridge.diagnostics.setdefault("session_options_ms", runner._elapsed_ms(options_ns))
             bridge.diagnostics.setdefault("session_resumed", int(exists))
@@ -1588,6 +1754,7 @@ async def copilot_agent_loop(
                         routing=frame.get("copilot_routing"),
                         background_fraction=desired,
                         background_runs=frame.get("copilot_background_runs") is True,
+                        wire=_wire(frame),
                     )
                     opened = await client.resume_session(session_id, continue_pending_work=False, **options)
                     verified = await _context_info(opened, policy[0])
@@ -1618,9 +1785,9 @@ async def copilot_agent_loop(
         async def revalidate_session(
             owned: Any,
             frame: dict,
-            previous_policy: tuple[str, str] | None,
+            previous_policy: tuple[str, str | None] | None,
             previous_fingerprint: str | None,
-        ) -> tuple[Any, tuple[str, str], str, float]:
+        ) -> tuple[Any, tuple[str, str | None], str, float]:
             policy = _policy(frame, fast_conversation=fast_conversation)
             try:
                 await refresh_lazy_config()
@@ -1636,6 +1803,7 @@ async def copilot_agent_loop(
                     routing=frame.get("copilot_routing"),
                     background_fraction=desired,
                     background_runs=frame.get("copilot_background_runs") is True,
+                    wire=_wire(frame),
                 )
                 if fingerprint != previous_fingerprint:
                     bridge.mark_turn_phase("session_reopen_begin")
@@ -1676,11 +1844,27 @@ async def copilot_agent_loop(
                     "counters": {"inference_handlers": 0, "count_token_handlers": 0},
                 }
 
+        async def settle_follow_ups() -> None:
+            requeued: list[dict] = []
+            for entry in bridge.follow_ups:
+                frame = entry["frame"]
+                if entry["state"] == "steered" and session is not None:
+                    await bridge.withdraw_follow_up(session, entry)
+                if entry["state"] in ("withdrawn", "failed") or frame.get("turn_id") in dropped:
+                    requeued.append(frame)
+                elif requeued:
+                    requeued.append({**frame, "type": "_absorbed"})
+                else:
+                    bridge.emit({"type": "turn_merged"})
+                    bridge.emit({"type": "done"})
+            pending[0:0] = requeued
+            bridge.follow_ups.clear()
+
         def finish_cancelled(frame: dict) -> None:
             target = frame.get("turn_id")
             dropped.discard(target)
             bridge.turn_timing = turn_timings.pop(target or "", None)
-            bridge.begin(target, *_policy(frame, fast_conversation=fast_conversation))
+            bridge.begin(target, *_policy(frame, fast_conversation=fast_conversation), wire=_wire(frame))
             bridge.cancelled = True
             bridge.cause = "cancel_requested"
             bridge.finished.set()
@@ -1704,6 +1888,9 @@ async def copilot_agent_loop(
                     dropped.add(target)
                 while pending and pending[0].get("turn_id") in dropped:
                     finish_cancelled(pending.pop(0))
+            elif kind == "_absorbed":
+                bridge.emit({"type": "turn_merged"})
+                bridge.emit({"type": "done"})
             elif kind == "copilot_prepare":
                 if session is None and preparing is None:
                     _policy(frame, fast_conversation=fast_conversation)
@@ -1765,6 +1952,7 @@ async def copilot_agent_loop(
                     routing=frame.get("copilot_routing"),
                     background_fraction=current_background_fraction,
                     background_runs=frame.get("copilot_background_runs") is True,
+                    wire=_wire(frame),
                 )
                 bridge.mark_turn_phase("options_complete")
                 if bridge.turn_timing is not None:
@@ -1786,7 +1974,10 @@ async def copilot_agent_loop(
                 if incoming is not None and incoming.done():
                     pending.insert(0, frame)
                     continue
-                bridge.begin(frame.get("turn_id"), *policy, routing=frame.get("copilot_routing"))
+                bridge.begin(frame.get("turn_id"), *policy, routing=frame.get("copilot_routing"), wire=_wire(frame))
+                bridge.mergeable = bool(frame.get("mergeable"))
+                if bridge.mergeable:
+                    bridge.emit(runner._follow_up_taken([frame]))
                 bridge.context_fingerprint = str(frame.get("copilot_context", ""))
                 completed = asyncio.create_task(bridge.finished.wait())
                 stopped = asyncio.create_task(stop_signal.stop_requested.wait())
@@ -1830,15 +2021,24 @@ async def copilot_agent_loop(
                                 bridge.closing = True
                             elif mid.get("type") == "cancel":
                                 target = mid.get("turn_id")
+                                follow_up = bridge.steered_follow_up(target) if target else None
                                 if not target or target == bridge.turn_id:
                                     await bridge.stop(session, "cancel_requested")
                                 elif isinstance(target, str) and target:
                                     dropped.add(target)
+                                    if follow_up is not None and (
+                                        follow_up["state"] == "taken"
+                                        or not await bridge.withdraw_follow_up(session, follow_up)
+                                    ):
+                                        await bridge.stop(session, "cancel_requested")
                             elif mid.get("type") == "steer":
                                 await bridge.steer(session, mid)
                             elif mid.get("type") == "user_msg" and not shutdown_requested:
                                 note_user_frame(mid)
-                                pending.append(mid)
+                                if any(
+                                    item.get("type") == "user_msg" for item in pending
+                                ) or not await bridge.merge_follow_up(session, mid):
+                                    pending.append(mid)
                         waiting = bool(
                             (gate is not None and gate.awaiting_approval())
                             or (question_gate is not None and question_gate.awaiting_answer())
@@ -1850,6 +2050,7 @@ async def copilot_agent_loop(
                             await bridge.stop(session, "idle_timeout")
                     await bridge.cleanup_processes()
                     await finalize_turn()
+                    await settle_follow_ups()
                     if shutdown_requested:
                         return
                     if bridge.retired:

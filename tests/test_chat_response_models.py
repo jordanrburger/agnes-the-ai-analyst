@@ -25,7 +25,7 @@ from app.api.chat_models import (
 from app.chat.agent_display import AgentDisplay
 from app.chat.artifact_sources import ArtifactResolver, conversation_artifacts
 from app.chat.profiles import ARTIFACT_COMPANION_SLUG
-from app.chat.session_status import publish_session_status
+from app.chat.session_status import publish_session_status, read_session_statuses
 from src.agent_tool_preflight import SourceRowOut, ToolRowOut, ToolsetOut, snapshot_from_toolset
 from src.chat_cost import build_payload
 from src.repositories.user_journey import JOURNEY_DEFAULT
@@ -65,7 +65,9 @@ def test_a_session_row_keeps_every_field_the_projection_emits():
         {"chat_id": s.id, "state": "idle", "outcome": "completed", "turn_id": "t1", "at": "2026-10-01T09:31:00+00:00"},
     )
     subject = {"kind": "artifact", "title": "Q3", "version": 3, "url": "/a/art_1", "suggested_questions": ["Why?"]}
-    row = _session_row(s, {"agent_1": "Analyst"}, lambda _s: subject) | _attribution_fields(
+    row = _session_row(
+        s, {"agent_1": "Analyst"}, lambda _s: subject, status=read_session_statuses([s.id])[s.id]
+    ) | _attribution_fields(
         s, {"agent_1": AgentDisplay(name="Analyst", is_default=False, deleted=False, initials="AN")}, {s.id}
     )
     row["profile_context"]["refused"] = "pin_moved"

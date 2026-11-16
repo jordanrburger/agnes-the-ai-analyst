@@ -105,6 +105,12 @@ export function issuesApi(api: ApiClient) {
           body: { resolution_note: note === '' ? null : note, version },
         }),
       ) as Promise<IssueMutationResult>,
+    escalate: (id: string): Promise<{ report: IssueQueueRow }> =>
+      unwrap(
+        api.POST('/api/issues/{issue_id}/escalate', {
+          params: { path: { issue_id: id } },
+        }),
+      ),
     awaitingReporterAssigned: (
       id: string,
       waiting: boolean,

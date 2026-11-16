@@ -29,7 +29,7 @@
   box-shadow: var(--ds-shadow-sm);
   font-family: var(--ds-font);
   font-size: var(--fs-13, 13px);
-  line-height: 1.4;
+  line-height: var(--lhr-13, 1.4);
 }
 
 .view-as-banner__inner,
@@ -108,7 +108,7 @@ body:has(.view-as-banner) {
   box-shadow: var(--ds-shadow-sm);
   font-family: var(--ds-font);
   font-size: var(--fs-13, 13px);
-  line-height: 1.4;
+  line-height: var(--lhr-13, 1.4);
 }
 
 .identity-watch[hidden] {

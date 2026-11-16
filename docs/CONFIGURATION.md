@@ -171,7 +171,8 @@ migrated twice.
 change takes effect without restarting the container, pod or VM.**
 
 `POST /api/admin/server-config` refuses a key that is not declared in the
-`memory` and `acl_sync` sections (`_CLOSED_SCHEMA_SECTIONS`), so a new key there
+`features`, `mcp`, `voice`, `access_policies`, `memory` and `acl_sync` sections
+(`_CLOSED_SCHEMA_SECTIONS`), so a new key there
 needs its `_KNOWN_FIELDS` entry or `Switch` first.
 
 | What you are adding | Where it lives | How code reads it | How it is set |
@@ -184,6 +185,14 @@ seconds by every process that shares the state disk, because
 `app/instance_config.py` re-reads the overlay when its `_overlay_fingerprint`
 (mtime and size) changes. A vault row is read from the database, so every
 replica sees a rotation on its next call.
+
+A secret Agnes generates itself, with no value an operator supplies, is still a
+vault row read on every call, created on first use, and gets a write-only admin
+action that replaces it with a new server-generated value instead of a `PUT`.
+Example: `artifact_guests/challenge_key`, the key artifact guest sign-in codes
+are checked with, rotated by `POST /api/admin/artifact-guests/challenge-key/rotate`
+or `agnes admin artifact-guests rotate-key` (it then ends every guest session
+and unused code and link; the value is never shown).
 
 A new value does not use any of these, whatever an existing neighbour does:
 
@@ -214,8 +223,10 @@ or its encrypted rows read. They are `DATA_DIR`, `STATE_DIR`, `CONFIG_DIR`,
 value is rare, and its PR description says why it cannot live in the store.
 
 **Worked example: mirroring issue reports to an external tracker.** The
-settings (`intake_url`, `cutover_at`, `retry_interval`) are keys of the
-`support:` section, editable in `/admin/server-config`. The two shared secrets
+settings (`intake_url`, `cutover_at`, `retry_interval`, and `inbound` and
+`pull_interval` for an instance that fetches its changes) are keys of the
+`support:` section, editable in `/admin/server-config`. The last two have no
+environment source. The two shared secrets
 are the vault rows `support/intake_secret` and `support/push_secret`, set
 through the write-only `/api/admin/support-secrets` endpoint
 (`agnes admin support-secret`). All of them are read on every call, so turning
@@ -314,8 +325,13 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Expose the authoring Studio (`/admin/studio*` incl. the admin moderation queue, plus the public suggestion API). `false` hides the nav/palette entries, redirects the routes home, and 403s the suggestion API. **Default flipped to `false`** when the admin cleanup retired the surface — the Library builders (`/library` → "+ New") do the same authoring jobs; the pages are intact, so `true` restores all of it | `AGNES_STUDIO_ENABLED` | `studio.enabled` | `false` | `get_studio_enabled()` |
 | Expose in-product news: the `/admin/news` editor, the `/news` reader, the `/home` "What's new" strip and their rail/palette entries. UI only — `/api/admin/news/*` keeps serving and a published version is preserved, so re-enabling restores the surface with its content | `AGNES_NEWS_ENABLED` | `features.news_enabled` | `false` | `get_news_enabled()` |
 | Expose Agnes features: the product pages that explain what Agnes can do (`/features`) and the timeline of what is new (`/features/whats-new`), reached from the Help menu, plus `/api/agnes-features*`. `false` makes the pages and the API answer 404 and Help keeps pointing at the documentation and the changelog. See [`feature-flags.md`](feature-flags.md) | — | `features.agnes_features` | `false` | `get_agnes_features_enabled()` |
-| Expose workflows: write, validate, save and read declarative workflows stored as Artifacts, through `/api/workflows*`, `agnes workflow` and the `workflow_*` MCP tools. `false` makes every route answer 404 and hides the tools. See [`workflows.md`](workflows.md) | — | `features.agent_workflows` | `false` | `get_agent_workflows_enabled()` |
+| Expose workflows: write, validate, save and read declarative workflows stored as Artifacts, through `/api/workflows*`, `agnes workflow` and the `workflow_*` MCP tools. `false` makes every route answer 404 and hides the tools. See [`workflows.md`](workflows.md) | — | `features.agent_workflows` | `false` | `src.workflows.exposure.visible()`; works: `get_agent_workflows_works()` |
+| Run workflows without showing them: the engine, schedules, actions and signed triggers work while `features.agent_workflows` is off. Non-admins get 404 on every workflow surface; admins see only Instance Workflows and may create and operate them. See [`workflows.md`](workflows.md#engine-only-agent_workflows_engine) | — | `features.agent_workflows_engine` | `false` | `src.workflows.exposure.mode()` |
 | Expose private My labels on apps, shared with the labels on pages: `PUT /api/data-apps/{slug}/labels`, `GET /api/data-apps/labels`, `agnes app label`, the `data_app_label` MCP tool and the label chips, bar action and My labels section in the web app. Needs a Postgres-backed instance. `false` makes the label routes answer 404 `data_app_labels_disabled` and listed apps carry `my_labels: null`. See [`feature-flags.md`](feature-flags.md) | — | `features.data_app_labels_enabled` | `false` | `get_data_app_labels_enabled()` |
+| Expose Move to trash for apps: an owner or admin moves an app to trash instead of deleting it, restores it, or deletes it permanently, over the web, REST, the CLI and MCP. A trashed app is stopped, keeps its code and keeps its slug reserved. Needs a Postgres-backed instance. `false` makes the trash route, the trash list and the cleanup of apps in trash answer 404 `data_app_trash_disabled` or stay idle, and keeps only the permanent delete; apps already in trash can still be restored or deleted by slug. See [`feature-flags.md`](feature-flags.md) | — | `features.data_app_trash_enabled` | `false` | `get_data_app_trash_enabled()` |
+| Expose owner alerts for apps: `GET\|PUT /api/data-apps/{slug}/alerts` and its Slack channel, webhook, test and delivery log routes, `agnes app alerts`, the `data_app_alert*` MCP tools and the Alerts section of an app's page. Needs a Postgres-backed instance. `false` makes those routes answer 404 `data_app_owner_alerts_disabled`, queues nothing and hides the section. See [`feature-flags.md`](feature-flags.md) | — | `features.data_app_owner_alerts_enabled` | `false` | `get_data_app_owner_alerts_enabled()` |
+| Minutes during which a repeat of the same app error, failed wake or failed deploy with the same error alerts Telegram, Slack and webhooks only once; a failed deploy still reaches the Agnes bell every time while the bell is on for the app. Whole minutes from 1 to 10080; anything else falls back to the default. See [`feature-flags.md`](feature-flags.md) | — | `data_apps.alerts.cooldown_minutes` | `60` | `get_data_app_alert_cooldown_minutes()` |
+| How many test alerts an app owner can send per app per hour. Whole numbers from 1 to 1000; anything else falls back to the default | — | `data_apps.alerts.tests_per_hour` | `10` | `get_data_app_alert_tests_per_hour()` |
 | Expose workflow rework loops: a `rework` block that returns a workflow to its start when an approval inside it is rejected, and the `agent(...) or person(...)` approval. `false` refuses definitions that use them and holds runs that already contain one. Needs `features.agent_workflows`. See [`feature-flags.md`](feature-flags.md) | — | `features.workflow_rework_loops` | `false` | `switch_value("workflow_rework_loops")` |
 | Workflow email: let a workflow send an email from the instance's mail relay in a named person's name after that person approves the exact text, and read the direct replies from the instance's technical reply mailbox. `false` removes the `email.send` and `email.find_replies` actions. Needs `features.agent_workflows` and a configured mail relay. See [`feature-flags.md`](feature-flags.md) | — | `features.workflow_email_send` | `false` | `switch_value("workflow_email_send")` |
 | Reply address for workflow emails: an address containing `{token}`, such as `agnes-replies+{token}@example.com`, delivered to the reply mailbox. Empty: no reply address, replies cannot be read | — | `workflows.email_reply_address_template` | empty | `get_value("workflows", "email_reply_address_template")` |
@@ -344,9 +360,13 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Show Knowledge in the menu, with definitions, decisions and company memory in one place and the Library slimmed to data and files; old Decisions, Memory and Semantic layer links open the matching tab. Off: `/knowledge` is not reachable. See [`feature-flags.md`](feature-flags.md) | — | `features.knowledge_enabled` | `false` | `get_knowledge_enabled()` |
 | Resolve Inbox items in place with Undo and keyboard keys, show a Today digest of agent runs (`GET /api/v1/agent-runs/recent`) and offer one-click fixes on a failed run card. Off: Inbox and Agents behave as before and the recent-runs endpoint answers 404. See [`feature-flags.md`](feature-flags.md) | — | `features.agents_inbox_next_enabled` | `false` | `get_agents_inbox_next_enabled()` |
 | Show the "Discuss in Agnes" header menu item on a hosted data app's detail page and gate the matching `data-app-discuss` chat profile. Off: the menu item is hidden and the profile 404s. See [`feature-flags.md`](feature-flags.md) | — | `features.data_app_discuss_chat_enabled` | `false` | `get_data_app_discuss_chat_enabled()` |
+| Open artifacts in the in-app viewer (a slim bar, the page on a full canvas, Comments and Details beside it, a settings sheet) and offer the web editor's entry from it. Off: an artifact opens on the classic detail page. See [`feature-flags.md`](feature-flags.md) | — | `features.artifact_viewer` | `false` | `get_artifact_viewer_enabled()` |
+| Store the git access token of a private-repository semantic source in the vault, on the source or with `agnes admin semantic source set-secret`, instead of naming a server environment variable. Off: only `config.token_env` gives a source a credential. See [`feature-flags.md`](feature-flags.md) | — | `features.semantic_source_vault_token_enabled` | `false` | `app.instance_config.get_semantic_source_vault_token_enabled()` |
 | Ask before a dialog or side panel with typed input is dismissed (Escape, a click outside, its close button) or the browser tab closes. Off: they close at once. See [`feature-flags.md`](feature-flags.md) | — | `features.unsaved_changes_guard` | `false` | `get_unsaved_changes_guard_enabled()` |
 | Confirm an action whose success the page declares (`meta.success` on a mutation) with a short success message. Off: no message, as before. See [`feature-flags.md`](feature-flags.md) | — | `features.mutation_success_toast` | `false` | `get_mutation_success_toast_enabled()` |
+| Tell a browser tab left open across an upgrade that a new version is live, with Reload. Off: the tab keeps the version it loaded. See [`feature-flags.md`](feature-flags.md) | — | `features.new_version_notice` | `false` | `get_new_version_notice_enabled()` |
 | Show an app's state in Admin → Apps with the shared status marks; a running app stays unmarked. Off: the coloured state badges. See [`feature-flags.md`](feature-flags.md) | — | `features.admin_apps_status_marks` | `false` | `get_admin_apps_status_marks_enabled()` |
+| Show each waiting proposal's check result on Brain › Learned and offer Approve there only on verified ones; Review stops leading with Approve on failed or unchecked proposals. Off: one-click Approve on every waiting proposal. See [`feature-flags.md`](feature-flags.md) | — | `features.learned_check_results` | `false` | `get_learned_check_results_enabled()` |
 | Let people edit their watch channels: Edit on My watches, and a new receiver URL for a URL channel through the API, CLI and MCP (the channel keeps its id, watches and signing secret). Off: no Edit, and a new URL answers `409 watch_channel_edit_disabled`. See [`feature-flags.md`](feature-flags.md) | — | `features.watch_channel_edit` | `false` | `get_watch_channel_edit_enabled()` |
 | Show an agent you have not talked to yet its greeting and suggested first prompts instead of an empty page. Off: the empty page. See [`feature-flags.md`](feature-flags.md) | — | `features.agent_first_prompts` | `false` | `get_agent_first_prompts_enabled()` |
 | Show the Agents page as one flat list: Agnes first with her own conversation, then your agents by their newest message or finished run, with a last-message preview, an unread dot and mark as unread, rename and delete in a row menu. Off: the grouped list with views and filters. See [`feature-flags.md`](feature-flags.md) | — | `features.simple_agents_list` | `false` | `get_simple_agents_list_enabled()` |
@@ -388,7 +408,7 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Data source type (`keboola`/`bigquery`/`local`) — the one knob in this table where the overlay wins over env, not the reverse (D1 residual, 2026-08) | `DATA_SOURCE` (fallback only, consulted when `data_source.type` is unset) | `data_source.type` | `local` | `get_data_source_type()` |
 | Public base URL (used by Slack bot to mint **absolute** `/slack/bind` magic-link + `/chat` deep links — request-less code paths can't synthesize a base URL otherwise) | `PUBLIC_URL` | `server.public_url` | `AGNES_BASE_URL`, then `SERVER_URL`, each only as an absolute `http(s)://` URL (a bare `host:port` is skipped); unset when none applies (links degrade to root-relative) | `get_public_url()` |
 | Inbound Slack transport (`http`/`socket`) | `SLACK_TRANSPORT` | `chat.slack.transport` | `http` | `get_slack_transport()` |
-| Chat LLM platform (`anthropic`/`vertex`/`gateway`) — vertex runs Claude through Google Vertex AI with Google ADC signing at the broker; see [`cloud-chat.md`](cloud-chat.md#llm-provider-google-vertex-ai); gateway (behind the `chat_llm_gateway` switch) sends chat to an Anthropic-compatible gateway the instance's owner runs, see [`llm-routing.md`](llm-routing.md#chat-through-an-llm-gateway) | — | `chat.llm.provider` | `anthropic` | `load_chat_config()` |
+| Chat LLM platform (`anthropic`/`vertex`/`gateway`/`main`) — vertex runs Claude through Google Vertex AI with Google ADC signing at the broker; see [`cloud-chat.md`](cloud-chat.md#llm-provider-google-vertex-ai); gateway (behind the `chat_llm_gateway` switch) sends chat to an Anthropic-compatible gateway the instance's owner runs, see [`llm-routing.md`](llm-routing.md#chat-through-an-llm-gateway); main (set only while `ai_settings_redesign` is on) sends chat to the `ai:` main provider when it is Anthropic or Vertex, with its key or its `ai.vertex.*`, see [`cloud-chat.md`](cloud-chat.md#llm-provider-the-main-provider) | — | `chat.llm.provider` | `anthropic` | `load_chat_config()` |
 | Vertex GCP project for chat (required when `chat.llm.provider: vertex`; pinned server-side by the broker) | — | `chat.llm.vertex.project_id` | unset | `load_chat_config()` |
 | Vertex region for chat (`global` or a specific region; required when `chat.llm.provider: vertex`) | — | `chat.llm.vertex.region` | unset | `load_chat_config()` |
 | Chat LLM gateway address (required when `chat.llm.provider: gateway`): the Anthropic-compatible base URL before `/v1/messages`, its host on `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`; its key is the vault row `chat/llm_gateway/api_key` (`agnes admin ai-key set --chat-gateway`), never part of the configuration. Read on every call | — | `chat.llm.gateway.base_url` | unset | `app/chat/llm_gateway.py::resolve()` |
@@ -399,6 +419,8 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Hosted data apps block (`enabled`, `runtime_image`, `subdomain_base`, `default_idle_timeout_s`, `default_sleep_mode`, `default_mem_limit`, `default_cpus`, `max_apps_per_user`, `container_pids_limit`, `container_read_only`, `credential_refresh_days`, `credential_expiry_warning_days`) — see [`DEPLOYMENT.md`](DEPLOYMENT.md#data-apps) | — | `data_apps` | `{}` (feature off) | `get_data_apps_config()` |
 
 Hosted-app credentials expire after 365 days. `data_apps.credential_refresh_days` (default 30) sets the renewal window; `data_apps.credential_expiry_warning_days` (default 14) sets the audit-only warning window for credentials that were not rotated. Both are integers clamped to 1–364 days, read on every call and editable in `/admin/server-config`. Automatic redeploy renews only internal non-draft apps whose `agnes-live` branch still points at the deployed commit; drafts, external-repo and linked apps are excluded.
+
+`data_apps.trash_retention_days` (default 30, `0` = never, read on every run) is how long an app stays in trash before the daily cleanup deletes it permanently and frees its slug; the cleanup never deletes the data the app collected and only runs while `features.data_app_trash_enabled` is on. Change it in the admin server settings, no restart needed. See [`feature-flags.md`](feature-flags.md).
 
 ### Connection ownership (`source_connections` vs `instance.yaml`)
 
@@ -550,6 +572,23 @@ probe cannot read the live limit, the CLI uses 1 MiB for that run and may
 skip a file the server would accept; retry once the health probe recovers.
 Dry-run reports the same size-based skip.
 
+### Disk guard: `disk_guard`
+
+The `disk_guard` section holds the settings of the disk guard, which holds a
+table sync back while the data disk is below the disk floor. The rollout switch
+`features.disk_guard` is off by default; with it on, the Keboola table sync and
+the materialized sync read these values.
+Every key is read on every call and editable in `/admin/server-config`
+without a restart; an invalid stored value falls back to its default.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `disk_guard.floor_gib` | `2` | Free space in GiB the data disk should keep. A number above 0. |
+| `disk_guard.floor_pct` | `10` | Free space as a percentage of the data disk it should keep. A number above 0, up to 100. |
+| `disk_guard.transient_backoff_minutes` | `["5", "15", "60"]` | Minutes to wait before each successive retry. Whole numbers above 0. |
+| `disk_guard.max_wait_minutes` | `60` | Longest any wait for disk lasts: a waiting table is checked again at least this often. A whole number above 0. |
+| `disk_guard.alert_reminder_hours` | `24` | Hours between reminders to admins while a shortage lasts. A whole number above 0. |
+
 ### SQL execution time
 
 `query.timeout_s` limits execution of queries sent to `POST /api/query`.
@@ -620,13 +659,21 @@ and `agent_scope_snapshots` is pruned while the `agents` rows are not.
 | `chat_message_feedback` retention (days, `0` = keep forever) | `retention.chat_feedback_days` | `0` | `get_chat_feedback_retention_days()` |
 | `usage_events` retention (days, `0` = keep forever) — `USAGE_EVENTS_RETENTION_DAYS` env var wins when set; pruned by its own `POST /api/admin/telemetry/prune` job, not the sweep (on the DuckDB app-state backend at most 50,000 rows per run) | `retention.usage_events_days` | `0` | `get_usage_events_retention_days()` |
 | `artifact_visits` retention (days, `0` = keep forever), by close or, for a visit stranded open, last report | `retention.artifact_visits_days` | `365` | `get_artifact_visits_retention_days()` |
+| Recently opened history retention (days, 1 to 3650; `0` or an invalid value in `instance.yaml` means the default 90, logged as a warning, and the admin write path refuses them with `422`), by last open; a person may choose shorter for their own history | `retention.artifact_recent_opens_days` | `90` | `get_artifact_recent_opens_retention_days()` |
+| Finished workflow run detail retention (days, `0` = keep forever), by `finished_at`; unset keeps instance workflow runs 30 days and people's workflow runs forever (`docs/workflows.md` → Run history) | `retention.workflow_runs_days` | unset | `get_workflow_runs_retention_days()` |
+| Time one bulk reassign of a person's artifacts may run before it reports the rest as not attempted (`docs/artifacts.md`) | `artifacts.handover.request_budget_s` | `20` | `_budget_s()` in `app/api/artifacts_handover.py`, every request |
+| Hours before an artifact access end date its owner is reminded, once per date; `0` is off (`docs/artifacts.md` → Access end dates) | `artifacts.access_end_reminder_hours` | `72` | `artifacts_config()["access_end_reminder_hours"]` |
 | Time and scroll measuring on public links (`docs/artifacts.md`) | `artifacts.engagement.idle_seconds`, `report_seconds`, `close_minutes`, `min_active_seconds`, `max_new_visits_per_hour` | `60`, `15`, `15`, `10`, `500` | `src.artifacts.engagement.settings()` |
-| `web_journey_samples` retention (days, `0` = keep forever) — the one trail here defaulting ON, since its rows carry no content and no user id (#2951) | `retention.web_journeys_days` | `90` | `get_web_journey_retention_days()` |
+| Live cursors on artifact documents (`docs/artifacts.md` → *Live cursors*, switch `artifact_live_cursors`), each per app process: open sockets per person per room, per room, per process, and sockets still waiting for their ticket | `artifacts.live_cursors.max_sockets_per_user`, `max_sockets_per_room`, `max_sockets_per_process`, `max_unauthenticated_sockets` | `5`, `300`, `3000`, `200` | `app.artifacts.presence.limits()`, per connection |
+| Finished background job retention (days, `0` = keep forever), by `finished_at`; applies only while the `jobs_retention` rollout switch is on. Only `done` and `failed` rows, deleted by the hourly `jobs-prune` job in batches of 5,000 for about 20 seconds a run, so a large backlog drains over several runs; agent runs and the SharePoint baseline kinds are kept (`docs/jobs-classification.md`) | `retention.jobs_days` | `30` | `get_jobs_retention_days()`, every run |
+| `web_journey_samples` retention (days, `0` = keep forever) — defaults ON, since its rows carry no content and no user id (#2951) | `retention.web_journeys_days` | `90` | `get_web_journey_retention_days()` |
 | Daily state-backup retention (number of dated backups kept, the new one included, at least `1`; unlike the trails above `0` never means forever) — the nightly `agnes-db-backup.sh` job on a VM deployed with the Terraform module; covers the `system.duckdb` copy and the Postgres side-car `pg_dump`. See [`DEPLOYMENT.md`](DEPLOYMENT.md) → *Ops tooling* | `retention.daily_backups_days` | `8` | read by the host script on every run |
 | When the nightly backup and its quick restore check run, as a systemd calendar expression — see [`DEPLOYMENT.md`](DEPLOYMENT.md) → *Ops tooling* | `backup.daily_schedule` | `*-*-* 03:17:00` | re-read by the host every 5 minutes |
 | When and how often the newest Postgres dump is restored in full, as a systemd calendar expression | `backup.full_restore_schedule` | `Sun 19:00:00` | re-read by the host every 5 minutes |
 | Tables, comma-separated, whose rows the daily quick check does not load; also list any table that references one of them through a foreign key, or the check fails on a healthy dump | `backup.quick_check_skip_table_data` | `corpus_chunks` | read by the host script on every run |
 | Session transcript retention (days since last activity, `0` = keep forever) — uploaded Claude Code sessions and exported chat transcripts, each removed with the rows derived from it; see `docs/observability.md` | `retention.session_transcripts_days` | `0` | `get_session_transcripts_retention_days()` |
+
+**Artifact size limit and a reverse proxy.** `artifacts.limits.max_html_bytes` (Server config, 1 MiB to 100 MiB, default 30 MiB) is read on every request. A request to `/api/artifacts*` or `/api/mcp*` carries serialized bytes, with JSON escaping and the envelope, so a reverse proxy in front of Agnes needs a request body limit above up to 6 x the value + 1 MiB (the bundled Caddyfile sets none). Agnes refuses a larger body with `413` before parsing it (a chunked body is read until a chunk takes it over the cap); that check bounds request body bytes, not process memory, and it reads the setting separately from the publish check, so a save in between can let one request see the old value at one step. A publish near the limit needs several times its size in memory while it is built, indexed and stored; the artifact code review sends a bounded excerpt to the model but scans the whole page, and an agent reading a page in 200,000-character chunks loads the whole page on every chunk (measured: about 1.5 GB peak server memory for a 29 MB page and 2.2 GB for a 50 MB page while one reader reads it to the end), so size memory for it before raising the limit. Asset uploads and working copies have their own caps.
 
 ### Conversation corpus export (push sink)
 
@@ -659,6 +706,29 @@ ceiling or outside an allowlist. See [`agents.md`](agents.md).
 |------|----------------------|---------|----------|
 | Allowed sandbox templates, egress host globs, and the `max_turns_ceiling` / `tool_timeout_s_ceiling` / `run_budget_usd_ceiling` / `max_run_minutes_ceiling` bounds | `agents.execution` | `{}` (no templates or extra egress allowed; ceilings 200 turns / 3600 s / 50 USD / 30 minutes) | `get_agent_execution_config()` |
 
+### Computers
+
+A persistent machine per owner, with Docker inside, that the owner's agents
+work in. Behind the `computers` switch (`features.computers_enabled`). Every
+key is read on each call, so an admin changes it without a restart, on
+`/admin/server-config` (Server & operations → Computers) or in `instance.yaml`; reader:
+`src.computers.config.settings()`.
+
+| `instance.yaml` key | Default | Meaning |
+|---|---|---|
+| `computers.backend` | `incus` | Machine backend. |
+| `computers.kind` | `auto` | `vm`, `container` or `auto` (a VM where the host allows it, else a system container). |
+| `computers.image` | `agnes-computer/<app version>`, or the newest alias of the same release on the host | Image alias a machine is launched from; a container computer adds `/container` unless the alias ends with it. See [`computers.md`](computers.md#image). |
+| `computers.cpus` | `2` | CPUs per machine. |
+| `computers.memory_mb` | `4096` | Memory per machine, in MiB. |
+| `computers.disk_gb` | `20` | Disk per machine, in GiB. |
+| `computers.max_running` | `5` | Machines running at once on the instance. |
+| `computers.max_per_owner` | `10` | Machines one owner may have, their agents' computers included. An agent whose owner is at the limit works on the owner's "My computer". |
+| `computers.pool_min_free_gb` | `5` | Free space, in GiB, the host's storage pool must keep; below it no new agent computer is created and the agent works on its owner's "My computer". |
+| `computers.idle_stop_minutes` | `60` | Minutes without activity before a running machine is stopped. |
+| `computers.terminate_idle_days` | `0` | Days stopped before a machine is deleted; `0` never deletes. |
+| `computers.runner_url` | `http://computers-runner:8791` | Address of the computers runner sidecar. |
+
 ### AI model routing
 
 Behind the `llm_model_routing` switch ([`feature-flags.md`](feature-flags.md)).
@@ -673,7 +743,7 @@ resolution order, the cascade, the fallback and the refusals.
 | Model or tier a failed structured answer is rerun on, per the same keys; needs a route under the same key and, while the switch is on, a priced model | `ai.cascades` | `{}` (no cascade) | `connectors/llm/routing.py::resolve_route()`, when the extractor is built |
 | Tiers or models, comma-separated and tried in order, that a call moves to when its model is unreachable, rate-limited, out of quota or failing upstream, per the same keys; needs a route under the same key and, while the switch is on, priced models | `ai.fallbacks` | `{}` (no fallback: a failed call fails) | `connectors/llm/routing.py::resolve_route()`, when the extractor is built |
 | Admin-set price per model id the built-in price table does not know: `input=<USD> output=<USD>`, optionally `cache_read=` and `cache_write=`, per million tokens | `ai.prices` | `{}` (an unknown model prices at the default price) | `src/llm_pricing.py::admin_prices()`, every priced call |
-| Named AI providers next to the `ai:` one: per name, `provider`, the `models` it serves and its `base_url` or `vertex` settings; its key is the vault row `ai/providers/<name>/api_key` (`agnes admin ai-key set --provider <name>`, or the provider's card in `/admin/server-config`; a Vertex provider needs no key) | `ai.providers` | `{}` (every call on the `ai:` provider) | `connectors/llm/providers.py::serving_provider()`, when a routed extractor is built |
+| Named AI providers next to the `ai:` one: per name, `provider`, the `models` it serves and its `base_url` or `vertex` settings; its key is the vault row `ai/providers/<name>/api_key` (`agnes admin ai-key set --provider <name>`, or the provider's card in `/admin/server-config`; a Vertex provider needs no key). An `openai_compat`, `openai` or `vertex` provider also takes `reasoning_effort` (`low`, `medium` or `high`), sent with the chat calls of a Copilot conversation on one of its models while `copilot_model_providers` is on; see [`cloud-chat.md`](cloud-chat.md#llm-provider-a-named-providers-model-copilot-engine) | `ai.providers` | `{}` (every call on the `ai:` provider) | `connectors/llm/providers.py::serving_provider()`, when a routed extractor is built; `app/chat/copilot_providers.py::resolve()`, on every chat call to a named provider |
 
 ### Copilot model routing
 
@@ -738,8 +808,11 @@ work to a separate Opus 5.5/high run. This does not use `ai.routes` or enable
 
 | Knob | `instance.yaml` path | Default | Resolver |
 |------|----------------------|---------|----------|
+| Model of interactive conversations with no pinned model. A Claude model (the default) leaves the choice to the tiers below; a model an `openai_compat` or `openai` named provider lists, or a model that is not Claude from a `vertex` one, runs them all on that provider as one fixed model, while `copilot_model_providers` and `llm_model_routing` are on. See [`cloud-chat.md`](cloud-chat.md#llm-provider-a-named-providers-model-copilot-engine) | `chat.copilot.conversation.model` | `claude-sonnet-5-5` | `current_model_policy()`, at every turn; `copilot_providers.default_model()`, on every model call |
+| The same for agent API runs and delegated work | `chat.copilot.work.model` | `claude-opus-5-5` | `current_model_policy()`, at every turn; `copilot_providers.default_model()`, on every model call |
+| Models a person may choose for a web conversation while `copilot_model_choice` is on: Claude models the Copilot engine serves and models a named provider serves to chat. See [`cloud-chat.md`](cloud-chat.md#a-persons-model-choice-copilot-engine) | `chat.copilot.choice.models` | `[]` (no choice) | `copilot_choice.models()`, at every turn, on every model call and on `GET /api/chat/models` |
 | Native tier requests and broker tier transitions per turn, integer 1–32 | `chat.copilot.routing.max_changes` | `8` | `current_routing_policy()`, every provider attempt; the bridge captures the turn limit at turn start |
-| Light model and effort | `chat.copilot.routing.light` | `model: claude-haiku-5-5`, `reasoning_effort: low` | `current_routing_policy()`, every provider attempt |
+| Light model and effort. A tier's model is a Claude model or, while `copilot_model_providers` is on, a model a named provider serves to chat; the three tiers are all Claude models or all named providers' models that speak one wire, and a named provider's tier takes `low`, `medium` or `high` (unset: the provider's own). See [`cloud-chat.md`](cloud-chat.md#llm-provider-a-named-providers-model-copilot-engine) | `chat.copilot.routing.light` | `model: claude-haiku-5-5`, `reasoning_effort: low` | `current_routing_policy()`, every provider attempt |
 | Standard model and effort | `chat.copilot.routing.standard` | `model: claude-sonnet-5-5`, `reasoning_effort: medium` | `current_routing_policy()`, every provider attempt |
 | Heavy model and effort | `chat.copilot.routing.heavy` | `model: claude-opus-5-5`, `reasoning_effort: high` | `current_routing_policy()`, every provider attempt |
 | Per-conversation background run observed-spend limit, finite positive USD | `chat.copilot.background_run_budget_usd` | `0.25` | `background_run_budget_usd()`, every admission and dispatch; smaller admitted, profile and conversation limits win |
@@ -770,8 +843,12 @@ specific model; `corpora`
 (empty = both) narrows to a subset of `[chat, analyst]`;
 `max_conversations_per_run` (default `500`, clamped `1`-`10000`) and
 `max_concurrent` (default `8`, clamped `1`-`32`) bound one scheduler tick.
-Turning it on is what registers the scheduler rows for the enabled corpora
-(`SCHEDULER_SESSION_FACETS_INTERVAL`, default hourly, drives both);
+Turning it on is what registers the scheduler rows for the enabled corpora,
+at the scheduler's next reconcile and without a restart. `interval` sets their cadence as a
+duration (`1 day`, `12h`, `1 week`; a bare number means minutes; default
+hourly, clamped 5 minutes to 1 week), `interval_minutes` is the older spelling
+it wins over, and `SCHEDULER_SESSION_FACETS_INTERVAL` (seconds) overrides both
+for one deployment;
 Postgres-only — a DuckDB-backed instance's drivers no-op cleanly rather than
 erroring. The `conversation_language` facet additionally needs the optional
 `agnes[session-analysis]` extra (just `langdetect` — pure Python, no torch).
@@ -840,7 +917,7 @@ embedding above which naming waits. See
 | Knob | `instance.yaml` path | Default | Resolver |
 |------|----------------------|---------|----------|
 | Recurring-failure issue reports (`None` = off) | `session_analysis.failure_issues.enabled` | `false` | `get_session_analysis_failure_issues_config()` |
-| Topic Findings (`None` = off) | `session_analysis.findings.enabled` | `false` | `get_session_analysis_findings_config()` |
+| Topic Findings (`None` = off) | `session_analysis.enabled` | `false` | `get_session_analysis_findings_config()` |
 | Skill proposals from Topic Findings | `session_analysis.skill_proposals.enabled` | `false` | `switch_value("session_analysis_skill_proposals")` |
 | Skill checks and apply | `session_analysis.skill_proposals.apply` | `false` | `switch_value("session_analysis_skill_apply")` |
 | Agent findings (`None` = off) | `features.agent_instruction_proposals`, thresholds under `session_analysis.findings.agent` | `false` | `get_agent_findings_config()` |
@@ -849,7 +926,7 @@ Also needs `session_analysis.enabled` and Postgres. `min_conversations`
 (default `3`, clamped `1`-`10000`) and `min_users` (default `2`, clamped
 `1`-`1000`) are the filing threshold within `window_days` (default `14`,
 clamped `1`-`365`); `max_sessions_per_update` (default `25`, clamped
-`1`-`200`) caps the conversation links one report or comment lists. Read on
+`1`-`200`) caps the conversations a report's admin panel lists, newest first. Read on
 every run. See
 [`session-analysis.md`](session-analysis.md#recurring-failures-become-issues).
 
@@ -883,7 +960,7 @@ share are privacy floors: a setting can make them stricter, never looser. See
 | Model for the signal pass, improvement agent and check drafting | `corporate_memory_v2.model` | blank: `claude-haiku-5-5` on Anthropic/Vertex (falls back to the session analysis model when the provider lacks it); the session analysis model on `openai_compat` | `src/corporate_memory/llm_client.py::build_memory_extractor()`, every run |
 | Who applies a proposal | `corporate_memory_v2.approval_policy` | `review` | `get_memory_config()` |
 | Distinct users needed under `auto` | `corporate_memory_v2.min_distinct_users` | `2` | `get_memory_config()` |
-| Audience hints `auto` may apply (`org-wide`, `team`; `personal` and unknown values never) | `corporate_memory_v2.auto_audience_hints` | `[org-wide]` (empty or no known value = default) | `get_memory_config()` |
+| Audience hints `auto` may apply (`org-wide`, `team`; `personal` and unknown values never) | `corporate_memory_v2.auto_audience_hints` | `[org-wide]` (empty or no known value = default; `POST /api/admin/server-config` refuses other values) | `get_memory_config()` |
 | Groups that keep their own knowledge (needs the `memory_group_scoped_knowledge` switch) | `corporate_memory_v2.knowledge_groups` | `[]` | the improvement agent, at the start of each run |
 | Memory check budget, USD per UTC day | `corporate_memory_v2.check_daily_budget_usd` | `5.0` (clamped `0`-`1000`) | `get_memory_config()` |
 | Runs per arm of a memory check | `corporate_memory_v2.check_runs_per_arm` | `3` (clamped `1`-`10`) | `get_memory_config()` |
@@ -893,6 +970,7 @@ share are privacy floors: a setting can make them stricter, never looser. See
 | Days without use or a passing re-check before an item is proposed for retirement (`0` = never) | `corporate_memory_v2.stale_after_days` | `90` (clamped `0`-`3650`) | `get_memory_config()` |
 | Apply an upstream-approved note without a person | `corporate_memory_v2.trust_upstream_approval` | `false` | `get_memory_config()` |
 | Under `approval_policy: auto`, settle proposals whose checks show no gain | `corporate_memory_v2.settle_unproven` | `false` | `get_memory_config()` |
+| Flag memory checks that may give their answer away, let a reliable neighbouring-item check fail a proposal only by the margin, hold proposals whose only evidence was withdrawn | `corporate_memory_v2.check_fair_scoring` | `false` | `get_memory_config()` |
 
 Off by default. Setting `enabled: true` has session analysis record what
 users teach or correct, where the written-down description of the data is
@@ -1118,6 +1196,21 @@ fixed set of cases through the decision function and reports its answers, so
 a model can be checked before members rely on it. It calls the configured
 model, so it costs model tokens.
 
+### Service account tokens
+
+| Knob | `instance.yaml` path | Default | Resolver |
+|------|----------------------|---------|----------|
+| Days a service account's token lasts when it is minted without an expiry, 1 to 365 | `service_accounts.default_token_ttl_days` | `90` | `src.service_accounts.default_token_ttl_days()` |
+| Days before a service account's token expires when every admin gets one Needs you item about it, 1 to 90 | `service_accounts.expiry_warning_days` | `14` | `src.service_accounts.expiry_warning_days()` |
+
+Both apply only while the `service_accounts_v2` switch is on (with it off, a
+token minted without an expiry lasts 90 days and nothing is warned of).
+People's own tokens are not affected, and no token lasts longer than 365
+days. Both are read on every call (the lifetime at every mint, the warning
+window by the daily `service-account-token-expiry` job), editable in
+`/admin/server-config` under Sign-in & access, with no environment
+override. See [`RBAC.md`](RBAC.md#token-scopes).
+
 ## Annotated `instance.yaml` examples
 
 The main configuration file lives at `config/instance.yaml`. See
@@ -1258,7 +1351,7 @@ values. Never commit `.env`.
 | `ANTHROPIC_API_KEY` | For `agnes admin ask` (LLM text-to-SQL on telemetry). Without this, it shows a clear 503 error. Not needed when the instance runs LLM calls through Vertex (`ai.provider: vertex` / `chat.llm.provider: vertex`). |
 | `LLM_API_KEY` | API key for LLM proxy (LiteLLM, OpenRouter, etc.) |
 | `GOOGLE_APPLICATION_CREDENTIALS` | Path to a GCP service-account JSON — one way to provide Application Default Credentials for the Vertex LLM provider (the others: gcloud user ADC, or a GCE/GKE attached service account) |
-| `ANTHROPIC_VERTEX_PROJECT_ID` | GCP project hosting Claude on Vertex AI — env fallback for `ai.vertex.project_id` (server-side utility calls). Chat uses `chat.llm.vertex.project_id` in `instance.yaml` |
+| `ANTHROPIC_VERTEX_PROJECT_ID` | GCP project hosting Claude on Vertex AI — env fallback for `ai.vertex.project_id` (server-side utility calls, and chat with `chat.llm.provider: main`). Chat otherwise uses `chat.llm.vertex.project_id` in `instance.yaml` |
 | `CLOUD_ML_REGION` | Vertex AI region (`global`, `us-east5`, `europe-west1`, …) — env fallback for `ai.vertex.region`; defaults to `global` |
 | `JIRA_DOMAIN` | Legacy fallback for `jira.domain` in `instance.yaml` (read only while that is empty) |
 | `JIRA_EMAIL` | Legacy fallback for `jira.email` |

@@ -1,6 +1,5 @@
 """Full tests for LLM provider factory and extractors."""
 
-import json
 from unittest.mock import MagicMock, patch
 
 import anthropic
@@ -10,10 +9,9 @@ from connectors.llm.anthropic_provider import AnthropicExtractor
 from connectors.llm.exceptions import (
     LLMQuotaExhaustedError,
     LLMFormatError,
-    LLMTimeoutError,
     LLMUnsupportedError,
 )
-from connectors.llm.factory import DEFAULT_MODEL, create_extractor
+from connectors.llm.factory import create_extractor
 
 
 # ---------------------------------------------------------------------------

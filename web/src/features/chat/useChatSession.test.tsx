@@ -30,6 +30,7 @@ const preparationSetup = ({
   deferHistory = false,
   deferAllHistory = false,
   initialChatId = null as string | null,
+  initialNewestFirst = false as boolean | null,
 } = {}) => {
   const created: { id: string; body: unknown }[] = []
   const archived: string[] = []
@@ -110,13 +111,13 @@ const preparationSetup = ({
   const api = createApiClient('csrf', 'http://localhost')
   const choice = { memoryOff: false, agent: null as string | null }
   const hook = renderHook(
-    ({ chatId }) =>
+    ({ chatId, newestFirst }) =>
       useChatSession({
         api,
         chatId,
         brand: 'Agnes',
         viewerEmail: undefined,
-        newestFirst: false,
+        newestFirst,
         embeddedAgent: null,
         conversationPrewarm: enabled,
         backgroundRuns,
@@ -135,7 +136,7 @@ const preparationSetup = ({
         onFrame,
         openSocket,
       }),
-    { wrapper, initialProps: { chatId: initialChatId } },
+    { wrapper, initialProps: { chatId: initialChatId, newestFirst: initialNewestFirst } },
   )
   const frame = (index: number, value: unknown) =>
     act(() => sockets[index]!.handlers.onMessage(JSON.stringify(value)))
@@ -493,6 +494,32 @@ it.each([
   t.frame(count - 1, { type: 'runner_ready' })
   await waitFor(() => expect(t.result.current.preparationPending).toBe(false))
   t.cleanup()
+})
+
+it('keeps the first message visible when the sessions query settles while the chat is still being created', async () => {
+  const t = preparationSetup({
+    enabled: false,
+    deferCreation: true,
+    initialNewestFirst: null,
+  })
+  try {
+    act(() => t.result.current.send('First question'))
+    await waitFor(() => expect(t.created).toHaveLength(1))
+    const bubbles = () => t.result.current.state.items.filter((row) => row.kind === 'message')
+    expect(bubbles()).toHaveLength(1)
+    t.rerender({ chatId: null, newestFirst: false })
+    expect(bubbles()).toHaveLength(1)
+    await act(async () => t.finishCreation.get('c1')?.())
+    await waitFor(() => expect(t.onCreated).toHaveBeenCalledWith('c1'))
+    t.frame(0, { type: 'admission_ready', protocol: 1 })
+    await waitFor(() =>
+      expect(t.sockets[0]!.sent.filter((f) => f.type === 'user_msg')).toHaveLength(1),
+    )
+    expect(t.created).toHaveLength(1)
+    expect(bubbles()).toHaveLength(1)
+  } finally {
+    t.cleanup()
+  }
 })
 
 it.each(['agent', 'memory', 'leave'] as const)(

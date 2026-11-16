@@ -10,7 +10,7 @@ import {
   type ServerConfigApi,
   type SettingsResponse,
 } from '../api'
-import { Loading, text, TrackedConnectionCard, valueOf } from './shared'
+import { Loading, text, TrackedConnectionCard, valueOf, type CardOverrides } from './shared'
 
 const ROUTING_SWITCH = 'features.llm_model_routing_enabled'
 
@@ -22,7 +22,7 @@ const UNCHECKED_ADDRESS =
 
 const needsPostgres = (err: unknown) => err instanceof ApiError && err.status === 501
 
-interface NamedProvider {
+export interface NamedProvider {
   name: string
   kind: string
   models: string[]
@@ -56,11 +56,13 @@ function NamedProviderConnection({
   status,
   unchecked,
   client,
+  overrides,
 }: {
   provider: NamedProvider
   status: ProviderStatus | undefined
   unchecked: ReactNode
   client: ServerConfigApi
+  overrides?: CardOverrides
 }) {
   const { name, kind, models } = provider
   const queryClient = useQueryClient()
@@ -82,7 +84,7 @@ function NamedProviderConnection({
       />
     )
   const keyless = kind === 'vertex'
-  if (keyless && !stored && !held) return null
+  if (keyless && !stored && !held && !overrides) return null
   const refused = status?.host_allowed === false
   let state: { tone: ConnectionTone; text: string }
   if (keyless) state = { tone: 'off', text: 'No key needed' }
@@ -106,9 +108,12 @@ function NamedProviderConnection({
       </p>,
     )
   const facts = [
-    models.length > 0 && { label: 'Models', value: models.join(', ') },
-    status?.subprocessor && { label: 'Customer data goes to', value: status.subprocessor },
-  ].filter(Boolean) as { label: string; value: string }[]
+    ...(overrides?.facts ??
+      (models.length > 0 ? [{ label: 'Models', value: models.join(', ') }] : [])),
+    ...(status?.subprocessor
+      ? [{ label: 'Customer data goes to', value: status.subprocessor }]
+      : []),
+  ]
   const loss = keyless
     ? 'Calls routed to this provider are not affected: it signs in to Google Cloud.'
     : 'Calls routed to this provider fail until a new key is added.'
@@ -116,12 +121,15 @@ function NamedProviderConnection({
     <TrackedConnectionCard
       id={`card-ai-provider-${name}`}
       ready={stored || keyless}
-      title={name}
+      title={overrides?.title ?? name}
       about={
-        keyless
+        overrides?.about ??
+        (keyless
           ? 'Named provider. Calls routed to its models run in the Google Cloud project it names, so it needs no key.'
-          : 'Named provider. Calls routed to its models use its own key, never the AI key.'
+          : 'Named provider. Calls routed to its models use its own key, never the AI key.')
       }
+      actions={overrides?.actions}
+      footer={overrides?.footer}
       status={state}
       statusNote={state.text === 'Key saved, not tested' ? "can't be tested from here" : undefined}
       note={lines.length ? lines : undefined}
@@ -154,12 +162,14 @@ function NamedProviderConnection({
   )
 }
 
-function NamedProviderCards({
+export function NamedProviderCards({
   providers,
   client,
+  overrides,
 }: {
   providers: NamedProvider[]
   client: ServerConfigApi
+  overrides?: (provider: NamedProvider) => CardOverrides
 }) {
   const statuses = useQuery({
     queryKey: PROVIDER_STATUSES_QUERY_KEY,
@@ -195,6 +205,7 @@ function NamedProviderCards({
           status={statuses.data?.[p.name]}
           unchecked={unchecked(p)}
           client={client}
+          overrides={overrides?.(p)}
         />
       ))}
     </>

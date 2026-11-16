@@ -16,7 +16,6 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-import duckdb
 
 from src.duckdb_conn import _open_duckdb
 

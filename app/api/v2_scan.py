@@ -39,9 +39,8 @@ from src.access_policy import (
     policy_fingerprint,
     row_scope_payload,
 )
-from src.access_policy_udf import register_policy_udfs
 from src.audit_helpers import client_kind_from_user, identity_for_audit
-from src.db import _open_duckdb
+from src.db import _open_duckdb, get_analytics_db_readonly
 from src.identifier_validation import validate_identifier
 from src.rbac import can_access_table
 from src.repositories import (
@@ -852,12 +851,9 @@ def scan_estimate_endpoint(
                 detail={"error": "validator_rejected", "kind": exc.kind, "details": exc.detail or {}},
             )
         if isinstance(exc, PermissionError):
-            from src.rbac import table_not_in_stack_message
+            from src.rbac import deny_table
 
-            raise HTTPException(
-                status_code=403,
-                detail=table_not_in_stack_message(str(exc) or "<unknown>", user, conn),
-            )
+            raise deny_table(user, str(exc) or "<unknown>", surface="snapshot.estimate", conn=conn)
         if isinstance(exc, FileNotFoundError):
             raise HTTPException(status_code=404, detail=f"table {exc!s} not found")
         if isinstance(exc, ValueError):
@@ -1106,17 +1102,10 @@ def run_scan(
             if relation.policied and job_info is not None:
                 job_info["policied_table_ids"] = [relation.table_id]
 
-            local = _open_duckdb(":memory:")
+            local = get_analytics_db_readonly() if relation.policied else _open_duckdb(":memory:")
             try:
                 projection = ", ".join(quote_ident(c) for c in req.select) if req.select else "*"
                 if relation.policied:
-                    # `agnes_hmac` (the `pseudonymize_keyed` mask) is registered
-                    # by Agnes on the connection a policy body runs on. This
-                    # throwaway :memory: DB is one of them -- it is NOT
-                    # `get_analytics_db_readonly()`, whose registration covers
-                    # /api/query -- so without this the mask would 500 here (fail
-                    # closed, but broken) on a table it serves correctly elsewhere.
-                    register_policy_udfs(local)
                     # The parquet path is server-resolved, never user
                     # input, so it is safe to splice as an escaped literal
                     # — it must NOT be a `?` placeholder: the policy binds
@@ -1437,12 +1426,9 @@ def scan_endpoint(
         if isinstance(exc, FileNotFoundError):
             raise HTTPException(status_code=404, detail="table not found")
         if isinstance(exc, PermissionError):
-            from src.rbac import table_not_in_stack_message
+            from src.rbac import deny_table
 
-            raise HTTPException(
-                status_code=403,
-                detail=table_not_in_stack_message(str(exc) or "<unknown>", user, conn),
-            )
+            raise deny_table(user, str(exc) or "<unknown>", surface="snapshot.create", conn=conn)
         if isinstance(exc, ValueError):
             raise HTTPException(status_code=400, detail=str(exc))
         raise HTTPException(

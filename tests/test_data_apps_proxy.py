@@ -679,6 +679,7 @@ def test_sleeping_app_wake_fires_exactly_once_under_repeat_requests(client_grant
     """Second request lands while state is already 'deploying' (the wake
     lease + state flip from the first request) — must not fire a second
     redeploy."""
+    fake_runner._status = {"container": "running", "ready": False}
     r1 = client_granted.get("/apps/s/", headers={"accept": "application/json"})
     assert r1.status_code == 503
     r2 = client_granted.get("/apps/s/", headers={"accept": "application/json"})
@@ -955,6 +956,22 @@ def test_readiness_flips_deploying_to_running(client_granted, fake_runner):
     assert r.status_code == 200
     assert r.json() == {"state": "running", "ready": True}
     assert data_apps_repo().get_by_slug("dep")["state"] == "running"
+
+
+def test_deploying_app_is_served_once_the_runner_reports_ready(client_granted, fake_runner, respx_upstream):
+    from src.repositories import data_apps_repo
+
+    _create_app_row(slug="s", state="deploying")
+    fake_runner._status = {"container": "running", "ready": True}
+
+    r = client_granted.post(
+        "/apps/s/mcp",
+        headers={"accept": "application/json, text/event-stream"},
+        json={"jsonrpc": "2.0", "id": 1, "method": "initialize"},
+    )
+    assert r.status_code == 200, r.text
+    assert r.text == "hello from app"
+    assert data_apps_repo().get_by_slug("s")["state"] == "running"
 
 
 def test_readiness_stays_deploying_when_not_ready(client_granted, fake_runner):
@@ -1371,6 +1388,48 @@ def test_a_live_but_silent_container_latches_once_the_grace_window_passes(
     assert row["state"] == "error"
     assert "not listening" in (row["state_detail"] or ""), "the detail must not blame the container's state"
     _ = (datetime, timedelta, timezone)
+
+
+def test_a_not_listening_latch_clears_once_the_container_answers_again(client_granted, fake_runner, monkeypatch):
+    import app.api.data_apps_proxy as proxy_api
+    from src.repositories import data_apps_repo
+
+    app_id = _create_app_row(slug="latched", state="running")
+    data_apps_repo().set_state(app_id, "error", "container not listening")
+
+    _refuse_connections(monkeypatch)
+    r = client_granted.get("/apps/latched/hello")
+    assert r.status_code == 409
+    assert data_apps_repo().get_by_slug("latched")["state"] == "error"
+
+    def _listening_client():
+        def handler(request):
+            return httpx.Response(200, headers={"content-type": "text/plain"}, stream=_AsyncByteStream([b"back"]))
+
+        return httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+    monkeypatch.setattr(proxy_api, "_upstream_client", _listening_client)
+    r = client_granted.get("/apps/latched/hello")
+    assert r.status_code == 409
+    proxy_api._last_recheck.clear()
+    r = client_granted.get("/apps/latched/hello")
+    assert r.status_code == 200
+    assert r.text == "back"
+    row = data_apps_repo().get_by_slug("latched")
+    assert row["state"] == "running"
+    assert not row["state_detail"]
+
+
+def test_a_failed_deploy_error_is_not_retried(client_granted, fake_runner, respx_upstream):
+    from src.repositories import data_apps_repo
+
+    app_id = _create_app_row(slug="deployfail", state="running")
+    data_apps_repo().set_state(app_id, "error", "deploy failed")
+
+    r = client_granted.get("/apps/deployfail/hello")
+    assert r.status_code == 409
+    assert not respx_upstream.calls
+    assert data_apps_repo().get_by_slug("deployfail")["state"] == "error"
 
 
 def test_a_paused_container_wakes_instead_of_latching(client_granted, fake_runner, monkeypatch, running_app):

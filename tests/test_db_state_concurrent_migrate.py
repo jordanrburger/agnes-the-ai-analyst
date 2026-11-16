@@ -42,7 +42,6 @@ def test_concurrent_migrate_only_one_wins(tmp_path: Path, monkeypatch) -> None:
     The second thread blocks at flock acquisition, then re-reads state and
     finds the first thread's pending job → raises HTTPException(409).
     """
-    import os
     from app.api import db_state
 
     # ── Setup: point all path helpers at tmp_path ──────────────────────────

@@ -3,6 +3,7 @@
 Spec: docs/superpowers/specs/2026-05-27-db-backend-state-machine-design.md
 """
 from __future__ import annotations
+import ipaddress
 import json
 import os
 import re

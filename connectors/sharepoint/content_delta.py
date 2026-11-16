@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -15,6 +16,7 @@ from connectors.sharepoint.access.rate_limit import ResourceUnitLimiter, ru_cost
 from connectors.sharepoint.crawler import (
     _DELTA_PAGE_SIZE,
     CrawlStats,
+    CrawlTimeout,
     DriveTarget,
     GraphAuth,
     GraphGone,
@@ -48,6 +50,7 @@ from connectors.sharepoint.crawler import (
     save_state,
     stored_ctag_matcher,
 )
+from connectors.sharepoint.content_delta_log import age_seconds, log_event
 from connectors.sharepoint.drive_paths import scope_kind
 from connectors.sharepoint.settings import resolve_sharepoint_settings
 from src.repositories import (
@@ -66,6 +69,7 @@ CONTENT_SHARE = 0.7
 DEFER_WHILE_CRAWLING_S = 60
 MAX_PARENT_LOOKUPS = 500
 GRAPH_STABLE_ID_PREFIX = "graph:"
+PROGRESS_LOG_EVERY_PAGES = 10
 
 
 class LimitedGraphTransport(GraphTransport):
@@ -104,11 +108,17 @@ class _Route:
         return [self.target.root_item_id] if self.target.root_item_id else []
 
 
+@dataclass(frozen=True)
+class _PeerScope:
+    folder_id: str | None
+    excluded_folder_ids: tuple[str, ...] = ()
+
+
 @dataclass
 class _Peer:
     connection_id: str
     kinds: list[str]
-    folders: dict[str, list[str] | None]
+    folders: dict[str, list[_PeerScope]]
 
 
 @dataclass
@@ -135,47 +145,59 @@ class _Run:
     bindings_written: int = 0
     unresolved: int = 0
     pages: int = 0
+    rows: int = 0
 
     def save(self) -> None:
         save_state(self.connection_id, self.state, shard_key=self.shard_key)
 
 
-def _crawl_in_flight(connection_id: str) -> bool:
+def _running_crawl(connection_id: str) -> dict[str, Any] | None:
     try:
-        return extraction_runs_repo().get_running(connection_id) is not None
+        return extraction_runs_repo().get_running(connection_id)
     except RequiresPostgresBackend:
-        return False
+        return None
+
+
+def _progress(run: _Run) -> dict[str, Any]:
+    stats = run.stats
+    return {
+        "pages": run.pages,
+        "rows": run.rows,
+        "new": stats.new,
+        "changed": stats.changed,
+        "deleted": stats.deleted,
+        "errors": stats.errors,
+        "unresolved": run.unresolved,
+        "parent_lookups": run.parents.lookups,
+        "elapsed_s": round(time.monotonic() - run.stats.started),
+    }
+
+
+def _log(run: _Run, event: str, level: int = logging.INFO, **fields: Any) -> None:
+    log_event(run.connection_id, run.drive_id, event, level, **fields)
 
 
 def _crawl_kinds(connection_id: str) -> list[str]:
     return ["crawl", *state_store.list_kinds(connection_id, "crawl:")]
 
 
-def _add_folder(folders: dict[str, list[str] | None], collection_id: str, folder_id: str | None) -> None:
-    if folder_id is None:
-        folders[collection_id] = None
-        return
-    current = folders.setdefault(collection_id, [])
-    if current is not None:
-        current.append(folder_id)
-
-
-def _peer_folders(config: dict[str, Any], drive_id: str) -> dict[str, list[str] | None]:
-    folders: dict[str, list[str] | None] = {}
+def _peer_folders(config: dict[str, Any], drive_id: str) -> dict[str, list[_PeerScope]]:
+    folders: dict[str, list[_PeerScope]] = {}
     for scope in config.get("scopes") or []:
         if not isinstance(scope, dict) or not scope.get("source_scope_id") or not scope.get("collection_id"):
             continue
         scope_id = str(scope["source_scope_id"])
         kind = scope_kind(scope_id)
+        excluded = _excluded_folder_ids(scope)
         if kind == "folder" and str(scope.get("drive_id") or "") == drive_id:
-            _add_folder(folders, str(scope["collection_id"]), scope_id)
+            folders.setdefault(str(scope["collection_id"]), []).append(_PeerScope(scope_id, excluded))
         elif kind == "site" or scope_id == drive_id:
-            _add_folder(folders, str(scope["collection_id"]), None)
+            folders.setdefault(str(scope["collection_id"]), []).append(_PeerScope(None, excluded))
     for zone in config.get("acl_zones") or []:
         if not isinstance(zone, dict) or not zone.get("collection_id") or not zone.get("zone_item_id"):
             continue
         if str(zone.get("drive_id") or "") == drive_id:
-            _add_folder(folders, str(zone["collection_id"]), str(zone["zone_item_id"]))
+            folders.setdefault(str(zone["collection_id"]), []).append(_PeerScope(str(zone["zone_item_id"])))
     return folders
 
 
@@ -206,19 +228,29 @@ async def _tracked_here(run: _Run, stable_id: str) -> bool:
     return run.own is not None and bool(await _run_blocking(None, _peer_tracks, run.own, stable_id))
 
 
+def _copy_owner(collection_id: str, stable_id: str) -> tuple[str | None, str | None]:
+    file_id = corpus_file_sources_repo().resolve(collection_id, stable_id)
+    if not file_id:
+        return None, None
+    return file_id, sharepoint_acl_repo().binding_owner(file_id)
+
+
 async def _delete_unshared(run: _Run, collection_id: str, item_id: str) -> bool:
     stable_id = _stable_id(item_id)
-    if not await _tracked_here(run, stable_id):
+    file_id, owner = await _run_blocking(None, _copy_owner, collection_id, stable_id)
+    if file_id is None:
+        return False
+    if owner != run.connection_id and not await _tracked_here(run, stable_id):
         return False
     for peer in run.peers:
-        if collection_id not in peer.folders:
+        if not await _peer_covers(run, peer.folders.get(collection_id, []), item_id):
             continue
-        folders = peer.folders[collection_id]
-        if await run.parents.in_scope(item_id, folders or [], whole_drive=folders is None) is False:
-            continue
-        if await _run_blocking(None, _peer_tracks, peer, stable_id):
+        if owner in (None, peer.connection_id) or await _run_blocking(None, _peer_tracks, peer, stable_id):
             logger.info(
-                "sharepoint content delta: kept %s in %s, another connection still tracks it", stable_id, collection_id
+                "sharepoint content delta: kept %s in %s, connection %s still covers it",
+                stable_id,
+                collection_id,
+                peer.connection_id,
             )
             return False
     return bool(await _run_blocking(None, run.ingestor.delete, collection_id, stable_id))
@@ -291,14 +323,29 @@ def _excluded_folder_ids(scope: dict[str, Any]) -> tuple[str, ...]:
     )
 
 
-async def _route_verdict(run: _Run, route: _Route, item_id: str) -> bool | None:
-    verdict = await run.parents.in_scope(item_id, route.folder_ids, whole_drive=route.whole_drive)
-    if verdict is not True or not route.excluded_folder_ids:
+async def _scope_verdict(
+    run: _Run, item_id: str, folder_ids: list[str], whole_drive: bool, excluded_folder_ids: tuple[str, ...]
+) -> bool | None:
+    verdict = await run.parents.in_scope(item_id, folder_ids, whole_drive=whole_drive)
+    if verdict is not True or not excluded_folder_ids:
         return verdict
-    excluded = await run.parents.in_scope(item_id, route.excluded_folder_ids, whole_drive=False)
+    excluded = await run.parents.in_scope(item_id, excluded_folder_ids, whole_drive=False)
     if excluded is None:
         return None
     return not excluded
+
+
+async def _route_verdict(run: _Run, route: _Route, item_id: str) -> bool | None:
+    return await _scope_verdict(run, item_id, route.folder_ids, route.whole_drive, route.excluded_folder_ids)
+
+
+async def _peer_covers(run: _Run, scopes: list[_PeerScope], item_id: str) -> bool:
+    for scope in scopes:
+        folder_ids = [scope.folder_id] if scope.folder_id else []
+        verdict = await _scope_verdict(run, item_id, folder_ids, scope.folder_id is None, scope.excluded_folder_ids)
+        if verdict is not False:
+            return True
+    return False
 
 
 def _candidate_collections(routes: list[_Route], drive_id: str) -> list[str]:
@@ -460,6 +507,7 @@ async def _read_feed(run: _Run, cursor: str | None) -> bool:
         except GraphGone:
             if listing:
                 raise
+            _log(run, "cursor reset", logging.WARNING, reason="graph_gone", **_progress(run))
             repo.on_gone(run.connection_id, run.drive_id, Stream.CONTENT, run.epoch, None)
             run.stats.add(delta_resyncs=1)
             listing, url = True, base
@@ -471,6 +519,9 @@ async def _read_feed(run: _Run, cursor: str | None) -> bool:
         await _route_page(run, rows)
         _maybe_stream_facts_extraction(run.connection_id, run.stats)
         run.pages += 1
+        run.rows += len(rows)
+        if run.pages == 1 or run.pages % PROGRESS_LOG_EVERY_PAGES == 0:
+            _log(run, "page done", listing=listing, **_progress(run))
         with _state_lock:
             run.save()
         delta_link = page.get("@odata.deltaLink")
@@ -493,6 +544,7 @@ async def _read_feed(run: _Run, cursor: str | None) -> bool:
 
 async def _replay_failed(run: _Run) -> None:
     ctags = run.state["ctags"]
+    replay_started = time.monotonic()
     for route in run.routes:
         entries = [
             entry["item"]
@@ -518,11 +570,25 @@ async def _replay_failed(run: _Run) -> None:
             save_state_fn=run.save,
         )
         await _bind_ingested(run, route, entries, before)
+    _log(
+        run,
+        "replayed failed items",
+        failed_items=len(run.state.get("failed_items") or {}),
+        elapsed_s=round(time.monotonic() - replay_started),
+    )
 
 
 async def _run_rounds(run: _Run, retry_failed: bool) -> dict[str, Any]:
     repo = sharepoint_drive_sync_repo()
     cid, did = run.connection_id, run.drive_id
+    _log(
+        run,
+        "started",
+        epoch=run.epoch,
+        retry_failed=retry_failed,
+        failed_items=len(run.state.get("failed_items") or {}),
+        routes=len(run.routes),
+    )
     if retry_failed:
         await _replay_failed(run)
     rounds = 0
@@ -534,6 +600,12 @@ async def _run_rounds(run: _Run, retry_failed: bool) -> dict[str, Any]:
         target_gen = int(sync["requested_gen"])
         if target_gen <= int(sync["content_completed_gen"]):
             break
+        _log(
+            run,
+            "round started",
+            mode="resumed_feed" if sync["content_cursor"] else "full_listing",
+            backlog_gens=target_gen - int(sync["content_completed_gen"]),
+        )
         if not await _read_feed(run, sync["content_cursor"]):
             complete = False
             break
@@ -543,6 +615,7 @@ async def _run_rounds(run: _Run, retry_failed: bool) -> dict[str, Any]:
         repo.request_delta(cid, did)
     if run.stats.new + run.stats.changed > 0:
         _maybe_stream_facts_extraction(cid, run.stats, final=True)
+    _log(run, "finished", status="done" if complete else "incomplete", rounds=rounds, **_progress(run))
     return {
         "status": "done" if complete else "incomplete",
         "rounds": rounds,
@@ -638,7 +711,11 @@ async def _execute(
                 peers=await _run_blocking(None, _peers, connection_id, drive_id),
                 own=_Peer(connection_id, await _run_blocking(None, _crawl_kinds, connection_id), {}),
             )
-            return await _run_rounds(run, retry_failed)
+            try:
+                return await _run_rounds(run, retry_failed)
+            except CrawlTimeout:
+                _log(run, "timed out", logging.WARNING, **_progress(run))
+                raise
     finally:
         convert_pool.shutdown()
 
@@ -657,7 +734,16 @@ def run_content_delta(
     connection = source_connections_repo().get(connection_id)
     if connection is None:
         return {"status": "skipped", "reason": "connection_missing"}
-    if _crawl_in_flight(connection_id):
+    crawl = _running_crawl(connection_id)
+    if crawl is not None:
+        log_event(
+            connection_id,
+            drive_id,
+            "deferred",
+            crawl_run=crawl.get("id"),
+            crawl_phase=crawl.get("phase"),
+            crawl_checkpoint_age_s=age_seconds(crawl.get("checkpoint_at")),
+        )
         return {"status": "deferred", "run_after_s": DEFER_WHILE_CRAWLING_S}
     epoch = repo.acquire_stream(connection_id, drive_id, Stream.CONTENT)
     try:
@@ -665,4 +751,5 @@ def run_content_delta(
             _execute(connection, drive_id, epoch, retry_failed, on_activation, sync["content_read_at"] is None)
         )
     except LeaseLost:
+        log_event(connection_id, drive_id, "lease lost", logging.WARNING)
         return {"status": "lease_lost"}

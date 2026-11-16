@@ -6,19 +6,20 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field, field_validator
 
-from app.api.workflows import people_info, require_workflows_enabled
+from app.api.workflows import people_info, require_workflows_surface
 from app.artifacts.access import effective_level, human_id
-from app.auth.access import is_admin_session
+from app.auth.access import is_admin_session, require_admin_all_surface
 from app.auth.dependencies import get_current_user, require_person_credential
 from src.audit_helpers import log_safe
 from src.workflows import activation as activation_rules
 from src.workflows import consents as consent_rules
 from src.workflows import errors as E
 from src.workflows import handover as handover_rules
+from src.workflows import job_grants
 from src.workflows import operators
 from src.workflows.operators import Operator
 
-router = APIRouter(prefix="/api/workflows", tags=["workflows"], dependencies=[Depends(require_workflows_enabled)])
+router = APIRouter(prefix="/api/workflows", tags=["workflows"], dependencies=[Depends(require_workflows_surface)])
 safety_router = APIRouter(prefix="/api/workflows", tags=["workflows"])
 
 
@@ -254,6 +255,7 @@ _STATUS: dict[type[Exception], int] = {
     operators.InvalidDeputy: 422,
     activation_rules.FeatureOff: 404,
     activation_rules.ActiveChanged: 409,
+    job_grants.GrantRefused: 409,
 }
 
 
@@ -343,7 +345,7 @@ def _operator(user: Any, artifact_id: str, operation: str) -> Operator:
     if isinstance(user, PRINCIPAL_TYPES) and (artifact is None or effective_level(user, artifact) is None):
         raise HTTPException(status_code=404, detail={"error": "not_found"})
     try:
-        return operators.resolve_operator(human_id(user), artifact_id, operation)
+        return operators.resolve_operator(human_id(user), artifact_id, operation, principal=user)
     except E.NotEligible as exc:
         if artifact is None or effective_level(user, artifact) is None:
             raise HTTPException(status_code=404, detail={"error": "not_found"}) from exc
@@ -443,6 +445,7 @@ def activate(artifact_id: str, body: WorkflowActivateBody, user: Any = Depends(r
                 if "expected_active_activation_id" in body.model_fields_set
                 else activation_rules.NO_PRECONDITION
             ),
+            principal=user,
         )
     except E.WorkflowError as exc:
         raise _fail(user, artifact_id, exc) from exc
@@ -456,6 +459,7 @@ def activate(artifact_id: str, body: WorkflowActivateBody, user: Any = Depends(r
             "authority_epoch": activation["authority_epoch"],
             "acknowledged": len(activation["acknowledgements"]),
             "note_chars": len(activation["note"] or ""),
+            "by": _actor_role(activation["owner_user_id"], owner),
         },
     )
     return activation
@@ -466,7 +470,7 @@ def deactivate(artifact_id: str, user: Any = Depends(require_person_credential))
     """Retire the active activation (owner only). A saved version is kept as evidence."""
     owner = human_id(user)
     try:
-        result = activation_rules.deactivate(user_id=owner, artifact_id=artifact_id)
+        result = activation_rules.deactivate(user_id=owner, artifact_id=artifact_id, principal=user)
     except E.WorkflowError as exc:
         raise _fail(user, artifact_id, exc) from exc
     log_safe(user_id=owner, action="workflow.deactivate", resource=artifact_id, params=result)
@@ -478,7 +482,7 @@ def pause(artifact_id: str, user: Any = Depends(require_person_credential)) -> d
     """Pause a workflow (the owner or an active deputy). Nothing is dispatched while it is paused."""
     person = human_id(user)
     try:
-        result = operators.pause(user_id=person, artifact_id=artifact_id)
+        result = operators.pause(user_id=person, artifact_id=artifact_id, principal=user)
     except E.WorkflowError as exc:
         raise _fail(user, artifact_id, exc) from exc
     log_safe(user_id=person, action="workflow.pause", resource=artifact_id, params={"by": result["by"]})
@@ -490,11 +494,15 @@ def resume(artifact_id: str, user: Any = Depends(require_person_credential)) -> 
     """Resume a paused workflow (the owner; a deputy only after a pause the owner or a failure limit set)."""
     person = human_id(user)
     try:
-        result = operators.resume(user_id=person, artifact_id=artifact_id)
+        result = operators.resume(user_id=person, artifact_id=artifact_id, principal=user)
     except E.WorkflowError as exc:
         raise _fail(user, artifact_id, exc) from exc
     log_safe(user_id=person, action="workflow.resume", resource=artifact_id, params={"by": result["by"]})
     return result
+
+
+def _actor_role(owner_user_id: str | None, actor_user_id: str) -> str:
+    return "owner" if owner_user_id == actor_user_id else "instance_admin"
 
 
 def _fail(user: Any, artifact_id: str, exc: E.WorkflowError) -> HTTPException:
@@ -662,6 +670,59 @@ def handover(artifact_id: str, body: WorkflowHandoverBody, user: Any = Depends(r
         params={"new_owner_user_id": body.new_owner_user_id},
     )
     return result
+
+
+class WorkflowJobGrantBody(BaseModel):
+    app: str = Field(min_length=1, max_length=200, description="The service app's slug.")
+    job: str = Field(min_length=1, max_length=200, description="The job's name in the app's jobs.json.")
+
+
+class WorkflowJobGrantOut(BaseModel):
+    artifact_id: str
+    app_id: str
+    app_slug: str
+    job_name: str
+    service_account_id: str
+    granted_by: str
+    granted_at: datetime
+
+
+@safety_router.put(
+    "/{artifact_id}/job-grant", response_model=WorkflowJobGrantOut, dependencies=[Depends(require_admin_all_surface)]
+)
+def grant_job(artifact_id: str, body: WorkflowJobGrantBody, user: Any = Depends(require_person_credential)) -> dict:
+    """Grant an instance workflow the one service app job it may start (admins). Replaces an earlier grant."""
+    admin = human_id(user)
+    try:
+        grant = job_grants.grant_job(
+            actor=user, actor_user_id=admin, artifact_id=artifact_id, app_slug=body.app, job_name=body.job
+        )
+    except E.WorkflowError as exc:
+        raise _fail(user, artifact_id, exc) from exc
+    log_safe(
+        user_id=admin,
+        action="workflow.job_grant",
+        resource=artifact_id,
+        params={"app_id": grant["app_id"], "job": grant["job_name"], "service_account_id": grant["service_account_id"]},
+    )
+    return grant
+
+
+@safety_router.delete(
+    "/{artifact_id}/job-grant",
+    status_code=204,
+    response_class=Response,
+    dependencies=[Depends(require_admin_all_surface)],
+)
+def revoke_job(artifact_id: str, user: Any = Depends(require_person_credential)) -> Response:
+    """Revoke the instance workflow's job grant (admins). New runs can no longer start the job."""
+    admin = human_id(user)
+    try:
+        revoked = job_grants.revoke_job(actor=user, artifact_id=artifact_id)
+    except E.WorkflowError as exc:
+        raise _fail(user, artifact_id, exc) from exc
+    log_safe(user_id=admin, action="workflow.job_revoke", resource=artifact_id, params={"revoked": revoked})
+    return Response(status_code=204)
 
 
 __all__ = ["router", "safety_router"]

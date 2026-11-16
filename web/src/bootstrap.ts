@@ -176,10 +176,13 @@ export const BootstrapSchema = z.object({
     }),
   ),
   flags: FlagsSchema.optional(),
+  version: z.string().optional(),
   chat_return: z.object({ href: z.string(), label: z.string() }).optional(),
   artifacts: z
     .object({
       web_editor: z.boolean().optional(),
+      sheets: z.boolean().optional(),
+      sheet_engine_version: z.string().nullish(),
       space_reader_enabled: z.boolean().optional(),
       confluence_import_enabled: z.boolean().optional(),
       editor_assistant: z
@@ -196,12 +199,18 @@ export const BootstrapSchema = z.object({
       host: z.string().nullable(),
       origin: z.string().nullable().optional(),
       apps: z.boolean().optional(),
+      viewer: z.boolean().optional(),
       metric_governance: z.boolean().optional(),
     })
     .optional(),
   password: z.object({ has_password: z.boolean() }).optional(),
   home: z
-    .object({ artifacts: z.boolean(), agents: z.boolean(), guided_add: z.boolean().optional() })
+    .object({
+      artifacts: z.boolean(),
+      agents: z.boolean(),
+      guided_add: z.boolean().optional(),
+      monitored_indicators: z.boolean().optional(),
+    })
     .optional(),
   settings: z
     .object({
@@ -221,7 +230,9 @@ export const BootstrapSchema = z.object({
       curated_domain_ids: z.array(z.string()).optional(),
       five_tabs: z.boolean().optional(),
       review_status: z.boolean().optional(),
+      team_hint: z.boolean().optional(),
       data_requests: z.boolean().optional(),
+      curator_routing: z.boolean().optional(),
       skill_proposals: z.boolean().optional(),
       skill_apply: z.boolean().optional(),
       questions: z.boolean().optional(),
@@ -246,19 +257,30 @@ export const BootstrapSchema = z.object({
       metric_governance: z.boolean().optional(),
       agents_inbox_next: z.boolean(),
       data_app_discuss_chat: z.boolean().optional(),
+      semantic_source_vault_token: z.boolean().optional(),
+      data_app_trash: z.boolean().optional(),
       named_browse_destinations: z.boolean().optional(),
       unsaved_changes_guard: z.boolean().optional(),
       mutation_success_toast: z.boolean().optional(),
       copilot_conversation_prewarm: z.boolean().optional(),
       copilot_conversation_background_runs: z.boolean().optional(),
       admin_apps_status_marks: z.boolean().optional(),
+      learned_check_results: z.boolean().optional(),
       watch_channel_edit: z.boolean().optional(),
       inline_agent_output: z.boolean().optional(),
       agent_first_prompts: z.boolean().optional(),
       simple_agents_list: z.boolean().optional(),
       compact_agent_panel: z.boolean().optional(),
       mcp_display_names: z.boolean().optional(),
+      sharepoint_parent_scope_proposal: z.boolean().optional(),
       quick_search: z.boolean().optional(),
+      person_initials_avatars: z.boolean().optional(),
+      artifact_embeds: z.boolean().optional(),
+      artifact_recently_opened: z.boolean().optional(),
+      data_app_service_identity: z.boolean().optional(),
+      claude_enterprise_analytics: z.boolean().optional(),
+      owned_groups: z.boolean().optional(),
+      synced_row_rules: z.boolean().optional(),
     })
     .optional(),
   chat_pin_to_home: z.boolean().optional(),

@@ -19,7 +19,11 @@ import {
   shareLinks,
 } from './model'
 
-const artifact = (over: Partial<ArtifactDetail> = {}): ArtifactDetail => ({ id: 'a1', ...over })
+const artifact = (over: Partial<ArtifactDetail> = {}): ArtifactDetail => ({
+  id: 'a1',
+  content_kind: 'document',
+  ...over,
+})
 const version = (number: number): ArtifactVersion => ({ number })
 
 describe('artifact detail model', () => {
@@ -198,6 +202,8 @@ describe('artifact detail model', () => {
 
 const baseContext: PageContext = {
   settings_redesign_enabled: false,
+  quick_share_enabled: false,
+  guests_enabled: false,
   knowledge_spaces_enabled: false,
   confluence_import_enabled: false,
   imported_first: false,

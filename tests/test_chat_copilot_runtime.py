@@ -1,6 +1,7 @@
 import asyncio
 import os
 import signal
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -1091,21 +1092,53 @@ async def test_copilot_action_mode_refuses_native_and_foundation_tools(tmp_path,
 
 
 @pytest.mark.anyio
-async def test_copilot_mcp_gate_refuses_missing_or_ambiguous_call_identity(tmp_path):
+async def test_copilot_mcp_gate_pairs_identical_and_late_calls_and_counts_unpaired(tmp_path, monkeypatch):
+    from app.chat import copilot_runtime
+
+    monkeypatch.setattr(copilot_runtime, "_PAIRING_WAIT_SECONDS", 0.05)
     frames = []
-    gate = ApprovalGate(frames.append, tmp_path / "missing", timeout_seconds=0.01)
-    bridge = CopilotBridge(frames.append, tmp_path, gate, None, TurnStopSignal(), 3)
+    stop = TurnStopSignal()
+    gate = ApprovalGate(frames.append, tmp_path / "absent", enabled=True, timeout_seconds=2)
+    bridge = CopilotBridge(frames.append, tmp_path, gate, None, stop, 6)
     bridge.begin("t", "claude-opus-5-5", "high")
-    payload = {"toolName": "agnes-foundation-artifact_delete", "toolArgs": {"id": "same"}}
+    payload = {"toolName": "agnes-catalog", "toolArgs": {"q": "same"}}
+
+    def event(ident):
+        return {
+            "type": "tool.execution_start",
+            "data": {"toolCallId": ident, "toolName": payload["toolName"], "arguments": payload["toolArgs"]},
+        }
+
+    def start(ident):
+        bridge.observe(event(ident))
+
     assert (await bridge.pre_tool(payload, {}))["permissionDecision"] == "deny"
-    for ident in ("call-1", "call-2"):
-        bridge.observe(
-            {
-                "type": "tool.execution_start",
-                "data": {"toolCallId": ident, "toolName": payload["toolName"], "arguments": payload["toolArgs"]},
-            }
-        )
-    assert (await bridge.pre_tool(payload, {}))["permissionDecision"] == "deny"
+    assert bridge.diagnostics["unpaired_tool_calls"] == 1
+    start("call-1")
+    start("call-2")
+    assert (await bridge.pre_tool(payload, {}))["permissionDecision"] == "allow"
+    assert bridge.approved_calls == {"call-1"}
+    assert (await bridge.pre_tool(payload, {}))["permissionDecision"] == "allow"
+    assert bridge.approved_calls == {"call-1", "call-2"}
+    monkeypatch.setattr(copilot_runtime, "_PAIRING_WAIT_SECONDS", 30)
+    loop = asyncio.get_running_loop()
+    reader = threading.Timer(0.05, lambda: loop.call_soon_threadsafe(bridge.observe, event("call-3")))
+    early = asyncio.create_task(bridge.pre_tool(payload, {}))
+    reader.start()
+    assert (await early)["permissionDecision"] == "allow"
+    reader.join()
+    assert bridge.approved_calls == {"call-1", "call-2", "call-3"}
+    assert bridge.diagnostics["unpaired_tool_calls"] == 1
+    held = asyncio.create_task(bridge.pre_tool(payload, {}))
+    await asyncio.sleep(0)
+    assert not held.done()
+    stop.request_stop()
+    async with asyncio.timeout(5):
+        stopped = await held
+    assert stopped["permissionDecisionReason"] == "Tool is not authorized for this session"
+    start("call-4")
+    assert bridge.approved_calls == {"call-1", "call-2", "call-3"}
+    assert bridge.diagnostics["unpaired_tool_calls"] == 1
     assert not any(frame["type"] == "approval_request" for frame in frames)
 
 
@@ -1148,6 +1181,59 @@ async def test_copilot_request_guard_caps_before_upstream_and_checks_exact_model
     assert (await handler.send_request(request(model="claude-opus-5-5"), None)).status_code == 403
     assert len(forwarded) == 2
     assert bridge.max_model_calls == 2
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("wire", "wire_api", "path", "other_path"),
+    [
+        ("openai_completions", "completions", "/openai/chat/completions", "/openai/responses"),
+        pytest.param(
+            "openai_responses", "responses", "/openai/responses", "/openai/chat/completions", id="TEAG-1758-responses"
+        ),
+    ],
+)
+async def test_copilot_provider_wire_serves_only_the_turns_model_on_its_own_path(
+    tmp_path, monkeypatch, wire, wire_api, path, other_path
+):
+    import httpx
+    from copilot import CopilotRequestHandler
+
+    from app.chat.copilot_runtime import _model_request_handler, _policy, _provider, _wire
+
+    forwarded = []
+
+    async def upstream(self, request, context):
+        forwarded.append(str(request.url))
+        return httpx.Response(200, json={"object": "chat.completion"})
+
+    monkeypatch.setattr(CopilotRequestHandler, "send_request", upstream)
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:8765/anthropic")
+    frame = {"model": "qwen-3", "reasoning_effort": None, "copilot_wire": wire}
+    assert _provider(_wire(frame)) == {
+        "type": "openai",
+        "wire_api": wire_api,
+        "base_url": "http://127.0.0.1:8765/openai",
+        "api_key": "sk-dummy-broker",
+    }
+    for unsupported in ({"copilot_fast_conversation": True}, {"copilot_wire": "responses"}, {"model": "a b"}):
+        with pytest.raises(ValueError):
+            _policy({**frame, **unsupported})
+    assert _policy({**frame, "copilot_routing": {"max_changes": 8}}) == ("qwen-3", None)
+
+    async def status(url, model="qwen-3"):
+        bridge = CopilotBridge(lambda frame: None, tmp_path, None, None, TurnStopSignal(), 3)
+        bridge.begin("t", *_policy(frame), wire=_wire(frame))
+        request = httpx.Request("POST", url, json={"model": model, "messages": []})
+        return (await _model_request_handler(bridge).send_request(request, None)).status_code
+
+    relay = "http://127.0.0.1:8765"
+    assert await status(relay + path) == 200
+    assert await status(relay + path, model="another-model") == 403
+    assert await status(relay + other_path) == 403
+    assert await status(relay + "/anthropic/v1/messages") == 403
+    assert await status(relay + "/openai/models") == 403
+    assert forwarded == [relay + path]
 
 
 @pytest.mark.anyio
@@ -1545,6 +1631,90 @@ async def test_copilot_steering_acknowledges_sdk_acceptance_on_the_active_turn(
     await bridge.steer(session, amendment)
     assert frames[-1]["reason"] == "too_late"
     assert len(sent) == 1
+
+
+@pytest.mark.anyio
+async def test_copilot_follow_up_joins_the_running_answer_when_the_agent_takes_it(tmp_path):
+    from types import SimpleNamespace
+
+    from app.chat import runner
+
+    frames = []
+    sent = []
+    withdrawn = []
+
+    async def send(text, *, mode):
+        sent.append((text, mode))
+        return f"msg-{len(sent)}"
+
+    async def withdraw_message(request):
+        withdrawn.append(request.message_id)
+        return SimpleNamespace(removed=True)
+
+    session = SimpleNamespace(send=send, rpc=SimpleNamespace(queue=SimpleNamespace(withdraw_message=withdraw_message)))
+    bridge = CopilotBridge(frames.append, tmp_path, None, None, TurnStopSignal(), 3)
+    follow_up = {"type": "user_msg", "turn_id": "turn-2", "text": "and for 2025?", "mergeable": True}
+    bridge.begin("turn-1", "claude-opus-5-5", "high")
+    assert await bridge.merge_follow_up(session, follow_up) is False
+    bridge.mergeable = True
+    assert await bridge.merge_follow_up(session, {**follow_up, "mergeable": False}) is False
+    bridge.observe({"type": "assistant.message", "data": {"content": "Revenue in 2024 was 10."}})
+    assert await bridge.merge_follow_up(session, follow_up) is True
+    assert sent == [(runner._merged_prompt(["and for 2025?"], cut_short=True), "immediate")]
+    assert "follow_up_taken" not in [frame["type"] for frame in frames]
+    bridge.observe({"type": "user.message", "data": {"messageId": "msg-1", "delivery": "queued"}})
+    assert "follow_up_taken" not in [frame["type"] for frame in frames]
+    bridge.observe({"type": "user.message", "data": {"messageId": "msg-1", "delivery": "steering"}})
+    assert frames[-1] == {"type": "follow_up_taken", "turn_ids": ["turn-2"]}
+    bridge.observe({"type": "assistant.message", "data": {"content": "2024: 10, 2025: 12"}})
+    bridge.terminal = True
+    bridge.finished.set()
+    bridge.finish()
+    answer = next(frame for frame in frames if frame["type"] == "assistant_message")
+    assert answer["content"] == "2024: 10, 2025: 12"
+
+    bridge.begin("turn-3", "claude-opus-5-5", "high")
+    bridge.mergeable = True
+    assert await bridge.merge_follow_up(session, {**follow_up, "turn_id": "turn-4"}) is True
+    bridge.terminal = True
+    bridge.observe({"type": "user.message", "data": {"messageId": "msg-2", "delivery": "steering"}})
+    assert frames[-1]["type"] != "follow_up_taken"
+    entry = bridge.follow_ups[0]
+    assert await bridge.withdraw_follow_up(session, entry) is True
+    assert (withdrawn, entry["state"]) == (["msg-2"], "withdrawn")
+
+
+@pytest.mark.anyio
+async def test_copilot_follow_up_keeps_text_after_an_early_pickup_and_flags_a_failed_send(tmp_path):
+    from types import SimpleNamespace
+
+    frames = []
+
+    async def send(text, *, mode):
+        return "msg-1"
+
+    async def failing_send(text, *, mode):
+        raise RuntimeError("rejected")
+
+    follow_up = {"type": "user_msg", "turn_id": "turn-2", "text": "and for 2025?", "mergeable": True}
+    bridge = CopilotBridge(frames.append, tmp_path, None, None, TurnStopSignal(), 3)
+    bridge.begin("turn-1", "claude-opus-5-5", "high")
+    bridge.mergeable = True
+    bridge.observe({"type": "assistant.message", "data": {"content": "Revenue in 2024 was 10."}})
+    bridge.observe({"type": "user.message", "data": {"messageId": "msg-1", "delivery": "steering"}})
+    bridge.observe({"type": "assistant.message", "data": {"content": "2024: 10, 2025: 12"}})
+    assert await bridge.merge_follow_up(SimpleNamespace(send=send), follow_up) is True
+    bridge.terminal = True
+    bridge.finished.set()
+    bridge.finish()
+    answer = next(frame for frame in frames if frame["type"] == "assistant_message")
+    assert answer["content"] == "2024: 10, 2025: 12"
+
+    failing = CopilotBridge(frames.append, tmp_path, None, None, TurnStopSignal(), 3)
+    failing.begin("turn-3", "claude-opus-5-5", "high")
+    failing.mergeable = True
+    assert await failing.merge_follow_up(SimpleNamespace(send=failing_send), follow_up) is True
+    assert failing.follow_ups[0]["state"] == "failed"
 
 
 @pytest.mark.anyio

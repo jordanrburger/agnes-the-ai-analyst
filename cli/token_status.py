@@ -85,13 +85,42 @@ def days_remaining(token: str, *, now: Optional[datetime] = None) -> Optional[fl
     return (exp - reference).total_seconds() / 86400.0
 
 
-def format_nudge(days_left: float) -> str:
+_SERVICE_ACCOUNT_EMAIL_DOMAIN = "service.local"
+
+
+def service_account_slug(token: Optional[str]) -> Optional[str]:
+    if not token:
+        return None
+    try:
+        import jwt
+
+        payload = jwt.decode(token, options={"verify_signature": False})
+        email = payload.get("email")
+        if not isinstance(email, str):
+            return None
+        slug, _, domain = email.rpartition("@")
+        if slug and domain.lower() == _SERVICE_ACCOUNT_EMAIL_DOMAIN:
+            return slug
+    except Exception:
+        return None
+    return None
+
+
+def service_account_renewal_hint(slug: str) -> str:
+    return (
+        "ask an admin to mint a new token for this service account "
+        f"(agnes admin service-account token {slug} --name <label>)"
+    )
+
+
+def format_nudge(days_left: float, *, service_account: Optional[str] = None) -> str:
     """One-line stderr warning. `days_left` may be negative (already expired)."""
+    action = service_account_renewal_hint(service_account) if service_account else "run `agnes auth login` to renew"
     if days_left <= 0:
-        return "agnes: token has expired — run `agnes auth login` to renew."
+        return f"agnes: token has expired — {action}."
     n = max(1, round(days_left))
     plural = "day" if n == 1 else "days"
-    return f"agnes: token expires in {n} {plural} — run `agnes auth login` to renew."
+    return f"agnes: token expires in {n} {plural} — {action}."
 
 
 def format_status_line(token: str, *, now: Optional[datetime] = None) -> str:
@@ -172,7 +201,7 @@ def maybe_print_nudge(*, now: Optional[datetime] = None) -> bool:
             return False
         import typer
 
-        typer.echo(format_nudge(left), err=True)
+        typer.echo(format_nudge(left, service_account=service_account_slug(token)), err=True)
         _mark_nudged(today)
         return True
     except Exception:

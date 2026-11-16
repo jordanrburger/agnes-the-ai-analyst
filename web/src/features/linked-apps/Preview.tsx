@@ -101,7 +101,9 @@ export function Preview({ server, fetch, draining, chosen, groups, appsPage }: P
       </BuilderSection>
       <BuilderSection number={2} title="Visible to">
         {groups.length > 0 ? (
-          <p className="tw:m-0">{groups.map((group) => group.name).join(', ')}</p>
+          <p className="tw:m-0">
+            {groups.map((group) => group.display_name || group.name).join(', ')}
+          </p>
         ) : (
           <p className="tw:m-0 tw:text-muted-foreground">
             Nobody yet — they would be cataloged and invisible. Grant a group in step 3.
