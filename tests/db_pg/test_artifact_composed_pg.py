@@ -97,7 +97,7 @@ def test_a_dataset_change_publishes_a_new_version_whose_page_differs_only_in_tha
     assert before != after and DATASET_OR_TABLE.sub("", before) == DATASET_OR_TABLE.sub("", after)
     assert '{"phase":"Build","weeks":7}' in after
     reading = _page(aid, 2, "source_key")
-    assert "## Datasets" in reading and '"weeks": 7' in reading and "| Build | 7 |" in reading
+    assert "## Datasets" in reading and '"weeks":7' in reading and "| Build | 7 |" in reading
 
 
 def test_the_look_lock_refuses_every_path_that_changes_design_or_behaviour(state_backend, seeded_app_both, monkeypatch):
@@ -241,9 +241,11 @@ def test_a_reused_part_whose_blob_is_gone_is_restored_and_a_failed_update_leaves
     design = _one(
         "SELECT sha256 FROM artifact_version_parts WHERE artifact_id = :a AND number = 1 AND role = 'design'", a=aid
     )
+    _edit(aid, [{"op": "patch_part", "part": "design", "old": "1.25em", "new": "1.4em"}], key="away")
+    _service().delete_live_version(actor=OWNER, artifact_id=aid, number=1)
     store.delete_object(part_key(aid, design))
 
-    _edit(aid, [{"op": "set_text", "block_id": "b3", "text": "Ten weeks."}], key="reuse")
+    _edit(aid, [{"op": "patch_part", "part": "design", "old": "1.4em", "new": "1.25em"}], key="back")
 
     assert part_key(aid, design) in store.objects
     real = ArtifactPartsPgRepository.record_version
@@ -255,11 +257,11 @@ def test_a_reused_part_whose_blob_is_gone_is_restored_and_a_failed_update_leaves
     changed = {**PARTS, "content": PARTS["content"].replace("six", "seven")}
     with pytest.raises((ArtifactError, sa.exc.OperationalError)):
         ComposedArtifacts(_service()).update(
-            actor=OWNER, artifact_id=aid, raw_parts=changed, base_version=2, title=None, note=None
+            actor=OWNER, artifact_id=aid, raw_parts=changed, base_version=3, title=None, note=None
         )
     assert _one("SELECT count(*) FROM artifact_versions WHERE artifact_id = :a AND state <> 'live'", a=aid) == 0
     monkeypatch.setattr(ArtifactPartsPgRepository, "record_version", staticmethod(real))
-    retried = c.post(f"/api/artifacts/{aid}/versions", json={"base_version": 2, "parts": changed}, headers=tok)
+    retried = c.post(f"/api/artifacts/{aid}/versions", json={"base_version": 3, "parts": changed}, headers=tok)
     assert retried.status_code == 201, retried.text
 
 

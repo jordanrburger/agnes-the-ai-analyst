@@ -868,7 +868,7 @@ def look_lock(
     unlock: bool = typer.Option(False, "--unlock", help="Remove the lock"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Lock the look of the version readers see (owner only); --unlock removes the lock.
+    """Lock the design and script of the version readers see; --unlock removes it.
 
     While locked, every publish that would change the design or behaviour part is refused; text and data edits
     keep working. The lock covers those two parts, not how the page looks.

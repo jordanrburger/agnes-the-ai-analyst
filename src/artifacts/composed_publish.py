@@ -6,7 +6,6 @@ import re
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import sqlalchemy as sa
@@ -122,13 +121,12 @@ def collect_rowless_part(store: Any, key: str) -> bool:
 
 
 def sweep_parts(*, store: Any, grace_seconds: int) -> int:
-    cutoff = datetime.now(UTC) - timedelta(seconds=grace_seconds)
     repo = _repo()
     removed = 0
-    for artifact_id, sha in repo.unreferenced_before(cutoff, SWEEP_BATCH):
+    for artifact_id, sha in repo.unreferenced_before(grace_seconds, SWEEP_BATCH):
         key = part_key(artifact_id, sha)
         try:
-            if repo.collect(artifact_id, sha, cutoff, lambda key=key: store.delete_object(key)):
+            if repo.collect(artifact_id, sha, grace_seconds, lambda key=key: store.delete_object(key)):
                 removed += 1
         except Exception:
             log.exception("artifacts: could not collect the unused part %s", key)

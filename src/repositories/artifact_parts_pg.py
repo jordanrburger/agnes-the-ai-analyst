@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from datetime import datetime
 from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
+_CUTOFF = "clock_timestamp() - make_interval(secs => :grace)"
 _LOCK = sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))")
 _UNREFERENCED = (
     "NOT EXISTS (SELECT 1 FROM artifact_version_parts v "
@@ -22,26 +22,26 @@ class ArtifactPartsPgRepository:
     def __init__(self, engine: Engine):
         self.engine = engine
 
-    def unreferenced_before(self, cutoff: datetime, limit: int) -> list[tuple[str, str]]:
+    def unreferenced_before(self, grace_seconds: int, limit: int) -> list[tuple[str, str]]:
         with self.engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
                     "SELECT artifact_id, sha256 FROM artifact_parts "
-                    f"WHERE claimed_at < :cutoff AND {_UNREFERENCED} ORDER BY claimed_at LIMIT :limit"
+                    f"WHERE claimed_at < {_CUTOFF} AND {_UNREFERENCED} ORDER BY claimed_at LIMIT :limit"
                 ),
-                {"cutoff": cutoff, "limit": limit},
+                {"grace": grace_seconds, "limit": limit},
             ).all()
         return [(str(row[0]), str(row[1])) for row in rows]
 
-    def collect(self, artifact_id: str, sha256: str, cutoff: datetime, delete_blob: Callable[[], None]) -> bool:
+    def collect(self, artifact_id: str, sha256: str, grace_seconds: int, delete_blob: Callable[[], None]) -> bool:
         with self.engine.begin() as conn:
             _lock(conn, artifact_id, sha256)
             row = conn.execute(
                 sa.text(
                     "SELECT 1 FROM artifact_parts WHERE artifact_id = :artifact AND sha256 = :sha "
-                    f"AND claimed_at < :cutoff AND {_UNREFERENCED} FOR UPDATE"
+                    f"AND claimed_at < {_CUTOFF} AND {_UNREFERENCED} FOR UPDATE"
                 ),
-                {"artifact": artifact_id, "sha": sha256, "cutoff": cutoff},
+                {"artifact": artifact_id, "sha": sha256, "grace": grace_seconds},
             ).first()
             if row is None:
                 return False
