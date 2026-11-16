@@ -106,8 +106,6 @@ class IdentityClaimsResponse(BaseModel):
     batches: list[IdentityClaimBatch]
 
 
-
-
 class RequiredGroupRow(BaseModel):
     name: str
     label: str | None = None
