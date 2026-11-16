@@ -35,7 +35,8 @@ link lands in the right tab.
 Both tabs share one row of views: **Everyone**, **My unit**, **Leads**,
 **Agents** and, for an admin with admin rights active, **Needs fixing**; on the
 List it sits above the search, on the Org chart at the top of the chart. On the
-List a view keeps only those people; on the Org chart it opens the way to them. A **Unit** filter (in **Filter**) narrows either tab
+List a view keeps only those people; on the Org chart it opens the way to them. Hover a view to
+see what it holds; the line under the views says what the chosen one shows and what changed. A **Unit** filter (in **Filter**) narrows either tab
 to one unit and below; on the List it also offers **Not in the directory**, the
 accounts the directory does not know yet. Agents are shown on both tabs; turn
 them off with **Agents** in **Display** on the chart, or **Show agents** in the
@@ -71,7 +72,8 @@ and whether agents show. **Expand all** opens branches level by level up to
 about 150 cards, keeps the card you were looking at where it was on screen, and
 then says "Showing N of M people" with **Expand more**. When the chart starts
 from someone else (**Start chart here** in a person's panel), a **From:** chip
-names them and its × goes back to the top.
+names them and its × goes back to the top; **Up to** and their manager's name moves the start one
+level up, so you can climb the line above them a step at a time.
 
 The chart is a canvas, never a page that scrolls sideways: drag it to move
 around, pinch or hold Ctrl (Cmd on a Mac) and scroll to zoom, and use **−**,
@@ -102,8 +104,10 @@ manager, Shift+Up closes an open card and Enter opens the person's panel.
 
 A click on a person's card in the chart, or on a row in the List, opens their
 panel beside it instead of a new page: their unit, title and email, whom they
-report to, who reports to them and who shares their manager, their first
-Responsibilities and Capabilities and the agents they answer for. Click a name in the panel to move
+report to, what colleagues can come to them for (their Responsibilities, right under the
+details, or a line saying they have not written them yet), their Capabilities, who reports
+to them and who shares their manager, and the agents they answer for; **Show N more** opens the
+rest of a list in place. Click a name in the panel to move
 to that person. **Open profile** opens their full page, **Start chart here**
 starts the chart from them (only for someone in the directory), and **Report a
 correction** opens the correction form right there. Esc or × closes the

@@ -49,6 +49,16 @@ vi.mock('../../api/sessionExpiry', () => ({
       )
     if (failing.reveal && path.includes('reveal_offset='))
       return new Response(JSON.stringify({ detail: 'down' }), { status: 500 })
+    if (path.startsWith('/api/directory/person'))
+      return new Response(
+        JSON.stringify({
+          email: 'ceo@x.test',
+          name: 'Ceo',
+          manager: { email: 'board@x.test', name: 'Board Chair', title: 'Chair' },
+          reports: [],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )
     const body = path.startsWith('/api/directory/reporting-lines')
       ? {
           nodes: NODES,
@@ -226,6 +236,30 @@ describe('Reporting lines with a view from one person down', () => {
     )
     expect(await screen.findByText(/1 lead from ceo down/)).toBeTruthy()
     expect(screen.queryByText(/in the company/)).toBeNull()
+  })
+
+  it('offers the way up to the manager of the person it starts from', async () => {
+    const from = vi.fn()
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <ReportingTree
+          show="people"
+          levels={3}
+          from="ceo@x.test"
+          focus={undefined}
+          viewer="ana@x.test"
+          isAdmin={false}
+          onLevels={() => undefined}
+          onFrom={from}
+          onFocus={() => undefined}
+          onFind={() => undefined}
+        />
+      </QueryClientProvider>,
+    )
+    fireEvent.click(await screen.findByRole('button', { name: 'Up to Board Chair' }))
+    expect(from).toHaveBeenCalledWith('board@x.test')
   })
 })
 

@@ -1,4 +1,5 @@
 import { Button } from '@keboola/design'
+import { useQuery } from '@tanstack/react-query'
 import { useEffect, useId, useMemo, useRef, type ReactNode } from 'react'
 import { humanError } from '../../api/errorMessages'
 import { ApiError } from '../../api/errors'
@@ -8,8 +9,8 @@ import { pluralize, pluralWord } from '../../patterns/pluralize'
 import { PersonPicker, type PersonOption } from '../../patterns/PersonPicker'
 import { usePaneSectionTag } from '../../patterns/PaneHost'
 import { SectionCard } from '../../patterns/SectionCard'
-import { peopleApi } from './api'
-import { linesMissing, linesName, type LinesNode } from './model'
+import { peopleApi, personKey } from './api'
+import { linesMissing, linesName, personName, type LinesNode } from './model'
 import { OrgChart, type OrgChartTop } from '../../patterns/OrgChart'
 import {
   EXPAND_CARD_LIMIT,
@@ -106,6 +107,12 @@ export function ReportingTree({
   onFocus: (email: string | undefined) => void
   onFind: (email: string) => void
 }) {
+  const startCard = useQuery({
+    queryKey: personKey(from ?? ''),
+    queryFn: () => peopleApi.person(from ?? ''),
+    enabled: Boolean(from),
+  })
+  const above = startCard.data?.manager ?? undefined
   const findId = useId()
   const sectionTag = usePaneSectionTag()
   const includeAgents = show === 'agents'
@@ -368,6 +375,9 @@ export function ReportingTree({
       <ReportingChartControls
         startLabel={startLabel}
         from={Boolean(from)}
+        up={
+          from && above ? { name: personName(above), onUp: () => onFrom(above.email) } : undefined
+        }
         filter={filter}
         levels={levels}
         agents={includeAgents}

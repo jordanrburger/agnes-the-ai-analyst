@@ -1,3 +1,4 @@
+import { Button } from '@keboola/design'
 import type { ReactNode } from 'react'
 import { DisplayMenu } from '../../patterns/DisplayMenu'
 import { OrgChartChip, OrgChartControls } from '../../patterns/OrgChart'
@@ -24,6 +25,7 @@ export function StartChip({
 export function ReportingChartControls({
   startLabel,
   from,
+  up,
   filter,
   levels,
   agents,
@@ -35,6 +37,7 @@ export function ReportingChartControls({
 }: {
   startLabel: string
   from: boolean
+  up?: { name: string; onUp: () => void }
   filter?: ReactNode
   levels: number
   agents: boolean
@@ -54,6 +57,11 @@ export function ReportingChartControls({
         <>
           {filter}
           {from && <StartChip startLabel={startLabel} fromTop onTop={onTop} />}
+          {up && (
+            <Button variant="invisible" size="small" onClick={up.onUp}>
+              {`Up to ${up.name}`}
+            </Button>
+          )}
         </>
       }
       onExpandAll={onExpandAll}
