@@ -1191,6 +1191,8 @@ class LiveDataService:
         ledger_key = f"artvr-ledger:{artifact['id']}:{self._viewer_id(viewer)}"
         keep = min(50, max(1, int(self.limits.get("viewer_results_per_query", 5) or 5)))
         cap = max(0, int(self.limits.get("max_viewer_cache_bytes_per_reader", VIEWER_CACHE_BYTES_DEFAULT) or 0))
+        if cap:
+            cap = max(cap, int(self.limits.get("max_result_bytes", 0) or 0))
         self.data_repo.lock_viewer_cache(conn, ledger_key)
         try:
             ledger = json.loads(self.cache.kv_get(ledger_key) or "{}").get("items") or []

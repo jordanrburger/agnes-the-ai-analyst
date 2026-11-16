@@ -8,8 +8,10 @@
   own result record, and a panel reads only its own; what one reader of one
   report keeps cached is capped by the new
   `artifacts.limits.max_viewer_cache_bytes_per_reader` (32 MiB by default,
-  editable in `/admin/server-config`, 0 disables), and a result that does not
-  fit is refused on its panel instead of being written. When the coordination
+  never below `max_result_bytes`, editable in `/admin/server-config`, 0
+  disables), and a result that does not fit is refused on its panel instead
+  of being written. An instance that has raised `max_result_bytes` or
+  `max_rows_per_query` should raise this cap with them. When the coordination
   backend does not answer, the report's data requests answer
   `503 viewer_data_unavailable` instead of a server error. Readers recompute
   their data once after the upgrade.

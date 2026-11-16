@@ -8551,8 +8551,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "default": 33554432,
                     "hint": (
                         "Bytes of per-reader results one reader of one artifact may hold in the cache, retained "
-                        "earlier results included; a result that does not fit is refused. 0 disables the cap. "
-                        "Read per call."
+                        "earlier results included; a result that does not fit is refused. Never below "
+                        "max_result_bytes, so one allowed result always fits. 0 disables the cap. Read per call."
                     ),
                 },
                 "action_approval_ttl_seconds": {

@@ -943,10 +943,14 @@ off, while the (immutable) bundle keeps saying what it said.
   live once, in that result's record, so a read of one query fetches that
   query's rows and no other's. Everything one reader of one artifact keeps
   there, earlier results kept for inspection included, is capped by
-  `artifacts.limits.max_viewer_cache_bytes_per_reader`: a refresh first lets
-  go of the oldest results no current entry points at, and a result that
-  still does not fit is not written; its panel shows the reason, with the
-  previous rows when they are still held. When the coordination backend does
+  `artifacts.limits.max_viewer_cache_bytes_per_reader`, never less than
+  `max_result_bytes`, so one result the instance allows always fits: a
+  refresh first lets go of the oldest results no current entry points at,
+  and a result that still does not fit is not written. Only that query is
+  refused, the queries later in the manifest first; its panel shows the
+  reason, with the previous rows when they are still held. An instance that
+  raises `max_result_bytes` or `max_rows_per_query` raises this cap with
+  them. When the coordination backend does
   not answer, a viewer data read or refresh answers
   `503 viewer_data_unavailable`.
 
@@ -1265,7 +1269,7 @@ instance limit lifts every query that names no limit of its own:
 | queries all readers' refreshes run at once in one server process (`viewer_query_concurrency_total`, 1 to 64) | 8 |
 | filtered runs per data identity per hour, all artifacts (`max_filtered_runs_per_identity_per_hour`) | 300 |
 | filtered results one artifact may keep cached (`max_filtered_cache_bytes_per_artifact`) | 32 MiB |
-| per-reader results one reader of one artifact may keep cached, earlier results included (`max_viewer_cache_bytes_per_reader`, 0 disables) | 32 MiB |
+| per-reader results one reader of one artifact may keep cached, earlier results included (`max_viewer_cache_bytes_per_reader`, never below `max_result_bytes`, 0 disables) | 32 MiB |
 | floor under the author-set cadence (`min_refresh_interval_s`) | 60s |
 | cadence when the artifact sets none (`default_refresh_interval_s`) | 3600s |
 
