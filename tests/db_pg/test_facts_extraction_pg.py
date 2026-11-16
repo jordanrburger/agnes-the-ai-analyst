@@ -231,6 +231,7 @@ def _stream(*facts: dict) -> str:
 def _run(extractor, **kwargs):
     from connectors.sharepoint.facts_extraction import run_facts_extraction
 
+    kwargs.setdefault("transport", "sync")
     return run_facts_extraction(CONNECTION_ID, extractor=extractor, **kwargs)
 
 
