@@ -284,6 +284,31 @@
   margin: 20px auto 0;
 }
 
+.landing-hero__brief {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  max-width: 640px;
+  margin-inline: auto;
+}
+
+.landing-hero__brief .fact-line {
+  font-size: var(--fs-17, 17px);
+  line-height: var(--lhr-17, 1.45);
+  color: var(--ds-text-primary);
+  text-wrap: balance;
+}
+
+.landing-hero__brief-meta {
+  margin: 0;
+  text-align: center;
+  font-size: var(--fs-13, 13px);
+  line-height: var(--lhr-13, 1.4);
+  color: var(--ds-text-secondary, var(--ds-text-muted));
+}
+
 .landing-hero__eyebrow {
   margin: 0;
   text-align: center;

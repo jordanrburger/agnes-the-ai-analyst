@@ -133,6 +133,7 @@ interface MonitoringSurface {
   matches: (pin: HomePin) => boolean
   tracks: (pin: HomePin) => boolean
   attention: (pin: HomePin) => boolean
+  lastCheckedAt?: string
   matchesSearch: (pin: HomePin) => boolean
   decoration: (pin: HomePin) => ReactNode
   describeFinding: (findingId: string) => { name: string; headline: string } | undefined
@@ -487,6 +488,11 @@ export function MonitoringHome({
   const surface: MonitoringSurface = {
     matches: () => true,
     tracks: (pin) => forPin(pin).length > 0,
+    lastCheckedAt: (brief.data?.data ?? [])
+      .map((set) => set.evaluation?.result?.evaluated_at)
+      .filter((at): at is string => !!at)
+      .sort()
+      .at(-1),
     attention: (pin) =>
       forPin(pin).some(
         (entry) =>

@@ -179,11 +179,13 @@ export function NeedItemRow({
   now,
   opensRow = false,
   next = false,
+  lines = 1,
 }: {
   item: DayItem
   now: Date
   opensRow?: boolean
   next?: boolean
+  lines?: 1 | 2
 }) {
   const openDay = useOpenDayItem()
   const target =
@@ -201,7 +203,7 @@ export function NeedItemRow({
         mark={<TimeColumn start={item.start} end={item.end} live={!!join} allDay={item.allDay} />}
         title={item.title}
         sub={item.context}
-        clamp={1}
+        clamp={lines}
         meta={fact ? <FactBadge fact={fact} /> : undefined}
         action={
           join || prepare ? (
@@ -232,7 +234,7 @@ export function NeedItemRow({
         mark={<IssueStage stage={item.stage} label={STAGE_WORD[item.stage]} />}
         title={item.title}
         sub={sub.filter(Boolean).join(' · ')}
-        clamp={1}
+        clamp={lines}
         meta={fact ? <FactBadge fact={fact} /> : undefined}
         {...target}
         action={item.stage === 'in_review' ? undefined : <HelpButton task={item} />}
@@ -256,7 +258,7 @@ export function NeedItemRow({
         mark={mark}
         title={item.title}
         sub={item.context}
-        clamp={1}
+        clamp={lines}
         action={action}
       />
     ) : (
@@ -265,7 +267,7 @@ export function NeedItemRow({
         mark={mark}
         title={item.title}
         sub={item.context}
-        clamp={1}
+        clamp={lines}
         action={action}
       />
     )
@@ -287,7 +289,7 @@ export function NeedItemRow({
         mark={mark}
         title={item.title}
         sub={item.context}
-        clamp={1}
+        clamp={lines}
         trailing={chevron}
       />
     )
@@ -299,7 +301,7 @@ export function NeedItemRow({
       mark={mark}
       title={item.title}
       sub={item.context}
-      clamp={1}
+      clamp={lines}
       action={action}
     />
   ) : (
@@ -308,7 +310,7 @@ export function NeedItemRow({
       mark={mark}
       title={item.title}
       sub={item.context}
-      clamp={1}
+      clamp={lines}
       action={action}
     />
   )

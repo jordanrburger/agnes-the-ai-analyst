@@ -92,7 +92,7 @@ function Rows({ rows, now, label }: { rows: UpNextRow[]; now: Date; label: strin
   return (
     <LandingList label={label} actions="hover">
       {rows.map(({ item }, index) => (
-        <NeedItemRow key={item.id} item={item} now={now} opensRow next={index === 0} />
+        <NeedItemRow key={item.id} item={item} now={now} opensRow next={index === 0} lines={2} />
       ))}
     </LandingList>
   )
