@@ -112,6 +112,7 @@ _REASONS: dict[str, str] = {
     "issue_responder": "Your group responds to this report",
     "issue_responder_reply": "Your group responds to this report",
     "issue_connector_paused": "You are an admin on this instance",
+    "monitoring_finding": "You follow this indicator",
 }
 NEEDS_YOU_KINDS: frozenset[str] = frozenset(
     {
@@ -145,6 +146,7 @@ NEEDS_YOU_KINDS: frozenset[str] = frozenset(
         "issue_connector_paused",
         "issue_awaiting_reply",
         "semantic_sync_prune_skipped",
+        "monitoring_finding",
     }
 )
 NOTIFICATION_SECTIONS: tuple[str, ...] = ("needs_you", "updates")

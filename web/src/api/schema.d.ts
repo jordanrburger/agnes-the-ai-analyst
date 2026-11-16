@@ -22447,6 +22447,214 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/monitoring/brief": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["brief_api_v1_monitoring_brief_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/monitoring/deliveries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["delivered_api_v1_monitoring_deliveries_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/monitoring/evaluations/{evaluation_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_evaluation_api_v1_monitoring_evaluations__evaluation_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/monitoring/findings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["findings_api_v1_monitoring_findings_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/monitoring/findings/{finding_id}/acknowledge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["acknowledge_api_v1_monitoring_findings__finding_id__acknowledge_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/monitoring/findings/{finding_id}/snooze": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["snooze_api_v1_monitoring_findings__finding_id__snooze_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/monitoring/indicators/{indicator_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["delete_indicator_api_v1_monitoring_indicators__indicator_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/monitoring/selection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_selection_api_v1_monitoring_selection_get"];
+        put: operations["update_selection_api_v1_monitoring_selection_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/monitoring/sets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_sets_api_v1_monitoring_sets_get"];
+        put?: never;
+        post: operations["create_set_api_v1_monitoring_sets_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/monitoring/sets/{set_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_set_api_v1_monitoring_sets__set_id__get"];
+        put: operations["update_set_api_v1_monitoring_sets__set_id__put"];
+        post?: never;
+        delete: operations["delete_set_api_v1_monitoring_sets__set_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/monitoring/sets/{set_id}/evaluate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["evaluate_api_v1_monitoring_sets__set_id__evaluate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/monitoring/sets/{set_id}/indicators": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["create_indicator_api_v1_monitoring_sets__set_id__indicators_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/monitoring/sets/{set_id}/indicators/{indicator_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["update_indicator_api_v1_monitoring_sets__set_id__indicators__indicator_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/own-schedules": {
         parameters: {
             query?: never;
@@ -26393,7 +26601,6 @@ export interface components {
             };
             studio_enabled: boolean;
             sync_cycle_minutes: number;
-            table_connection_edit_enabled: boolean;
             table_retirement_enabled: boolean;
         };
         AdminTokenItem: {
@@ -28725,6 +28932,11 @@ export interface components {
             name: string;
             user_id: string;
         };
+        ArtifactSource: {
+            artifact_id: string;
+            kind: "artifact";
+            query_name: string;
+        };
         ArtifactSpaceRef: {
             id: string;
             title: string;
@@ -29654,6 +29866,10 @@ export interface components {
             quote_only: boolean;
             renew_access_id?: string | null;
             sharing?: string[];
+        };
+        CadenceInput: {
+            schedule: string;
+            timezone: string;
         };
         CancelOut: {
             already_finished: boolean;
@@ -30902,6 +31118,7 @@ export interface components {
             granted_at?: string | null;
             granted_by: string;
             id: string;
+            label?: string | null;
             name?: string | null;
             role: string;
             type: "user" | "group";
@@ -31747,6 +31964,11 @@ export interface components {
             reason?: string | null;
             ref_id: string;
         };
+        ContextInput: {
+            artifact_ids?: string[];
+            collection_ids?: string[];
+            text: string;
+        };
         ContextPolicyBody: {
             allowed_kinds?: ("mcp_connection" | "skill" | "plugin" | "data_package" | "table" | "collection" | "file" | "memory_note" | "instructions")[] | null;
             approval_required: boolean;
@@ -31913,6 +32135,7 @@ export interface components {
         ConversationalAgentRequest: {
             connections?: string[];
             description?: string | null;
+            greeting?: string | null;
             instructions?: string | null;
             key: string;
             knowledge?: string[];
@@ -33440,6 +33663,14 @@ export interface components {
         DeletedCount: {
             deleted: number;
         };
+        DeliveryInput: {
+            client_id: string;
+            findings: components["schemas"]["DeliveryItem"][];
+        };
+        DeliveryItem: {
+            attention_revision: number;
+            finding_id: string;
+        };
         DeliveryTestResult: {
             duration_ms?: number | null;
             error?: string | null;
@@ -34101,6 +34332,9 @@ export interface components {
             request_id: string | null;
             title: string;
             tone: "gone" | "locked" | "broken" | "wait";
+        };
+        EvaluateInput: {
+            request_id?: string | null;
         };
         EventWebhookOut: {
             configured: boolean;
@@ -35565,6 +35799,7 @@ export interface components {
             types: components["schemas"]["GraphTypeCount"][];
         };
         GroupBrief: {
+            directory_name?: string | null;
             display_name: string;
             id: string;
             is_system: boolean;
@@ -35579,6 +35814,7 @@ export interface components {
             created_at?: string | null;
             created_by?: string | null;
             description?: string | null;
+            directory_name?: string | null;
             display_name: string;
             grant_count: number;
             id: string;
@@ -35935,6 +36171,7 @@ export interface components {
             agents: boolean;
             artifacts: boolean;
             guided_add: boolean;
+            monitored_indicators: boolean;
         };
         HomePin: {
             artifact_id: string;
@@ -36061,6 +36298,27 @@ export interface components {
             oldest_pending_at: string | null;
             pending_bytes: number;
             pending_rows: number;
+        };
+        IndicatorAssessment: {
+            evidence?: string[];
+            explanation: string;
+            headline: string;
+            indicator_id: string;
+            material_change: boolean;
+            material_change_reason: string;
+            severity: "info" | "warning" | "critical";
+            status: "attention" | "okay" | "unknown";
+        };
+        IndicatorInput: {
+            name: string;
+            position: number;
+            source: components["schemas"]["MetricSource"] | components["schemas"]["ArtifactSource"];
+        };
+        IndicatorUpdate: {
+            name: string;
+            position: number;
+            revision: number;
+            source?: (components["schemas"]["MetricSource"] | components["schemas"]["ArtifactSource"]) | null;
         };
         IngestStatusResponse: {
             batches_last_24h: number;
@@ -36405,6 +36663,7 @@ export interface components {
             resolution_note?: string | null;
             resolved_at?: string | null;
             resolved_by?: string | null;
+            responder?: components["schemas"]["IssueResponderRef"] | null;
             screenshot_expected: boolean;
             screenshot_path?: string | null;
             session_analysis_conversations?: components["schemas"]["SessionAnalysisConversation"][] | null;
@@ -36631,6 +36890,7 @@ export interface components {
             resolution_note?: string | null;
             resolved_at?: string | null;
             resolved_by?: string | null;
+            responder?: components["schemas"]["IssueResponderRef"] | null;
             screenshot_expected: boolean;
             screenshot_path?: string | null;
             source_surface: string;
@@ -39074,6 +39334,10 @@ export interface components {
             slug: string;
             title: string;
         };
+        MetricSource: {
+            kind: "metric";
+            metric_id: string;
+        };
         MetricWaitingOut: {
             findings: components["schemas"]["WaitingFindingOut"][];
             metric_id: string;
@@ -39117,6 +39381,186 @@ export interface components {
             items: components["schemas"]["ModerationVerificationRequestItem"][];
             limit: number;
             total: number;
+        };
+        MonitoringBriefOut: {
+            attention_count: number;
+            data: components["schemas"]["MonitoringSetOut"][];
+            findings: components["schemas"]["MonitoringFindingOut"][];
+            has_more: boolean;
+            new_count: number;
+            next_cursor: string | null;
+            origin: "server";
+            selected_count: number;
+            total: number;
+        };
+        MonitoringCadenceOut: {
+            schedule: string;
+            timezone: string;
+        };
+        MonitoringCapabilitiesOut: {
+            evaluate: boolean;
+            manage: boolean;
+        };
+        MonitoringContextOut: {
+            artifact_ids?: string[];
+            collection_ids?: string[];
+            text: string;
+        };
+        MonitoringDeliveryOut: {
+            delivered: number;
+        };
+        MonitoringEnqueuedOut: {
+            evaluation_id: string;
+            job_id?: string | null;
+        };
+        MonitoringEvaluationOut: {
+            config_revision: number;
+            created_at: string;
+            data_stale: boolean;
+            error_code?: string | null;
+            finished_at?: string | null;
+            id: string;
+            outdated: boolean;
+            result?: components["schemas"]["MonitoringResultOut"] | null;
+            set_id: string;
+            started_at?: string | null;
+            status: "queued" | "running" | "succeeded" | "failed" | "superseded" | "cancelled";
+        };
+        MonitoringEvidenceOut: {
+            id: string;
+            kind: string;
+            refreshed_at?: string | null;
+            source?: components["schemas"]["MonitoringSourceOut"] | null;
+            title?: string | null;
+        };
+        MonitoringFindingOut: {
+            acknowledged?: boolean | null;
+            attention_revision: number;
+            created_at: string;
+            delivered?: boolean | null;
+            evaluation_id: string;
+            evidence: string[];
+            explanation: string;
+            headline: string;
+            id: string;
+            indicator_id: string;
+            new?: boolean | null;
+            resolved_at?: string | null;
+            set_id: string;
+            severity: string;
+            snoozed?: boolean | null;
+            snoozed_until?: string | null;
+            status: "open" | "resolved";
+            updated_at: string;
+            version: number;
+        };
+        MonitoringFindingPageOut: {
+            data: components["schemas"]["MonitoringFindingOut"][];
+            has_more: boolean;
+            next_cursor: string | null;
+            total: number;
+        };
+        MonitoringFindingStateOut: {
+            acknowledged_revision: number;
+            finding_id: string;
+            snoozed_revision?: number | null;
+            snoozed_until?: string | null;
+            updated_at: string;
+            user_id: string;
+        };
+        MonitoringIndicatorOut: {
+            config_revision: number;
+            created_at: string;
+            id: string;
+            name: string;
+            position: number;
+            set_id: string;
+            source: components["schemas"]["MonitoringSourceOut"];
+            updated_at: string;
+        };
+        MonitoringObservationOut: {
+            error?: string | null;
+            evidence?: string[];
+            indicator_id: string;
+            name: string;
+            period?: string | null;
+            previous?: number | null;
+            refreshed_at?: string | null;
+            series?: components["schemas"]["MonitoringSeriesPointOut"][];
+            source: components["schemas"]["MonitoringSourceOut"];
+            status: "ready" | "stale" | "unavailable";
+            target?: number | null;
+            unit?: string | null;
+            value?: number | null;
+            verification?: components["schemas"]["MonitoringVerificationOut"] | null;
+        };
+        MonitoringResultOut: {
+            agent_id: string;
+            assessments: components["schemas"]["IndicatorAssessment"][];
+            evaluated_at: string;
+            evidence: components["schemas"]["MonitoringEvidenceOut"][];
+            observations: components["schemas"]["MonitoringObservationOut"][];
+            summary: string;
+        };
+        MonitoringSeriesPointOut: {
+            period: string;
+            value: number;
+        };
+        MonitoringSetOut: {
+            agent_id?: string | null;
+            cadence: components["schemas"]["MonitoringCadenceOut"];
+            capabilities: components["schemas"]["MonitoringCapabilitiesOut"];
+            config_revision: number;
+            context?: components["schemas"]["MonitoringContextOut"] | null;
+            created_at: string;
+            current_evaluation_id?: string | null;
+            enabled: boolean;
+            evaluation?: components["schemas"]["MonitoringEvaluationOut"] | null;
+            following_set?: boolean | null;
+            group_ids: string[];
+            id: string;
+            indicators?: components["schemas"]["MonitoringIndicatorOut"][];
+            latest_evaluation?: components["schemas"]["MonitoringEvaluationOut"] | null;
+            name: string;
+            next_due_at?: string | null;
+            owner_user_id: string;
+            scope: "personal" | "shared";
+            updated_at: string;
+            url: string;
+        };
+        MonitoringSetPageOut: {
+            data: components["schemas"]["MonitoringSetOut"][];
+            has_more: boolean;
+            next_cursor: string | null;
+            total: number;
+        };
+        MonitoringSourceOut: {
+            artifact_id?: string | null;
+            home_pin_id?: string | null;
+            key?: string | null;
+            kind: "metric" | "artifact" | "usage";
+            metric_id?: string | null;
+            query_name?: string | null;
+            stale_after_s?: number | null;
+        };
+        MonitoringVerificationOut: {
+            approved_by_email?: string | null;
+            certified_by_email?: string | null;
+            certified_query_slug?: string | null;
+            certified_query_title?: string | null;
+            check_health?: string | null;
+            checked_at?: string | null;
+            data_as_of?: string | null;
+            definition_approved?: boolean | null;
+            expires_at?: string | null;
+            kind?: string | null;
+            last_check_at?: string | null;
+            metric_id?: string | null;
+            metric_name?: string | null;
+            number_verified?: boolean | null;
+            reason?: string | null;
+            result_id?: string | null;
+            status: string;
         };
         MoveFileBody: {
             target_collection_id: string;
@@ -40667,6 +41111,7 @@ export interface components {
         PolicyGroupPreview: {
             error?: string | null;
             group: string;
+            label?: string | null;
             row_verdict?: ("all_rows" | "no_rows" | "some_rows") | null;
             rows_visible?: number | null;
         };
@@ -41880,11 +42325,13 @@ export interface components {
         };
         RequiredGroup: {
             found: boolean;
+            label?: string | null;
             members: number;
             name: string;
         };
         RequiredGroupRow: {
             found: boolean;
+            label?: string | null;
             members: number;
             name: string;
         };
@@ -42069,6 +42516,9 @@ export interface components {
             restored_from_id: string | null;
             source: "manual" | "proposal" | "rollback" | "import";
             text: string;
+        };
+        RevisionInput: {
+            attention_revision: number;
         };
         RevisionList: {
             agent_id: string;
@@ -42820,6 +43270,15 @@ export interface components {
             section?: components["schemas"]["SectionEntry"] | null;
             source_sha256?: string | null;
             title: string;
+        };
+        SelectionInput: {
+            indicator_id?: string | null;
+            selected: boolean;
+            set_id?: string | null;
+        };
+        SelectionOut: {
+            indicator_ids: string[];
+            set_ids: string[];
         };
         SelfAuditResponse: {
             limit: number;
@@ -43652,6 +44111,7 @@ export interface components {
         ServiceProblem: {
             body?: string | null;
             key: string;
+            run_failure: boolean;
             title: string;
         };
         ServiceProblemsReport: {
@@ -44116,6 +44576,15 @@ export interface components {
             } | null;
             value: string;
         };
+        SetInput: {
+            agent_id?: string | null;
+            cadence?: components["schemas"]["CadenceInput"];
+            context?: components["schemas"]["ContextInput"];
+            enabled: boolean;
+            group_ids?: string[];
+            name: string;
+            scope: "personal" | "shared";
+        };
         SetPasswordRequest: {
             password: string;
         };
@@ -44137,6 +44606,16 @@ export interface components {
             } | null;
             remove_group_ids?: string[] | null;
             users?: components["schemas"]["ShareUser"][] | null;
+        };
+        SetUpdate: {
+            agent_id?: string | null;
+            cadence?: components["schemas"]["CadenceInput"];
+            context?: components["schemas"]["ContextInput"];
+            enabled: boolean;
+            group_ids?: string[];
+            name: string;
+            revision: number;
+            scope: "personal" | "shared";
         };
         SettingChangeOut: {
             added?: string[] | null;
@@ -44502,6 +44981,7 @@ export interface components {
         ShareTargetResponse: {
             id: string;
             is_everyone: boolean;
+            key?: string | null;
             name: string;
         };
         ShareUser: {
@@ -44841,6 +45321,10 @@ export interface components {
         SnapshotOut: {
             created_at: string;
             name: string;
+        };
+        SnoozeInput: {
+            attention_revision: number;
+            until: string;
         };
         SourceCertificate: {
             auth_method?: string | null;
@@ -111754,6 +112238,7 @@ export interface operations {
             query?: {
                 session_id?: string | null;
                 agent_id?: string | null;
+                limit?: number;
             };
             header?: {
                 authorization?: string | null;
@@ -123558,6 +124043,772 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SharedFileResponse"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    brief_api_v1_monitoring_brief_get: {
+        parameters: {
+            query?: {
+                query?: string;
+                limit?: number;
+                cursor?: string | null;
+                client_id?: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MonitoringBriefOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delivered_api_v1_monitoring_deliveries_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeliveryInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MonitoringDeliveryOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_evaluation_api_v1_monitoring_evaluations__evaluation_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                evaluation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MonitoringEvaluationOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    findings_api_v1_monitoring_findings_get: {
+        parameters: {
+            query?: {
+                set_id?: string | null;
+                finding_id?: string | null;
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MonitoringFindingPageOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    acknowledge_api_v1_monitoring_findings__finding_id__acknowledge_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                finding_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevisionInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MonitoringFindingStateOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    snooze_api_v1_monitoring_findings__finding_id__snooze_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                finding_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SnoozeInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MonitoringFindingStateOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_indicator_api_v1_monitoring_indicators__indicator_id__delete: {
+        parameters: {
+            query: {
+                revision: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                indicator_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_selection_api_v1_monitoring_selection_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SelectionOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_selection_api_v1_monitoring_selection_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SelectionInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SelectionOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_sets_api_v1_monitoring_sets_get: {
+        parameters: {
+            query?: {
+                query?: string;
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MonitoringSetPageOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_set_api_v1_monitoring_sets_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MonitoringSetOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_set_api_v1_monitoring_sets__set_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                set_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MonitoringSetOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_set_api_v1_monitoring_sets__set_id__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                set_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetUpdate"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MonitoringSetOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_set_api_v1_monitoring_sets__set_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                set_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    evaluate_api_v1_monitoring_sets__set_id__evaluate_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                set_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EvaluateInput"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MonitoringEnqueuedOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_indicator_api_v1_monitoring_sets__set_id__indicators_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                set_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IndicatorInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MonitoringIndicatorOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_indicator_api_v1_monitoring_sets__set_id__indicators__indicator_id__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                set_id: string;
+                indicator_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IndicatorUpdate"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MonitoringIndicatorOut"];
                 };
             };
             401: {

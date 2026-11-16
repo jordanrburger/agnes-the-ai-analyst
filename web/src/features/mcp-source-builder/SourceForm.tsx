@@ -384,7 +384,10 @@ function AccessSection({
     )
   const partial = partialGroupIds
     .filter((id) => !groupIds.includes(id))
-    .map((id) => groups?.find((group) => group.id === id)?.name ?? id)
+    .map((id) => {
+      const group = groups?.find((candidate) => candidate.id === id)
+      return group ? group.display_name || group.name : id
+    })
   const summary = groupIds.length
     ? accessUnsaved
       ? `${pluralize(groupIds.length, 'group')}, Member Access off`
@@ -423,7 +426,12 @@ function AccessSection({
             rows={groups}
             term={term}
             noun={GROUPS}
-            matches={(group, t) => matchesAllTerms(`${group.name} ${group.description ?? ''}`, t)}
+            matches={(group, t) =>
+              matchesAllTerms(
+                `${group.display_name || group.name} ${group.name} ${group.description ?? ''}`,
+                t,
+              )
+            }
           >
             {(visible, state) =>
               state === 'nothing_found' ? (
@@ -434,7 +442,7 @@ function AccessSection({
                   return (
                     <BuilderItem
                       key={group.id}
-                      title={group.name}
+                      title={group.display_name || group.name}
                       actions={
                         <Button
                           variant={added ? 'primary' : 'secondary'}

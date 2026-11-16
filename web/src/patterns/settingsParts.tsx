@@ -388,7 +388,9 @@ function ChecksControl({ item, id, value, disabled, onChange }: ControlProps) {
   const list = explicit.length ? explicit : asList(item.implicitValue ?? null)
   const options = item.options ?? []
   const filtering = options.length > QUICK_FILTER_THRESHOLD
-  const shown = filtering ? options.filter((o) => matchesAllTerms(o.label, query)) : options
+  const shown = filtering
+    ? options.filter((o) => matchesAllTerms([o.label, o.description ?? '', o.value], query))
+    : options
   return (
     <div className="settings__control-stack">
       {filtering && (

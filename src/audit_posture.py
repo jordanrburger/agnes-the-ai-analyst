@@ -55,6 +55,17 @@ from __future__ import annotations
 MUTATING = ("POST", "PUT", "PATCH", "DELETE")
 
 POSTURE: dict[str, str] = {
+    "POST /api/v1/monitoring/sets": "monitoring.set_saved",
+    "PUT /api/v1/monitoring/sets/{set_id}": "monitoring.set_saved",
+    "DELETE /api/v1/monitoring/sets/{set_id}": "monitoring.set_deleted",
+    "POST /api/v1/monitoring/sets/{set_id}/indicators": "monitoring.indicator_saved",
+    "PUT /api/v1/monitoring/sets/{set_id}/indicators/{indicator_id}": "monitoring.indicator_saved",
+    "DELETE /api/v1/monitoring/indicators/{indicator_id}": "monitoring.indicator_deleted",
+    "PUT /api/v1/monitoring/selection": "monitoring.selection_changed",
+    "POST /api/v1/monitoring/sets/{set_id}/evaluate": "monitoring.evaluation_requested",
+    "POST /api/v1/monitoring/findings/{finding_id}/acknowledge": "monitoring.finding_acknowledged",
+    "PUT /api/v1/monitoring/findings/{finding_id}/snooze": "monitoring.finding_snoozed",
+    "POST /api/v1/monitoring/deliveries": "monitoring.findings_delivered",
     "POST /api/v1/computers": "computer.create",
     "POST /api/v1/computers/{computer_id}/start": "computer.start",
     "POST /api/v1/computers/{computer_id}/hibernate": "computer.hibernate",
@@ -1587,6 +1598,12 @@ EXEMPT_REASONS: frozenset[str] = frozenset(
 )
 
 READ_POSTURE: dict[str, str] = {
+    "GET /api/v1/monitoring/sets": "monitoring.read",
+    "GET /api/v1/monitoring/sets/{set_id}": "monitoring.read",
+    "GET /api/v1/monitoring/selection": "monitoring.read",
+    "GET /api/v1/monitoring/brief": "monitoring.read",
+    "GET /api/v1/monitoring/evaluations/{evaluation_id}": "monitoring.read",
+    "GET /api/v1/monitoring/findings": "monitoring.read",
     "GET /api/v1/computers": "exempt:self",
     "GET /api/v1/computers/{computer_id}": "exempt:self",
     "GET /api/v1/computers/{computer_id}/files": "exempt:self",
@@ -3164,6 +3181,8 @@ def declared_read_action(method: str, path_template: str, *, posture: dict[str, 
 # ---------------------------------------------------------------------------
 
 JOB_POSTURE: dict[str, str] = {
+    "monitoring-evaluate": "job.run",
+    "monitoring-sweep": "job.run",
     # Every kind here reuses the generic `job.run` row `dispatch_job` already
     # writes for every execution (params carry `kind`) -- no handler below
     # writes a second, kind-specific row of its own, so there is nothing
@@ -3352,6 +3371,21 @@ JOB_POSTURE: dict[str, str] = {
 # directives with no server round-trip at all -- those reuse the generic
 # `mcp.tool_call` action instead, per the "Supplements" shape.
 MCP_TOOL_POSTURE: dict[str, str] = {
+    "monitoring_sets": "monitoring.read",
+    "monitoring_set_get": "monitoring.read",
+    "monitoring_set_save": "monitoring.set_saved",
+    "monitoring_set_delete": "monitoring.set_deleted",
+    "monitoring_indicator_save": "monitoring.indicator_saved",
+    "monitoring_indicator_delete": "monitoring.indicator_deleted",
+    "monitoring_selection": "monitoring.read",
+    "monitoring_follow": "monitoring.selection_changed",
+    "monitoring_brief": "monitoring.read",
+    "monitoring_evaluate": "monitoring.evaluation_requested",
+    "monitoring_evaluation": "monitoring.read",
+    "monitoring_findings": "monitoring.read",
+    "monitoring_acknowledge": "monitoring.finding_acknowledged",
+    "monitoring_snooze": "monitoring.finding_snoozed",
+    "monitoring_delivered": "monitoring.findings_delivered",
     "server_info": "exempt:health",  # primary call is GET /api/health
     "catalog": "catalog.list",
     "collections_list": "exempt:ui_support",
@@ -3433,6 +3467,11 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "agent_exchange_withdraw": "agent.exchange.withdraw",
     "hand_off_to_agent": "agent.handoff.start",
     "agent_handoffs_list": "exempt:self",
+    "agent_handoff_chains_list": "exempt:self",
+    "agent_handoff_chain_get": "exempt:self",
+    "agent_handoff_chain_stop": "agent.handoff.stop",
+    "agent_handoff_deny": "agent.handoff.deny",
+    "approval_level_get": "exempt:self",
     "task_wait": "agent.task.wait",
     "my_schedules_list": "exempt:self",
     "my_schedule_set": "agent_schedules.self_set",

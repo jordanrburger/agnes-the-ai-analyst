@@ -1968,11 +1968,6 @@
       "count": 1,
       "reason": "Written before the principle: server errors show in one form-level message, not at the field."
     },
-    "features/admin-tables/PolicyPreview.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: server errors show in one form-level message, not at the field."
-    },
     "features/artifact-detail/CommentsSection.tsx": {
       "kind": "debt",
       "count": 1,

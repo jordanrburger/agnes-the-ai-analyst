@@ -2070,6 +2070,26 @@ def _rollback_new_service_token(repo, app_id: str, new_token_id: str, previous_t
     repo.update(app_id, service_token_id=previous_token_id)
 
 
+_HOST_MEMORY_RECLAIM_ATTEMPTS = 3
+
+
+def _up_with_host_memory_reclaim(slug: str, spec: dict, config_json: dict) -> None:
+    from app.chat.manager import reclaim_paused_sandbox_from_thread
+
+    attempts = 0
+    while True:
+        try:
+            _runner().up(slug, spec, config_json)
+            return
+        except RunnerError as exc:
+            if exc.status_code != 503 or exc.detail != "host_memory_capacity_exceeded":
+                raise
+            attempts += 1
+            if attempts > _HOST_MEMORY_RECLAIM_ATTEMPTS or not reclaim_paused_sandbox_from_thread():
+                raise
+            logger.info("data app %s: freed a paused chat sandbox to make room, retrying", slug)
+
+
 def redeploy_current(row: dict) -> None:
     """Mint a fresh service token, build the runtime spec/config off
     ``row`` as it stands (i.e. whatever ``agnes-live`` currently points at
@@ -2167,7 +2187,7 @@ def redeploy_current(row: dict) -> None:
         raise
 
     try:
-        _runner().up(slug, spec, config_json)
+        _up_with_host_memory_reclaim(slug, spec, config_json)
     except (RunnerUnavailable, RunnerError) as exc:
         _rollback_new_service_token(repo, row["id"], new_token_id, previous_token_id)
         _revoke_quietly(git_token_id)
@@ -4510,26 +4530,24 @@ async def get_data_app_readiness(slug: str, request: Request, response: Response
     # Subdomain-mode poll: let THIS app's own origin read the answer.
     response.headers.update(_readiness_cors_headers(request, slug))
 
+    state, ready = await run_in_threadpool(settle_readiness, row)
+    return {"state": state, "ready": ready}
+
+
+def settle_readiness(row: dict) -> tuple[str, bool]:
     state = row["state"]
     ready = False
     if state in ("running", "deploying"):
         try:
-            # Offloaded like every other sidecar call: this endpoint is the
-            # one the holding page polls on a cadence, so a slow-to-answer
-            # runner would otherwise stall the loop once per poll, per waking
-            # app.
-            status = await run_in_threadpool(_runner().status, slug)
-            ready = bool(status.get("ready"))
+            ready = bool(_runner().status(row["slug"]).get("ready"))
         except (RunnerUnavailable, RunnerError):
             ready = False
-
     if state == "deploying" and ready:
         data_apps_repo().set_state(row["id"], "running")
         state = "running"
     if ready:
-        await run_in_threadpool(_finish_pending_deployment, row)
-
-    return {"state": state, "ready": ready}
+        _finish_pending_deployment(row)
+    return state, ready
 
 
 # Actions apps-runner may report through `record_runner_event` below — a

@@ -1189,6 +1189,7 @@ def _agent_schedules_enabled() -> bool:
 # Full queued-vs-stays-HTTP classification of every scheduler row:
 # docs/jobs-classification.md.
 _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
+    "monitoring-sweep": {"kind": "monitoring-sweep", "idempotency_key": "monitoring-sweep"},
     "data-refresh": {"kind": "data-refresh", "idempotency_key": "sync"},
     "marketplaces": {"kind": "marketplaces-sync", "idempotency_key": "marketplaces-sync"},
     "session-collector": {"kind": "session-collector", "idempotency_key": "session-collector"},
@@ -1734,6 +1735,8 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
     # the minute, never more often than configured.
     if _agent_schedules_enabled():
         jobs.append(("agents:run-due", "every 1m", "/api/v1/agents/run-due", "POST", 600))
+
+    jobs.append(("monitoring-sweep", "every 1m", "/api/jobs", "POST", 60, _ENQUEUE_BODIES["monitoring-sweep"]))
 
     autoscaling_sched = _autoscaling_schedule()
     if autoscaling_sched is not None:

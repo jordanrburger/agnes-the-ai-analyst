@@ -158,6 +158,9 @@ prints to whoever runs the connector.
 Name the email domains whose posters should be recognised as users with
 `--domain` (repeatable, on `create` or `update`); with none, everyone posts as
 an external reporter.
+Admins are recognised too, but through a connector the Admin group gives them
+no rights: to reply as a responder or resolve from there, they need to be in
+the responder's group.
 Add `--opens-threads` to have the connector open a thread for each report
 filed in Agnes.
 Add `--shares-people` to tell the connector the names and email addresses of

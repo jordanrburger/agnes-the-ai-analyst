@@ -123,6 +123,8 @@ from cli.lib.user_input import not_utf8, read_user_text
 from cli.query_hints import data_app_error_hint, data_app_not_found_hint, data_app_parent_hint
 from src.data_apps import sizes, tables
 from src.data_apps.runtime_settings import PLATFORM_PREFIX, VAR_NAME_RE
+from src.group_refs import AmbiguousGroup, match_group
+from src.group_refs import describe as describe_groups
 
 SizeChoice = Enum("SizeChoice", {name: name for name in sizes.SIZES}, type=str)
 DeployModeChoice = Enum("DeployModeChoice", {"prod": "prod", "dev": "dev"}, type=str)
@@ -1638,17 +1640,28 @@ def _resolve_group_ids(names: list[str], groups: list[dict]) -> list[str]:
     """Resolve each ``--group`` value to a group id — a raw id as-is, a name
     case-insensitively. Unknown values fail loudly, listing what IS available,
     rather than silently dropping an audience the caller asked for."""
-    by_id = {g["id"] for g in groups}
-    by_name = {g["name"].lower(): g["id"] for g in groups}
     resolved: list[str] = []
     unknown: list[str] = []
+    ambiguous: list[str] = []
+    clashing: dict[str, dict] = {}
     for raw in names:
-        if raw in by_id:
-            resolved.append(raw)
-        elif raw.lower() in by_name:
-            resolved.append(by_name[raw.lower()])
-        else:
+        try:
+            match = match_group(raw, groups)
+        except AmbiguousGroup as exc:
+            ambiguous.append(raw)
+            clashing.update({str(g["id"]): dict(g) for g in exc.matches})
+            continue
+        if match is None:
             unknown.append(raw)
+        else:
+            resolved.append(match)
+    if ambiguous:
+        typer.echo(
+            f"Group name(s) {', '.join(ambiguous)} match more than one group; use an id: "
+            f"{describe_groups(clashing.values())}",
+            err=True,
+        )
+        raise typer.Exit(1)
     if unknown:
         available = ", ".join(sorted(g["name"] for g in groups))
         typer.echo(f"Unknown group(s): {', '.join(unknown)}. Available: {available}", err=True)
@@ -1806,6 +1819,8 @@ def _print_collaborators(rows: list[dict]) -> None:
     typer.echo(f"{'TYPE':6s} {'WHO':40s} ADDED")
     for row in rows:
         who = row.get("email") or row.get("name") or row["id"]
+        if row.get("type") == "group" and row.get("label") and row["label"] != who:
+            who = f"{row['label']} ({who})"
         typer.echo(f"{row['type']:6s} {who:40s} {row.get('granted_at') or '-'}")
 
 

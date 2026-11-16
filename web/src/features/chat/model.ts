@@ -121,6 +121,7 @@ export interface ChatMessage {
   stopRequested?: boolean
   stopConfirmed?: boolean
   status?: DeliveryStatus
+  waiting?: boolean
   steering?: SteeringOutcome
   streaming?: boolean
   agentQuestion?: AgentQuestion

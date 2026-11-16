@@ -11,6 +11,7 @@ from urllib.parse import quote
 
 from pydantic import BaseModel
 
+from app.auth.group_sources import group_labels
 from src import grant_scopes
 from src.registry_view_name import display_name_for_registry_row
 from src.sync_state_key import sync_state_row_for_registry_row
@@ -73,10 +74,11 @@ def resolve_simulate_preview_ctx(user_id: Optional[str]) -> Optional[dict]:
         groups = list(user_group_members_repo().list_group_names_for_user(user_id))
     except Exception:  # noqa: BLE001
         groups = []
+    labels = group_labels.labels_for(groups)
     return {
         "user_id": user_id,
         "name": person.get("name") or person.get("email") or user_id,
-        "groups": [g for g in groups if g],
+        "groups": [labels[g] for g in groups if g],
         "back_href": f"/admin/users/{quote(user_id, safe='')}#library",
     }
 
@@ -100,7 +102,7 @@ def resolve_access_group_ctx(group_id: Optional[str]) -> Optional[dict]:
         return None
     return {
         "group_id": group_id,
-        "name": group.get("name") or group_id,
+        "name": group_labels.group_label(group) or group_id,
         "back_href": f"/admin/access?group={group_id}",
     }
 
@@ -291,7 +293,7 @@ def build_package_overview(
             is_everyone = bool(grp.get("is_system")) and grp["name"] == "Everyone"
             entry = {
                 "id": grp["id"],
-                "name": grp["name"],
+                "name": group_labels.group_label(grp),
                 "is_system": bool(grp.get("is_system")),
                 "is_everyone": is_everyone,
                 "member_count": members_repo.count_members(grp["id"]),
@@ -311,7 +313,7 @@ def build_package_overview(
                 OverviewShare(
                     grant_id=g["id"],
                     group_id=g["group_id"],
-                    group_name=g.get("group_name") or grp.get("name") or g["group_id"],
+                    group_name=grp.get("name") or group_labels.group_label(g.get("group_name")) or g["group_id"],
                     # 'available' | 'required' on the wire; Optional | Automatic
                     # on the page — what each one DOES to a workspace.
                     requirement=g.get("requirement") or "available",

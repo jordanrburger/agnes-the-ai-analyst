@@ -368,10 +368,13 @@ curl -s -X POST \
   -H "Content-Type: application/json" \
   -d '{}'
 # {"rows_total": 4200,
-#  "groups": [{"group": "Finance", "rows_visible": 1200, "error": null},
-#             {"group": "Everyone", "rows_visible": 0, "error": null}],
+#  "groups": [{"group": "Finance", "label": "Finance", "rows_visible": 1200, "error": null},
+#             {"group": "okta:00g1abcd", "label": "Sales", "rows_visible": 0, "error": null}],
 #  "mapping_warning": null}
 ```
+
+`group` is the key `$user_groups` holds; `label` is the name to show (for a group synced
+from Okta or Entra, its directory name without the source's prefix).
 
 #### `POST /api/admin/registry/{table_id}/policy/preview-matrix`
 
@@ -1109,6 +1112,76 @@ for path, methods in spec['paths'].items():
 
 ---
 
+## Monitored indicators
+
+The `monitored_indicators` rollout switch enables shared and personal indicator
+sets on Postgres-backed instances. Every route requires authentication and
+checks the current caller's access. A set's owner manages its configuration;
+following it grants no access to its numeric sources or context. The same
+saved observations and contextual assessment are used by Home, CLI and MCP.
+Existing and future Home pins automatically select personal monitoring.
+Removing a pin stops its monitoring. The personal set created for pins keeps
+the owner's chosen cadence, context and evaluator; synchronization does not
+overwrite those settings. Its origin-bound sources expose `home_pin_id` for
+clients but do not accept a caller-supplied origin. Existing Usage numbers
+can appear as managed `usage` sources with their canonical `key`.
+Personal sets accept a person's own session, personal token or authenticated
+MCP connection. Chat credentials must remain bound to an owned session and a
+currently unrestricted owned agent. Restricted
+agent credentials can use permitted shared sets but receive
+`403 monitoring_personal_credential_required` for their owner's personal sets.
+
+Set settings contain `name`, `scope` (`personal` or `shared`), `group_ids`,
+optional `agent_id`, `context` (`text`, `collection_ids`, `artifact_ids`),
+`cadence` (`schedule`, for example `daily 07:00`, `every 2h` or `cron 0 7 * * *`,
+and `timezone`, default daily 07:00 UTC),
+and `enabled`. Replacing settings requires the current `revision`; conflicting
+updates return `409`. An indicator references either
+`{kind: metric, metric_id}` or `{kind: artifact, artifact_id, query_name}`.
+An unapproved definition can be monitored, with its verification made explicit.
+Each set accepts at most 100 indicators; an additional insertion returns
+`409 monitoring_indicator_limit`. Existing indicators can still be updated.
+Numeric results contain a single value column, optionally with `unit`, `period`,
+`target` or `previous`, or a time series with distinct dated `period` values.
+The numeric column may use its business name. Unsupported or unavailable
+sources are reported per indicator without blocking other usable sources.
+
+- `/api/v1/monitoring/sets` — `GET` lists readable sets (`query`, `limit`, `cursor`); `POST` creates a set.
+- `/api/v1/monitoring/sets/{set_id}` — `GET` reads settings, sources, the current authorized assessment in `evaluation` and the latest run in `latest_evaluation`; `PUT` replaces settings with their revision; `DELETE` removes an owned set.
+- `/api/v1/monitoring/sets/{set_id}/indicators` — `POST` adds a named numeric source.
+- `/api/v1/monitoring/sets/{set_id}/indicators/{indicator_id}` — `PUT` replaces a source with its revision.
+- `/api/v1/monitoring/indicators/{indicator_id}` — `DELETE` removes a source, with `revision`.
+- `/api/v1/monitoring/selection` — `GET` reads followed sets and indicators; `PUT` follows or unfollows one `set_id` or `indicator_id` with `selected`.
+- `/api/v1/monitoring/brief` — `GET` reads followed indicators, saved observations and findings (`query`, `limit`, `cursor`, `client_id`). `query` searches the full authorized selection by set or indicator name before pagination, ignoring case and accents. Reads start no evaluation and acknowledge nothing.
+- `/api/v1/monitoring/sets/{set_id}/evaluate` — `POST` requests a manual evaluation, returning `202` with `evaluation_id` and `job_id`. Optional `request_id` identifies a retry of the same request; retries retain their accepted evaluation even when the request joined another running evaluation.
+- `/api/v1/monitoring/evaluations/{evaluation_id}` — `GET` reads evaluation status and currently authorized result. Invalidated results are withheld, with `outdated` and an explicit unavailable state.
+- `/api/v1/monitoring/findings` — `GET` lists readable findings (`set_id`, `limit`, `cursor`).
+- `/api/v1/monitoring/findings/{finding_id}/acknowledge` — `POST {attention_revision}` acknowledges that material revision for the caller.
+- `/api/v1/monitoring/findings/{finding_id}/snooze` — `PUT {attention_revision, until}` suppresses that revision until a future time including its time zone.
+- `/api/v1/monitoring/deliveries` — `POST {client_id, findings: [{finding_id, attention_revision}]}` records which revisions a client mentioned. It neither acknowledges nor resolves them.
+
+Listings return `data`, `total`, `has_more` and `next_cursor`. Finding reads
+can use `finding_id` to open one currently authorized finding from the Inbox.
+Removing or unfollowing a pin-managed number also removes its Home pin.
+Results identify their
+server origin. Follow `next_cursor` while `has_more` is true. Verification,
+source freshness, run failure and the agent's business judgment are separate.
+A shared set requires a common numeric value and context available to its
+whole current audience. Sources with unresolved per-user row visibility are
+unavailable for shared evaluation and can be followed personally instead.
+The owner must remain a current human member of a shared audience
+(`monitoring_owner_not_in_audience` otherwise). Artifact sources also require
+the existing `agent_artifact_reach` policy and appropriate Artifact sharing.
+
+CLI: `agnes monitoring sets list|show|create|update|delete`,
+`indicators add|update|remove`, `selection`, `follow|unfollow`, `brief [term]`,
+`evaluate`, `evaluation`, and `findings list|acknowledge|snooze|delivered`.
+Write settings use a JSON `--file`; reads support `--json`.
+MCP exposes the corresponding `monitoring_*` tools. `server_info` includes a
+bounded priority and new-finding digest while the switch is on; clients can
+read `monitoring_brief` for details and mention important new findings during
+their next interaction. No read runs a model or records acknowledgement.
+
 ## 9. Endpoint inventory
 
 Generated from `app.openapi()['paths']` at build time. Every `/api/*` path in the
@@ -1394,15 +1467,16 @@ id>:<16-character hash of the app slug and job name>`, fixed size so a long
 slug or job name leaves the full 100 characters for `key`), so a complete report from one job never closes another
 job's problems on the same account.
 
-- `PUT /api/service-problems` — body `{problems: [{key, title, body?}],
+- `PUT /api/service-problems` — body `{problems: [{key, title, body?, run_failure?}],
   complete}`. Every admin gets one **Service problem** item in Needs you per
   `key`, titled `<account name>: <title>` and opening the account's page; a
   repeat of an open problem adds nothing. With `complete` (default `true`) the
   list is every current problem, so an open one not in it is marked Handled
   ("No longer reported"); with `false` nothing is closed, for a run that did
-  not check everything. When the account had no open problem before, one post
-  goes to the instance alert webhook (`notifications.alert_webhook_url`), if
-  set. At most 100 problems; `key` matches `[a-z0-9][a-z0-9._:-]{0,99}` and is
+  not check everything. Newly opened problems in one report are sent together
+  in one post to the instance alert webhook (`notifications.alert_webhook_url`),
+  if set, including when other problems of the job are already open. Repeating
+  or closing problems sends no post. At most 100 problems; `key` matches `[a-z0-9][a-z0-9._:-]{0,99}` and is
   listed once; `title` is 1-200 characters, `body` up to 500; newlines and tabs
   fold into single spaces, any other control character is refused;
   otherwise `422 service_problem_invalid` and nothing changes. Answers
@@ -1410,6 +1484,21 @@ job's problems on the same account.
   account: one account cannot close another's. Audited as
   `service_problem.report`; a report made with a job run token adds
   `data_app_slug` and `job_run_id` to `params`.
+
+  `run_failure` defaults to `false`. Set it only when the problem describes
+  this run failing. When the server identifies this run as the live child job
+  of an instance workflow and the workflow engine is enabled, the workflow
+  reports its terminal failure once, using the job's recorded summary. The
+  marked problem creates no separate notification, and that report closes no
+  earlier problems, even with `complete: true`. Other problems in the report
+  are still reported. Manual jobs, other workflows and reports without a
+  server-recorded instance-workflow origin keep their normal per-job notifications. A client
+  cannot choose or override that origin. It is recorded with the job run and
+  survives cleanup of the workflow's run history. Legacy runs without that
+  recorded origin keep their previous per-job classification; a deleted
+  workflow link is not reconstructed or inferred from a generic workflow id.
+  Put the failure class in the job's
+  output so the workflow's notification and job history retain its cause.
 
 ### `/api/access-policies` — Access policies written by a job
 
@@ -1504,7 +1593,7 @@ With super admin mode on: `…/activity` needs Audit log access; `…/sessions` 
 
 With super admin mode on, adding or removing members of `Admin`, `Super Admin` and any group that holds Transcript access or Audit log access (`…/members`, `/api/admin/users/{user_id}/memberships`), and renaming or deleting such a group, need a super admin (`403 super_admin_required`). The group name "Super Admin" is reserved, in any letter case, in both states: creating or renaming a group to it is `409`.
 
-- /api/admin/groups
+- /api/admin/groups — `GET` lists the groups ordered by `display_name`, the name people see; `name` is the stored group key, and `directory_name` is the group's full name in Okta or Microsoft Entra ID for a group synced from there (otherwise null).
 - /api/admin/groups/reach
 - /api/admin/groups/member-search
 - /api/admin/groups/{group_id}
@@ -2435,6 +2524,10 @@ conversation. A dry run, the default, stores nothing; `dry_run=false` stores the
 ### `/api/admin/activity` — Activity feed
 
 With super admin mode on, these routes need Audit log access (`403 audit_log_access_required`); with it off they are admin-only.
+
+A row whose `resource`, `params`, `params_before` or `result_payload` holds an Okta or Entra
+group key (`okta:<id>`, `entra:<id>`) also carries `group_labels`, a map from each key to the
+group's shown name; the stored values themselves are unchanged.
 
 - /api/admin/activity
 - /api/admin/activity/health
@@ -8335,7 +8428,7 @@ previous owner added — and is never refused (`422 conflicting_group` when
 the same group is also kept). Every successful artifact share (levels
 included) bumps `share_generation`, invalidating outstanding data tokens.
 Artifacts are never granted through `POST /api/admin/grants`
-(`422 use_artifact_sharing`). `GET /api/sharing/groups` never offers the `Super Admin` system group, and a share into it is refused like a share into any group the caller may not use.
+(`422 use_artifact_sharing`). `GET /api/sharing/groups` never offers the `Super Admin` system group, and a share into it is refused like a share into any group the caller may not use. Each entry's `name` is the name to show (an Okta or Entra group's directory name) and `key` the group's stored name; a share resolver given a name matches `key` first, then a `name` only one group has.
 
 - /api/sharing/groups
 - /api/sharing/{resource_type}/{resource_id}
@@ -9442,7 +9535,12 @@ bound to a service account, and `outcome`); the scheduler's starts write the sam
 `{data: [{id, job, status, started_at, finished_at, exit_code, summary,
 triggered_by, triggered_by_email, deployment_id, timeout_s}], has_more,
 next_cursor}`; `status` is `running`, `succeeded`, `failed`, `timed_out` or
-`lost`. `GET /{slug}/jobs/{name}/runs/{run_id}` adds `log_tail` (the last 64 KiB
+`lost`. `triggered_by` is server-recorded: `schedule`, the person id for a
+manual run, `workflow:<run_id>` for a workflow, or
+`workflow:instance:<owner_id>:<run_id>` for a live instance workflow. It is
+not a run-start request field. The instance origin stays with the job after
+workflow history retention removes the root and its execution link.
+`GET /{slug}/jobs/{name}/runs/{run_id}` adds `log_tail` (the last 64 KiB
 the run printed) and `container_name`, audited as `data_app.job_run_read`; `404
 data_app_job_run_not_found`. All four are for the owner, Collaborators and
 Admins; anyone else gets `403`, and an app's own token is refused
@@ -10975,10 +11073,16 @@ requires_postgres_backend` on DuckDB).
 "except_critical" | "everything"}`; session token or user PAT, own value only.
 
 `PUT /api/me/preferences/approval-level` with `{"level": ...}` → `200
-{"level": ...}`. Interactive session only: a PAT, an agent PAT or a chat
-sandbox credential gets `403`, so an agent can never raise its own level.
-Any other value → `422`. Audit action `user.approval_level.update`. No CLI or
-MCP surface; the page is `/settings/notifications`.
+{"level": ...}`. Interactive session only (with `agent_surface_parity` on, also
+a person's own full-surface PAT; never a service account's): a stack-surface
+PAT, an agent PAT, a connector or a chat sandbox credential gets `403`, so an
+agent can never raise its own level.
+Any other value → `422`. Audit action `user.approval_level.update`. The page is
+`/settings/notifications`. With `agent_surface_parity` on, `GET` also accepts the
+person's CLI login token and Claude connector (never a chat sandbox), and `PUT`
+also accepts the person's own full-surface personal token (never a stack-surface
+token, a connector or an agent run). CLI `agnes agent approval-level show|set`;
+MCP `approval_level_get` (read-only, a person's own connector only).
 
 - /api/me/preferences/approval-level
 
@@ -10987,8 +11091,9 @@ MCP surface; the page is `/settings/notifications`.
 The caller's own override for one agent they own, administer or were shared
 (`404 agent_not_found` otherwise). `GET` → `200 {"agent_id", "level": ... |
 null, "effective": ...}` (`level` null = the caller's default applies). `PUT`
-with `{"level": ... | null}` sets or clears it, interactive session only (as
-above). It applies to the caller only, never to the agent's owner or other
+with `{"level": ... | null}` sets or clears it, interactive session only, or
+with `agent_surface_parity` on also the person's own full-surface personal token
+(as above). It applies to the caller only, never to the agent's owner or other
 users. Audit action `user.approval_level.agent_update`. Same switch and backend
 rules as above; the control is in the agent builder's Unattended approvals
 section.
@@ -12522,7 +12627,7 @@ fanned out into group members' installs and cannot be uninstalled
 
 - /api/otlp/v1/{signal} — `POST`: OTLP/HTTP protobuf export from Claude Code and Codex (`logs`, `traces`; `metrics` accepted and discarded). A person's sign-in session token, a person's or a service account's personal access token, or a `telemetry`-scoped token (which works only here); a chat, MCP-OAuth, agent or data-app credential gets `401`. 8 MB after decompression, 8 concurrent requests per process; a request that finds no free slot within 4 s gets `503` + `Retry-After: 1`, so the exporter's retry fits inside its 10-second export timeout. Postgres only (`501` on DuckDB). With the `otlp_store_first` switch on, the request is answered after one insert into the telemetry inbox (a synchronous commit, no session, event, identity or owner work): `200` with the empty export response, also for a body that is not valid gzip or protobuf (it is kept as a failed inbox row for seven days, not answered `400`) and for `metrics`, which are not stored; `413` and `415` are unchanged; `503` + `Retry-After: 1` while pending inbox rows hold more than the inbox limit (`session_telemetry.inbox_limit_mib`, 512 MiB by default). The worker's `ingest` lane then processes the row with its received time and removes it in the same transaction. Off: the request does that work itself, as before. An optional `X-Agnes-Folder` header carries a fingerprint of the folder the session runs in: the first 32 lowercase hex characters of SHA-256 over `agnes-folder-v1:` followed by the folder's path in UTF-8, the path taken as the operating system reports it, with trailing `/` removed (except a root), and for a Windows path (drive letter or `\\`) `\` turned into `/` and ASCII letters lowercased (`src/session_telemetry/folder.py`). The first valid value a session sends is stored on it; anything else in the header is ignored. Projects on `/home` (`GET /api/me/home-stats`) counts these fingerprints together with the same fingerprint of the `cwd` of uploaded sessions; `projects_covered` is how many of the window's `sessions` have a known folder.
 - /api/admin/telemetry/ingest — `GET` (admin): `{last_received_at, sessions: {total, last_24h}, batches_last_24h, unassigned_sessions, claimed_sessions, identities: {total, unassigned}, duplicate_summaries, store_first, inbox: {pending_rows, pending_bytes, oldest_pending_at, newest_pending_at, oldest_pending_age_seconds, failed}}`. `last_received_at` is the latest arrival, a processed session's or a batch still waiting in the inbox. `store_first` is the `otlp_store_first` switch; `inbox` is the telemetry inbox of batches stored but not yet processed: pending rows and bytes, when the oldest and the newest pending row were received and how many seconds ago the oldest was (`null` when none is pending), and `failed`, the failed rows by reason (`undecodable`, `error`, `unavailable`, `abandoned`; `{}` when none). `duplicate_summaries` counts sessions that still have a second summary row, never a merged session. CLI `agnes admin telemetry ingest-status`; MCP `admin_telemetry_ingest_status`.
-- /api/admin/telemetry/required — `GET` (admin) `?stale_after_days=<1-365>` (default 7) → `{stale_after_days, groups: [{name, found, members}], members: [{user_id, email, name, groups, last_telemetry_at, telemetry_token, stale}], stale_members}`: the active human members of the groups named by `session_telemetry.required_for_groups`, with when telemetry for one of their sessions last arrived (`client_sessions.last_telemetry_at`, advanced by every telemetry batch for the session and never by an uploaded transcript or a merge) and whether they hold an active telemetry token; `stale` when no session arrived within the window, stale rows first. A group that does not exist on the instance is listed with `found: false`. Postgres-only (`501` on a DuckDB app-state backend). CLI `agnes admin telemetry required`; MCP `admin_telemetry_required`.
+- /api/admin/telemetry/required — `GET` (admin) `?stale_after_days=<1-365>` (default 7) → `{stale_after_days, groups: [{name, label, found, members}], members: [{user_id, email, name, groups, last_telemetry_at, telemetry_token, stale}], stale_members}`: the active human members of the groups named by `session_telemetry.required_for_groups`, with when telemetry for one of their sessions last arrived (`client_sessions.last_telemetry_at`, advanced by every telemetry batch for the session and never by an uploaded transcript or a merge) and whether they hold an active telemetry token; `stale` when no session arrived within the window, stale rows first. A group that does not exist on the instance is listed with `found: false`. Postgres-only (`501` on a DuckDB app-state backend). CLI `agnes admin telemetry required`; MCP `admin_telemetry_required`.
 - /api/admin/telemetry/quiet — `GET` (admin) → `{quiet_after_hours, token_holders, members: [{user_id, email, name, token_minted_at, last_received_at, last_upload_at}]}`: the people whose session telemetry went quiet. A member holds an active telemetry token minted more than `quiet_after_hours` ago (`session_telemetry.quiet_after_hours`, 1-720, default 24; with several tokens, the oldest), had a Claude Code or Codex session transcript uploaded within that window (`last_upload_at`; CLI use alone does not count) and no telemetry for any session they own arrived in it (`last_received_at`, from `client_sessions.last_telemetry_at`; `null` when none ever did). `token_holders` counts every active person with a telemetry token. Nothing is stored for it. `404 quiet_telemetry_disabled` while the `quiet_telemetry` switch is off; Postgres-only (`501` on a DuckDB app-state backend). Audited `telemetry.quiet.read`. CLI `agnes admin telemetry quiet`; MCP `admin_telemetry_quiet`.
 - /api/admin/telemetry/health — `GET` (admin) `?window=<1h|24h|7d|30d>` (default `24h`) → `{window, generated_at, period: {since, until, minutes}, ledger: {counting_since, covers_period, flush_interval_seconds, retention_days}, verdict: {state, loss_measured, headline, detail, evidence: [{code, count, text}]}, requests: {total, refused, by_outcome: [{outcome, requests, share}], by_signal: [{signal, requests}]}, series: [{bucket, outcomes: {<outcome>: n}, utilisation, wait_ms_max, lock_waiters}], headroom: {slots_per_process, wait_limit_ms, thresholds, requests_per_minute: {mean, peak}, utilisation: {peak, peak_at}, hot_minutes, busy_share, lock_waits: {peak_waiters, longest_ms, minutes, peak_at}, wait: {measured, mean_ms, p95_ms, p95_over, max_ms}, ingest: {…}, week: {utilisation_peak, wait_ms_max, ingest_ms_max, requests_per_minute_peak}}, freshness: {sessions_behind, oldest_behind_received_at, reports_current_until, lag_seconds, queued_jobs, running_jobs, overdue_seconds, failed_jobs_in_period, thresholds, behind}, coverage: {required: {setting, configured, groups, people, sent, never_sent, quiet, never_sent_people, quiet_people}, senders: {sent, new_senders}, sessions_without_account: {sessions_in_period, sessions_total, sessions_in_period_without_identity, identities}, rejected: {tokens: [{token_id, token_name, user_id, user_email, reason, reason_text, scheme, user_agent, user_agents, requests, first_seen_at, last_seen_at}], by_reason: [{reason, reason_text, requests}], identified_requests, anonymous_requests}}, blind_spots: [{title, text}]}`: session telemetry health for one period. Every figure covers the same minutes (`period`) except `freshness`, which is the state now. `verdict.state` is `refusing` (the receiver refused requests in the period, `unauthorized` ones included; the headline counts every `unauthorized` refusal split by reason, and `evidence` carries it as `unauthorized`), `missing_events` (batches stored by the `otlp_store_first` receiver that could not be processed and wait in the telemetry inbox now, counted in `evidence` as `processing_failed` / `processing_undecodable` and never in `requests`; like `freshness` this is the state now, not the period, so a batch processed on a later try or expired drops out; later also event completeness), `near_limit` (slots at least 60 % busy or a request waiting over 1 s for a slot in three or more minutes, projection jobs for the usage reports more than two minutes past their scheduled time, or stored batches waiting with the inbox at least half full or the oldest received over two minutes ago) or `ok`; `verdict.loss_measured` is `false` until event completeness is measured, so `ok` never means nothing was lost. The receiver counts each answer in memory per process and writes the counts every 10 seconds into `otlp_outcome_minutes` (kept 30 days), whatever the switch says; nothing is written per request. The same flush samples how many database backends wait on a lock (`lock_waits`; minutes with none are not stored). `freshness.overdue_seconds` is how long the oldest due projection job has waited past its `run_after`, so the deliberate delay of large sessions is not late. Each `unauthorized` refusal is also counted into `otlp_rejected_token_minutes` by reason (`no_header`: no `Authorization` header; `malformed_header`: a header that is not `Bearer <token>`, the scheme word read in any letter case; `invalid_token`, `pat_expired` and the other token reasons; `no_token` only on rows written before the split), the scheme word of a `malformed_header` (`scheme`: a known scheme such as `Basic`, `other`, or empty for a bare value; `null` for every other reason; never the header value) and the client's `User-Agent` (`user_agent`, printable ASCII, at most 120 characters, up to 20 distinct values per minute and process, the rest as `(other)`; `null` when none was sent). `coverage.rejected.tokens` lists the 30 largest groups, one per token, owner, reason and scheme (and per user agent when no token was read), with the user agent that sent most of them and `user_agents`, how many distinct ones did; `by_reason` totals the period. Once a process holds 500 distinct cells in memory, further ones are counted per reason with no token or user agent, in at most 50 more cells; past that they are dropped, and the headline names the requests left without a recorded reason. `404 telemetry_health_disabled` while the `telemetry_health` switch is off; Postgres-only (`501` on a DuckDB app-state backend). Audited `telemetry.health.read`. CLI `agnes admin telemetry health`; MCP `admin_telemetry_health`.
 - /api/me/telemetry — `GET` (any signed-in caller, about themselves) → `{telemetry_token, token_minted_at, last_received_at, quiet, quiet_after_hours}`: when session telemetry for one of the caller's sessions last arrived (`null` when none ever did), whether they hold an active telemetry token (`token_minted_at` is the oldest one's), and `quiet` by the same rule as `/api/admin/telemetry/quiet`. `404 quiet_telemetry_disabled` while the `quiet_telemetry` switch is off; Postgres-only (`501` on a DuckDB app-state backend). CLI `agnes telemetry status`; MCP `telemetry_status`.
@@ -13362,7 +13467,7 @@ CLI: `agnes memory search-conversations <query> [--limit N] [--json]`. MCP: `pas
 
 Requires `agent_profiles`, `chief_of_staff` and `agent_conversations`. Only the current agent session of its owner may call it, while a verified human web turn is open. Scheduled, triggered, delegated, API and co-session runs are refused. A browser token or user PAT has no calling agent session and is refused; people can use `agnes agent create` for direct creation. MCP: `create_agent_from_conversation`.
 
-Body: `{key, name, instructions, description?, role?, tone?, knowledge?: [id], plugins?: [id], connections?: [id], template_entity_id?}`. The `key` is a stable identifier for one creation in the current human message. Ownership is resolved from the authenticated server principal and the human turn, never from the body. Every requested resource must be in both the original human's explicit access and the current source session's effective authority; a selected source agent cannot create a target with wider data, plugins or connections, and admin status does not widen either check. A template uses the same validation and defaults as normal agent creation, with the same resource check applied after its defaults. Unknown body fields are refused, including owner, scope modes, model, credentials and unattended approvals.
+Body: `{key, name, instructions, description?, role?, tone?, greeting?, knowledge?: [id], plugins?: [id], connections?: [id], template_entity_id?}`. The `key` is a stable identifier for one creation in the current human message. Ownership is resolved from the authenticated server principal and the human turn, never from the body. Every requested resource must be in both the original human's explicit access and the current source session's effective authority; a selected source agent cannot create a target with wider data, plugins or connections, and admin status does not widen either check. A template uses the same validation and defaults as normal agent creation, with the same resource check applied after its defaults. Unknown body fields are refused, including owner, scope modes, model, credentials and unattended approvals.
 
 Returns `201 {agent_id, slug, name, conversation_id, url, created: true}` after saving a ready agent with all four resource modes `selected`, graph access `none`, and its main conversation. The `url` opens that conversation. An identical retry returns `200` with the same identifiers and `created: false`; changed terms under the same key return `409 idempotency_conflict`. An incomplete attempt returns `409 creation_incomplete` rather than creating another agent. `403 scope_item_not_accessible` refuses unavailable resources before writing the agent; `403 human_turn_required` / `not_your_agent` refuses a session without its owner's current human turn. Creation does not schedule or run the new agent.
 
@@ -13450,7 +13555,7 @@ All behind the `agent_chat_setup` switch (`404 agent_chat_setup_disabled`).
 
 ### `/api/v1/conversational-agents` — an agent creates an agent for the person in chat
 
-`POST /api/v1/conversational-agents` — `{key, name?, instructions?, description?, role?, tone?, knowledge?: [str], plugins?: [str], connections?: [str], template_entity_id?}` → `201 {agent_id, slug, name, conversation_id, url, web_url, created: true}` (`url` is relative; `web_url` is the absolute link from the configured public URL, `null` when none is set); a retry with the same `key` in the same human message returns `200` with the same agent and `created: false`. Called by the `create_agent_from_conversation` tool with the credential of a live chat session; the owner is the person of the verified open human turn of their own agent's chat on the web, Slack or Teams (`403 not_your_agent`; `403 human_turn_required` for a scheduled, triggered, delegated, API or shared turn). The new agent is `ready`, scoped to `selected` items only, and each knowledge, plugin and connection id must be reachable by both the person and the current session (`403 scope_item_not_accessible`). A request that states the agent's purpose (`instructions`, `description` or `role`) without `name` or `template_entity_id` answers `422 name_from_purpose_required`, so the caller names it from that purpose; with neither, it gets a generated name, the same on retry. `409 idempotency_conflict` for the same `key` with different terms, `409 creation_in_progress` while another request works on the same creation, `409 creation_requires_recovery` / `agent_no_longer_available` when the agent from an earlier attempt was changed or deleted. Behind the `agent_chat_setup` switch (`404 agent_chat_setup_disabled`). No CLI command: a person creates an agent from the CLI with `agnes agent create`. Audited as `agent.create`.
+`POST /api/v1/conversational-agents` — `{key, name?, instructions?, description?, role?, tone?, greeting?, knowledge?: [str], plugins?: [str], connections?: [str], template_entity_id?}` → `201 {agent_id, slug, name, conversation_id, url, web_url, created: true}` (`url` is relative; `web_url` is the absolute link from the configured public URL, `null` when none is set); a retry with the same `key` in the same human message returns `200` with the same agent and `created: false`. Called by the `create_agent_from_conversation` tool with the credential of a live chat session; the owner is the person of the verified open human turn of their own agent's chat on the web, Slack or Teams (`403 not_your_agent`; `403 human_turn_required` for a scheduled, triggered, delegated, API or shared turn). The new agent is `ready`, scoped to `selected` items only, and each knowledge, plugin and connection id must be reachable by both the person and the current session (`403 scope_item_not_accessible`). A request that states the agent's purpose (`instructions`, `description` or `role`) without `name` or `template_entity_id` answers `422 name_from_purpose_required`, so the caller names it from that purpose; with neither, it gets a generated name, the same on retry. `409 idempotency_conflict` for the same `key` with different terms, `409 creation_in_progress` while another request works on the same creation, `409 creation_requires_recovery` / `agent_no_longer_available` when the agent from an earlier attempt was changed or deleted. Behind the `agent_chat_setup` switch (`404 agent_chat_setup_disabled`). No CLI command: a person creates an agent from the CLI with `agnes agent create`. Audited as `agent.create`. `greeting` is the sentence the new agent opens its conversation with: when its `instructions` end with the check line, its conversation asks no setup questions and shows the greeting first; when only the check is open, the greeting leads that one question.
 
 - /api/v1/conversational-agents
 
@@ -13716,6 +13821,8 @@ Behind the `agent_handoffs` switch (needs `autonomous_agent`); Postgres only.
 `POST /api/v1/agent-handoffs` — `{agent, goal, context?}` → `201 {status: handed_off, handoff_id, agent, session_id, waiting, message}` from a live run of the handing agent. The other agent works on it as a task, as the owner; its result is posted into the conversation where the work was handed off (from a channel or an unattended run: the owner's private conversation with the handing agent). From an unattended run the handing task waits for the result (`agent_handoffs.wait_hours`) and continues with it in its note. `403 handoff_owner_only`, `409 handoff_depth_exceeded|handoff_from_answer_run`, `429 handoff_limit_open|handoff_daily_limit|handoff_budget_exhausted` (`agent_handoffs.max_open`, `max_per_day`). `GET /api/v1/agent-handoffs` lists them with `status`. Audited as `agent.handoff.start`, `agent.handoff.deliver`. MCP `hand_off_to_agent`, `agent_handoffs_list`.
 
 With `agent_handoff_chains` on, the receiving agent may be any agent the caller's person may use, work handed to an agent may be handed on, and a first handoff between two agents answers `status: needs_permission` until the person allows it. `POST /api/v1/agent-handoffs/{handoff_id}/allow|deny` → `{handoff_id, state, changed}` records or refuses that one-time permission (the person only, own credential; anyone else `404 handoff_not_found`). `GET /api/v1/agent-handoff-chains?session_id=|agent_id=` lists the person's chains and `GET /api/v1/agent-handoff-chains/{chain_id}` reads one: `{chain_id, agents: [{id, name, openable}], status, stoppable, session_id, steps}`. `POST /api/v1/agent-handoff-chains/{chain_id}/stop` cancels every task in the chain. `409 handoff_loop|handoff_chain_too_long` (`agent_handoffs.max_chain`). Off: `404 agent_handoff_chains_disabled`. Audited as `agent.handoff.allow`, `agent.handoff.deny`, `agent.handoff.stop`.
+
+With `agent_surface_parity` on, the chain reads, `/stop` and `/deny` also accept the person's own CLI login token, personal token or Claude connector (never an agent run, chat sandbox or agent token); `/allow` keeps needing a web session or a full-surface personal token. MCP `agent_handoff_chains_list`, `agent_handoff_chain_get`, `agent_handoff_chain_stop`, `agent_handoff_deny` (listed to a person's own connector only); CLI `agnes agent handoff chains|show|stop|allow|deny`.
 
 - /api/v1/agent-handoffs
 - /api/v1/agent-handoffs/{handoff_id}/allow

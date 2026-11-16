@@ -18,6 +18,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.api.tokens import MAX_PAT_TTL_DAYS, CreateTokenRequest, mint_pat
 from app.auth.access import require_admin
+from app.auth.admin_gate import open_capped_for_request, reset_capped_for_request
 from app.auth.dependencies import require_session_token
 from app.auth.pat_resolver import pat_is_expired
 from app.auth.issue_connector import connector_error, connectors_off, require_issue_connector
@@ -133,6 +134,7 @@ class _ConnectorRoute(APIRoute):
                 refused = await _read_json_body(request)
                 if refused is not None:
                     return refused
+            capped = open_capped_for_request()
             try:
                 return await handler(request)
             except RequestValidationError as exc:
@@ -140,6 +142,8 @@ class _ConnectorRoute(APIRoute):
                 errors = [{k: error[k] for k in keep if k in error} for error in exc.errors()]
                 detail = {"error": "invalid_payload", "message": "The request body is not valid.", "errors": errors}
                 return JSONResponse(status_code=400, content=jsonable_encoder({"detail": detail}))
+            finally:
+                reset_capped_for_request(capped)
 
         return answer
 

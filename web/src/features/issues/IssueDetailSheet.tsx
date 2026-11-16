@@ -476,6 +476,11 @@ export function IssueDetailSheetBody({
           {detail.external_category && <Badge variant="tag">{detail.external_category}</Badge>}
           {statusBadge(detail, viewer)}
           {detail.replies_open === false && <StatusMark tone="stopped" label="Replies closed" />}
+          {detail.triage && (
+            <span className="tw:text-sm" id="iss-detail-team">
+              {'Team: ' + (detail.triage.responder?.name ?? 'waiting for triage')}
+            </span>
+          )}
         </div>
 
         {detail.answer_hold && (

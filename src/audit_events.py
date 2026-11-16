@@ -1996,7 +1996,9 @@ CATALOG: dict[str, AuditEvent] = {
         "access_policy.writer.allow", "mutation", "An admin allowed a service account to write a table's access policy."
     ),
     "access_policy.writer.remove": AuditEvent(
-        "access_policy.writer.remove", "mutation", "An admin revoked a service account's access-policy writer allowance."
+        "access_policy.writer.remove",
+        "mutation",
+        "An admin revoked a service account's access-policy writer allowance.",
     ),
     "access_policy.context.read": AuditEvent(
         "access_policy.context.read", "read", "A job checked mapping synchronization times and a full-access group."
@@ -2330,6 +2332,30 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A person asked for a brief on one of their meetings or issues (returned to them and kept for the day; "
         "the model call itself is in the llm_calls ledger).",
+    ),
+    "monitoring.read": AuditEvent("monitoring.read", "read", "A caller read their authorized monitored indicators."),
+    "monitoring.set_saved": AuditEvent("monitoring.set_saved", "mutation", "An indicator set was saved."),
+    "monitoring.set_deleted": AuditEvent("monitoring.set_deleted", "mutation", "An indicator set was removed."),
+    "monitoring.indicator_saved": AuditEvent(
+        "monitoring.indicator_saved", "mutation", "A monitored indicator was saved."
+    ),
+    "monitoring.indicator_deleted": AuditEvent(
+        "monitoring.indicator_deleted", "mutation", "A monitored indicator was removed."
+    ),
+    "monitoring.selection_changed": AuditEvent(
+        "monitoring.selection_changed", "mutation", "A person's followed indicators changed."
+    ),
+    "monitoring.evaluation_requested": AuditEvent(
+        "monitoring.evaluation_requested", "mutation", "An indicator evaluation was requested."
+    ),
+    "monitoring.finding_acknowledged": AuditEvent(
+        "monitoring.finding_acknowledged", "mutation", "A person acknowledged a finding revision."
+    ),
+    "monitoring.finding_snoozed": AuditEvent(
+        "monitoring.finding_snoozed", "mutation", "A person changed a finding's snooze."
+    ),
+    "monitoring.findings_delivered": AuditEvent(
+        "monitoring.findings_delivered", "mutation", "Delivery of finding revisions was recorded."
     ),
     "home.layout.save": AuditEvent("home.layout.save", "mutation", "A person saved how their Home is arranged."),
     "home.layout.reset": AuditEvent(
@@ -3436,9 +3462,10 @@ CATALOG: dict[str, AuditEvent] = {
     "data_app.job_run": AuditEvent(
         "data_app.job_run",
         "mutation",
-        "A run of an App job was started, by a person or by the job's schedule, in a one-off container from the "
-        "App's deployed code; params name the job, the run, who started it (`triggered_by`: `schedule` or a user "
-        "id), the deployment and its commit, the data identity the App runs as, the service account when it is "
+        "A run of an App job was started by a person, its schedule or a workflow in a one-off container from the "
+        "App's deployed code; params name the job, the run, its server-recorded origin (`triggered_by`: `schedule`, "
+        "a user id, `workflow:<run_id>` or `workflow:instance:<owner_id>:<run_id>`), the deployment and its commit, "
+        "the data identity the App runs as, the service account when it is "
         "bound to one, and whether the container started.",
     ),
     "data_app.job_run_read": AuditEvent(

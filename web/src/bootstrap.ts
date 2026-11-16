@@ -176,6 +176,7 @@ export const BootstrapSchema = z.object({
     }),
   ),
   flags: FlagsSchema.optional(),
+  version: z.string().optional(),
   chat_return: z.object({ href: z.string(), label: z.string() }).optional(),
   artifacts: z
     .object({
@@ -204,7 +205,12 @@ export const BootstrapSchema = z.object({
     .optional(),
   password: z.object({ has_password: z.boolean() }).optional(),
   home: z
-    .object({ artifacts: z.boolean(), agents: z.boolean(), guided_add: z.boolean().optional() })
+    .object({
+      artifacts: z.boolean(),
+      agents: z.boolean(),
+      guided_add: z.boolean().optional(),
+      monitored_indicators: z.boolean().optional(),
+    })
     .optional(),
   settings: z
     .object({

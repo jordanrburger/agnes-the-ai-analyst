@@ -178,6 +178,7 @@ class ShareView:
             recently_rejected_group_ids_by_resource,
             share_group_ids_by_resource,
         )
+        from app.auth.group_sources import group_labels
         from src.repositories import user_groups_repo
 
         self.owner_view = owner_id is not None
@@ -189,7 +190,7 @@ class ShareView:
             else {}
         )
         try:
-            self.names = {g["id"]: g.get("name") or g["id"] for g in user_groups_repo().list_all()}
+            self.names = {g["id"]: group_labels.group_label(g) or g["id"] for g in user_groups_repo().list_all()}
         except Exception:
             self.names = {}
 

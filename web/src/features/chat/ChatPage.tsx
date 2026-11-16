@@ -76,7 +76,7 @@ import { useCitationPane } from './useCitationPane'
 import { useDeckPane } from './useDeckPane'
 import { useLibrarySaves } from './useLibrarySaves'
 import { useSessionFiles } from './useSessionFiles'
-import { FILE_PREVIEW } from '../../islands/deck-preview/events'
+import { FILE_PREVIEW } from '../../deck-preview/events'
 import { useLookNext } from '../../patterns/look'
 import { ArtifactsStrip } from './ArtifactsStrip'
 import { ChatLayout } from './ChatLayout'
@@ -195,6 +195,7 @@ export interface ChatPageProps {
   voice: Bootstrap['voice']
   agentPanel: boolean
   agentFirstPrompts?: boolean
+  handoffChains?: boolean
   quickChoices?: boolean
   onCreated: (chatId: string) => void
   onOpen: (chatId: string) => void
@@ -311,6 +312,7 @@ export const ChatPage = ({
   voice,
   agentPanel,
   agentFirstPrompts = false,
+  handoffChains = false,
   quickChoices = false,
   onCreated,
   onOpen,
@@ -1368,6 +1370,8 @@ export const ChatPage = ({
       history={history}
       api={api}
       canMentionPeople={admin}
+      canMentionAgents={handoffChains}
+      selfAgentId={agentId ?? landingAgent?.id ?? null}
       brand={brand}
       chatId={chatId}
       sessions={sessions.data ?? []}

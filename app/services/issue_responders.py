@@ -138,13 +138,18 @@ def past_reporter(rubric: Rubric, responder: Responder, row: Mapping[str, Any]) 
 
 
 def reassign_choices(
-    rubric: Rubric, row: Mapping[str, Any], current_id: str | None, *, retry_tracker: bool = False
+    rubric: Rubric,
+    row: Mapping[str, Any],
+    current_id: str | None,
+    *,
+    current_kind: str | None,
+    retry_tracker: bool = False,
 ) -> list[Responder]:
     tracker_ok = tracker_refusal(row) is None
     return [
         r
         for r in live_targets(rubric)
-        if (r.id != current_id or (retry_tracker and r.kind == "support_tracker"))
+        if ((r.id, r.kind) != (current_id, current_kind) or (retry_tracker and r.kind == "support_tracker"))
         and (r.kind != "support_tracker" or tracker_ok)
         and sees_report(r, row)
     ]
@@ -325,7 +330,9 @@ def staff_view(row: Mapping[str, Any], user: Any, *, is_admin: bool) -> dict[str
     )
     relink = _relink_view(repo.relink(str(row["id"])))
     refused = relink is not None and relink["state"] == "refused" and relink_on()
-    reassign_to = reassign_choices(rubric, row, triage.get("responder_id"), retry_tracker=refused)
+    reassign_to = reassign_choices(
+        rubric, row, triage.get("responder_id"), current_kind=triage.get("responder_kind"), retry_tracker=refused
+    )
     relinks = (
         any(r.kind == "support_tracker" for r in reassign_to)
         and relink_on()
@@ -343,6 +350,17 @@ def staff_view(row: Mapping[str, Any], user: Any, *, is_admin: bool) -> dict[str
         "relinks": relinks,
         "relink": relink,
     }
+
+
+def holding_responders(issue_ids: list[str]) -> dict[str, dict[str, str]]:
+    rubric = active_rubric() if issue_ids else None
+    if rubric is None:
+        return {}
+    from src.repositories import issue_triage_repo
+
+    held = issue_triage_repo().responders_of(issue_ids)
+    refs = {rid: responder_ref(resolve_responder(rubric, rid)) for rid in set(held.values())}
+    return {i: refs[rid] for i, rid in held.items()}
 
 
 def _members_who_see(responder: Responder, row: Mapping[str, Any]) -> list[str]:
