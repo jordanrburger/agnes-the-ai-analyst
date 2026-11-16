@@ -2527,6 +2527,7 @@ _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
         "max_filtered_runs_per_hour",
         "max_filtered_runs_per_identity_per_hour",
         "max_filtered_cache_bytes_per_artifact",
+        "max_viewer_cache_bytes_per_reader",
         "viewer_results_per_query",
         "max_rows_per_query",
         "max_result_bytes",
@@ -2921,6 +2922,7 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
             "max_filtered_runs_per_hour",
             "max_filtered_runs_per_identity_per_hour",
             "max_filtered_cache_bytes_per_artifact",
+            "max_viewer_cache_bytes_per_reader",
         ):
             value = limits.get(field)
             if value is not None and (isinstance(value, bool) or not isinstance(value, int) or value < 0):
@@ -5008,7 +5010,8 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "store is reached; its key pair is a separate vault secret) and "
         "artifacts.limits.form_response_max_bytes (form answer size cap), the three "
         "artifacts.limits.max_filtered_* caps on reader-filtered runs, "
-        "artifacts.limits.viewer_results_per_query, artifacts.limits.max_rows_per_query "
+        "artifacts.limits.viewer_results_per_query, artifacts.limits.max_viewer_cache_bytes_per_reader, "
+        "artifacts.limits.max_rows_per_query "
         "and artifacts.limits.max_result_bytes (live-data query caps) and "
         "artifacts.limits.max_working_copies_per_user and artifacts.limits.max_working_copy_bytes "
         "(web editor working-copy caps) and artifacts.limits.max_transfer_bytes and artifacts.limits.max_transfer_manifest_bytes (the size caps of an artifact ZIP export) and artifacts.limits.max_concurrent_imports (how many artifact ZIP imports run at once) and "
@@ -5087,6 +5090,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("limits", "max_filtered_runs_per_hour"),
         ("limits", "max_filtered_runs_per_identity_per_hour"),
         ("limits", "max_filtered_cache_bytes_per_artifact"),
+        ("limits", "max_viewer_cache_bytes_per_reader"),
         ("limits", "viewer_results_per_query"),
         ("limits", "max_rows_per_query"),
         ("limits", "max_result_bytes"),
@@ -8540,6 +8544,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "hint": (
                         "Bytes of filtered results one artifact may hold in the cache at a time; past it new "
                         "filtered runs wait. 0 disables the cap. Read per call."
+                    ),
+                },
+                "max_viewer_cache_bytes_per_reader": {
+                    "kind": "int",
+                    "default": 33554432,
+                    "hint": (
+                        "Bytes of per-reader results one reader of one artifact may hold in the cache, retained "
+                        "earlier results included; a result that does not fit is refused. Never below "
+                        "max_result_bytes, so one allowed result always fits. 0 disables the cap. Read per call."
                     ),
                 },
                 "action_approval_ttl_seconds": {

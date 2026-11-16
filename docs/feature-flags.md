@@ -753,6 +753,7 @@ data*.
 | `max_filtered_runs_per_hour` (live data) | 60 |
 | `max_filtered_runs_per_identity_per_hour` (live data) | 300 |
 | `max_filtered_cache_bytes_per_artifact` (live data) | 32 MiB (`33554432`) |
+| `max_viewer_cache_bytes_per_reader` (live data) | 32 MiB (`33554432`) |
 | `min_refresh_interval_s` (live data) | 60 |
 | `default_refresh_interval_s` (live data) | 3600 |
 
