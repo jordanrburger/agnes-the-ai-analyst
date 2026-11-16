@@ -56387,6 +56387,100 @@
         "title": "DirectoryAliasIn",
         "type": "object"
       },
+      "DirectoryChangeOut": {
+        "properties": {
+          "after": {
+            "anyOf": [
+              {},
+              {
+                "type": "null"
+              }
+            ],
+            "title": "After"
+          },
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "before": {
+            "anyOf": [
+              {},
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Before"
+          },
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "joined",
+              "left",
+              "moved",
+              "manager",
+              "title",
+              "agent_orphaned"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          }
+        },
+        "required": [
+          "email",
+          "kind",
+          "at"
+        ],
+        "title": "DirectoryChangeOut",
+        "type": "object"
+      },
+      "DirectoryChanges": {
+        "properties": {
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/DirectoryChangeOut"
+            },
+            "title": "Changes",
+            "type": "array"
+          },
+          "since": {
+            "format": "date-time",
+            "title": "Since",
+            "type": "string"
+          }
+        },
+        "required": [
+          "since",
+          "changes"
+        ],
+        "title": "DirectoryChanges",
+        "type": "object"
+      },
       "DirectoryDeparted": {
         "properties": {
           "data": {
@@ -117300,6 +117394,51 @@
           "reason"
         ],
         "title": "RevokeBody",
+        "type": "object"
+      },
+      "RoleAddressAnswer": {
+        "properties": {
+          "address": {
+            "title": "Address",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "lead",
+              "manager",
+              "responsible"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "person": {
+            "$ref": "#/components/schemas/app__api__people_models__PersonRefOut"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the directory row that makes them hold the role was last written (lead: their own row; manager: the report's row; responsible: their Job Description).",
+            "title": "Since"
+          },
+          "why": {
+            "title": "Why",
+            "type": "string"
+          }
+        },
+        "required": [
+          "address",
+          "kind",
+          "person",
+          "why"
+        ],
+        "title": "RoleAddressAnswer",
         "type": "object"
       },
       "RotateChallengeKeyResponse": {
@@ -234717,6 +234856,93 @@
         ]
       }
     },
+    "/api/directory/changes": {
+      "get": {
+        "description": "What changed in the directory since a time, newest first: who `joined`, `left`, `moved` unit, changed `manager` or `title`, with the `before` and `after` values and the `source` that caused it. An admin whose admin rights are active also sees `agent_orphaned` rows: agents whose owner was deactivated in the period (`after` names the agent). Members of `people.hidden_groups` are left out. A change is logged where the directory's effective values change, so it starts when this log was introduced. While the People section is switched off it answers `409 people_disabled`.",
+        "operationId": "get_changes_api_directory_changes_get",
+        "parameters": [
+          {
+            "description": "Only changes at or after this time; the last 7 days when left out.",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only changes at or after this time; the last 7 days when left out.",
+              "title": "Since"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectoryChanges"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Changes",
+        "tags": [
+          "directory"
+        ]
+      }
+    },
     "/api/directory/corrections": {
       "post": {
         "description": "Report that the directory has someone's manager, unit, title or name wrong. An admin sees the report in the admin queue and either applies it, which stores your proposal as an admin edit that later imports do not overwrite, or declines it; either way you get an Inbox update. The person must be in the directory or have an account (`404 directory_person_not_found`). A `name` correction is only for someone whose account has no name, since an account's own name always wins (`409 correction_name_from_account`). An open report of yours with the same person, field and proposal answers `200` with that report and makes no second one. A `manager` proposal must be an email address (`422 correction_manager_not_email`). At most 10 reports per person in 24 hours (`429 correction_rate_limited`). Only a person can report, not an agent run (`403 person_credential_required`). While the People section is switched off it answers `409 people_disabled`.",
@@ -235773,6 +235999,75 @@
           }
         },
         "summary": "Get Reporting Lines",
+        "tags": [
+          "directory"
+        ]
+      }
+    },
+    "/api/directory/resolve": {
+      "get": {
+        "description": "Who holds a role right now. `lead:<unit path>` is the person placed exactly in that unit who reports to someone outside it (with several, the one with the most reports inside it); `manager:<email>` is that person's manager in the directory; `responsible:<topic>` is whom `GET /api/directory/route` says answers for the topic. The answer carries `person`, `why` and `since`: when the directory row that makes them hold the role was last written (for `lead` their own row, for `manager` the report's row, for `responsible` their Job Description), which is the best the data allows and not a hire or promotion date. Refusals: `400 role_unknown` (not an address), `404 role_unresolved` (nobody active holds it; members of `people.hidden_groups` are never returned), `409 role_ambiguous` (`candidates` names the people who tie). While the People section is switched off it answers `409 people_disabled`.",
+        "operationId": "get_resolve_api_directory_resolve_get",
+        "parameters": [
+          {
+            "description": "`lead:<unit path>` (levels joined with ` / ` or `/`), `manager:<email>` or `responsible:<topic>`.",
+            "in": "query",
+            "name": "address",
+            "required": true,
+            "schema": {
+              "description": "`lead:<unit path>` (levels joined with ` / ` or `/`), `manager:<email>` or `responsible:<topic>`.",
+              "maxLength": 300,
+              "minLength": 1,
+              "title": "Address",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleAddressAnswer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Resolve",
         "tags": [
           "directory"
         ]

@@ -320,3 +320,19 @@ class DirectoryImport(Base):
     reverts: Mapped[str | None] = mapped_column(
         String, ForeignKey("directory_imports.id", ondelete="SET NULL"), nullable=True
     )
+
+
+class DirectoryChange(Base):
+    __tablename__ = "directory_changes"
+    __table_args__ = (
+        CheckConstraint("kind IN ('joined', 'left', 'moved', 'manager', 'title')", name="ck_directory_changes_kind"),
+        Index("ix_directory_changes_at", "at"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    email: Mapped[str] = mapped_column(String, nullable=False)
+    kind: Mapped[str] = mapped_column(String, nullable=False)
+    before: Mapped[Any | None] = mapped_column(JSONB, nullable=True)
+    after: Mapped[Any | None] = mapped_column(JSONB, nullable=True)
+    source: Mapped[str | None] = mapped_column(String, nullable=True)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))

@@ -554,7 +554,9 @@ class WorkflowApprovalGate:
             if spec.approver_binding:
                 assignee = person_user_id(ctx, spec.approver_binding)
                 if assignee is None:
-                    raise _Refused(f"the approver binding {spec.approver_binding!r} names nobody Agnes knows")
+                    raise _Refused(
+                        f"the approver binding {person_binding_label(ctx, spec.approver_binding)} names nobody Agnes knows"
+                    )
                 if assignee == ctx.initiator_user_id and assignee != ctx.owner_user_id:
                     raise _Refused("the person who started this run cannot approve its actions")
             else:
@@ -801,10 +803,47 @@ def persisted_verdict(run: Mapping[str, Any] | None) -> Verdict | None:
     )
 
 
+def person_binding_label(ctx: StepContext, binding: str) -> str:
+    address = binding_value(ctx.bindings, binding, ("role",))
+    return f"{binding!r} ({address})" if address else repr(binding)
+
+
+def _role_holder_email(ctx: StepContext, binding: str, address: str) -> str | None:
+    from src.audit_helpers import log_safe
+    from src.people import roles
+    from src.people.switch import people_enabled
+    from src.repositories import users_repo
+
+    if not people_enabled():
+        return None
+    owner = users_repo().get_by_id(ctx.owner_user_id) or {}
+    try:
+        found = roles.resolve(address, owner)
+    except roles.RoleRefused:
+        return None
+    email = str(found["person"]["email"])
+    log_safe(
+        user_id=None,
+        action="workflow.role.resolve",
+        resource=ctx.artifact_id,
+        params={
+            "run_id": ctx.run_id,
+            "step": ctx.step_path,
+            "binding": binding,
+            "address": address,
+            "person": email,
+        },
+    )
+    return email
+
+
 def person_user_id(ctx: StepContext, binding: str) -> str | None:
     from src.repositories import users_repo
 
     value = binding_value(ctx.bindings, binding, ("person",))
+    role = binding_value(ctx.bindings, binding, ("role",))
+    if role is not None:
+        value = _role_holder_email(ctx, binding, role)
     if value is None:
         return None
     repo = users_repo()

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -7,9 +8,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from app.api.people_gate import acting_user_id, require_people, sees_private_agents
 from app.api.people_models import (
     JobDescriptionIn,
+    DirectoryChanges,
     DirectoryRoute,
     JobDescriptionOut,
     PeopleSearchResponse,
+    RoleAddressAnswer,
     ReportingLines,
     UnitTree,
 )
@@ -18,6 +21,8 @@ from app.auth.agent_management import require_person_credential
 from app.auth.dependencies import get_current_user
 from app.cursor import decode_offset, offset_envelope
 from src.audit_helpers import log_safe
+from src.people import changes as people_changes
+from src.people import roles as people_roles
 from src.people import route as people_route
 from src.people import search as people_search
 from src.people import tree as people_tree
@@ -101,6 +106,46 @@ def get_route(
 ) -> dict:
     """Who handles something: the Responsibilities of people and agents are matched against `topic` the way the People search ranks them. `answers_for` is the best matching active person with `why` (the Responsibility line) and `source` (their own Job Description and when it was saved); `can_do_now` is a ready agent you may run whose Responsibility matched, else a ready agent of that person you may run, with the person accountable for it; `backup` is the backup of that agent, else the person's backup from their agents, with `after_hours`, the working hours without an answer after which a question to the owner goes to the backup (`people.handover_after_hours`, default 4); `escalation` is up to three active people up the manager line, members of `people.hidden_groups` left out; `sources` says where each fact comes from. When no Responsibility matched, `answers_for` is null and `near` lists people whose title or unit matched, so the answer can say it does not know. It describes the organization and grants nothing; an agent session sees the agents its person may run only through the person's own sign-in, so `can_do_now` is null for it. While the People section is switched off it answers `409 people_disabled`."""
     return people_route.route(topic.strip(), _caller(user), agents_visible=isinstance(user, dict))
+
+
+_ROLE_STATUS = {"role_unknown": 400, "role_unresolved": 404, "role_ambiguous": 409}
+
+
+@router.get("/resolve", response_model=RoleAddressAnswer)
+def get_resolve(
+    address: str = Query(
+        min_length=1,
+        max_length=300,
+        description="`lead:<unit path>` (levels joined with ` / ` or `/`), `manager:<email>` or `responsible:<topic>`.",
+    ),
+    user: Any = Depends(get_current_user),
+    _gate: None = Depends(require_people),
+) -> dict:
+    """Who holds a role right now. `lead:<unit path>` is the person placed exactly in that unit who reports to someone outside it (with several, the one with the most reports inside it); `manager:<email>` is that person's manager in the directory; `responsible:<topic>` is whom `GET /api/directory/route` says answers for the topic. The answer carries `person`, `why` and `since`: when the directory row that makes them hold the role was last written (for `lead` their own row, for `manager` the report's row, for `responsible` their Job Description), which is the best the data allows and not a hire or promotion date. Refusals: `400 role_unknown` (not an address), `404 role_unresolved` (nobody active holds it; members of `people.hidden_groups` are never returned), `409 role_ambiguous` (`candidates` names the people who tie). While the People section is switched off it answers `409 people_disabled`."""
+    try:
+        return people_roles.resolve(address, _caller(user))
+    except people_roles.RoleRefused as refusal:
+        detail: dict[str, Any] = {"error": refusal.code, "message": refusal.message}
+        if refusal.candidates:
+            detail["candidates"] = refusal.candidates
+        raise HTTPException(status_code=_ROLE_STATUS[refusal.code], detail=detail) from refusal
+
+
+@router.get("/changes", response_model=DirectoryChanges)
+def get_changes(
+    since: datetime | None = Query(
+        default=None, description="Only changes at or after this time; the last 7 days when left out."
+    ),
+    limit: int = Query(default=100, ge=1, le=500),
+    user: Any = Depends(get_current_user),
+    _gate: None = Depends(require_people),
+) -> dict:
+    """What changed in the directory since a time, newest first: who `joined`, `left`, `moved` unit, changed `manager` or `title`, with the `before` and `after` values and the `source` that caused it. An admin whose admin rights are active also sees `agent_orphaned` rows: agents whose owner was deactivated in the period (`after` names the agent). Members of `people.hidden_groups` are left out. A change is logged where the directory's effective values change, so it starts when this log was introduced. While the People section is switched off it answers `409 people_disabled`."""
+    start = since or datetime.now(UTC) - timedelta(days=7)
+    if start.tzinfo is None:
+        start = start.replace(tzinfo=UTC)
+    rows = people_changes.changes(start, limit, admin=is_admin_session(user))
+    return {"since": start, "changes": rows}
 
 
 @router.get("/reporting-lines", response_model=ReportingLines)

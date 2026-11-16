@@ -218,3 +218,60 @@ def test_unit_shows_the_lead_and_the_unit_home_sections(monkeypatch):
     assert "lead: Ann" in out and "agent Ledger · Bob" in out and "Forecasts · Bob" in out
     assert "3 questions to 1 person in 7 days, median answer 10 min" in out
     assert "gap: Ledger has no backup" in out and "owns: 1 you may open, 2 you may not" in out
+
+
+def test_resolve_prints_the_person_and_why_and_a_refusal_exits_nonzero(monkeypatch):
+    body = {
+        "address": "lead:Finance",
+        "kind": "lead",
+        "person": {"email": "ann@example.com", "name": "Ann"},
+        "since": "2026-11-01T08:00:00Z",
+        "why": "Leads Finance.",
+    }
+    shown = _run(monkeypatch, "api_get", Reply(200, body), ["resolve", "lead:Finance"])
+    assert shown.exit_code == 0, shown.output
+    for line in ("lead:Finance is Ann", "since 2026-11-01", "Leads Finance.", "source: server"):
+        assert line in shown.output
+    refused = _run(
+        monkeypatch,
+        "api_get",
+        Reply(404, {"detail": {"error": "role_unresolved", "message": "nobody active leads Finance."}}),
+        ["resolve", "lead:Finance"],
+    )
+    assert refused.exit_code == 1
+
+
+def test_changes_prints_one_line_per_change_and_turns_7d_into_a_time(monkeypatch):
+    body = {
+        "since": "2026-11-09T00:00:00Z",
+        "changes": [
+            {
+                "email": "bo@example.com",
+                "name": "Bo",
+                "kind": "title",
+                "before": "Analyst",
+                "after": "Lead",
+                "at": "2026-11-12T09:00:00Z",
+            },
+            {
+                "email": "cy@example.com",
+                "name": None,
+                "kind": "joined",
+                "before": None,
+                "after": {"unit": "Finance"},
+                "at": "2026-11-10T09:00:00Z",
+            },
+        ],
+    }
+    seen: dict = {}
+
+    def fake(path, params=None):
+        seen.update(params or {})
+        return Reply(200, body)
+
+    monkeypatch.setattr("cli.commands.directory.api_get", fake)
+    shown = CliRunner().invoke(directory_app, ["changes", "--since", "7d"])
+    assert shown.exit_code == 0, shown.output
+    assert "2026-11-12 Bo title: Analyst -> Lead" in shown.output
+    assert "2026-11-10 cy@example.com joined" in shown.output
+    assert seen["since"].endswith("+00:00") or seen["since"].endswith("Z")

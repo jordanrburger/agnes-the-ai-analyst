@@ -1842,6 +1842,14 @@ _Avoid_: deputy, stand-in, second owner, co-owner
 The answer to "who handles this": the active person whose Responsibility matched the topic best and why, an agent the asker may run that can take it now, the Backup with the Handover time, and up to three people up the manager line. Agents and people reach it through the directory (`directory_route`, `GET /api/directory/route`, `agnes directory route`). It describes the organization and grants nothing; with nothing matching it says so instead of naming someone.
 _Avoid_: Routing rule, assignment, dispatch, workflow route
 
+**Role address**:
+A way to name a person by the role they hold instead of by name, resolved to the current holder when it is used: `lead:<unit path>` (the person placed in that unit who reports to someone outside it), `manager:<email>` (that person's manager in the directory) or `responsible:<topic>` (whom the Route says answers for the topic). The answer carries why and since when, or says that nobody active holds the role or that several people tie. A workflow binding of kind `role` carries one and is resolved when the step runs. Members of `people.hidden_groups` are never returned. Exists only where the People section is on.
+_Avoid_: Role binding (that is the workflow binding that carries one), alias, group, position
+
+**Directory change**:
+One entry of the log that says who joined, left, moved unit, changed manager or changed title, with the value before and after and what caused it. It is written where the directory's effective values change (an import, a sync, SCIM, an HR source or an admin edit) and starts when the log was introduced. An admin also sees the agents whose owner was deactivated in the same period. Exists only where the People section is on.
+_Avoid_: Audit entry, history, event
+
 **Handover**:
 An Agent Question to an agent's owner that stays unanswered for the Handover time (4 working hours unless an admin set `people.handover_after_hours`) moves to the agent's Backup, then to the owner's manager, then up the line, until someone answers or the question expires. Each person it reaches gets the question as a card in their chat and an inbox item that says why; everyone it was handed to may answer, the first answer counts, and who answered is recorded. Approval questions of an Agent Exchange are not handed over. Exists only where the People section is on.
 _Avoid_: Escalation (that is a Decision Request or the line shown on a person card), reassignment, transfer (an admin moving a departed person's agents), delegation

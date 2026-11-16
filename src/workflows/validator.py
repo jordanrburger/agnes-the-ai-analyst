@@ -92,6 +92,15 @@ PHONE_DISCLOSURE_PAIRS = frozenset({("linear_project", "phone")})
 REPLY_DISCLOSURE_PAIRS = frozenset({("email_reply", "slack_channel"), ("email_reply", "artifact")})
 
 
+def role_binding_problem(value: Any) -> str | None:
+    from src.people import roles
+    from src.people import switch as people_switch
+
+    if not people_switch.people_enabled():
+        return "role bindings need the People section, which is switched off on this instance"
+    return roles.syntax_problem(value)
+
+
 def reply_disclosure_enabled() -> bool:
     from app.switches import switch_value
     from src.workflows import contracts as contract_registry
@@ -471,6 +480,10 @@ class _Walk:
                 self.error("managed_agent", path, f"{value!r} is a copy made for a workflow and cannot be named")
             if kind == "person" and value.startswith("$"):
                 self.error("invalid_binding", path, "a person binding names a person, not a reference")
+            if kind == "role":
+                problem = role_binding_problem(value)
+                if problem is not None:
+                    self.error("invalid_binding", path, problem)
             if kind == "collection" and not data_sources.enabled():
                 self.error("invalid_binding", path, "collection bindings are not turned on for this instance")
             if kind == web_sources.BINDING_KIND:
@@ -1170,7 +1183,7 @@ class _Walk:
                     self.error("invalid_approval", where, "approval: none takes no approver")
                     continue
                 expected = "agent" if mode == "agent" else "person"
-                if self.bindings.get(stage.binding) != expected:
+                if not self.binding_is(stage.binding, expected):
                     self.error(
                         "invalid_approval",
                         where,
@@ -1194,6 +1207,10 @@ class _Walk:
             return "none"
         return texts if len(texts) > 1 else texts[0]
 
+    def binding_is(self, name: str, expected: str) -> bool:
+        kind = self.bindings.get(name)
+        return kind == expected or (expected == "person" and kind == "role")
+
     def escalation_ok(self, contract, stage, where: str) -> bool:
         if not rework_rules.rework_enabled():
             self.error(
@@ -1208,7 +1225,7 @@ class _Walk:
             )
             return False
         if stage.or_binding is not None:
-            if self.bindings.get(stage.or_binding) != "person":
+            if not self.binding_is(stage.or_binding, "person"):
                 self.error(
                     "invalid_approval", where, f"person(...) needs a person binding, {stage.or_binding!r} is not one"
                 )
@@ -1219,7 +1236,7 @@ class _Walk:
     def kind_human(self, name, body, path, scope, control_depth, loop_depth) -> dict[str, Any]:
         out: dict[str, Any] = {"human": body["human"]}
         match = _BINDING_REF.match(body["human"])
-        if match is None or self.bindings.get(match.group(1)) != "person":
+        if match is None or not self.binding_is(match.group(1), "person"):
             self.error("invalid_human", f"{path}.human", "a human step names a $bindings.<person>")
         else:
             self.used_bindings.add(match.group(1))

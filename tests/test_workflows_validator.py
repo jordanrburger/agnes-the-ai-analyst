@@ -1054,3 +1054,19 @@ def test_the_jira_event_trigger_validates_without_the_jira_actions_switch_and_re
         {"jira": "issue_created", "site": "acme.atlassian.net"},
     ):
         assert _codes({**_base(), "trigger": {"event": bad}}) != [], bad
+
+
+def _with_role_human(address: str) -> dict:
+    raw = _base()
+    raw["bindings"]["lead"] = {"role": address}
+    raw["do"].append({"sign_off": {"human": "$bindings.lead", "task": "Is the plan fine?"}})
+    return raw
+
+
+def test_a_role_binding_may_stand_where_a_person_answers_a_human_step(monkeypatch):
+    monkeypatch.setattr("src.people.switch.people_enabled", lambda: True)
+    ok = validate_definition(_with_role_human("lead:Finance / Controlling"))
+    assert ok.valid, [i.public() for i in ok.errors]
+    assert _codes(_with_role_human("boss:Finance")) == ["invalid_binding"]
+    monkeypatch.setattr("src.people.switch.people_enabled", lambda: False)
+    assert _codes(_with_role_human("lead:Finance")) == ["invalid_binding"]

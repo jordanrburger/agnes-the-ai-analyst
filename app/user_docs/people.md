@@ -422,6 +422,8 @@ agnes directory search --view coverage
 agnes directory reporting-lines --highlight operations
 agnes directory person someone@example.com
 agnes directory route "refunds"
+agnes directory resolve "lead:Finance / Controlling"
+agnes directory changes --since 7d
 agnes directory job-description show
 agnes directory job-description set --file my-job.md
 agnes directory correction someone@example.com --field manager --proposed lead@example.com
@@ -434,7 +436,7 @@ agnes capabilities confirm KEY
 ```
 
 The MCP tools are `directory_search`, `directory_units`, `directory_route`, `directory_person`,
-`directory_unit` (pass the unit's name or path as `unit`), `directory_job_description`, `directory_job_description_set`,
+`directory_unit` (pass the unit's name or path as `unit`), `directory_resolve`, `directory_changes`, `directory_job_description`, `directory_job_description_set`,
 `directory_correction_report`, `directory_correction_confirm`, `record_help`, `help_records_list`,
 `help_record_decide`, `find_capability`, `capabilities_list`,
 `capability_declare` and `capability_confirm`; an agent run also has
@@ -470,6 +472,30 @@ your manager, so it can tell who your colleagues are.
 
 From the command line: `agnes directory route "refunds"` (add `--json` for a
 script).
+
+## Asking who holds a role
+
+Ask "who is the head of Controlling" or "who is Anna's manager". The agent resolves a
+role address and names the person it points at today:
+
+- `lead:Finance / Controlling`: the person placed in that unit who reports to
+  someone outside it. When several tie, the agent names them and asks which you mean.
+- `manager:anna@example.com`: that person's manager in the directory.
+- `responsible:refunds`: whom the route says answers for the topic.
+
+The answer says why that person and since when, which is when the directory row
+behind it was last written, not a hire or promotion date. When nobody active
+holds the role the agent says so instead of guessing. Members of the groups an
+admin keeps out of People are never named. From the command line:
+`agnes directory resolve "lead:Finance / Controlling"`.
+
+## What changed in the organization
+
+Ask "what changed this week". The agent lists who joined, left, moved unit or
+changed manager or title, newest first, with the old and the new value. Admins
+also see the agents whose owner was deactivated in the period. The list begins
+when this record was introduced, so earlier changes are not in it. From the
+command line: `agnes directory changes --since 7d` (a date or `7d`, `2w`, `12h`).
 
 ## For admins: corrections and orphaned agents
 

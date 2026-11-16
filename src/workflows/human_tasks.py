@@ -10,7 +10,7 @@ from typing import Any
 
 from src.job_priority import PERSON_STARTED
 from src.workflows.actions.common import digest_of
-from src.workflows.approvals import approval_ttl, person_user_id
+from src.workflows.approvals import approval_ttl, person_binding_label, person_user_id
 from src.workflows.engine.evaluate import output_problems, reject_unstorable
 from src.workflows.engine.executors import (
     AuthorityVerdict,
@@ -74,7 +74,7 @@ def assignee_for(ctx: StepContext) -> tuple[str | None, str | None]:
         return None, "the human step does not name a person binding"
     user_id = person_user_id(ctx, match.group(1))
     if user_id is None:
-        return None, f"the person binding {match.group(1)!r} names nobody Agnes knows"
+        return None, f"the person binding {person_binding_label(ctx, match.group(1))} names nobody Agnes knows"
     return user_id, None
 
 

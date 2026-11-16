@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field, StringConstraints, field_validator
 
@@ -488,6 +488,32 @@ class DirectoryRoute(BaseModel):
         default_factory=list,
         description="With no matching Responsibility: people whose title or unit matched, so the answer can say it does not know.",
     )
+
+
+class RoleAddressAnswer(BaseModel):
+    address: str
+    kind: Literal["lead", "manager", "responsible"]
+    person: PersonRefOut
+    since: datetime | None = Field(
+        default=None,
+        description="When the directory row that makes them hold the role was last written (lead: their own row; manager: the report's row; responsible: their Job Description).",
+    )
+    why: str
+
+
+class DirectoryChangeOut(BaseModel):
+    email: str
+    name: str | None = None
+    kind: Literal["joined", "left", "moved", "manager", "title", "agent_orphaned"]
+    before: Any | None = None
+    after: Any | None = None
+    source: str | None = None
+    at: datetime
+
+
+class DirectoryChanges(BaseModel):
+    since: datetime
+    changes: list[DirectoryChangeOut]
 
 
 UnitNode.model_rebuild()

@@ -1218,6 +1218,8 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "directory_units",
     "directory_reporting_lines",
     "directory_route",
+    "directory_resolve",
+    "directory_changes",
     "directory_job_description",
     "directory_job_description_set",
     "directory_correction_report",
@@ -2267,6 +2269,10 @@ PEOPLE_TOOL_NAMES = frozenset(
         "directory_units",
         "directory_reporting_lines",
         "directory_route",
+        "directory_resolve",
+        "directory_changes",
+        "directory_resolve",
+        "directory_changes",
         "directory_job_description",
         "directory_job_description_set",
         "directory_correction_report",
@@ -9806,6 +9812,43 @@ def register_foundation_tools(
             r = await c.get(
                 f"{base_url}/api/directory/route", headers=headers_fn(), params={"topic": topic.strip()}, timeout=30
             )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def directory_resolve(address: str) -> dict:
+        """Who holds a role right now, so you can name the person instead of guessing from a title. Addresses: ``lead:<unit path>`` (for example ``lead:Finance / Controlling``), ``manager:<email>`` and ``responsible:<topic>``. The answer has ``person``, ``why`` and ``since`` (when the directory row behind it was last written; not a hire or promotion date). A refusal says why: ``role_unknown`` (not an address), ``role_unresolved`` (nobody active holds it: say so instead of naming someone), ``role_ambiguous`` (``candidates`` lists the people who tie: ask which one). It describes the organization and grants nothing; ask the person themselves before you contact anyone on their behalf.
+
+        Args:
+            address: ``lead:<unit path>``, ``manager:<email>`` or ``responsible:<topic>``.
+
+        Mirrors ``GET /api/directory/resolve`` and ``agnes directory resolve``. ``people_disabled`` while the People section is off.
+        """
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/directory/resolve",
+                headers=headers_fn(),
+                params={"address": address.strip()},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def directory_changes(since: str = "", limit: int = 100) -> dict:
+        """What changed in the directory: who joined, left, moved unit, changed manager or title, newest first, each with ``before``, ``after`` and ``source``. For an admin whose admin rights are active it also lists agents whose owner was deactivated in the period (``agent_orphaned``). Use it for "what changed this week" or "who joined recently"; it starts when the change log was introduced. It describes the organization and grants nothing.
+
+        Args:
+            since: An ISO date or time; the last 7 days when empty.
+            limit: How many changes at most, 1 to 500.
+
+        Mirrors ``GET /api/directory/changes`` and ``agnes directory changes``. ``people_disabled`` while the People section is off.
+        """
+        params: dict[str, str | int] = {"limit": limit}
+        if since.strip():
+            params["since"] = since.strip()
+        async with _self_call_client() as c:
+            r = await c.get(f"{base_url}/api/directory/changes", headers=headers_fn(), params=params, timeout=30)
             _raise_for_status_with_detail(r)
             return r.json()
 

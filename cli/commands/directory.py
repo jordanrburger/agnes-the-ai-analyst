@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote
 
@@ -322,6 +322,77 @@ def route(
     line = body.get("escalation") or []
     if line:
         typer.echo("Escalation: " + " > ".join(_who(p) for p in line))
+    _source()
+
+
+@directory_app.command("resolve")
+def resolve_role(
+    address: str = typer.Argument(..., help="lead:<unit path>, manager:<email> or responsible:<topic>"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """Show who holds a role right now: the lead of a unit, a person's manager, or whoever answers for a topic.
+
+    `since` is when the directory row behind the answer was last written, not a hire or promotion date.
+    A role nobody holds or two people tie for is an error that says so. The output ends with `source: server`.
+    """
+    resp = api_get("/api/directory/resolve", params={"address": address})
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    since = str(body.get("since") or "")[:10]
+    typer.echo(f"{body['address']} is {_who(body['person'])}" + (f" since {since}" if since else ""))
+    typer.echo(f"  {body['why']}")
+    _source()
+
+
+def _since_value(value: str | None) -> str | None:
+    text = (value or "").strip()
+    if not text:
+        return None
+    if text[:-1].isdigit() and text[-1] in "dwh":
+        unit = {"d": "days", "w": "weeks", "h": "hours"}[text[-1]]
+        return (datetime.now(UTC) - timedelta(**{unit: int(text[:-1])})).isoformat()
+    return text
+
+
+@directory_app.command("changes")
+def changes(
+    since: str = typer.Option("", "--since", help="A date or time, or 7d, 2w, 12h ago; the last 7 days when left out"),
+    limit: int = typer.Option(100, "--limit", min=1, max=500, help="How many changes at most"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """List what changed in the directory, newest first: who joined, left, moved unit, changed manager or title.
+
+    An admin with admin rights active also sees agents whose owner was deactivated in the period. The output ends
+    with `source: server`.
+    """
+    params: dict = {"limit": limit}
+    start = _since_value(since)
+    if start:
+        params["since"] = start
+    resp = api_get("/api/directory/changes", params=params)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    rows = body.get("changes") or []
+    if not rows:
+        typer.echo("No changes in this period.")
+    for row in rows:
+        who = row.get("name") or row["email"]
+        kind = row["kind"]
+        if kind in ("moved", "manager", "title"):
+            detail = f": {row.get('before') or '-'} -> {row.get('after') or '-'}"
+        elif kind == "agent_orphaned":
+            detail = f": agent {(row.get('after') or {}).get('agent_name') or (row.get('after') or {}).get('agent_id')}"
+        else:
+            detail = ""
+        typer.echo(f"{str(row['at'])[:10]} {who} {kind}{detail}")
     _source()
 
 

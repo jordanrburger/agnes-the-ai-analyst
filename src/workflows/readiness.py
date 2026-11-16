@@ -655,6 +655,25 @@ def _is_borrowed(name: str, ref: str, borrowed: set[tuple[str, str]]) -> bool:
     return any(p == rights.norm_connection(ref) for p, _s in borrowed)
 
 
+def _role_check(run: _Run, owner: str, address: str, path: str) -> None:
+    from src.people import roles
+    from src.people.switch import people_enabled
+    from src.repositories import users_repo
+
+    if not people_enabled():
+        run.red(
+            "role_unresolved", f"{address}: role bindings need the People section, which is switched off", path=path
+        )
+        return
+    try:
+        found = roles.resolve(address, users_repo().get_by_id(owner) or {})
+    except roles.RoleRefused as refusal:
+        run.red("role_unresolved", f"{refusal.message} ({refusal.code})", path=path)
+        return
+    person = found["person"]
+    run.ok("binding_role", f"{address} is {person.get('name') or person['email']} today", path=path)
+
+
 def _binding_checks(run: _Run, definition: dict[str, Any], owner: str, borrowed: set[tuple[str, str]]) -> None:
     for name, entry in (definition.get("bindings") or {}).items():
         kind = next((k for k in entry if k != "owner"), None)
@@ -666,6 +685,8 @@ def _binding_checks(run: _Run, definition: dict[str, Any], owner: str, borrowed:
                 run.red("binding_person", f"{value} is not an active person", path=path)
             else:
                 run.ok("binding_person", f"{value} is an active person", path=path)
+        elif kind == "role":
+            _role_check(run, owner, value, path)
         elif kind == "artifact":
             result = rights.artifact_rights(owner, value, "manage")
             if result.ok:
