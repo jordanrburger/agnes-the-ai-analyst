@@ -123689,6 +123689,12 @@
             "title": "Key",
             "type": "string"
           },
+          "run_failure": {
+            "default": false,
+            "description": "This problem describes this run failing. For a child job of an instance workflow, the workflow reports its terminal failure once and this report closes no earlier problems. Other problems and jobs keep their own reports.",
+            "title": "Run Failure",
+            "type": "boolean"
+          },
           "title": {
             "description": "One line shown to admins.",
             "maxLength": 200,

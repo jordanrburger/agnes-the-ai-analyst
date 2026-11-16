@@ -1467,7 +1467,7 @@ id>:<16-character hash of the app slug and job name>`, fixed size so a long
 slug or job name leaves the full 100 characters for `key`), so a complete report from one job never closes another
 job's problems on the same account.
 
-- `PUT /api/service-problems` — body `{problems: [{key, title, body?}],
+- `PUT /api/service-problems` — body `{problems: [{key, title, body?, run_failure?}],
   complete}`. Every admin gets one **Service problem** item in Needs you per
   `key`, titled `<account name>: <title>` and opening the account's page; a
   repeat of an open problem adds nothing. With `complete` (default `true`) the
@@ -1484,6 +1484,17 @@ job's problems on the same account.
   account: one account cannot close another's. Audited as
   `service_problem.report`; a report made with a job run token adds
   `data_app_slug` and `job_run_id` to `params`.
+
+  `run_failure` defaults to `false`. Set it only when the problem describes
+  this run failing. When the server identifies this run as the live child job
+  of an instance workflow and the workflow engine is enabled, the workflow
+  reports its terminal failure once, using the job's recorded summary. The
+  marked problem creates no separate notification, and that report closes no
+  earlier problems, even with `complete: true`. Other problems in the report
+  are still reported. Manual jobs, other workflows and reports without a
+  server-owned job-run link keep their normal per-job notifications. A client
+  cannot choose or override that link. Put the failure class in the job's
+  output so the workflow's notification and job history retain its cause.
 
 ### `/api/access-policies` — Access policies written by a job
 

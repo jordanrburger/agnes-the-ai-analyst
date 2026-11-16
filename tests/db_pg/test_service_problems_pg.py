@@ -67,6 +67,8 @@ def test_a_job_tells_admins_once_per_outage_and_closes_what_it_no_longer_reports
     expanded = ["run_failed", "table_skipped", *members]
     assert _report(client, job, expanded).json()["new"] == members
     assert len(posts) == 2
+    assert all(key in posts[1] for key in members)
+    assert not any(key in posts[1] for key in ["run_failed", "table_skipped"])
     opened = {
         item["id"]
         for item in client.get("/api/notifications", headers=admin).json()["items"]
