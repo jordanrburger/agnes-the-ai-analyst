@@ -104,7 +104,7 @@ def list_my_question_asks(user: dict = Depends(require_person_credential)) -> Qu
     """The open knowledge questions you were asked because you may know the answer, waiting for you, newest
     first. Needs question asks on (`memory_question_routing`, `404 not_found` otherwise)."""
     _require_on()
-    return QuestionAskListResponse(asks=[_out(row) for row in question_inbox.my_asks(user["id"])])
+    return QuestionAskListResponse(asks=[_out(row) for row in question_inbox.my_asks(user)])
 
 
 @router.get("/{ask_id}", response_model=QuestionAskOut)
@@ -113,7 +113,7 @@ def get_my_question_ask(ask_id: str, user: dict = Depends(require_person_credent
     (`404 ask_not_found` for anyone else)."""
     _require_on()
     try:
-        row, question = question_inbox.ask_detail(ask_id, user_id=user["id"])
+        row, question = question_inbox.ask_detail(ask_id, user=user)
     except OpenQuestionError as exc:
         raise _error(exc) from exc
     return _out(row, question)
@@ -130,9 +130,7 @@ def answer_my_question_ask(
     dismissed or expired."""
     _require_on()
     try:
-        row = question_inbox.answer(
-            ask_id, user_id=user["id"], text=body.answer, merge_question_ids=body.merge_question_ids
-        )
+        row = question_inbox.answer(ask_id, user=user, text=body.answer, merge_question_ids=body.merge_question_ids)
     except OpenQuestionError as exc:
         raise _error(exc) from exc
     _audit(
@@ -165,7 +163,7 @@ def dismiss_my_question_ask(
     dismissal does, and an admin can reopen it."""
     _require_on()
     try:
-        row = question_inbox.dismiss(ask_id, user_id=user["id"], note=body.note)
+        row = question_inbox.dismiss(ask_id, user=user, note=body.note)
     except OpenQuestionError as exc:
         raise _error(exc) from exc
     _audit(user, "memory.question_ask_dismissed", ask_id, {})

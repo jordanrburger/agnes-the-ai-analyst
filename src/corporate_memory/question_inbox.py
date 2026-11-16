@@ -15,7 +15,14 @@ from src.corporate_memory.open_questions import (
     open_groups,
     suggested_for,
 )
-from src.corporate_memory.question_asks import INBOX, answer_ask, decline_ask, dismiss_ask, eligible_for
+from src.corporate_memory.question_asks import (
+    INBOX,
+    answer_ask,
+    decline_ask,
+    dismiss_ask,
+    eligible_for,
+    still_meant_for,
+)
 from src.corporate_memory.question_routing import (
     Candidate,
     MetricRef,
@@ -25,7 +32,7 @@ from src.corporate_memory.question_routing import (
     metric_ref,
     teachers_for,
 )
-from src.repositories import memory_question_asks_repo
+from src.repositories import memory_question_asks_repo, user_preferences_repo
 
 logger = logging.getLogger(__name__)
 
@@ -82,7 +89,7 @@ class RoutingContext:
 
     def may_ask(self, user_id: str, question: OpenQuestion, now: datetime) -> bool:
         user = self.user(user_id)
-        if user is None:
+        if user is None or not user_preferences_repo().get_question_offers(user_id):
             return False
         if user_id not in self.eligible:
             self.eligible[user_id] = frozenset(
@@ -252,27 +259,36 @@ def _own_open_ask(ask_id: str, user_id: str) -> dict[str, Any]:
     return row
 
 
-def ask_detail(ask_id: str, *, user_id: str) -> tuple[dict[str, Any], OpenQuestion | None]:
-    row = _own_open_ask(ask_id, user_id)
+def _meant_for(user: Mapping[str, Any], row: Mapping[str, Any]) -> bool:
+    return row["outcome"] is not None or still_meant_for(user, str(row["question_id"]))
+
+
+def ask_detail(ask_id: str, *, user: Mapping[str, Any]) -> tuple[dict[str, Any], OpenQuestion | None]:
+    row = _own_open_ask(ask_id, str(user["id"]))
     if row["outcome"] is not None:
         return row, None
+    if not _meant_for(user, row):
+        raise OpenQuestionError("ask_not_found", 404)
     try:
         return row, suggested_for(str(row["question_id"]))
     except OpenQuestionError:
         return row, None
 
 
-def answer(ask_id: str, *, user_id: str, text: str, merge_question_ids: Sequence[str]) -> dict[str, Any]:
+def answer(ask_id: str, *, user: Mapping[str, Any], text: str, merge_question_ids: Sequence[str]) -> dict[str, Any]:
+    user_id = str(user["id"])
     row = _own_open_ask(ask_id, user_id)
     if row["outcome"] is not None:
         raise OpenQuestionError("ask_settled", 409)
+    if not _meant_for(user, row):
+        raise OpenQuestionError("ask_not_found", 404)
     if merge_question_ids:
         question = suggested_for(str(row["question_id"]))
         offered = {other for other, _ in question.suggested}
         if not set(merge_question_ids) <= offered:
             raise OpenQuestionError("not_a_suggested_merge", 422)
         merge_open_questions([str(row["question_id"]), *merge_question_ids], actor_id=user_id)
-    answer_ask(ask_id, user_id=user_id, answer=text)
+    answer_ask(ask_id, user=user, answer=text)
     _resolve(ask_id, "You answered", by_user_id=user_id)
     _close_others(ask_id, str(row["question_id"]))
     return memory_question_asks_repo().get(ask_id)
@@ -313,16 +329,18 @@ def _reroute(question_id: str, now: datetime) -> None:
         logger.warning("re-routing question %s after not-me failed", question_id, exc_info=True)
 
 
-def dismiss(ask_id: str, *, user_id: str, note: str | None) -> dict[str, Any]:
+def dismiss(ask_id: str, *, user: Mapping[str, Any], note: str | None) -> dict[str, Any]:
+    user_id = str(user["id"])
     row = _own_open_ask(ask_id, user_id)
-    dismiss_ask(ask_id, user_id=user_id, note=note)
+    dismiss_ask(ask_id, user=user, note=note)
     _resolve(ask_id, "You dismissed this question", by_user_id=user_id)
     _close_others(ask_id, str(row["question_id"]))
     return memory_question_asks_repo().get(ask_id)
 
 
-def my_asks(user_id: str) -> list[dict[str, Any]]:
-    return memory_question_asks_repo().open_for_user(user_id, channel=INBOX)
+def my_asks(user: Mapping[str, Any]) -> list[dict[str, Any]]:
+    rows = memory_question_asks_repo().open_for_user(str(user["id"]), channel=INBOX)
+    return [row for row in rows if _meant_for(user, row)]
 
 
 def health(*, since: datetime) -> dict[str, int] | None:

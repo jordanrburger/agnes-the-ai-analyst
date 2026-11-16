@@ -135,6 +135,12 @@ def _signal(subject: str, user: str, thread: str) -> None:
     )
 
 
+def _person(user_id: str) -> dict:
+    from src.repositories import users_repo
+
+    return users_repo().get_by_id(user_id)
+
+
 def _open_asks(engine) -> list[tuple[str, str, str | None]]:
     with engine.connect() as conn:
         rows = conn.execute(
@@ -180,17 +186,49 @@ def test_answer_merges_the_ticked_lookalikes_and_closes_them_all(ask_world):
     _signal(NRR_ALIKE, "asker", "c2")
     question_inbox.run_asks()
     ask = next(a for a in memory_question_asks_repo().open_for_user("owner", channel="inbox") if a["subject"] == NRR)
-    _, question = question_inbox.ask_detail(ask["id"], user_id="owner")
+    _, question = question_inbox.ask_detail(ask["id"], user=_person("owner"))
     assert question is not None
     lookalikes = [question_id for question_id, _ in question.suggested]
     assert len(lookalikes) == 1
 
     settled = question_inbox.answer(
-        ask["id"], user_id="owner", text="Yes, churned accounts count as lost revenue.", merge_question_ids=lookalikes
+        ask["id"],
+        user=_person("owner"),
+        text="Yes, churned accounts count as lost revenue.",
+        merge_question_ids=lookalikes,
     )
     assert settled["outcome"] == "answered" and settled["answer_signal_id"]
     assert list_open_questions(include_decided=False, limit=50) == []
     assert _open_asks(ask_world) == []
+
+
+def test_an_answer_is_refused_before_merging_once_the_question_no_longer_reaches_them(ask_world, monkeypatch):
+    from src.corporate_memory import question_inbox
+    from src.corporate_memory.open_questions import OpenQuestionError, list_open_questions
+    from src.repositories import memory_question_asks_repo
+
+    _signal(NRR, "asker", "c1")
+    _signal(NRR_ALIKE, "asker", "c2")
+    question_inbox.run_asks()
+    ask = next(a for a in memory_question_asks_repo().open_for_user("owner", channel="inbox") if a["subject"] == NRR)
+    _, question = question_inbox.ask_detail(ask["id"], user=_person("owner"))
+    lookalikes = [question_id for question_id, _ in question.suggested]
+    monkeypatch.setattr(question_inbox, "still_meant_for", lambda user, question_id: False)
+    with pytest.raises(OpenQuestionError) as refused:
+        question_inbox.answer(ask["id"], user=_person("owner"), text="Yes.", merge_question_ids=lookalikes)
+    assert refused.value.code == "ask_not_found"
+    assert len(list_open_questions(include_decided=False, limit=50)) == 2
+    assert question_inbox.my_asks(_person("owner")) == []
+
+
+def test_someone_who_turned_questions_off_is_not_asked(ask_world):
+    from src.corporate_memory import question_inbox
+    from src.repositories import user_preferences_repo
+
+    user_preferences_repo().set_question_offers("owner", False)
+    _signal(NRR, "asker", "c1")
+    question_inbox.run_asks()
+    assert _open_asks(ask_world) == [("admin", NRR, ADMIN)]
 
 
 def test_nobody_gets_a_fourth_ask_in_a_week(ask_world):

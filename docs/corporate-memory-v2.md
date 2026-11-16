@@ -1506,7 +1506,8 @@ audited as `memory.signals_browse`.
 #### Offered in chat (`memory_question_offers`)
 
 Behind the rollout switch `memory_question_offers` (off by default, needs
-`corporate_memory_v2`, Postgres-only, no LLM calls), an open question is
+`corporate_memory_v2` and `chat_user_memory`, since the person's off switch
+lives on Settings → Memory; Postgres-only, no LLM calls), an open question is
 offered to a person who may know the answer, in their own web chat, as a line
 under a finished answer: "Colleagues have asked: *question* Do you know?" with
 **Answer** and **Not me**. The server picks the question and renders the line;
@@ -1547,8 +1548,13 @@ written from another person's conversation.
   seven days or ever said **Not me** to, and none for a person who turned
   offers off (`user_preferences.question_offers`,
   `PUT /api/me/preferences/question-offers`, Settings → Memory).
+- **Access is checked again** whenever an offer is shown or answered: an
+  unanswered offer whose question no longer reaches the person (domain or group
+  access changed, or the screen now blocks it) is hidden and refuses an answer
+  (`404 ask_not_found`).
 - **Answer** goes through `answer_open_question` exactly like an admin's
-  answer: a confirmed `user_taught` signal with origin `open_question`, then a
+  answer, which holds a per-question advisory lock, so two people answering at
+  once get one accepted answer and one `409 question_decided`: a confirmed `user_taught` signal with origin `open_question`, then a
   proposal, its checks and the approval policy. Nothing is applied directly.
   **Not me** records the decline; ignoring the line records nothing.
 - **The ledger** is `memory_question_asks`, one row per ask with its channel
