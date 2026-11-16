@@ -219,6 +219,7 @@ def apply(parts: model.Parts, ops: list[dict[str, Any]]) -> tuple[model.Parts, i
             raise
     if len(data) > model.MAX_DATASETS:
         raise _invalid(f"at most {model.MAX_DATASETS} datasets")
+    data = {name: model.canonical_value(value) for name, value in data.items()}
     return model.Parts(design=design, behaviour=behaviour, content=grammar.serialize(root), data=data), text_changes
 
 
@@ -231,7 +232,7 @@ def compatibility(parts: model.Parts, taken: dict[str, Loaded], resolved_css: st
     changed_schemas: set[str] = set()
     missing_components: set[str] = set()
     for role, loaded in taken.items():
-        css = str(parts.design.get("css") or "") if role == "design" else ""
+        css = resolved_css if role == "design" else ""
         script = parts.behaviour if role == "behaviour" else ""
         missing_ids |= model.referenced_ids(css, script) - ids
         if role != "behaviour":

@@ -7220,9 +7220,9 @@ bound to `html_sha256` work unchanged. Pages other than the home page are not co
   itself a part: part hashes, design provenance, compiler and the compiled page's hash). Both tables are Postgres
   only (`0569_artifact_composed_parts`). Part blobs are uploaded before the publish reserves its version, each only
   when the store does not have it yet. The finalize transaction then takes an advisory lock on (artifact, hash) per
-  part, inserts its row or refreshes `claimed_at`; for a row an earlier publish recorded it checks again that the
-  blob is in the store (restoring it in the rare case the reconcile pass removed it after the first check), and it
-  records the manifest rows in the same commit,
+  part, inserts its row or refreshes `claimed_at`, checks again that the blob is in the store (restoring it when a
+  concurrent cleanup or the reconcile pass removed it after staging), and records the manifest rows in the same
+  commit,
   so a version and its parts become visible together. A publish that fails settles exactly the reservation it made
   (by its publish token, only while still reserved) and removes the part blobs it uploaded that no row references.
   The reconcile pass collects parts no retained version references once they are older than the grace window,

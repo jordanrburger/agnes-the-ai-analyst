@@ -2677,10 +2677,6 @@ studio:
 #     max_link_rewrite_bytes: 2097152
 #     max_concurrent_imports: 4
 #     max_pages_per_new_document: 30
-#     # Composed artifacts (docs/artifacts.md -> limits): one part, then all
-#     # parts of one version; the compiled page is still held to max_html_bytes.
-#     max_composed_part_bytes: 5242880
-#     max_composed_total_bytes: 31457280
 #     # Sheets (docs/artifacts.md -> limits). Every calculation runs in its own
 #     # child process held to sheet_calc_seconds and sheet_calc_memory_mb;
 #     # sheet_calc_concurrency x sheet_calc_memory_mb per server process must

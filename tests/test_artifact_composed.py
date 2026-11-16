@@ -62,3 +62,21 @@ def test_a_large_dataset_is_cut_in_the_reading_markdown():
 
     assert len(reading) < composed.READING_DATASET_CHARS + 2000
     assert "of 5000 rows; read the whole dataset with artifact_part_read" in reading
+
+
+def test_dataset_key_order_does_not_change_the_compiled_page_and_parts_read_as_json():
+    from src.artifacts.composed_publish import ComposedArtifacts, Loaded
+
+    raw = {"content": '<agnes-table data="rows"></agnes-table>', "data": {"rows": [{"b": 1, "a": 2}], "s": "true"}}
+    parts = composed.parse_parts(raw)
+    reloaded = composed.Parts(
+        design=parts.design,
+        behaviour=parts.behaviour,
+        content=parts.content,
+        data={name: composed.canonical_value(value) for name, value in reversed(list(parts.data.items()))},
+    )
+    design = composed.ResolvedDesign(css="", fonts="", chart_library=False)
+
+    assert composed.compile_html(parts, "T", design) == composed.compile_html(reloaded, "T", design)
+    loaded = Loaded(parts=parts, manifest={"data": {"s": "x"}}, manifest_sha256="m", rows=[])
+    assert ComposedArtifacts(None).part(loaded, "data", "s")["text"] == '"true"'

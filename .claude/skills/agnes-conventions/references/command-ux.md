@@ -42,6 +42,7 @@ work — that is worse than not having the flag.
 | `agnes admin service-account policy-tables list` | Writer allowances are server app-state, never pulled locally; text output labels `source: server`. |
 | `agnes artifact page list\|show\|read\|versions\|links\|outline\|section\|section-update` | Pages, version history and stored page links live on the server; output labels server origin. |
 | `agnes artifact outline` | an artifact version's stored page lives only on the server and is never pulled locally; text output ends with `source: server`. |
+| `agnes artifact part` | the parts of a composed artifact version are stored only on the server and are never pulled locally; output ends with `source: server`. |
 | `agnes artifact guests list` | Guest invitations are per-artifact server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes artifact transfer list` | Ownership offers are per-person server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes artifact sheet show\|read\|changes\|export` | A Sheet draft and its change log live only on the server and are never pulled locally; text output ends with `source: server`. |

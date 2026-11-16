@@ -310,3 +310,22 @@ def test_a_create_without_a_cover_stores_its_parts_once_under_the_created_artifa
     rows = _one("SELECT count(*) FROM artifact_parts WHERE artifact_id = :a", a=aid)
     assert stored and all(key.startswith(f"artifacts/{aid}/parts/") for key in stored)
     assert len(stored) == rows and sorted(uploads) == sorted(stored)
+
+
+def test_a_staged_blob_removed_before_finalize_is_restored(state_backend, seeded_app_both, monkeypatch, store):
+    from src.artifacts.composed_publish import ComposedArtifacts
+
+    _, _, aid = _env(state_backend, seeded_app_both, monkeypatch)
+    real_stage = ComposedArtifacts.stage
+
+    def stage_then_lose(self, artifact_id, built):
+        uploaded = real_stage(self, artifact_id, built)
+        for key in uploaded:
+            store.delete_object(key)
+        return []
+
+    monkeypatch.setattr(ComposedArtifacts, "stage", stage_then_lose)
+    _edit(aid, [{"op": "set_text", "block_id": "b3", "text": "Eleven weeks."}], key="lost")
+
+    loaded = ComposedArtifacts(_service()).load(aid, 2)
+    assert loaded is not None and "Eleven weeks." in loaded.parts.content

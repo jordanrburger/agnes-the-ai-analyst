@@ -64,6 +64,10 @@ def canonical_json(value: Any) -> bytes:
     return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
 
 
+def canonical_value(value: Any) -> Any:
+    return json.loads(canonical_json(value).decode("utf-8"))
+
+
 def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
@@ -217,7 +221,7 @@ def parse_parts(raw: Any) -> Parts:
         raise _invalid("parts.data must map dataset names to JSON")
     if len(data_raw) > MAX_DATASETS:
         raise _invalid(f"at most {MAX_DATASETS} datasets")
-    data = {check_dataset_name(name): check_dataset(name, value) for name, value in data_raw.items()}
+    data = {check_dataset_name(name): canonical_value(check_dataset(name, value)) for name, value in data_raw.items()}
     parts = Parts(
         design=check_design(raw.get("design")),
         behaviour=behaviour,

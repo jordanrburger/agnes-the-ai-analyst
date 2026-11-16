@@ -286,17 +286,17 @@ class ComposedArtifacts:
                 sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
                 {"key": f"artifact-part:{artifact_id}:{sha}"},
             )
-            inserted = conn.execute(
+            conn.execute(
                 sa.text(
                     "INSERT INTO artifact_parts (artifact_id, sha256, role, bytes, claim_token) "
                     "VALUES (:artifact, :sha, :role, :size, :token) "
                     "ON CONFLICT (artifact_id, sha256) DO UPDATE SET claim_token = EXCLUDED.claim_token, "
-                    "claimed_at = now() RETURNING (xmax = 0) AS inserted"
+                    "claimed_at = now()"
                 ),
                 {"artifact": artifact_id, "sha": sha, "role": role, "size": len(data), "token": token},
-            ).scalar()
+            )
             key = part_key(artifact_id, sha)
-            if not inserted and store.last_modified(key) is None:
+            if store.last_modified(key) is None:
                 store.put_bytes(key, data, _md5(data))
                 uploaded.append(key)
         _parts().record_version(
@@ -402,8 +402,11 @@ class ComposedArtifacts:
     def update(self, *, actor: Any, artifact_id: str, raw_parts: Any, **kwargs: Any) -> dict:
         from src.artifacts.content_access import ArtifactContentAccess
 
+        from src.workflows.lifecycle import refuse_generic_publish
+
         require_enabled()
         artifact = self.artifacts._require(artifact_id)
+        refuse_generic_publish(artifact_id)
         self.artifacts._refuse_if_finalized(artifact)
         self.artifacts._refuse_if_trashed(artifact)
         ArtifactContentAccess(self.artifacts).require_edit(actor, artifact)
@@ -520,6 +523,7 @@ class ComposedArtifacts:
             current = artifacts.repo.get_in(conn, artifact_id, for_update=True)
             if current is None:
                 raise NotFound("Artifact not found")
+            self._require_owner(actor, current)
             if not locked:
                 _parts().clear_lock(conn, artifact_id)
                 return {"artifact_id": artifact_id, "locked": False}
@@ -537,7 +541,10 @@ class ComposedArtifacts:
             )
         with artifacts.repo.engine.begin() as conn:
             current = artifacts.repo.get_in(conn, artifact_id, for_update=True)
-            if current is None or current.get("head_version") != number:
+            if current is None:
+                raise NotFound("Artifact not found")
+            self._require_owner(actor, current)
+            if current.get("head_version") != number:
                 raise ArtifactError(
                     "publish_in_progress",
                     409,
@@ -553,6 +560,13 @@ class ComposedArtifacts:
                 user_id=artifacts._user_id(actor, required=False),
             )
         return {"artifact_id": artifact_id, **self.lock_state(artifact_id)}
+
+    def _require_owner(self, actor: Any, artifact: dict) -> None:
+        from app.artifacts.access import at_least
+        from src.artifacts.errors import InsufficientLevel
+
+        if not at_least(self.artifacts._level(actor, artifact), "owner"):
+            raise InsufficientLevel("Only the owner can lock or unlock the look of an artifact")
 
     def outline(
         self,
@@ -609,7 +623,6 @@ class ComposedArtifacts:
     def part(
         self, loaded: Loaded, part: str, name: str | None, offset: int = 0, limit: int = PART_PAGE_CHARS
     ) -> dict[str, Any]:
-        import json
 
         if part == "data":
             if not name or name not in loaded.parts.data:
@@ -634,7 +647,7 @@ class ComposedArtifacts:
                 404,
                 "part must be design, behaviour, content, data or manifest",
             )
-        text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+        text = value if part in ("behaviour", "content") else model.canonical_json(value).decode("utf-8")
         chunk = text[offset : offset + limit]
         end = offset + len(chunk)
         return {
