@@ -299,7 +299,7 @@ def build_agent_card(row: dict[str, Any], auth: AuthContext, shared: dict[str, A
                     REASON_DEFAULT_AGENT_UNDELETABLE
                     if row.get("is_default")
                     else REASON_CHIEF_OF_STAFF_UNDELETABLE
-                    if row.get("personal_agent")
+                    if chief_of_staff
                     else (None if owns else REASON_NOT_OWNER)
                 ),
                 agent_id=agent_id,
