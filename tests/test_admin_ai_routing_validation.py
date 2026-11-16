@@ -316,3 +316,124 @@ def test_a_chat_gateway_needs_its_switch_an_allowed_host_and_an_acknowledgement(
     assert same_host.status_code == 200, same_host.text
     named = {"provider": "openai_compat", "base_url": "https://gw.example.com:4000/v1", "models": ["mistral-large-2"]}
     assert save({"ai": {"providers": {"gw": named}}}).status_code == 200
+
+
+def test_chat_follows_the_main_provider_only_behind_its_switch_and_on_claude(seeded_app, monkeypatch):
+    monkeypatch.delenv("LLM_DISPATCHER_URL", raising=False)
+    monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "gw.example.com")
+    main = {"llm": {"provider": "main"}}
+    switch_on = {"features": {"ai_settings_redesign": True}}
+
+    def refused(sections: dict) -> tuple[int, str, str]:
+        resp = seeded_app["client"].post(
+            "/api/admin/server-config",
+            json={"sections": sections},
+            headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+        )
+        detail = resp.json().get("detail") if resp.status_code != 200 else {}
+        return resp.status_code, detail.get("error", ""), detail.get("field", "")
+
+    assert refused({"chat": main}) == (422, "chat_main_provider_switch_off", "chat.llm.provider")
+    assert refused(
+        {"chat": main, "ai": {"provider": "openai_compat", "base_url": "https://gw.example.com/v1"}, **switch_on}
+    )[:2] == (
+        422,
+        "chat_main_provider_not_claude",
+    )
+    assert refused({"chat": {"llm": {"provider": "main", "auth": "workload_identity"}}, **switch_on}) == (
+        422,
+        "chat_main_provider_workload_identity",
+        "chat.llm.auth",
+    )
+    monkeypatch.setenv("LLM_DISPATCHER_URL", "http://dispatcher:8600")
+    assert refused({"chat": main, **switch_on})[:2] == (422, "chat_main_provider_dispatcher")
+    monkeypatch.delenv("LLM_DISPATCHER_URL")
+    assert refused({"chat": main, **switch_on}) == (200, "", "")
+    assert refused({"features": {"ai_settings_redesign": False}}) == (
+        422,
+        "chat_main_provider_switch_off",
+        "features.ai_settings_redesign",
+    )
+    assert refused({"chat": {"llm": {"auth": "api_key"}}}) == (200, "", "")
+    assert refused({"ai": {"provider": "openai_compat", "base_url": "https://gw.example.com/v1"}}) == (
+        422,
+        "chat_main_provider_not_claude",
+        "ai.provider",
+    )
+    off = {"features": {"ai_settings_redesign": False}}
+    assert refused({"chat": {"llm": {"provider": "anthropic"}}}) == (200, "", "")
+    assert refused(off) == (422, "chat_main_provider_switch_off", "features.ai_settings_redesign")
+    assert refused({"chat": {"llm": {"provider": None}}}) == (200, "", "")
+    assert refused(off) == (200, "", "")
+
+
+_ROUTER = {"provider": "openai_compat", "base_url": "https://llm.example.com/v1", "models": ["open-large"]}
+_NAMED_CHAT = {
+    "ai": {"providers": {"router": _ROUTER}},
+    "chat": {
+        "enabled": True,
+        "provider": "docker",
+        "harness": "copilot",
+        "copilot": {"conversation": {"model": "open-large"}, "work": {"model": "open-large"}},
+    },
+    "features": {
+        "ai_settings_redesign": True,
+        "copilot_model_providers": True,
+        "llm_model_routing_enabled": True,
+        "inprocess_llm_runtime_enabled": True,
+    },
+}
+
+
+def _with(config: dict, path: str, value) -> dict:
+    out = json.loads(json.dumps(config))
+    *parents, leaf = path.split(".")
+    node = out
+    for part in parents:
+        node = node.setdefault(part, {})
+    node[leaf] = value
+    return out
+
+
+@pytest.mark.parametrize(
+    ("before", "field", "value", "key", "refused"),
+    [
+        pytest.param(
+            _NAMED_CHAT, "chat.copilot.work.model", "claude-opus-5-5", "", "chat.copilot.work.model", id="claude"
+        ),
+        pytest.param(
+            _NAMED_CHAT,
+            "features.copilot_model_providers",
+            False,
+            "",
+            "features.copilot_model_providers",
+            id="switch-off",
+        ),
+        pytest.param(_NAMED_CHAT, "chat.harness", "claude-code", "", "chat.harness", id="engine"),
+        pytest.param(_NAMED_CHAT, "chat.copilot.work.model", "claude-opus-5-5", "sk-ant", None, id="has-a-claude-key"),
+        pytest.param(_NAMED_CHAT, "chat.enabled", False, "", None, id="chat-off"),
+        pytest.param(
+            _with(_NAMED_CHAT, "chat.copilot.work.model", "claude-opus-5-5"),
+            "chat.copilot.conversation.model",
+            "claude-sonnet-5-5",
+            "",
+            None,
+            id="already-needed-claude",
+        ),
+    ],
+)
+def test_a_save_that_makes_chat_need_claude_without_one_is_refused(monkeypatch, before, field, value, key, refused):
+    from fastapi import HTTPException
+
+    from app.api.admin import _validate_chat_claude
+
+    for var in ("AGNES_CHAT_ENABLED", "AGNES_CHAT_PROVIDER", "ANTHROPIC_API_KEY"):
+        monkeypatch.delenv(var, raising=False)
+    if key:
+        monkeypatch.setenv("ANTHROPIC_API_KEY", key)
+    try:
+        _validate_chat_claude(before, _with(before, field, value))
+    except HTTPException as exc:
+        assert (exc.detail["error"], exc.detail["field"]) == ("chat_no_claude_provider", refused)
+    else:
+        assert refused is None

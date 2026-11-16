@@ -47,11 +47,7 @@ from fastapi.testclient import TestClient
 
 def _seed_co_app_base(conn):
     """Seed two users, register tables, return (ua_id, ub_id, co_session_id)."""
-    from src.db import SYSTEM_ADMIN_GROUP
     from src.repositories.users import UserRepository
-    from src.repositories.user_groups import UserGroupsRepository
-    from src.repositories.user_group_members import UserGroupMembersRepository
-    from src.repositories.resource_grants import ResourceGrantsRepository
     from src.repositories.table_registry import TableRegistryRepository
     from app.chat.persistence import ChatRepository
     from app.chat.types import Surface

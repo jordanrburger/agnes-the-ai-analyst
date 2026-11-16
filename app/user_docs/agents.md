@@ -89,8 +89,9 @@ to **More actions**, which holds **Edit agent**, **Save as template…**,
 it works with and who it is shared with.
 
 **Duplicate** in an agent's **More actions** menu makes your own copy with the same
-role, instructions, tone and greeting, plus the data you can access. Schedules and
-sharing aren't copied. People an agent is shared with can duplicate it too.
+role, instructions, tone and greeting, plus the data you can access. An agent set to
+reach all your data, skills, connections or memory stays that way on the copy, where
+"all" means everything you can access yourself. Schedules and sharing aren't copied. People an agent is shared with can duplicate it too.
 
 To turn an agent you built into a template, choose **Save as template** from
 its **More actions** menu. The template copies the role, instructions, tone and greeting, and
@@ -148,7 +149,7 @@ The configuration panel's sections:
 | **Schedules** | Unattended runs on a cadence (see below). Available once the agent is saved |
 | **Surfaces** | Where it runs — web chat today; other surfaces can be marked as planned |
 | **Triggers, Unattended approvals, Credentials, Execution, Runs** | Owner-only settings for agents that run on their own, and the history of every run. **Credentials** holds the agent's git tokens. Where your admin has turned on GitHub App identities, the git credential can instead be a GitHub App the agent pushes as: install the App on the organization first, then store its private key with `agnes agent credential set <agent> --git-host github.com --allow-repo <owner/repo> --github-app-id <id> --github-app-installation-id <id> --private-key-file <key.pem>`; the builder shows it and replaces its key from a new `.pem` file. A trigger can run the agent only for the deliveries you want: besides an event filter, **Run only when** takes one condition per line on the delivery's content, such as `data.labels[].name contains bot`, and a delivery that fails one starts no run |
-| **Boundaries** | Shown read-only: the agent's model and monthly token cap (its own settings, not your admin's), your daily AI spend limit and how much of it you have used today, and that sensitive actions need confirmation. When the agent's data includes a table with an access policy or a SharePoint collection, a warning says that a schedule, **Run now** or an inbound trigger runs the agent with your access, and lists what that means for each: a table shows only the rows you can see; a SharePoint collection shows all documents in the collection, or, while SharePoint document-level access is on, only the documents you can open in SharePoint |
+| **Boundaries** | Shown read-only: the agent's model and monthly token cap (its own settings, not your admin's; a cap of 0 shows as 0 and blocks every run), your daily AI spend limit and how much of it you have used today, and that sensitive actions need confirmation. When the agent's data includes a table with an access policy or a SharePoint collection, a warning says that a schedule, **Run now** or an inbound trigger runs the agent with your access, and lists what that means for each: a table shows only the rows you can see; a SharePoint collection shows all documents in the collection, or, while SharePoint document-level access is on, only the documents you can open in SharePoint |
 
 The builder's **Name** field takes up to 40 characters. Through the API or
 `agnes agent create` / `agnes agent update`, a name is one line of at most
@@ -157,7 +158,9 @@ invalid Unicode, and a description is at most 500 characters; a request that bre
 refused and says which. A schedule's name follows the same rule for line
 breaks, control characters and invalid Unicode. Accents and emoji remain valid
 in these names. Agent template names also reject invalid Unicode.
-The monthly token cap cannot be negative.
+The monthly token cap cannot be negative. A cap of 0 is a real cap: every run
+of the agent is refused, and the Boundaries section shows it as 0 with runs
+blocked, not as no cap.
 
 Try it in **Preview** before you finish. Preview is a real conversation with
 the agent. Your changes are saved before each message, and the conversation
@@ -322,7 +325,9 @@ with one next step:
   the agent that sets them; a cause only an admin can fix says so.
 
 **Run details** on a card opens the run in the **Runs** tab of the agent's
-panel, with what happened and its full conversation. With the Agents and
+panel, with what happened and its full conversation. **Continue in chat**
+there opens that run's conversation in chat, so you can pick it up where it
+stopped and reach the files it saved under **Files**. With the Agents and
 Inbox workflow switched on, a run's report stays in the chat instead: a long
 one is folded until you choose **Show full report**, and the line at the top
 of the card (the schedule and the time) opens that run's row in the **Runs**
@@ -344,7 +349,8 @@ it is never filed as a generic engine error. Raising the budget is the fix.
 On the Kai engine, an agent that has used up its monthly token cap is
 refused the same way: a new run fails at once, before the AI is asked
 anything, and says the monthly token budget is used up; raising the cap or
-waiting for the next month is the fix. On the built-in Docker runner such a
+waiting for the next month is the fix. A cap of 0 is always used up, so every
+run is refused until the cap is raised or removed. On the built-in Docker runner such a
 run also fails quickly, but as a general error.
 
 A later successful run clears a schedule's earlier failures on its own, and
@@ -596,12 +602,14 @@ Where your administrator has switched on the compact agent panel, the panel
 beside an agent's chat on [Agents](/agents) is narrower and made of small
 cards. A card shows only once it has something in it:
 
-- **About**: open from the start. The agent's name, **What I do** (one
-  line on what it is for), its instructions and **Asks before**: which of
-  its actions wait for your approval. Asks before applies to you only, also
-  on an agent shared with you. Change a field and leave it (for the name,
-  Enter works too) or pick another Asks before: it saves at once, and
-  **Undo** in the message that follows puts the earlier value back. When you
+- **About**: open from the start. **What I do** (one line on what it is
+  for), its instructions and **Asks before**: which of its actions wait for
+  your approval. Asks before applies to you only, also on an agent shared
+  with you. Click What I do or the instructions to edit them (a pencil shows
+  when you point at them), then click away to save; Escape keeps the old
+  text. Pick another Asks before and it saves at once. **Undo** in the
+  message that follows puts the earlier value back. To rename the agent, use
+  **Rename** in its row menu in the list. When you
   change the agent from its chat, the card shows the new values right away.
   **Edit agent** opens all its settings, including its monthly token cap.
 - **Works with**: the data and connections the agent uses. Its header says
@@ -616,9 +624,11 @@ cards. A card shows only once it has something in it:
 - **Spending**: for the person who funds it, the agent's Spending Mandate and
   how much of it the agent has spent this period.
 
-Click a card's title to fold it; it stays folded the next time. **Hide panel**
-(×) hides the whole panel until you open it again with the panel button in
-the chat header, and Agnes remembers that too.
+Click a card's title to fold it; it stays folded the next time, and a folded
+card shows a short summary beside its title, such as when the agent runs. The
+panel button in the chat header hides the whole panel until you open it again,
+and Agnes remembers that too. On a narrower window the panel opens over the
+chat instead, with its own **Hide panel** (×).
 
 ## One lasting conversation
 
@@ -958,6 +968,8 @@ already took is not repeated.
 already have and exits with the answer. It never opens a new conversation and never
 closes the existing one, whatever happens. If the agent is still working on an earlier
 message in that conversation, the command says so and exits without sending.
+An empty or blank `--once` message is refused before anything is opened or sent, so it
+never leaves an empty conversation behind.
 Resuming a conversation interactively with `agnes chat --session <id>` prints its web link under the banner.
 
 **When an agent cannot be found.** If `agnes chat <slug>` or `agnes agent ask <slug>`

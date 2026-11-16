@@ -1,3 +1,0 @@
-### Fixed
-- **Deleting a collection, or a file with a table, no longer stops the whole instance.** The purge and analytics rebuild ran on the event loop, so `/api/health` and every other request waited 15-60 s; they now run on a worker thread. The delete request itself still waits for the rebuild.
-- **Tables of deleted collections no longer pile up and slow every rebuild.** The cleanup failed whenever a query or rebuild had the collection's `extract.duckdb` open, leaving rows that logged `Failed to create master view ... No files found` on every rebuild. The cleanup no longer conflicts with readers, and the next rebuild removes the rows and collection extracts left behind earlier.

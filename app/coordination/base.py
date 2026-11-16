@@ -50,6 +50,10 @@ class CoordinationBackend(ABC):
         """Return the current value of ``key``, or ``None`` if absent or expired."""
 
     @abstractmethod
+    def kv_get_many(self, keys: list[str]) -> list[Optional[str]]:
+        raise NotImplementedError
+
+    @abstractmethod
     def kv_delete(self, key: str) -> Optional[str]:
         """Atomically get-and-delete ``key`` — single-use ticket semantics.
 

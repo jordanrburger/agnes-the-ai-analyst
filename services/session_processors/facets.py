@@ -54,8 +54,10 @@ from src.session_analysis.record import (
     PROMPT_VERSION,
     ConversationRecord,
     Message,
+    ToolResult,
     already_extracted,
     facets_prompt_version,
+    tool_text,
 )
 
 logger = logging.getLogger(__name__)
@@ -188,6 +190,14 @@ def _queued_message(attachment: Any) -> Message | None:
     return None
 
 
+def _tool_result(carrier: dict, tool_use_id: str, names: dict[str, str], inputs: dict[str, str]) -> ToolResult:
+    return ToolResult(
+        tool_name=names.get(tool_use_id, "unknown"),
+        output=_content_text(carrier.get("content")),
+        input=inputs.get(tool_use_id, ""),
+    )
+
+
 def record_from_turns(turns: list[dict], thread_id: str, user_id: str | None = None) -> ConversationRecord:
     """Map parsed session JSONL onto the shared input contract."""
     from datetime import datetime
@@ -196,6 +206,8 @@ def record_from_turns(turns: list[dict], thread_id: str, user_id: str | None = N
     tool_names: list[str] = []
     tool_errors = 0
     tool_names_by_id: dict[str, str] = {}
+    tool_inputs_by_id: dict[str, str] = {}
+    tool_results: list[ToolResult] = []
     errors_by_name: Counter[str] = Counter()
     user_turns = 0
     timestamps: list[datetime] = []
@@ -239,9 +251,10 @@ def record_from_turns(turns: list[dict], thread_id: str, user_id: str | None = N
         # sessions) and its `is_error` flag was never counted.
         if str(turn.get("type") or "") == _LEGACY_TOOL_RESULT_TYPE:
             messages.append(Message(role="tool", content=""))
+            tool_use_id = str(turn.get("tool_use_id") or turn.get("toolUseId") or "")
+            tool_results.append(_tool_result(turn, tool_use_id, tool_names_by_id, tool_inputs_by_id))
             if turn.get("is_error"):
                 tool_errors += 1
-                tool_use_id = str(turn.get("tool_use_id") or turn.get("toolUseId") or "")
                 errors_by_name[tool_names_by_id.get(tool_use_id, "unknown")] += 1
             continue
 
@@ -287,6 +300,10 @@ def record_from_turns(turns: list[dict], thread_id: str, user_id: str | None = N
                 tool_names.append(str(block.get("name") or "unknown"))
                 if block.get("id"):
                     tool_names_by_id[str(block["id"])] = tool_names[-1]
+                    tool_inputs_by_id[str(block["id"])] = tool_text(block.get("input"))
+            if isinstance(block, dict) and block.get("type") == "tool_result":
+                tool_use_id = str(block.get("tool_use_id") or "")
+                tool_results.append(_tool_result(block, tool_use_id, tool_names_by_id, tool_inputs_by_id))
             if isinstance(block, dict) and block.get("type") == "tool_result" and block.get("is_error"):
                 tool_errors += 1
                 errors_by_name[tool_names_by_id.get(str(block.get("tool_use_id") or ""), "unknown")] += 1
@@ -307,6 +324,7 @@ def record_from_turns(turns: list[dict], thread_id: str, user_id: str | None = N
         tool_names=tuple(tool_names),
         tool_error_count=tool_errors,
         tool_error_count_by_name=dict(errors_by_name),
+        tool_results=tuple(tool_results),
         # The JSONL carries no run-status field; absence of evidence is not
         # an error, so this stays clean and the LLM verdict decides.
         last_run_status=None,

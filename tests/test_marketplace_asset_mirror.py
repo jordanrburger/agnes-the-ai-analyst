@@ -27,9 +27,7 @@ import httpx
 import pytest
 
 from src.marketplace_asset_mirror import (
-    HTTP_TIMEOUT_SEC,
     MAX_BODY_BYTES,
-    MirrorEntry,
     _is_safe_url,
     _resolve_safe,
     _SSRFGuardTransport,

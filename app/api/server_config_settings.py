@@ -7,7 +7,7 @@ from typing import Any, Literal, cast
 import yaml  # type: ignore[import-untyped]
 from pydantic import BaseModel
 
-from app.api.server_config_layout import AREAS, CARDS, FIELDS, only_when
+from app.api.server_config_layout import AREAS, CARDS, FIELDS, card_shown, only_when
 
 SettingKind = Literal["text", "integer", "number", "toggle", "select", "list", "map", "json", "secret", "readonly"]
 SettingSource = Literal["default", "changed", "config_file", "env"]
@@ -148,6 +148,21 @@ def _ai_provider_options(options: list[str]) -> list[str]:
     return [*options, *sorted(RUNTIME_ONLY_PROVIDERS - set(options))]
 
 
+_GROUP_LIST_SETTINGS = frozenset({"session_telemetry.required_for_groups", "corporate_memory_v2.knowledge_groups"})
+
+
+def _group_option_labels() -> dict[str, list[str]]:
+    from app.auth.group_sources import group_labels
+    from app.auth.super_admin import is_super_admin_group
+    from src.repositories import user_groups_repo
+
+    rows = sorted(
+        (g for g in user_groups_repo().list_all() or [] if not is_super_admin_group(g)),
+        key=lambda g: group_labels.group_label(g).casefold(),
+    )
+    return {str(g["name"]): [group_labels.group_label(g), group_labels.directory_name(g) or ""] for g in rows}
+
+
 def _option_values(options: Any) -> list[str] | None:
     if not options:
         return None
@@ -226,6 +241,7 @@ def build_settings_response() -> ServerConfigSettingsResponse:
     editable = set(admin._EDITABLE_SECTIONS)
 
     settings: list[SettingEntry] = []
+    group_option_labels: dict[str, list[str]] | None = None
     for key, meta in FIELDS.items():
         if meta.get("hidden"):
             continue
@@ -349,6 +365,10 @@ def build_settings_response() -> ServerConfigSettingsResponse:
         danger_fields = admin._DANGER_FIELDS.get(section, ())
         needs_confirmation = section in admin._DANGER_SECTIONS or (bool(path) and path[0] in danger_fields)
 
+        option_labels = meta.get("option_labels")
+        if key in _GROUP_LIST_SETTINGS:
+            group_option_labels = group_option_labels or _group_option_labels()
+            option_labels = group_option_labels
         settings.append(
             SettingEntry(
                 key=key,
@@ -360,7 +380,7 @@ def build_settings_response() -> ServerConfigSettingsResponse:
                 group=meta["group"],
                 essential=meta.get("essential"),
                 control=meta.get("control"),
-                option_labels=meta.get("option_labels"),
+                option_labels=option_labels,
                 tier=cast(Literal["basic", "advanced"], meta["tier"]),
                 kind=kind,
                 options=options,
@@ -392,6 +412,7 @@ def build_settings_response() -> ServerConfigSettingsResponse:
             else f"/admin/server-config/{card['area']}#card-{card['card_id']}",
         )
         for card in CARDS
+        if card_shown(card["card_id"])
     ]
     areas = [SettingsArea(**area) for area in AREAS]
     return ServerConfigSettingsResponse(areas=areas, settings=_operator_groups_last(settings), cards=cards)

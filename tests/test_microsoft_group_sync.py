@@ -117,27 +117,29 @@ class TestRealFetchPagination:
         assert [g["mail"] for g in groups] == ["page1@example.com", "page2@example.com"]
         assert len(calls) == 2
 
-    def test_no_access_token_fails_soft(self, real_path_env, monkeypatch):
+    def test_no_access_token_is_unavailable(self, real_path_env, monkeypatch):
         def fake_get(*a, **kw):
             raise AssertionError("must not call Graph with no access token")
 
         monkeypatch.setattr("app.auth.microsoft_group_sync.requests.get", fake_get)
-        from app.auth.microsoft_group_sync import fetch_user_groups
+        from app.auth.microsoft_group_sync import GroupFetchUnavailable, fetch_user_groups
 
-        assert fetch_user_groups("") == []
+        with pytest.raises(GroupFetchUnavailable):
+            fetch_user_groups("")
 
-    def test_http_error_fails_soft(self, real_path_env, monkeypatch):
+    def test_http_error_is_unavailable(self, real_path_env, monkeypatch):
         import requests
 
         def fake_get(*a, **kw):
             raise requests.RequestException("boom")
 
         monkeypatch.setattr("app.auth.microsoft_group_sync.requests.get", fake_get)
-        from app.auth.microsoft_group_sync import fetch_user_groups
+        from app.auth.microsoft_group_sync import GroupFetchUnavailable, fetch_user_groups
 
-        assert fetch_user_groups("tok") == []
+        with pytest.raises(GroupFetchUnavailable):
+            fetch_user_groups("tok")
 
-    def test_malformed_response_fails_soft(self, real_path_env, monkeypatch):
+    def test_malformed_response_is_unavailable(self, real_path_env, monkeypatch):
         class _BadResponse:
             def raise_for_status(self):
                 pass
@@ -146,9 +148,10 @@ class TestRealFetchPagination:
                 raise ValueError("not json")
 
         monkeypatch.setattr("app.auth.microsoft_group_sync.requests.get", lambda *a, **kw: _BadResponse())
-        from app.auth.microsoft_group_sync import fetch_user_groups
+        from app.auth.microsoft_group_sync import GroupFetchUnavailable, fetch_user_groups
 
-        assert fetch_user_groups("tok") == []
+        with pytest.raises(GroupFetchUnavailable):
+            fetch_user_groups("tok")
 
     def test_page_cap_stops_a_runaway_next_link_loop(self, real_path_env, monkeypatch):
         """A malicious/malformed nextLink that never terminates must not

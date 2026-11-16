@@ -10,7 +10,10 @@ import { pluralize } from '../../patterns/pluralize'
 const NOUN = { one: 'group', other: 'groups' }
 
 export interface GroupPickerProps {
-  groups: Pick<Group, 'id' | 'name' | 'member_count'>[]
+  groups: (Pick<Group, 'id' | 'name' | 'member_count'> & {
+    display_name?: string | null
+    directory_name?: string | null
+  })[]
   chosen: Record<string, Requirement>
   disabled: boolean
   onChange: (chosen: Record<string, Requirement>) => void
@@ -37,7 +40,12 @@ export function GroupPicker({
       />
     )
   const visible = term.trim()
-    ? groups.filter((group) => matchesAllTerms(group.name, term.trim()))
+    ? groups.filter((group) =>
+        matchesAllTerms(
+          [group.display_name || group.name, group.directory_name ?? '', group.name],
+          term.trim(),
+        ),
+      )
     : groups
   const set = (id: string, requirement: Requirement | null) => {
     const next = { ...chosen }
@@ -71,7 +79,7 @@ export function GroupPicker({
                     }
                   />
                   <Label htmlFor={`${idPrefix}-${group.id}`}>
-                    {group.name}{' '}
+                    {group.display_name || group.name}{' '}
                     <span className="tw:text-xs tw:text-muted-foreground">
                       {pluralize(group.member_count, 'member')}
                     </span>
@@ -81,7 +89,7 @@ export function GroupPicker({
                   <Segmented
                     type="single"
                     size="small"
-                    aria-label={`How ${group.name} gets ${subject}`}
+                    aria-label={`How ${group.display_name || group.name} gets ${subject}`}
                     aria-hidden={!requirement}
                     style={requirement ? undefined : { visibility: 'hidden' }}
                     value={requirement ?? ''}

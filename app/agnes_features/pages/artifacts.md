@@ -188,7 +188,8 @@ admin approves by hand).
 and `features.artifacts_list_preview` (default off) are editable in
 `/admin/server-config`. An artifact holds at most 9999 live versions by
 default (`artifacts.limits.max_live_versions`); a publish past the cap is
-refused with `409 retention_full` and a hint, never silently evicted.
+refused with `409 retention_full` and a hint, never silently evicted. An admin can change it, and the daily publish
+limit, in `/admin/server-config`.
 
 **Comments, forms and agents.** A form answer is stored as a comment. The
 document's code never holds a write credential; an Agnes-owned confirmation
@@ -320,8 +321,9 @@ describe how an assistant should read and comment on an artifact;
   with a standing instruction, or to a URL.
 - **Assistant skills** — the built-in `artifact-publisher` plugin (skills
   `artifact-publisher`, `artifact-live-data`, `artifact-collaboration`,
-  `artifact-content-systems`) teaches Claude Code and other assistants to
-  publish, review and wire live data.
+  `artifact-content-systems`, `artifact-outreach`) teaches Claude Code and
+  other assistants to publish, review, wire live data and send documents to
+  people outside the organisation.
 
 ## What's next {#next}
 

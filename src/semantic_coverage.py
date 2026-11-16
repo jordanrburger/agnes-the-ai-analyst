@@ -22,7 +22,7 @@ from typing import Any
 
 from connectors.internal.access import is_internal_table
 from src.repositories import semantic_model_repo, table_registry_repo
-from src.semantic.projection import resolve_dataset_table
+from src.semantic.projection import load_dataset_links, resolve_dataset_table
 
 
 def tables_without_semantic_coverage(conn: Any = None) -> list[dict[str, Any]]:
@@ -44,6 +44,7 @@ def tables_without_semantic_coverage(conn: Any = None) -> list[dict[str, Any]]:
     """
     del conn
     covered: set[str] = set()
+    links = load_dataset_links()
     for model in semantic_model_repo().list_all():
         if model.get("status") != "valid":
             continue
@@ -55,7 +56,7 @@ def tables_without_semantic_coverage(conn: Any = None) -> list[dict[str, Any]]:
             for dataset in semantic_model.get("datasets") or []:
                 if not isinstance(dataset, dict):
                     continue
-                table_id = resolve_dataset_table(dataset, source)
+                table_id = resolve_dataset_table(dataset, source, model_id=model.get("id"), links=links)
                 if table_id:
                     covered.add(table_id)
 

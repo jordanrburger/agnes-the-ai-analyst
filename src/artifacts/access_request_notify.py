@@ -40,10 +40,56 @@ def _display_name(user: dict) -> str:
     return _one_line(user.get("name") or user.get("email") or "Someone")
 
 
-def _review_url(artifact_id: str) -> str:
-    from app.auth.public_url import public_base_url
+def _base_url() -> str:
+    from app.auth.public_url import pinned_public_base_url, public_base_url, shareable_origin
 
-    return f"{public_base_url()}/artifacts/{artifact_id}#access-requests"
+    return pinned_public_base_url() or shareable_origin() or public_base_url()
+
+
+def _review_url(artifact_id: str) -> str:
+    return f"{_base_url()}/artifacts/{artifact_id}#access-requests"
+
+
+SHARE_ROLES: tuple[tuple[str, str], ...] = (("reader", "Reader"), ("commenter", "Commenter"), ("editor", "Editor"))
+
+
+def _decision_url(request_id: str, query: str = "") -> str:
+    from urllib.parse import quote
+
+    suffix = f"?{query}" if query else ""
+    return f"{_base_url()}/artifacts/access-requests/{quote(request_id, safe='')}{suffix}"
+
+
+def _share_links(request_id: str) -> list[tuple[str, str]]:
+    links = [(f"Share as {label}", _decision_url(request_id, f"role={role}")) for role, label in SHARE_ROLES]
+    return [*links, ("Decline", _decision_url(request_id, "decision=decline"))]
+
+
+def _owner_share_email_html(name: str, email: str, title: str, message: str, request_id: str, settings: str) -> str:
+    body = (
+        f"<p><strong>{html.escape(name)}</strong> ({html.escape(email)}) requests access to “{html.escape(title)}”.</p>"
+    )
+    if message:
+        body += f'<blockquote style="white-space:pre-wrap">{html.escape(message[:EXCERPT_MAX])}</blockquote>'
+    buttons = " ".join(
+        f'<a href="{html.escape(url)}" style="display:inline-block;padding:8px 14px;margin:0 6px 6px 0;'
+        f"border-radius:6px;background:{'#1a73e8' if index == 0 else '#e8eef9'};"
+        f'color:{"#ffffff" if index == 0 else "#1a3d7c"};text-decoration:none;font-weight:600">'
+        f"{html.escape(label)}</a>"
+        for index, (label, url) in enumerate(_share_links(request_id))
+    )
+    body += f"<p>{buttons}</p>"
+    body += "<p>Each button opens the request, where one more click shares or declines. Nothing changes until then.</p>"
+    return body + f'<p><a href="{html.escape(settings)}">Open sharing settings</a></p>'
+
+
+def _owner_share_plain_text(name: str, email: str, title: str, message: str, request_id: str, settings: str) -> str:
+    lines = [f"{name} ({email}) requests access to “{title}”."]
+    if message:
+        lines.append(message[:EXCERPT_MAX])
+    lines.extend(f"{label}: {url}" for label, url in _share_links(request_id))
+    lines.append(f"Open sharing settings: {settings}")
+    return "\n\n".join(lines)
 
 
 def _within_owner_cap(owner_id: str) -> bool:
@@ -93,7 +139,7 @@ def notify_owner(request_id: str) -> None:
 
 def _notify_owner(request_id: str) -> None:
     from app.notifications import publish_notification
-    from src.artifacts.access_requests import resolve_owner_notice
+    from src.artifacts.access_requests import quick_share_enabled, resolve_owner_notice
     from src.artifacts.share_notify import send_user_chat, send_user_email
     from src.repositories import artifact_access_requests_repo, artifacts_repo, users_repo
 
@@ -115,7 +161,11 @@ def _notify_owner(request_id: str) -> None:
     email = _one_line(requester.get("email") or "")
     title = _one_line(artifact.get("title") or "Untitled")
     message = request.get("message") or ""
-    url = _review_url(artifact["id"])
+    quick_share = quick_share_enabled()
+    url = _decision_url(request["id"]) if quick_share else _review_url(artifact["id"])
+    inbox_url = (
+        f"/artifacts/access-requests/{request['id']}" if quick_share else f"/artifacts/{artifact['id']}#access-requests"
+    )
 
     publish_notification(
         str(owner_id),
@@ -123,7 +173,7 @@ def _notify_owner(request_id: str) -> None:
             "kind": "artifact_access_request",
             "artifact_id": artifact["id"],
             "request_id": request["id"],
-            "url": f"/artifacts/{artifact['id']}#access-requests",
+            "url": inbox_url,
             "title": title,
             "body": row_body("Wants access", person_name(requester)),
             "event_key": f"access_request:{request['id']}:created",
@@ -138,12 +188,14 @@ def _notify_owner(request_id: str) -> None:
     if not _within_owner_cap(str(owner_id)):
         return
 
-    send_user_email(
-        owner,
-        f"{name} requests access to “{title}”",
-        _owner_plain_text(name, email, title, message, url),
-        _owner_email_html(name, email, title, message, url),
-    )
+    if quick_share:
+        settings = f"{_review_url(artifact['id']).rsplit('#', 1)[0]}#pd-access"
+        text = _owner_share_plain_text(name, email, title, message, request["id"], settings)
+        html_body = _owner_share_email_html(name, email, title, message, request["id"], settings)
+    else:
+        text = _owner_plain_text(name, email, title, message, url)
+        html_body = _owner_email_html(name, email, title, message, url)
+    send_user_email(owner, f"{name} requests access to “{title}”", text, html_body)
     send_user_chat(
         str(owner_id),
         _owner_chat_text(name, email, title, message, url, slack=False),

@@ -1,9 +1,11 @@
 import { Button, FileUpload, FormGroup, Label, Textarea } from '@keboola/design'
 import { Upload } from '@keboola/design/icons'
 import { useEffect, useRef, useState } from 'react'
-import { GroupHeading, ListRow, ListSearch, Note } from '../../patterns'
+import { GroupHeading, ListRow, ListSearch, Note, Segmented } from '../../patterns'
 import { QUICK_FILTER_THRESHOLD, matchesAllTerms } from '../../patterns/quickFilter'
 import { DialogShell } from '../../patterns/DialogShell'
+import { artifactEmbedsOn } from '../artifact-embeds/artifactEmbedsOn'
+import { canEmbed } from '../artifact-embeds/embedUrl'
 import { MEDIA_ACCEPT_TYPES } from './assets'
 import { IMAGE_TYPES } from './images'
 import { formulaProblem, normalizeFormula } from './math'
@@ -23,26 +25,33 @@ export function normalizeLink(raw: string): string | null {
 
 export function LinkDialog({
   initial,
+  initialEmbed = false,
   targets,
   onApply,
   onRemove,
   onClose,
 }: {
   initial: string
+  initialEmbed?: boolean
   targets: readonly LinkTarget[]
-  onApply: (href: string, label?: string) => void
+  onApply: (href: string, label?: string, embed?: boolean) => void
   onRemove: () => void
   onClose: () => void
 }) {
   const [value, setValue] = useState(initial)
+  const [embed, setEmbed] = useState(initialEmbed)
+  const [embedsOn] = useState(() => artifactEmbedsOn())
   const [error, setError] = useState<string | undefined>()
+  const typed = normalizeLink(value)
+  const embeddable = embedsOn && typed !== null && canEmbed(typed)
+  const embedFor = (href: string) => (embedsOn ? embed && canEmbed(href) : undefined)
   const apply = () => {
     const href = normalizeLink(value)
     if (!href) {
       setError('Enter a web address that starts with http, https, mailto or tel.')
       return
     }
-    onApply(href)
+    onApply(href, undefined, embedFor(href))
   }
   const [term, setTerm] = useState('')
   const current = describeLink(initial, targets)
@@ -89,6 +98,26 @@ export function LinkDialog({
           }}
         />
       </FormGroup>
+      {embeddable && (
+        <FormGroup>
+          <Label id="editor-link-embed">Show link as</Label>
+          <Segmented
+            type="single"
+            size="small"
+            aria-labelledby="editor-link-embed"
+            value={embed ? 'embed' : 'link'}
+            onValueChange={(next) => {
+              if (next) setEmbed(next === 'embed')
+            }}
+          >
+            <Segmented.Item value="link">Keep as link</Segmented.Item>
+            <Segmented.Item value="embed">Show as embed</Segmented.Item>
+          </Segmented>
+          <FormGroup.Help>
+            An embed shows the video, design or file in the page; readers can still open the link.
+          </FormGroup.Help>
+        </FormGroup>
+      )}
       {current && <Note tone="neutral">{current}</Note>}
       <GroupHeading label="Link to a page" />
       <div>
@@ -106,7 +135,9 @@ export function LinkDialog({
             key={target.id}
             title={target.title}
             selected={initial === pageHref(target.id)}
-            onClick={() => onApply(pageHref(target.id), target.title)}
+            onClick={() =>
+              onApply(pageHref(target.id), target.title, embedFor(pageHref(target.id)))
+            }
           />
         ))}
       </div>

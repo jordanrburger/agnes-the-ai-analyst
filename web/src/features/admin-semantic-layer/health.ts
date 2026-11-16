@@ -6,6 +6,14 @@ function modelHref(slug: string | null | undefined, modelId: string): string | n
     : null
 }
 
+const UNMAPPED_REASONS: Record<string, string> = {
+  no_source: 'The dataset names no source.',
+  not_db_schema_table: 'Its source is not DATABASE.SCHEMA.TABLE, so no table matches.',
+  no_registered_table: 'No registered table matches its source.',
+  link_target_missing: 'The table it was linked to is no longer registered.',
+  link_dataset_missing: 'The model no longer has the dataset this link was set for.',
+}
+
 export function healthFindings(report: HealthReport): Finding[] {
   const muted = new Set(report.mutes.map((mute) => mute.scope))
   const sourceMuted = (id: string) => muted.has(`source:${id}`)
@@ -60,6 +68,15 @@ export function healthFindings(report: HealthReport): Finding[] {
         ? `Missing table(s): ${(binding.missing_tables ?? []).join(', ')}`
         : `${binding.column_count ?? 0} profiled column(s) orphaned`,
       href: null,
+      muted: false,
+    })
+  }
+  for (const dataset of report.unmapped_datasets) {
+    add({
+      check: 'Dataset with no registered table',
+      subject: `${dataset.slug || dataset.model_id} / ${dataset.dataset}`,
+      detail: UNMAPPED_REASONS[dataset.reason] ?? dataset.reason,
+      href: modelHref(dataset.slug, dataset.model_id),
       muted: false,
     })
   }

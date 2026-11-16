@@ -1347,9 +1347,8 @@ class TestToolUpdateSourceIdBehavioral:
 
 
 class TestFactsReadSurfaceSmoke:
-    def test_flag_off_404s_every_read_route(self, seeded_app_both):
-        """graph.enabled defaults off — the whole router disappears, on
-        either backend."""
+    def test_flag_off_404s_every_read_route(self, seeded_app_both, monkeypatch):
+        monkeypatch.setenv("AGNES_GRAPH_ENABLED", "0")
         s = seeded_app_both
         client, headers = s["client"], _admin_headers(s)
         assert client.post("/api/graph/search", json={}, headers=headers).status_code == 404
@@ -1767,6 +1766,28 @@ class TestFactsPruneExcludedSmoke:
         assert r.json()["files_excluded"] == 0
         assert r.json()["files_kept_for_copy"] == 0
 
+    def test_a_start_date_is_refused_while_its_switch_is_off_and_normalized_when_on(self, seeded_app_both, monkeypatch):
+        monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "true")
+        s = seeded_app_both
+        client, headers = s["client"], _admin_headers(s)
+        cid = self._connection("sp-facts-since")
+        path = f"/api/admin/sharepoint/connections/{cid}/extraction/facts-config"
+        r = client.patch(path, headers=headers, json={"extract_since": "2026-11-10"})
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["error"] == "facts_extract_since_disabled"
+
+        monkeypatch.setattr("connectors.sharepoint.facts_exclusions.extract_since_enabled", lambda: True)
+        r = client.patch(path, headers=headers, json={"extract_since": "10 Nov"})
+        assert r.status_code == 422, r.text
+        r = client.patch(path, headers=headers, json={"extract_since": " 2026-11-10 "})
+        assert r.status_code == 200, r.text
+        assert r.json()["extract_since"] == "2026-11-10"
+        r = client.patch(path, headers=headers, json={"retry_mode": None})
+        assert r.json()["extract_since"] == "2026-11-10"
+        r = client.patch(path, headers=headers, json={"extract_since": None})
+        assert r.status_code == 200, r.text
+        assert r.json()["extract_since"] is None
+
 
 class TestFactsResetNoClaimsSmoke:
     """`POST .../facts/reset-no-claims` — TCRD-296 gap #62's recovery
@@ -1807,7 +1828,7 @@ class TestFactsResetNoClaimsSmoke:
 
     def test_404_when_facts_disabled(self, seeded_app_both, monkeypatch):
         monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "true")
-        monkeypatch.delenv("AGNES_GRAPH_ENABLED", raising=False)
+        monkeypatch.setenv("AGNES_GRAPH_ENABLED", "0")
         s = seeded_app_both
         client, headers = s["client"], _admin_headers(s)
         cid = self._connection("sp-facts-reset-off")
@@ -1911,7 +1932,8 @@ class TestFactsResetNoClaimsSmoke:
 
 
 class TestFactsWriteSurfaceSmoke:
-    def test_flag_off_404s_all_four_routes(self, seeded_app_both):
+    def test_flag_off_404s_all_four_routes(self, seeded_app_both, monkeypatch):
+        monkeypatch.setenv("AGNES_GRAPH_ENABLED", "0")
         s = seeded_app_both
         client, headers = s["client"], _admin_headers(s)
         assert client.post("/api/graph/ingest", json={}, headers=headers).status_code == 404

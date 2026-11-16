@@ -1,4 +1,5 @@
 spaShell -> apiWeb "Bootstrap JSON (user, CSRF token, routes) and the hashed bundle" "HTML + JSON"
+spaPersonal -> apiMonitoring "Home's followed indicators, saved assessments and finding actions" "HTTPS"
 spaShell -> caddy "Same-origin JSON REST with the session cookie and X-CSRF-Token" "HTTPS"
 
 spaWallet -> apiWalletApi "/api/v1/wallet and /api/v1/wallet/finance" "HTTPS"

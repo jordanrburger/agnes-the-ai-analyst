@@ -1,0 +1,48 @@
+- shape: 1
+  name: count
+  question_shape: Count the things linked to one thing
+- shape: 2
+  name: count-union
+  question_shape: Count across a union of two things
+- shape: 3
+  name: node-average
+  question_shape: Average of an attribute through a relationship
+- shape: 4
+  name: project-average
+  question_shape: Average of a number on the things linked to one thing
+- shape: 5
+  name: edge-average
+  question_shape: Average of a number on a relationship, for one period
+- shape: 6
+  name: complete-list
+  question_shape: A complete list of the things linked to one thing
+- shape: 7
+  name: period-benchmark
+  question_shape: A total for one period across a group
+- shape: 8
+  name: intersection
+  question_shape: People with one attribute who also connect to another through work
+- shape: 9
+  name: filter-relationship
+  question_shape: A filter on an attribute plus a relationship
+- shape: 10
+  name: group-by
+  question_shape: A count broken down by an attribute
+- shape: 11
+  name: median-range
+  question_shape: A median with a range filter through a join
+- shape: 12
+  name: range-join
+  question_shape: A count with a range filter through a join
+- shape: 13
+  name: latest-or-range
+  question_shape: The latest item, with an or and a range
+- shape: 14
+  name: latest-three-hops
+  question_shape: The latest item across three hops, then its team and document
+- shape: 15
+  name: filtered-list
+  question_shape: A filtered list with a reason for each
+- shape: 16
+  name: negation
+  question_shape: A count of what does not have a relationship

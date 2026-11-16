@@ -742,3 +742,43 @@ class TestResolveAgentById:
         with patch("cli.commands.agent.api_get", return_value=_resp(200, {"id": agent_id})) as mock_get:
             assert _resolve_agent(agent_id)["id"] == agent_id
         assert [c.args[0] for c in mock_get.call_args_list] == [f"/api/v1/agents/{agent_id}"]
+
+
+_AGENT_COMPUTER = {
+    "computer": {"id": "c1", "name": "Research", "status": "running"},
+    "source": "own",
+    "view_path": "/computers/c1/view/vnc.html",
+}
+
+
+class TestAgentComputer:
+    def test_bare_agent_shows_its_computer_and_labels_the_origin(self):
+        with patch("cli.commands.agent.api_get", return_value=_resp(200, _AGENT_COMPUTER)) as m:
+            result = runner.invoke(app, ["agent", "computer", "research"])
+        assert result.exit_code == 0, result.output
+        assert m.call_args.args[0] == "/api/v1/agents/research/computer"
+        assert "Research  running  (its own computer)" in result.output
+        assert result.output.rstrip().endswith("source: server")
+
+    def test_start_posts_to_the_agents_computer(self):
+        with patch("cli.commands.agent.api_post", return_value=_resp(200, _AGENT_COMPUTER)) as m:
+            result = runner.invoke(app, ["agent", "computer", "start", "research", "--json"])
+        assert result.exit_code == 0, result.output
+        assert m.call_args.args[0] == "/api/v1/agents/research/computer/start"
+        assert json.loads(result.output) == {"source": "server", "data": _AGENT_COMPUTER}
+
+    def test_assign_updates_the_agent(self):
+        with (
+            patch(
+                "cli.commands.agent.api_get",
+                return_value=_resp(200, {"data": [_AGENT_ROW], "has_more": False, "next_cursor": None}),
+            ),
+            patch("cli.commands.agent.api_put", return_value=_resp(200, {**_AGENT_ROW, "computer": "c1"})) as m,
+        ):
+            result = runner.invoke(app, ["agent", "computer", "assign", "research", "--own"])
+            refused = runner.invoke(app, ["agent", "computer", "assign", "research", "--own", "--none"])
+        assert result.exit_code == 0, result.output
+        assert m.call_args.args[0] == "/api/v1/agents/ag_1"
+        assert m.call_args.kwargs["json"] == {"computer": "own"}
+        assert "Research works on computer c1." in result.output
+        assert refused.exit_code == 2

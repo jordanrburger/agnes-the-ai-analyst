@@ -53,6 +53,8 @@ from app.coordination.factory import coordination
 
 logger = logging.getLogger(__name__)
 
+_release_tasks: set[asyncio.Future] = set()
+
 #: Floor so a misconfigured/very short ``ttl_s`` (e.g. in a test) can't
 #: spin the renew loop into a busy-wait.
 _MIN_RENEW_INTERVAL_S = 0.05
@@ -134,7 +136,9 @@ def _reconcile_late_renew(
         except CoordinationUnavailable:
             pass
 
-    asyncio.ensure_future(_await_then_release())
+    release_task = asyncio.ensure_future(_await_then_release())
+    _release_tasks.add(release_task)
+    release_task.add_done_callback(_release_tasks.discard)
 
 
 async def run_with_lease(

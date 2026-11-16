@@ -9,6 +9,7 @@ import {
 } from 'react'
 import type { Nav } from '../bootstrap'
 import { useRailBell } from '../features/notifications/railBadge'
+import { QuickSearch } from '../features/quick-search/QuickSearch'
 import { AppLink } from '../patterns/AppLink'
 import { AgnesIcon, type AgnesIconName } from '../patterns/icons/AgnesIcon'
 import { AdminRailNav } from './AdminRailNav'
@@ -334,6 +335,16 @@ export function AppRail({ nav }: { nav: Nav }) {
       label="Workflows"
     />
   ) : null
+  const computersRow = can.can_computers ? (
+    <Row
+      id="nav-computers"
+      href="/computers"
+      on={is('computers')}
+      icon={<Glyphs.computers />}
+      label="Computers"
+      extra={tucked ? { role: 'menuitem' } : undefined}
+    />
+  ) : null
   const agentsRow = (
     <Row
       id="nav-agents"
@@ -585,6 +596,7 @@ export function AppRail({ nav }: { nav: Nav }) {
               {lookNext ? inboxRow : null}
               {!tucked && (named || !lookNext || sectioned) ? chatsRow : null}
               {!tucked && named && can.can_agent_profiles && !sectioned ? agentsRow : null}
+              {!tucked && named && !sectioned ? computersRow : null}
             </div>
             <div
               className={
@@ -596,6 +608,7 @@ export function AppRail({ nav }: { nav: Nav }) {
               {!tucked && can.can_agent_profiles && (sectioned || (lookNext && !named))
                 ? agentsRow
                 : null}
+              {!tucked && (sectioned || (lookNext && !named)) ? computersRow : null}
               {can.can_artifacts ? (
                 <Row
                   id="nav-artifacts"
@@ -645,6 +658,7 @@ export function AppRail({ nav }: { nav: Nav }) {
               {!tucked && !lookNext && can.can_agent_profiles && !named && !sectioned
                 ? agentsRow
                 : null}
+              {!tucked && !lookNext && !named && !sectioned ? computersRow : null}
               {named ? (
                 <>
                   <Row
@@ -833,6 +847,7 @@ export function AppRail({ nav }: { nav: Nav }) {
               <>
                 {chatsRow}
                 {can.can_agent_profiles ? agentsRow : null}
+                {computersRow}
               </>
             ) : null}
           </div>
@@ -843,6 +858,7 @@ export function AppRail({ nav }: { nav: Nav }) {
         <RailAccount nav={nav} path={pathname} adminPage={adminPage} menus={menus} cards={cards} />
       </div>
       <span className="rail-tab" ref={tabRef} aria-hidden="true" hidden />
+      <QuickSearch />
     </nav>
   )
 }

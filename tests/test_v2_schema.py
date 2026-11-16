@@ -1,6 +1,5 @@
 # tests/test_v2_schema.py
-import asyncio
-from unittest.mock import patch, MagicMock
+from unittest.mock import MagicMock
 import pytest
 from fastapi import HTTPException
 

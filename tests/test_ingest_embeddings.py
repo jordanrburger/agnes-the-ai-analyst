@@ -3,6 +3,8 @@ uncaught into a search request (#2151)."""
 
 from __future__ import annotations
 
+import pytest
+
 
 class _BoomModel:
     """A loaded model whose ``encode`` fails at inference time — the class
@@ -135,3 +137,18 @@ def test_encodes_hold_the_lock_only_on_mps(monkeypatch):
         embeddings.embed_texts(["hi"])
 
     assert held == [True, False]
+
+
+@pytest.mark.parametrize(
+    ("cpu_max", "cpu_count", "threads"),
+    [("800000 100000", 32, 4), ("200000 100000", 32, 1), ("1600000 100000", 32, 4), ("max 100000", 6, 3), (None, 2, 1)],
+)
+def test_encode_threads_take_half_the_container_cpus_up_to_four(tmp_path, monkeypatch, cpu_max, cpu_count, threads):
+    from src.ingest import embeddings
+
+    cpu_file = tmp_path / "cpu.max"
+    if cpu_max is not None:
+        cpu_file.write_text(cpu_max + "\n")
+    monkeypatch.setattr(embeddings, "_CGROUP_CPU_MAX", cpu_file)
+    monkeypatch.setattr(embeddings.os, "cpu_count", lambda: cpu_count)
+    assert embeddings.encode_threads() == threads

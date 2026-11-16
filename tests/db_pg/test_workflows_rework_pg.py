@@ -145,7 +145,7 @@ class Recording(Scripted):
 @pytest.fixture(autouse=True)
 def _switches(monkeypatch):
     monkeypatch.setattr("src.workflows.rework.rework_enabled", lambda: True)
-    monkeypatch.setattr("app.instance_config.get_agent_workflows_enabled", lambda: True)
+    monkeypatch.setattr("app.instance_config.get_agent_workflows_works", lambda: True)
 
 
 def _rows(root: str) -> list[dict]:

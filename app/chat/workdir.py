@@ -92,6 +92,7 @@ _FEATURE_GATED_SKILLS = {
     "artifact-collaboration": ("artifacts", "enabled", "AGNES_ARTIFACTS_ENABLED", False),
     "artifact-live-data": ("artifacts", "enabled", "AGNES_ARTIFACTS_ENABLED", False),
     "artifact-content-systems": ("artifacts", "enabled", "AGNES_ARTIFACTS_ENABLED", False),
+    "artifact-outreach": ("artifacts", "enabled", "AGNES_ARTIFACTS_ENABLED", False),
     "artifact-publisher": ("artifacts", "enabled", "AGNES_ARTIFACTS_ENABLED", False),
     "agent-wallet": ("wallet", "enabled", "", False),
     "workflow-designer": ("features", "agent_workflows", "", False),
@@ -391,6 +392,12 @@ def _ensure_workspace_provenance_rails(ws: Path) -> None:
 def _safe_email_dir(email: str) -> str:
     """Email → directory-safe slug. Lowercase, replace non-[a-z0-9_-.@] with '_'."""
     return "".join(c if c.isalnum() or c in "._-@" else "_" for c in email.lower())
+
+
+def user_root_dir(user_email: str) -> Path:
+    from app.utils import get_data_dir
+
+    return get_data_dir().resolve() / "users" / _safe_email_dir(user_email)
 
 
 def user_uploads_dir(user_email: str) -> Path:

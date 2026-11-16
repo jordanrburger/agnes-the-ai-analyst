@@ -109,6 +109,10 @@ class AuthorityRevoked(WorkflowError):
 
 
 SWITCH_OFF_ERROR = "workflows are switched off"
+FEATURE_DISABLED = "feature_disabled"
+WORKFLOW_PAUSED = "workflow_paused"
+NOT_AUTHORIZED = "not_authorized"
+RUN_TIME_LIMIT = "run_time_limit"
 
 
 class IterationRetired(WorkflowError):

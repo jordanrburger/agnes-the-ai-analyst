@@ -581,6 +581,14 @@ class TestSyncAudit:
 
 
 class TestObservabilitySelfAudit:
+    @pytest.fixture(autouse=True)
+    def _reset_activity_dedup(self):
+        from app.api.activity import _RECENT_AUDITS
+
+        _RECENT_AUDITS.clear()
+        yield
+        _RECENT_AUDITS.clear()
+
     def test_facets_reuses_activity_read_action(self, seeded_app, admin_user):
         c = seeded_app["client"]
         resp = c.get("/api/admin/observability/facets", headers=admin_user)

@@ -127,3 +127,47 @@ def test_materialize_failure_names_what_arrived(monkeypatch, tmp_path):
     assert "structuredContent" in message
     assert "text" in message
     assert "Data apps" in message
+
+
+class _ImageBlock:
+    type = "image"
+
+    def __init__(self, data, mime_type: str = "image/png"):
+        self.data = data
+        self.mime_type = mime_type
+
+
+def test_image_blocks_are_kept_apart_from_the_json_and_bounded_before_decoding(monkeypatch):
+    import connectors.mcp.client as mcp_client
+
+    payload = {"view": "sales"}
+    result = _to_call_result([_Block(json.dumps(payload)), _ImageBlock("iVBORw0KGgo=")])
+    assert (result.data, result.text) == (payload, json.dumps(payload))
+    assert [(i.mime_type, i.data) for i in result.images] == [("image/png", "iVBORw0KGgo=")]
+    assert result.image_omissions == ()
+
+    monkeypatch.setattr(mcp_client, "IMAGE_MAX_ENCODED_BYTES", 8)
+    monkeypatch.setattr(mcp_client, "IMAGE_MAX_COUNT", 1)
+    result = _to_call_result(
+        [
+            _Block(json.dumps(payload)),
+            _ImageBlock("QUFB"),
+            _ImageBlock("QUFB"),
+            _ImageBlock("A" * 16),
+            _ImageBlock(None),
+        ]
+    )
+    assert result.data == payload
+    assert len(result.images) == 1
+    assert [(o.reason, o.encoded_bytes) for o in result.image_omissions] == [
+        ("too_many", 4),
+        ("too_large", 16),
+        ("bad_base64", 0),
+    ]
+
+
+def test_the_byte_budget_counts_image_bytes():
+    result = _to_call_result([_Block("small"), _ImageBlock("A" * 400)], max_text_bytes=100)
+    assert result.too_large is True
+    assert result.images == ()
+    assert result.response_bytes is not None and result.response_bytes >= 400

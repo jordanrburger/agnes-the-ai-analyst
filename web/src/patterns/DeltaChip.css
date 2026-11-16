@@ -12,6 +12,7 @@
   overflow: hidden;
   white-space: nowrap;
   font-size: var(--fs-12, 12px);
+  line-height: var(--lhr-12);
   font-weight: var(--fw-500, 500);
   color: var(--ds-text-secondary);
 }

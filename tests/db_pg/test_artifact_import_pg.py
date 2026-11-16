@@ -214,6 +214,7 @@ def _make_source(c, tok) -> dict:
         headers=tok,
     )
     assert settings.status_code == 200, settings.text
+    _sql("UPDATE artifacts SET live_cursors = false WHERE id = :id", id=aid)
     return {
         "id": aid,
         "threads": {"open": t1["id"], "addressed": t2["id"], "dismissed": t3["id"], "form": form["id"]},
@@ -246,6 +247,7 @@ def test_round_trip_keeps_bytes_history_head_statuses_and_original_names(
     art = _sql("SELECT * FROM artifacts WHERE id = :id", id=new)[0]
     assert (art["head_mode"], art["head_version"], art["status"], art["comments_open"]) == ("pinned", 2, "final", False)
     assert art["reader_menu_hidden"] == ["copy_link"] and art["title"] == "Plan" and art["owner_user_id"] == "admin1"
+    assert art["live_cursors"] is False
 
     old = {r["number"]: r for r in _sql("SELECT * FROM artifact_versions WHERE artifact_id = :id", id=source["id"])}
     now = {r["number"]: r for r in _sql("SELECT * FROM artifact_versions WHERE artifact_id = :id", id=new)}
@@ -1939,3 +1941,39 @@ def test_the_total_revision_count_is_checked_against_the_ceiling_before_the_impo
     assert set(fake_store.objects) == keys
     monkeypatch.setattr(importer, "HISTORY_CEILING", 6)
     _import_now(c, tok, archive)
+
+
+def test_a_page_file_over_a_lowered_html_limit_is_refused_with_the_setting_named(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    from app import instance_config
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    made = c.post("/api/artifacts", json={"html": "<p>" + "x" * 5000 + "</p>", "title": "Big"}, headers=tok)
+    assert made.status_code == 201, made.text
+    archive = _export(c, tok, made.json()["id"])
+    monkeypatch.setitem(instance_config._ARTIFACTS_LIMIT_DEFAULTS, "max_html_bytes", 1000)
+    refused = _post(c, tok, archive)
+    detail = refused.json()["detail"]
+    assert refused.status_code == 422 and detail["error"] == "archive_invalid"
+    assert detail["reason"] == "file_too_large"
+    assert "max_html_bytes" in detail["hint"]
+
+
+def test_an_archive_naming_a_sheet_version_is_refused_before_anything_is_written(
+    state_backend, seeded_app_both, monkeypatch, fake_store
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    archive = _plain_archive(c, tok)
+    keys = set(fake_store.objects)
+
+    def as_sheet(files, manifest):
+        _home(manifest)[0]["source_type"] = "sheet"
+
+    detail = _refused(c, tok, _rewrite(archive, as_sheet), "archive_invalid")
+    assert detail["reason"] == "unsupported" and detail["member"] == "revisions[home:v1]"
+    assert set(fake_store.objects) == keys

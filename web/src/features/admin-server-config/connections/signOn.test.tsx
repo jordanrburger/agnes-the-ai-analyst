@@ -15,7 +15,7 @@ import { AreaConnections } from '.'
 
 const DATA = {
   areas: [],
-  settings: [],
+  settings: [{ key: 'features.google_group_source', value: true }],
   cards: [
     {
       card_id: 'sso-section',
@@ -48,9 +48,9 @@ const fail = (status: number, detail: string) => ({
   response: new Response('{}', { status }),
 })
 
-function renderIn(api: unknown) {
+function renderIn(api: unknown, data: SettingsResponse = DATA) {
   const ui: ReactNode = (
-    <AreaConnections api={api as never} data={DATA} area="access" client={client} />
+    <AreaConnections api={api as never} data={data} area="access" client={client} />
   )
   const rootRoute = createRootRoute({ component: () => <>{ui}</> })
   const router = createRouter({
@@ -146,6 +146,36 @@ function entra(over: Record<string, unknown> = {}) {
   }
 }
 
+function google(over: Record<string, unknown> = {}) {
+  const env = {
+    active: false,
+    enabled: false,
+    subject: '',
+    sa_email: '',
+    group_prefix: '',
+    admin_group: '',
+  }
+  return {
+    managed: true,
+    enabled: false,
+    subject: 'admin@example.com',
+    sa_email: '',
+    group_prefix: '',
+    admin_group: '',
+    key_present: true,
+    key_client_email: 'agnes@project.iam.gserviceaccount.com',
+    vault_ready: true,
+    synced_users: 2,
+    google_memberships: 0,
+    last_success_at: null,
+    last_failure_at: null,
+    last_failure_outcome: null,
+    it_request: 'request',
+    ...over,
+    environment: { ...env, ...(over.environment as object) },
+  }
+}
+
 function apiWith(routes: Record<string, unknown>, extra: Record<string, unknown> = {}) {
   const all: Record<string, unknown> = { [`GET ${ENTRA}`]: PG, ...routes }
   const pick = (m: string) =>
@@ -162,6 +192,7 @@ function apiWith(routes: Record<string, unknown>, extra: Record<string, unknown>
 const SSO = '/api/admin/sso/config'
 const OKTA = '/api/admin/group-sources/okta'
 const ENTRA = '/api/admin/group-sources/entra'
+const GOOGLE = '/api/admin/group-sources/google'
 const PG = fail(501, 'This feature requires the Postgres backend')
 
 function enabledSave(cardId: string): HTMLElement {
@@ -425,6 +456,47 @@ describe('signOn connections', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Test with my login' }))
     expect(await screen.findByText(/Grant the application permissions/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Switch group sync on' })).toBeEnabled()
+  })
+
+  it('hides the Google card while its switch is off', async () => {
+    const api = apiWith({ [`GET ${SSO}`]: PG, [`GET ${OKTA}`]: PG })
+    renderIn(api, {
+      ...DATA,
+      settings: [{ key: 'features.google_group_source', value: false }],
+    } as unknown as SettingsResponse)
+    await waitFor(() => expect(screen.getAllByText('Not available on this server')).toHaveLength(3))
+    expect(document.getElementById('card-google-group-source-section')).toBeNull()
+    expect(api.GET.mock.calls.map(([path]) => path)).not.toContain(GOOGLE)
+  })
+
+  it('shows Google settings from the environment and states what switching off removes', async () => {
+    const api = apiWith({
+      [`GET ${SSO}`]: PG,
+      [`GET ${OKTA}`]: PG,
+      [`GET ${GOOGLE}`]: ok(
+        google({
+          managed: false,
+          enabled: true,
+          subject: '',
+          key_present: false,
+          key_client_email: null,
+          google_memberships: 5,
+          environment: { active: true, enabled: true, subject: 'env-admin@example.com' },
+        }),
+      ),
+      [`PUT ${GOOGLE}/state`]: ok({ enabled: false, removed_memberships: 5, test: null }),
+    })
+    renderIn(api)
+    expect(await screen.findByText('On (environment variables)')).toBeInTheDocument()
+    await open('card-google-group-source-section')
+    expect(screen.getByDisplayValue('env-admin@example.com')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Switch group sync off…' }))
+    expect(screen.getByText(/5 group memberships/)).toBeInTheDocument()
+    expect(screen.getByText(/no longer limits who can sign in/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Switch off' }))
+    expect(
+      await screen.findByText(/5 group memberships that came from Google removed/),
+    ).toBeInTheDocument()
   })
 
   it('asks for a key first and blocks the Okta test', async () => {

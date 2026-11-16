@@ -11,6 +11,7 @@ export const ARCHETYPES = [
   'SettingsArea',
   'BuilderShell',
   'LandingPage',
+  'ViewerPage',
   'ListPanePage',
 ] as const
 
@@ -50,6 +51,12 @@ export {
 } from './moment'
 export { isStoredFileName, readableFileName } from './fileName'
 export { ActorHeader, type ActorHeaderProps } from './ActorHeader'
+export {
+  RecordTitle,
+  SectionTitle,
+  type RecordTitleProps,
+  type SectionTitleProps,
+} from './RecordTitle'
 export { AppLink, type AppLinkProps } from './AppLink'
 export {
   BuilderLink,
@@ -96,6 +103,8 @@ export {
 } from './DetailPage'
 export {
   EditableRows,
+  multiPicker,
+  multiValues,
   type EditableChoice,
   type EditableColumn,
   type EditableRowEntry,
@@ -227,6 +236,7 @@ export {
 export { DeltaChip, type DeltaChipProps, type DeltaMovement, type DeltaTone } from './DeltaChip'
 export { MetricCard, MetricCardGrid, type MetricCardProps } from './MetricCard'
 export { Sparkline, type SparklineProps, type SparklineTone } from './Sparkline'
+export { AgnesSparkle, type AgnesSparkleProps } from './AgnesSparkle'
 export { AskAgnesButton, type AskAgnesButtonProps } from './AskAgnesButton'
 export { FeatureOff, type FeatureOffProps } from './FeatureOff'
 export {
@@ -312,8 +322,43 @@ export {
   type ArtifactCoverKind,
   type ArtifactCoverProps,
 } from './ArtifactCover'
+export { ArtifactFrame, type ArtifactFrameProps, type ArtifactFrameState } from './ArtifactFrame'
+export { QuickLook, type QuickLookProps } from './QuickLook'
+export {
+  ViewerLeadPanel,
+  ViewerPage,
+  type ViewerBar,
+  type ViewerLeading,
+  type ViewerPageProps,
+  type ViewerPanel,
+} from './ViewerPage'
+export { ContentsTree, type ContentsItem, type ContentsTreeProps } from './ContentsTree'
+export { ReorderList, type ReorderItem, type ReorderListProps } from './ReorderList'
+export {
+  CommandMenu,
+  nextCommand,
+  type CommandMenuAnchor,
+  type CommandMenuItem,
+  type CommandMenuProps,
+} from './CommandMenu'
+export {
+  SpaceOverview,
+  type SpaceOverviewGroup,
+  type SpaceOverviewItem,
+  type SpaceOverviewProps,
+} from './SpaceOverview'
+export { RecordBar, type RecordBarPanelToggle, type RecordBarProps } from './RecordBar'
+export { SettingGroup, SettingRow, type SettingRowProps } from './SettingRow'
+export { PanelFilter, type PanelFilterProps } from './PanelFilter'
 export { ListSearch, LongList, type ListSearchProps, type LongListProps } from './LongList'
 export { LogoOrMonogram, type LogoOrMonogramProps } from './LogoOrMonogram'
+export {
+  PersonAvatar,
+  personColor,
+  personInitials,
+  type PersonAvatarProps,
+  type PersonAvatarUser,
+} from './PersonAvatar'
 export { BulkBar, type BulkAction, type BulkBarProps } from './BulkBar'
 export { ChoiceList, type ChoiceListItem, type ChoiceListProps } from './ChoiceList'
 export {
@@ -325,6 +370,12 @@ export {
   type NoteProps,
 } from './Note'
 export { OverflowMenu, type OverflowMenuItem, type OverflowMenuProps } from './OverflowMenu'
+export {
+  CommentThread,
+  type CommentPerson,
+  type CommentReplyItem,
+  type CommentThreadProps,
+} from './CommentThread'
 export {
   PageHeader,
   type PageHeaderFact,
@@ -491,3 +542,5 @@ export {
   type ChatSourceItem,
   type ChatThreadAgent,
 } from './ChatThread'
+export { PageSheet, sheetLines, type PageSheetProps } from './PageSheet'
+export { SpaceStack, type SpaceStackCover, type SpaceStackProps } from './SpaceStack'

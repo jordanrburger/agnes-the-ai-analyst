@@ -4,7 +4,7 @@ import pytest
 import sqlalchemy as sa
 
 from src import source_anchors
-from src.organisation_list import OrganisationIndex
+from src.organisation_list import OrganisationIndex, core_of
 from src.sharepoint_access.scope import read_scope_for_user
 from src.source_anchors import OrganisationListRefused, RowTextOnTableAnchor
 from tests.db_pg import test_source_anchors_pg as anchor_tests
@@ -330,6 +330,17 @@ def test_saving_a_refused_list_table_is_rejected(repo):
         ("We use TessaLoop for consent.", {"r6"}),
         ("Plan the TESSALOOP import.", set()),
         ("It works as well as before.", set()),
+        ("Zeta a.s. renewed.", {"r5"}),
+        ("Zeta, s.r.o. renewed.", {"r5"}),
+        ("Zeta spol. s r.o. renewed.", {"r5"}),
+        ("Zeta a b renewed.", set()),
+        ("We met Kestrel Stavby yesterday.", {"r8"}),
+        ("Kestrel Stavby a.s. signed.", {"r8"}),
+        ("Marlin Logistika s.r.o. signed.", {"r9"}),
+        ("Wren Servis signed.", {"r10"}),
+        ("Pelican Doprava signed.", {"r11"}),
+        ("Pelican Doprava spol. s.r.o. signed.", {"r11"}),
+        ("Wren Servis spol. s.r.o. signed.", {"r10"}),
     ],
 )
 def test_a_text_mention_links_only_a_whole_name(text, expected):
@@ -342,11 +353,38 @@ def test_a_text_mention_links_only_a_whole_name(text, expected):
             ("r5", "Zeta"),
             ("r6", "TessaLoop"),
             ("r7", "heron.company"),
+            ("r8", "Kestrel Stavby a.s."),
+            ("r9", "Marlin Logistika s.r.o."),
+            ("r10", "Wren Servis spol. s r.o."),
+            ("r11", "Pelican Doprava spol. s.r.o."),
         ]
     )
     assert index.in_text(text)[0] == expected
     assert index.in_text("Acme Ltd renewed.") == (set(), {("acme",)})
     assert index.in_text("Acme renewed.") == (set(), set())
+
+
+@pytest.mark.parametrize(
+    ("name", "core"),
+    [
+        ("Kestrel Stavby a.s.", ("kestrel", "stavby")),
+        ("Kestrel Stavby, A. S.", ("kestrel", "stavby")),
+        ("Marlin Logistika s.r.o.", ("marlin", "logistika")),
+        ("Marlin Logistika s. r. o", ("marlin", "logistika")),
+        ("Wren Servis spol. s r.o.", ("wren", "servis")),
+        ("Wren Servis spol. s.r.o.", ("wren", "servis")),
+        ("Wren Servis spol.s.r.o.", ("wren", "servis")),
+        ("Heron Partners S.A.", ("heron", "partners")),
+        ("J.P. Heron", ("j", "p", "heron")),
+    ],
+)
+def test_a_dotted_legal_form_is_dropped_like_any_other(name, core):
+    assert core_of(name) == core
+
+
+def test_two_rows_differing_only_in_a_dotted_legal_form_share_a_name():
+    index = OrganisationIndex.from_rows([("r1", "Kestrel Stavby a.s."), ("r2", "Kestrel Stavby s.r.o.")])
+    assert index.in_entities(["kestrel stavby"]) == (set(), {("kestrel", "stavby")})
 
 
 def test_two_rows_with_the_identical_name_get_two_nodes_labelled_without_their_ids(repo):

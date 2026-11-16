@@ -56,6 +56,8 @@ function readiness(
     anthropic_api_key_server_fallback: false,
     provider: 'kai-agent',
     llm_provider: 'anthropic',
+    follows_main: false,
+    runs_without_claude: false,
     secrets: { anthropic_api_key: key },
     missing: key.required && !key.set ? ['anthropic_api_key'] : [],
     ready: false,

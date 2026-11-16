@@ -79,12 +79,49 @@ def is_trusted(reference: Reference) -> bool:
     return not (reference.root == "run" and reference.path and reference.path[0] in UNTRUSTED_RUN_KEYS)
 
 
-def resolve_untrusted(value: Any, scope: Scope) -> tuple[Any, list[str]]:
+RESOLVED_LIMIT_CHARS = 8 * 1024 * 1024
+
+
+class Expansion:
+    def __init__(self, scope: Scope) -> None:
+        self.scope = scope
+        self.left = RESOLVED_LIMIT_CHARS
+        self.texts: dict[str, str] = {}
+
+    def spend(self, text: str) -> None:
+        self.left -= len(text)
+        if self.left < 0:
+            raise EvaluationError(
+                f"the references in this step expand to more than {RESOLVED_LIMIT_CHARS // (1024 * 1024)} MB of text"
+            )
+
+    def text(self, reference: str) -> str:
+        found = self.texts.get(reference)
+        if found is None:
+            found = stringify(self.scope.lookup(parse_reference(reference)))
+            self.texts[reference] = found
+        self.spend(found)
+        return found
+
+    def value(self, reference: str) -> Any:
+        found = self.scope.lookup(parse_reference(reference))
+        if isinstance(found, str):
+            self.spend(found)
+            return found
+        text = self.texts.get(reference)
+        if text is None:
+            text = self.texts[reference] = stringify(found)
+        self.spend(text)
+        return found
+
+
+def resolve_untrusted(value: Any, scope: Scope, expansion: Expansion | None = None) -> tuple[Any, list[str]]:
     values: list[str] = []
+    expansion = expansion or Expansion(scope)
 
     def place(match: re.Match[str]) -> str:
         reference = parse_reference(match.group(0))
-        found = stringify(scope.lookup(reference))
+        found = expansion.text(match.group(0))
         if is_trusted(reference):
             return found
         values.append(found)
@@ -107,16 +144,19 @@ def resolve_template(text: str, scope: Scope) -> tuple[str, list[str]]:
     return resolved, values
 
 
-def resolve(value: Any, scope: Scope) -> Any:
+def resolve(value: Any, scope: Scope, expansion: Expansion | None = None) -> Any:
+    return _resolve(value, expansion or Expansion(scope))
+
+
+def _resolve(value: Any, expansion: Expansion) -> Any:
     if isinstance(value, str):
-        whole = REFERENCE_PATTERN.fullmatch(value)
-        if whole is not None:
-            return scope.lookup(parse_reference(value))
-        return REFERENCE_PATTERN.sub(lambda m: stringify(scope.lookup(parse_reference(m.group(0)))), value)
+        if REFERENCE_PATTERN.fullmatch(value) is not None:
+            return expansion.value(value)
+        return REFERENCE_PATTERN.sub(lambda m: expansion.text(m.group(0)), value)
     if isinstance(value, dict):
-        return {k: resolve(v, scope) for k, v in value.items()}
+        return {k: _resolve(v, expansion) for k, v in value.items()}
     if isinstance(value, list):
-        return [resolve(v, scope) for v in value]
+        return [_resolve(v, expansion) for v in value]
     return value
 
 

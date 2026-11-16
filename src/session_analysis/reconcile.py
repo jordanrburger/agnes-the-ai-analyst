@@ -24,8 +24,6 @@ Two departures from the pattern this is ported from, both deliberate:
   error the run recovered from, the model's opinion). It never outranks a
   person's thumb: a human who rated the answer is still the authority.
 
-The ladder: explicit feedback -> external outcome -> recorded error ->
-abrupt termination -> long engaged -> llm verdict.
 """
 
 from __future__ import annotations
@@ -33,7 +31,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from src.session_analysis.deterministic import DeterministicFacets
-from src.session_analysis.record import TERMINAL_ERROR_TYPES, ConversationRecord
+from src.session_analysis.record import STOPPED_RUN_TO_FAILURE, TERMINAL_ERROR_TYPES, ConversationRecord
 
 #: Turn count above which an engaged, non-frustrated conversation is read as
 #: a success even when the model would not commit to one.
@@ -253,11 +251,15 @@ def reconcile(
         )
         return _technical(failure_type, detail, "recorded_error")
 
+    if record.run_stopped:
+        detail = llm.failure_detail or f"The platform recorded that the run stopped: {record.run_end_reason}."
+        return _technical(STOPPED_RUN_TO_FAILURE[record.run_end_reason or ""], detail, "run_end")
+
     # Rule 4 — died mid-flight after a tool call.
     if not deterministic.assistant_responded_after_last_tool:
         return _technical(
             "abrupt_termination",
-            "Conversation ended on a tool result with no assistant reply after it.",
+            "Conversation ended after a tool call with no assistant reply after it.",
             "abrupt_termination",
         )
 

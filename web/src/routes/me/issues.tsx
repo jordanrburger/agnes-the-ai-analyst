@@ -197,6 +197,18 @@ function MyIssuesRoute() {
     },
   })
 
+  const escalate = useMutation({
+    mutationFn: () => client.escalate(openId!),
+    onSuccess: (done) => {
+      toast('Sent #' + done.report.number + ' to the team.', 'success')
+      return refresh()
+    },
+    onError: (e: Error) => {
+      toast(humanError(e), 'error')
+      return refresh()
+    },
+  })
+
   const participantsPanel = useIssueParticipantsPanel(client, detail.data, refresh, () =>
     openReport(null),
   )
@@ -310,6 +322,8 @@ function MyIssuesRoute() {
           viewer={detail.data?.triage ? 'admin' : 'reporter'}
           participantsPanel={participantsPanel}
           onOpenReport={openReport}
+          onEscalate={() => escalate.mutate()}
+          escalating={escalate.isPending}
           adminPanel={
             detail.data?.triage ? (
               <IssueResponderPanel

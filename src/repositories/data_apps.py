@@ -132,7 +132,7 @@ class DataAppsRepository:
         row = self.conn.execute(f"SELECT {self._SELECT} FROM data_apps WHERE id = ?", [app_id]).fetchone()
         return dict(zip(self._COLS, row)) if row else None
 
-    def get_by_slug(self, slug: str) -> dict[str, Any] | None:
+    def get_by_slug(self, slug: str, *, include_trashed: bool = False) -> dict[str, Any] | None:
         row = self.conn.execute(f"SELECT {self._SELECT} FROM data_apps WHERE slug = ?", [slug]).fetchone()
         return dict(zip(self._COLS, row)) if row else None
 
@@ -143,8 +143,12 @@ class DataAppsRepository:
         state: str | None = None,
         include_drafts: bool = True,
         ids: builtins.list[str] | None = None,
+        include_trashed: bool = False,
+        trashed_only: bool = False,
         limit: int = 1000,
     ) -> builtins.list[dict[str, Any]]:
+        if trashed_only:
+            return []
         clauses: list[str] = []
         params: list[Any] = []
         if ids is not None:
@@ -238,6 +242,16 @@ class DataAppsRepository:
             "UPDATE data_apps SET state = ?, state_detail = ?, updated_at = now() WHERE id = ?", [state, detail, app_id]
         )
 
+    def clear_error(self, app_id: str, detail: str) -> bool:
+        return (
+            self.conn.execute(
+                "UPDATE data_apps SET state = 'running', state_detail = '', updated_at = now() "
+                "WHERE id = ? AND state = 'error' AND state_detail = ? RETURNING id",
+                [app_id, detail],
+            ).fetchone()
+            is not None
+        )
+
     def record_deploy(self, app_id: str, sha: str) -> None:
         self.conn.execute(
             "UPDATE data_apps SET deployed_sha = ?, last_deploy_at = now(), updated_at = now() WHERE id = ?",
@@ -273,7 +287,7 @@ class DataAppsRepository:
         slug: str,
         name: str,
         external_url: str,
-        source_ref: Optional[str],
+        source_ref: str | None,
         description: str = "",
         owner_user_id: str = "system",
         managed: bool = True,
@@ -343,6 +357,7 @@ class DataAppsRepository:
         *,
         source_ref_prefix: str | None = None,
         include_hidden: bool = False,
+        include_trashed: bool = False,
         limit: int = 1000,
     ) -> builtins.list[dict[str, Any]]:
         clauses = ["repo_mode = 'linked'"]
@@ -418,6 +433,16 @@ class DataAppsRepository:
         from src.repository_errors import RequiresPostgresBackend
 
         raise RequiresPostgresBackend("data_app.data_identity")
+
+    def list_for_service_account(self, account_id: str) -> builtins.list[dict[str, Any]]:
+        from src.repository_errors import RequiresPostgresBackend
+
+        raise RequiresPostgresBackend("data_app.data_identity")
+
+    def set_criticality(self, slug: str, value: int) -> bool:
+        from src.repository_errors import RequiresPostgresBackend
+
+        raise RequiresPostgresBackend("data_app.criticality")
 
     def set_files_cache_ttl_s(self, slug: str, value: int) -> bool:
         """``files_cache_ttl_s`` is a Postgres-only column (A3 ratchet —

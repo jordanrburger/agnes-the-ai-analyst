@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import uuid
+
 import pytest
 
 from tests.db_pg.test_agent_schedule_proposals_pg import OWNER, _auth, _live_turn
@@ -131,6 +133,38 @@ def test_token_cap_lowers_at_once_and_a_raise_waits_for_the_owner(settings_world
     confirmed = world.client.post(f"{PATH}/{raised.json()['id']}/confirm", headers=_auth(world.owner))
     assert confirmed.status_code == 200, confirmed.text
     assert _agent(world)["token_budget_monthly"] is None
+
+
+def test_a_raise_from_a_stored_zero_cap_waits_for_the_owner(settings_world):
+    from src.repositories import agents_repo
+
+    world = settings_world
+    agents_repo().update(world.agent_id, token_budget_monthly=0)
+    raised = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"token_budget_monthly": 5000}})
+    assert raised.status_code == 201, raised.text
+    assert raised.json()["status"] == "pending" and raised.json()["critical"] is True
+    assert _agent(world)["token_budget_monthly"] == 0
+    agents_repo().update(world.agent_id, token_budget_monthly=None)
+    stale = world.client.post(f"{PATH}/{raised.json()['id']}/confirm", headers=_auth(world.owner))
+    assert stale.status_code == 409 and stale.json()["detail"]["code"] == "changed_since"
+    assert _agent(world)["token_budget_monthly"] is None
+
+
+def test_a_first_run_limit_applies_at_once_and_a_raise_waits_for_the_owner(settings_world):
+    world = settings_world
+    tighter = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"execution_profile": {"max_turns": 5}}})
+    assert tighter.status_code == 201, tighter.text
+    assert tighter.json()["status"] == "applied"
+    raised = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"execution_profile": {"max_turns": 50}}})
+    assert raised.json()["status"] == "pending" and raised.json()["critical"] is True
+    budget = _chat(
+        world, _live_turn(world), "post", PATH, json={"patch": {"execution_profile": {"run_budget_usd": 50}}}
+    )
+    assert budget.json()["status"] == "applied"
+    cleared = _chat(
+        world, _live_turn(world), "post", PATH, json={"patch": {"execution_profile": {"run_budget_usd": None}}}
+    )
+    assert cleared.json()["status"] == "pending" and cleared.json()["critical"] is True
 
 
 def test_own_setup_from_an_unattended_run_becomes_a_proposal(settings_world):
@@ -272,3 +306,103 @@ def test_allowed_actions_come_from_the_tools_the_agent_reaches_and_wait_for_the_
     body = asked.json()
     assert body["status"] == "pending" and body["changes"][0]["added"] == ["list_deals"]
     assert not agent_action_policy_repo().policy_for_agent(world.agent_id)
+
+
+def test_a_shared_agents_turn_only_proposes_a_change_to_the_persons_own_agent(settings_world):
+    from src.repositories import agents_repo
+
+    world = settings_world
+    own = str(uuid.uuid4())
+    agents_repo().create(id=own, owner_user_id="grantee1", name="Grantee Bot", slug="grantee-bot", status="ready")
+    session = _live_turn(world, email="grantee@test.com", user_id="grantee1")
+
+    proposed = _chat(world, session, "post", PATH, json={"agent_id": own, "patch": {"role": "Set by Biller"}})
+
+    assert proposed.status_code == 201, proposed.text
+    assert proposed.json()["status"] == "pending"
+    assert agents_repo().get_by_id(own)["role"] != "Set by Biller"
+
+
+def test_assigning_a_computer_is_a_change_the_owner_can_undo(settings_world, monkeypatch):
+    from src.computers import service
+    from src.repositories import computers_repo
+    from tests.test_computers_service import FakeClient
+
+    world = settings_world
+    monkeypatch.setattr("src.computers.config.switch_value", lambda name: name == "computers")
+    monkeypatch.setattr(service, "runner_client", FakeClient)
+    repo = computers_repo()
+    shared = repo.create("owner1", "Shared", "container", "agnes-computer/1", 2, 4096, 20, False)
+    theirs = repo.create("grantee1", "Theirs", "container", "agnes-computer/1", 2, 4096, 20, False)
+    refused = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"computer": theirs["id"]}})
+    assert refused.status_code == 403 and refused.json()["detail"]["code"] == "scope_item_not_accessible"
+    own = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"computer": "own"}})
+    assert own.status_code == 201 and own.json()["status"] == "applied", own.text
+    first = repo.assignment(world.agent_id)["computer_id"]
+    assert repo.get(first)["name"] == "Biller"
+    again = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"computer": "own"}})
+    assert again.status_code == 400
+    moved = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"computer": shared["id"]}}).json()
+    assert [(c["before"], c["after"]) for c in moved["changes"]] == [("Biller", "Shared")]
+    assert repo.assignment(world.agent_id)["computer_id"] == shared["id"]
+    undone = world.client.post(f"{PATH}/{moved['id']}/undo", headers=_auth(world.owner))
+    assert undone.status_code == 200, undone.text
+    assert repo.assignment(world.agent_id)["computer_id"] == first
+    assert [c["name"] for c in repo.list_for_owner("owner1")].count("Biller") == 1
+
+
+def test_own_with_a_rename_names_the_computer_and_undo_leaves_it_unassigned(settings_world, monkeypatch):
+    from src.computers import service
+    from src.repositories import computers_repo
+    from tests.test_computers_service import FakeClient
+
+    world = settings_world
+    monkeypatch.setattr("src.computers.config.switch_value", lambda name: name == "computers")
+    monkeypatch.setattr(service, "runner_client", FakeClient)
+    repo = computers_repo()
+    patch = {"patch": {"name": "Invoice Watch", "computer": "own"}}
+    changed = _chat(world, _live_turn(world), "post", PATH, json=patch)
+    assert changed.status_code == 201 and changed.json()["status"] == "applied", changed.text
+    row = next(c for c in changed.json()["changes"] if c["field"] == "computer")
+    assert (row["before"], row["after"]) == ("None", "Invoice Watch")
+    own = repo.get(repo.assignment(world.agent_id)["computer_id"])
+    assert own["name"] == "Invoice Watch"
+    undone = world.client.post(f"{PATH}/{changed.json()['id']}/undo", headers=_auth(world.owner))
+    assert undone.status_code == 200, undone.text
+    assert repo.assignment(world.agent_id) is None
+    assert repo.get(own["id"]) is not None
+
+
+def test_undo_of_own_refuses_once_another_computer_was_assigned(settings_world, monkeypatch):
+    from src.computers import service
+    from src.repositories import computers_repo
+    from tests.test_computers_service import FakeClient
+
+    world = settings_world
+    monkeypatch.setattr("src.computers.config.switch_value", lambda name: name == "computers")
+    monkeypatch.setattr(service, "runner_client", FakeClient)
+    repo = computers_repo()
+    changed = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"computer": "own"}}).json()
+    later = repo.create("owner1", "Later", "container", "agnes-computer/1", 2, 4096, 20, False)
+    service.assign(world.agent_id, later["id"], "owner1")
+    stale = world.client.post(f"{PATH}/{changed['id']}/undo", headers=_auth(world.owner))
+    assert stale.status_code == 409 and stale.json()["detail"]["code"] == "changed_since"
+    assert repo.assignment(world.agent_id)["computer_id"] == later["id"]
+
+
+def test_a_proposed_own_is_stored_as_the_computer_it_ended_on(settings_world, monkeypatch):
+    from src.computers import service
+    from src.repositories import agent_settings_changes_repo, computers_repo
+    from tests.test_computers_service import FakeClient
+
+    world = settings_world
+    monkeypatch.setattr("src.computers.config.switch_value", lambda name: name == "computers")
+    monkeypatch.setattr(service, "runner_client", FakeClient)
+    proposed = _chat(world, _scheduled(world), "post", PATH, json={"patch": {"computer": "own"}}).json()
+    assert proposed["status"] == "pending"
+    assert [(c["before"], c["after"]) for c in proposed["changes"]] == [("None", "its own computer")]
+    confirmed = world.client.post(f"{PATH}/{proposed['id']}/confirm", headers=_auth(world.owner))
+    assert confirmed.status_code == 200, confirmed.text
+    assigned = computers_repo().assignment(world.agent_id)["computer_id"]
+    assert agent_settings_changes_repo().get(proposed["id"])["patch"]["values"]["computer"] == assigned
+    assert [(c["before"], c["after"]) for c in confirmed.json()["changes"]] == [("None", "Biller")]

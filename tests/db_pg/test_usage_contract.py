@@ -15,6 +15,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 import sqlalchemy as sa
+from tests._system_db import migrated_system_db
 
 # ---------------------------------------------------------------------------
 # repo construction helpers — one per backend
@@ -22,12 +23,9 @@ import sqlalchemy as sa
 
 
 def _make_duckdb_repo(tmp_path):
-    from src.db import _ensure_schema
-    from src.duckdb_conn import _open_duckdb
     from src.repositories.usage import UsageRepository
 
-    conn = _open_duckdb(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
     return UsageRepository(conn), conn
 
 

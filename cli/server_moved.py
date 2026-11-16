@@ -233,7 +233,6 @@ def redirect_body(response: "httpx.Response", configured: str) -> dict:
     """
     location: Optional[str] = response.headers.get("Location", "")
     configured = (configured or "").rstrip("/")
-    new_base = redirect_target(location or "", configured)
 
     # The code names what happened. A same-origin redirect is not a move — a
     # proxy or an in-app redirect answering 3xx has nothing to re-point, and

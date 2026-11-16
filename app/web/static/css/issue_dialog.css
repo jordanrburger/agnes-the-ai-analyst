@@ -24,6 +24,7 @@
 .issue-dialog__attached-label {
     margin: 0 0 6px;
     font-size: var(--fs-12, 12px);
+    line-height: var(--lhr-12);
     font-weight: var(--fw-500, 500);
     color: var(--ds-text-secondary);
 }
@@ -42,7 +43,7 @@
     background: var(--ds-surface-sunken);
     color: var(--ds-text-muted);
     font-size: var(--fs-11-5, 11.5px);
-    line-height: 1.4;
+    line-height: var(--lhr-11-5, 1.4);
 }
 
 /* ── Network-failure fallback ────────────────────────────────────────── */
@@ -57,6 +58,7 @@
 .issue-dialog__fallback p {
     margin: 0 0 8px;
     font-size: var(--fs-12-5, 12.5px);
+    line-height: var(--lhr-12-5);
     color: var(--ds-text-secondary);
 }
 
@@ -65,6 +67,7 @@
     box-sizing: border-box;
     font-family: ui-monospace, "SF Mono", Menlo, monospace;
     font-size: var(--fs-11-5, 11.5px);
+    line-height: var(--lhr-11-5);
     border: 1px solid var(--ds-border);
     border-radius: 6px;
     padding: 8px;

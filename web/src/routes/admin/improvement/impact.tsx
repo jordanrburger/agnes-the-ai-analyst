@@ -13,8 +13,10 @@ import {
   levelRowKey,
   levelRows,
   levelSearchText,
+  WorseWithItemsNote,
 } from '../../../features/improvement/impact-parts'
 import {
+  COMPARED_NODE_COLUMNS,
   NODE_COLUMNS,
   slice,
   windowSearch,
@@ -36,7 +38,7 @@ function termSearch(raw: Record<string, unknown>): { q?: string } {
   return typeof raw.q === 'string' && raw.q !== '' ? { q: raw.q } : {}
 }
 const SUBTITLE =
-  'What the improvement loop changed: proposals made and approved, memory checks verified, items delivered, and how conversations that used an item went beside comparable ones that did not.'
+  'What the improvement loop changed: proposals made and approved, memory checks verified, items delivered, and how conversations an item reached went beside ones none reached.'
 
 function validateSearch(raw: Record<string, unknown>) {
   return { ...windowSearch(raw), ...termSearch(raw), ...groupSearch(raw) }
@@ -116,7 +118,14 @@ function ImpactRoute() {
         />
       }
       intro={data ? <FactStrip label="Impact" facts={impactFacts(data, days)} /> : null}
-      notice={data ? <ImpactBasisNote impact={data} /> : null}
+      notice={
+        data ? (
+          <>
+            <WorseWithItemsNote impact={data} />
+            <ImpactBasisNote impact={data} />
+          </>
+        ) : null
+      }
       query={slice(impact, levelRows)}
       search={{
         label: 'Search themes, categories and topics',
@@ -132,7 +141,7 @@ function ImpactRoute() {
       }}
       display={display}
       body={{
-        columns: NODE_COLUMNS,
+        columns: data?.honest_numbers ? COMPARED_NODE_COLUMNS : NODE_COLUMNS,
         rowKey: levelRowKey,
         messages: {
           loading: 'Loading topics',

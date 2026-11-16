@@ -9,6 +9,7 @@ import { scopeDesignTokensPostcss } from './src/build-plugins/scope-design-token
 // dev-server URLs the shell emits are `<dev>/static/spa/@vite/client` etc.
 const domTestsInTs = [
   'src/artifact-review-helper.test.ts',
+  'src/artifact-view-bridge.test.ts',
   'src/features/notifications/railBadges.test.ts',
   'src/features/wallet/overview/spend.test.ts',
   'src/chrome/agentAvatars.test.ts',
@@ -36,6 +37,7 @@ export default defineConfig({
       input: {
         main: 'src/main.tsx',
         'space-map': 'src/reader/space-map/main.tsx',
+        'page-map': 'src/reader/page-map/main.tsx',
       },
     },
   },

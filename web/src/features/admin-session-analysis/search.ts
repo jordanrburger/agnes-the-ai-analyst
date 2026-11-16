@@ -1,6 +1,15 @@
 import type { FacetSelection } from '../../patterns'
 import { CATEGORY_ORDERINGS, type CategoryOrdering } from './overview'
-import { CORPORA, type Corpus, type FacetFlag, type FacetQuery, WINDOWS } from './api'
+import {
+  CORPORA,
+  MEMORY_SIGNALS,
+  type Corpus,
+  type FacetFlag,
+  type FacetQuery,
+  type MemorySignalKind,
+  type StartedBy,
+  WINDOWS,
+} from './api'
 
 export const VIEWS = ['overview', 'conversations', 'audit'] as const
 export type View = (typeof VIEWS)[number]
@@ -12,8 +21,10 @@ export const FLAGS: readonly FacetFlag[] = [
   'unlabelled',
 ]
 
-export const OUTCOMES = ['succeeded', 'failed'] as const
+export const OUTCOMES = ['succeeded', 'failed', 'refused'] as const
 export type Outcome = (typeof OUTCOMES)[number]
+
+export const STARTED_BY: readonly StartedBy[] = ['person', 'automated', 'api']
 export type Quality = 'any' | FacetFlag
 
 export interface SaSearch {
@@ -24,12 +35,15 @@ export interface SaSearch {
   outcome?: Outcome
   sentiment?: string
   failure?: string
+  signal?: MemorySignalKind
+  memory?: 'reached'
   quality?: Quality
   check?: FacetFlag
   thread?: string
   source?: 'chat' | 'analyst'
   order?: Exclude<CategoryOrdering, 'total'>
   find?: string
+  catfind?: string
   q?: string
   theme?: string
   topic?: string
@@ -37,6 +51,9 @@ export interface SaSearch {
   node?: string
   since?: string
   until?: string
+  started?: StartedBy
+  person?: string
+  agent?: string
 }
 
 function text(raw: unknown): string | undefined {
@@ -74,6 +91,8 @@ export function validateSearch(raw: Record<string, unknown>): SaSearch {
     outcome: oneOf(raw.outcome, OUTCOMES),
     sentiment: text(raw.sentiment),
     failure: text(raw.failure),
+    signal: oneOf(raw.signal, MEMORY_SIGNALS),
+    memory: raw.memory === 'reached' ? 'reached' : undefined,
     quality,
     check: oneOf(raw.check, FLAGS),
     thread,
@@ -83,6 +102,7 @@ export function validateSearch(raw: Record<string, unknown>): SaSearch {
       CATEGORY_ORDERINGS.map((choice) => choice.value).filter((value) => value !== 'total'),
     ) as SaSearch['order'],
     find: text(raw.find),
+    catfind: text(raw.catfind),
     q: text(raw.q)?.slice(0, Q_MAX_LENGTH),
     theme: text(raw.theme),
     topic: text(raw.topic),
@@ -90,6 +110,9 @@ export function validateSearch(raw: Record<string, unknown>): SaSearch {
     node: text(raw.node),
     since: day(raw.since),
     until: day(raw.until),
+    started: oneOf(raw.started, STARTED_BY),
+    person: text(raw.person),
+    agent: text(raw.agent),
   }
   if (thread && !search.view) search.view = 'conversations'
   return Object.fromEntries(
@@ -133,9 +156,16 @@ export function conversationQuery(
     topic: hierarchy ? search.topic : undefined,
     q: hierarchy ? search.q : undefined,
     succeeded: search.outcome ? search.outcome === 'succeeded' : undefined,
+    correct_refusal:
+      search.outcome && search.outcome !== 'succeeded' ? search.outcome === 'refused' : undefined,
     sentiment: search.sentiment,
     failure_type: search.failure,
+    signal: search.signal,
+    memory_reached: search.memory === 'reached' || undefined,
     flag: search.quality,
+    started_by: search.started,
+    user_id: search.person,
+    agent_id: search.agent,
     limit,
     offset,
   }
@@ -152,9 +182,14 @@ export function filterKey(search: SaSearch): string {
     search.outcome,
     search.sentiment,
     search.failure,
+    search.signal,
+    search.memory,
     search.quality,
     search.thread,
     search.source,
+    search.started,
+    search.person,
+    search.agent,
   ])
 }
 
@@ -176,6 +211,8 @@ export const FILTER_KEYS = [
   'outcome',
   'sentiment',
   'failure',
+  'signal',
+  'memory',
   'quality',
 ] as const
 

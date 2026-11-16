@@ -241,6 +241,17 @@ job_duration_seconds = Histogram(
     registry=REGISTRY,
 )
 
+_JOB_QUEUE_WAIT_BUCKETS = (0.5, 1, 5, 15, 30, 60, 120, 300, 600, 1800, 3600, float("inf"))
+
+job_queue_wait_seconds = Histogram(
+    "agnes_job_queue_wait_seconds",
+    "Seconds a job waited for a worker slot, from when it was due (run_after, else created_at) "
+    "to its claim, by lane and kind.",
+    ["lane", "kind", "role"],
+    buckets=_JOB_QUEUE_WAIT_BUCKETS,
+    registry=REGISTRY,
+)
+
 worker_lane_active = Gauge(
     "agnes_worker_lane_active",
     "Number of currently-busy concurrency slots in a worker lane.",
@@ -397,6 +408,13 @@ def record_job_duration(kind: str, outcome: str, duration_s: float) -> None:
         job_duration_seconds.labels(kind=_bounded_kind(kind), outcome=outcome, role=role_label()).observe(duration_s)
     except Exception:
         logger.exception("metrics: record_job_duration failed (non-fatal)")
+
+
+def record_job_queue_wait(lane: str, kind: str, wait_s: float) -> None:
+    try:
+        job_queue_wait_seconds.labels(lane=lane, kind=_bounded_kind(kind), role=role_label()).observe(wait_s)
+    except Exception:
+        logger.exception("metrics: record_job_queue_wait failed (non-fatal)")
 
 
 def begin_job_running(kind: str, lane: str) -> None:

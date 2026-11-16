@@ -31,13 +31,9 @@ it. What this suite pins:
 
 from __future__ import annotations
 
-import json
 import re
-import shutil
-import subprocess
 from pathlib import Path
 
-import pytest
 
 STATIC = Path("app/web/static")
 

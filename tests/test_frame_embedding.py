@@ -154,6 +154,7 @@ _SAMPLE_PATHS = {
     "/artifacts/{artifact_id}": "/artifacts/Jc_2CO2dlr54UHpWclCvVrLu",
     "/marketplace/flea/{entity_id}": "/marketplace/flea/seed-ent-0",
     "/chat": "/chat",
+    "/computers/{computer_id}/view/{path:path}": "/computers/c1/view/vnc.html",
 }
 
 
