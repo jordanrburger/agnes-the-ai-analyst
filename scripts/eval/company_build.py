@@ -33,6 +33,7 @@ ONTOLOGY_FILE = "ontology.yaml"
 EXTRACTED_FILE = "extracted.jsonl"
 MANIFEST_FILE = "manifest.json"
 PROVIDER_SCRIPTED = "scripted"
+LOAD_REPORT_FILE = "graph_load.json"
 PROVIDERS = ("anthropic", "vertex", PROVIDER_SCRIPTED)
 COLLECTION_PREFIX = "Outfitters documents"
 SKILL_FILE = Path(__file__).resolve().parents[2] / ".claude" / "skills" / "ontology-building" / "SKILL.md"
@@ -876,11 +877,51 @@ def require_built_graph(
 def loaded_resolution(driver: Driver, build: SavedBuild, fixture: Fixture) -> tuple[dict[str, int] | None, int]:
     audience_of = {d.id: d.audience for d in fixture.documents}
     total = sum(expected_counts(build.extracted, audience_of, None).values())
-    seen = sum(int(t["count"]) for t in driver.call("GET", "/api/graph/type-map").get("types") or [])
+    live = graph_counts(driver)
+    seen = sum(live["types"].values())
     if not seen or seen >= total:
         return None, 0
-    merged_away = resolver_merged_away(driver, None)
-    return merged_away, max(0, total - sum(merged_away.values()) - seen)
+    instance_dir = getattr(driver, "instance_dir", None)
+    path = Path(instance_dir) / LOAD_REPORT_FILE if instance_dir is not None else None
+    if path is None or not path.exists():
+        raise BuildRefused(
+            f"the graph holds {seen} nodes, the saved build {total}, and no load-build report on this stack accounts "
+            "for the difference; load the build onto a fresh stack with run_eval load-build"
+        )
+    report = json.loads(path.read_text(encoding="utf-8"))
+    if report.get("build") != build_digest(build):
+        raise BuildRefused(f"{path} is the load report of another build; load this build onto a fresh stack")
+    if report.get("graph") != live:
+        raise BuildRefused(
+            f"the graph changed since load-build verified it: {path} records {report.get('graph')}, "
+            f"the stack now holds {live}"
+        )
+    return {str(k): int(v) for k, v in (report.get("merged_away") or {}).items()}, int(report.get("attached") or 0)
+
+
+def graph_counts(driver: Any) -> dict[str, dict[str, int]]:
+    type_map = driver.call("GET", "/api/graph/type-map")
+    return {key: {str(t["type"]): int(t["count"]) for t in type_map.get(key) or []} for key in ("types", "edge_types")}
+
+
+def build_digest(build: SavedBuild) -> str:
+    digest = hashlib.sha256(build.ontology_text.encode("utf-8"))
+    for row in build.extracted:
+        digest.update(json.dumps(row, sort_keys=True).encode("utf-8"))
+    return digest.hexdigest()
+
+
+def record_load(driver: Any, build: SavedBuild, merged_away: Mapping[str, int] | None, attached: int) -> None:
+    instance_dir = getattr(driver, "instance_dir", None)
+    if instance_dir is None:
+        return
+    report = {
+        "build": build_digest(build),
+        "merged_away": dict(merged_away or {}),
+        "attached": attached,
+        "graph": graph_counts(driver),
+    }
+    (Path(instance_dir) / LOAD_REPORT_FILE).write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
 
 
 IDENTITY_ROLES = {"true": True, "alias": "alias", "person_name": "person_name"}
@@ -997,6 +1038,7 @@ def ingest_and_verify(
     ) or identity_problems(build, fixture, driver, merged=bool(merged or attached))
     if problems:
         raise BuildFailed("the loaded graph does not match the saved build: " + "; ".join(problems))
+    record_load(driver, build, merged_away, attached)
     log(f"build: loaded {written} claims from {len(build.extracted)} documents; all {len(askers)} askers match")
     return {
         "claims_written": written,
@@ -1006,7 +1048,7 @@ def ingest_and_verify(
     }
 
 
-def resolver_merged_away(driver: Driver, merged: int | None) -> dict[str, int]:
+def resolver_merged_away(driver: Driver, merged: int) -> dict[str, int]:
     by_type: Counter[str] = Counter()
     cursor: str | None = None
     while True:
@@ -1017,8 +1059,6 @@ def resolver_merged_away(driver: Driver, merged: int | None) -> dict[str, int]:
             headers={"Authorization": f"Bearer {driver.admin.token}"},
             timeout=60.0,
         )
-        if response.status_code == 404 and merged is None:
-            return {}
         if response.status_code == 404:
             raise BuildFailed(
                 f"the resolver merged {merged} nodes while loading, and the merge log is off; turn on "
@@ -1036,7 +1076,7 @@ def resolver_merged_away(driver: Driver, merged: int | None) -> dict[str, int]:
         cursor = page.get("next_cursor")
         if not page.get("has_more") or not cursor:
             break
-    if merged is not None and sum(by_type.values()) != merged:
+    if sum(by_type.values()) != merged:
         raise BuildFailed(
             f"the ingest reports {merged} resolver merges, the merge log holds {sum(by_type.values())}: {dict(by_type)}"
         )

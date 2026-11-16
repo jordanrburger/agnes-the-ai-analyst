@@ -135,6 +135,11 @@ Loading takes a while and is free. It adds to whatever graph the stack already h
 build only onto a stack whose database is fresh, and never use `stack.sh reset`, which drops a database other runs may
 share.
 
+A verified load writes `graph_load.json` into the stack's instance folder: the build it loaded, the resolver's merges,
+the names joined as written and the graph's counts. A graph arm accepts a graph with fewer nodes than the build only
+when that report is for the same build and the counts still match it, so load a resolved graph through `load-build`
+and leave it unchanged.
+
 **`stack.sh up` turns the graph off** every time it runs, while the loaded graph stays in Postgres. `answer` refuses a
 graph arm until the graph matches the pinned build again. Set `graph.enabled: true` through the admin config, as
 `company_build.enable_graph` does, after every `up`.
