@@ -487,3 +487,25 @@ def test_a_request_that_fails_before_reserving_leaves_another_requests_reservati
     assert isinstance(outcomes["a"], OSError)
     assert outcomes["b"]["published_version"] == 2, outcomes
     assert _live(aid) == 2 and _receipts(aid) == 1
+
+
+def test_a_receipt_committed_between_the_two_replay_reads_is_replayed(state_backend, seeded_app_both, monkeypatch):
+    from src.repositories.artifact_text_edits_pg import ArtifactTextEditsPgRepository
+
+    c, tok = _env(state_backend, seeded_app_both, monkeypatch)
+    aid = _create(c, tok)
+    first = _edit(aid)
+    real = ArtifactTextEditsPgRepository.get_by_key
+    reads = {"count": 0}
+
+    def read_before_the_commit(self, *args, **kwargs):
+        reads["count"] += 1
+        return None if reads["count"] == 1 else real(self, *args, **kwargs)
+
+    monkeypatch.setattr(ArtifactTextEditsPgRepository, "get_by_key", read_before_the_commit)
+
+    again = _edit(aid)
+
+    assert (again["replayed"], again["receipt"]) == (True, first["receipt"])
+    assert _live(aid) == 2 and _receipts(aid) == 1
+

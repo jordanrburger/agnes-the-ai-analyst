@@ -267,17 +267,20 @@ class ArtifactEditor:
             },
         }
 
+    def _replayed(self, artifact_id: str, record: dict, digest: str) -> dict:
+        if record["request_sha256"] != digest:
+            raise ArtifactError(
+                "idempotency_conflict",
+                409,
+                "This idempotency_key was already used for a different edit",
+                hint="use a fresh idempotency_key for a new edit",
+            )
+        return self._answer(artifact_id, record, replayed=True)
+
     def _replay(self, artifact_id: str, key: str, digest: str) -> dict | None:
         record = _repo().get_by_key(artifact_id, key)
         if record is not None:
-            if record["request_sha256"] != digest:
-                raise ArtifactError(
-                    "idempotency_conflict",
-                    409,
-                    "This idempotency_key was already used for a different edit",
-                    hint="use a fresh idempotency_key for a new edit",
-                )
-            return self._answer(artifact_id, record, replayed=True)
+            return self._replayed(artifact_id, record, digest)
         with self.artifacts.repo.engine.connect() as conn:
             states = {
                 row[0]
@@ -296,6 +299,9 @@ class ArtifactEditor:
                 hint="retry with the same idempotency_key in a moment",
             )
         if states:
+            committed = _repo().get_by_key(artifact_id, key)
+            if committed is not None:
+                return self._replayed(artifact_id, committed, digest)
             raise ArtifactError(
                 "edit_receipt_missing",
                 409,
