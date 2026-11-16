@@ -14,7 +14,15 @@ import {
   Users,
   FolderIcon,
 } from '@keboola/design/icons'
-import { Fragment, useState, type MouseEvent, type ReactNode } from 'react'
+import {
+  Fragment,
+  useEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+  type Ref,
+} from 'react'
 import {
   formatExact,
   formatTimestamp,
@@ -1032,7 +1040,12 @@ function cardParts(row: ArtifactRowData, ctx: RowContext): { key: string; node: 
         ]
       : []),
     ...(seen(ctx, 'edited')
-      ? [{ key: 'edited', node: <span title={edited.title}>{edited.label}</span> }]
+      ? [
+          {
+            key: 'edited',
+            node: <span title={edited.title}>{`Edited ${edited.label.toLowerCase()}`}</span>,
+          },
+        ]
       : []),
     ...(status ? [{ key: 'status', node: status }] : []),
   ]
@@ -1121,21 +1134,24 @@ function DetailsToggle({
   controls,
   name,
   onToggle,
+  buttonRef,
 }: {
   count: number
   open: boolean
   controls: string
   name: string
   onToggle: () => void
+  buttonRef: Ref<HTMLButtonElement>
 }) {
   return (
     <button
+      ref={buttonRef}
       type="button"
       className="card-details__toggle"
       data-row-activate-ignore
       aria-expanded={open}
       aria-controls={controls}
-      aria-label={open ? `Hide details of ${name}` : `${count} more details about ${name}`}
+      aria-label={`${count} more details about ${name}`}
       onClick={(event) => {
         event.stopPropagation()
         onToggle()
@@ -1193,6 +1209,32 @@ function CardDrawer({
 
 function useCardDetails(row: ArtifactRowData, ctx: RowContext) {
   const [open, setOpen] = useState(false)
+  const button = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const card = button.current?.closest('.index-card')
+    if (!card) return
+    const onPointer = (event: PointerEvent) => {
+      if (!card.contains(event.target as Node)) setOpen(false)
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      setOpen(false)
+      button.current?.focus()
+    }
+    const onFocus = (event: FocusEvent) => {
+      const next = event.relatedTarget as Node | null
+      if (next && !card.contains(next)) setOpen(false)
+    }
+    document.addEventListener('pointerdown', onPointer)
+    card.addEventListener('keydown', onKey as EventListener)
+    card.addEventListener('focusout', onFocus as EventListener)
+    return () => {
+      document.removeEventListener('pointerdown', onPointer)
+      card.removeEventListener('keydown', onKey as EventListener)
+      card.removeEventListener('focusout', onFocus as EventListener)
+    }
+  }, [open])
   const id = `card-details-${row.id}`
   const count = peekRows(row, ctx).length
   const name = row.title || 'Untitled artifact'
@@ -1207,6 +1249,7 @@ function useCardDetails(row: ArtifactRowData, ctx: RowContext) {
           controls={id}
           name={name}
           onToggle={() => setOpen((value) => !value)}
+          buttonRef={button}
         />
       ) : undefined,
   }

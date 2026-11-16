@@ -300,7 +300,6 @@
 }
 
 .index-card:hover .card-drawer,
-.index-card:focus-within .card-drawer,
 .card-drawer[data-open] {
   opacity: 1;
   visibility: visible;
@@ -311,13 +310,13 @@
     visibility 0s linear 0.3s;
 }
 
-.card-drawer[data-open],
-.index-card:focus-within .card-drawer {
+.card-drawer[data-open] {
   transition-delay: 0s;
 }
 
 :root .artifact-cards.index-cards > .index-card {
   position: relative;
+  z-index: 0;
   overflow: visible;
 }
 
