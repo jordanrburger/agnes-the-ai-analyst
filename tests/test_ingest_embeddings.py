@@ -86,7 +86,7 @@ def test_embed_texts_success_path_unaffected(monkeypatch):
     import src.ingest.embeddings as embeddings
 
     class _OkModel:
-        def encode(self, texts, normalize_embeddings=True):
+        def encode(self, texts, normalize_embeddings=True, show_progress_bar=None):
             return [[float(i)] * embeddings.EMBED_DIM for i, _ in enumerate(texts)]
 
     monkeypatch.setattr(embeddings, "_model", _OkModel())
