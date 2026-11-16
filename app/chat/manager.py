@@ -10319,9 +10319,9 @@ class ChatManager:
                     live.copilot_routed_turns.add(new_turn_id)
                 if response_format is not None:
                     frame["response_format"] = response_format
-                elif self._follow_up_mergeable(live, live.turn_id):
+                elif sender_email and self._follow_up_mergeable(live, live.turn_id):
                     frame["mergeable"] = True
-                    frame[runner.MERGE_GROUP] = (sender_email or "").casefold()
+                    frame[runner.MERGE_GROUP] = sender_email.casefold()
                 payload = json.dumps(frame) + "\n"
                 # Queued BEFORE the write, still under the lock (so the queue
                 # order is the stdin order): `drain()` can yield under write
