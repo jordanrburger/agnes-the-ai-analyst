@@ -407,13 +407,15 @@ function SummaryLine({
   summary = true,
   search = false,
   compact = false,
+  withFacts = true,
 }: {
   row: ArtifactRowData
   summary?: boolean
   search?: boolean
   compact?: boolean
+  withFacts?: boolean
 }) {
-  const facts = spaceFacts(row)
+  const facts = withFacts ? spaceFacts(row) : null
   const clamp = search ? 'tw:line-clamp-2' : 'tw:line-clamp-1'
   const matched = summary && search ? sectionLine(row) : null
   const body = !summary ? null : row.search_snippet ? (
@@ -1064,9 +1066,41 @@ export function spaceContents(row: ArtifactRowData): string | null {
   return names.length > 0 ? names.join(', ') : null
 }
 
-function SpaceCard({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
+function CardContext({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
+  const place = spaceFacts(row)
+  const contents = row.is_space ? spaceContents(row) : null
+  return (
+    <span className="card-context">
+      {place && (
+        <span className="card-context__place" title={contents ? `${place}: ${contents}` : place}>
+          {!row.is_space && <FolderIcon aria-hidden size={13} className="card-context__icon" />}
+          <span className="card-context__text">
+            {place}
+            {contents && <span className="card-context__contents">{` · ${contents}`}</span>}
+          </span>
+        </span>
+      )}
+      <CardTags row={row} ctx={ctx} />
+    </span>
+  )
+}
+
+function CardExtras({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
   const flags = seen(ctx, 'marks') ? rowFlags(row, ctx.me, undefined, ctx.unpublished) : []
-  const contents = spaceContents(row)
+  const summary = seen(ctx, 'summary') || ctx.searchMode === true
+  return (
+    <>
+      {summary && (
+        <SummaryLine row={row} summary search={ctx.searchMode === true} compact withFacts={false} />
+      )}
+      {flags.length > 0 && (
+        <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">{flags}</span>
+      )}
+    </>
+  )
+}
+
+function SpaceCard({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
   return (
     <SpaceFolderCard
       seed={row.id}
@@ -1089,18 +1123,9 @@ function SpaceCard({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
         lead={<span className="tw:sr-only">Space:</span>}
         showFlags={false}
       />
-      <SummaryLine
-        row={row}
-        summary={seen(ctx, 'summary')}
-        search={ctx.searchMode === true}
-        compact
-      />
-      {contents && <span className="space-folder-card__contents">{contents}</span>}
       <CardMeta parts={cardParts(row, ctx)} />
-      {flags.length > 0 && (
-        <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">{flags}</span>
-      )}
-      <CardTags row={row} ctx={ctx} />
+      <CardContext row={row} ctx={ctx} />
+      <CardExtras row={row} ctx={ctx} />
     </SpaceFolderCard>
   )
 }
@@ -1123,8 +1148,8 @@ function CardTags({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
     })),
   ]
   if (all.length === 0) return null
-  const shown = all.slice(0, 3)
-  const rest = all.slice(3)
+  const shown = all.slice(0, 2)
+  const rest = all.slice(2)
   return (
     <span className="card-tags">
       <TagIcon aria-hidden size={13} className="card-tags__icon" />
@@ -1182,32 +1207,14 @@ function CoverCard({
   preview: ReactNode
 }) {
   const parts = cardParts(row, ctx)
-  const flags = seen(ctx, 'marks') ? rowFlags(row, ctx.me, undefined, ctx.unpublished) : []
   return (
     <div className="artifact-card" data-selecting={ctx.checked.size > 0 ? '' : undefined}>
       <GridPreview row={row} ctx={ctx} preview={preview} />
       <div className="artifact-card__body">
         <TitleLine row={row} ctx={ctx} lead={<KindMark row={row} size={18} />} showFlags={false} />
         <CardMeta parts={parts} />
-        {(seen(ctx, 'summary') || spaceFacts(row)) && (
-          <span className="artifact-card__row">
-            {spaceFacts(row) && (
-              <span className="artifact-card__lead" aria-hidden>
-                <FolderIcon size={13} />
-              </span>
-            )}
-            <SummaryLine
-              row={row}
-              summary={seen(ctx, 'summary')}
-              search={ctx.searchMode === true}
-              compact
-            />
-          </span>
-        )}
-        {flags.length > 0 && (
-          <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">{flags}</span>
-        )}
-        <CardTags row={row} ctx={ctx} />
+        <CardContext row={row} ctx={ctx} />
+        <CardExtras row={row} ctx={ctx} />
       </div>
     </div>
   )

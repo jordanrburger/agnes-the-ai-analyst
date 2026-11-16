@@ -13,6 +13,10 @@
   instead of badges; topics still filter when clicked and your private labels
   show a lock.
 
+- **Every grid card is the same size.** Cards always show three lines (name, who
+  and when, then the space it's in and its tags on one line), and space folders
+  are sized to match, so rows line up whatever each card holds.
+
 ### Fixed
 - **List pages keep their bottom margin.** The last row of cards on Artifacts and
   other list pages no longer sits flush against the bottom of the page; the page
