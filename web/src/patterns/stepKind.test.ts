@@ -24,6 +24,7 @@ describe('stepKind', () => {
     ['mcp__agnes__personal_agent_status', '', 'agents'],
     ['mcp__agnes__store_publish_markdown', '', 'skills'],
     ['mcp__agnes__skill_read', '', 'skills'],
+    ['mcp__agnes__stack_subscribe', '', 'data'],
     ['mcp__agnes__apify_search_actors', '', 'web'],
     ['mcp__agnes__apply_semantic_model', '', 'definitions'],
     ['mcp__agnes__documentation_search', '', 'knowledge'],

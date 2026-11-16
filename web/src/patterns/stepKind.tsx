@@ -98,7 +98,7 @@ const BY_PREFIX: readonly (readonly [string, StepKind])[] = [
   ['personal_agent_', 'agents'],
   ['store_', 'skills'],
   ['marketplace_', 'skills'],
-  ['stack_', 'skills'],
+  ['stack_', 'data'],
   ['wallet_', 'wallet'],
   ['apify_', 'web'],
 ]

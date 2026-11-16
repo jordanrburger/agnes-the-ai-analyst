@@ -1,4 +1,6 @@
+import { createElement } from 'react'
 import type { AttentionItem, SetupStep } from '../SettingsOverview'
+import { StepKindIcon } from '../stepKind'
 import type { AreaNavProps, HistoryEntry, SearchEntry, SettingItem } from '../settingsParts'
 
 export interface WorkspaceSettings {
@@ -216,19 +218,22 @@ export const TOOL_ITEMS: SettingItem[] = [
         value: 'catalog',
         label: 'catalog',
         description: 'List all tables available to you.',
-        group: 'Tools that only read',
+        group: 'Data',
+        groupIcon: createElement(StepKindIcon, { kind: 'data' }),
       },
       {
         value: 'query',
         label: 'query',
         description: 'Run a SQL query against your data.',
-        group: 'Tools that only read',
+        group: 'Data',
+        groupIcon: createElement(StepKindIcon, { kind: 'data' }),
       },
       {
         value: 'artifact_update',
         label: 'artifact_update',
-        description: 'Publish a new version of an artifact.',
-        group: 'Tools that change things',
+        description: 'Can change data · Publish a new version of an artifact.',
+        group: 'Artifacts',
+        groupIcon: createElement(StepKindIcon, { kind: 'artifacts' }),
       },
       {
         value: 'admin_jobs_list',

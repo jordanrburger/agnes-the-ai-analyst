@@ -169,7 +169,7 @@ def _group_option_labels() -> dict[str, list[str]]:
 
 _TOOL_LIST_SETTINGS = frozenset({"mcp_edge_identity.tool_allowlist"})
 TOOL_GROUP_ADMIN = "Admin tools"
-TOOL_CHANGES_MARK = "Changes things"
+TOOL_CHANGES_MARK = "Can change data"
 _TOOL_SUMMARY_MAX = 160
 
 
