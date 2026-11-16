@@ -505,6 +505,9 @@ def test_unlocking_another_artifact_does_not_move_this_one_out_of_the_reader(hos
         ("artifacts.localhost", "127.0.0.1", False),
         ("reader.example.net", "app.example.com", False),
         ("a.localhost", "b.localhost", False),
+        ("hub.team.example.com", "app.example.com", True),
+        ("app.example.com", "hub.team.example.com", True),
+        ("example.com", "artifacts.example.com", True),
     ],
 )
 def test_same_site_matches_what_a_browser_sends_lax_cookies_to(reader, main, same):

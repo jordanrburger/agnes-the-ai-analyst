@@ -136,11 +136,13 @@ def same_site(reader_host: str, main_host: str) -> bool:
     main = main_host.lower().rstrip(".")
     if not reader or not main:
         return False
-    if reader == main or reader.endswith("." + main) or main.endswith("." + reader):
+    if reader == main:
         return True
-    reader_parent = reader.partition(".")[2]
-    main_parent = main.partition(".")[2]
-    return bool(reader_parent) and "." in reader_parent and reader_parent == main_parent
+    for host, other in ((reader, main), (main, reader)):
+        parent = host.partition(".")[2]
+        if "." in parent and (other == parent or other.endswith("." + parent)):
+            return True
+    return False
 
 
 def printing_once(request: Request) -> bool:
