@@ -13,7 +13,9 @@ export function FolderThumb({ label, sheets, cover }: FolderThumbProps) {
       <span className="folder-thumb__sheets" data-count={cover ? Math.max(1, sheets) : sheets}>
         {Array.from({ length: cover ? Math.max(1, sheets) : sheets }, (_, index) => (
           <span key={index} className="folder-thumb__sheet" data-slot={index}>
-            {index === 0 && cover ? <img src={cover} alt="" loading="lazy" decoding="async" /> : null}
+            {index === 0 && cover ? (
+              <img src={cover} alt="" loading="lazy" decoding="async" />
+            ) : null}
           </span>
         ))}
       </span>

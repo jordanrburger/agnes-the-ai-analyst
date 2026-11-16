@@ -16,15 +16,7 @@ import {
   FolderIcon,
   TagIcon,
 } from '@keboola/design/icons'
-import {
-  Fragment,
-  useEffect,
-  useRef,
-  useState,
-  type MouseEvent,
-  type ReactNode,
-  type Ref,
-} from 'react'
+import { Fragment, useState, type MouseEvent, type ReactNode } from 'react'
 import {
   formatExact,
   formatTimestamp,
