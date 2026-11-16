@@ -47,7 +47,7 @@ import re
 from collections import deque
 from collections.abc import AsyncIterator, Callable
 from typing import Any
-from urllib.parse import parse_qsl, unquote, urlencode
+from urllib.parse import unquote, unquote_to_bytes, urlencode
 
 from mcp.server.auth.handlers.revoke import RevocationHandler, RevocationRequest
 from mcp.server.auth.middleware.auth_context import get_access_token
@@ -502,6 +502,10 @@ def _basic_auth_client_id(headers: list[tuple[bytes, bytes]]) -> str | None:
     return None
 
 
+def _form_has_field(body: bytes, field: bytes) -> bool:
+    return any(unquote_to_bytes(part.split(b"=", 1)[0].replace(b"+", b" ")) == field for part in body.split(b"&"))
+
+
 def _is_form_body(headers: list[tuple[bytes, bytes]]) -> bool:
     for name, value in headers:
         if name.lower() == b"content-type":
@@ -532,7 +536,7 @@ def _with_basic_auth_client_id(app: ASGIApp) -> ASGIApp:
         complete = last["type"] == "http.request" and not last.get("more_body", False)
         if complete and size <= _OAUTH_FORM_BODY_LIMIT:
             body = b"".join(m.get("body", b"") for m in messages)
-            if not any(key == b"client_id" for key, _ in parse_qsl(body, keep_blank_values=True)):
+            if not _form_has_field(body, b"client_id"):
                 body = body + (b"&" if body else b"") + urlencode({"client_id": client_id}).encode("ascii")
                 messages = deque([{"type": "http.request", "body": body, "more_body": False}])
                 headers = [(k, v) for k, v in headers if k.lower() != b"content-length"]

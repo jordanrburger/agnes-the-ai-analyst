@@ -1189,6 +1189,20 @@ def test_basic_auth_client_exchanges_a_code_without_client_id_in_the_form(seeded
     assert tok["access_token"]
     assert tok["refresh_token"]
 
+    credentials = base64.b64encode(f"{reg['client_id']}:{reg['client_secret']}".encode()).decode()
+    r = client.post(
+        f"{MCP_MOUNT}/token",
+        data={
+            "grant_type": "authorization_code",
+            "code": "not-a-code",
+            "redirect_uri": "http://localhost:9999/café",
+            "code_verifier": "v" * 43,
+        },
+        headers={"Authorization": f"Basic {credentials}"},
+    )
+    assert r.status_code == 400, r.text
+    assert r.json()["error"] == "invalid_grant"
+
 
 def _initialize_call(client, access_token):
     return client.post(
