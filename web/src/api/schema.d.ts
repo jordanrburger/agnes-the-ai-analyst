@@ -42872,6 +42872,7 @@ export interface components {
             body?: string | null;
             can_cancel: boolean;
             cancel_requested: boolean;
+            end_reason?: string | null;
             error?: components["schemas"]["RunCardError"] | null;
             files: components["schemas"]["RunCardFile"][];
             finished_at?: string | null;

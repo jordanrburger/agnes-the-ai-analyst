@@ -115217,6 +115217,17 @@
             "title": "Cancel Requested",
             "type": "boolean"
           },
+          "end_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Reason"
+          },
           "error": {
             "anyOf": [
               {
