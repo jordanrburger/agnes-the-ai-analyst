@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import html
 import json
 import threading
 
@@ -403,9 +404,15 @@ def test_offer_text_is_escaped_for_email_and_neutralised_for_chat_and_capped(env
     )
     message = "<script>alert(1)</script> @everyone https://evil.example/x"
     tid = _offer(env, pid=pid, message=message).json()["id"]
+    monkeypatch.setattr("app.instance_config.get_instance_name", lambda: "Acme <Analyst>")
+    monkeypatch.setenv("AGNES_BASE_URL", "https://acme.example.com")
     env["real"]["target"](tid)
     ((recipient, subject, text, html_body),) = sent["email"]
     assert recipient == "bob1"
+    fallback = "You can also answer in Acme <Analyst> (acme.example.com): open Needs you in your Inbox, or run agnes artifact transfer list."
+    assert fallback in text and html.escape(fallback) in html_body
+    assert text.index(fallback) < text.index("https://acme.example.com/inbox")
+    assert "banner" not in text + html_body
     assert "<script>" not in html_body and "&lt;script&gt;" in html_body
     assert "<b>Boss</b>" not in html_body and "&lt;b&gt;Boss&lt;/b&gt;" in html_body
     ((chat_to, chat_text, slack_text),) = sent["chat"]
@@ -426,10 +433,19 @@ def test_offer_text_is_escaped_for_email_and_neutralised_for_chat_and_capped(env
     assert len(_notices("carol1", "artifact_ownership_offer")) == 1
 
 
-def test_the_offer_link_exists_only_for_a_person_who_can_already_open_it(env):
+def test_the_offer_link_exists_only_for_a_person_who_can_already_open_it(env, monkeypatch):
+    sent: list = []
+    monkeypatch.setattr(
+        "src.artifacts.share_notify.send_user_email", lambda user, subject, text, body: sent.append(text + body) or True
+    )
+    monkeypatch.setattr("src.artifacts.share_notify.send_user_chat", lambda uid, *a, **k: "not_linked")
     _share_read(env, "bob1@test.com")
     tid = _offer(env).json()["id"]
     env["real"]["target"](tid)
+    [email] = [text for text in sent if "Review the offer" in text]
+    assert (
+        "open Needs you in your Inbox or the banner on the artifact page, or run agnes artifact transfer list." in email
+    )
     [notice] = _notices("bob1", "artifact_ownership_offer")
     assert notice["url"] == f"/artifacts/{env['pid']}"
     assert (
