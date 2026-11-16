@@ -125986,6 +125986,14 @@ export interface operations {
                     "application/json": components["schemas"]["OwnSettingsOut"];
                 };
             };
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentSettingsChangeOut"];
+                };
+            };
             401: {
                 headers: {
                     [name: string]: unknown;

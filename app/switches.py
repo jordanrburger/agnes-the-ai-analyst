@@ -554,7 +554,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="settings_follow_approval_level",
         purpose="rollout",
-        issue=None,
+        issue=7614,
         introduced="2026-11-16",
         config_keys=("features", "settings_follow_approval_level"),
         env_var="",
