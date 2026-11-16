@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any
 
 from connectors.sharepoint import graph_client, state_store
@@ -15,6 +17,7 @@ from connectors.sharepoint.access.rate_limit import ResourceUnitLimiter, ru_cost
 from connectors.sharepoint.crawler import (
     _DELTA_PAGE_SIZE,
     CrawlStats,
+    CrawlTimeout,
     DriveTarget,
     GraphAuth,
     GraphGone,
@@ -66,6 +69,7 @@ CONTENT_SHARE = 0.7
 DEFER_WHILE_CRAWLING_S = 60
 MAX_PARENT_LOOKUPS = 500
 GRAPH_STABLE_ID_PREFIX = "graph:"
+PROGRESS_LOG_EVERY_PAGES = 10
 
 
 class LimitedGraphTransport(GraphTransport):
@@ -141,16 +145,50 @@ class _Run:
     bindings_written: int = 0
     unresolved: int = 0
     pages: int = 0
+    rows: int = 0
+    started: float = field(default_factory=time.monotonic)
 
     def save(self) -> None:
         save_state(self.connection_id, self.state, shard_key=self.shard_key)
 
 
-def _crawl_in_flight(connection_id: str) -> bool:
+def _running_crawl(connection_id: str) -> dict[str, Any] | None:
     try:
-        return extraction_runs_repo().get_running(connection_id) is not None
+        return extraction_runs_repo().get_running(connection_id)
     except RequiresPostgresBackend:
-        return False
+        return None
+
+
+def _age_seconds(stamp: str | None) -> int | None:
+    if not stamp:
+        return None
+    return int((datetime.now(UTC) - datetime.fromisoformat(stamp)).total_seconds())
+
+
+def _progress(run: _Run) -> dict[str, Any]:
+    stats = run.stats
+    return {
+        "pages": run.pages,
+        "rows": run.rows,
+        "new": stats.new,
+        "changed": stats.changed,
+        "deleted": stats.deleted,
+        "errors": stats.errors,
+        "unresolved": run.unresolved,
+        "parent_lookups": run.parents.lookups,
+        "elapsed_s": round(time.monotonic() - run.started),
+    }
+
+
+def _log(run: _Run, event: str, level: int = logging.INFO, **fields: Any) -> None:
+    logger.log(
+        level,
+        "sharepoint content delta: %s connection=%s drive=%s %s",
+        event,
+        run.connection_id,
+        run.drive_id,
+        " ".join(f"{key}={value}" for key, value in fields.items()),
+    )
 
 
 def _crawl_kinds(connection_id: str) -> list[str]:
@@ -483,6 +521,7 @@ async def _read_feed(run: _Run, cursor: str | None) -> bool:
         except GraphGone:
             if listing:
                 raise
+            _log(run, "cursor reset", logging.WARNING, reason="graph_gone", **_progress(run))
             repo.on_gone(run.connection_id, run.drive_id, Stream.CONTENT, run.epoch, None)
             run.stats.add(delta_resyncs=1)
             listing, url = True, base
@@ -494,6 +533,9 @@ async def _read_feed(run: _Run, cursor: str | None) -> bool:
         await _route_page(run, rows)
         _maybe_stream_facts_extraction(run.connection_id, run.stats)
         run.pages += 1
+        run.rows += len(rows)
+        if run.pages == 1 or run.pages % PROGRESS_LOG_EVERY_PAGES == 0:
+            _log(run, "page done", listing=listing, **_progress(run))
         with _state_lock:
             run.save()
         delta_link = page.get("@odata.deltaLink")
@@ -516,6 +558,8 @@ async def _read_feed(run: _Run, cursor: str | None) -> bool:
 
 async def _replay_failed(run: _Run) -> None:
     ctags = run.state["ctags"]
+    replay_started = time.monotonic()
+    _log(run, "replaying failed items", failed_items=len(run.state.get("failed_items") or {}))
     for route in run.routes:
         entries = [
             entry["item"]
@@ -541,11 +585,25 @@ async def _replay_failed(run: _Run) -> None:
             save_state_fn=run.save,
         )
         await _bind_ingested(run, route, entries, before)
+    _log(
+        run,
+        "replayed failed items",
+        failed_items=len(run.state.get("failed_items") or {}),
+        elapsed_s=round(time.monotonic() - replay_started),
+    )
 
 
 async def _run_rounds(run: _Run, retry_failed: bool) -> dict[str, Any]:
     repo = sharepoint_drive_sync_repo()
     cid, did = run.connection_id, run.drive_id
+    _log(
+        run,
+        "started",
+        epoch=run.epoch,
+        retry_failed=retry_failed,
+        failed_items=len(run.state.get("failed_items") or {}),
+        routes=len(run.routes),
+    )
     if retry_failed:
         await _replay_failed(run)
     rounds = 0
@@ -557,6 +615,12 @@ async def _run_rounds(run: _Run, retry_failed: bool) -> dict[str, Any]:
         target_gen = int(sync["requested_gen"])
         if target_gen <= int(sync["content_completed_gen"]):
             break
+        _log(
+            run,
+            "round started",
+            mode="resumed_feed" if sync["content_cursor"] else "full_listing",
+            backlog_gens=target_gen - int(sync["content_completed_gen"]),
+        )
         if not await _read_feed(run, sync["content_cursor"]):
             complete = False
             break
@@ -566,6 +630,7 @@ async def _run_rounds(run: _Run, retry_failed: bool) -> dict[str, Any]:
         repo.request_delta(cid, did)
     if run.stats.new + run.stats.changed > 0:
         _maybe_stream_facts_extraction(cid, run.stats, final=True)
+    _log(run, "finished", status="done" if complete else "incomplete", rounds=rounds, **_progress(run))
     return {
         "status": "done" if complete else "incomplete",
         "rounds": rounds,
@@ -661,7 +726,11 @@ async def _execute(
                 peers=await _run_blocking(None, _peers, connection_id, drive_id),
                 own=_Peer(connection_id, await _run_blocking(None, _crawl_kinds, connection_id), {}),
             )
-            return await _run_rounds(run, retry_failed)
+            try:
+                return await _run_rounds(run, retry_failed)
+            except CrawlTimeout:
+                _log(run, "timed out", logging.WARNING, **_progress(run))
+                raise
     finally:
         convert_pool.shutdown()
 
@@ -680,7 +749,17 @@ def run_content_delta(
     connection = source_connections_repo().get(connection_id)
     if connection is None:
         return {"status": "skipped", "reason": "connection_missing"}
-    if _crawl_in_flight(connection_id):
+    crawl = _running_crawl(connection_id)
+    if crawl is not None:
+        logger.info(
+            "sharepoint content delta: deferred connection=%s drive=%s crawl_run=%s crawl_phase=%s "
+            "crawl_checkpoint_age_s=%s",
+            connection_id,
+            drive_id,
+            crawl.get("id"),
+            crawl.get("phase"),
+            _age_seconds(crawl.get("checkpoint_at")),
+        )
         return {"status": "deferred", "run_after_s": DEFER_WHILE_CRAWLING_S}
     epoch = repo.acquire_stream(connection_id, drive_id, Stream.CONTENT)
     try:
@@ -688,4 +767,5 @@ def run_content_delta(
             _execute(connection, drive_id, epoch, retry_failed, on_activation, sync["content_read_at"] is None)
         )
     except LeaseLost:
+        logger.warning("sharepoint content delta: lease lost connection=%s drive=%s", connection_id, drive_id)
         return {"status": "lease_lost"}
