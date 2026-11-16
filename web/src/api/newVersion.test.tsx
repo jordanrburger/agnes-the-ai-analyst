@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { NOTICE_HEADER, VERSION_HEADER, noticeVersion, watchNewVersion } from './newVersion'
+import { sessionFetch } from './sessionExpiry'
 
 const served = (
   version: string | null,
@@ -32,5 +33,16 @@ describe('noticeVersion', () => {
     watchNewVersion('1.0', announce)
     noticeVersion(response)
     expect(announce).not.toHaveBeenCalled()
+  })
+})
+
+describe('sessionFetch', () => {
+  it('announces a new version from a plain fetch response', async () => {
+    const announce = vi.fn()
+    watchNewVersion('1.0', announce)
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(served('2.0')))
+    await sessionFetch('/api/artifacts/a/sheet')
+    vi.unstubAllGlobals()
+    expect(announce).toHaveBeenCalledTimes(1)
   })
 })
