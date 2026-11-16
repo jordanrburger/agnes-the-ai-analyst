@@ -16,7 +16,8 @@
     "0567_artifact_text_edits",
     "0568_artifact_edit_details",
     "0569_render_jobs",
-    "0570_artifact_composed_parts"
+    "0570_artifact_composed_parts",
+    "0571_memory_question_asks"
   ],
-  "stamp": "0571_account_merges"
+  "stamp": "0572_account_merges"
 }

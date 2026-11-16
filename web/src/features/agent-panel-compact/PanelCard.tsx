@@ -6,12 +6,14 @@ export function PanelCard({
   card,
   title,
   meta,
+  actions,
   summary,
   children,
 }: {
   card: CardKey
   title: string
   meta?: ReactNode
+  actions?: ReactNode
   summary?: ReactNode
   children: ReactNode
 }) {
@@ -21,6 +23,7 @@ export function PanelCard({
       id={`agent-panel-${card}`}
       title={title}
       meta={meta ?? (open ? undefined : summary)}
+      actions={actions}
       density="compact"
       collapsible={open ? 'open' : 'closed'}
       open={open}

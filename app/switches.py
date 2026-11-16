@@ -486,6 +486,7 @@ SWITCHES: tuple[Switch, ...] = (
             "sharing, spending, voice calls, approval level, pause, copy, template, delete; `agent_settings_get` reads "
             "them), and `agent_secret_offer` shows a card whose secure form takes the agent's tokens and secrets "
             "outside the chat."
+            " On an agent they own, a person also adds a connection by clicking: the chat box's + menu (Connection) and, with `compact_agent_panel`, the Works with card's Add open a picker of the registered services, and the chosen one shows the same connection card as the `connection_offer` tool."
         ),
     ),
     Switch(
@@ -664,10 +665,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=7572,
         introduced="2026-11-16",
+        default_on_since="2026-11-16",
         config_keys=("features", "mcp_edge_full_tools"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -2401,6 +2403,29 @@ SWITCHES: tuple[Switch, ...] = (
             "Open, Resolved and Dismissed views, Resolve for a gap that needs a fix at the source, a domain an "
             "admin can set, and the questions each gap would answer. Needs `corporate_memory_v2` on. "
             "Postgres-only. Makes no LLM calls. Off: both pages behave as before."
+        ),
+    ),
+    Switch(
+        name="memory_question_offers",
+        purpose="rollout",
+        issue=3258,
+        introduced="2026-11-16",
+        config_keys=("corporate_memory_v2", "question_offers"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Offers an Open Knowledge Question to a person in web chat when their conversation is on the same "
+            "topic, as a line under a finished answer: the question text only, with Answer and Not me. At most "
+            "one offer per conversation and three asks per person in seven days, never in agent, API, "
+            "scheduled, shared, channel or private conversations, and never a question the person asked, one "
+            "outside their memory domains or one meant for a team they are not in. An answer becomes a taught "
+            "signal and goes through proposal, check and approval; Not me stops that question for them. Each "
+            "person can turn offers off in Settings, Memory. Loop health counts offers, answers and Not me. "
+            "Needs `corporate_memory_v2` and `chat_user_memory` on, since the setting lives on the Memory page. Postgres-only. Makes no LLM calls. Off: no offers are made."
         ),
     ),
     Switch(

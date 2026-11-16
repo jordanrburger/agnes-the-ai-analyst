@@ -1391,7 +1391,9 @@ What comes across, and what does not:
 - Uploaded images, video, audio and files come across with the versions that use them and
   count against the new artifact's asset limits; an archive that would pass them is refused
   before anything is stored.
-- Versions keep their exact content and are renumbered from 1; the pinned version, if
+- Versions keep their exact content and their numbers, so a link to `/v/5` still opens
+  version 5; a version the source had deleted stays a gap, including deleted last versions
+  (a file exported by an older Agnes continues after the newest version it holds). The pinned version, if
   there was one, stays pinned. Comments, decisions and their links to versions are carried
   over. A reference to a version the source had deleted is listed in the report.
 - Names and dates of the original authors are shown as "Originally Alice, 3 Oct 2026"

@@ -75,6 +75,11 @@ def edge_on(monkeypatch, signing_key):
     edge._refusal_seen.clear()
 
 
+@pytest.fixture(autouse=True)
+def _restricted_profile(monkeypatch):
+    monkeypatch.setattr(edge, "full_tools", lambda: False)
+
+
 def _post(client, token=None, extra=None):
     headers = {"Accept": "application/json, text/event-stream"}
     if token is not None:

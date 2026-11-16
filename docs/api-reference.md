@@ -8819,7 +8819,8 @@ now takes `?limit=` (default 25, max 200), returns claims newest first and a
 `{metric: "count"|"sum"|"avg"|"median"|"min"|"max", type? | edge_type?, src_type?,
 dst_type?, src_id?, dst_id?, of?: "node"|"edge"|"src"|"dst", attribute?, divided_by?,
 period?: {attribute, value}, filters?: [{attribute, on?, op: "eq"|"gt"|"gte"|"lt"|"lte",
-value, period?}], group_by?: {attribute, on?, period?} | {node: "src"|"dst"},
+value, period?}], group_by?: {attribute, on?, period?} | {node: "src"|"dst"|"far"},
+via?: {edge_type, from?: "src"|"dst", far_type?, far_id?}, row_attributes?: [≤5],
 limit≤1000, rows_after?, groups_after?, include_provisional?}` returns an exact number over what the caller
 can read and the graph holds (facts extraction missed are absent, and one thing under
 several ids counts more than once; `scope_note` says both), computed in SQL over the same gate as `search` (one type) or `edges` (one
@@ -8837,7 +8838,18 @@ draft, proposed or superseded document by default) is left out and counted as
 and `include_provisional: true` counts them; the response then carries `provisional`,
 `provisional_included`, `provisional` on each group and `provisional: true` on each such
 row. Rows and groups
-page with stable cursors, and every page recomputes the number. Errors: `404` while the
+page with stable cursors, and every page recomputes the number. `via` follows one more
+relationship type from the first hop's `from` end (`dst` by default) and joins it the way
+`edges` with `extend_edge_type` does; the far end must pass the same node rule as the
+first hop's ends. Filters and group-by take `on: "far"` (the far node) or `on: "via"`
+(the second relationship). A subject counts once if any of its second hops passes;
+`no_via` (top level and per group) counts subjects with no second hop the caller can
+read, and the `scope_note` says so. `via.far_id` leaves out subjects that don't reach that
+node, as a filter does. Grouping by the far end, or by an attribute on it, adds
+`groups_overlap: true`: one subject can sit in several groups, so groups can sum to more
+than `value`. `row_attributes` adds `attributes: {name: value}` to each row, read over the
+row's own subject by the same one-value rule (`{"conflicted": true}` for two values),
+display only. Errors: `404` while the
 switch is off, `409 graph_aggregate_unavailable` while `sharepoint.read_model` is
 `document`, `429 graph_aggregate_busy` with `Retry-After` past
 `graph.aggregate_max_concurrent` (read on every call, no queue), and `504
@@ -11147,6 +11159,43 @@ MCP surface. `GET /api/me/profile` reports the caller's Google Chat state in
 
 - /api/me/preferences/google-chat-notifications
 
+### `/api/me/preferences/question-offers` — open questions offered in chat
+
+Whether Agnes may offer the caller open knowledge questions colleagues raised,
+under a finished web chat answer. Session token or user PAT, own value only.
+Behind the rollout switch `memory_question_offers` (and `corporate_memory_v2`):
+while either is off both methods answer `404 {"error": "question_offers_disabled"}`.
+Postgres-only.
+
+`GET /api/me/preferences/question-offers` → `200 {"question_offers": true | false}`
+(`true` until set). `PUT` with `{"question_offers": false}` → `200` with the
+stored value; audit action `user.question_offers.update`. No CLI or MCP
+surface; the page is `/settings/memory`.
+
+- /api/me/preferences/question-offers
+
+### `/api/chat/{chat_id}/question-offer` and `/api/question-offers` — the offer line
+
+Web chat only, for the caller's own conversation; same switch and errors as
+above. Never reachable from an agent, the API or a schedule by design, so no
+CLI or MCP surface.
+
+`GET /api/chat/{chat_id}/question-offer` → `200 {"offer": {ask_id, question,
+turn_id, outcome} | null}`. `POST` with `{"turn_id": "…"}` after a finished
+turn offers one open question the conversation is on the topic of, if any, and
+returns it (or the conversation's earlier offer); see
+[corporate-memory-v2.md](corporate-memory-v2.md) → *Offered in chat* for who
+is offered what. `POST /api/question-offers/{ask_id}/answer` with
+`{"answer": "…"}` records the answer as a taught memory signal for review;
+`POST /api/question-offers/{ask_id}/not-me` declines it. Both return the
+settled offer; `404 ask_not_found` for an offer that is not the caller's,
+`409 ask_settled` once settled, `409 question_decided` when the question was
+answered meanwhile.
+
+- /api/chat/{chat_id}/question-offer
+- /api/question-offers/{ask_id}/answer
+- /api/question-offers/{ask_id}/not-me
+
 ### `/api/memory` — Corporate memory (knowledge base)
 
 - /api/memory-domain-suggestions
@@ -12796,13 +12845,15 @@ location: "native"|"browser", reason, path}` — `location: "browser"` with
 `reason: "interactive_session_required"` for a PAT caller (the builder's
 management actions require an interactive session; the settings PUT also
 accepts a full-surface PAT through the CLI), `reason: "not_owner"` for
-a grant that conveys use only, and `reason: "default_agent_undeletable"` for
-the seeded default agent, which no caller may delete. This is the SAME
+a grant that conveys use only, `reason: "default_agent_undeletable"` for
+the seeded default agent, which no caller may delete, and
+`reason: "chief_of_staff_undeletable"` or `"personal_agent_undeletable"` for the
+owner's personal agent (Chief of Staff on or off). This is the SAME
 projection the `/agents` web page's cards render from and `agnes agent list
 --json` passes through unchanged — one server-computed answer to "is this
 agent ready" for the web page, the REST API, and the CLI alike.
 
-`DELETE /api/v1/agents/{agent_id}` answers `409 agent_in_use` when a message or run is landing on the agent at that instant (Postgres instances fence the delete against them; try again). A message or run arriving while the delete runs is refused at once (`agent_deleting`, after it `agent_deleted`): a waiting `POST /api/v1/agents/{slug}/responses` answers `409` with that code; a background one returns `202` and its job fails with it. It cascades: every PAT minted for the agent is revoked, every outbound webhook registration (`/api/v1/agents/{slug}/webhooks`) is removed, and every harvested sandbox artifact row + its object-store blob (`/api/v1/sessions/{id}/artifacts`) is deleted. The object-store blob deletes are best-effort — a single failed delete is logged and skipped rather than blocking the agent delete (an orphaned blob under a deleted agent's `agent-artifacts/` prefix is a cheap, non-sensitive leak).
+`DELETE /api/v1/agents/{agent_id}` refuses the owner's personal agent: `409 chief_of_staff_undeletable` with the Chief of Staff on, `409 personal_agent_undeletable` with it off (the artifact agent; pausing it is in Agent settings). It answers `409 agent_in_use` when a message or run is landing on the agent at that instant (Postgres instances fence the delete against them; try again). A message or run arriving while the delete runs is refused at once (`agent_deleting`, after it `agent_deleted`): a waiting `POST /api/v1/agents/{slug}/responses` answers `409` with that code; a background one returns `202` and its job fails with it. It cascades: every PAT minted for the agent is revoked, every outbound webhook registration (`/api/v1/agents/{slug}/webhooks`) is removed, and every harvested sandbox artifact row + its object-store blob (`/api/v1/sessions/{id}/artifacts`) is deleted. The object-store blob deletes are best-effort — a single failed delete is logged and skipped rather than blocking the agent delete (an orphaned blob under a deleted agent's `agent-artifacts/` prefix is a cheap, non-sensitive leak).
 
 `PUT /api/v1/agents/{agent_id}/scope` — replace an agent's resource-grant set. Each of `plugins_mode`/`connections_mode`/`tables_mode`/`memory_mode` is `'all'` (no narrowing on that axis — the agent's authority passes through as the owner's set) or `'selected'` (narrowed to the accompanying `agent_scope` rows for that axis, e.g. specific table/plugin/connection/memory-domain ids). **This is live-enforced, not advisory**: a `'selected'`-scoped agent's brokered requests are authorized against `(owner grants ∩ agent scope)` via a restricted `AgentPrincipal`, never the owner's full grants — see `docs/superpowers/specs/2026-07-25-agent-scope-live-enforcement-design.md`. An agent PAT is issuable only once every mode is `'selected'` (`403 agent_not_selected_mode` otherwise), so an issuable PAT is always a real restriction of its owner, never a copy of the owner's full authority. One item type is routing rather than authority: `('slack_channel', <channel_id>)` binds the channel's @mentions to this agent (the Slack surface creates the thread session with this agent's id, prefixes the first turn with a `[slack context: …]` header, and acks the mention with an 👀 reaction) — at most one non-deleted agent may hold a given channel (`409 slack_channel_taken`), and the binding grants no plugin/table/connection reach. **Trust model:** any channel member who passes the Slack gates (admin channel allowlist, identity binding, CHAT grant) invokes the agent, and the routed session belongs to that member: each person who mentions the bot in a thread gets their own session on the agent (one per person per thread), so the brokered authority is the agent's resolved authority ∩ the mentioner's own reach (`resolve_caller_authority`), row policies bind to the mentioner, and the sandbox, rails and limits are the mentioner's. A Slack user with no linked account is refused. Any gated member may join a routed thread; they get their own session on the thread's agent. Replies post in the thread, so everyone in the channel reads them. A binding requires a non-passthrough agent (at least one scope mode 'selected'; `400 binding_requires_selected_scope` otherwise, and widening a bound agent to all-'all' is refused with `409 agent_has_slack_binding`) so routed turns always carry the enforced AgentPrincipal — never the owner's plain identity. Bind only channels where that is intended, and narrow the agent's scope accordingly.
 
@@ -13550,9 +13601,9 @@ CLI: `agnes agent schedule list|add|edit|run|remove|enable|disable <slug> ...` (
 
 ### `/api/v1/chat-connections` — an agent offers a missing connection in chat
 
-`GET /api/v1/chat-connections[?session=<conversation id>]` → `{connections: [{source_id, name, state, sign_in, attached}], agent_name, can_register, register_href}`. Every registered MCP source with its `state` for the person of the chat: `connected`, `sign_in_needed`, `no_access` (limited by an admin to other groups) or `requested` (a connection access request waits); `attached` when the chat's agent already uses it. Called by the `connections_list` tool with the chat session's credential, or from the browser with `?session=` for the person's own conversation (`403 not_your_session`).
+`GET /api/v1/chat-connections[?session=<conversation id>]` → `{connections: [{source_id, name, logo, state, sign_in, attached}], agent_name, can_register, register_href}`. Every registered MCP source (`name` is its display name, `logo` the catalog logo when one ships) with its `state` for the person of the chat: `connected`, `sign_in_needed`, `no_access` (limited by an admin to other groups) or `requested` (a connection access request waits); `attached` when the chat's agent already uses it. Called by the `connections_list` tool with the chat session's credential, or from the browser with `?session=` for the person's own conversation (`403 not_your_session`).
 
-`GET /api/v1/chat-connections/card?source_id=|service=[&session=]` → `{kind, name, source_id, agent_id, agent_name, session_id, href, attach, redirect, admin}`. The card the chat shows: `connect` (`href` starts the person's own sign-in with `origin=chat`, which returns to the conversation and attaches the source to the agent they own; `redirect` false means a token is pasted in the Library instead), `attach`, `ready`, `not_in_agent` (connected, but someone else's agent that does not use it), `request_access`, `requested`, or `not_registered` for a service name no registered source matches (`admin` true: `href` opens MCP sources). `422 source_or_service_required`. Called by the `connection_offer` tool and by the card itself.
+`GET /api/v1/chat-connections/card?source_id=|service=[&session=]` → `{kind, name, logo, source_id, agent_id, agent_name, session_id, href, attach, redirect, admin}`. The card the chat shows: `connect` (`href` starts the person's own sign-in with `origin=chat`, which returns to the conversation and attaches the source to the agent they own; `redirect` false means a token is pasted in the Library instead), `attach`, `ready`, `not_in_agent` (connected, but someone else's agent that does not use it), `request_access`, `requested`, or `not_registered` for a service name no registered source matches (`admin` true: `href` opens MCP sources). `422 source_or_service_required`. Called by the `connection_offer` tool and by the card itself.
 
 `PUT /api/v1/chat-connections/{source_id}/agent?session=` → the card. The chat's agent uses the connection at once; a browser session of the agent's owner only (`403 not_agent_owner`), for a source the person may use (`403 not_granted`). `DELETE` on the same path undoes it. Audited as `agent.update`. No CLI command or MCP tool: the person's click on the card.
 
