@@ -49,15 +49,17 @@ def entries_for(
             }
         ]
     out: list[dict[str, Any]] = []
+    origins = new.get("filled_from") or {}
     for kind, name in (("moved", "unit"), ("manager", "manager_email"), ("title", "title")):
         old_value = field_value(before, name)
         new_value = field_value(new, name)
         if old_value == new_value:
             continue
+        origin = origins.get(name) or source
         if name == "unit":
-            out.append({"email": email, "kind": kind, "before": _unit(before), "after": _unit(new), "source": source})
+            out.append({"email": email, "kind": kind, "before": _unit(before), "after": _unit(new), "source": origin})
         else:
-            out.append({"email": email, "kind": kind, "before": old_value, "after": new_value, "source": source})
+            out.append({"email": email, "kind": kind, "before": old_value, "after": new_value, "source": origin})
     return out
 
 

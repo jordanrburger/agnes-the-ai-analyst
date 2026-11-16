@@ -52,6 +52,14 @@ def test_derive_logs_who_joined_moved_changed_manager_and_title_and_it_reads_bac
     assert {c["kind"] for c in mine} == {"moved", "manager", "title"}
     title = next(c for c in mine if c["kind"] == "title")
     assert (title["before"], title["after"]) == ("Controller", "Senior Controller")
+    edited = client.patch(
+        "/api/admin/directory/people/analyst@test.com",
+        json={"title": "Head Controller", "reason": "promotion"},
+        headers=_auth(admin_token),
+    )
+    assert edited.status_code == 200, edited.text
+    latest = next(c for c in _changes(client, analyst) if c["email"] == "analyst@test.com" and c["kind"] == "title")
+    assert (latest["after"], latest["source"]) == ("Head Controller", "admin")
     assert [c["email"] for c in _changes(client, analyst, limit=1)] == [_changes(client, analyst)[0]["email"]]
     assert _changes(client, analyst, since=(datetime.now(UTC) + timedelta(days=1)).isoformat()) == []
 
