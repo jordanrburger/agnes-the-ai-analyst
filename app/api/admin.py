@@ -2549,6 +2549,8 @@ _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
         "max_sections_per_revision",
         "max_media_conversions_per_call",
         "max_concurrent_media_conversions",
+        "max_composed_part_bytes",
+        "max_composed_total_bytes",
         "max_sheet_cells",
         "max_sheet_tabs",
         "max_sheet_import_bytes",
@@ -2607,6 +2609,8 @@ _ARTIFACTS_WORKING_COPY_LIMIT_RANGES: dict[str, tuple[int, int]] = {
     "max_media_conversions_per_call": (1, 200),
     "max_concurrent_media_conversions": (1, 16),
     "max_html_bytes": (1048576, MAX_HTML_BYTES_CEILING),
+    "max_composed_part_bytes": (65536, MAX_HTML_BYTES_CEILING),
+    "max_composed_total_bytes": (1048576, MAX_HTML_BYTES_CEILING),
     "max_versions_per_day": (1, 100000),
     "max_live_versions": (1, 100000),
 }
@@ -5107,6 +5111,8 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("limits", "max_sections_per_revision"),
         ("limits", "max_media_conversions_per_call"),
         ("limits", "max_concurrent_media_conversions"),
+        ("limits", "max_composed_part_bytes"),
+        ("limits", "max_composed_total_bytes"),
         ("limits", "max_sheet_cells"),
         ("limits", "max_sheet_tabs"),
         ("limits", "max_sheet_import_bytes"),
@@ -8419,6 +8425,23 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "hint": (
                         "How many inline media conversions one server process runs at once (1 to 16). More answer "
                         "429. Read per call."
+                    ),
+                },
+                "max_composed_part_bytes": {
+                    "kind": "int",
+                    "default": 5242880,
+                    "hint": (
+                        "Largest single part of a composed artifact version (its design, behaviour, content or one "
+                        "dataset), in bytes (65536 to 104857600). A publish or edit over it is refused; stored "
+                        "versions stay readable. Read per call."
+                    ),
+                },
+                "max_composed_total_bytes": {
+                    "kind": "int",
+                    "default": 31457280,
+                    "hint": (
+                        "Largest total of all parts of one composed artifact version, in bytes (1048576 to "
+                        "104857600). The compiled page is still held to max_html_bytes. Read per call."
                     ),
                 },
                 "max_sheet_cells": {

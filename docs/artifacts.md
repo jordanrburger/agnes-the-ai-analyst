@@ -8891,6 +8891,8 @@ the table below except the form response cap, are set in
 | sections outlined per Markdown revision (`max_sections_per_revision`) | 2000 |
 | inline media replaced by one conversion (`max_media_conversions_per_call`) | 200 |
 | inline media conversions at once per process (`max_concurrent_media_conversions`) | 2 |
+| one part of a composed version: its design, behaviour, content or one dataset (`max_composed_part_bytes`, 64 KiB to 100 MiB, editable live) | 5 MiB |
+| all parts of one composed version together (`max_composed_total_bytes`, 1 MiB to 100 MiB, editable live); the compiled page is still held to `max_html_bytes` | 30 MiB |
 | cells of one Sheet workbook, counted cell by cell across its tabs (`max_sheet_cells`, 1 to 1000000, editable live) | 100000 |
 | tabs of one Sheet workbook (`max_sheet_tabs`, 1 to 255, editable live) | 50 |
 | xlsx file uploaded to a Sheet (`max_sheet_import_bytes`, editable live) | 10 MiB |

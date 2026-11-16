@@ -495,6 +495,7 @@ def _revision(
     res: _Resolver,
     valid: set[int],
     scope: str,
+    artifact_id: str | None = None,
 ) -> RevisionEntry:
     number = row["number"]
     base = f"{HISTORY_ROOT}/{page_id}/v{number:06d}"
@@ -542,8 +543,28 @@ def _revision(
         reserved_at=_claimed_time(row, "reserved_at"),
         finalized_at=_claimed_time(row, "finalized_at"),
         provenance=_provenance(row),
-        files=RevisionFiles(html=html, source=source_ref, queries=queries_ref, cover=cover_ref),
+        files=RevisionFiles(
+            html=html,
+            source=source_ref,
+            queries=queries_ref,
+            cover=cover_ref,
+            parts=_composed_parts(builder, artifact_id, number, base) if artifact_id else None,
+        ),
     )
+
+
+def _composed_parts(builder: _Builder, artifact_id: str, number: int, base: str) -> dict[str, FileRef] | None:
+    from src.artifacts.composed_publish import part_key
+    from src.repositories import artifact_parts_repo
+
+    rows = artifact_parts_repo().version_parts(artifact_id, number)
+    if not any(row["role"] == "manifest" for row in rows):
+        return None
+    out: dict[str, FileRef] = {}
+    for row in rows:
+        label = f"data-{row['name']}" if row["role"] == "data" else row["role"]
+        out[label] = builder.put(f"{base}/parts/{label}", part_key(artifact_id, row["sha256"]), expect_sha=row["sha256"])
+    return out
 
 
 @dataclass
@@ -741,7 +762,11 @@ def _build_manifest(
     projector = _Projector(builder, rewrite=link_rewrite == "projections", assets=asset_paths)
     revisions: list[RevisionEntry] = []
     for row in snap["versions"]:
-        revisions.append(_revision(row, page_id=HOME_PAGE_ID, builder=builder, res=res, valid=live, scope=scope))
+        revisions.append(
+            _revision(
+                row, page_id=HOME_PAGE_ID, builder=builder, res=res, valid=live, scope=scope, artifact_id=art["id"]
+            )
+        )
     home_title = (head_row or {}).get("title") or art["title"]
     aliases: dict[str, list[str]] = {}
     for row in snap["aliases"]:

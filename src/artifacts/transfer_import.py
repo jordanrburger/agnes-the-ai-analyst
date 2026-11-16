@@ -1079,6 +1079,15 @@ class _Replay:
                 import_ctx=self.ctx,
                 imported=imported,
             )
+            if version.files.parts:
+                from src.artifacts.composed_publish import ComposedArtifacts
+
+                ComposedArtifacts(self.svc).attach_imported(
+                    self.artifact_id,
+                    int(written["number"]),
+                    {label: self.reader.read(ref, text=False) for label, ref in version.files.parts.items()},
+                    version.files.html.sha256,
+                )
             self.vmap[version.number] = int(written["number"])
 
     def import_pages(self) -> list[transfer.PageEntry]:

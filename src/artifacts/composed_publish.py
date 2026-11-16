@@ -262,6 +262,38 @@ class ComposedArtifacts:
             except Exception:
                 log.exception("artifacts: could not remove the unused part %s; the reconcile pass will", key)
 
+    def attach_imported(self, artifact_id: str, number: int, blobs: dict[str, bytes], html_sha256: str) -> bool:
+        from src.artifacts.service import _md5
+
+        entries = _imported_entries(blobs, html_sha256)
+        if entries is None:
+            return False
+        uploaded: list[str] = []
+        try:
+            with self.artifacts.repo.engine.begin() as conn:
+                for role, _, sha, data in entries:
+                    conn.execute(
+                        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+                        {"key": f"artifact-part:{artifact_id}:{sha}"},
+                    )
+                    inserted = conn.execute(
+                        sa.text(
+                            "INSERT INTO artifact_parts (artifact_id, sha256, role, bytes, claim_token) "
+                            "VALUES (:artifact, :sha, :role, :size, 'import') ON CONFLICT (artifact_id, sha256) "
+                            "DO UPDATE SET claimed_at = now() RETURNING (xmax = 0) AS inserted"
+                        ),
+                        {"artifact": artifact_id, "sha": sha, "role": role, "size": len(data)},
+                    ).scalar()
+                    if inserted:
+                        key = part_key(artifact_id, sha)
+                        uploaded.append(key)
+                        self.artifacts.store.put_bytes(key, data, _md5(data))
+                _repo().record_version(conn, artifact_id, number, [(role, name, sha) for role, name, sha, _ in entries])
+        except Exception:
+            self.discard(artifact_id, uploaded)
+            raise
+        return True
+
     def content(self, built: Built) -> dict[str, Any]:
         return {"html": built.html, "markdown_source": built.markdown}
 
@@ -497,6 +529,32 @@ class ComposedArtifacts:
             "media_type": PART_MEDIA.get(part, "application/json"),
             "value": value,
         }
+
+
+def _imported_entries(blobs: dict[str, bytes], html_sha256: str) -> list[tuple[str, str, str, bytes]] | None:
+    import json
+
+    raw = blobs.get("manifest")
+    if raw is None:
+        return None
+    try:
+        manifest = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return None
+    if not isinstance(manifest, dict) or manifest.get("output_sha256") != html_sha256:
+        return None
+    wanted: list[tuple[str, str, str]] = [("manifest", "", hashlib.sha256(raw).hexdigest())]
+    for role in ("design", "behaviour", "content"):
+        wanted.append((role, "", str(manifest.get(role))))
+    for name, sha in sorted((manifest.get("data") or {}).items()):
+        wanted.append(("data", str(name), str(sha)))
+    out: list[tuple[str, str, str, bytes]] = []
+    for role, name, sha in wanted:
+        data = blobs.get("manifest" if role == "manifest" else f"data-{name}" if role == "data" else role)
+        if data is None or hashlib.sha256(data).hexdigest() != sha:
+            return None
+        out.append((role, name, sha, data))
+    return out
 
 
 def receipt_parts(before: model.Parts | None, built: Built) -> dict[str, Any]:
