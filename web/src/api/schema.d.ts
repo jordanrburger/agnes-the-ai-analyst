@@ -22159,6 +22159,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/conversational-agents/{agent_id}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["undo_agent_creation_api_v1_conversational_agents__agent_id__undo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/conversational-agents/{agent_id}/undo-in-chat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["undo_agent_creation_in_chat_api_v1_conversational_agents__agent_id__undo_in_chat_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/files/shared/{token}": {
         parameters: {
             query?: never;
@@ -31521,7 +31553,7 @@ export interface components {
         };
         ComposedOutline: {
             artifact_id: string;
-            data: components["schemas"]["OutlineBlock-Output"][];
+            data: components["schemas"]["ComposedOutlineBlock"][];
             datasets: components["schemas"]["OutlineDataset"][];
             design_system?: string | null;
             has_more: boolean;
@@ -31533,6 +31565,16 @@ export interface components {
             parts: components["schemas"]["OutlinePart"][];
             total_blocks: number;
             version: number;
+        };
+        ComposedOutlineBlock: {
+            chars: number;
+            dataset?: string | null;
+            depth: number;
+            id: string;
+            parent?: string | null;
+            tag: string;
+            text: string;
+            truncated: boolean;
         };
         ComposerMemory: {
             agent_id: string | null;
@@ -32251,6 +32293,10 @@ export interface components {
             role?: string | null;
             template_entity_id?: string | null;
             tone?: string | null;
+        };
+        ConversationalAgentUndoOut: {
+            agent_id: string;
+            undone: boolean;
         };
         CookieIn: {
             domain?: string | null;
@@ -39333,7 +39379,7 @@ export interface components {
         MessageRequest: {
             anchor_kind: "after_selection" | "after_cursor" | "end";
             base_revision: number;
-            blocks?: components["schemas"]["OutlineBlock-Input"][] | null;
+            blocks?: components["schemas"]["OutlineBlock"][] | null;
             conversation_generation?: number | null;
             document_snapshot?: components["schemas"]["DocumentSnapshot"] | null;
             history?: components["schemas"]["AssistHistoryTurn"][];
@@ -40480,21 +40526,11 @@ export interface components {
             target: string;
             title?: string | null;
         };
-        "OutlineBlock-Input": {
+        OutlineBlock: {
             label?: string | null;
             markdown?: string | null;
             replaceable: boolean;
             type: string;
-        };
-        "OutlineBlock-Output": {
-            chars: number;
-            dataset?: string | null;
-            depth: number;
-            id: string;
-            parent?: string | null;
-            tag: string;
-            text: string;
-            truncated: boolean;
         };
         OutlineDataset: {
             bytes: number;
@@ -44366,10 +44402,12 @@ export interface components {
             interval_minutes: number | null;
             last_analyst_run: string | null;
             last_failure: components["schemas"]["FacetsFailure"] | null;
+            last_skip_at?: string | null;
             max_concurrent: number | null;
             max_conversations_per_run: number | null;
             model: string;
             oldest_waiting_at?: string | null;
+            skipped_unchanged_7d?: number | null;
             waiting_count?: number | null;
         };
         SessionAnalysisSummary: {
@@ -123161,6 +123199,92 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConversationalAgentOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    undo_agent_creation_api_v1_conversational_agents__agent_id__undo_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationalAgentUndoOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    undo_agent_creation_in_chat_api_v1_conversational_agents__agent_id__undo_in_chat_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationalAgentUndoOut"];
                 };
             };
             401: {

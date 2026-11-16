@@ -1095,6 +1095,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "my_schedule_delete",
     "my_task_start",
     "create_agent_from_conversation",
+    "agent_creation_undo",
     "agent_settings_update",
     "agent_settings_undo",
     "agent_settings_get",
@@ -1965,6 +1966,7 @@ AGENT_PROFILE_TOOL_NAMES: frozenset[str] = frozenset(
         # Same router gate: `/api/agents/*` carries require_agent_profiles_enabled.
         "agent_builder_propose",
         "agent_schedule_propose",
+        "agent_creation_undo",
         "agent_settings_update",
         "agent_settings_undo",
         "agent_settings_get",
@@ -2717,6 +2719,7 @@ def feature_hidden_tool_names() -> frozenset[str]:
         hidden.update(
             (
                 "create_agent_from_conversation",
+                "agent_creation_undo",
                 "agent_settings_update",
                 "agent_settings_undo",
                 "agent_settings_get",
@@ -5334,6 +5337,21 @@ def register_foundation_tools(
                     denied[key] = detail[key]
         return denied
 
+    @tool(read_only=False, destructive=True)
+    async def agent_creation_undo(agent_id: str) -> dict:
+        """Take back an agent you made in this chat (the `agent_id` that `create_agent_from_conversation` returned), when the person asks to undo the creation: the agent is deleted. It works for 24 hours after the creation, only for an agent this chat's agent made (`creation_not_undoable` otherwise), and only while nobody has written to the new agent, it sits in no channel, it has no computer and it has not run. `agent_in_use` means it was used; tell the person they can delete it on the agent's page instead of retrying. Works only in the person's own live turn in a chat with their own agent. Runs without a prompt.
+
+        Mirrors ``POST /api/v1/conversational-agents/{agent_id}/undo-in-chat``.
+        """
+        status, data = await _wallet_call(
+            "POST", f"/api/v1/conversational-agents/{_path_segment(agent_id)}/undo-in-chat", json_body={}
+        )
+        if status == 200:
+            return {"status": "undone", **data}
+        detail = data.get("detail") if isinstance(data, dict) else None
+        reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
+        return {"status": "denied", "reason": reason or f"http_{status}", "detail": detail}
+
     @tool(read_only=False, idempotent=True)
     async def create_agent_from_conversation(
         key: str,
@@ -5401,6 +5419,7 @@ def register_foundation_tools(
             return {
                 "status": "created" if data.get("created") else "existing",
                 **created,
+                **({"undo_available": True} if data.get("created") else {}),
                 "link": f"[{_markdown_label(str(data.get('name') or ''))}]({target})",
             }
         detail = data.get("detail") if isinstance(data, dict) else None
@@ -8901,6 +8920,10 @@ def register_foundation_tools(
         when the oldest of them last received an event. Both are null while the
         analyst corpus is off or the backend is not Postgres. A count that
         keeps growing between runs means the schedule does not keep up.
+        ``skipped_unchanged_7d`` counts session revisions recorded in the last
+        7 days with no AI call because they render the same prompt as the
+        analysed one, and ``last_skip_at`` is the newest such skip in that
+        window; both are null while the analyst corpus is off.
 
         Reads ``GET /api/admin/session-analysis/status``; mirrors ``agnes
         admin session-analysis status``. No conversation content. Listed only

@@ -1594,6 +1594,9 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   has waited. A session waits once it has had no new event for 30 minutes. If
   the number grows from one day to the next, the schedule does not keep up:
   run it more often, or raise the number of conversations per run.
+  It also shows how many changed sessions were skipped as unchanged in the
+  last 7 days: a session that got new events but would send the model the
+  same text as before is recorded without a new AI call, so it costs nothing.
   Corporate Memory takes a chat conversation's Memory Signals once, and again
   only when the conversation continues. After you re-analyse a conversation
   that has not changed, its new Memory Signals stay out of Corporate Memory.

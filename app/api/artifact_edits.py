@@ -124,7 +124,7 @@ class VersionOutline(BaseModel):
     next_cursor: str | None = None
 
 
-class OutlineBlock(BaseModel):
+class ComposedOutlineBlock(BaseModel):
     id: str
     tag: str
     parent: str | None = None
@@ -170,7 +170,7 @@ class ComposedOutline(BaseModel):
     datasets: list[OutlineDataset]
     look_lock: LookLock
     total_blocks: int
-    data: list[OutlineBlock]
+    data: list[ComposedOutlineBlock]
     has_more: bool
     next_cursor: str | None = None
 
