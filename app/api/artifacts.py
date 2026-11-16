@@ -2473,14 +2473,12 @@ def get_data(
         for entry in manifest["queries"]:
             entry["sql"] = sql_by_name.get(entry["name"])
     snapshots = {
-        entry["name"]: live.snapshot(pub, entry["name"], include_rows=bool(rows))
+        entry["name"]: live.snapshot(pub, entry["name"], include_rows=rows)
         for entry in manifest["queries"]
         if pub.get("data_mode") == "shared"
     }
     for name, snapshot in snapshots.items():
         if snapshot is not None:
-            if rows is False:
-                snapshot.pop("rows", None)
             snapshot["verification_detail"] = live.verification_detail(
                 pub,
                 name,

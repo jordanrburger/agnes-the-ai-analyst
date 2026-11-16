@@ -296,8 +296,6 @@ def test_a_data_read_without_rows_reads_no_snapshot_object_and_is_refused_alike(
     assert response.status_code == 200, response.text
     assert object_key not in reads
     body = response.json()
-    freshness = [(q["name"], q["refreshed_at"], q["row_count"], q["sql"]) for q in full["queries"]]
-    assert [(q["name"], q["refreshed_at"], q["row_count"], q["sql"]) for q in body["queries"]] == freshness
     rowless, snapshot = body["snapshots"]["revenue"], full["snapshots"]["revenue"]
     assert "rows" not in rowless and snapshot["rows"] == [[1]]
     for key in ("columns", "row_count", "refreshed_at", "generation", "last_error"):

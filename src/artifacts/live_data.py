@@ -459,7 +459,7 @@ class LiveDataService:
         if self._shared_time_withheld(query, row):
             return {
                 "columns": [],
-                "rows": [],
+                **({"rows": []} if include_rows else {}),
                 "row_count": None,
                 "truncated": False,
                 "refreshed_at": _iso(refreshed),
@@ -509,7 +509,7 @@ class LiveDataService:
         withheld = verified_metrics.withholds_rows(verification)
         return {
             "columns": [] if withheld else row.get("columns") or (payload or {}).get("columns") or [],
-            "rows": [] if withheld else (payload or {}).get("rows") or [],
+            **({"rows": [] if withheld else (payload or {}).get("rows") or []} if include_rows else {}),
             "row_count": None if withheld else row.get("row_count") or 0,
             "truncated": False if withheld else bool(row.get("truncated")),
             "refreshed_at": _iso(refreshed),
