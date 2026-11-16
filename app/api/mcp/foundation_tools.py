@@ -5225,10 +5225,10 @@ def register_foundation_tools(
 
     @tool(read_only=False, idempotent=True)
     async def ask_contact(contact_email: str, question: str, tried: str) -> dict:
-        """Ask one of your agent's contacts a question about the task you hold, when you cannot finish it without a person's answer. Pass the contact's email (the `contacts` list of `task_continue` names them), the question, and `tried`: what you already tried or looked at. The person sees the question and `tried` in their conversation with you and in their Inbox, and nothing else from your owner's data, so put in only what they need. You can ask once per run: the task then waits for the answer and this run must stop at once, because every further tool and model call of the run is refused; a new run continues the task with the answer, or tells you none came. Works only inside a live unattended agent session of the agent's owner, for a task you hold. Runs without a prompt.
+        """Ask your owner or one of your agent's contacts a question about the task you hold, when you cannot finish it without a person's answer. Pass your owner's email (always allowed) or a contact's email (the `contacts` list of `task_continue` names them), the question, and `tried`: what you already tried or looked at. The person sees the question and `tried` in their conversation with you and in their Inbox, and nothing else from your owner's data, so put in only what they need. You can ask once per run: the task then waits for the answer and this run must stop at once, because every further tool and model call of the run is refused; a new run continues the task with the answer, or tells you none came. Works only inside a live unattended agent session of the agent's owner, for a task you hold. Runs without a prompt.
 
         Args:
-            contact_email: Email of a person on your contact list.
+            contact_email: Email of your owner or of a person on your contact list.
             question: What you need to know, in a few plain sentences.
             tried: What you already tried or checked, so the person does not repeat it.
 

@@ -4,7 +4,8 @@
   /api/directory/route` and the `directory_route` MCP tool (offered in every
   chat and to every agent) say who answers for a topic and why, an agent you
   may run that can take it now, the backup and the line above them. A person's
-  card lists their colleagues (the people with the same manager). A question an
+  card lists their colleagues (the people with the same manager). An agent may now ask its
+  owner directly (`ask_contact` with the owner's email, no contact row needed). A question an
   agent asked its owner that stays unanswered for `people.handover_after_hours`
   working hours (default 4) goes to the agent's backup, then up the owner's
   manager line, as a card in the person's chat and an inbox item that says

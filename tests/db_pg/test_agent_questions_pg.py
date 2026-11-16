@@ -657,7 +657,6 @@ def _owner_question(world):
     assert imported.status_code == 200, imported.text
     now = datetime.now(UTC)
     repo = agent_questions_repo()
-    repo.add_contact(world.agent_id, OWNER_ID, OWNER_ID, now=now)
     repo.set_backup(world.agent_id, CSM_ID, added_by_user_id=OWNER_ID, now=now)
     run_id, task = _hold(world)
     question_id = _ask(run_id, email=OWNER)["question_id"]
@@ -679,6 +678,7 @@ def test_an_unanswered_owner_question_goes_to_the_backup_then_the_manager_and_th
     from src.agent_tasks.commands import sweep
 
     question_id, _ = _owner_question(world)
+    assert _scalar(world, "SELECT count(*) FROM agent_contacts WHERE user_id = :u", u=OWNER_ID) == 0
     assert _scalar(world, "SELECT count(*) FROM agent_question_hops WHERE question_id = :i", i=question_id) == 1
     assert _scalar(world, "SELECT handover_at IS NOT NULL FROM agent_questions WHERE id = :i", i=question_id)
 

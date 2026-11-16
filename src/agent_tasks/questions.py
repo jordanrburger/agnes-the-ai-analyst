@@ -295,10 +295,11 @@ def ask_contact(
     if contact is None or contact.get("active") is False:
         raise TaskRefusal(403, "contact_not_allowed")
     contact_id = str(contact["id"])
+    asks_owner = contact_id == str(run["owner_user_id"])
     if approval is not None:
         if contact_id != str(run["owner_user_id"]):
             raise TaskRefusal(403, "approval_owner_only")
-    elif not _may_run(contact_id, agent_id):
+    elif not asks_owner and not _may_run(contact_id, agent_id):
         raise TaskRefusal(403, "contact_not_allowed")
     agent = _agent(agent_id)
     zone_name = addressee_timezone(contact_id)
@@ -330,7 +331,7 @@ def ask_contact(
             assert task is not None
             if task["state"] != "running" or task["dispatch_generation"] != link["generation"]:
                 raise TaskRefusal(409, "task_cancelled" if task["state"] == "cancelled" else "task_not_running")
-            if approval is None and qstore.contact_on(conn, agent_id, contact_id) is None:
+            if approval is None and not asks_owner and qstore.contact_on(conn, agent_id, contact_id) is None:
                 raise TaskRefusal(403, "contact_not_allowed")
             if approval is None and qstore.count_for_task_on(conn, task["id"]) >= settings.max_questions_per_task():
                 raise TaskRefusal(409, "question_limit_reached")
