@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ServerFrame } from '../../api/chatFrames'
 import { ApiError } from '../../api/errors'
 import type { TurnCancel, TurnStatus } from './api'
-import { QUIESCE_COPY, readOnlyCopy, RECONNECT_FAILED_COPY } from './errorCopy'
+import { QUIESCE_COPY, readOnlyCopy, RECONNECT_FAILED_COPY, START_FAILED_COPY } from './errorCopy'
 import { STOP_COPY } from './turnStatus'
 import {
   CLOSE,
@@ -908,6 +908,26 @@ describe('chat stream: close codes', () => {
     )
     await vi.advanceTimersByTimeAsync(60_000)
     expect(t.sockets).toHaveLength(1)
+  })
+
+  it('stops reconnecting after the bound when the sandbox cannot start, even though pongs arrive before ready', async () => {
+    const t = await connected()
+    t.drop(CLOSE.sandboxStartFailed, 'sandbox_start_failed')
+    for (let attempt = 0; attempt < 10 && t.phase() !== 'failed'; attempt += 1) {
+      await vi.advanceTimersByTimeAsync(10_000)
+      const next = t.last()
+      if (next.closed) continue
+      next.open = true
+      next.handlers.onOpen()
+      t.serve({ type: 'admission_ready', protocol: 1 })
+      t.serve({ type: 'pong', turn_in_flight: false })
+      t.drop(CLOSE.sandboxStartFailed, 'sandbox_start_failed')
+    }
+    expect(t.statuses.at(-1)).toEqual({ phase: 'failed', message: START_FAILED_COPY })
+    const opened = t.sockets.length
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(t.sockets).toHaveLength(opened)
+    expect(opened).toBeLessThanOrEqual(5)
   })
 
   it('treats a 1012 close as a restart: shows the notice and keeps retrying past three attempts', async () => {

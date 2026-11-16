@@ -1531,6 +1531,28 @@ def test_ws_stream_closes_4512_on_chat_shutting_down(fake_provider_client: TestC
     assert excinfo.value.code == 4512
 
 
+def test_ws_stream_closes_4513_when_the_sandbox_cannot_start(fake_provider_client: TestClient, monkeypatch):
+    from starlette.websockets import WebSocketDisconnect
+
+    from app.chat.sandbox_runner_client import SandboxRunnerError
+
+    app = fake_provider_client.app
+    mgr = app.state.chat_manager
+
+    created = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    ticket_resp = fake_provider_client.post(f"/api/chat/sessions/{created['id']}/ticket").json()
+
+    async def _spawn_fails(*args, **kwargs):
+        raise SandboxRunnerError(503, "host_memory_capacity_exceeded")
+
+    monkeypatch.setattr(mgr, "attach", _spawn_fails)
+
+    with pytest.raises(WebSocketDisconnect) as excinfo, fake_provider_client.websocket_connect(ticket_resp["ws_url"]) as ws:
+        ws.receive_json()
+    assert excinfo.value.code == 4513
+    assert excinfo.value.reason == "sandbox_start_failed"
+
+
 def test_sessions_list_exposes_paused(fake_provider_client: TestClient):
     """GET /api/chat/sessions includes 'paused': true for paused sessions."""
     created = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()
