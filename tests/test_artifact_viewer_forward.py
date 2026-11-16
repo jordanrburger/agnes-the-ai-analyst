@@ -494,3 +494,42 @@ def test_unlocking_another_artifact_does_not_move_this_one_out_of_the_reader(hos
     reader = _signed_in_reader(hosts, viewer_switch)
     reader.cookies.set("__Host-pub_unlocked", viewer_links.stay_mark("otherShare"))
     assert reader.get(f"/p/{SHARE}", headers=SAME_ORIGIN, follow_redirects=False).status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("reader", "main", "same"),
+    [
+        ("hub.agnes.example.com", "agnes.example.com", True),
+        ("artifacts.example.com", "app.example.com", True),
+        ("agnes.example.com", "agnes.example.com", True),
+        ("artifacts.localhost", "127.0.0.1", False),
+        ("reader.example.net", "app.example.com", False),
+        ("a.localhost", "b.localhost", False),
+    ],
+)
+def test_same_site_matches_what_a_browser_sends_lax_cookies_to(reader, main, same):
+    assert viewer_links.same_site(reader, main) is same
+
+
+def _frame_unlocks(reader_host: str, level: str) -> bool:
+    from types import SimpleNamespace
+
+    from app.api.artifacts_reader import _viewer_frame_unlocks
+
+    request = SimpleNamespace(url=SimpleNamespace(hostname=reader_host))
+    ctx = SimpleNamespace(artifact={"visibility": "public", "password_hash": "set"}, level=level)
+    return _viewer_frame_unlocks(request, ctx, "https://app.example.com")
+
+
+def test_a_locked_link_stays_on_the_reader_when_the_viewer_frame_cannot_carry_the_unlock():
+    assert _frame_unlocks("artifacts.example.com", "read") is True
+    assert _frame_unlocks("reader.example.net", "read") is False
+    assert _frame_unlocks("reader.example.net", "manage") is True
+
+
+def test_an_anonymous_browser_right_after_unlocking_is_checked_on_the_main_origin(hosts, reader_state):
+    reader = _public_reader(hosts, reader_state, member=False)
+    reader.cookies.set("__Host-pub_unlocked", viewer_links.stay_mark(SHARE))
+    response = reader.get(f"/p/{SHARE}", headers=SAME_ORIGIN, follow_redirects=False)
+    assert response.status_code == 302
+    assert response.headers["location"] == f"{MAIN_URL}/artifacts/open?share={SHARE}"

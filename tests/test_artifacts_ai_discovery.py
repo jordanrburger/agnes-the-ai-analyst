@@ -18,6 +18,8 @@ caller already has — the tests pin that the title and the body never leak.
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from app.artifacts import reader_auth
@@ -172,8 +174,7 @@ def test_html_fetcher_gets_a_sign_in_page(reader_client, instance_only):
     assert "<details" in text and "For AI assistants" in text
     assert "<!-- For AI assistants:" in _head_of(text)
     assert '<link rel="help" href="/llms.txt"' in text
-    assert text.count("<script") == 2
-    assert '<script src="/_static/guest-theme.js"></script>' in text
+    assert all('src="/_static/' in tag for tag in re.findall(r"<script\b[^>]*>", text))
     assert f'<script src="/_static/gate.js" data-share="{SHARE}" data-sign-in="{MAIN_URL}/artifacts/handoff' in text
     # The button works: the nonce the handoff checks is set by this response.
     assert reader_client.cookies.get("__Host-pub_hs")

@@ -1769,4 +1769,3 @@ function validityNote(
 function locked(a: ArtifactView): boolean {
   return !at(a.viewer?.level, 'manage') && a.has_password === true && a.visibility === 'public'
 }
-

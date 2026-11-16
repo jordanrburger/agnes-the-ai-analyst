@@ -82,7 +82,9 @@ describe('reviewHref', () => {
     expect(reviewHref('https://r.example.com/p/s1/review', 2)).toBe(
       'https://r.example.com/p/s1/review?v=2',
     )
-    expect(reviewHref('https://r.example.com/p/s1/review')).toBe('https://r.example.com/p/s1/review')
+    expect(reviewHref('https://r.example.com/p/s1/review')).toBe(
+      'https://r.example.com/p/s1/review',
+    )
   })
 })
 

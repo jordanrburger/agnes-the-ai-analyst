@@ -165,6 +165,18 @@ def test_a_stale_form_in_a_browser_asks_for_the_password_again(locked_client):
     assert unlock_cookie_name(SHARE) not in response.cookies
 
 
+def test_a_stale_form_keeps_the_return_address_it_carried(locked_client):
+    locked_client.get(f"/p/{SHARE}", headers=_browser())
+    response = locked_client.post(
+        f"/p/{SHARE}/unlock",
+        data={"password": SECRET, "next": f"/p/{SHARE}?utm_source=news"},
+        headers={"Origin": BASE_URL, **_browser()},
+        follow_redirects=False,
+    )
+    assert response.status_code == 401
+    assert "utm_source%3Dnews" in response.text
+
+
 def test_a_password_change_invalidates_every_cookie_already_issued(locked_client, locked):
     """Epoch invalidation, the whole point of putting the epoch in the token:
     no per-cookie bookkeeping, no revocation list."""

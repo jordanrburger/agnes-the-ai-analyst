@@ -46,7 +46,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlsplit
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, WebSocket, WebSocketException
 from fastapi.responses import (
@@ -2734,6 +2734,15 @@ def head_document(request: Request, ctx: ReaderContext = _READ) -> Response:
     )
 
 
+def _viewer_frame_unlocks(request: Request, ctx: ReaderContext, origin: str) -> bool:
+    from app.artifacts.access import at_least
+    from src.artifacts.secrets import password_active
+
+    if not password_active(ctx.artifact) or at_least(ctx.level, "manage"):
+        return True
+    return viewer_links.same_site(request.url.hostname or "", urlsplit(origin).hostname or "")
+
+
 def _viewer_forward(request: Request, ctx: ReaderContext, place: viewer_links.Place) -> Response | None:
     if not viewer_links.opened_in_tab(request) or viewer_links.printing_once(request):
         return None
@@ -2755,6 +2764,8 @@ def _viewer_forward(request: Request, ctx: ReaderContext, place: viewer_links.Pl
     origin = main_origin()
     if not origin or ctx.read_only or not get_artifact_viewer_enabled():
         return None
+    if not _viewer_frame_unlocks(request, ctx, origin):
+        return None
     place = replace(
         place,
         tags=viewer_links.tags_from(request.query_params),
@@ -2768,7 +2779,7 @@ def _viewer_forward(request: Request, ctx: ReaderContext, place: viewer_links.Pl
         target = viewer_links.viewer_url(origin, str(ctx.artifact["id"]), place)
     else:
         member = request.cookies.get(cookie_name(request, viewer_links.MEMBER_COOKIE))
-        if not member or not viewer_links.opened_in_tab(request, strict=True):
+        if not (member or unlocked) or not viewer_links.opened_in_tab(request, strict=True):
             return None
         target = viewer_links.probe_url(origin, ctx.share_id, place)
     response = RedirectResponse(target, status_code=302)
@@ -5819,6 +5830,7 @@ def unlock(
     response: Response
     if not csrf_ok(request, csrf_token or request.headers.get("x-csrf-token", "")):
         if "text/html" in (request.headers.get("accept") or "").lower():
+            request.state.artifact_unlock_next = _unlock_return_path(next_form or next_path, share_id)
             raise PasswordChallenge(share_id=share_id, error="That took too long. Enter the password again.")
         response = JSONResponse({"error": "csrf_failed"}, status_code=403)
         apply_chrome_headers(response)

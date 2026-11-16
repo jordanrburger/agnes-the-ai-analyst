@@ -131,6 +131,18 @@ def reader_path(request: Request) -> str:
     return str(request.scope.get("agnes_artifacts_original_path") or request.url.path)
 
 
+def same_site(reader_host: str, main_host: str) -> bool:
+    reader = reader_host.lower().rstrip(".")
+    main = main_host.lower().rstrip(".")
+    if not reader or not main:
+        return False
+    if reader == main or reader.endswith("." + main) or main.endswith("." + reader):
+        return True
+    reader_parent = reader.partition(".")[2]
+    main_parent = main.partition(".")[2]
+    return bool(reader_parent) and "." in reader_parent and reader_parent == main_parent
+
+
 def printing_once(request: Request) -> bool:
     return request.query_params.get(STAY) == ONCE
 
