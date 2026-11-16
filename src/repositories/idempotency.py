@@ -32,7 +32,8 @@ permanently wedge a key.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+import json
+from datetime import UTC, datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 
 import duckdb
@@ -47,6 +48,17 @@ import duckdb
 #: path never reserves an idempotency key mid-run — only the initiating
 #: HTTP call does, before either the sync wait or the enqueue).
 RESERVATION_TTL_S = 900
+
+
+def _creation_of(rows: Any, created_agent_id: str) -> dict[str, Any] | None:
+    for row in rows:
+        try:
+            body = json.loads(row["response_body"] or "")
+        except ValueError:
+            continue
+        if isinstance(body, dict) and body.get("agent_id") == created_agent_id:
+            return {"source_agent_id": row["agent_id"], "created_at": row["created_at"]}
+    return None
 
 
 class IdempotencyRepository:
@@ -248,6 +260,19 @@ class IdempotencyRepository:
         need the reservation step.
         """
         self.put(key, owner_user_id, agent_id, request_hash, response_body, status_code, ttl_s)
+
+    def creation_record(self, owner_user_id: str, created_agent_id: str) -> dict[str, Any] | None:
+        rows = self.conn.execute(
+            """SELECT agent_id, response_body, created_at FROM idempotency_keys
+            WHERE owner_user_id = ? AND key LIKE 'conversational-agent:%'
+            AND status_code IN (200, 201) AND expires_at > ?
+            ORDER BY created_at DESC""",
+            [owner_user_id, datetime.now(UTC)],
+        ).fetchall()
+        return _creation_of(
+            [{"agent_id": agent_id, "response_body": body, "created_at": at} for agent_id, body, at in rows],
+            created_agent_id,
+        )
 
     def purge_expired(self) -> int:
         """Delete every row whose `expires_at` is in the past. Returns the

@@ -3,8 +3,8 @@ from __future__ import annotations
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0569_memory_question_asks"
-down_revision = "0568_artifact_edit_details"
+revision = "0570_memory_question_asks"
+down_revision = "0569_render_jobs"
 branch_labels = None
 depends_on = None
 

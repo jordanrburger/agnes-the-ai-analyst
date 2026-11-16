@@ -23,6 +23,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         curl git \
         libreoffice-core libreoffice-writer libreoffice-calc libreoffice-impress \
         fonts-liberation fonts-crosextra-carlito fonts-crosextra-caladea fonts-dejavu-core \
+        chromium fonts-noto-color-emoji \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=uv /uv /usr/local/bin/uv

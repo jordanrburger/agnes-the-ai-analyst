@@ -636,6 +636,18 @@ def _computers_idle_sweep_schedule() -> "str | None":
     return "every 5m"
 
 
+def _render_sweep_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no render-sweep row")
+        return None
+    return "every 5m"
+
+
 def _artifacts_access_ends_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
@@ -1287,6 +1299,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "computers-idle-sweep": {
         "kind": "computers-idle-sweep",
         "idempotency_key": "computers-idle-sweep",
+    },
+    "render-sweep": {
+        "kind": "render-sweep",
+        "idempotency_key": "render-sweep",
     },
     "artifacts-access-ends": {
         "kind": "artifacts-access-ends",
@@ -2003,6 +2019,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["computers-idle-sweep"],
+            )
+        )
+
+    render_sweep_sched = _render_sweep_schedule()
+    if render_sweep_sched is not None:
+        jobs.append(
+            (
+                "render-sweep",
+                render_sweep_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["render-sweep"],
             )
         )
 

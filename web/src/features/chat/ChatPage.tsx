@@ -88,6 +88,7 @@ import { StarterQuestions } from './StarterQuestions'
 import { artifactsApi } from './artifactsApi'
 import { scheduleProposalsApi } from '../schedule-proposals/api'
 import { settingsChangesApi } from '../settings-changes/api'
+import { conversationalAgentsApi } from '../conversational-agents/api'
 import { chatConnectionsApi } from '../chat-connections/api'
 import {
   dataAppTitle,
@@ -162,7 +163,12 @@ import { landingApi } from './landingApi'
 import { useViewportRest } from './useViewportRest'
 import { AutoNoted } from './AutoNoted'
 import { flushDeletes } from './userNotes'
-import { FILE_ACTION_MESSAGE, statusLine, withLiveWork } from '../agent-conversation/model'
+import {
+  FILE_ACTION_MESSAGE,
+  statusLine,
+  waitingOnHandoff,
+  withLiveWork,
+} from '../agent-conversation/model'
 import { isRecipient, rowStatus } from '../agents-list/model'
 import { StatusMark } from '../../patterns'
 import { ConversationHistory } from './ConversationHistory'
@@ -359,6 +365,7 @@ export const ChatPage = ({
   const artifactsClient = useMemo(() => artifactsApi(api), [api])
   const scheduleProposalsClient = useMemo(() => scheduleProposalsApi(api), [api])
   const settingsChangesClient = useMemo(() => settingsChangesApi(api), [api])
+  const conversationalAgentsClient = useMemo(() => conversationalAgentsApi(api), [api])
   const chatConnectionsClient = useMemo(() => chatConnectionsApi(api), [api])
   const opened = useRef<string | null>(chatId)
   const createdHere = useRef<string | null>(null)
@@ -740,7 +747,12 @@ export const ChatPage = ({
     headerAgent && !isTopic
       ? statusLine(headerAgent, parentPanel.schedules, new Date(), false)
       : null
-  const pageLoud = headerAgent && !isRecipient(headerAgent) ? rowStatus(headerAgent) : null
+  const pageLoud =
+    headerAgent &&
+    !isRecipient(headerAgent) &&
+    !waitingOnHandoff(headerAgent, parentPanel.schedules)
+      ? rowStatus(headerAgent)
+      : null
   const pageStatus = pageLine ? (
     <>
       {pageLoud ? <StatusMark tone={pageLoud.tone} bare /> : null}
@@ -1874,6 +1886,7 @@ export const ChatPage = ({
             artifactCards={{ artifacts: artifactsClient, origin: readerOrigin }}
             scheduleProposals={scheduleProposalsClient}
             settingsChanges={settingsChangesClient}
+            conversationalAgents={conversationalAgentsClient}
             chatConnections={chatConnectionsClient}
             fileChips={
               chatId ? { chatId, saves, onPreview: openPreview, delivered: files.delivered } : null

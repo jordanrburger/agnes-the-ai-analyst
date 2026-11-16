@@ -4893,7 +4893,10 @@ SWITCHES: tuple[Switch, ...] = (
             "and a companion source.md is patched the same way or the edit is refused. Readers can list a "
             "version's editable text spans. Off: the edit and outline routes answer 404 "
             "artifact_content_and_design_separation_disabled, the MCP tools are hidden, and published versions are "
-            "unaffected."
+            "unaffected. Also gates the render service: an agent or person renders an artifact version or a URL in a "
+            "headless browser and gets screenshots and load errors (POST /api/render-jobs, MCP artifact_render, "
+            "CLI agnes render). Off: new renders answer 404 render_disabled, queued ones are cancelled, running ones "
+            "finish, and finished results stay readable to their caller until they expire."
         ),
     ),
     Switch(
