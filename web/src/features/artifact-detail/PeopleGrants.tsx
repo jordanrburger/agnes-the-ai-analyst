@@ -48,20 +48,20 @@ export function PeopleRows({ editor, dating, onDating, isNew }: PeopleRowsProps)
                   aria-hidden
                 />
                 <span className="tw:flex tw:min-w-0 tw:flex-col">
-                  <span
-                    className="tw:truncate tw:text-sm tw:font-semibold"
-                    title={person.name}
-                    style={ended ? { color: 'var(--ds-text-muted)' } : undefined}
-                  >
-                    {person.name}
-                  </span>
-                  {isNew(person.id) && (
-                    <span>
+                  <span className="tw:flex tw:min-w-0 tw:items-center tw:gap-2">
+                    <span
+                      className="tw:truncate tw:text-sm tw:font-semibold"
+                      title={person.name}
+                      style={ended ? { color: 'var(--ds-text-muted)' } : undefined}
+                    >
+                      {person.name}
+                    </span>
+                    {isNew(person.id) && (
                       <Badge variant="pill" color="blue-inverse">
                         New
                       </Badge>
-                    </span>
-                  )}
+                    )}
+                  </span>
                   {person.email && person.name !== person.email && (
                     <span
                       className="tw:truncate tw:text-xs tw:text-muted-foreground"

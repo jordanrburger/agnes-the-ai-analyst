@@ -1646,7 +1646,10 @@ export function useArtifactViewer(
           findPeople={detailClient.searchPeople}
           owner={
             data.viewer?.owner_name
-              ? { name: data.viewer.owner_name, you: data.viewer.level === 'owner' }
+              ? {
+                  name: data.viewer.owner_name,
+                  you: !!bootstrap.user.id && data.owner_user_id === bootstrap.user.id,
+                }
               : undefined
           }
           lead={
