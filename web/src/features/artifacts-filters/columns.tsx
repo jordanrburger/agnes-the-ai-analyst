@@ -1069,6 +1069,13 @@ function cardParts(row: ArtifactRowData, ctx: RowContext): { key: string; node: 
 
 type PeekRow = { key: string; label: string; value: ReactNode }
 
+function tagCount(row: ArtifactRowData, ctx: RowContext): number {
+  return (
+    (seen(ctx, 'topics') ? (row.all_topics ?? []).length : 0) +
+    (seen(ctx, 'tags') ? (row.my_tags ?? []).length : 0)
+  )
+}
+
 function peekRows(row: ArtifactRowData, ctx: RowContext): PeekRow[] {
   const spaces = row.spaces ?? []
   const access =
@@ -1121,6 +1128,15 @@ function peekRows(row: ArtifactRowData, ctx: RowContext): PeekRow[] {
                 ))}
               </span>
             ),
+          },
+        ]
+      : []),
+    ...(tagCount(row, ctx) > 2
+      ? [
+          {
+            key: 'more-tags',
+            label: 'More tags',
+            value: <CardTags row={row} ctx={ctx} skip={2} limit={Infinity} bare />,
           },
         ]
       : []),
@@ -1238,6 +1254,7 @@ function useCardDetails(row: ArtifactRowData, ctx: RowContext) {
   const count = peekRows(row, ctx).length
   const name = row.title || 'Untitled artifact'
   return {
+    show: () => setOpen(true),
     layer: <CardMarks row={row} ctx={ctx} />,
     drawer: <CardDrawer id={id} row={row} ctx={ctx} open={open} />,
     toggle:
@@ -1254,16 +1271,32 @@ function useCardDetails(row: ArtifactRowData, ctx: RowContext) {
   }
 }
 
-function CardTagLine({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
+function CardTagLine({
+  row,
+  ctx,
+  onMore,
+}: {
+  row: ArtifactRowData
+  ctx: RowContext
+  onMore?: () => void
+}) {
   if (!seen(ctx, 'topics') && !seen(ctx, 'tags')) return null
   return (
     <span className="card-tagline">
-      <CardTags row={row} ctx={ctx} />
+      <CardTags row={row} ctx={ctx} onMore={onMore} />
     </span>
   )
 }
 
-function SpacePath({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
+function SpacePath({
+  row,
+  ctx,
+  onMore,
+}: {
+  row: ArtifactRowData
+  ctx: RowContext
+  onMore?: () => void
+}) {
   if (!seen(ctx, 'spaces')) return null
   const spaces = (row.spaces ?? []).filter((space) => space.id !== ctx.currentSpace)
   const first = spaces[0]
@@ -1287,19 +1320,22 @@ function SpacePath({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
               ctx.onOpenSpace(first.id)
             }}
           >
-            <span className="tw:sr-only">In space </span>
-            {first.title}
+            {ctx.currentSpace ? (
+              `Also in ${first.title}`
+            ) : (
+              <>
+                <span className="tw:sr-only">In space </span>
+                {first.title}
+              </>
+            )}
           </AppLink>
           {spaces.length > 1 && (
-            <span
-              className="card-path__more"
-              title={spaces
-                .slice(1)
-                .map((s) => s.title)
-                .join(', ')}
-            >
-              {`+${spaces.length - 1}`}
-            </span>
+            <MoreCount
+              count={spaces.length - 1}
+              names={spaces.slice(1).map((space) => space.title)}
+              noun="spaces"
+              onMore={onMore}
+            />
           )}
         </>
       )}
@@ -1382,8 +1418,8 @@ function SpaceCard({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
           lead={<span className="tw:sr-only">Space:</span>}
           showFlags={false}
         />
-        <SpacePath row={row} ctx={ctx} />
-        <CardTagLine row={row} ctx={ctx} />
+        <SpacePath row={row} ctx={ctx} onMore={details.show} />
+        <CardTagLine row={row} ctx={ctx} onMore={details.show} />
         <CardMeta parts={cardParts(row, ctx)} after={details.toggle} />
       </span>
       <SearchSnippet row={row} ctx={ctx} />
@@ -1398,10 +1434,16 @@ function CardTags({
   row,
   ctx,
   limit = 2,
+  skip = 0,
+  bare = false,
+  onMore,
 }: {
   row: ArtifactRowData
   ctx: RowContext
   limit?: number
+  skip?: number
+  bare?: boolean
+  onMore?: () => void
 }) {
   const first = (tags: readonly string[], active: readonly string[] = []) => [
     ...tags.filter((t) => active.includes(t)),
@@ -1419,12 +1461,13 @@ function CardTags({
       active: (ctx.activeTags ?? []).includes(tag),
     })),
   ]
-  if (all.length === 0) return null
-  const shown = all.slice(0, limit)
-  const rest = all.slice(limit)
+  const items = all.slice(skip)
+  if (items.length === 0) return null
+  const shown = items.slice(0, limit)
+  const rest = items.slice(limit)
   return (
-    <span className="card-tags">
-      <TagIcon aria-hidden size={13} className="card-tags__icon" />
+    <span className={bare ? 'card-tags card-tags--bare' : 'card-tags'}>
+      {!bare && <TagIcon aria-hidden size={13} className="card-tags__icon" />}
       <span className="card-tags__list">
         {shown.map((item, i) => (
           <Fragment key={`${item.mine ? 'mine' : 'public'}:${item.tag}`}>
@@ -1461,11 +1504,48 @@ function CardTags({
         ))}
       </span>
       {rest.length > 0 && (
-        <span className="card-tags__more" title={rest.map((item) => item.tag).join(', ')}>
-          {`+${rest.length}`}
-        </span>
+        <MoreCount
+          count={rest.length}
+          names={rest.map((item) => item.tag)}
+          noun="tags"
+          onMore={onMore}
+        />
       )}
     </span>
+  )
+}
+
+function MoreCount({
+  count,
+  names,
+  noun,
+  onMore,
+}: {
+  count: number
+  names: string[]
+  noun: string
+  onMore?: () => void
+}) {
+  if (!onMore)
+    return (
+      <span className="card-more" data-row-activate-ignore title={names.join(', ')}>
+        {`+${count}`}
+      </span>
+    )
+  return (
+    <button
+      type="button"
+      className="card-more"
+      data-row-activate-ignore
+      title={names.join(', ')}
+      aria-label={`Show ${count} more ${noun}: ${names.join(', ')}`}
+      onClick={(event) => {
+        event.stopPropagation()
+        onMore()
+      }}
+    >
+      {`+${count}`}
+    </button>
   )
 }
 
@@ -1498,8 +1578,8 @@ function CoverCard({
             lead={<span className="tw:sr-only">{`${kindOf(row)}:`}</span>}
             showFlags={false}
           />
-          <SpacePath row={row} ctx={ctx} />
-          <CardTagLine row={row} ctx={ctx} />
+          <SpacePath row={row} ctx={ctx} onMore={details.show} />
+          <CardTagLine row={row} ctx={ctx} onMore={details.show} />
           <CardMeta parts={parts} after={details.toggle} />
         </span>
         <SearchSnippet row={row} ctx={ctx} />
@@ -1556,13 +1636,14 @@ export function ArtifactCard({
         wrap
         showFlags={false}
       />
+      {ctx.look && !row.is_space && <SpacePath row={row} ctx={ctx} />}
       {(seen(ctx, 'summary') ||
-        (row.is_space ? spaceFacts(row) : seen(ctx, 'spaces') && inSpaces(row))) && (
+        (row.is_space ? spaceFacts(row) : !ctx.look && seen(ctx, 'spaces') && inSpaces(row))) && (
         <SummaryLine
           row={row}
           summary={seen(ctx, 'summary')}
           search={ctx.searchMode === true}
-          spaces={seen(ctx, 'spaces')}
+          spaces={!ctx.look && seen(ctx, 'spaces')}
         />
       )}
       {flags.length > 0 && (

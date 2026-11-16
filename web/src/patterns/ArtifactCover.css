@@ -407,10 +407,6 @@
   text-underline-offset: 2px;
 }
 
-.card-path__more {
-  flex: none;
-}
-
 .card-details__toggle {
   margin: -4px -6px;
   padding: 4px 6px;
@@ -478,9 +474,31 @@
   text-overflow: ellipsis;
 }
 
-.card-tags__more {
+.card-more {
   flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
   color: var(--ds-text-muted);
+  font: inherit;
+}
+
+button.card-more {
+  cursor: pointer;
+}
+
+button.card-more:hover {
+  color: var(--ds-text-primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.card-tags--bare {
+  color: var(--ds-text-primary);
+}
+
+.card-tags--bare .card-tags__list {
+  white-space: normal;
 }
 
 .card-tags__tag {

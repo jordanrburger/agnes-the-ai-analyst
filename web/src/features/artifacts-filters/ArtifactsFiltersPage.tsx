@@ -758,6 +758,9 @@ export function ArtifactsFiltersPage({
     lookNext && looksLikeAsk(text) && understood(parseAsk(text, ask.vocabulary))
   const askState = useAskSearch(askDraft ?? search.q, ask, () => setAskDraft(null))
   const rows = applyFacets(baseRows, facets, selection)
+  const spaceTitle = search.space
+    ? baseRows.flatMap((row) => row.spaces ?? []).find((space) => space.id === search.space)?.title
+    : undefined
   const total = rows.length
   const trashAppsPlace = appTrash && place === 'trash'
   const trashAppsFailed = trashAppsPlace && trashedApps.isError && trashedApps.data === undefined
@@ -2165,7 +2168,7 @@ export function ArtifactsFiltersPage({
         >
           <div className="tw:min-w-0">
             <PageHeader
-              title="Artifacts"
+              title={spaceTitle ?? 'Artifacts'}
               count={
                 isLibrary
                   ? !lookNext || designSystems.isPending || contentSystems.isPending
@@ -2193,7 +2196,7 @@ export function ArtifactsFiltersPage({
                   title={activeView?.description}
                   style={{ overflowWrap: 'anywhere' }}
                 >
-                  {placeLede}
+                  {spaceTitle ? 'Artifacts in this space you can open.' : placeLede}
                 </span>
               }
               secondaryAction={headerSecondary}
