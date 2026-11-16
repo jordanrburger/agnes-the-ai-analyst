@@ -1,7 +1,7 @@
 import { ListRow } from '../../patterns'
-import { pluralize } from '../../patterns/pluralize'
 import { personHref, personName, type DirectoryPerson, type DirectoryPersonCard } from './model'
 import { PersonFace } from './PeopleTable'
+import { ShowMoreRow, useShowMore } from './ShowMore'
 
 const SHOWN = 5
 
@@ -34,26 +34,19 @@ export function PersonTeam({
   colleagues?: readonly DirectoryPersonCard[]
   onPick?: (email: string) => void
 }) {
-  const hidden = person.reports.length - SHOWN
+  const reports = useShowMore(person.reports, SHOWN)
+  const peers = useShowMore(colleagues, SHOWN)
   return (
     <>
       {person.manager && <PersonRow card={person.manager} role="Reports to" onPick={onPick} />}
-      {person.reports.slice(0, SHOWN).map((report) => (
+      {reports.shown.map((report) => (
         <PersonRow key={report.email} card={report} onPick={onPick} />
       ))}
-      {hidden > 0 && (
-        <ListRow interactive={false} muted title={`${pluralize(hidden, 'more report')}`} />
-      )}
-      {colleagues.slice(0, SHOWN).map((colleague) => (
+      <ShowMoreRow {...reports} singular="more report" />
+      {peers.shown.map((colleague) => (
         <PersonRow key={colleague.email} card={colleague} role="Same manager" onPick={onPick} />
       ))}
-      {colleagues.length > SHOWN && (
-        <ListRow
-          interactive={false}
-          muted
-          title={pluralize(colleagues.length - SHOWN, 'more colleague')}
-        />
-      )}
+      <ShowMoreRow {...peers} singular="more colleague" />
       {!person.manager && person.reports.length === 0 && (
         <ListRow interactive={false} muted title="No manager and nobody reports to them." />
       )}
