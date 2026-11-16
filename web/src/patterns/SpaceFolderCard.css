@@ -12,7 +12,6 @@
   --folder-tab-top: var(--folder-back);
   position: relative;
   isolation: isolate;
-  overflow: hidden;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -67,29 +66,21 @@
 
 .space-folder-card__sheets {
   position: absolute;
-  inset: 22px 0 -150px;
+  inset: 20px 0 -56px;
   display: block;
 }
 
 .space-folder-card__sheet,
 .space-folder-card__ghost {
   position: absolute;
-  top: 0;
+  top: var(--sheet-top, 18px);
   bottom: 0;
   left: 50%;
-  width: var(--sheet-w, 50%);
-  margin-left: calc(var(--sheet-w, 50%) / -2);
+  width: 66%;
+  margin-left: -33%;
   border-radius: 10px;
   transform-origin: 50% 100%;
   transition: transform 460ms var(--sheet-ease);
-}
-
-.space-folder-card__sheets[data-count='2'] {
-  --sheet-w: 40%;
-}
-
-.space-folder-card__sheets[data-count='3'] {
-  --sheet-w: 27.5%;
 }
 
 .space-folder-card__sheet {
@@ -97,7 +88,7 @@
   flex-direction: column;
   gap: 9px;
   overflow: hidden;
-  padding: 11px 12px;
+  padding: 10px 13px;
 }
 
 .space-folder-card__sheet[data-cover] {
@@ -112,20 +103,14 @@
 }
 
 .space-folder-card__sheet-title {
-  display: -webkit-box;
   overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
   color: var(--ds-text-primary);
-  font-size: var(--fs-12, 12px);
+  font-size: var(--fs-12-5, 12.5px);
   font-weight: var(--fw-600, 600);
-  line-height: 1.3;
+  line-height: 18px;
   letter-spacing: -0.005em;
-  overflow-wrap: anywhere;
-}
-
-.space-folder-card__sheets[data-count='1'] .space-folder-card__sheet-title {
-  font-size: var(--fs-13, 13px);
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .space-folder-card__sheet .page-sheet__lines {
@@ -137,19 +122,33 @@
 }
 
 .space-folder-card__sheets[data-count='2'] .space-folder-card__sheet[data-slot='0'] {
-  transform: translateX(-54%) rotate(-2deg);
+  --sheet-top: 6px;
+  z-index: 1;
+  transform: translateX(-8%) rotate(-1.5deg);
 }
 
 .space-folder-card__sheets[data-count='2'] .space-folder-card__sheet[data-slot='1'] {
-  transform: translateX(54%) translateY(4px) rotate(2deg);
+  --sheet-top: 38px;
+  z-index: 2;
+  transform: translateX(7%) rotate(0.75deg);
 }
 
 .space-folder-card__sheets[data-count='3'] .space-folder-card__sheet[data-slot='0'] {
-  transform: translateX(-108%) translateY(6px) rotate(-3deg);
+  --sheet-top: 0px;
+  z-index: 1;
+  transform: translateX(-11%) rotate(-1.5deg);
+}
+
+.space-folder-card__sheets[data-count='3'] .space-folder-card__sheet[data-slot='1'] {
+  --sheet-top: 31px;
+  z-index: 2;
+  transform: translateX(0%) rotate(1deg);
 }
 
 .space-folder-card__sheets[data-count='3'] .space-folder-card__sheet[data-slot='2'] {
-  transform: translateX(108%) translateY(6px) rotate(3deg);
+  --sheet-top: 62px;
+  z-index: 3;
+  transform: translateX(10%) rotate(-0.5deg);
 }
 
 .space-folder-card__ghost {
@@ -224,12 +223,16 @@
 }
 
 .space-folder-card__select {
-  left: 4px;
-  padding: 4px;
+  top: 4px;
+  left: 10px;
+  background: none;
+  box-shadow: none;
+  backdrop-filter: none;
 }
 
 .space-folder-card__actions {
-  right: 6px;
+  top: calc(var(--folder-tab) + 8px);
+  right: 8px;
   gap: 2px;
   padding: 2px;
 }
@@ -265,31 +268,31 @@
 :is(.index-card:hover, .index-card:focus-within)
   .space-folder-card__sheets[data-count='2']
   .space-folder-card__sheet[data-slot='0'] {
-  transform: translateX(-56%) translateY(-6px) rotate(-3deg);
+  transform: translateX(-12%) translateY(-6px) rotate(-3deg);
 }
 
 :is(.index-card:hover, .index-card:focus-within)
   .space-folder-card__sheets[data-count='2']
   .space-folder-card__sheet[data-slot='1'] {
-  transform: translateX(56%) translateY(-4px) rotate(3deg);
+  transform: translateX(11%) translateY(-4px) rotate(1.75deg);
 }
 
 :is(.index-card:hover, .index-card:focus-within)
   .space-folder-card__sheets[data-count='3']
   .space-folder-card__sheet[data-slot='0'] {
-  transform: translateX(-110%) translateY(-2px) rotate(-4deg);
+  transform: translateX(-15%) translateY(-6px) rotate(-3deg);
 }
 
 :is(.index-card:hover, .index-card:focus-within)
   .space-folder-card__sheets[data-count='3']
   .space-folder-card__sheet[data-slot='1'] {
-  transform: translateY(-8px);
+  transform: translateX(0%) translateY(-5px) rotate(2deg);
 }
 
 :is(.index-card:hover, .index-card:focus-within)
   .space-folder-card__sheets[data-count='3']
   .space-folder-card__sheet[data-slot='2'] {
-  transform: translateX(110%) translateY(-2px) rotate(4deg);
+  transform: translateX(13%) translateY(-4px) rotate(-1deg);
 }
 
 :is(.index-card:hover, .index-card:focus-within) .space-folder-card__ghost {
