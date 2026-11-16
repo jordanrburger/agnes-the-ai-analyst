@@ -39978,9 +39978,17 @@
             "title": "Depth",
             "type": "integer"
           },
+          "duplicates": {
+            "title": "Duplicates",
+            "type": "integer"
+          },
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "occurrence": {
+            "title": "Occurrence",
+            "type": "integer"
           },
           "parent": {
             "anyOf": [
@@ -40012,7 +40020,9 @@
           "depth",
           "text",
           "chars",
-          "truncated"
+          "truncated",
+          "duplicates",
+          "occurrence"
         ],
         "title": "ComposedOutlineBlock",
         "type": "object"
@@ -58496,6 +58506,10 @@
             ],
             "title": "Structure Unchanged"
           },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
           "taken": {
             "anyOf": [
               {
@@ -58538,7 +58552,8 @@
           "parts",
           "markup_unchanged",
           "text_changes",
-          "notice"
+          "notice",
+          "summary"
         ],
         "title": "EditReceipt",
         "type": "object"
@@ -58580,9 +58595,304 @@
             "title": "Note"
           },
           "ops": {
+            "description": "Edit operations, applied in order. Each item is one of the listed operations.",
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "description": "Replace text a reader sees; give exactly one of old or span",
+                  "examples": [
+                    {
+                      "new": "EMEA grew 6%",
+                      "old": "EMEA grew 4%",
+                      "op": "replace_text"
+                    }
+                  ],
+                  "properties": {
+                    "new": {
+                      "description": "Plain text that replaces it",
+                      "type": "string"
+                    },
+                    "old": {
+                      "description": "The text exactly as a reader sees it; it must occur once",
+                      "type": "string"
+                    },
+                    "op": {
+                      "const": "replace_text"
+                    }
+                  },
+                  "required": [
+                    "op",
+                    "old",
+                    "new"
+                  ],
+                  "title": "replace_text",
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "description": "Replace text a reader sees; give exactly one of old or span",
+                  "examples": [
+                    {
+                      "new": "Q3 revenue: $4.3M",
+                      "op": "replace_text",
+                      "span": "s14_3f2a9c0d1b7e"
+                    }
+                  ],
+                  "properties": {
+                    "new": {
+                      "description": "Plain text that replaces it",
+                      "type": "string"
+                    },
+                    "op": {
+                      "const": "replace_text"
+                    },
+                    "span": {
+                      "description": "A span id from artifact_outline of from_version",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "op",
+                    "span",
+                    "new"
+                  ],
+                  "title": "replace_text",
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "description": "Composed versions only: set the text of one block",
+                  "examples": [
+                    {
+                      "block_id": "b3",
+                      "op": "set_text",
+                      "text": "Q3 revenue: $4.3M"
+                    }
+                  ],
+                  "properties": {
+                    "block_id": {
+                      "description": "A block id from artifact_outline, such as b3",
+                      "type": "string"
+                    },
+                    "op": {
+                      "const": "set_text"
+                    },
+                    "text": {
+                      "description": "The block's new plain text",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "op",
+                    "block_id",
+                    "text"
+                  ],
+                  "title": "set_text",
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "description": "Composed versions only: add blocks after or before a block, or at the end",
+                  "examples": [
+                    {
+                      "after": "b3",
+                      "html": "<p>Next steps</p>",
+                      "op": "insert_block"
+                    }
+                  ],
+                  "properties": {
+                    "after": {
+                      "description": "A block id from artifact_outline, such as b3",
+                      "type": "string"
+                    },
+                    "before": {
+                      "description": "A block id from artifact_outline, such as b3",
+                      "type": "string"
+                    },
+                    "html": {
+                      "description": "The new block or blocks as tagged HTML",
+                      "type": "string"
+                    },
+                    "op": {
+                      "const": "insert_block"
+                    }
+                  },
+                  "required": [
+                    "op",
+                    "html"
+                  ],
+                  "title": "insert_block",
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "description": "Composed versions only: remove one block",
+                  "examples": [
+                    {
+                      "block_id": "b5",
+                      "op": "delete_block"
+                    }
+                  ],
+                  "properties": {
+                    "block_id": {
+                      "description": "A block id from artifact_outline, such as b3",
+                      "type": "string"
+                    },
+                    "op": {
+                      "const": "delete_block"
+                    }
+                  },
+                  "required": [
+                    "op",
+                    "block_id"
+                  ],
+                  "title": "delete_block",
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "description": "Composed versions only: replace one block",
+                  "examples": [
+                    {
+                      "block_id": "b3",
+                      "html": "<p class=\"lead\">New lead</p>",
+                      "op": "set_block"
+                    }
+                  ],
+                  "properties": {
+                    "block_id": {
+                      "description": "A block id from artifact_outline, such as b3",
+                      "type": "string"
+                    },
+                    "html": {
+                      "description": "The replacement block as HTML",
+                      "type": "string"
+                    },
+                    "op": {
+                      "const": "set_block"
+                    }
+                  },
+                  "required": [
+                    "op",
+                    "block_id",
+                    "html"
+                  ],
+                  "title": "set_block",
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "description": "Composed versions only: set one value inside a dataset",
+                  "examples": [
+                    {
+                      "dataset": "phases",
+                      "json_pointer": "/1/weeks",
+                      "op": "set_data",
+                      "value": 5
+                    }
+                  ],
+                  "properties": {
+                    "dataset": {
+                      "description": "A dataset name from artifact_outline",
+                      "type": "string"
+                    },
+                    "json_pointer": {
+                      "description": "A JSON pointer such as /1/weeks; /- appends to a list",
+                      "type": "string"
+                    },
+                    "op": {
+                      "const": "set_data"
+                    },
+                    "value": {
+                      "description": "Any JSON value"
+                    }
+                  },
+                  "required": [
+                    "op",
+                    "dataset",
+                    "json_pointer",
+                    "value"
+                  ],
+                  "title": "set_data",
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "description": "Composed versions only: replace or remove a whole dataset",
+                  "examples": [
+                    {
+                      "dataset": "phases",
+                      "json": [
+                        {
+                          "name": "Pilot",
+                          "weeks": 6
+                        }
+                      ],
+                      "op": "put_data"
+                    }
+                  ],
+                  "properties": {
+                    "dataset": {
+                      "description": "A dataset name",
+                      "type": "string"
+                    },
+                    "json": {
+                      "description": "The whole dataset as JSON; null removes it"
+                    },
+                    "op": {
+                      "const": "put_data"
+                    }
+                  },
+                  "required": [
+                    "op",
+                    "dataset",
+                    "json"
+                  ],
+                  "title": "put_data",
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "description": "Composed versions only: replace CSS or script text that occurs once",
+                  "examples": [
+                    {
+                      "new": "gap:2rem",
+                      "old": "gap:1rem",
+                      "op": "patch_part",
+                      "part": "design"
+                    }
+                  ],
+                  "properties": {
+                    "new": {
+                      "description": "The text that replaces it",
+                      "type": "string"
+                    },
+                    "old": {
+                      "description": "CSS or script text that occurs once in the part",
+                      "type": "string"
+                    },
+                    "op": {
+                      "const": "patch_part"
+                    },
+                    "part": {
+                      "enum": [
+                        "design",
+                        "behaviour"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "op",
+                    "new",
+                    "old",
+                    "part"
+                  ],
+                  "title": "patch_part",
+                  "type": "object"
+                }
+              ]
             },
             "maxItems": 50,
             "title": "Ops",
@@ -58591,8 +58901,18 @@
           "take": {
             "anyOf": [
               {
-                "additionalProperties": {
-                  "type": "integer"
+                "additionalProperties": false,
+                "description": "Composed versions only: copy parts from these versions, such as {\"design\": 30}",
+                "minProperties": 1,
+                "properties": {
+                  "behaviour": {
+                    "minimum": 1.0,
+                    "type": "integer"
+                  },
+                  "design": {
+                    "minimum": 1.0,
+                    "type": "integer"
+                  }
                 },
                 "type": "object"
               },
@@ -58600,7 +58920,6 @@
                 "type": "null"
               }
             ],
-            "description": "Composed versions only: copy the design and/or behaviour part from these versions, such as {\"design\": 30, \"behaviour\": 30}.",
             "title": "Take"
           }
         },
@@ -100015,12 +100334,61 @@
       },
       "OutlineSpan": {
         "properties": {
+          "after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "After"
+          },
+          "before": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Before"
+          },
           "chars": {
             "title": "Chars",
             "type": "integer"
           },
+          "duplicates": {
+            "title": "Duplicates",
+            "type": "integer"
+          },
+          "heading": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Heading"
+          },
           "id": {
             "title": "Id",
+            "type": "string"
+          },
+          "index": {
+            "title": "Index",
+            "type": "integer"
+          },
+          "occurrence": {
+            "title": "Occurrence",
+            "type": "integer"
+          },
+          "path": {
+            "title": "Path",
             "type": "string"
           },
           "text": {
@@ -100034,9 +100402,13 @@
         },
         "required": [
           "id",
+          "index",
           "text",
           "chars",
-          "truncated"
+          "truncated",
+          "path",
+          "duplicates",
+          "occurrence"
         ],
         "title": "OutlineSpan",
         "type": "object"
@@ -210247,7 +210619,7 @@
     },
     "/api/artifacts/{artifact_id}/edits": {
       "post": {
-        "description": "Apply edit operations to one version of an HTML artifact and publish the result as the new version.\n\nEditor access or an agent content grant. `ops` holds the operations; today the only one is\n`{\"op\": \"replace_text\", \"old\": ..., \"new\": ...}` or `{\"op\": \"replace_text\", \"span\": ..., \"new\": ...}` with a\nspan id from `GET .../versions/{n}/outline`. `old` is text exactly as a reader sees it and must match once\ninside one text node; text in scripts, styles, comments, attributes, the page title, form fields, templates\nand SVG is never changed, and every byte outside the matched text stays as it was. `from_version` (default\n`base_version`) is the version whose page is edited; `base_version` must be the newest version\n(`409 base_not_head`). A Markdown companion is patched the same way or the edit is refused with\n`409 companion_conflict`. Every success answers with a server receipt: the hashes of the page and the\ncompanion before and after, whether markup stayed byte for byte, the number of text changes and, when the\nhead is pinned elsewhere, the version readers still see. Retrying with the same `idempotency_key` returns\nthe first receipt; the same key with a different request answers `409 idempotency_conflict`. An unknown\noperation answers `422 unsupported_op` listing the supported ones. Answers\n`404 artifact_content_and_design_separation_disabled` while the switch is off.\n\nOn a composed version the operations also include `set_text {block_id, text}`, `insert_block {html, after?,\nbefore?}`, `delete_block {block_id}`, `set_block {block_id, html}`, `set_data {dataset, json_pointer, value}`,\n`put_data {dataset, json}` (`json: null` removes the dataset) and `patch_part {part: design|behaviour, old,\nnew}`; they apply in order. `take {design?: N, behaviour?: N}` copies those parts from version N first and is\nrefused with `422 take_incompatible` when they refer to blocks, datasets or components the content lacks.\nThe composed receipt adds `design_unchanged`, `behaviour_unchanged`, `structure_unchanged`, `data_changed`\nand per-part hashes. A locked look answers `409 look_locked` when the design or behaviour part would change.",
+        "description": "Apply edit operations to one version of an HTML artifact and publish the result as the new version.\n\nEditor access or an agent content grant. `ops` holds the operations, each typed in the schema; on a\nsingle HTML page the only one is `{\"op\": \"replace_text\", \"old\": ..., \"new\": ...}` or `{\"op\": \"replace_text\", \"span\": ..., \"new\": ...}` with a\nspan id from `GET .../versions/{n}/outline`. `old` is text exactly as a reader sees it and must match once\ninside one text node; text in scripts, styles, comments, attributes, the page title, form fields, templates\nand SVG is never changed, and every byte outside the matched text stays as it was. `from_version` (default\n`base_version`) is the version whose page is edited; `base_version` must be the newest version\n(`409 base_not_head`). A Markdown companion is patched the same way or the edit is refused with\n`409 companion_conflict`. Every success answers with a server receipt: the hashes of the page and the\ncompanion before and after, whether markup stayed byte for byte, the number of text changes and, when the\nhead is pinned elsewhere, the version readers still see. Retrying with the same `idempotency_key` returns\nthe first receipt; the same key with a different request answers `409 idempotency_conflict`. An unknown\noperation answers `422 unsupported_op` listing the supported ones; an operation with a missing or unknown\nfield answers `422 invalid_edit` with that operation's `required_fields`, `optional_fields` and one valid\n`example`. The receipt's `summary` is one sentence ready to quote and its `notice` names the render step\n(`POST /api/render-jobs`), because how the page looks is not checked. Answers\n`404 artifact_content_and_design_separation_disabled` while the switch is off.\n\nOn a composed version the operations also include `set_text {block_id, text}`, `insert_block {html, after?,\nbefore?}`, `delete_block {block_id}`, `set_block {block_id, html}`, `set_data {dataset, json_pointer, value}`,\n`put_data {dataset, json}` (`json: null` removes the dataset) and `patch_part {part: design|behaviour, old,\nnew}`; they apply in order. `take {design?: N, behaviour?: N}` copies those parts from version N first and is\nrefused with `422 take_incompatible` when they refer to blocks, datasets or components the content lacks.\nThe composed receipt adds `design_unchanged`, `behaviour_unchanged`, `structure_unchanged`, `data_changed`\nand per-part hashes. A locked look answers `409 look_locked` when the design or behaviour part would change.",
         "operationId": "create_edit_api_artifacts__artifact_id__edits_post",
         "parameters": [
           {
@@ -214995,7 +215367,7 @@
     },
     "/api/artifacts/{artifact_id}/versions/{number}/outline": {
       "get": {
-        "description": "The editable text spans of one version of an HTML artifact, paged.\n\nAny reader. The spans are in `data`, paged with `limit` and the opaque `next_cursor` while `has_more` is true\n(`400 invalid_cursor` for a cursor this outline did not issue). Each span is the text of one text node as a reader sees it (trimmed, at most 300 characters\nshown, `truncated` when longer) with an opaque `id` that `POST .../edits` accepts as\n`{\"op\": \"replace_text\", \"span\": id, \"new\": ...}`. Span ids belong to this version's exact page and are\nrefused for any other. Text in scripts, styles, comments, attributes, the page title, form fields,\ntemplates and SVG is not listed. A Markdown version answers `409 not_an_html_version`. Answers\n`404 artifact_content_and_design_separation_disabled` while the switch is off.\n\nA composed version answers `kind: \"composed\"` instead: its blocks with ids, tag, parent and a text preview,\nits datasets with name, hash, size and column schema, its design, behaviour and content parts with hashes,\nand the state of the look lock, with the blocks paged in `data` like the spans (`limit`, `cursor`).",
+        "description": "The editable text spans of one version of an HTML artifact, paged.\n\nAny reader. The spans are in `data`, paged with `limit` and the opaque `next_cursor` while `has_more` is true\n(`400 invalid_cursor` for a cursor this outline did not issue). Each span is the text of one text node as a reader sees it (trimmed, at most 300 characters\nshown, `truncated` when longer) with an opaque `id` that `POST .../edits` accepts as\n`{\"op\": \"replace_text\", \"span\": id, \"new\": ...}`. Span ids belong to this version's exact page and are\nrefused for any other. Each span also says where it is: `index` (its place in reading order), `path`\n(the enclosing elements, nearest last, such as `body > div.card > p`), `heading` (the text of the nearest\nheading before it), and `duplicates` with `occurrence` (how many spans have the same text and which one this\nis); a span whose text repeats also carries `before` and `after`, the end of the previous span's text and\nthe start of the next one's. Text in scripts, styles, comments, attributes, the page title, form fields,\ntemplates and SVG is not listed. A Markdown version answers `409 not_an_html_version`. Answers\n`404 artifact_content_and_design_separation_disabled` while the switch is off.\n\nA composed version answers `kind: \"composed\"` instead: its blocks with ids, tag, parent, a text preview and\n`duplicates` with `occurrence` for repeated text,\nits datasets with name, hash, size and column schema, its design, behaviour and content parts with hashes,\nand the state of the look lock, with the blocks paged in `data` like the spans (`limit`, `cursor`).",
         "operationId": "version_outline_api_artifacts__artifact_id__versions__number__outline_get",
         "parameters": [
           {

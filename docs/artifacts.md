@@ -7132,17 +7132,34 @@ so a page whose design a person approved drifts every time its text is corrected
 `from_version`, the version whose page is edited; an older version is edited directly and published as the new head,
 so bringing back an older design with corrected text needs no restore step. Agnes publishes one new version through
 `submit_version` (with `inherit_design`, metadata from the newest version) or nothing. Further operations are added to
-the same request; an unknown `op` is `422 unsupported_op` naming the supported ones.
+the same request; an unknown `op` is `422 unsupported_op` naming the supported ones. The operation contract lives
+in `src/artifacts/edit_ops.py`: per operation its required and optional fields and one example. The REST request
+model and the MCP tool publish it as a typed JSON schema (`ops` items are an `anyOf` keyed on the `op` constant, with
+`additionalProperties: false`; `anyOf` rather than `oneOf` because more model providers accept it), the MCP tool
+lists every operation with its example in the short description because web chat has no `tool_docs`, and an
+operation with a missing or unknown field is `422 invalid_edit` carrying `required_fields`, `optional_fields` and
+`example`. Validation itself is unchanged: the schema describes what `validate` accepts and a test checks every
+example against it.
 
 - **Outline.** `GET /api/artifacts/{id}/versions/{n}/outline` (CLI `agnes artifact outline`, MCP `artifact_outline`,
   any reader, paged in the standard `data`/`has_more`/`next_cursor` envelope) lists the editable text spans of a
   version: the trimmed decoded text of each text node the scanner
   accepts, with an opaque id derived from the page's hash and the node's position, so an id is refused on any other
-  version (`409 span_not_found`).
+  version (`409 span_not_found`). Each span also carries where it sits, so an agent can tell two spans with the same
+  text apart without downloading the page: `index` (reading order), `path` (the last four enclosing elements as
+  `tag#id.firstclass`, letters, digits, `-` and `_` only, so it needs no untrusted-content fence), `heading` (the text
+  of the nearest heading before it), `duplicates` and `occurrence`, and for repeated text `before` and `after`
+  (40 characters of the neighbouring spans). The scanner keeps a stack of open elements for this (void elements are
+  not pushed, an open `p` closes at a block element, `li`/`p`/`td` and their siblings close each other, at most 256
+  deep); it is a reading aid and plays no part in matching or verification. The MCP tool fences `heading`, `before`
+  and `after` like `text`. A composed outline adds `duplicates` and `occurrence` to its blocks.
 - **Receipt.** Every success, and every replay, answers with a server receipt: the published version, `from_version`,
   `base_version`, the hashes of the page and the companion before and after, `markup_unchanged` (the markup outside the
   text nodes compared after the re-scan), the number of text changes and the version readers still see when the head
-  is pinned. Agents report the receipt and claim nothing beyond it. It is stored with the idempotency receipt.
+  is pinned. Agents report the receipt and claim nothing beyond it. It is stored with the idempotency receipt. The
+  answer adds `summary`, one sentence to quote as it is (`v7 from v6: 2 text changes, markup unchanged; the look was
+  not checked.`), and its `notice` names the render step (`artifact_render`, CLI `agnes render ID --version N`),
+  because agents otherwise checked the look by other means or not at all.
 
 - **Who.** `ArtifactContentAccess.require_edit` (Editors, admins and agents with an explicit content grant and their
   own read access, plus any reader for the outline), checked before planning and again inside the publish transaction with the artifact row locked,
@@ -7168,7 +7185,9 @@ the same request; an unknown `op` is `422 unsupported_op` naming the supported o
   of the companion as the Markdown renderer reads it (`make_markdown(sized_images=True, math=True)`), not counting text
   inside inline HTML elements such as `<script>` or `<span>`, and the companion parsed after the
   change must have the same structure (tokens, attributes, link references) with only that text changed. `new`
-  is escaped for Markdown, more strictly when the plain escaping would change the structure. Anything else is
+  is tried first as it is and then with backslash escapes, so `A & B` stays readable in `source.md`; when no such
+  form passes the structure check, or the readable forms together fail, the whole patch falls back to entity
+  escaping, then to the strict escaping. Anything else is
   `409 companion_conflict` and nothing is published, because `agent_text()` prefers the companion and a stale one would
   tell the next agent the old text.
 - **Retries.** The idempotency key is hashed with the actor, the agent and the artifact; each attempt reserves its

@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import html
 import re
+from collections import Counter
 from dataclasses import dataclass
 from typing import Any
 
@@ -14,6 +15,7 @@ from src.artifacts.text_scan import TextNode, TextScan, scan_text
 MAX_CANDIDATES = 5
 SEARCH_CAP = 100
 CONTEXT_CHARS = 40
+CONTEXT_HEADING_CHARS = 120
 SPAN_TEXT_CHARS = 300
 _HTML_SPACE = " \t\n\f\r"
 _SPAN_ID = re.compile(r"s([0-9]+)_([0-9a-f]{12})")
@@ -216,23 +218,43 @@ def outline(document: str, cursor: str | None, limit: int) -> dict[str, Any]:
         raise ArtifactError("invalid_cursor", 400, "the cursor is not one this outline issued") from exc
     scan = _scan(document)
     digest = hashlib.sha256(document.encode("utf-8")).hexdigest()
-    spans: list[dict[str, Any]] = []
-    total = 0
+    listed: list[tuple[TextNode, str]] = []
     for node in scan.nodes:
         lead, end = _trimmed(node)
-        if end == lead:
+        if end != lead:
+            listed.append((node, node.decoded[lead:end]))
+    total = len(listed)
+    counts = Counter(text for _, text in listed)
+    seen: Counter[str] = Counter()
+    headings: dict[int, str] = {}
+    current: str | None = None
+    spans: list[dict[str, Any]] = []
+    for position, (node, text) in enumerate(listed):
+        seen[text] += 1
+        heading = current
+        if node.heading is not None:
+            known = headings.get(node.heading, "")
+            if len(known) < CONTEXT_HEADING_CHARS:
+                headings[node.heading] = f"{known} {text}".strip()
+            current = headings[node.heading]
+            heading = next((value for key, value in reversed(headings.items()) if key != node.heading), None)
+        if not offset <= position < offset + limit:
             continue
-        if offset <= total < offset + limit:
-            text = node.decoded[lead:end]
-            spans.append(
-                {
-                    "id": span_id(digest, node),
-                    "text": text[:SPAN_TEXT_CHARS],
-                    "chars": len(text),
-                    "truncated": len(text) > SPAN_TEXT_CHARS,
-                }
-            )
-        total += 1
+        span: dict[str, Any] = {
+            "id": span_id(digest, node),
+            "index": position,
+            "text": text[:SPAN_TEXT_CHARS],
+            "chars": len(text),
+            "truncated": len(text) > SPAN_TEXT_CHARS,
+            "path": " > ".join(node.path),
+            "heading": heading[:CONTEXT_HEADING_CHARS] if heading else None,
+            "duplicates": counts[text],
+            "occurrence": seen[text],
+        }
+        if counts[text] > 1:
+            span["before"] = listed[position - 1][1][-CONTEXT_CHARS:] if position > 0 else None
+            span["after"] = listed[position + 1][1][:CONTEXT_CHARS] if position + 1 < total else None
+        spans.append(span)
     after = offset + len(spans)
     more = after < total
     return {

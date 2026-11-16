@@ -1,15 +1,16 @@
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, WithJsonSchema
 
 from app.api.artifacts import _actor, _require_owner, _require_read, _service, _translate
 from app.artifacts.access import human_id, require_artifacts_enabled
 from app.auth.dependencies import get_current_user
 from src.artifacts.artifact_edit import MAX_KEY_CHARS, MAX_OPS, MAX_OUTLINE_LIMIT
 from src.artifacts.composed_publish import MAX_PART_PAGE_CHARS, PART_PAGE_CHARS
+from src.artifacts.edit_ops import ops_schema, take_schema
 from src.artifacts.errors import ArtifactError
 from src.audit_helpers import log_safe
 
@@ -37,14 +38,10 @@ router = APIRouter(
 class EditRequest(BaseModel):
     base_version: int = Field(ge=1)
     from_version: int | None = Field(default=None, ge=1)
-    ops: list[dict[str, Any]] = Field(max_length=MAX_OPS)
+    ops: Annotated[list[dict[str, Any]], WithJsonSchema(ops_schema())] = Field(max_length=MAX_OPS)
     idempotency_key: str = Field(min_length=1, max_length=MAX_KEY_CHARS)
     note: str | None = None
-    take: dict[str, int] | None = Field(
-        default=None,
-        description="Composed versions only: copy the design and/or behaviour part from these versions, "
-        'such as {"design": 30, "behaviour": 30}.',
-    )
+    take: Annotated[dict[str, int] | None, WithJsonSchema(take_schema())] = None
 
 
 class PartHashes(BaseModel):
@@ -95,6 +92,7 @@ class EditReceipt(BaseModel):
     taken: dict[str, int] | None = None
     against_base: AgainstBase | None = None
     warnings: list[str] | None = None
+    summary: str
 
 
 class EditResult(BaseModel):
@@ -108,9 +106,16 @@ class EditResult(BaseModel):
 
 class OutlineSpan(BaseModel):
     id: str
+    index: int
     text: str
     chars: int
     truncated: bool
+    path: str
+    heading: str | None = None
+    before: str | None = None
+    after: str | None = None
+    duplicates: int
+    occurrence: int
 
 
 class VersionOutline(BaseModel):
@@ -133,6 +138,8 @@ class ComposedOutlineBlock(BaseModel):
     chars: int
     truncated: bool
     dataset: str | None = None
+    duplicates: int
+    occurrence: int
 
 
 class OutlineDataset(BaseModel):
@@ -200,8 +207,8 @@ class LockResult(LookLock):
 def create_edit(body: EditRequest, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
     """Apply edit operations to one version of an HTML artifact and publish the result as the new version.
 
-    Editor access or an agent content grant. `ops` holds the operations; today the only one is
-    `{"op": "replace_text", "old": ..., "new": ...}` or `{"op": "replace_text", "span": ..., "new": ...}` with a
+    Editor access or an agent content grant. `ops` holds the operations, each typed in the schema; on a
+    single HTML page the only one is `{"op": "replace_text", "old": ..., "new": ...}` or `{"op": "replace_text", "span": ..., "new": ...}` with a
     span id from `GET .../versions/{n}/outline`. `old` is text exactly as a reader sees it and must match once
     inside one text node; text in scripts, styles, comments, attributes, the page title, form fields, templates
     and SVG is never changed, and every byte outside the matched text stays as it was. `from_version` (default
@@ -211,7 +218,10 @@ def create_edit(body: EditRequest, ctx: Any = Depends(_require_read), svc: Any =
     companion before and after, whether markup stayed byte for byte, the number of text changes and, when the
     head is pinned elsewhere, the version readers still see. Retrying with the same `idempotency_key` returns
     the first receipt; the same key with a different request answers `409 idempotency_conflict`. An unknown
-    operation answers `422 unsupported_op` listing the supported ones. Answers
+    operation answers `422 unsupported_op` listing the supported ones; an operation with a missing or unknown
+    field answers `422 invalid_edit` with that operation's `required_fields`, `optional_fields` and one valid
+    `example`. The receipt's `summary` is one sentence ready to quote and its `notice` names the render step
+    (`POST /api/render-jobs`), because how the page looks is not checked. Answers
     `404 artifact_content_and_design_separation_disabled` while the switch is off.
 
     On a composed version the operations also include `set_text {block_id, text}`, `insert_block {html, after?,
@@ -283,11 +293,16 @@ def version_outline(
     (`400 invalid_cursor` for a cursor this outline did not issue). Each span is the text of one text node as a reader sees it (trimmed, at most 300 characters
     shown, `truncated` when longer) with an opaque `id` that `POST .../edits` accepts as
     `{"op": "replace_text", "span": id, "new": ...}`. Span ids belong to this version's exact page and are
-    refused for any other. Text in scripts, styles, comments, attributes, the page title, form fields,
+    refused for any other. Each span also says where it is: `index` (its place in reading order), `path`
+    (the enclosing elements, nearest last, such as `body > div.card > p`), `heading` (the text of the nearest
+    heading before it), and `duplicates` with `occurrence` (how many spans have the same text and which one this
+    is); a span whose text repeats also carries `before` and `after`, the end of the previous span's text and
+    the start of the next one's. Text in scripts, styles, comments, attributes, the page title, form fields,
     templates and SVG is not listed. A Markdown version answers `409 not_an_html_version`. Answers
     `404 artifact_content_and_design_separation_disabled` while the switch is off.
 
-    A composed version answers `kind: "composed"` instead: its blocks with ids, tag, parent and a text preview,
+    A composed version answers `kind: "composed"` instead: its blocks with ids, tag, parent, a text preview and
+    `duplicates` with `occurrence` for repeated text,
     its datasets with name, hash, size and column schema, its design, behaviour and content parts with hashes,
     and the state of the look lock, with the blocks paged in `data` like the spans (`limit`, `cursor`).
     """
@@ -339,7 +354,7 @@ def read_part(
                 "not_composed",
                 409,
                 f"v{number} is not a composed version; it has no parts",
-                hint="read the page with artifact_outline or the artifact itself",
+                hint="list its text with artifact_outline (CLI: agnes artifact outline) or read the artifact itself",
             )
         svc.charge_export(pub["id"], svc._actor_key(_actor(user, level=level)), once_per=f"part:{number}:{part}:{name}")
         return {"artifact_id": pub["id"], "version": number, **composed.part(loaded, part, name, offset, limit)}

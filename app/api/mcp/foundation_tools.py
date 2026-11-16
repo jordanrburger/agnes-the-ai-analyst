@@ -35,10 +35,11 @@ from urllib.parse import quote, urlencode
 import httpx
 from mcp.server.lowlevel.server import Server as LowLevelServer
 from mcp.server.mcpserver import MCPServer
-from pydantic import Field
+from pydantic import Field, WithJsonSchema
 
 from app.api.mcp.monitoring_tools import MONITORING_TOOL_NAMES, register_monitoring_tools
 from app.switches import get_switch
+from src.artifacts import edit_ops
 from src.artifacts.recent_opens import PRIVATE_HISTORY_TOOL_NAMES
 from src.data_apps import tables as data_app_tables
 from src.data_apps.files import MCP_UPLOAD_MAX_BYTES
@@ -62,6 +63,9 @@ from src.mcp_tooling import (
 from src.models.issue_reports import ISSUE_STATUS_ACTIVE
 
 logger = logging.getLogger(__name__)
+
+_ArtifactEditOps = Annotated[list[dict[str, Any]], WithJsonSchema(edit_ops.ops_schema())]
+_ArtifactEditTake = Annotated[dict[str, int] | None, WithJsonSchema(edit_ops.take_schema())]
 
 
 @functools.cache
@@ -17414,15 +17418,15 @@ def register_foundation_tools(
     async def artifact_edit(
         artifact_id: str,
         base_version: int,
-        ops: list[dict],
+        ops: _ArtifactEditOps,
         idempotency_key: str,
         from_version: int | None = None,
         note: str | None = None,
-        take: dict[str, int] | None = None,
+        take: _ArtifactEditTake = None,
     ) -> dict:
-        """Apply edit operations to one version of an HTML artifact and publish the result as its new version, as an Editor or explicitly granted agent.
+        """Apply edit operations to one version of an HTML artifact and publish the result as its new version, as an Editor or explicitly granted agent. Each item of ops is one object whose op field names the operation, with exactly these fields: replace_text {"op": "replace_text", "old": "EMEA grew 4%", "new": "EMEA grew 6%"} or {"op": "replace_text", "span": "s14_3f2a9c0d1b7e", "new": "Q3 revenue: $4.3M"} (old is the text as a reader sees it, span an id from artifact_outline); on a composed version also set_text {"op": "set_text", "block_id": "b3", "text": "Q3 revenue: $4.3M"}, insert_block {"op": "insert_block", "html": "<p>Next steps</p>", "after": "b3"} (or "before"), delete_block {"op": "delete_block", "block_id": "b5"}, set_block {"op": "set_block", "block_id": "b3", "html": "<p>New lead</p>"}, set_data {"op": "set_data", "dataset": "phases", "json_pointer": "/1/weeks", "value": 5}, put_data {"op": "put_data", "dataset": "phases", "json": [...]} and patch_part {"op": "patch_part", "part": "design", "old": "gap:1rem", "new": "gap:2rem"}. base_version is the newest version; take {"design": N, "behaviour": N} copies those parts from version N. Quote the answer's receipt.summary verbatim, then check the look with artifact_render (artifact_id, version = published_version) and report its outcome and every error it lists.
 
-        ops is a list of operations. Today the only one is replace_text:
+        ops is a list of operations. On a single HTML page the only one is replace_text:
         {"op": "replace_text", "old": TEXT, "new": TEXT}, where old is the text
         exactly as a reader sees it and must occur once inside one element's
         text, or {"op": "replace_text", "span": ID, "new": TEXT} with a span id
@@ -17435,10 +17439,14 @@ def register_foundation_tools(
         companion_conflict and nothing is published: tell the person, never
         fall back to a full rewrite on your own. The answer carries a server
         receipt: hashes of the page and the companion before and after,
-        markup_unchanged, text_changes, pinned_head and a notice. Report the
-        receipt and claim nothing beyond it; how the page looks was not
-        checked. Retrying with the same idempotency_key returns the first
-        receipt. Mirrors POST /api/artifacts/{id}/edits.
+        markup_unchanged, text_changes, pinned_head, a notice and a summary
+        sentence. Quote the summary verbatim and claim nothing beyond the
+        receipt; how the page looks was not checked until you run
+        artifact_render on the published version. An operation with a missing
+        or unknown field is refused with invalid_edit naming that operation's
+        required_fields, optional_fields and one valid example. Retrying with
+        the same idempotency_key returns the first receipt. Mirrors
+        POST /api/artifacts/{id}/edits.
 
         On a composed version (artifact_outline answers kind "composed") the
         operations also include {"op": "set_text", "block_id", "text"},
@@ -17522,10 +17530,15 @@ def register_foundation_tools(
 
     @tool(read_only=True, title="Read The Editable Text Of An Artifact Version")
     async def artifact_outline(artifact_id: str, version: int, cursor: str | None = None, limit: int = 200) -> dict:
-        """List the editable text spans of one version of an HTML artifact, paged; any reader.
+        """List the editable text spans of one version of an HTML artifact, paged, each with where it sits on the page; any reader. Pass a span id to artifact_edit as {"op": "replace_text", "span": ID, "new": TEXT}; when two spans have the same text, tell them apart by path, heading, before and after.
 
-        A composed version answers kind "composed": its blocks with ids and
-        a text preview in data (paged the same way), its datasets with names,
+        Each span carries index (reading order), path (the enclosing
+        elements, nearest last, such as body > div.card > p), heading (the
+        nearest heading before it), duplicates and occurrence (how many spans
+        share its text and which one this is) and, for repeated text, before
+        and after (the end of the previous span and the start of the next).
+        A composed version answers kind "composed": its blocks with ids, a
+        text preview, duplicates and occurrence in data (paged the same way), its datasets with names,
         sizes and columns, its parts with hashes and the look lock. Every
         text preview is fenced as untrusted author content. Otherwise, for a
         single HTML page:
@@ -17549,8 +17562,15 @@ def register_foundation_tools(
 
         result = _artifact_page_data(body)
         result["data"] = [
-            {**item, "text": fence_untrusted(item["text"])}
-            if isinstance(item, dict) and isinstance(item.get("text"), str)
+            {
+                **item,
+                **{
+                    key: fence_untrusted(item[key])
+                    for key in ("text", "heading", "before", "after")
+                    if isinstance(item.get(key), str)
+                },
+            }
+            if isinstance(item, dict)
             else item
             for item in result.get("data") or []
         ]

@@ -13,6 +13,20 @@ _CHARREF = re.compile(r"&(#[0-9]+;?|#[xX][0-9a-fA-F]+;?|[^\t\n\f <&#;]{1,32};?)"
 _SKIPPED = _RAW_TEXT | {"noscript"}
 _REFUSED = frozenset({"plaintext"})
 _FORM_CONTROLS = frozenset({"select", "option", "optgroup", "datalist", "button"})
+_VOID = frozenset(
+    {"area", "base", "br", "col", "embed", "hr", "img", "input", "keygen", "link", "meta", "param", "source"}
+    | {"track", "wbr"}
+)
+_SIBLINGS = frozenset({"p", "li", "dt", "dd", "tr", "td", "th"})
+_HEADINGS = frozenset({"h1", "h2", "h3", "h4", "h5", "h6"})
+_CLOSES_P = _HEADINGS | frozenset(
+    {"address", "article", "aside", "blockquote", "details", "div", "dl", "fieldset", "figure", "footer", "form"}
+    | {"header", "hr", "main", "menu", "nav", "ol", "pre", "section", "table", "ul"}
+)
+_LABEL_PART = re.compile(r"[^A-Za-z0-9_-]+")
+_LABEL_CHARS = 32
+MAX_OPEN_ELEMENTS = 256
+PATH_DEPTH = 4
 _ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
 _C1 = {number: bytes([number]).decode("cp1252", errors="ignore") for number in range(0x80, 0xA0)}
 
@@ -42,6 +56,8 @@ class TextNode:
     offset: int
     units: list[Unit] = field(default_factory=list)
     unit_starts: list[int] = field(default_factory=list)
+    path: tuple[str, ...] = ()
+    heading: int | None = None
 
     def source_at(self, index: int) -> int | None:
         if not self.units:
@@ -167,6 +183,39 @@ def _skip_raw(text: str, name: str, end: int) -> tuple[int, int]:
     return closing.start(), after
 
 
+def _label(name: str, attributes: list[tuple[str, str | None, int, int]]) -> str:
+    values = {key: value or "" for key, value, _, _ in attributes}
+    label = _LABEL_PART.sub("", name)[:_LABEL_CHARS] or "element"
+    ident = _LABEL_PART.sub("", values.get("id", ""))[:_LABEL_CHARS]
+    if ident:
+        label += f"#{ident}"
+    classes = values.get("class", "").split()
+    first = _LABEL_PART.sub("", classes[0])[:_LABEL_CHARS] if classes else ""
+    if first:
+        label += f".{first}"
+    return label
+
+
+def _open(
+    elements: list[tuple[str, str, int]], name: str, attributes: list[tuple[str, str | None, int, int]], at: int
+) -> None:
+    if elements and elements[-1][0] == "p" and name in _CLOSES_P:
+        elements.pop()
+    if name in _VOID:
+        return
+    if name in _SIBLINGS and elements and elements[-1][0] == name:
+        elements.pop()
+    if len(elements) < MAX_OPEN_ELEMENTS:
+        elements.append((name, _label(name, attributes), at))
+
+
+def _close(elements: list[tuple[str, str, int]], name: str) -> None:
+    for position in range(len(elements) - 1, -1, -1):
+        if elements[position][0] == name:
+            del elements[position:]
+            return
+
+
 def scan_text(text: str) -> TextScan:
     nodes: list[TextNode] = []
     pieces: list[str] = []
@@ -177,13 +226,27 @@ def scan_text(text: str) -> TextScan:
     template = 0
     template_marks: list[int] = []
     controls: list[str] = []
+    elements: list[tuple[str, str, int]] = []
 
     def emit(stop: int) -> None:
         nonlocal offset
         if stop <= run or foreign or template or controls:
             return
         decoded, units = _decode(text, run, stop)
-        nodes.append(TextNode(len(nodes), run, stop, decoded, offset, units, [unit.decoded_start for unit in units]))
+        heading = next((start for name, _, start in reversed(elements) if name in _HEADINGS), None)
+        nodes.append(
+            TextNode(
+                len(nodes),
+                run,
+                stop,
+                decoded,
+                offset,
+                units,
+                [unit.decoded_start for unit in units],
+                tuple(label for _, label, _ in elements[-PATH_DEPTH:]),
+                heading,
+            )
+        )
         pieces.append(decoded)
         offset += len(decoded) + len(SEPARATOR)
 
@@ -231,6 +294,7 @@ def scan_text(text: str) -> TextScan:
             emit(lt)
             _, _, _, end = _parse_tag(text, lt)
             name = _name(text, lt, True)
+            inside_foreign = bool(foreign)
             if foreign:
                 if name not in foreign:
                     raise NotConvertible(f"a closing </{name}> that does not match an open element inside svg or math")
@@ -241,13 +305,15 @@ def scan_text(text: str) -> TextScan:
                     del controls[template_marks.pop() :]
             elif name in _FORM_CONTROLS and name in controls:
                 del controls[len(controls) - 1 - controls[::-1].index(name) :]
+            if not inside_foreign:
+                _close(elements, name)
             cursor = run = end
             continue
         if not (following.isascii() and following.isalpha()):
             cursor = lt + 1
             continue
         emit(lt)
-        _, _, _, end = _parse_tag(text, lt)
+        _, _, attributes, end = _parse_tag(text, lt)
         name = _name(text, lt, False)
         cursor = run = end
         if name in _REFUSED:
@@ -271,5 +337,6 @@ def scan_text(text: str) -> TextScan:
             template_marks.append(len(controls))
         elif name in _FORM_CONTROLS and not closed:
             controls.append(name)
+        _open(elements, name, attributes, lt)
     emit(len(text))
     return TextScan(nodes, SEPARATOR.join(pieces))

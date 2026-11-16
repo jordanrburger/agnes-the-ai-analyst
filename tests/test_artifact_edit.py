@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import pytest
 
-from src.artifacts.errors import ArtifactError
 from src.artifacts.artifact_edit import validate
+from src.artifacts.errors import ArtifactError
 from src.artifacts.text_edit import Planned, Replacement, outline, plan
 
 
@@ -228,3 +228,154 @@ def test_companion_raw_text_elements_stay_open_until_their_own_closing_tag():
     ):
         refused = _refused("<p>target_name</p>", [("target_name", "changed_name")], companion)
         assert (refused.code, refused.extra["reason"]) == ("companion_conflict", "unsupported"), companion
+
+
+def test_outline_spans_say_where_they_are_so_repeated_text_can_be_told_apart():
+    document = (
+        '<body><h1>Plán pilotu</h1><div class="card" id="box"><p>Pilot trvá šest týdnů.<p>Více informací</div>'
+        "<h2>Rozpočet <b>&amp;</b> cíle</h2><p>Více informací</p><svg><text>Nic</text></svg></body>"
+    )
+
+    spans = {span["index"]: span for span in outline(document, None, 50)["data"]}
+
+    assert [spans[i]["text"] for i in sorted(spans)] == [
+        "Plán pilotu",
+        "Pilot trvá šest týdnů.",
+        "Více informací",
+        "Rozpočet",
+        "&",
+        "cíle",
+        "Více informací",
+    ]
+    inside, below = spans[2], spans[6]
+    assert (inside["path"], inside["heading"], inside["duplicates"], inside["occurrence"]) == (
+        "body > div#box.card > p",
+        "Plán pilotu",
+        2,
+        1,
+    )
+    assert (inside["before"], inside["after"]) == ("Pilot trvá šest týdnů.", "Rozpočet")
+    assert (below["path"], below["heading"], below["occurrence"], below["after"]) == (
+        "body > p",
+        "Rozpočet & cíle",
+        2,
+        None,
+    )
+    assert spans[1]["duplicates"] == 1 and "before" not in spans[1]
+    second_page = outline(document, outline(document, None, 2)["next_cursor"], 2)["data"]
+    assert (second_page[0]["index"], second_page[0]["before"]) == (2, "Pilot trvá šest týdnů.")
+
+
+def test_a_bad_operation_is_answered_with_its_fields_and_one_valid_example():
+    from src.artifacts.edit_ops import EXAMPLES
+
+    for item, op in (
+        ({"op": "replace_text", "find": "a", "replace": "b"}, "replace_text"),
+        ({"op": "replace_text", "new": "b"}, "replace_text"),
+        ({"op": "set_text", "block_id": "b3", "new": "x"}, "set_text"),
+        ({"op": "set_data", "dataset": "phases", "value": 5}, "set_data"),
+    ):
+        with pytest.raises(ArtifactError) as refused:
+            validate([item], "key", None, 1, None)
+        assert (refused.value.code, refused.value.status) == ("invalid_edit", 422), item
+        assert refused.value.extra["example"] == EXAMPLES[op] and refused.value.extra["op"] == op
+        assert "for example" in refused.value.message and op in refused.value.message
+
+
+def test_every_operation_in_the_schema_is_one_the_server_accepts_with_its_own_fields():
+    from src.artifacts.edit_ops import FIELDS, SUPPORTED_OPS, ops_schema
+
+    branches = ops_schema()["items"]["anyOf"]
+
+    assert sorted({branch["properties"]["op"]["const"] for branch in branches}) == sorted(SUPPORTED_OPS)
+    for branch in branches:
+        op = branch["properties"]["op"]["const"]
+        required, optional = FIELDS[op]
+        assert branch["additionalProperties"] is False
+        assert set(branch["properties"]) - {"op"} <= required | optional
+        assert set(branch["required"]) - {"op"} >= required
+        for example in branch["examples"]:
+            assert validate([example], "key", None, 1, None)[0][0]["op"] == op
+
+
+def test_the_mcp_edit_tool_publishes_the_typed_operations_and_lists_them_in_its_description():
+    from app.api import mcp_http
+    from src.artifacts.edit_ops import SUPPORTED_OPS, ops_schema
+
+    tool = {t.name: t for t in mcp_http.mcp._tool_manager.list_tools()}["artifact_edit"]
+
+    assert tool.parameters["properties"]["ops"]["items"] == ops_schema()["items"]
+    assert all(f'"op": "{op}"' in tool.description for op in SUPPORTED_OPS)
+    assert "artifact_render" in tool.description
+
+
+def test_the_receipt_summary_states_what_changed_and_that_the_look_was_not_checked():
+    from src.artifacts.artifact_edit import receipt_summary
+
+    page = {
+        "version": 7,
+        "from_version": 6,
+        "text_changes": 2,
+        "markup_unchanged": True,
+        "parts": {"companion": {"state": "patched"}},
+        "pinned_head": 5,
+    }
+    composed = {
+        "version": 12,
+        "from_version": 11,
+        "text_changes": 0,
+        "kind": "composed",
+        "design_unchanged": True,
+        "behaviour_unchanged": True,
+        "structure_unchanged": False,
+        "data_changed": ["phases"],
+    }
+
+    assert receipt_summary(page) == (
+        "v7 from v6: 2 text changes, markup unchanged, Markdown companion patched; the look was not checked; "
+        "readers still see v5."
+    )
+    assert receipt_summary(composed) == (
+        "v12 from v11: 0 text changes, design unchanged, behaviour unchanged, structure changed, "
+        "data changed: phases; the look was not checked."
+    )
+
+
+def test_the_companion_keeps_new_text_readable_where_markdown_allows_it():
+    companion = "# Plán pilotu\n\nPilot trvá šest týdnů.\n"
+
+    plain = _plan("<h1>Plán pilotu</h1>", companion, [("Plán pilotu", "Plán A & B")]).companion
+    markup = _plan("<h1>Plán pilotu</h1>", companion, [("Plán pilotu", "Plán & cíle <pilotu>")]).companion
+
+    assert plain.splitlines()[0] == "# Plán A & B"
+    assert markup.splitlines()[0] == "# Plán \\& cíle \\<pilotu\\>"
+
+
+def test_outline_without_a_version_lists_the_head_and_names_a_pinned_one(monkeypatch):
+    from unittest.mock import MagicMock
+
+    from cli.main import app
+    from tests._cli import CliRunner
+
+    asked: list[str] = []
+
+    def get(path, **kw):
+        asked.append(path)
+        resp = MagicMock()
+        resp.status_code = 404 if "/by-share/" in path else 200
+        if path.endswith("/outline"):
+            span = {"id": "s1_aaaaaaaaaaaa", "index": 0, "text": "Více informací", "chars": 14, "truncated": False}
+            span |= {"path": "body > p", "heading": "Plán", "duplicates": 2, "occurrence": 2, "before": "x"}
+            resp.json = lambda: {"version": 3, "total_spans": 1, "data": [span], "has_more": False}
+        else:
+            resp.json = lambda: {"id": "A", "head_version": 3, "head_mode": "pinned"}
+        return resp
+
+    monkeypatch.setattr("cli.commands.artifact.api_get", get)
+
+    result = CliRunner().invoke(app, ["artifact", "outline", "A"])
+
+    assert result.exit_code == 0, result.output
+    assert asked[-1] == "/api/artifacts/A/versions/3/outline"
+    assert "--from-version 3" in result.stderr
+    assert 'in body > p under "Plán"; text 2 of 2 with these words; after "x"' in result.stdout

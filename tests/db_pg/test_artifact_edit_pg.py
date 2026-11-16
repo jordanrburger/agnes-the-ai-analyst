@@ -114,6 +114,10 @@ def test_the_route_publishes_only_the_text_change_and_is_gone_when_the_switch_is
     )
     assert receipt["markup_unchanged"] is True and receipt["text_changes"] == 1
     assert receipt["parts"]["companion"]["state"] == "patched"
+    assert receipt["summary"] == (
+        "v2 from v1: 1 text change, markup unchanged, Markdown companion patched; the look was not checked."
+    )
+    assert f"agnes render {aid} --version 2" in receipt["notice"]
     assert receipt["parts"]["html"]["before_sha256"] == _service().repo.get_version(aid, 1)["html_sha256"]
     assert receipt["parts"]["html"]["after_sha256"] == _service().repo.get_version(aid, 2)["html_sha256"]
     assert _stored(aid, 2, "html_key") == HTML.replace("4.1M", "4.3M")
@@ -121,6 +125,13 @@ def test_the_route_publishes_only_the_text_change_and_is_gone_when_the_switch_is
     assert _service().repo.get_version(aid, 2)["note"] == "Text edit: 1 replacement"
     empty = c.post(url, json={"base_version": 2, "ops": [], "idempotency_key": "route-2"}, headers=tok)
     assert empty.status_code == 422
+    wrong = c.post(
+        url,
+        json={"base_version": 2, "ops": [{"op": "replace_text", "text": "x"}], "idempotency_key": "route-4"},
+        headers=tok,
+    )
+    assert wrong.status_code == 422
+    assert wrong.json()["detail"]["example"]["op"] == "replace_text"
     spans = c.get(f"/api/artifacts/{aid}/versions/2/outline", headers=tok)
     assert spans.status_code == 200, spans.text
     assert [span["text"] for span in spans.json()["data"]] == ["Q3 revenue", "EMEA total: 4.3M"]

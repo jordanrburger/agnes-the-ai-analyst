@@ -1,6 +1,6 @@
 ---
 name: artifact-publisher
-description: Publish HTML/Markdown documents to Agnes Artifacts — a self-contained document service with a stable reader-host link, versions, Reader/Commenter/Editor roles, sharing with groups or named people, public links, comments, HTML/Markdown Pages with their own reader links, published Spaces with authored or generated index homepages, atomic curation, explicit agent content editing grants and design systems. Use when the user wants to share a document, report, diagram or dashboard as a link, publish a new version, change who can open it, or apply a design system — including when the artifact should contain a chart, dashboard, map, 3D visual, data table, network diagram, or formula.
+description: Publish HTML/Markdown documents to Agnes Artifacts — a self-contained document service with a stable reader-host link, versions, Reader/Commenter/Editor roles, sharing with groups or named people, public links, comments, HTML/Markdown Pages with their own reader links, published Spaces with authored or generated index homepages, atomic curation, explicit agent content editing grants and design systems. Use when the user wants to share a document, report, diagram or dashboard as a link, publish a new version, change who can open it, or apply a design system — including when the artifact should contain a chart, dashboard, map, 3D visual, data table, network diagram, or formula. Also use to change text, a sentence, a number, a name or a link label in an existing artifact without touching its look.
 ---
 
 # Agnes Artifacts
@@ -15,6 +15,31 @@ Content stays on the instance unless the owner makes a public link.
 The feature is off by default. If every call answers `501
 requires_postgres_backend`, or the tools report Artifacts as unavailable,
 tell the user Artifacts is not turned on for this instance; do not retry.
+
+## Edit an existing artifact (change words or numbers)
+
+When the person wants a sentence, a number, a name or a link label changed
+in an artifact that already exists, and the look must stay, and
+`artifact_edit` is listed:
+
+1. `artifact_outline(id, version=N)` (CLI `agnes artifact outline ID`, the
+   head version by default). Each span has an `id`, its `text`, a `path`
+   (such as `body > div.card > p`), the nearest `heading`, and for repeated
+   text `duplicates`, `occurrence`, `before` and `after`: use them to pick
+   the right one of two identical spans ("the one below the box").
+2. `artifact_edit(id, base_version=<newest>, ops=[{"op": "replace_text",
+   "span": "<id>", "new": "..."}], idempotency_key="...")` (CLI `agnes
+   artifact edit ID --base-version N --span ID --span-new TEXT`). Each item
+   of `ops` is exactly one of the operations in the tool's schema; a
+   refusal names the fields that operation takes and gives one valid
+   example.
+3. Quote the receipt's `summary` verbatim; do not paraphrase it.
+4. `artifact_render(artifact_id=id, version=<published_version>)` (CLI
+   `agnes render ID --version N`) and look at the screenshots.
+5. Report the render `outcome` and every error it lists, verbatim. When no
+   render ran, say the look was not checked.
+
+Details, refusals and older versions: **Versions** below.
 
 ## What to read, and when
 
@@ -459,11 +484,13 @@ artifact_edit(
   person what was refused. Never fall back to rewriting the whole page with
   `artifact_update` on your own: that is what changes the design, so it
   needs the person's explicit agreement.
-- Report the server's `receipt` and claim nothing beyond it: the version
-  published and the version it was built from, `markup_unchanged`,
-  `text_changes`, and its `notice` (how the page looks was not checked).
-  Never say the design was kept or verified. When `pinned_head` is set,
-  readers still see that version; say so.
+- Report the server's `receipt` and claim nothing beyond it: quote its
+  `summary` verbatim (the version published and the version it was built
+  from, the text changes, whether markup stayed and, when `pinned_head` is
+  set, the version readers still see). Its `notice` says how the page looks
+  was not checked and names the render step: run it (`artifact_render`, CLI
+  `agnes render ID --version N`) and quote the outcome. Never say the
+  design was kept or verified.
 
 **Composed artifacts.** When the instance has artifact edits on, publish a
 new HTML artifact whose words, numbers or look will change later as parts
