@@ -766,6 +766,9 @@ export function ArtifactsFiltersPage({
     lookNext && looksLikeAsk(text) && understood(parseAsk(text, ask.vocabulary))
   const askState = useAskSearch(askDraft ?? search.q, ask, () => setAskDraft(null))
   const rows = applyFacets(baseRows, facets, selection)
+  const spaceTitle = search.space
+    ? baseRows.flatMap((row) => row.spaces ?? []).find((space) => space.id === search.space)?.title
+    : undefined
   const total = rows.length
   const trashAppsPlace = appTrash && place === 'trash'
   const trashAppsFailed = trashAppsPlace && trashedApps.isError && trashedApps.data === undefined
@@ -1269,6 +1272,12 @@ export function ArtifactsFiltersPage({
         return next
       }),
     detailsHref,
+    spaceHref: (id) => searchHref({ ...search, space: id, kind: undefined, sel: undefined }),
+    currentSpace: search.space,
+    onOpenSpace: (id) => {
+      patch({ space: id, kind: undefined, sel: undefined })
+      window.scrollTo({ top: 0 })
+    },
     watchPendingId: watch.isPending ? (watch.variables?.id ?? null) : null,
     onWatch: (row) => {
       if (!watch.isPending) watch.mutate(row)
@@ -1433,7 +1442,11 @@ export function ArtifactsFiltersPage({
       />
     </>
   ) : null
-  const drawn = rows.slice(0, shownCount)
+  const spacesFirst = !search.sort && !search.q && display.group === 'none'
+  const ordered = spacesFirst
+    ? [...rows.filter((row) => row.is_space), ...rows.filter((row) => !row.is_space)]
+    : rows
+  const drawn = ordered.slice(0, shownCount)
   const lookable = viewer ? drawn.filter((row) => !row.app && canPreview(row)) : []
   lookableIds.current = new Set(lookable.map((row) => row.id))
   const lookIndex = quickLookId ? lookable.findIndex((row) => row.id === quickLookId) : -1
@@ -1574,6 +1587,7 @@ export function ArtifactsFiltersPage({
         }}
         onRowActivate={(row) => {
           if (checked.size > 0) return toggleCheck(row, ctx)
+          if (row.is_space && ctx.onOpenSpace) return ctx.onOpenSpace(row.id)
           const url =
             viewer && !row.app
               ? null
@@ -2192,12 +2206,12 @@ export function ArtifactsFiltersPage({
             marginInline: 'auto',
             columnGap: 32,
             rowGap: 16,
-            marginBottom: 'calc(-1 * var(--space-10))',
+            marginBottom: docked ? 'calc(-1 * var(--space-10))' : undefined,
           }}
         >
           <div className="tw:min-w-0">
             <PageHeader
-              title="Artifacts"
+              title={spaceTitle ?? 'Artifacts'}
               count={
                 isLibrary
                   ? !lookNext || designSystems.isPending || contentSystems.isPending
@@ -2227,7 +2241,7 @@ export function ArtifactsFiltersPage({
                   title={activeView?.description}
                   style={{ overflowWrap: 'anywhere' }}
                 >
-                  {placeLede}
+                  {spaceTitle ? 'Artifacts in this space you can open.' : placeLede}
                 </span>
               }
               secondaryAction={headerSecondary}

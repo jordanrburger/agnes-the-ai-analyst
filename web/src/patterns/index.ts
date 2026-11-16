@@ -544,3 +544,4 @@ export {
 } from './ChatThread'
 export { PageSheet, sheetLines, type PageSheetProps } from './PageSheet'
 export { SpaceStack, type SpaceStackCover, type SpaceStackProps } from './SpaceStack'
+export { FolderThumb, type FolderThumbProps } from './FolderThumb'
