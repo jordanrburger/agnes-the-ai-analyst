@@ -725,7 +725,7 @@ _RESOLVING_REPLY = (
     "(SELECT NULLIF(a.name, '') FROM users a WHERE a.id = c.author_id), c.author_email) AS name "
     "FROM issue_comments c WHERE h.state = 'resolved' AND h.outcome = :reply_resolved AND r.status = 'resolved' "
     "AND c.issue_id = r.id AND c.author_kind IN ('reporter', 'participant') "
-    "AND c.created_at BETWEEN r.resolved_at AND h.ended_at ORDER BY c.created_at LIMIT 1) rc ON TRUE"
+    "AND c.created_at BETWEEN r.resolved_at AND h.ended_at ORDER BY c.created_at DESC LIMIT 1) rc ON TRUE"
 )
 _REPORTER_NAME = f"COALESCE({_POSTER_NAME}, NULLIF(u.name, ''), r.created_by_email)"
 _EVENT_MOVE = "LEFT JOIN issue_responder_moves m ON e.kind = 'responder.changed' AND m.id = e.data ->> 'move_id'"
