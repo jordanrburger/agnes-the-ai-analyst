@@ -17404,7 +17404,7 @@ def register_foundation_tools(
         )
         return _artifact_page_data(body)
 
-    @tool(read_only=False, open_world=True, title="Render A Page In A Browser")
+    @tool(read_only=False, open_world=True, title="Create A Browser Render Of A Page")
     async def artifact_render(
         artifact_id: str | None = None,
         version: int | None = None,

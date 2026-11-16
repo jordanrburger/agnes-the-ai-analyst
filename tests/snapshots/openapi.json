@@ -112003,6 +112003,7 @@
             "title": "Final Url"
           },
           "height": {
+            "default": 0,
             "title": "Height",
             "type": "integer"
           },
@@ -112023,6 +112024,7 @@
             "title": "Http Status"
           },
           "label": {
+            "default": "",
             "title": "Label",
             "type": "string"
           },
@@ -112070,15 +112072,11 @@
             "type": "boolean"
           },
           "width": {
+            "default": 0,
             "title": "Width",
             "type": "integer"
           }
         },
-        "required": [
-          "label",
-          "width",
-          "height"
-        ],
         "title": "RenderViewportOut",
         "type": "object"
       },
