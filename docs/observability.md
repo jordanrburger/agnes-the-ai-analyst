@@ -1422,8 +1422,11 @@ own for the series that show the extraction lane: `agnes.jobs.running` (tags
 `kind`, `lane`), `agnes.job.duration_seconds.sum` and `.count` (`kind`,
 `outcome`), `agnes.job.queue_wait_seconds.sum` and `.count` (`lane`, `kind`)
 and `agnes.job.failures.count` (`kind`, `reason`), all with `process_role`
-`worker` and without `replica`. A job that stops progressing shows as
-`agnes.jobs.running` staying up with no new `.count` of its kind.
+`worker` and without `replica`. They show occupancy and completions, not
+progress: a long healthy crawl and a stalled one look alike until one ends, and
+with several extraction slots other jobs of the same kind keep the counts
+moving. Telling a stalled job apart needs a scrape-time progress age, as
+*Publishing a new metric* below describes.
 
 The Prometheus `role` label is renamed to `process_role` so it does not collide
 with the module's `role` (prod/dev) host tag. Every other series stays local.
