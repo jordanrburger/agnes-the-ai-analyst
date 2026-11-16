@@ -612,7 +612,8 @@ to the person, and `GET /api/directory/person` accepts the alias.
 In Review, **Aliases and account** in a row's menu opens with the aliases and
 linked provider records already on file, and each can be removed there. For a
 person who is in none of the lists, use **Look up a person** at the top of
-Review, or **Aliases and account** in the menu on their card. Linking an
+Review (it lists everyone as soon as you open it, the first 200, and typing
+narrows the list), or **Aliases and account** in the menu on their card. Linking an
 account or a provider record is done with a person picker; there is no email or
 id to type.
 

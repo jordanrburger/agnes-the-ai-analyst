@@ -26,6 +26,7 @@ export interface PersonPickerProps {
   'aria-label'?: string
   nobodyMatches?: string
   disabled?: boolean
+  browse?: boolean
 }
 
 type Choice = { kind: 'person'; person: PersonOption } | { kind: 'invite'; email: string }
@@ -60,7 +61,9 @@ export function PersonPicker({
   'aria-label': ariaLabel,
   nobodyMatches = 'Nobody matches.',
   disabled,
+  browse = false,
 }: PersonPickerProps) {
+  const minChars = browse ? 0 : PERSON_SEARCH_MIN_CHARS
   const [typed, setTyped] = useState('')
   const [term, setTerm] = useState('')
   const [pickKey, setPickKey] = useState(0)
@@ -73,7 +76,7 @@ export function PersonPicker({
   const query = useQuery({
     queryKey: ['person-picker', source, term],
     queryFn: () => search(term),
-    enabled: term.length >= PERSON_SEARCH_MIN_CHARS,
+    enabled: term.length >= minChars,
   })
   const settled = current && query.isSuccess && !query.isPlaceholderData
   const failed = current && query.isError
@@ -83,7 +86,7 @@ export function PersonPicker({
 
   const empty = failed
     ? 'The search failed. Try again.'
-    : typed.trim().length < PERSON_SEARCH_MIN_CHARS
+    : typed.trim().length < minChars
       ? `Type at least ${PERSON_SEARCH_MIN_CHARS} letters of a name or email.`
       : settled
         ? nobodyMatches
@@ -101,7 +104,7 @@ export function PersonPicker({
       items={items}
       value={selected}
       filter={null}
-      isLoading={typed.trim().length >= PERSON_SEARCH_MIN_CHARS && !settled && !failed}
+      isLoading={typed.trim().length >= minChars && !settled && !failed}
       itemToStringLabel={(choice) =>
         choice.kind === 'person' ? personLabel(choice.person) : choice.email
       }
