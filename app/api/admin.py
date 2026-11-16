@@ -5372,6 +5372,8 @@ _KEY_EFFECT: dict[tuple[str, ...], str] = {
     ("chat", "sidecar_progress_ttl_hours"): "live",
     ("chat", "replay_stream_ttl_hours"): "live",
     ("chat", "tool_search_always_load"): "live",
+    ("chat", "marketplace_delivery"): "live",
+    ("chat", "pdf_conversion"): "live",
     ("chat", "llm", "gateway", "base_url"): "live",
     ("auth", "sso", "group_sync_enabled"): "live",
     ("auth", "max_rescope_ancestors"): "live",

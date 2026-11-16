@@ -1201,19 +1201,21 @@ def test_session_marketplace_refresh_follows_the_configured_size_limit(tmp_path,
     (session / ".claude").mkdir(parents=True)
     big = b"x" * (17 * 1024 * 1024)
     (workspace / ".claude/agnes-marketplace/knowledge.sqlite").write_bytes(big)
-    settings: dict[str, int] = {}
-    monkeypatch.setattr(
-        "app.instance_config.get_value",
-        lambda *keys, default=None: (
-            settings.get(keys[-1], default) if keys[:2] == ("chat", "marketplace_delivery") else default
-        ),
-    )
+    import yaml
+
+    from app.instance_config import reset_cache
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    overlay = tmp_path / "state" / "instance.yaml"
+    overlay.parent.mkdir(parents=True)
+    reset_cache()
     with pytest.raises(ValueError, match="max_file_bytes=16777216"):
         refresh_session_marketplace(session, workspace)
     assert not (session / ".claude/agnes-marketplace").exists()
     assert not list((session / ".claude").glob(".marketplace-*"))
 
-    settings["max_file_bytes"] = 32 * 1024 * 1024
+    overlay.write_text(yaml.safe_dump({"chat": {"marketplace_delivery": {"max_file_bytes": 32 * 1024 * 1024}}}))
+    reset_cache()
     refresh_session_marketplace(session, workspace)
     assert (session / ".claude/agnes-marketplace/knowledge.sqlite").read_bytes() == big
 
