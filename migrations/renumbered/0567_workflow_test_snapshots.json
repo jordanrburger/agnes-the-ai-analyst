@@ -1,7 +1,8 @@
 {
   "apply": [
     "0567_artifact_text_edits",
-    "0568_artifact_edit_details"
+    "0568_artifact_edit_details",
+    "0569_render_jobs"
   ],
-  "stamp": "0569_workflow_test_snapshots"
+  "stamp": "0570_workflow_test_snapshots"
 }

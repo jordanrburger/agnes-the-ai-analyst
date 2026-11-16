@@ -2606,6 +2606,12 @@ def _run_computers_idle_sweep(payload: dict) -> dict:
     return run_computers_idle_sweep(payload)
 
 
+def _run_render_sweep(payload: dict) -> dict:
+    from app.render.service import sweep
+
+    return sweep()
+
+
 def _run_sharepoint_origin_classify(payload: dict):
     from app.worker.kinds_sharepoint_origin import run_sharepoint_origin_classify
 
@@ -3417,6 +3423,15 @@ def register_all_kinds() -> None:
         JobKind(
             name="computers-idle-sweep",
             handler=_run_computers_idle_sweep,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="render-sweep",
+            handler=_run_render_sweep,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,
