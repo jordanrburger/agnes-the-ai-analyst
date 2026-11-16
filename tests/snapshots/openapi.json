@@ -207318,6 +207318,18 @@
             }
           },
           {
+            "description": "false: each snapshot without its rows (refresh time, row count, verification only).",
+            "in": "query",
+            "name": "rows",
+            "required": false,
+            "schema": {
+              "default": true,
+              "description": "false: each snapshot without its rows (refresh time, row count, verification only).",
+              "title": "Rows",
+              "type": "boolean"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,

@@ -80078,7 +80078,9 @@ export interface operations {
     };
     get_data_api_artifacts__artifact_id__data_get: {
         parameters: {
-            query?: never;
+            query?: {
+                rows?: boolean;
+            };
             header?: {
                 authorization?: string | null;
             };
