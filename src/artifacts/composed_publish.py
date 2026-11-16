@@ -255,7 +255,7 @@ class ComposedArtifacts:
         try:
             for _, _, sha, data in self.distinct(built):
                 key = part_key(artifact_id, sha)
-                if store.head_md5(key) is None:
+                if store.last_modified(key) is None:
                     store.put_bytes(key, data, _md5(data))
                     uploaded.append(key)
         except Exception as exc:
@@ -286,17 +286,17 @@ class ComposedArtifacts:
                 sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
                 {"key": f"artifact-part:{artifact_id}:{sha}"},
             )
-            conn.execute(
+            inserted = conn.execute(
                 sa.text(
                     "INSERT INTO artifact_parts (artifact_id, sha256, role, bytes, claim_token) "
                     "VALUES (:artifact, :sha, :role, :size, :token) "
                     "ON CONFLICT (artifact_id, sha256) DO UPDATE SET claim_token = EXCLUDED.claim_token, "
-                    "claimed_at = now()"
+                    "claimed_at = now() RETURNING (xmax = 0) AS inserted"
                 ),
                 {"artifact": artifact_id, "sha": sha, "role": role, "size": len(data), "token": token},
-            )
+            ).scalar()
             key = part_key(artifact_id, sha)
-            if store.head_md5(key) is None:
+            if not inserted and store.last_modified(key) is None:
                 store.put_bytes(key, data, _md5(data))
                 uploaded.append(key)
         _parts().record_version(
