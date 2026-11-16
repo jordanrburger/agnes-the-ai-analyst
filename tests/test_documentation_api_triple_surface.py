@@ -1291,7 +1291,10 @@ _AGENT_SETTINGS_CHANGES_REASON = (
     "and `agent_settings_undo` MCP tools, the owner's browser decides a proposal or undoes a change on the chat card, "
     "the CLI lists, shows, confirms, declines and undoes them with `agnes agent settings-change` "
     "(`agent_surface_parity`), and a person changes an agent from the CLI with `agnes agent update`. No MCP tool "
-    "confirms a proposal: a model never approves its own widening"
+    "confirms a proposal: a model never approves its own widening. The history reads (the list and one change) "
+    "are the owner's audit trail, on the web and in `agnes agent settings-change list|show`, and have no MCP tool "
+    "on purpose: a connector model reads an agent's current setup with `agent_settings_get` and the outcome of its "
+    "own change from `agent_settings_update`, so it needs no replay of what earlier changes did"
 )
 
 _AGENT_SCHEDULE_PROPOSALS_REASON = (

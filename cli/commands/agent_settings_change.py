@@ -83,9 +83,9 @@ def list_changes(
     with `source: server`."""
     params: dict = {"limit": limit}
     if agent.strip():
-        from cli.commands.agent import _resolve_agent
+        from cli.commands.agent import _is_uuid, _resolve_agent
 
-        params["agent_id"] = _resolve_agent(agent.strip())["id"]
+        params["agent_id"] = agent.strip() if _is_uuid(agent.strip()) else _resolve_agent(agent.strip())["id"]
     if status is not None:
         params["status"] = status.value
     if cursor.strip():
