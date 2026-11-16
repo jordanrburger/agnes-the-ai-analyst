@@ -707,7 +707,7 @@ REGISTRY.register(_CoordinationReadinessCollector())
 def _oldest_sync_age_by_connection(rows: list[dict[str, Any]], column: str, now: datetime) -> dict[str, float]:
     ages: dict[str, float] = {}
     for row in rows:
-        at = row.get(column) or row.get("delta_synced_at")
+        at = row.get(column)
         if at is None:
             continue
         if at.tzinfo is None:
@@ -715,6 +715,14 @@ def _oldest_sync_age_by_connection(rows: list[dict[str, Any]], column: str, now:
         cid = str(row["connection_id"])
         ages[cid] = max(ages.get(cid, 0.0), (now - at).total_seconds())
     return ages
+
+
+def _never_synced_by_connection(rows: list[dict[str, Any]], column: str) -> dict[str, float]:
+    flags: dict[str, float] = {}
+    for row in rows:
+        cid = str(row["connection_id"])
+        flags[cid] = max(flags.get(cid, 0.0), 1.0 if row.get(column) is None else 0.0)
+    return flags
 
 
 def _crawl_stalled_by_connection(runs: list[dict[str, Any]]) -> dict[str, float]:
@@ -737,41 +745,65 @@ def _connection_gauge(name: str, documentation: str, values: dict[str, float]) -
 class _SharePointSyncCollector:
     def collect(self):
         try:
-            from app.switches import switch_value
-            from src.repositories import extraction_runs_repo, sharepoint_drive_sync_repo
-            from src.sharepoint_access import read_model
-
-            if not switch_value("sharepoint"):
-                return
-            drives = sharepoint_drive_sync_repo().sync_ages()
-            runs = extraction_runs_repo().list_running()
-            document_mode = read_model.current() == "document"
+            families = self._families()
         except Exception:
             logger.exception("metrics: sharepoint sync collector failed (non-fatal)")
             _bump_collector_error("sharepoint_sync")
             return
+        yield from families
 
+    def _families(self) -> list[GaugeMetricFamily]:
+        from app.switches import switch_value
+        from src.repositories import extraction_runs_repo, sharepoint_drive_sync_repo
+        from src.sharepoint_access import read_model
+
+        if not switch_value("sharepoint"):
+            return []
+        drives = sharepoint_drive_sync_repo().sync_ages()
+        runs = extraction_runs_repo().list_running()
         now = datetime.now(timezone.utc)
-        if document_mode:
-            yield _connection_gauge(
-                "agnes_sharepoint_content_stale_seconds",
-                "Seconds since the least recently synced content-managed drive of a SharePoint connection "
-                "committed a content round. A healthy drive commits at least every few minutes, because the "
-                "freshness dispatch polls every managed drive. Global value: use max(), never sum().",
-                _oldest_sync_age_by_connection(drives, "content_synced_at", now),
+        families = []
+        if read_model.current() == "document":
+            families.append(
+                _connection_gauge(
+                    "agnes_sharepoint_content_stale_seconds",
+                    "Seconds since the least recently synced content-managed drive of a SharePoint connection "
+                    "committed a content round. A healthy drive commits at least every few minutes, because the "
+                    "freshness dispatch polls every managed drive. Global value: use max(), never sum().",
+                    _oldest_sync_age_by_connection(drives, "content_synced_at", now),
+                )
             )
-        yield _connection_gauge(
-            "agnes_sharepoint_acl_stale_seconds",
-            "Seconds since the least recently read managed drive of a SharePoint connection read its "
-            "permission changes. Global value: use max(), never sum().",
-            _oldest_sync_age_by_connection(drives, "acl_read_at", now),
+            families.append(
+                _connection_gauge(
+                    "agnes_sharepoint_content_unsynced",
+                    "1 when a content-managed drive of a SharePoint connection has not committed its first content "
+                    "round yet, else 0. Normal for minutes after a drive becomes managed; hours mean the first "
+                    "round is stuck.",
+                    _never_synced_by_connection(drives, "content_synced_at"),
+                )
+            )
+        families.append(
+            _connection_gauge(
+                "agnes_sharepoint_acl_stale_seconds",
+                "Seconds since the least recently read managed drive of a SharePoint connection read its "
+                "permission changes, or since its permission walk when it never read them. Global value: use "
+                "max(), never sum().",
+                _oldest_sync_age_by_connection(
+                    [{**d, "acl_read_at": d.get("acl_read_at") or d.get("walk_finished_at")} for d in drives],
+                    "acl_read_at",
+                    now,
+                ),
+            )
         )
-        yield _connection_gauge(
-            "agnes_sharepoint_crawl_stalled",
-            "1 when a running crawl of a SharePoint connection, or one of its shards, wrote no checkpoint "
-            "for longer than extraction.stall_after_s, else 0. Absent when no crawl runs.",
-            _crawl_stalled_by_connection(runs),
+        families.append(
+            _connection_gauge(
+                "agnes_sharepoint_crawl_stalled",
+                "1 when a running crawl of a SharePoint connection, or one of its shards, wrote no checkpoint "
+                "for longer than extraction.stall_after_s, else 0. Absent when no crawl runs.",
+                _crawl_stalled_by_connection(runs),
+            )
         )
+        return families
 
 
 REGISTRY.register(_SharePointSyncCollector())

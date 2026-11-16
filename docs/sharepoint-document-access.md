@@ -248,10 +248,11 @@ far more often, so a gap that long means the content delta is not finishing.
 The card's **Spent** is still the cost of the last crawl; the content delta's
 own cost is not attributed to the connection yet.
 
-**What operators see.** `GET /metrics` reports three gauges per connection,
+**What operators see.** `GET /metrics` reports four gauges per connection,
 read from the database at scrape time by the web process, so a hung worker does
 not silence them: `agnes_sharepoint_content_stale_seconds` (age of the oldest
 drive's last content round, the same value as Last sync),
+`agnes_sharepoint_content_unsynced` (1 while a drive has no content round yet),
 `agnes_sharepoint_acl_stale_seconds` (age of the oldest drive's last permission
 read) and `agnes_sharepoint_crawl_stalled` (1 while a running crawl or shard is
 Stalled by `extraction.stall_after_s`). A stall usually logs no error: a crawl
@@ -259,7 +260,8 @@ that renews its job lease without progress, or a content delta deferred behind a
 running crawl, simply stops moving these numbers. The Keboola fleet alerts on
 them in Datadog; on another deployment, scrape `/metrics` and alert on, for
 example, `max by (connection_id) (agnes_sharepoint_content_stale_seconds) > 21600`
-for 15 minutes, `agnes_sharepoint_acl_stale_seconds > 3600` for 15 minutes and
+for 15 minutes, `agnes_sharepoint_content_unsynced == 1` for 6 hours,
+`agnes_sharepoint_acl_stale_seconds > 3600` for 15 minutes and
 `agnes_sharepoint_crawl_stalled == 1` for 30 minutes. Known causes besides a
 fault: a crawl started by hand defers the content delta until it ends, and a
 full re-listing of a large drive commits no round until it reaches the end of
