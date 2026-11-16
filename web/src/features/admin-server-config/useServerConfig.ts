@@ -22,15 +22,11 @@ export function useServerConfig(api: ApiClient) {
   const overview = useQuery({ queryKey: OVERVIEW_QUERY_KEY, queryFn: client.overview })
 
   const refresh = async () => {
-    const refetched = await queryClient
-      .invalidateQueries({ queryKey: SETTINGS_QUERY_KEY }, { throwOnError: true })
-      .then(
-        () => true,
-        () => false,
-      )
+    await queryClient.invalidateQueries({ queryKey: SETTINGS_QUERY_KEY })
     const state = queryClient.getQueryState<SettingsResponse>(SETTINGS_QUERY_KEY)
-    const fresh =
-      refetched && state?.fetchStatus === 'idle' && !state.isInvalidated ? state.data : undefined
+    const settled =
+      state?.status === 'success' && state.fetchStatus === 'idle' && !state.isInvalidated
+    const fresh = settled ? state.data : undefined
     const skipped = new Set([hashKey(SETTINGS_QUERY_KEY)])
     if (!fresh || valueOf(fresh, 'features.google_group_source') !== true)
       skipped.add(hashKey(GOOGLE_GROUP_SOURCE_QUERY_KEY))
