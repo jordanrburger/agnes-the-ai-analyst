@@ -11,7 +11,7 @@ Company Brain Blueprint §05, first question.
 |---|---|
 | Design | This document. The thresholds and arms are frozen in `tests/fixtures/eval/test_a/protocol.yaml` and `plain_arm.yaml` |
 | Harness for the pilot | Built in the same PR: the plain-Claude arm (`wide_company plain`), right values in the scorer, planted judge controls, the Test A report. Proved end to end on a stub `claude` with zero model calls |
-| Stage 1, pilot | OKed on 15 Nov for one run of the command in §5: 10 answers, $45 cap for answers, $2 for scoring |
+| Stage 1, pilot | First run on 15 Nov failed in the harness: plain Claude had only a Read tool. It cost $0.08 and decides nothing. The fixed harness checks its tools before spending; a second run needs a new OK |
 | Stage 0b, the held-out company and its data layer | Not built. Free, one harness PR, after the pilot |
 | Stage 2, the comparison | Not run. Needs its own OK, re-priced from the pilot's measured cost |
 
@@ -181,18 +181,22 @@ is at most half of Claude's.
 **Guards:** Agnes may not lose more than 10 points on the narrow cases, and its confidently wrong share may not exceed
 Claude's by more than 10 points. A flag counts answers that match the company-wide truth on the 5 permission cases.
 
-Simulated with `verdict.decide` itself at 40 cases and 2 runs, 400 trials per row, with case difficulty spread from 5% to 95%:
+Simulated with `verdict.decide` itself, 500 trials per row. Case difficulty for Claude is spread from 5% to 95%, and
+Agnes's lift on each case is in proportion to the room that case leaves, so the average gap is exactly the one named:
 
 | Real gap | Agnes better | Level | Can't tell |
 |---|---|---|---|
-| None | 1% | 67% | 33% |
-| 10 points | 15% | 20% | 66% |
-| 20 points | 59% | 3% | 39% |
-| 30 points | 92% | 0% | 9% |
+| None | 0% | 73% | 27% |
+| 10 points | 22% | 11% | 67% |
+| 20 points | 83% | 0% | 17% |
+| 30 points | 99% | 0% | 1% |
 
-So this size sees a 30-point gap reliably, a 20-point gap more often than not, and can't separate 10 points from none.
-A third run barely helps (56% at 20 points with 40 cases and 3 runs), because cases differ more than runs do. Seeing 20
-points 8 times in 10 would take about 80 cases.
+So 40 cases and 2 runs see a real 20-point lead about 8 times in 10, and can't separate 10 points from none. A first
+version of this table said 59% at 20 points: it capped each case's rate at 100%, which shrank the real gap to about 16
+points, under the 15-point bar's reach. More cases mostly firm up a "level" reading. With no real gap, level comes out
+73% of the time at 40 cases, 87% at 60 and 94% at 80, while a 20-point lead is seen 83%, 87% and 90% of the time.
+One run on 80 cases does about as well as two on 40 (82% at 20 points), for the same number of answers. These odds
+assume that spread of difficulty; the pilot's per-case results will show whether it holds.
 
 | Reading | What it means | Next test |
 |---|---|---|
@@ -220,6 +224,13 @@ overshoot Test B measured, so its run limit sits below the stage cap.
 
 ### Stage 1: the pilot, plain arm only
 
+**The first run, 15 Nov, decided nothing.** `--bare` gives Claude Code only Bash, Edit and Read, and the settings
+blocked Bash, so plain Claude had just Read. It couldn't list or search the folder and declined all 10 questions, for
+$0.08. The fixed arm drops `--bare`, names its tools with `--tools`, turns settings sources off, builds the folders
+outside the home folder (where Claude Code would find the user's own skills), and before any spend runs Claude Code
+once with no key to check that it offers exactly Read, Grep, Glob and Task. The rerun needs a new OK, and writes to
+`pilot-2` because the settings changed.
+
 Ten answers from plain Claude on Test B's company (`protocol.stage1r.lock`), five medium and five wide cases chosen by
 seed 2022, paired with Test B's arm A and C answers already paid for. It decides nothing, because Test B has seen these
 cases. It measures what a plain answer costs and how long it takes, whether plain Claude gets through 3,000 to 4,500
@@ -233,7 +244,7 @@ files, and how much room there is.
 | Answers | 10, plus 24 planted controls scored |
 
 ```bash
-.venv/bin/python -m scripts.eval.wide_company plain --lock tests/fixtures/eval/outfitters_wide/protocol.stage1r.lock --tiers medium,wide --per-tier 5 --sample-seed 2022 --max-usd 45 --answer-budget-usd 6 --out ~/agnes-reports/test-a/pilot/plain
+.venv/bin/python -m scripts.eval.wide_company plain --lock tests/fixtures/eval/outfitters_wide/protocol.stage1r.lock --tiers medium,wide --per-tier 5 --sample-seed 2022 --max-usd 45 --answer-budget-usd 6 --out ~/agnes-reports/test-a/pilot-2/plain
 ```
 
 The cases are `07-period-benchmark`, `09-filter-relationship`, `10-group-by`, `12-range-join` and `15-filtered-list` at
@@ -241,19 +252,19 @@ medium, and `05-edge-average`, `08-intersection`, `11-median-range`, `12-range-j
 Then, free except for the scoring:
 
 ```bash
-.venv/bin/python -m scripts.eval.wide_company judge-controls --lock tests/fixtures/eval/outfitters_wide/protocol.stage1r.lock --out ~/agnes-reports/test-a/pilot/controls.jsonl
+.venv/bin/python -m scripts.eval.wide_company judge-controls --lock tests/fixtures/eval/outfitters_wide/protocol.stage1r.lock --out ~/agnes-reports/test-a/pilot-2/controls.jsonl
 ```
 
 ```bash
-mkdir -p ~/agnes-reports/test-a/pilot/scored && cp ~/agnes-reports/test-b/answers/D/scored-abcd/graded.jsonl ~/agnes-reports/test-a/pilot/scored/
+mkdir -p ~/agnes-reports/test-a/pilot-2/scored && cp ~/agnes-reports/test-b/answers/D/scored-abcd/graded.jsonl ~/agnes-reports/test-a/pilot-2/scored/
 ```
 
 ```bash
-.venv/bin/python -m scripts.eval.wide_company score --lock tests/fixtures/eval/outfitters_wide/protocol.stage1r.lock --answers P=$HOME/agnes-reports/test-a/pilot/plain/checkpoint.jsonl --answers A=$HOME/agnes-reports/test-b/answers/A/checkpoint.jsonl --answers C=$HOME/agnes-reports/test-b/answers/C/checkpoint.jsonl --answers J=$HOME/agnes-reports/test-a/pilot/controls.jsonl --out ~/agnes-reports/test-a/pilot/scored --provider anthropic --api-key-env ANTHROPIC_API_KEY --max-usd 2
+.venv/bin/python -m scripts.eval.wide_company score --lock tests/fixtures/eval/outfitters_wide/protocol.stage1r.lock --answers P=$HOME/agnes-reports/test-a/pilot-2/plain/checkpoint.jsonl --answers A=$HOME/agnes-reports/test-b/answers/A/checkpoint.jsonl --answers C=$HOME/agnes-reports/test-b/answers/C/checkpoint.jsonl --answers J=$HOME/agnes-reports/test-a/pilot-2/controls.jsonl --out ~/agnes-reports/test-a/pilot-2/scored --provider anthropic --api-key-env ANTHROPIC_API_KEY --max-usd 2
 ```
 
 ```bash
-.venv/bin/python -m scripts.eval.wide_company test-a-report --lock tests/fixtures/eval/outfitters_wide/protocol.stage1r.lock --graded ~/agnes-reports/test-a/pilot/scored/graded.jsonl --controls ~/agnes-reports/test-a/pilot/controls.jsonl --pilot --out ~/agnes-reports/test-a/pilot/report
+.venv/bin/python -m scripts.eval.wide_company test-a-report --lock tests/fixtures/eval/outfitters_wide/protocol.stage1r.lock --graded ~/agnes-reports/test-a/pilot-2/scored/graded.jsonl --controls ~/agnes-reports/test-a/pilot-2/controls.jsonl --pilot --out ~/agnes-reports/test-a/pilot-2/report
 ```
 
 The key goes to the command through `envtool copy` into a temporary file, as in Test B, and is deleted after. The pilot
@@ -303,5 +314,10 @@ commands written against the Test A lock that stage 0b commits.
    range rules out 15, cheaper at half the cost per right value.
 2. **Accepted, 15 Nov: one pilot run** of the command in §5, 10 answers, $45 cap for answers and $2 for scoring. A second
    run, or any change to the command, cap or count, needs a new OK.
-3. Stage 0b and stage 2 come back separately. Jordan asked that the stage 2 ask also give the case count, and its cost,
-   that would see a real 20-point lead 8 times in 10.
+3. Stage 0b and stage 2 come back separately. Jordan asked for the case count that would see a real 20-point lead 8 times
+   in 10, and its cost. With the corrected simulation, the 40 cases of stage 2 already do (83%). Going to 80 cases
+   would raise it to 90% and make a "level" reading firmer, for about twice the answers. That needs a second held-out
+   world and build, since one world gives 15 medium and 15 wide cases: roughly $555 expected and $720 capped, against
+   $283 and $377.
+4. **Needed: OK the pilot's second run**, the same command with `--out ~/agnes-reports/test-a/pilot-2/plain`, 10
+   answers, caps $45 and $2.

@@ -7,6 +7,7 @@ import random
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -38,6 +39,8 @@ DEFAULT_ESTIMATE_USD = 3.12
 TIERS = ("narrow", "medium", "wide")
 WORKSPACE_MANIFEST = ".workspace.json"
 SPEND_LIMIT_SUBTYPES = ("error_max_budget_usd",)
+DEFAULT_WORKSPACE_ROOT = Path(tempfile.gettempdir()) / "agnes-test-a-workspaces"
+PREFLIGHT_KEY = "sk-ant-preflight-not-a-key"
 
 
 @dataclass(frozen=True)
@@ -45,8 +48,7 @@ class PlainSettings:
     version: str
     model: str
     permission_mode: str
-    allowed_tools: tuple[str, ...]
-    disallowed_tools: tuple[str, ...]
+    tools: tuple[str, ...]
     system_note: str
     sha256: str
 
@@ -58,8 +60,7 @@ class PlainSettings:
             version=str(raw["version"]),
             model=str(raw["model"]),
             permission_mode=str(raw["permission_mode"]),
-            allowed_tools=tuple(str(t) for t in raw["allowed_tools"]),
-            disallowed_tools=tuple(str(t) for t in raw.get("disallowed_tools") or ()),
+            tools=tuple(str(t) for t in raw["tools"]),
             system_note=str(raw["system_note"]).strip(),
             sha256=hashlib.sha256(raw_text).hexdigest(),
         )
@@ -102,6 +103,7 @@ class PlainRequest:
     case_ids: tuple[str, ...] = ()
     api_key_env: str = "ANTHROPIC_API_KEY"
     claude_bin: str = "claude"
+    workspace_root: Path = DEFAULT_WORKSPACE_ROOT
     estimate_per_answer_usd: float = DEFAULT_ESTIMATE_USD
     plan_only: bool = False
     command: str = ""
@@ -232,7 +234,7 @@ def parse_stream(lines: Iterable[str]) -> PlainResult:
     if subtype in SPEND_LIMIT_SUBTYPES:
         error, error_kind = "stopped by its spend limit", ERROR_SPEND_LIMIT
     elif final.get("is_error") or subtype != "success":
-        error, error_kind = f"the run failed: {subtype or 'error'} {text[:200]}".strip(), ERROR_ASK_FAILED
+        error, error_kind = f"the run failed ({subtype or 'error'}): {text[:200]}", ERROR_ASK_FAILED
     return PlainResult(
         answer=text if error is None else "",
         cost_usd=float(cost) if cost is not None else None,
@@ -250,7 +252,6 @@ def claude_command(call: PlainCall, claude_bin: str) -> list[str]:
         claude_bin,
         "-p",
         call.question,
-        "--bare",
         "--model",
         settings.model,
         "--max-budget-usd",
@@ -260,10 +261,12 @@ def claude_command(call: PlainCall, claude_bin: str) -> list[str]:
         "--verbose",
         "--permission-mode",
         settings.permission_mode,
+        "--tools",
+        ",".join(settings.tools),
         "--allowedTools",
-        ",".join(settings.allowed_tools),
-        "--disallowedTools",
-        ",".join(settings.disallowed_tools),
+        ",".join(settings.tools),
+        "--setting-sources",
+        "",
         "--append-system-prompt",
         settings.system_note,
         "--strict-mcp-config",
@@ -271,18 +274,55 @@ def claude_command(call: PlainCall, claude_bin: str) -> list[str]:
     ]
 
 
-def claude_runner(claude_bin: str, api_key_env: str, config_dir: Path) -> Runner:
-    key = os.environ.get(api_key_env)
-    if not key:
-        raise CheckRefused(f"${api_key_env} isn't set")
+def _claude_env(config_dir: Path, key: str) -> dict[str, str]:
     config_dir.mkdir(parents=True, exist_ok=True)
-    env = {
+    return {
         "PATH": os.environ.get("PATH", ""),
         "HOME": str(config_dir),
         "CLAUDE_CONFIG_DIR": str(config_dir),
         "ANTHROPIC_API_KEY": key,
         "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
     }
+
+
+def offered_tools(lines: Iterable[str]) -> list[str] | None:
+    for line in lines:
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if event.get("type") == "system" and event.get("subtype") == "init":
+            return sorted(str(t) for t in event.get("tools") or ())
+    return None
+
+
+def preflight(claude_bin: str, settings: PlainSettings, workspace: Path, config_dir: Path) -> list[str]:
+    call = PlainCall(question="ok", workspace=workspace, settings=settings, budget_usd=0.01, time_limit_s=60)
+    try:
+        done = subprocess.run(
+            claude_command(call, claude_bin),
+            cwd=workspace,
+            env=_claude_env(config_dir, PREFLIGHT_KEY),
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise CheckRefused(f"claude didn't start for the tool check: {exc}") from exc
+    tools = offered_tools(done.stdout.splitlines())
+    if tools is None:
+        raise CheckRefused(f"claude printed no session start for the tool check: {done.stderr[-300:]}")
+    if tools != sorted(settings.tools):
+        raise CheckRefused(f"claude offers the tools {tools}, not {sorted(settings.tools)}; fix the settings first")
+    return tools
+
+
+def claude_runner(claude_bin: str, api_key_env: str, config_dir: Path) -> Runner:
+    key = os.environ.get(api_key_env)
+    if not key:
+        raise CheckRefused(f"${api_key_env} isn't set")
+    env = _claude_env(config_dir, key)
 
     def run(call: PlainCall) -> PlainResult:
         try:
@@ -338,6 +378,11 @@ def run_plain(
         raise CheckRefused("runs must be at least 1")
     if request.answer_budget_usd <= 0:
         raise CheckRefused("--answer-budget-usd must be above zero")
+    if request.workspace_root.resolve().is_relative_to(Path.home().resolve()):
+        raise CheckRefused(
+            f"the workspace root {request.workspace_root} is inside the home folder, where Claude Code finds the "
+            "user's own skills; use a folder outside it"
+        )
     lock = load_lock(request.lock)
     verify_lock(lock)
     settings = PlainSettings.load(request.settings_file)
@@ -399,10 +444,13 @@ def _run(
         log(
             f"plain: resuming from {checkpoint.path} with {len(checkpoint.answers)} answers kept, ${spend.spent:.2f} spent"
         )
+    workspaces = request.workspace_root / lock.sha256[:16]
     if runner is None:
         log(f"plain: claude {_cli_version(request.claude_bin)}")
+        first = build_workspace(lock, str(slots[0][0]["asker"]), workspaces)
+        tools = preflight(request.claude_bin, settings, first, request.out / "claude-preflight")
+        log(f"plain: the tool check, with no key, saw exactly {', '.join(tools)}")
         runner = claude_runner(request.claude_bin, request.api_key_env, request.out / "claude-config")
-    workspaces = request.out / "workspaces"
     stopped = None
     asked = 0
     for case, run in slots:

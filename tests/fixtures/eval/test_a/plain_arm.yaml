@@ -1,9 +1,8 @@
-version: test-a-plain-1
+version: test-a-plain-2
 model: claude-sonnet-5-5
 runtime: claude-code
 permission_mode: dontAsk
-allowed_tools: [Read, Grep, Glob, Task, Agent]
-disallowed_tools: [Bash, Write, Edit, NotebookEdit, WebFetch, WebSearch]
+tools: [Read, Grep, Glob, Task]
 system_note: |
   You work at Example Outfitters, an outdoor-gear retailer. The folder you are in holds every company document you
   are allowed to read, under documents/, one Markdown file each. Answer the question from these documents only. Give

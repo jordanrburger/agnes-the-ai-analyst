@@ -85,6 +85,12 @@ def _parser() -> argparse.ArgumentParser:
     plain.add_argument("--settings", type=Path, default=None, help="The plain arm's frozen settings file")
     plain.add_argument("--api-key-env", default="ANTHROPIC_API_KEY")
     plain.add_argument("--claude-bin", default="claude")
+    plain.add_argument(
+        "--workspace-root",
+        type=Path,
+        default=None,
+        help="Where the per-asker folders are built; outside the home folder. Defaults to the system temp folder",
+    )
     plain.add_argument("--estimate-per-answer-usd", type=float, default=None)
     plain.add_argument("--plan-only", action="store_true", help="Print the cases, count and estimate, then stop")
     test_a = sub.add_parser("test-a-report", help="Test A's paired reading from scored answers. Calls no model.")
@@ -198,6 +204,7 @@ def main(argv: list[str] | None = None) -> int:
                         case_ids=tuple(c.strip() for c in args.cases.split(",") if c.strip()),
                         api_key_env=args.api_key_env,
                         claude_bin=args.claude_bin,
+                        **({"workspace_root": args.workspace_root} if args.workspace_root else {}),
                         estimate_per_answer_usd=args.estimate_per_answer_usd or DEFAULT_ESTIMATE_USD,
                         plan_only=args.plan_only,
                         command=" ".join(["python -m scripts.eval.wide_company", *sys.argv[1:]]),

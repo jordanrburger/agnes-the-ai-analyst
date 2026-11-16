@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 import yaml
 
-from scripts.eval.checks import ERROR_ASK_FAILED, ERROR_SPEND_LIMIT
+from scripts.eval.checks import ERROR_ASK_FAILED, ERROR_SPEND_LIMIT, CheckRefused
 from scripts.eval.lock import load_lock
 from scripts.eval.wide_company.generate import write_fixture
 from scripts.eval.wide_company.plain import (
@@ -15,6 +15,7 @@ from scripts.eval.wide_company.plain import (
     PlainRequest,
     PlainResult,
     PlainStopped,
+    offered_tools,
     parse_stream,
     run_plain,
     visible_documents,
@@ -82,6 +83,7 @@ def test_plain_arm_keeps_each_answer_and_stops_before_an_answer_could_pass_the_c
         max_usd=10.0,
         answer_budget_usd=5.0,
         out=tmp_path / "plain",
+        workspace_root=tmp_path / "workspaces",
         per_tier=4,
         sample_seed=1,
     )
@@ -156,3 +158,19 @@ def test_a_misread_control_or_a_missing_check_holds_the_reading_back() -> None:
     assert build_test_a_report(rows, CASES, PROTOCOL, AGREED, controls=misread)["reading"] == CANT_TELL_JUDGE
     unchecked = build_test_a_report(rows, CASES, PROTOCOL, AGREED)
     assert unchecked["reading"] == "cant_tell" and unchecked["blocks"]
+
+
+def test_offered_tools_reads_the_session_start_and_a_home_workspace_is_refused(tmp_path: Path) -> None:
+    lines = _events({"type": "system", "subtype": "init", "tools": ["Read", "Glob"]}, {"type": "result"})
+    assert offered_tools(lines) == ["Glob", "Read"]
+    assert offered_tools(_events({"type": "result"})) is None
+    request = PlainRequest(
+        lock=FIXTURE / "protocol.lock",
+        tiers=("medium",),
+        max_usd=1.0,
+        answer_budget_usd=1.0,
+        out=tmp_path / "plain",
+        workspace_root=Path.home() / "agnes-test-a-workspaces",
+    )
+    with pytest.raises(CheckRefused, match="home folder"):
+        run_plain(request, runner=lambda call: PlainResult(answer="", cost_usd=0.0), log=lambda _: None)
