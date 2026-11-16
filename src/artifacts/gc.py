@@ -422,7 +422,10 @@ def reconcile(
             design_systems_repo=design_systems_repo,
             data_grace_seconds=grace_seconds if data_grace_seconds is None else data_grace_seconds,
         )
-        result["parts_deleted"] = sweep_parts(store=store, grace_seconds=grace_seconds)
+        try:
+            result["parts_deleted"] = sweep_parts(store=store, grace_seconds=grace_seconds)
+        except Exception:
+            logger.exception("artifacts-reconcile: the composed parts sweep failed; the next pass retries")
         return result
     finally:
         if held_by_us is not None:

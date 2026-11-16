@@ -63,6 +63,12 @@ def _repo() -> Any:
     return artifact_parts_repo()
 
 
+def _parts() -> Any:
+    from src.repositories.artifact_parts_pg import ArtifactPartsPgRepository
+
+    return ArtifactPartsPgRepository
+
+
 def _look_locked(message: str) -> LookLocked:
     return LookLocked(
         message,
@@ -76,7 +82,7 @@ def enforce_look(conn: Any, artifact_id: str, look: tuple[str, str] | None) -> N
 
     if not enabled():
         return
-    lock = _repo().lock_in(conn, artifact_id)
+    lock = _parts().lock_in(conn, artifact_id)
     if lock is None:
         return
     if look is None:
@@ -232,7 +238,7 @@ class ComposedArtifacts:
                 key = part_key(artifact_id, sha)
                 uploaded.append(key)
                 self.artifacts.store.put_bytes(key, data, _md5(data))
-        _repo().record_version(conn, artifact_id, number, [(role, name, sha) for role, name, sha, _ in rows])
+        _parts().record_version(conn, artifact_id, number, [(role, name, sha) for role, name, sha, _ in rows])
 
     def recorder(
         self,
@@ -288,7 +294,9 @@ class ComposedArtifacts:
                         key = part_key(artifact_id, sha)
                         uploaded.append(key)
                         self.artifacts.store.put_bytes(key, data, _md5(data))
-                _repo().record_version(conn, artifact_id, number, [(role, name, sha) for role, name, sha, _ in entries])
+                _parts().record_version(
+                    conn, artifact_id, number, [(role, name, sha) for role, name, sha, _ in entries]
+                )
         except Exception:
             self.discard(artifact_id, uploaded)
             raise
@@ -435,7 +443,7 @@ class ComposedArtifacts:
             if current is None:
                 raise NotFound("Artifact not found")
             if not locked:
-                _repo().clear_lock(conn, artifact_id)
+                _parts().clear_lock(conn, artifact_id)
                 return {"artifact_id": artifact_id, "locked": False}
             newest = artifacts.repo.newest_version_number(conn, artifact_id, states=("live",))
             if newest is None:
@@ -456,7 +464,7 @@ class ComposedArtifacts:
                 raise ArtifactError(
                     "publish_in_progress", 409, "A new version was published meanwhile", hint="retry in a moment"
                 )
-            _repo().set_lock(
+            _parts().set_lock(
                 conn,
                 artifact_id,
                 design=loaded.manifest["design"],
