@@ -1,54 +1,92 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-import yaml
-
+from scripts.eval.checks import CheckRefused
 from scripts.eval.lock import load_lock, verify_lock
+from scripts.eval.wide_company.layer import lock_cases
 from scripts.eval.wide_company.scoring import NameIndex, row_key, score_agreement
 from scripts.eval.wide_company.test_a import (
+    CONTROL_ARM,
     Protocol,
     build_test_a_report,
     check_controls,
     control_answers,
     write_test_a,
 )
+from scripts.eval.wide_company.test_a_world import load_test_a
 from scripts.eval.wide_company.world import load_truth
 
 
+def _jsonl(path: Path) -> list[dict[str, Any]]:
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def _latest(path: Path) -> list[dict[str, Any]]:
+    latest: dict[str, dict[str, Any]] = {}
+    for row in _jsonl(path):
+        latest[row_key(row)] = row
+    return list(latest.values())
+
+
+def _merged_agreement(parts: Sequence[dict[str, Any]]) -> dict[str, Any]:
+    checked = sum(int(p["checked"]) for p in parts)
+    agree = sum(int(p["agree"]) for p in parts)
+    return {
+        "checked": checked,
+        "agree": agree,
+        "share": round(agree / checked, 4) if checked else None,
+        "repeatability_only": bool(parts) and all(p["repeatability_only"] for p in parts),
+    }
+
+
 def run_test_a_report(
-    lock_path: Path,
+    lock_paths: Sequence[Path],
     protocol_path: Path,
-    graded: Path,
+    graded: Sequence[Path],
     out: Path,
     build_usd: float,
     pilot: bool,
-    controls_path: Path | None = None,
+    controls_paths: Sequence[Path] = (),
+    test_a_lock: Path | None = None,
 ) -> dict[str, Any]:
-    lock = load_lock(lock_path)
-    verify_lock(lock)
+    if len(lock_paths) != len(graded):
+        raise CheckRefused(f"give one --graded per --lock, in the same order; got {len(lock_paths)} and {len(graded)}")
     protocol = Protocol.load(protocol_path)
-    cases = yaml.safe_load(lock.file("cases").read_text(encoding="utf-8"))
-    by_id = {str(c["id"]): c for c in cases}
-    names = NameIndex.from_world(load_truth(lock.file("truth"), int(lock.raw["seed"])))
-    latest: dict[str, dict[str, Any]] = {}
-    for line in graded.read_text(encoding="utf-8").splitlines():
-        if line.strip():
-            row = json.loads(line)
-            latest[row_key(row)] = row
-    rows = list(latest.values())
-    agreement = score_agreement(rows, by_id, names)
+    chosen: set[str] | None = None
+    if test_a_lock is not None:
+        test_a, worlds = load_test_a(test_a_lock)
+        pinned = {w.path for w in worlds}
+        unpinned = [p for p in lock_paths if p.resolve() not in pinned]
+        if unpinned:
+            raise CheckRefused(f"{test_a_lock.name} doesn't pin {', '.join(str(p) for p in unpinned)}")
+        chosen = set(test_a.raw["cases"]["headline"]) | set(test_a.raw["cases"]["guard"])
+    cases: list[dict[str, Any]] = []
+    rows: list[dict[str, Any]] = []
+    agreements = []
+    for lock_path, graded_path in zip(lock_paths, graded, strict=True):
+        lock = load_lock(lock_path)
+        verify_lock(lock)
+        own = lock_cases(lock)
+        names = NameIndex.from_world(load_truth(lock.file("truth"), int(lock.raw["seed"])))
+        own_rows = _latest(graded_path)
+        agreements.append(score_agreement(own_rows, {str(c["id"]): c for c in own}, names))
+        cases += own
+        rows += own_rows
+    if chosen is not None:
+        cases = [c for c in cases if str(c["id"]) in chosen]
+        rows = [r for r in rows if str(r["case_id"]) in chosen or r["arm"] == CONTROL_ARM]
     controls = None
-    if controls_path is not None:
-        planted = [json.loads(line) for line in controls_path.read_text(encoding="utf-8").splitlines() if line.strip()]
-        controls = check_controls(rows, planted)
+    if controls_paths:
+        controls = check_controls(rows, [c for path in controls_paths for c in _jsonl(path)])
     report = build_test_a_report(
-        [r for r in rows if r["arm"] != "J"],
+        [r for r in rows if r["arm"] != CONTROL_ARM],
         cases,
         protocol,
-        agreement,
+        _merged_agreement(agreements),
         build_usd=build_usd,
         pilot=pilot,
         controls=controls,
@@ -60,8 +98,7 @@ def run_test_a_report(
 def write_controls(lock_path: Path, out: Path) -> dict[str, Any]:
     lock = load_lock(lock_path)
     verify_lock(lock)
-    cases = yaml.safe_load(lock.file("cases").read_text(encoding="utf-8"))
-    rows = control_answers(cases)
+    rows = control_answers(lock_cases(lock))
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text("".join(json.dumps(r, sort_keys=True) + "\n" for r in rows), encoding="utf-8")
     return {"controls": str(out), "planted": len(rows)}

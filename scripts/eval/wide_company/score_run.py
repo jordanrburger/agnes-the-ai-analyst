@@ -7,9 +7,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import yaml
+
 
 from scripts.eval.lock import load_lock, verify_lock
+from scripts.eval.wide_company.layer import lock_cases
 from scripts.eval.wide_company.report import ARMS, build_report, render_markdown
 from scripts.eval.wide_company.scoring import (
     GRADED_FILE,
@@ -78,7 +79,7 @@ def run_score(request: ScoreRequest) -> dict[str, Any]:
     lock = load_lock(request.lock)
     verify_lock(lock)
     settings = ScoreSettings.from_lock(lock.raw)
-    cases = yaml.safe_load(lock.file("cases").read_text(encoding="utf-8"))
+    cases = lock_cases(lock)
     by_id = {str(c["id"]): c for c in cases}
     names = NameIndex.from_world(load_truth(lock.file("truth"), int(lock.raw["seed"])))
     answers = _load_all(request.answers, set(by_id))

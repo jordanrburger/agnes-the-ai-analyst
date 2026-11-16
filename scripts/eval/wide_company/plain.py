@@ -31,16 +31,27 @@ from scripts.eval.corpus_gen import load_company
 from scripts.eval.lock import Lock, load_lock, verify_lock
 from scripts.eval.spend import round_lock
 from scripts.eval.wide_company.cases import readable_by
+from scripts.eval.wide_company.layer import (
+    has_layer,
+    layer_tables,
+    lock_cases,
+    memory_markdown,
+    table_csv,
+    visible_rows,
+)
+from scripts.eval.wide_company.sql_tool import SERVER_NAME
 from src.tool_call_capture import ToolCall
 
 PLAIN_ARM = "plain"
 DEFAULT_SETTINGS = Path("tests/fixtures/eval/test_a/plain_arm.yaml")
 DEFAULT_ESTIMATE_USD = 3.12
-TIERS = ("narrow", "medium", "wide")
+TIERS = ("narrow", "medium", "wide", "layer")
 WORKSPACE_MANIFEST = ".workspace.json"
 SPEND_LIMIT_SUBTYPES = ("error_max_budget_usd",)
 DEFAULT_WORKSPACE_ROOT = Path(tempfile.gettempdir()) / "agnes-test-a-workspaces"
 PREFLIGHT_KEY = "sk-ant-preflight-not-a-key"
+SQL_TOOL_SCRIPT = Path(__file__).with_name("sql_tool.py")
+DATABASE_FILE = "data/data.duckdb"
 
 
 @dataclass(frozen=True)
@@ -51,6 +62,7 @@ class PlainSettings:
     tools: tuple[str, ...]
     system_note: str
     sha256: str
+    sql_tool: str | None = None
 
     @classmethod
     def load(cls, path: Path) -> PlainSettings:
@@ -63,7 +75,13 @@ class PlainSettings:
             tools=tuple(str(t) for t in raw["tools"]),
             system_note=str(raw["system_note"]).strip(),
             sha256=hashlib.sha256(raw_text).hexdigest(),
+            sql_tool=str(raw["sql_tool"]) if raw.get("sql_tool") else None,
         )
+
+    def offered(self, workspace: Path) -> tuple[str, ...]:
+        if self.sql_tool and (workspace / DATABASE_FILE).exists():
+            return (*self.tools, self.sql_tool)
+        return self.tools
 
 
 @dataclass(frozen=True)
@@ -173,10 +191,41 @@ def workspace_key(asker: str) -> str:
     return "-".join(g.lower() for g in groups)
 
 
+def _layer_digest(lock: Lock) -> str:
+    if not has_layer(lock):
+        return ""
+    return _canonical([lock.raw["files"][name]["sha256"] for name in ("layer_tables", "metrics", "memory")])
+
+
+def _write_layer(lock: Lock, readable: frozenset[str], workspace: Path) -> int:
+    import duckdb
+
+    data = workspace / "data"
+    data.mkdir()
+    rows = 0
+    for name, table in layer_tables(lock).items():
+        columns = list(table[0]) if table else []
+        visible = visible_rows(table, readable)
+        rows += len(visible)
+        (data / f"{name}.csv").write_text(table_csv(visible, columns), encoding="utf-8")
+    conn = duckdb.connect(str(workspace / DATABASE_FILE))
+    try:
+        for path in sorted(data.glob("*.csv")):
+            conn.execute(f"CREATE TABLE {path.stem} AS SELECT * FROM read_csv_auto(?, header = true)", [str(path)])
+    finally:
+        conn.close()
+    shutil.copyfile(lock.file("metrics"), workspace / "metrics.yaml")
+    items = yaml.safe_load(lock.file("memory").read_text(encoding="utf-8"))
+    (workspace / "memory.md").write_text(memory_markdown(items), encoding="utf-8")
+    return rows
+
+
 def build_workspace(lock: Lock, asker: str, root: Path) -> Path:
     documents = visible_documents(lock, asker)
     digest = hashlib.sha256(
-        _canonical([[p.name, hashlib.sha256(p.read_bytes()).hexdigest()] for p in documents]).encode()
+        _canonical(
+            [[[p.name, hashlib.sha256(p.read_bytes()).hexdigest()] for p in documents], _layer_digest(lock)]
+        ).encode()
     ).hexdigest()
     workspace = root / workspace_key(asker)
     manifest = workspace / WORKSPACE_MANIFEST
@@ -188,7 +237,13 @@ def build_workspace(lock: Lock, asker: str, root: Path) -> Path:
     target.mkdir(parents=True)
     for path in documents:
         shutil.copyfile(path, target / path.name)
-    manifest.write_text(json.dumps({"sha256": digest, "documents": len(documents)}) + "\n", encoding="utf-8")
+    rows = None
+    if has_layer(lock):
+        users = {u["email"]: u for u in load_company()["users"]}
+        rows = _write_layer(lock, readable_by(users[asker]), workspace)
+    manifest.write_text(
+        json.dumps({"sha256": digest, "documents": len(documents), "rows": rows}) + "\n", encoding="utf-8"
+    )
     return workspace
 
 
@@ -246,8 +301,18 @@ def parse_stream(lines: Iterable[str]) -> PlainResult:
     )
 
 
+def mcp_config(workspace: Path) -> str | None:
+    database = workspace / DATABASE_FILE
+    if not database.exists():
+        return None
+    server = {"command": sys.executable, "args": ["-I", str(SQL_TOOL_SCRIPT), str(database.resolve())]}
+    return json.dumps({"mcpServers": {SERVER_NAME: server}})
+
+
 def claude_command(call: PlainCall, claude_bin: str) -> list[str]:
     settings = call.settings
+    offered = ",".join(settings.offered(call.workspace))
+    servers = mcp_config(call.workspace)
     return [
         claude_bin,
         "-p",
@@ -264,12 +329,13 @@ def claude_command(call: PlainCall, claude_bin: str) -> list[str]:
         "--tools",
         ",".join(settings.tools),
         "--allowedTools",
-        ",".join(settings.tools),
+        offered,
         "--setting-sources",
         "",
         "--append-system-prompt",
         settings.system_note,
         "--strict-mcp-config",
+        *(["--mcp-config", servers] if servers else []),
         "--no-session-persistence",
     ]
 
@@ -313,8 +379,9 @@ def preflight(claude_bin: str, settings: PlainSettings, workspace: Path, config_
     tools = offered_tools(done.stdout.splitlines())
     if tools is None:
         raise CheckRefused(f"claude printed no session start for the tool check: {done.stderr[-300:]}")
-    if tools != sorted(settings.tools):
-        raise CheckRefused(f"claude offers the tools {tools}, not {sorted(settings.tools)}; fix the settings first")
+    wanted = sorted(settings.offered(workspace))
+    if tools != wanted:
+        raise CheckRefused(f"claude offers the tools {tools}, not {wanted}; fix the settings first")
     return tools
 
 
@@ -386,7 +453,7 @@ def run_plain(
     lock = load_lock(request.lock)
     verify_lock(lock)
     settings = PlainSettings.load(request.settings_file)
-    rows = yaml.safe_load(lock.file("cases").read_text(encoding="utf-8"))
+    rows = lock_cases(lock)
     cases = choose_cases(
         rows, request.tiers, per_tier=request.per_tier, seed=request.sample_seed, case_ids=request.case_ids
     )

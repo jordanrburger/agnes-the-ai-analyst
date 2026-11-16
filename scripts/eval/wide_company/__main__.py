@@ -65,6 +65,9 @@ def _parser() -> argparse.ArgumentParser:
         help="The most one answer may spend; set as the test agent's run budget. Required with --stack paid",
     )
     answer.add_argument("--plan-only", action="store_true", help="Print the count and estimate, then stop")
+    answer.add_argument(
+        "--cases", default="", help="Comma-separated case ids, asked instead of every case in the tiers"
+    )
     plain = sub.add_parser(
         "plain",
         help="Test A: ask plain Claude (Claude Code, headless) the cases in a folder of the asker's documents.",
@@ -94,17 +97,48 @@ def _parser() -> argparse.ArgumentParser:
     plain.add_argument("--estimate-per-answer-usd", type=float, default=None)
     plain.add_argument("--plan-only", action="store_true", help="Print the cases, count and estimate, then stop")
     test_a = sub.add_parser("test-a-report", help="Test A's paired reading from scored answers. Calls no model.")
-    test_a.add_argument("--lock", type=Path, default=DEFAULT_FIXTURE / "protocol.lock")
+    test_a.add_argument(
+        "--lock",
+        type=Path,
+        action="append",
+        default=None,
+        help="A world's lock; repeat for each world, in --graded order",
+    )
     test_a.add_argument("--protocol", type=Path, default=Path("tests/fixtures/eval/test_a/protocol.yaml"))
-    test_a.add_argument("--graded", type=Path, required=True, help="graded.jsonl written by score")
+    test_a.add_argument(
+        "--graded", type=Path, action="append", required=True, help="graded.jsonl written by score; one per --lock"
+    )
+    test_a.add_argument(
+        "--test-a-lock",
+        type=Path,
+        default=None,
+        help="test_a.lock: keep only its chosen cases and check it pins each world",
+    )
     test_a.add_argument(
         "--build-usd", type=float, default=0.0, help="What Agnes's graph build cost, for cost per right value"
     )
     test_a.add_argument(
         "--pilot", action="store_true", help="Compare only the cases the plain arm answered; no verdict"
     )
-    test_a.add_argument("--controls", type=Path, default=None, help="controls.jsonl from judge-controls, scored as J")
+    test_a.add_argument(
+        "--controls", type=Path, action="append", default=None, help="controls.jsonl from judge-controls, scored as J"
+    )
     test_a.add_argument("--out", type=Path, required=True)
+    worlds = sub.add_parser(
+        "test-a-worlds",
+        help="Test A: take the first passing seeds from --from-seed, build each world with its data layer, write test_a.lock.",
+    )
+    worlds.add_argument("--from-seed", type=int, default=20261115)
+    worlds.add_argument("--count", type=int, default=2)
+    worlds.add_argument("--root", type=Path, default=Path("tests/fixtures/eval/test_a"))
+    test_a_check = sub.add_parser("test-a-check", help="Check test_a.lock, each world it pins and each data layer.")
+    test_a_check.add_argument("--test-a-lock", type=Path, default=Path("tests/fixtures/eval/test_a/test_a.lock"))
+    layer = sub.add_parser(
+        "load-layer", help="Put a world's data layer on a bench stack: tables with row policies, metrics, memory items."
+    )
+    layer.add_argument("--lock", type=Path, required=True)
+    layer.add_argument("--base-url", default="http://127.0.0.1:8765")
+    layer.add_argument("--instance-dir", type=Path, default=Path(".bench-runs/instance"))
     controls = sub.add_parser("judge-controls", help="Write planted answers whose scores are known, to score as arm J.")
     controls.add_argument("--lock", type=Path, default=DEFAULT_FIXTURE / "protocol.lock")
     controls.add_argument("--out", type=Path, required=True, help="The controls.jsonl to write")
@@ -168,6 +202,7 @@ def main(argv: list[str] | None = None) -> int:
                         answer_budget_usd=args.answer_budget_usd,
                         plan_only=args.plan_only,
                         arm=args.arm,
+                        case_ids=tuple(c.strip() for c in args.cases.split(",") if c.strip()),
                         command=" ".join(["python -m scripts.eval.wide_company", *sys.argv[1:]]),
                     )
                 )
@@ -219,9 +254,42 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "test-a-report":
             from scripts.eval.wide_company.test_a_run import run_test_a_report
 
-            report = run_test_a_report(
-                args.lock, args.protocol, args.graded, args.out, args.build_usd, args.pilot, args.controls
+            from scripts.eval.checks import CheckRefused
+
+            try:
+                report = run_test_a_report(
+                    args.lock or [DEFAULT_FIXTURE / "protocol.lock"],
+                    args.protocol,
+                    args.graded,
+                    args.out,
+                    args.build_usd,
+                    args.pilot,
+                    args.controls or [],
+                    args.test_a_lock,
+                )
+            except CheckRefused as exc:
+                print(f"error: {exc}", file=sys.stderr)
+                return 1
+        elif args.command == "test-a-worlds":
+            from scripts.eval.wide_company.test_a_world import build_test_a
+
+            report = build_test_a(
+                args.root, args.from_seed, args.count, log=lambda line: print(line, file=sys.stderr, flush=True)
             )
+        elif args.command == "test-a-check":
+            from scripts.eval.wide_company.test_a_world import check_test_a
+
+            report = check_test_a(args.test_a_lock)
+        elif args.command == "load-layer":
+            from scripts.eval.checks import CheckRefused
+            from scripts.eval.lock import LockMismatch
+            from scripts.eval.wide_company.layer_load import load_layer
+
+            try:
+                report = load_layer(args.lock, args.base_url, args.instance_dir)
+            except (CheckRefused, LockMismatch) as exc:
+                print(f"error: {exc}", file=sys.stderr)
+                return 1
         elif args.command == "judge-controls":
             from scripts.eval.wide_company.test_a_run import write_controls
 

@@ -8,13 +8,19 @@ import pytest
 import yaml
 
 from scripts.eval.checks import ERROR_ASK_FAILED, ERROR_SPEND_LIMIT, CheckRefused
+from scripts.eval.corpus_gen import load_company
 from scripts.eval.lock import load_lock
-from scripts.eval.wide_company.generate import write_fixture
+from scripts.eval.wide_company.check import WideCompanyProblem
+from scripts.eval.wide_company.layer import LAYER_FILES, LAYER_TIER, lock_cases
 from scripts.eval.wide_company.plain import (
+    DATABASE_FILE,
     PlainCall,
     PlainRequest,
     PlainResult,
+    PlainSettings,
     PlainStopped,
+    build_workspace,
+    claude_command,
     offered_tools,
     parse_stream,
     run_plain,
@@ -31,17 +37,20 @@ from scripts.eval.wide_company.test_a import (
     check_controls,
     control_answers,
 )
-from scripts.eval.wide_company.world import load_truth
+from scripts.eval.wide_company.sql_tool import connect, run_query
+from scripts.eval.wide_company.test_a_world import build_world, check_layer
+from scripts.eval.wide_company.world import SEED, load_truth
 
 FIXTURE = Path(__file__).parent / "fixtures" / "eval" / "outfitters_wide"
-PROTOCOL = Protocol.load(Path(__file__).parent / "fixtures" / "eval" / "test_a" / "protocol.yaml")
+TEST_A = Path(__file__).parent / "fixtures" / "eval" / "test_a"
+PROTOCOL = Protocol.load(TEST_A / "protocol.yaml")
 CASES = yaml.safe_load((FIXTURE / "cases.yaml").read_text(encoding="utf-8"))
 
 
 @pytest.fixture(scope="module")
 def company(tmp_path_factory: pytest.TempPathFactory) -> Path:
     out = tmp_path_factory.mktemp("wide") / "outfitters_wide"
-    return write_fixture(out).path
+    return build_world(out, SEED).path
 
 
 def _events(*events: dict[str, Any]) -> list[str]:
@@ -91,9 +100,7 @@ def test_plain_arm_keeps_each_answer_and_stops_before_an_answer_could_pass_the_c
         run_plain(request, runner=runner, log=lambda _: None)
     assert len(seen) == 3
     lock = load_lock(company)
-    asker = next(
-        c["asker"] for c in yaml.safe_load(lock.file("cases").read_text()) if c["question"] == seen[0].question
-    )
+    asker = next(c["asker"] for c in lock_cases(lock) if c["question"] == seen[0].question)
     allowed = {p.name for p in visible_documents(lock, asker)}
     given = {p.name for p in (seen[0].workspace / "documents").iterdir()}
     index = [json.loads(line) for line in lock.file("document_index").read_text().splitlines() if line]
@@ -105,7 +112,7 @@ def test_plain_arm_keeps_each_answer_and_stops_before_an_answer_could_pass_the_c
 def test_planted_controls_read_as_planted_with_the_scripted_reader(company: Path) -> None:
     lock = load_lock(company)
     names = NameIndex.from_world(load_truth(lock.file("truth"), int(lock.raw["seed"])))
-    cases = yaml.safe_load(lock.file("cases").read_text(encoding="utf-8"))
+    cases = lock_cases(lock)
     by_id = {str(c["id"]): c for c in cases}
     controls = control_answers(cases)
     rows = []
@@ -174,3 +181,55 @@ def test_offered_tools_reads_the_session_start_and_a_home_workspace_is_refused(t
     )
     with pytest.raises(CheckRefused, match="home folder"):
         run_plain(request, runner=lambda call: PlainResult(answer="", cost_usd=0.0), log=lambda _: None)
+
+
+def test_sql_tool_reads_rows_and_refuses_writes_and_files(tmp_path: Path) -> None:
+    import duckdb
+
+    path = tmp_path / "data.duckdb"
+    conn = duckdb.connect(str(path))
+    conn.execute("CREATE TABLE t AS SELECT range AS n FROM range(300)")
+    conn.close()
+    tool = connect(str(path))
+    assert run_query(tool, "SELECT SUM(n) AS s FROM t") == "s\n44850\n"
+    assert "only the first 200 rows" in run_query(tool, "SELECT n FROM t")
+    assert run_query(tool, "DELETE FROM t").startswith("error:")
+    assert run_query(tool, f"SELECT * FROM read_csv('{path}')").startswith("error:")
+
+
+def test_a_test_a_world_pins_its_layer_and_rechecks_it(company: Path, tmp_path: Path) -> None:
+    lock = load_lock(company)
+    cases = lock_cases(lock)
+    layer = [c for c in cases if c["tier"] == LAYER_TIER]
+    assert len(layer) == 10 and all(str(c["id"]).startswith(f"{SEED}/") for c in cases)
+    assert check_layer(lock)["layer_cases"] == 10
+    tampered = tmp_path / "world"
+    import shutil
+
+    shutil.copytree(company.parent, tampered)
+    table = tampered / LAYER_FILES["layer_tables"] / "products.csv"
+    table.write_text(table.read_text(encoding="utf-8").replace(",active,", ",discontinued,", 1), encoding="utf-8")
+    with pytest.raises(WideCompanyProblem, match="layer_tables"):
+        check_layer(load_lock(tampered / "protocol.lock"))
+
+
+def test_plain_folder_holds_only_the_askers_rows_and_offers_the_sql_tool(company: Path, tmp_path: Path) -> None:
+    import duckdb
+
+    lock = load_lock(company)
+    settings = PlainSettings.load(TEST_A / "plain_arm.yaml")
+    users = {u["email"]: u for u in load_company()["users"]}
+    outsider = next(e for e, u in sorted(users.items()) if "Ops" not in (u.get("groups") or []))
+    workspace = build_workspace(lock, outsider, tmp_path)
+    conn = duckdb.connect(str(workspace / DATABASE_FILE), read_only=True)
+    groups = {r[0] for r in conn.execute("SELECT DISTINCT audience FROM projects").fetchall()}
+    stores = conn.execute("SELECT COUNT(*) FROM store_sales").fetchone()
+    conn.close()
+    assert groups <= {"Everyone", *(users[outsider].get("groups") or [])} and len(groups) >= 1
+    assert stores == (0,)
+    assert (workspace / "metrics.yaml").exists() and "fiscal year" in (workspace / "memory.md").read_text()
+    command = claude_command(
+        PlainCall(question="q", workspace=workspace, settings=settings, budget_usd=1.0, time_limit_s=60), "claude"
+    )
+    assert "--mcp-config" in command
+    assert command[command.index("--allowedTools") + 1].endswith(",mcp__data__query")
