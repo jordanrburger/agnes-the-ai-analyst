@@ -414,11 +414,17 @@ def _reason_text(reason: str, scheme: str) -> str:
 
 
 def _coverage(period: Period) -> dict[str, Any]:
+    from src.session_telemetry.ownership import hints_enabled
+
     sessions = client_sessions_repo()
+    nobody = sessions.sessions_without_account(period.since, period.until, LISTED_IDENTITIES)
+    if not hints_enabled():
+        for identity in nobody["identities"]:
+            identity.update(hint_user_email=None, hint_agnes_user=None)
     return {
         "required": _required_people(period.since),
         "senders": sessions.senders(period.since, period.until),
-        "sessions_without_account": sessions.sessions_without_account(period.since, period.until, LISTED_IDENTITIES),
+        "sessions_without_account": nobody,
         "rejected": _rejected(period.since, period.until),
     }
 

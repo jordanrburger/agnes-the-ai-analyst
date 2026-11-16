@@ -1185,6 +1185,13 @@ def otlp_status(
 _IDENTITIES_PATH = "/api/admin/telemetry/identities"
 
 
+def _error_code(resp) -> str | None:
+    try:
+        return (resp.json().get("detail") or {}).get("code")
+    except Exception:
+        return None
+
+
 def _identity_error(resp, context: str) -> None:
     if resp.status_code == 404:
         try:
@@ -1455,6 +1462,48 @@ def identities(
         typer.echo(
             f"{r['id']}  {r['kind']:8s} {r['value']}  -> {r.get('user_email') or 'unassigned'}  "
             f"({r.get('sessions', 0)} sessions)"
+        )
+        hint = "  ".join(
+            f"{label} {r[field]}"
+            for label, field in (("user.email", "hint_user_email"), ("agnes.user", "hint_agnes_user"))
+            if r.get(field)
+        )
+        if hint:
+            typer.echo(f"    hint: {hint}")
+
+
+@app.command("claims", rich_help_panel=_SECTION_SESSIONS)
+def claims(
+    identity_id: str = typer.Argument(..., help="Identity id from `identities`"),
+    limit: int = typer.Option(20, "--limit", min=1, max=50, help="Latest stored batches to read."),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON instead of a list."),
+):
+    """Show what a client identity's latest stored telemetry batches said about who sent them."""
+    resp = api_get(f"{_IDENTITIES_PATH}/{quote(identity_id, safe='')}/claims", params={"limit": limit})
+    if resp.status_code == 404 and _error_code(resp) == "identity_hints_disabled":
+        typer.echo("[err] identity hints are not switched on on this server", err=True)
+        raise typer.Exit(1)
+    _identity_error(resp, "telemetry claims")
+    data = resp.json()
+    if as_json:
+        typer.echo(json.dumps(data, indent=2, default=str))
+        return
+    if not data["batches"]:
+        state = "past retention" if data["past_retention"] else "none stored for it"
+        typer.echo(
+            f"no stored batches: this identity was last seen {data['last_seen_at']} and batches are kept "
+            f"{data['retention_days']} days ({state})"
+        )
+        return
+    for batch in data["batches"]:
+        sent = (
+            "no e-mail sent"
+            if batch["no_email"]
+            else f"agnes.user {', '.join(batch['agnes_users']) or '-'}  user.email {', '.join(batch['user_emails']) or '-'}"
+        )
+        typer.echo(
+            f"{batch['received_at']}  {batch['signal']}  {sent}  service.name {', '.join(batch['service_names']) or '-'}  "
+            f"os.type {', '.join(batch['os_types']) or '-'}"
         )
 
 

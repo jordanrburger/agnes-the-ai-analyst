@@ -6786,6 +6786,28 @@ SWITCHES: tuple[Switch, ...] = (
             "are kept forever, as before. Read on every run."
         ),
     ),
+    Switch(
+        name="telemetry_identity_hints",
+        purpose="rollout",
+        issue=None,
+        introduced="2026-11-16",
+        config_keys=("features", "telemetry_identity_hints"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Identity hints: a client identity seen through a shared telemetry token keeps the latest "
+            "`user.email` and `agnes.user` its sessions sent when neither matched an active account, and "
+            "`agnes admin telemetry identities`, its API and MCP tool show them as a hint for `assign`; the hint "
+            "never attributes a session. `agnes admin telemetry claims <identity-id>` reads the identity's "
+            "latest stored telemetry batches. Off: no hint is stored or shown, and "
+            "`GET /api/admin/telemetry/identities/{identity_id}/claims` answers 404. Postgres only. Read on "
+            "every request."
+        ),
+    ),
 )
 
 _BY_NAME: dict[str, Switch] = {s.name: s for s in SWITCHES}

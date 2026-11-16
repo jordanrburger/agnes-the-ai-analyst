@@ -53,6 +53,7 @@ _PARTITIONED = frozenset({"client_session_events", "telemetry_batches"})
 _PARTITION_FORMAT = {"client_session_events": "%Y_%m", "telemetry_batches": "%Y_%m_%d"}
 _DROP_LOCK_TIMEOUT = "5s"
 _IDENTITY_SEEN_REFRESH = timedelta(minutes=5)
+_CLAIM_SESSIONS = 500
 _PURGE_LOCK_TIMEOUT_SECONDS = 5
 _PURGE_LOCK_TIMEOUT_MAX_SECONDS = 600
 _LOCK_NOT_AVAILABLE = "55P03"
@@ -110,6 +111,13 @@ class Owner:
     user_id: str | None
     source: str | None
     identity_id: str | None = None
+
+
+@dataclass(frozen=True)
+class IdentityHint:
+    user_email: str | None
+    agnes_user: str | None
+    seen_at: datetime
 
 
 @dataclass(frozen=True)
@@ -245,6 +253,15 @@ def identity_of(owner_source: str | None, owner_user_id: str | None) -> str:
     if owner_source in ASSIGNED_SOURCES:
         return "assigned"
     return "unassigned"
+
+
+def _hint_is_news(known: Any, hint: IdentityHint) -> bool:
+    if known.hint_seen_at is not None and hint.seen_at < known.hint_seen_at:
+        return False
+    changed = (hint.user_email or known.hint_user_email) != known.hint_user_email or (
+        hint.agnes_user or known.hint_agnes_user
+    ) != known.hint_agnes_user
+    return changed or known.hint_seen_at is None or known.hint_seen_at < hint.seen_at - _IDENTITY_SEEN_REFRESH
 
 
 def _lock_identities(conn: Connection, identity_ids: Sequence[str]) -> None:
@@ -705,40 +722,59 @@ class ClientSessionsPgRepository:
         return bool(markers & ({*user_ids, self.session_owner_in(conn, client, client_session_id)} - {None}))
 
     def upsert_identity_in(
-        self, conn: Connection, identity: Any, seen_at: datetime, later: Sequence[datetime] = ()
+        self,
+        conn: Connection,
+        identity: Any,
+        seen_at: datetime,
+        later: Sequence[datetime] = (),
+        hint: IdentityHint | None = None,
     ) -> tuple[str, str | None]:
         at = _utc(seen_at)
+        hinted = {
+            "hu": hint.user_email if hint else None,
+            "ha": hint.agnes_user if hint else None,
+            "hat": _utc(hint.seen_at) if hint else None,
+        }
         known = conn.execute(
             sa.text(
-                "select id, user_id, last_seen_at from client_identities "
-                "where kind = :kind and value = :value for key share"
+                "select id, user_id, last_seen_at, hint_user_email, hint_agnes_user, hint_seen_at "
+                "from client_identities where kind = :kind and value = :value for key share"
             ),
             {"kind": identity.kind, "value": identity.value},
         ).first()
         if known is None:
             known = conn.execute(
                 sa.text(
-                    "insert into client_identities (id, kind, value, first_seen_at, last_seen_at) "
-                    "values (:id, :kind, :value, :at, :at) "
-                    "on conflict (kind, value) do update set last_seen_at = greatest(client_identities.last_seen_at, excluded.last_seen_at) "
-                    "returning id, user_id, last_seen_at"
+                    "insert into client_identities (id, kind, value, first_seen_at, last_seen_at, "
+                    "hint_user_email, hint_agnes_user, hint_seen_at) values (:id, :kind, :value, :at, :at, :hu, :ha, :hat) "
+                    "on conflict (kind, value) do update set "
+                    "last_seen_at = greatest(client_identities.last_seen_at, excluded.last_seen_at), "
+                    "hint_user_email = coalesce(excluded.hint_user_email, client_identities.hint_user_email), "
+                    "hint_agnes_user = coalesce(excluded.hint_agnes_user, client_identities.hint_agnes_user), "
+                    "hint_seen_at = coalesce(excluded.hint_seen_at, client_identities.hint_seen_at) "
+                    "returning id, user_id, last_seen_at, hint_user_email, hint_agnes_user, hint_seen_at"
                 ),
-                {"id": str(uuid.uuid4()), "kind": identity.kind, "value": identity.value, "at": at},
+                {"id": str(uuid.uuid4()), "kind": identity.kind, "value": identity.value, "at": at, **hinted},
             ).one()
             sightings = [_utc(when) for when in later]
+            hint = None
         else:
             sightings = [at, *(_utc(when) for when in later)]
         seen = known.last_seen_at
         for when in sightings:
             if seen is None or seen < when - _IDENTITY_SEEN_REFRESH:
                 seen = when if seen is None else max(seen, when)
-        if seen != known.last_seen_at:
+        news = hint is not None and _hint_is_news(known, hint)
+        if seen != known.last_seen_at or news:
             conn.execute(
                 sa.text(
-                    "update client_identities set last_seen_at = greatest(last_seen_at, :at) "
+                    "update client_identities set last_seen_at = greatest(last_seen_at, :at), "
+                    "hint_user_email = coalesce(:hu, hint_user_email), "
+                    "hint_agnes_user = coalesce(:ha, hint_agnes_user), "
+                    "hint_seen_at = greatest(hint_seen_at, :hat) "
                     "where id = (select id from client_identities where id = :id for no key update skip locked)"
                 ),
-                {"id": known.id, "at": seen},
+                {"id": known.id, "at": seen, **(hinted if news else dict.fromkeys(hinted))},
             )
         return known.id, known.user_id
 
@@ -1686,8 +1722,9 @@ class ClientSessionsPgRepository:
             rows = (
                 conn.execute(
                     sa.text(
-                        "select legacy_key, client, owner_user_id, owner_source, os_type from client_sessions "
-                        "where legacy_key = any(:keys)"
+                        "select s.legacy_key, s.client, s.owner_user_id, s.owner_source, s.os_type, s.identity_id, "
+                        "i.kind as identity_kind from client_sessions s "
+                        "left join client_identities i on i.id = s.identity_id where s.legacy_key = any(:keys)"
                     ),
                     {"keys": keys},
                 )
@@ -1863,11 +1900,12 @@ class ClientSessionsPgRepository:
             identities = (
                 conn.execute(
                     sa.text(
-                        "select i.id, i.kind, i.value, i.last_seen_at, count(*) as sessions "
+                        "select i.id, i.kind, i.value, i.last_seen_at, i.hint_user_email, i.hint_agnes_user, "
+                        "count(*) as sessions "
                         "from client_identities i join client_sessions s on s.identity_id = i.id "
                         "where i.user_id is null and s.owner_user_id is null "
                         "and s.last_received_at >= :since and s.last_received_at < :until "
-                        "group by i.id, i.kind, i.value, i.last_seen_at order by sessions desc, i.last_seen_at desc "
+                        "group by i.id order by sessions desc, i.last_seen_at desc "
                         "limit :limit"
                     ),
                     {"since": since, "until": until, "limit": limit},
@@ -1912,6 +1950,32 @@ class ClientSessionsPgRepository:
                 .first()
             )
         return dict(row) if row else None
+
+    def identity_batches(self, identity_id: str, *, since: date, limit: int) -> list[dict]:
+        with self._engine.connect() as conn:
+            refs = list(
+                conn.execute(
+                    sa.text(
+                        "select id from client_sessions where identity_id = :id "
+                        "order by last_received_at desc limit :sessions"
+                    ),
+                    {"id": identity_id, "sessions": _CLAIM_SESSIONS},
+                ).scalars()
+            )
+            if not refs:
+                return []
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "select received_at, signal, body from telemetry_batches where received_on >= :since "
+                        "and session_refs && cast(:refs as varchar[]) order by received_at desc, id desc limit :limit"
+                    ),
+                    {"since": since, "refs": refs, "limit": limit},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(row) for row in rows]
 
     def assign_identity(self, identity_id: str, user_id: str, by_user_id: str) -> int | None:
         moved = self.assign_identity_sessions(identity_id, user_id, by_user_id)
@@ -1989,6 +2053,14 @@ class ClientSessionsPgRepository:
             conn.execute(
                 sa.text("update client_identities set assigned_by = null where assigned_by = :u"), {"u": user_id}
             )
+            if email:
+                conn.execute(
+                    sa.text(
+                        "update client_identities set hint_user_email = null, hint_agnes_user = null, "
+                        "hint_seen_at = null where hint_user_email = lower(:e) or hint_agnes_user = lower(:e)"
+                    ),
+                    {"e": email.strip()},
+                )
             personal = _email_identities(conn, email) if email else []
             if personal:
                 conn.execute(
@@ -2019,6 +2091,14 @@ class ClientSessionsPgRepository:
         if retention_days <= 0:
             return 0
         cutoff = _utc(now) - timedelta(days=retention_days)
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "update client_identities set hint_user_email = null, hint_agnes_user = null, "
+                    "hint_seen_at = null where hint_seen_at < :cutoff"
+                ),
+                {"cutoff": cutoff},
+            )
         with self._engine.connect() as conn:
             months = conn.execute(
                 sa.text("select distinct part from client_sessions where last_received_at < :cutoff order by part"),

@@ -105,6 +105,21 @@ def _active_human(user: dict | None) -> bool:
     return bool(user and user.get("active") and (user.get("kind") or HUMAN_KIND) == HUMAN_KIND)
 
 
+def hints_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("telemetry_identity_hints"))
+
+
+def unmatched_emails(
+    claims: SessionClaims, user_by_email: Callable[[str], dict | None]
+) -> tuple[str | None, str | None] | None:
+    emails = (claims.client_email, claims.management_email)
+    if not any(emails) or any(_active_human(user_by_email(email)) for email in emails if email):
+        return None
+    return emails
+
+
 def resolve_owner(
     token_user: dict,
     claims: SessionClaims,
@@ -122,3 +137,37 @@ def resolve_owner(
     if assigned_user_id and _active_human(user_by_id(assigned_user_id)):
         return Owner(assigned_user_id, "admin", None)
     return Owner(None, None, None)
+
+
+def _sent(value: Any) -> str | None:
+    text = as_id(value)
+    return text.strip()[:256] or None if text else None
+
+
+def identity_claims(signal: str, body: bytes, identity: ClientIdentity) -> dict[str, Any]:
+    from src.session_telemetry.otlp import UndecodableBatch, decode_logs, decode_traces
+
+    try:
+        records: list[LogRecord] | list[Span] = decode_logs(body) if signal == "logs" else decode_traces(body)
+    except UndecodableBatch:
+        records = []
+    found: dict[str, set[str]] = {"agnes_users": set(), "user_emails": set(), "service_names": set(), "os_types": set()}
+    count = 0
+    for record in records:
+        if _identity(record.attrs) != identity:
+            continue
+        count += 1
+        for field, value in (
+            ("agnes_users", record.resource.get("agnes.user")),
+            ("user_emails", record.attrs.get("user.email")),
+            ("service_names", record.service),
+            ("os_types", record.resource.get("os.type")),
+        ):
+            text = _sent(value)
+            if text:
+                found[field].add(text)
+    return {
+        "records": count,
+        **{field: sorted(values) for field, values in found.items()},
+        "no_email": not (found["agnes_users"] or found["user_emails"]),
+    }

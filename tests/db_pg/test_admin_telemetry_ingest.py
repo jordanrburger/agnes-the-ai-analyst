@@ -260,3 +260,92 @@ def test_sessions_assigned_from_a_shared_token_are_not_uploads_only(env, monkeyp
         conn.execute(sa.text("update client_sessions set last_telemetry_at = now() - interval '10 days'"))
     assert upload_only(["analyst1"], week) == {"analyst1": True}
     assert upload_only(["analyst1"], datetime.now(UTC) - timedelta(days=30)) == {"analyst1": False}
+
+
+@pytest.fixture
+def hints_on(monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: name == "telemetry_identity_hints" or real(name))
+
+
+def _shared_prompt(session_id, *, account, email=None, agnes_user=None, grouped=False):
+    from src.session_telemetry.ingest import ingest_group, prepare_batch
+    from tests.session_telemetry_fixtures import claude_prompt_batch
+
+    attrs = {"user.account_uuid": account, **({"user.email": email} if email else {})}
+    resource = {"os.type": "darwin", **({"agnes.user": agnes_user} if agnes_user else {})}
+    body = claude_prompt_batch(session_id, "hi", attrs=attrs, resource=resource)
+    if grouped:
+        ingest_group([prepare_batch("logs", body, token_user=SERVICE, token_id="tok")], lambda conn: None)
+    else:
+        ingest("logs", body, token_user=SERVICE, token_id="tok")
+
+
+def _identities(client):
+    return {r["value"]: r for r in client.get("/api/admin/telemetry/identities").json()["identities"]}
+
+
+def test_an_identity_keeps_the_emails_that_matched_no_account_as_a_hint(admin_client, hints_on):
+    _shared_prompt("s1", account="acct-1", email="Someone@Personal.example", agnes_user="ghost@test.com")
+    _shared_prompt("s2", account="acct-2", email="analyst@test.com")
+    _shared_prompt("s3", account="acct-3", email="other@personal.example", grouped=True)
+    rows = _identities(admin_client)
+    assert (rows["acct-1"]["hint_user_email"], rows["acct-1"]["hint_agnes_user"]) == (
+        "someone@personal.example",
+        "ghost@test.com",
+    )
+    assert rows["acct-1"]["hint_seen_at"] is not None
+    assert (rows["acct-2"]["hint_user_email"], rows["acct-2"]["hint_agnes_user"]) == (None, None)
+    assert rows["acct-3"]["hint_user_email"] == "other@personal.example"
+    with client_sessions_repo().engine.connect() as conn:
+        owners = dict(conn.execute(sa.text("select client_session_id, owner_user_id from client_sessions")).all())
+    assert owners == {"s1": None, "s2": "analyst1", "s3": None}
+    _shared_prompt("s4", account="acct-1", email="newer@personal.example")
+    assert _identities(admin_client)["acct-1"]["hint_user_email"] == "newer@personal.example"
+
+
+def test_no_hint_is_kept_or_shown_while_the_switch_is_off(admin_client, monkeypatch):
+    _shared_prompt("s1", account="acct-1", email="someone@personal.example")
+    assert _identities(admin_client)["acct-1"]["hint_user_email"] is None
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: name == "telemetry_identity_hints" or real(name))
+    _shared_prompt("s2", account="acct-1", email="someone@personal.example")
+    identity = _identities(admin_client)["acct-1"]
+    assert identity["hint_user_email"] == "someone@personal.example"
+    monkeypatch.setattr(switches, "switch_value", real)
+    assert _identities(admin_client)["acct-1"]["hint_user_email"] is None
+    assert admin_client.get(f"/api/admin/telemetry/identities/{identity['id']}/claims").status_code == 404
+
+
+def test_claims_decode_the_identitys_latest_stored_batches(admin_client, hints_on):
+    _shared_prompt("s1", account="acct-1", email="someone@personal.example", agnes_user="ghost@test.com")
+    _shared_prompt("s2", account="acct-1")
+    _shared_prompt("s3", account="acct-9", email="elsewhere@personal.example")
+    identity = _identities(admin_client)["acct-1"]
+    url = f"/api/admin/telemetry/identities/{identity['id']}/claims"
+    r = admin_client.get(url)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert (body["id"], body["past_retention"], body["retention_days"]) == (identity["id"], False, 7)
+    assert [(b["user_emails"], b["agnes_users"], b["no_email"]) for b in body["batches"]] == [
+        ([], [], True),
+        (["someone@personal.example"], ["ghost@test.com"], False),
+    ]
+    assert all(b["service_names"] == ["claude-code"] and b["os_types"] == ["darwin"] for b in body["batches"])
+    analyst = {"Authorization": f"Bearer {create_access_token('analyst1', 'analyst@test.com')}"}
+    assert admin_client.get(url, headers=analyst).status_code == 403
+    assert admin_client.get("/api/admin/telemetry/identities/nope/claims").status_code == 404
+    with client_sessions_repo().engine.begin() as conn:
+        conn.execute(sa.text("delete from telemetry_batches"))
+        conn.execute(sa.text("update client_identities set last_seen_at = now() - interval '10 days'"))
+    body = admin_client.get(url).json()
+    assert (body["batches"], body["past_retention"]) == ([], True)
+    with client_sessions_repo().engine.connect() as conn:
+        audited = conn.execute(
+            sa.text("select resource from audit_log where action = 'telemetry.identity.claims_read'")
+        ).scalars()
+        assert set(audited) == {f"telemetry_identity:{identity['id']}"}

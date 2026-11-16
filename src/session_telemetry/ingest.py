@@ -9,12 +9,19 @@ from typing import Any
 from sqlalchemy.engine import Connection
 
 from src.repositories import client_sessions_repo
-from src.repositories.client_sessions_pg import GroupEntry, Owner, SessionOwnerConflict
+from src.repositories.client_sessions_pg import GroupEntry, IdentityHint, Owner, SessionOwnerConflict
 from src.service_accounts import is_service_account
 from src.session_telemetry import claude_code, codex
 from src.session_telemetry.events import SessionEvent
 from src.session_telemetry.otlp import decode_logs, decode_traces
-from src.session_telemetry.ownership import SessionClaims, claims_from_logs, claims_from_spans, resolve_owner
+from src.session_telemetry.ownership import (
+    SessionClaims,
+    claims_from_logs,
+    claims_from_spans,
+    hints_enabled,
+    resolve_owner,
+    unmatched_emails,
+)
 
 SIGNALS = ("logs", "traces", "metrics")
 
@@ -80,17 +87,32 @@ def ingest(
             conn.exec_driver_sql("set local lock_timeout = '60s'")
         repo.lock_private_marks_in(conn, [sid for _, sid in keys])
         identities: dict = {}
+        users_by_email: dict[str, dict | None] = {}
+
+        def user_by_email(email: str) -> dict | None:
+            if email not in users_by_email:
+                users_by_email[email] = repo.user_by_email_in(conn, email)
+            return users_by_email[email]
+
         if shared:
-            wanted = {claims[key].identity for key in keys if key in claims and claims[key].identity}
+            hinting = hints_enabled()
+            wanted: dict = {}
+            for key in keys:
+                claim = claims.get(key)
+                if claim and claim.identity:
+                    emails = unmatched_emails(claim, user_by_email) if hinting else None
+                    wanted[claim.identity] = emails or wanted.get(claim.identity)
             for identity in sorted(wanted, key=lambda i: (i.kind, i.value)):
-                identities[identity] = repo.upsert_identity_in(conn, identity, at)
+                emails = wanted[identity]
+                hint = IdentityHint(emails[0], emails[1], at) if emails else None
+                identities[identity] = repo.upsert_identity_in(conn, identity, at, hint=hint)
         for key in keys:
             claim = claims.get(key) or _no_claim(key)
             identity_id, assigned = identities.get(claim.identity, (None, None)) if claim.identity else (None, None)
             resolved = resolve_owner(
                 token_user,
                 claim,
-                user_by_email=lambda email: repo.user_by_email_in(conn, email),
+                user_by_email=user_by_email,
                 user_by_id=lambda user_id: repo.user_by_id_in(conn, user_id),
                 assigned_user_id=assigned,
             )
@@ -211,7 +233,6 @@ def _append_group(
             by_session[(event.client, event.client_session_id)].append(event)
         plans.append((index, by_session, sorted({*by_session, *batches[index].claims})))
     marks = repo.lock_private_marks_in(conn, sorted({sid for _, _, keys in plans for _, sid in keys}))
-    identities = _group_identities(repo, conn, batches, plans)
     users_by_email: dict[str, dict | None] = {}
     users_by_id: dict[str, dict | None] = {}
 
@@ -219,6 +240,8 @@ def _append_group(
         if email not in users_by_email:
             users_by_email[email] = repo.user_by_email_in(conn, email)
         return users_by_email[email]
+
+    identities = _group_identities(repo, conn, batches, plans, user_by_email)
 
     def user_by_id(user_id: str) -> dict | None:
         if user_id not in users_by_id:
@@ -283,16 +306,29 @@ def _group_identities(
     conn: Connection,
     batches: Sequence[PreparedBatch],
     plans: Sequence[tuple[int, Mapping[tuple[str, str], list[SessionEvent]], list[tuple[str, str]]]],
+    user_by_email: Callable[[str], dict | None],
 ) -> dict[Any, tuple[str, str | None]]:
+    hinting = hints_enabled()
     sightings: dict[Any, list[datetime]] = {}
+    hints: dict[Any, IdentityHint] = {}
     for index, _, keys in plans:
         batch = batches[index]
         if not is_service_account(batch.token_user):
             continue
-        wanted = {batch.claims[key].identity for key in keys if key in batch.claims and batch.claims[key].identity}
-        for identity in wanted:
+        found: dict[Any, tuple[str | None, str | None] | None] = {}
+        for key in keys:
+            claim = batch.claims.get(key)
+            if claim and claim.identity:
+                emails = unmatched_emails(claim, user_by_email) if hinting else None
+                found[claim.identity] = emails or found.get(claim.identity)
+        for identity, emails in found.items():
             sightings.setdefault(identity, []).append(batch.received_at)
+            latest = hints.get(identity)
+            if emails and (latest is None or latest.seen_at <= batch.received_at):
+                hints[identity] = IdentityHint(emails[0], emails[1], batch.received_at)
     return {
-        identity: repo.upsert_identity_in(conn, identity, sightings[identity][0], sightings[identity][1:])
+        identity: repo.upsert_identity_in(
+            conn, identity, sightings[identity][0], sightings[identity][1:], hint=hints.get(identity)
+        )
         for identity in sorted(sightings, key=lambda i: (i.kind, i.value))
     }

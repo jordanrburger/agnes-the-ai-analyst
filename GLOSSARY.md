@@ -1214,6 +1214,10 @@ Coding-agent sessions Agnes receives over OpenTelemetry.
 Who a coding-agent client says it is — an account id, an e-mail, or an install id — recorded when a session arrives with a shared token. An admin assigns it to an account.
 _Avoid_: user, device
 
+**Identity Hint**:
+The latest e-mails a client identity's sessions sent (`user.email`, `agnes.user`) that matched no account, shown to admins to help them assign it. Never used to attribute a session.
+_Avoid_: claimed e-mail, suggested owner
+
 **Claimed Owner**:
 The account a session is attributed to on a client's word (an e-mail sent with a shared token), not on a person's own token. Replaced when the person's own token or upload arrives.
 _Avoid_: verified owner, assumed owner
