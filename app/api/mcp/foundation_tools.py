@@ -6771,7 +6771,7 @@ def register_foundation_tools(
         `{"conflicted": true, "values": [...]}` instead of picking one
         silently. Use `graph_claims` on a result's `id` to see the
         underlying quotes, or `graph_neighbors` to traverse its edges.
-        Behind the `facts` feature flag (off by default); requires the
+        Behind the `graph` switch (on by default); requires the
         Postgres app-state backend. Mirrors `POST /api/graph/search` and
         `agnes graph search`.
 
@@ -6818,6 +6818,7 @@ def register_foundation_tools(
         database message.
         """
         from app.auth.access import require_graph_enabled
+        from src.audit_helpers import identity_for_audit, log_safe
         from src.repositories import graph_repo
         from src.repositories.graph_pg import GraphQueryTimeout
 
@@ -6838,6 +6839,11 @@ def register_foundation_tools(
             # The repository's message IS the hint (command-ux.md) — surface
             # it as the tool error instead of the driver's QueryCanceled text.
             raise ValueError(str(exc)) from None
+        log_safe(
+            user_id=identity_for_audit(scope.principal)[0],
+            action="graph.search",
+            params={"type": type, "result_count": len(result.get("subjects", [])), "limit": limit},
+        )
         return compact_listing(
             result,
             "graph_search",
@@ -6940,7 +6946,7 @@ def register_foundation_tools(
         type with nothing visible to you is omitted entirely rather than
         returned with a count of 0 — absence here means "nothing you can
         see", which is deliberately indistinguishable from "no such type".
-        Behind the `facts` feature flag (off by default); requires the
+        Behind the `graph` switch (on by default); requires the
         Postgres app-state backend. Mirrors `GET /api/graph/type-map` and
         `agnes graph type-map`.
 
