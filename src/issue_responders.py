@@ -7,7 +7,6 @@ from typing import Any
 from src.issue_triage import (
     Responder,
     Rubric,
-    _admin_group_id,
     default_responder,
     load_rubric,
     resolve_responder,
@@ -60,11 +59,9 @@ def _group_ids(user: Any) -> frozenset[str]:
 
     if not isinstance(user, dict) or not user.get("id") or not is_person(user):
         return frozenset()
-    from app.auth.admin_gate import is_admin_capped_subject
-    from src.repositories import user_group_members_repo
+    from app.auth.access import _user_group_ids
 
-    groups = frozenset(str(g) for g in user_group_members_repo().list_groups_for_user(str(user["id"])))
-    return groups - {_admin_group_id()} if is_admin_capped_subject(user["id"]) else groups
+    return frozenset(str(g) for g in _user_group_ids(str(user["id"])))
 
 
 def scope_for(user: Any, rubric: Rubric) -> ResponderScope | None:

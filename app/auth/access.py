@@ -40,7 +40,7 @@ from fastapi import Depends, HTTPException, Request, status
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.session_principal import PRINCIPAL_TYPES, Principal
 from app.resource_types import ResourceType
-from src.db import SYSTEM_ADMIN_GROUP
+from src.db import SYSTEM_ADMIN_GROUP, SYSTEM_SUPER_ADMIN_GROUP
 from src.source_anchors import is_anchor_collection
 
 logger = logging.getLogger(__name__)
@@ -148,10 +148,23 @@ def _user_group_ids(user_id: str, conn: Optional[duckdb.DuckDBPyConnection] = No
     if conn is not None and not use_pg():
         from src.repositories.user_group_members import UserGroupMembersRepository
 
-        return set(UserGroupMembersRepository(conn).list_groups_for_user(user_id))
-    from src.request_memo import memoized
+        groups = set(UserGroupMembersRepository(conn).list_groups_for_user(user_id))
+    else:
+        from src.request_memo import memoized
 
-    return set(memoized(("group_ids", user_id), lambda: set(user_group_members_repo().list_groups_for_user(user_id))))
+        groups = set(
+            memoized(("group_ids", user_id), lambda: set(user_group_members_repo().list_groups_for_user(user_id)))
+        )
+    return groups - _capped_out_groups(user_id, conn)
+
+
+def _capped_out_groups(user_id: str, conn: Optional[duckdb.DuckDBPyConnection] = None) -> set[str]:
+    from app.auth.admin_gate import is_admin_capped_subject
+
+    if not is_admin_capped_subject(user_id):
+        return set()
+    names = (SYSTEM_ADMIN_GROUP, SYSTEM_SUPER_ADMIN_GROUP)
+    return {group_id for group_id in (_get_group_id_by_name(name, conn=conn) for name in names) if group_id}
 
 
 def _reaches_everyone_scope(user_id: str, conn: Optional[duckdb.DuckDBPyConnection] = None) -> bool:
@@ -234,10 +247,10 @@ def is_user_admin(user_id: str, conn: Optional[duckdb.DuckDBPyConnection] = None
     asked about somebody ELSE (an admin page listing who is an admin) still
     gets its true answer.
     """
-    from app.auth.admin_gate import is_admin_capped_subject, is_admin_closed_subject
+    from app.auth.admin_gate import is_admin_closed_subject
     from app.auth.view_as import is_narrowed_subject
 
-    if is_narrowed_subject(user_id) or is_admin_closed_subject(user_id) or is_admin_capped_subject(user_id):
+    if is_narrowed_subject(user_id) or is_admin_closed_subject(user_id):
         return False
     admin_id = _get_group_id_by_name(SYSTEM_ADMIN_GROUP, conn=conn)
     if admin_id is None:
