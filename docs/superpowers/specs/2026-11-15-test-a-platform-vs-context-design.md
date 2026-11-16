@@ -292,7 +292,7 @@ and the two judges agreed on 37 of 38 answers.
 | A, Agnes without the graph (Test B) | 6 | 4 of 5 | 2 of 5 | 1 | $23.10 | $2.31 | $3.85 | | |
 | C, Agnes with the graph (Test B) | 4 | 4 of 5 | 0 of 5 | 3 | $9.00 | $0.90 | $2.25 | 62 s | 19 |
 
-Plain Claude against Agnes's arm C: −10 points, likely between −40 and +20, with Claude ahead on 2 cases, Agnes on 1,
+Agnes's arm C against plain Claude: −10 points, likely between −40 and +20, with Claude ahead on 2 cases, Agnes on 1,
 and 7 tied. No answer hit the $6 or 15-minute limit. Ten cases from Test B's seen set decide nothing, but they settle
 three things for stage 2:
 
