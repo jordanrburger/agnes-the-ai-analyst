@@ -1553,8 +1553,10 @@ written from another person's conversation.
   access changed, or the screen now blocks it) is hidden and refuses an answer
   (`404 ask_not_found`).
 - **Answer** goes through `answer_open_question` exactly like an admin's
-  answer, which holds a per-question advisory lock, so two people answering at
-  once get one accepted answer and one `409 question_decided`: a confirmed `user_taught` signal with origin `open_question`, then a
+  answer, which takes a per-question advisory lock without waiting
+  (`pg_try_advisory_lock`), so two people answering at once get one accepted
+  answer and one `409 question_decided`, and no request holds a pooled
+  connection while it waits: a confirmed `user_taught` signal with origin `open_question`, then a
   proposal, its checks and the approval policy. Nothing is applied directly.
   **Not me** records the decline; ignoring the line records nothing.
 - **The ledger** is `memory_question_asks`, one row per ask with its channel

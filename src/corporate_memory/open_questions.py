@@ -593,7 +593,9 @@ def _answer_capture_id(question: OpenQuestion, statement: str) -> str:
 def answer_open_question(question_id: str, *, answer: str, actor_id: str) -> OpenQuestion:
     if not (answer or "").strip():
         raise OpenQuestionError("empty_answer", 422)
-    with memory_open_questions_repo().question_lock(_find(question_id).question_id):
+    with memory_open_questions_repo().question_lock(_find(question_id).question_id) as held:
+        if not held:
+            raise OpenQuestionError("question_decided", 409)
         return _answer(question_id, answer=answer, actor_id=actor_id)
 
 
