@@ -576,6 +576,12 @@ A setting you have never changed follows the instance default; to go back
 to it through the API, send `null` for the key; that removes your saved value
 instead of storing an empty one.
 
+Use **Search settings** on the overview or inside an area to find settings by
+label, key prefix or related words. Search keeps letters and numbers from any
+script; a query with no matching setting shows **Nothing found**. Clear the
+search to return to the normal overview or area controls. Searching does not
+save configuration changes.
+
 For API patches, unknown top-level keys in `features`, `mcp`, `voice`,
 `access_policies`, `memory` and `acl_sync` are refused with HTTP 422 rather than silently saved.
 The response names the unknown keys and the known settings. You can still
