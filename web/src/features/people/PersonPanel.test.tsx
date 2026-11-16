@@ -37,7 +37,7 @@ vi.mock('../../api/sessionExpiry', () => ({
           backup: null,
           escalation: [],
           also_owns: [],
-          ask_agent: null,
+          ask_agent: { id: 'ag9', name: 'Pat Helper' },
           is_self: false,
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } },
@@ -116,12 +116,17 @@ vi.mock('../../api/sessionExpiry', () => ({
   }),
 }))
 
-function mount(onStartChart = vi.fn(), email = 'alex@x.test') {
+function mount(onStartChart = vi.fn(), email = 'alex@x.test', onPickAgent = vi.fn()) {
   render(
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
     >
-      <PersonPanel email={email} onPick={() => undefined} onStartChart={onStartChart} />
+      <PersonPanel
+        email={email}
+        onPick={() => undefined}
+        onPickAgent={onPickAgent}
+        onStartChart={onStartChart}
+      />
     </QueryClientProvider>,
   )
   return onStartChart
@@ -153,6 +158,18 @@ describe('the person panel', () => {
     expect(await screen.findByText('pat@x.test')).toBeTruthy()
     expect(screen.getByText('Data')).toBeTruthy()
     expect(screen.queryByText(/0 reports/)).toBeNull()
+    expect(screen.getByRole('link', { name: 'Ask Pat Helper' }).getAttribute('href')).toContain(
+      'agent=ag9',
+    )
+  })
+
+  it('opens an agent of theirs in the panel and offers no Ask for agents not shared with you', async () => {
+    fail = false
+    const pick = vi.fn()
+    mount(vi.fn(), 'alex@x.test', pick)
+    fireEvent.click(await screen.findByRole('button', { name: /Agent 2/ }))
+    expect(pick).toHaveBeenCalledWith('ag2')
+    expect(screen.queryByRole('link', { name: /^Ask / })).toBeNull()
   })
 
   it('offers no chart start for someone outside the directory', async () => {
@@ -175,6 +192,7 @@ describe('the person aside', () => {
       () =>
         usePeopleAside({
           email: undefined,
+          isAdmin: false,
           onClose: () => undefined,
           onPick: () => undefined,
           onPickAgent: () => undefined,

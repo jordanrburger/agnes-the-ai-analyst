@@ -18,6 +18,14 @@ export interface AgentBrief {
   role?: string | null
   description?: string | null
   status?: string | null
+  mine?: boolean
+  card?: {
+    ownership?: {
+      kind: string
+      via_groups?: AgentRef[]
+      via_everyone?: boolean
+    }
+  } | null
   accountability?: {
     owner?: PersonRef | null
     parent?: AgentRef | null

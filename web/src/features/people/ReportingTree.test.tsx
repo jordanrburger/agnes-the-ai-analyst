@@ -96,7 +96,7 @@ describe('Reporting lines after Expand all', () => {
         </Profiler>
       </QueryClientProvider>,
     )
-    await screen.findByRole('tree', { name: 'Reporting lines' })
+    await screen.findByRole('tree', { name: 'Org chart' })
     fireEvent.click(screen.getByRole('button', { name: 'Expand all' }))
     await new Promise((done) => setTimeout(done, 100))
     const settled = commits
@@ -105,7 +105,7 @@ describe('Reporting lines after Expand all', () => {
     fireEvent.change(screen.getByRole('combobox', { name: 'Find a person' }), {
       target: { value: 'Lena Esk' },
     })
-    expect(screen.getByRole('tree', { name: 'Reporting lines' })).toBeTruthy()
+    expect(screen.getByRole('tree', { name: 'Org chart' })).toBeTruthy()
     const depth = errors.mock.calls.filter((call) =>
       String(call[0]).includes('Maximum update depth'),
     )
@@ -134,7 +134,7 @@ describe('Reporting lines with a view', () => {
         />
       </QueryClientProvider>,
     )
-    await screen.findByRole('tree', { name: 'Reporting lines' })
+    await screen.findByRole('tree', { name: 'Org chart' })
     const paths = () => vi.mocked(sessionFetch).mock.calls.map((call) => String(call[0]))
     const asked = paths().filter((path) => path.includes('highlight=leads'))
     expect(asked.length).toBeGreaterThan(0)
@@ -175,6 +175,33 @@ function mountView(group: 'my_unit' | 'leads', onClearGroup = vi.fn()) {
   )
   return onClearGroup
 }
+
+describe('the Org chart card', () => {
+  it('holds the views row above the chart', async () => {
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <ReportingTree
+          show="people"
+          views={<span>Views row</span>}
+          levels={3}
+          from={undefined}
+          focus={undefined}
+          viewer="ana@x.test"
+          isAdmin={false}
+          onLevels={() => undefined}
+          onFrom={() => undefined}
+          onFocus={() => undefined}
+          onFind={() => undefined}
+        />
+      </QueryClientProvider>,
+    )
+    await screen.findByRole('tree', { name: 'Org chart' })
+    expect(screen.getByRole('heading', { name: 'Org chart' })).toBeTruthy()
+    expect(document.getElementById('org-chart')?.textContent).toContain('Views row')
+  })
+})
 
 describe('Reporting lines with a view from one person down', () => {
   it('names the person the chart starts from instead of the company', async () => {
@@ -217,7 +244,7 @@ describe('Reporting lines when a view cannot run', () => {
     failing.reveal = true
     failing.total = 201
     mountView('leads')
-    await screen.findByRole('tree', { name: 'Reporting lines' })
+    await screen.findByRole('tree', { name: 'Org chart' })
     expect(screen.getByText(/the first 200 shown/)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Show the next 1' }))
     expect(await screen.findByText(/The paths could not be opened/)).toBeTruthy()

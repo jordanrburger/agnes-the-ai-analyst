@@ -90,6 +90,7 @@ export function usePeopleListPage({
   const aside = usePeopleAside({
     email: search.person,
     agent: search.agent,
+    isAdmin,
     onClose: () => go({ ...search, person: undefined, agent: undefined }),
     onPick: (picked) => go({ ...search, person: picked, agent: undefined }),
     onPickAgent: (picked) => go({ ...search, person: undefined, agent: picked }),

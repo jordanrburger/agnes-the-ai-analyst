@@ -58,7 +58,7 @@ export function personMeta(person: DirectoryPerson): string {
 
 export function askTarget(person: DirectoryPerson): { id: string; name: string } | null {
   if (person.ask_agent) return person.ask_agent
-  const ready = person.agents.find((agent) => agent.status === 'ready')
+  const ready = person.agents.find((agent) => agent.status === 'ready' && agent.mine)
   return ready ? { id: ready.id, name: ready.name } : null
 }
 
@@ -127,7 +127,13 @@ function agentSub(agent: PersonAgent, names: ReadonlyMap<string, string>): strin
   return [agent.role, agent.trust, under ? `under ${under}` : null].filter(Boolean).join(' · ')
 }
 
-export function AgentRows({ person }: { person: DirectoryPerson }) {
+export function AgentRows({
+  person,
+  onPick,
+}: {
+  person: DirectoryPerson
+  onPick?: (id: string) => void
+}) {
   const names = new Map(person.agents.map((agent) => [agent.id, agent.name]))
   const owner = { email: person.email, user_id: person.user_id, name: person.name }
   return (
@@ -138,7 +144,7 @@ export function AgentRows({ person }: { person: DirectoryPerson }) {
           <ListRow
             key={agent.id}
             size="large"
-            href={agentHref(agent.id)}
+            {...(onPick ? { onClick: () => onPick(agent.id) } : { href: agentHref(agent.id) })}
             mark={<AgentAvatar seed={agent.id} size={32} outline={agent.status === 'draft'} />}
             title={agent.name}
             sub={agentSub(agent, names) || undefined}

@@ -10,6 +10,15 @@ import { PersonFace } from './PeopleTable'
 
 const FIRST = 3
 
+export function agentUse(agent: AgentBrief): 'yours' | 'shared' | 'none' {
+  const ownership = agent.card?.ownership
+  if (agent.mine || ownership?.kind === 'mine' || ownership?.kind === 'default') return 'yours'
+  const shared =
+    ownership?.kind === 'shared' &&
+    ((ownership.via_groups?.length ?? 0) > 0 || ownership.via_everyone === true)
+  return shared && agent.status === 'ready' ? 'shared' : 'none'
+}
+
 function AgentRow({
   agent,
   role,
@@ -32,13 +41,16 @@ function AgentRow({
 
 function Facts({
   agent,
+  isAdmin,
   onPick,
   onPickAgent,
 }: {
   agent: AgentBrief
+  isAdmin: boolean
   onPick: (email: string) => void
   onPickAgent: (id: string) => void
 }) {
+  const use = agentUse(agent)
   const place = agent.accountability ?? {}
   const owner = place.owner
   const children = place.children ?? []
@@ -82,12 +94,31 @@ function Facts({
         </SidePanelSection>
       )}
       <SidePanelSection title="Next">
-        <Button asChild variant="primary">
-          <AppLink href={agentHref(agent.id)}>Open agent</AppLink>
-        </Button>
-        <Button asChild variant="secondary">
-          <AppLink href={askHref(agent)}>{`Ask ${agent.name}`}</AppLink>
-        </Button>
+        {use === 'none' ? (
+          <>
+            <ListRow
+              interactive={false}
+              muted
+              title={`Only ${owner ? personName(owner) : 'its owner'} and the people it is shared with can ask it.`}
+            />
+            {isAdmin && (
+              <Button asChild variant="secondary">
+                <AppLink href={`/admin/agents#agent-${encodeURIComponent(agent.id)}`}>
+                  Manage in Admin
+                </AppLink>
+              </Button>
+            )}
+          </>
+        ) : (
+          <>
+            <Button asChild variant="primary">
+              <AppLink href={askHref(agent)}>{`Ask ${agent.name}`}</AppLink>
+            </Button>
+            <Button asChild variant="secondary">
+              <AppLink href={agentHref(agent.id)}>Open agent</AppLink>
+            </Button>
+          </>
+        )}
       </SidePanelSection>
     </>
   )
@@ -95,10 +126,12 @@ function Facts({
 
 export function AgentPanel({
   id,
+  isAdmin,
   onPick,
   onPickAgent,
 }: {
   id: string
+  isAdmin: boolean
   onPick: (email: string) => void
   onPickAgent: (id: string) => void
 }) {
@@ -112,5 +145,5 @@ export function AgentPanel({
         action={<Button onClick={() => void query.refetch()}>Try again</Button>}
       />
     )
-  return <Facts agent={query.data} onPick={onPick} onPickAgent={onPickAgent} />
+  return <Facts agent={query.data} isAdmin={isAdmin} onPick={onPick} onPickAgent={onPickAgent} />
 }

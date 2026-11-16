@@ -73,6 +73,7 @@ export function usePeopleChartPage({
   const aside = usePeopleAside({
     email: search.person,
     agent: search.agent,
+    isAdmin,
     onClose: () => openPerson(undefined),
     onPick: openPerson,
     onPickAgent: openAgent,
@@ -92,15 +93,19 @@ export function usePeopleChartPage({
     secondaryAction: email ? { label: 'My card', href: personHref(email) } : undefined,
     tabs: <PeopleTabs active="chart" search={search} />,
     aside,
-    views: (
-      <ViewTabs
-        views={views.map((view) => ({ id: view.id, label: view.label, href: groupHref(view.id) }))}
-        activeId={group ?? 'everyone'}
-        onSelect={(id) => go({ group: PEOPLE_GROUPS.find((value) => value === id) })}
-      />
-    ),
     sections: (
       <ReportingTree
+        views={
+          <ViewTabs
+            views={views.map((view) => ({
+              id: view.id,
+              label: view.label,
+              href: groupHref(view.id),
+            }))}
+            activeId={group ?? 'everyone'}
+            onSelect={(id) => go({ group: PEOPLE_GROUPS.find((value) => value === id) })}
+          />
+        }
         show={agentsShown(search) || group === 'agents' ? 'agents' : 'people'}
         group={group}
         unit={search.unit}

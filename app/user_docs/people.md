@@ -33,9 +33,9 @@ An old link such as `/people/units`, `/people?view=units&unit=…` or a focus-vi
 link lands in the right tab.
 
 Both tabs share one row of views: **Everyone**, **My unit**, **Leads**,
-**Agents** and, for an admin with admin rights active, **Needs fixing**. On the
-List a view keeps only those people; on the Org chart the chart stays whole and
-the view only stands out. A **Unit** filter (in **Filter**) narrows either tab
+**Agents** and, for an admin with admin rights active, **Needs fixing**; on the
+List it sits above the search, on the Org chart at the top of the chart. On the
+List a view keeps only those people; on the Org chart it opens the way to them. A **Unit** filter (in **Filter**) narrows either tab
 to one unit and below; on the List it also offers **Not in the directory**, the
 accounts the directory does not know yet. Agents are shown on both tabs; turn
 them off with **Agents** in **Display** on the chart, or **Show agents** in the
@@ -111,8 +111,11 @@ panel; the open person is part of the address, so a link or Back brings it back.
 
 An agent's card or row opens the agent's panel the same way: what it is for,
 who answers for it, the agent it sits under, the unit it leads and the agents
-under it (a click moves the panel to that person or agent), its first
-Responsibilities, **Open agent** and **Ask** it.
+under it (a click moves the panel to that person or agent) and its first
+Responsibilities. **Ask** it and **Open agent** show only for an agent that is
+yours or shared with you; for any other the panel says who can ask it, and an
+admin gets **Manage in Admin**. When someone has an agent shared with you,
+their panel offers **Ask** it too, and their agents open in the panel.
 
 **My card** in the header opens your own card. A **private agents** number shows
 only on your own card and to an admin with admin rights active; on anyone else's

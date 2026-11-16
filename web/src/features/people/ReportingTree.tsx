@@ -67,6 +67,7 @@ async function findPeople(term: string): Promise<PersonOption[]> {
 
 export function ReportingTree({
   show,
+  views,
   group,
   unit,
   filter,
@@ -86,6 +87,7 @@ export function ReportingTree({
   onFind,
 }: {
   show: ReportingLinesShow
+  views?: ReactNode
   group?: PeopleGroup
   unit?: string
   filter?: ReactNode
@@ -191,7 +193,7 @@ export function ReportingTree({
   useEffect(() => {
     if (expandLimit > 0) advance.current()
   }, [expandLimit, tree.nodes.size])
-  if (first.isPending) return <StateView state="loading" message="Loading reporting lines" />
+  if (first.isPending) return <StateView state="loading" message="Loading the org chart" />
   if (first.isError) {
     const missing = missingParam(first.error)
     if (missing === 'focus' || missing === 'root')
@@ -230,7 +232,7 @@ export function ReportingTree({
     return (
       <StateView
         state="failed"
-        message={`The reporting lines could not be loaded. ${humanError(first.error)}`}
+        message={`The org chart could not be loaded. ${humanError(first.error)}`}
         action={<Button onClick={() => void first.refetch()}>Try again</Button>}
       />
     )
@@ -337,8 +339,8 @@ export function ReportingTree({
 
   return (
     <SectionCard
-      id="reporting-lines"
-      title="Reporting lines"
+      id="org-chart"
+      title="Org chart"
       titleAs={sectionTag}
       description={
         <>
@@ -360,6 +362,7 @@ export function ReportingTree({
         </>
       }
     >
+      {views}
       <PersonPicker
         id={findId}
         source="reporting-lines"
@@ -384,7 +387,7 @@ export function ReportingTree({
       />
       {notice}
       <OrgChart
-        label="Reporting lines"
+        label="Org chart"
         tree={chartTree}
         isOpen={isOpen}
         onToggle={(id, open) => {
@@ -406,7 +409,7 @@ export function ReportingTree({
         }}
         top={topMore}
         mine={mine}
-        exportName="reporting-lines"
+        exportName="org-chart"
         exportAgentsLabel={includeAgents ? 'Agents' : undefined}
         summary={summary}
         selected={selected}

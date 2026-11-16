@@ -15,8 +15,8 @@ import { pluralize } from '../../patterns/pluralize'
 import { agentKey, peopleApi, personKey } from './api'
 import { AgentPanel } from './AgentPanel'
 import { CorrectionDialog } from './CorrectionDialog'
-import { personHref, personName, personStatusLabel, type DirectoryPerson } from './model'
-import { AgentRows } from './PersonSections'
+import { askHref, personHref, personName, personStatusLabel, type DirectoryPerson } from './model'
+import { AgentRows, askTarget } from './PersonSections'
 import { UnitLinks } from './PersonFacts'
 import { PersonTeam } from './PersonTeam'
 
@@ -55,12 +55,15 @@ function details(person: DirectoryPerson): Fact[] {
 function Facts({
   person,
   onPick,
+  onPickAgent,
   onStartChart,
 }: {
   person: DirectoryPerson
   onPick: (email: string) => void
+  onPickAgent: (id: string) => void
   onStartChart: (email: string) => void
 }) {
+  const ask = askTarget(person)
   const capabilities = person.capabilities ?? []
   const boss = person.manager?.email
   const above = useQuery({
@@ -104,11 +107,16 @@ function Facts({
       )}
       {person.agents.length > 0 && (
         <SidePanelSection title="Agents">
-          <AgentRows person={person} />
+          <AgentRows person={person} onPick={onPickAgent} />
         </SidePanelSection>
       )}
       <SidePanelSection title="Next">
-        <Button asChild variant="primary">
+        {ask && (
+          <Button asChild variant="primary">
+            <AppLink href={askHref(ask)}>{`Ask ${ask.name}`}</AppLink>
+          </Button>
+        )}
+        <Button asChild variant={ask ? 'secondary' : 'primary'}>
           <AppLink href={personHref(person.email)}>Open profile</AppLink>
         </Button>
         {person.in_directory && (
@@ -128,10 +136,12 @@ function Facts({
 export function PersonPanel({
   email,
   onPick,
+  onPickAgent,
   onStartChart,
 }: {
   email: string
   onPick: (email: string) => void
+  onPickAgent: (id: string) => void
   onStartChart: (email: string) => void
 }) {
   const query = useQuery({ queryKey: personKey(email), queryFn: () => peopleApi.person(email) })
@@ -144,12 +154,20 @@ export function PersonPanel({
         action={<Button onClick={() => void query.refetch()}>Try again</Button>}
       />
     )
-  return <Facts person={query.data} onPick={onPick} onStartChart={onStartChart} />
+  return (
+    <Facts
+      person={query.data}
+      onPick={onPick}
+      onPickAgent={onPickAgent}
+      onStartChart={onStartChart}
+    />
+  )
 }
 
 export function usePeopleAside({
   email,
   agent,
+  isAdmin,
   onClose,
   onPick,
   onPickAgent,
@@ -157,6 +175,7 @@ export function usePeopleAside({
 }: {
   email: string | undefined
   agent?: string
+  isAdmin: boolean
   onClose: () => void
   onPick: (email: string) => void
   onPickAgent: (id: string) => void
@@ -192,9 +211,14 @@ export function usePeopleAside({
     title,
     subtitle,
     content: email ? (
-      <PersonPanel email={email} onPick={onPick} onStartChart={onStartChart} />
+      <PersonPanel
+        email={email}
+        onPick={onPick}
+        onPickAgent={onPickAgent}
+        onStartChart={onStartChart}
+      />
     ) : shownAgent ? (
-      <AgentPanel id={shownAgent} onPick={onPick} onPickAgent={onPickAgent} />
+      <AgentPanel id={shownAgent} isAdmin={isAdmin} onPick={onPick} onPickAgent={onPickAgent} />
     ) : null,
     focusKey: email ?? shownAgent ?? null,
   }
