@@ -197,6 +197,7 @@ export interface ChatPageProps {
   agentFirstPrompts?: boolean
   handoffChains?: boolean
   quickChoices?: boolean
+  approvalAskAgain?: boolean
   onCreated: (chatId: string) => void
   onOpen: (chatId: string) => void
   onClearLink: () => void
@@ -314,6 +315,7 @@ export const ChatPage = ({
   agentFirstPrompts = false,
   handoffChains = false,
   quickChoices = false,
+  approvalAskAgain = false,
   onCreated,
   onOpen,
   onClearLink,
@@ -893,6 +895,11 @@ export const ChatPage = ({
 
   const suggest = {
     disabled: readOnly || paused,
+    disabledReason: readOnly
+      ? 'This conversation is read-only'
+      : paused
+        ? 'This agent is paused'
+        : undefined,
     onPick: (text: string, turnId: string | null) => {
       touched.current += 1
       seedRef.current = { text, turnId }
@@ -1322,6 +1329,7 @@ export const ChatPage = ({
     client,
     memory: userMemory?.on === true,
     quickChoices,
+    askAgain: approvalAskAgain,
     focusComposer: () => textareaRef.current?.focus(),
     onApproval: session.decide,
     onAnswer: session.answer,

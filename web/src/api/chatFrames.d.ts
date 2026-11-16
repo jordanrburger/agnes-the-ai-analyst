@@ -395,6 +395,7 @@ export interface components {
         };
         ToolCallFrame: {
             approval?: ("allow" | "allow_session" | "deny" | "timeout" | "cancelled" | "unattended") | null;
+            approval_action?: string | null;
             args: {
                 [key: string]: components["schemas"]["JsonValue"];
             };
@@ -408,6 +409,7 @@ export interface components {
         };
         ToolPart: {
             approval?: string | null;
+            approval_action?: string | null;
             args?: {
                 [key: string]: components["schemas"]["JsonValue"];
             };

@@ -159,6 +159,7 @@ const fromStoredPart = (part: StoredPart | FramePart): MessagePart =>
         args: part.args ?? {},
         result: part.result,
         approval: asApproval(part.approval),
+        ...(part.approval_action ? { approvalAction: part.approval_action } : {}),
       }
 
 const fromStoredCall = (call: StoredToolCall, key: string): ToolPart => ({

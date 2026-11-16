@@ -30756,6 +30756,7 @@ export interface components {
         };
         ChatPageData: {
             agent_conversations: boolean;
+            approval_ask_again: boolean;
             artifacts: components["schemas"]["ArtifactsPageData"];
             media_upload: components["schemas"]["MediaUpload"];
             merge_follow_ups: boolean;
@@ -39192,6 +39193,7 @@ export interface components {
         };
         MessageToolPart: {
             approval?: string | null;
+            approval_action?: string | null;
             args?: {
                 [key: string]: components["schemas"]["JsonValue"];
             };
