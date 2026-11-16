@@ -197,8 +197,7 @@ function PinnedTile({
   onRemove: (pin: HomePin) => void
 }) {
   const monitoring = useMonitoringHome()
-  const monitored = !!monitoring?.matches(pin)
-  const after = monitoring?.decoration(pin, () => onRemove(pin))
+  const after = monitoring?.decoration(pin)
   const label = tileLabel(pin.query_name, pin.query_description)
   const href = pinHref(pin)
   const retry = () => void data.refetch()
@@ -226,7 +225,7 @@ function PinnedTile({
           message: why.message,
           action: (
             <Button variant="secondary" size="small" onClick={remove}>
-              {monitored ? 'Unpin and stop tracking this pin' : 'Remove'}
+              Remove
             </Button>
           ),
         }}
@@ -239,7 +238,7 @@ function PinnedTile({
         after={after}
         label={label}
         href={href}
-        onRemove={monitored ? undefined : remove}
+        onRemove={remove}
         state={{ kind: 'loading' }}
       />
     )
@@ -256,7 +255,7 @@ function PinnedTile({
           label={label}
           href={href}
           source={source}
-          onRemove={monitored ? undefined : remove}
+          onRemove={remove}
           state={{
             kind: 'unavailable',
             title: blocked.title,
@@ -275,7 +274,7 @@ function PinnedTile({
         label={label}
         href={href}
         source={source}
-        onRemove={monitored ? undefined : remove}
+        onRemove={remove}
         state={{
           kind: 'unavailable',
           title: FAILED_TITLE,
@@ -294,7 +293,7 @@ function PinnedTile({
         label={label}
         href={href}
         source={source}
-        onRemove={monitored ? undefined : remove}
+        onRemove={remove}
         updated={value.refreshed_at}
         state={{
           ...view.state,
@@ -313,7 +312,7 @@ function PinnedTile({
       label={label}
       href={href}
       source={source}
-      onRemove={monitored ? undefined : remove}
+      onRemove={remove}
       onAsk={moved ? () => askInChat(whyQuestion(label, pin)) : undefined}
       state={view.state}
       stale={view.stale || data.isError}
@@ -1050,8 +1049,8 @@ export function Tiles({
     unpin.mutate(pin, {
       onSuccess: () =>
         toast(
-          monitoring?.matches(pin)
-            ? `Unpinned “${tileLabel(pin.query_name, pin.query_description)}”; pinned tracking stopped`
+          monitoring?.tracks(pin)
+            ? `Unpinned “${tileLabel(pin.query_name, pin.query_description)}”. Agnes stopped checking it.`
             : `Removed “${tileLabel(pin.query_name, pin.query_description)}” from Home`,
           '',
           {

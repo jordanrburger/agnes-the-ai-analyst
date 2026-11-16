@@ -1,0 +1,4 @@
+### Fixed
+- Home: a monitored number shows one quiet line under its value, with **Needs attention** when its latest check found something, instead of a set name, a repeated snapshot and an "Unpin and stop tracking this pin" link on every tile. Monitored numbers are removed from their tile menu like any other pin.
+- Home: a number whose monitoring set sits on a later page no longer claims its monitoring setup is pending, and opening a monitored number opens its open finding rather than a resolved one.
+- Home: the panel for a monitored number leads with what Agnes found and the actions that matter (Mark as seen, Remind me tomorrow, Ask in chat), then the number at that check with its approval. Check now and unpinning move to the panel's menu, and a number Agnes hasn't checked says so instead of showing another number's summary.

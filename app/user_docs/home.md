@@ -67,8 +67,10 @@ Home sections load independently. Your meetings, tasks and updates can appear wh
 ## Metrics
 
 When monitored indicators are enabled, your existing and new pins automatically
-start personal monitoring; removing a pin stops it. Your numbers shows their
-saved contextual assessments alongside the live values. You can follow shared sets or
+start personal monitoring; removing a pin stops it. Each pinned number shows one
+line under its value: what the latest check found, **Needs attention** when it
+found something, or **Not checked yet** before the first check. Select the line to
+read what Agnes found, mark it as seen or get reminded tomorrow, and see the number as it was at that check. You can follow shared sets or
 personal indicators, read findings and acknowledge or snooze them for yourself.
 See [Monitored indicators](/documentation/monitoring) for setup and the
 difference between number verification and business judgment.
