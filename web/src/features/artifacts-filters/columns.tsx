@@ -1218,19 +1218,37 @@ function CardBadges({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
   )
 }
 
+function CardDock({ badges, details }: { badges: ReactNode; details: ReactNode }) {
+  if (!badges && !details) return null
+  return (
+    <div className="card-dock">
+      {badges}
+      {details && (
+        <div className="card-dock__reveal">
+          <div className="card-dock__clip">
+            <div className="card-dock__details">{details}</div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
 function GridPreview({
   row,
   ctx,
   preview,
+  details,
 }: {
   row: ArtifactRowData
   ctx: RowContext
   preview: ReactNode
+  details: ReactNode
 }) {
   return (
     <div className="artifact-card__media">
       <PreviewLink row={row} ctx={ctx} preview={preview} />
-      <CardBadges row={row} ctx={ctx} />
+      <CardDock badges={<CardBadges row={row} ctx={ctx} />} details={details} />
       <span className="artifact-card__select card-control card-control--select">
         <SelectCell row={row} ctx={ctx} />
       </span>
@@ -1243,7 +1261,7 @@ function GridPreview({
   )
 }
 
-function CardBody({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
+function CardHead({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
   const parts = cardParts(row, ctx)
   return (
     <>
@@ -1255,14 +1273,23 @@ function CardBody({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
         showFlags={false}
       />
       {parts.length > 0 && <CardMeta parts={parts} />}
+    </>
+  )
+}
+
+function cardDetails(row: ArtifactRowData, ctx: RowContext): ReactNode {
+  const tagged =
+    (seen(ctx, 'topics') && (row.all_topics ?? []).length > 0) ||
+    (seen(ctx, 'tags') && (row.my_tags ?? []).length > 0)
+  const facts = cardFacts(row, ctx).length > 0
+  const where = seen(ctx, 'spaces') && (row.is_space || (row.spaces ?? []).length > 0)
+  if (!tagged && !facts && !where && !row.search_snippet) return null
+  return (
+    <>
       <CardFacts row={row} ctx={ctx} />
       <WhereLine row={row} ctx={ctx} />
       <SearchSnippet row={row} />
-      {(seen(ctx, 'topics') || seen(ctx, 'tags')) && (
-        <span className="artifact-card__tags">
-          <CardTags row={row} ctx={ctx} limit={2} />
-        </span>
-      )}
+      {tagged && <CardTags row={row} ctx={ctx} limit={2} />}
     </>
   )
 }
@@ -1282,10 +1309,10 @@ function CoverCard({
       data-selecting={ctx.checked.size > 0 ? '' : undefined}
       data-checked={ctx.checked.has(row.id) ? '' : undefined}
     >
-      <GridPreview row={row} ctx={ctx} preview={preview} />
-      <div className="artifact-card__body">
-        <CardBody row={row} ctx={ctx} />
+      <div className="artifact-card__head">
+        <CardHead row={row} ctx={ctx} />
       </div>
+      <GridPreview row={row} ctx={ctx} preview={preview} details={cardDetails(row, ctx)} />
     </div>
   )
 }
@@ -1298,7 +1325,16 @@ function SpaceCard({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
       seed={row.id}
       titles={titles}
       cover={coverImageUrl(row)}
+      head={
+        <>
+          <CardHead row={row} ctx={ctx} />
+          {titles.length > 0 && (
+            <span className="tw:sr-only">{`Contains ${titles.join(', ')}`}</span>
+          )}
+        </>
+      }
       badges={badges}
+      details={cardDetails(row, ctx)}
       selecting={ctx.checked.size > 0}
       checked={ctx.checked.has(row.id)}
       select={<SelectCell row={row} ctx={ctx} />}
@@ -1309,12 +1345,7 @@ function SpaceCard({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
         </>
       }
       pocket={(sheets) => <PreviewLink row={row} ctx={ctx} preview={sheets} />}
-    >
-      <div className="artifact-card__body">
-        <CardBody row={row} ctx={ctx} />
-      </div>
-      {titles.length > 0 && <span className="tw:sr-only">{`Contains ${titles.join(', ')}`}</span>}
-    </SpaceFolderCard>
+    />
   )
 }
 

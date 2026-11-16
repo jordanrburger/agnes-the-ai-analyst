@@ -163,7 +163,6 @@
 }
 
 .artifact-card {
-  --card-fade: 44px;
   position: relative;
   isolation: isolate;
   display: flex;
@@ -172,37 +171,12 @@
   min-width: 0;
 }
 
-.artifact-card > .artifact-card__body {
-  position: relative;
-  z-index: 1;
-  margin-top: calc(-1 * var(--card-fade));
-  padding-top: calc(var(--card-fade) - 6px);
-}
-
-.artifact-card > .artifact-card__body::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--ds-surface) 0%, transparent) 0%,
-    color-mix(in srgb, var(--ds-surface) 70%, transparent) var(--card-fade),
-    color-mix(in srgb, var(--ds-surface) 86%, transparent) 100%
-  );
-  backdrop-filter: blur(14px) saturate(150%);
-  -webkit-mask-image: linear-gradient(180deg, transparent 0, black var(--card-fade));
-  mask-image: linear-gradient(180deg, transparent 0, black var(--card-fade));
-  pointer-events: none;
-}
-
 .artifact-card__media {
   position: relative;
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
-  order: -1;
-  min-height: 150px;
+  min-height: 176px;
   overflow: hidden;
   background: var(--ds-surface-dim);
 }
@@ -216,12 +190,107 @@
 .artifact-card__media :is(.page-sheet-ground, [data-preview]) {
   flex: 1 1 auto;
   height: auto;
-  min-height: 150px;
+  min-height: 176px;
   aspect-ratio: auto;
 }
 
 .artifact-card__media .page-sheet--single {
   top: 16px;
+}
+
+.artifact-card__head {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 14px 14px 10px;
+  background: var(--ds-surface);
+}
+
+.artifact-card__head [data-card-title],
+.space-folder-card__head [data-card-title] {
+  font-size: 15px;
+  line-height: 20px;
+}
+
+.artifact-card__media::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 1;
+  height: 22px;
+  background: linear-gradient(180deg, var(--ds-surface), transparent);
+  pointer-events: none;
+}
+
+.card-dock {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 2;
+}
+
+.card-dock__reveal {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.card-dock__clip {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.card-dock__details {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 30px 14px 14px;
+}
+
+.card-dock__details::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--ds-surface) 0%, transparent) 0%,
+    color-mix(in srgb, var(--ds-surface) 74%, transparent) 30px,
+    color-mix(in srgb, var(--ds-surface) 90%, transparent) 100%
+  );
+  backdrop-filter: blur(14px) saturate(150%);
+  -webkit-mask-image: linear-gradient(180deg, transparent 0, black 30px);
+  mask-image: linear-gradient(180deg, transparent 0, black 30px);
+}
+
+:is(.index-card:hover, .index-card:focus-within) .card-dock__reveal {
+  grid-template-rows: 1fr;
+}
+
+.space-folder-card__front .card-dock__details {
+  padding: 2px 14px 14px;
+}
+
+.space-folder-card__front .card-dock__details::before {
+  display: none;
+}
+
+@media (hover: none) {
+  .card-dock__reveal {
+    grid-template-rows: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card-dock__reveal {
+    transition: none;
+  }
 }
 
 .artifact-card__body {
@@ -230,11 +299,6 @@
   gap: 8px;
   min-width: 0;
   padding: 14px;
-}
-
-.artifact-card__body [data-card-title] {
-  font-size: 15px;
-  line-height: 20px;
 }
 
 .artifact-card__facts {
@@ -276,7 +340,7 @@
 
 .card-badges {
   position: absolute;
-  bottom: calc(var(--card-fade, 0px) + 8px);
+  bottom: calc(100% + 8px);
   left: 10px;
   z-index: 2;
   display: inline-flex;
@@ -293,14 +357,6 @@
   font-size: var(--fs-12, 12px);
   line-height: 20px;
   backdrop-filter: blur(8px);
-}
-
-.space-folder-card__badges > .card-badges {
-  position: static;
-}
-
-.space-folder-card__front > .artifact-card__body {
-  padding: 0;
 }
 
 .artifact-card__meta {

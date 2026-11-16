@@ -6,13 +6,14 @@ export interface SpaceFolderCardProps {
   seed: string
   titles: string[]
   cover?: string | null
+  head: ReactNode
   badges?: ReactNode
+  details?: ReactNode
   select?: ReactNode
   actions?: ReactNode
   selecting?: boolean
   checked?: boolean
   pocket?: (sheets: ReactNode) => ReactNode
-  children: ReactNode
 }
 
 type Sheet = { key: string; title?: string; cover?: string }
@@ -21,13 +22,14 @@ export function SpaceFolderCard({
   seed,
   titles,
   cover,
+  head,
   badges,
+  details,
   select,
   actions,
   selecting = false,
   checked = false,
   pocket,
-  children,
 }: SpaceFolderCardProps) {
   const sheets: Sheet[] = [
     ...(cover ? [{ key: 'cover', cover }] : []),
@@ -71,19 +73,28 @@ export function SpaceFolderCard({
       data-checked={checked ? '' : undefined}
     >
       <span className="space-folder-card__back" aria-hidden="true" />
+      <div className="space-folder-card__head">{head}</div>
       <div className="space-folder-card__pocket">
         <span aria-hidden="true">{pocket ? pocket(drawn) : drawn}</span>
-        {badges && <div className="space-folder-card__badges">{badges}</div>}
+        {actions && (
+          <span className="space-folder-card__actions card-control" data-row-actions>
+            {actions}
+          </span>
+        )}
       </div>
-      <div className="space-folder-card__front">{children}</div>
+      <div className="space-folder-card__front">
+        {badges}
+        {details && (
+          <div className="card-dock__reveal">
+            <div className="card-dock__clip">
+              <div className="card-dock__details">{details}</div>
+            </div>
+          </div>
+        )}
+      </div>
       {select && (
         <span className="space-folder-card__select card-control card-control--select">
           {select}
-        </span>
-      )}
-      {actions && (
-        <span className="space-folder-card__actions card-control" data-row-actions>
-          {actions}
         </span>
       )}
     </div>

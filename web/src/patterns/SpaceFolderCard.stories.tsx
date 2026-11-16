@@ -8,12 +8,16 @@ const meta = {
     docs: {
       description: {
         component:
-          'A Space in a card grid drawn as the card itself: a folder whose pocket holds its first artifacts as sheets and whose front flap carries the title and details. Hovering lifts the sheets; an empty space shows a dashed sheet outline.',
+          'A Space in a card grid drawn as the card itself: the name sits under the tab, the pocket holds its first artifacts as sheets, and the frosted front grows to show details on hover (always on touch screens). An empty space shows a dashed sheet outline.',
       },
     },
   },
   decorators: [(Story) => <div style={{ width: 300, height: 300 }}>{Story()}</div>],
-  args: { seed: 'space', children: <strong>Board packs</strong> },
+  args: {
+    seed: 'space',
+    head: <strong>Board packs</strong>,
+    details: <span>3 artifacts</span>,
+  },
 } satisfies Meta<typeof SpaceFolderCard>
 
 export default meta

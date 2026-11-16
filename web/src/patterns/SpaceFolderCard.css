@@ -52,11 +52,21 @@
   clip-path: path('M0 25 V12 Q0 0 12 0 H100 C110 0 114 4 119 12 C124 21 127 25 136 25 Z');
 }
 
+.space-folder-card__head {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 10px 14px 2px;
+}
+
 .space-folder-card__pocket {
   position: relative;
   z-index: 1;
   flex: 1 1 auto;
-  min-height: calc(62.5cqi - var(--folder-tab));
+  min-height: 176px;
 }
 
 .space-folder-card__pocket > a {
@@ -158,14 +168,16 @@
 }
 
 .space-folder-card__front {
-  position: relative;
-  z-index: 2;
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 3;
   display: flex;
-  flex: none;
   flex-direction: column;
-  gap: 6px;
+  justify-content: flex-end;
   min-width: 0;
-  padding: 14px;
+  min-height: 30px;
   border-radius: var(--folder-radius);
   background:
     linear-gradient(180deg, var(--folder-sheen) 0%, transparent 38%),
@@ -174,22 +186,6 @@
     inset 0 1px 0 var(--folder-edge),
     inset 0 0 0 1px color-mix(in srgb, var(--folder-edge) 50%, transparent);
   backdrop-filter: blur(14px) saturate(160%);
-  transform-origin: 50% 100%;
-  transition: transform 460ms var(--sheet-ease);
-}
-
-.space-folder-card__front [data-card-title] {
-  font-size: 15px;
-  line-height: 20px;
-}
-
-.space-folder-card__badges {
-  position: absolute;
-  right: 10px;
-  bottom: 10px;
-  left: 10px;
-  z-index: 3;
-  display: flex;
 }
 
 .space-folder-card__badges > .card-badges {
@@ -202,16 +198,12 @@
 }
 
 .space-folder-card__actions {
-  top: calc(var(--folder-tab) + 8px);
+  top: 8px;
   right: 8px;
 }
 
 :is(.index-card:hover, .index-card:focus-within) .space-folder-card__back {
   box-shadow: none;
-}
-
-:is(.index-card:hover, .index-card:focus-within) .space-folder-card__front {
-  transform: rotateX(-7deg);
 }
 
 :is(.index-card:hover, .index-card:focus-within)
@@ -285,14 +277,10 @@
   .space-folder-card__back {
     transition: none;
   }
-
-  :is(.index-card:hover, .index-card:focus-within) .space-folder-card__front {
-    transform: none;
-  }
 }
 
 @media (max-width: 640px) {
   .space-folder-card__pocket {
-    min-height: calc(min(62.5cqi, 150px) - var(--folder-tab));
+    min-height: 130px;
   }
 }
