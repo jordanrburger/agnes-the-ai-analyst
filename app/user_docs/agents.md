@@ -697,7 +697,9 @@ When your agent writes to you in a conversation, the digest is posted there in
 full, with links to the artifacts; otherwise you get one notification. You can
 also read it at [Your artifact agent](/me/personal-agent), which also shows
 the agent's state, this month's spend, your rules, its latest wakes and your
-settings. A digest posted in your conversation is checked against what you can
+settings. Where your administrator has turned it on, the agent builder's
+**Schedules** section for this agent also names your digest time and links to
+these settings. A digest posted in your conversation is checked against what you can
 read at the moment it is posted, and stays in the conversation afterwards. The
 digest on [Your artifact agent](/me/personal-agent) is checked every time you
 open it: something you lost access to is only counted as no longer

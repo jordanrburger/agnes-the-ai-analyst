@@ -591,6 +591,7 @@ export function useAgentBuilderShell(
                 template={scheduleTemplate.template}
                 api={api}
                 enabled={!isNew && row?.ownership.kind !== 'shared'}
+                personalAgent={!!context.switches.personal_agent_link && owner && !isNew}
                 link={{
                   schedule: search.schedule,
                   newSchedule: search.newSchedule,

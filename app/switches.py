@@ -3915,6 +3915,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="personal_agent_builder_link",
+        purpose="rollout",
+        issue=5720,
+        introduced="2026-11-16",
+        config_keys=("features", "personal_agent_builder_link"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "In the agent builder, the Schedules section of a person's own personal agent says it also runs on its "
+            "own, a daily digest at their digest time and when artifacts they follow change, and links to Agent "
+            "settings (/me/personal-agent) where both are changed. Off: the section shows only scheduled runs. "
+            "Read on every page load."
+        ),
+    ),
+    Switch(
         name="chief_of_staff",
         purpose="rollout",
         issue=5720,
