@@ -60,7 +60,7 @@ describe('Up next order', () => {
       now,
     })
     expect(rows.map((row) => row.item.id)).toEqual(['finding', 'later', 'decision', 'task'])
-    expect(rows.map((row) => row.lane)).toEqual(['needs', 'meetings', 'needs', 'tasks'])
+    expect(rows.map((row) => row.lane)).toEqual(['numbers', 'meetings', 'decisions', 'tasks'])
     expect(workspace.map((item) => item.id)).toEqual(['queue'])
   })
 

@@ -180,13 +180,17 @@ export function NeedItemRow({
   opensRow = false,
   next = false,
   lines = 1,
+  dense = false,
 }: {
   item: DayItem
   now: Date
   opensRow?: boolean
   next?: boolean
   lines?: 1 | 2
+  dense?: boolean
 }) {
+  const markSize = dense ? 28 : 40
+  const rowSize = dense ? undefined : ('large' as const)
   const openDay = useOpenDayItem()
   const target =
     openDay && (item.kind === 'meeting' || item.kind === 'task')
@@ -198,7 +202,7 @@ export function NeedItemRow({
     const fact = meetingFact(item, now)
     return (
       <ListRow
-        size="large"
+        size={rowSize}
         {...target}
         mark={<TimeColumn start={item.start} end={item.end} live={!!join} allDay={item.allDay} />}
         title={item.title}
@@ -230,9 +234,9 @@ export function NeedItemRow({
     ]
     return (
       <ListRow
-        size="large"
+        size={rowSize}
         mark={
-          lines === 2 ? (
+          dense || lines === 2 ? (
             <span className="landing-day__mark-box">
               <IssueStage stage={item.stage} label={STAGE_WORD[item.stage]} />
             </span>
@@ -254,14 +258,14 @@ export function NeedItemRow({
   if (item.kind === 'inbox' || item.kind === 'signal') {
     const mark =
       item.kind === 'inbox' ? (
-        <InboxMark kind={item.item.kind} targetType={item.item.target_type} size={40} />
+        <InboxMark kind={item.item.kind} targetType={item.item.target_type} size={markSize} />
       ) : (
-        <InboxMark kind="admin_queue" targetType={item.signal.key} size={40} />
+        <InboxMark kind="admin_queue" targetType={item.signal.key} size={markSize} />
       )
     const action = <ActionButton action={item.action} name={item.title} />
     return opensRow ? (
       <ListRow
-        size="large"
+        size={rowSize}
         href={item.action.href}
         mark={mark}
         title={item.title}
@@ -271,7 +275,7 @@ export function NeedItemRow({
       />
     ) : (
       <ListRow
-        size="large"
+        size={rowSize}
         mark={mark}
         title={item.title}
         sub={item.context}
@@ -283,7 +287,7 @@ export function NeedItemRow({
   const mark = (
     <AgentAvatar
       seed={item.agent.id}
-      size={40}
+      size={markSize}
       kind={item.agent.is_default ? 'default' : 'named'}
       look={item.agent.avatar}
       state={AVATAR_STATE[agentStatus(item.agent).tone]}
@@ -292,7 +296,7 @@ export function NeedItemRow({
   if (opensOnly(item.action))
     return (
       <ListRow
-        size="large"
+        size={rowSize}
         href={item.action.href}
         mark={mark}
         title={item.title}
@@ -304,7 +308,7 @@ export function NeedItemRow({
   const action = <ActionButton action={item.action} name={item.title} />
   return opensRow ? (
     <ListRow
-      size="large"
+      size={rowSize}
       href={item.action.href}
       mark={mark}
       title={item.title}
@@ -314,7 +318,7 @@ export function NeedItemRow({
     />
   ) : (
     <ListRow
-      size="large"
+      size={rowSize}
       mark={mark}
       title={item.title}
       sub={item.context}

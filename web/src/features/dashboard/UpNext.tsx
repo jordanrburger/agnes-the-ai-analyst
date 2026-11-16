@@ -12,7 +12,34 @@ import { useMonitoringHome } from './MonitoringHome'
 export const UP_NEXT_SHOWN = 8
 export const UP_NEXT_ID = 'home-up-next'
 
-export type UpNextLane = 'needs' | 'meetings' | 'tasks'
+export type UpNextLane = 'numbers' | 'meetings' | 'decisions' | 'waiting' | 'agents' | 'tasks'
+
+export const LANE_LABEL: Record<UpNextLane, string> = {
+  numbers: 'Numbers',
+  meetings: 'Meetings today',
+  decisions: 'Decisions',
+  waiting: 'Waiting on you',
+  agents: 'Agents',
+  tasks: 'Tasks',
+}
+
+const LANES = Object.keys(LANE_LABEL) as UpNextLane[]
+
+const TITLE_PREFIX = /^(a decision is needed|confirm a decision recorded in your name)\s*:\s*/i
+
+export const plainTitle = (title: string) => {
+  const stripped = title.replace(TITLE_PREFIX, '')
+  return stripped.charAt(0).toUpperCase() + stripped.slice(1)
+}
+
+function laneOf(item: DayItem): UpNextLane {
+  if (item.kind === 'meeting') return 'meetings'
+  if (item.kind === 'task') return 'tasks'
+  if (item.kind === 'agent') return 'agents'
+  if (item.kind === 'inbox' && item.item.kind === 'monitoring_finding') return 'numbers'
+  if (item.kind === 'inbox' && item.item.kind.startsWith('decision_')) return 'decisions'
+  return 'waiting'
+}
 
 export interface UpNextRow {
   item: DayItem
@@ -21,9 +48,6 @@ export interface UpNextRow {
 
 export const isWorkspaceItem = (item: DayItem) =>
   item.kind === 'signal' || (item.kind === 'inbox' && item.item.kind === 'admin_queue')
-
-const isFinding = (item: DayItem) =>
-  item.kind === 'inbox' && item.item.kind === 'monitoring_finding'
 
 const ready = (group: DayGroup | undefined) => (group?.state === 'ready' ? group.items : [])
 
@@ -38,17 +62,13 @@ export function upNextRows({
   tasks?: DayGroup
   now: Date
 }): { rows: UpNextRow[]; workspace: DayItem[] } {
-  const own = ready(needs).filter((item) => !isWorkspaceItem(item))
-  const lane =
-    (name: UpNextLane) =>
-    (item: DayItem): UpNextRow => ({ item, lane: name })
+  const all = [
+    ...ready(needs).filter((item) => !isWorkspaceItem(item)),
+    ...upcomingItems(ready(meetings), now),
+    ...ready(tasks),
+  ].map((item) => ({ item, lane: laneOf(item) }))
   return {
-    rows: [
-      ...own.filter(isFinding).map(lane('needs')),
-      ...upcomingItems(ready(meetings), now).map(lane('meetings')),
-      ...own.filter((item) => !isFinding(item)).map(lane('needs')),
-      ...ready(tasks).map(lane('tasks')),
-    ],
+    rows: LANES.flatMap((lane) => all.filter((row) => row.lane === lane)),
     workspace: ready(needs).filter(isWorkspaceItem),
   }
 }
@@ -81,12 +101,26 @@ export function upkeepLinks(items: DayItem[]): { key: string; label: string; hre
 }
 
 function Rows({ rows, now, label }: { rows: UpNextRow[]; now: Date; label: string }) {
+  const groups = LANES.flatMap((lane) => {
+    const members = rows.filter((row) => row.lane === lane)
+    return members.length ? [{ lane, members }] : []
+  })
   return (
-    <LandingList label={label} actions="hover">
-      {rows.map(({ item }, index) => (
-        <NeedItemRow key={item.id} item={item} now={now} opensRow next={index === 0} lines={2} />
+    <div className="up-next">
+      {groups.map(({ lane, members }) => (
+        <div key={lane} className="up-next__group">
+          <p className="up-next__label">
+            {LANE_LABEL[lane]}
+            <span className="up-next__count">{members.length}</span>
+          </p>
+          <LandingList label={`${label}: ${LANE_LABEL[lane]}`} actions="hover">
+            {members.map(({ item }) => (
+              <NeedItemRow key={item.id} item={item} now={now} opensRow dense />
+            ))}
+          </LandingList>
+        </div>
       ))}
-    </LandingList>
+    </div>
   )
 }
 
@@ -110,18 +144,20 @@ export function UpNext({
   const [all, setAll] = useState(false)
   const monitoring = useMonitoringHome()
   const { rows: raw, workspace } = upNextRows({ needs, meetings, tasks, now })
-  const rows = raw.map((row) => {
-    const { item } = row
-    if (item.kind !== 'inbox' || item.item.kind !== 'monitoring_finding' || !item.item.target_id)
-      return row
-    const found = monitoring?.describeFinding(item.item.target_id)
-    return found
-      ? {
-          ...row,
-          item: { ...item, title: `${found.name} needs attention`, context: found.headline },
-        }
-      : row
-  })
+  const rows = raw
+    .map((row) => {
+      const { item } = row
+      if (item.kind !== 'inbox' || item.item.kind !== 'monitoring_finding' || !item.item.target_id)
+        return row
+      const found = monitoring?.describeFinding(item.item.target_id)
+      return found
+        ? {
+            ...row,
+            item: { ...item, title: `${found.name} needs attention`, context: found.headline },
+          }
+        : row
+    })
+    .map((row) => ({ ...row, item: { ...row.item, title: plainTitle(row.item.title) } }))
   const pending =
     needs.state === 'loading' || tasks?.state === 'loading' || meetings?.state === 'loading'
   const failed = needs.state === 'error' || meetings?.state === 'error' || tasks?.state === 'error'
@@ -154,7 +190,11 @@ export function UpNext({
         <>
           <Rows rows={rows.slice(0, UP_NEXT_SHOWN)} now={now} label="Up next" />
           {rows.length > UP_NEXT_SHOWN && (
-            <ButtonInline color="link" className="tw:self-start" onClick={() => setAll(true)}>
+            <ButtonInline
+              color="link"
+              className="up-next-more tw:self-start"
+              onClick={() => setAll(true)}
+            >
               See all {rows.length}
             </ButtonInline>
           )}
