@@ -7206,7 +7206,7 @@ bound to `html_sha256` work unchanged. Pages other than the home page are not co
   retained version references once they are older than the grace window, under the same lock, so a part a publish
   is reusing is never deleted under it; deleting a version or the retention cap frees its parts this way, and purging
   the artifact queues them on the deletion outbox. The export carries each version's parts under
-  `history/home/v<n>/parts/` (`files.parts`), and an import records them again when they still compile to the
+  `.agnes/history/home/v<n>/parts/` (`files.parts`), and an import records them again when they still compile to the
   archived page; otherwise the imported version is a plain HTML page with its reading Markdown.
 - **Limits.** One part at most `artifacts.limits.max_composed_part_bytes` (5 MiB), all parts of a version at most
   `max_composed_total_bytes` (30 MiB), both read per call; the compiled page is still held to `max_html_bytes`.
