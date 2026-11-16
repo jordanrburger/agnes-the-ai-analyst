@@ -851,7 +851,8 @@ def part_read(
         typer.echo(json.dumps({**body, "source": "server"}, indent=2, default=str))
         return
     value = body["value"]
-    typer.echo(value if isinstance(value, str) else json.dumps(value, indent=2, ensure_ascii=False))
+    text = value if isinstance(value, str) else json.dumps(value, indent=2, ensure_ascii=False)
+    typer.echo("\n".join(_safe(line) for line in text.split("\n")))
     typer.echo(f"sha256 {body['sha256']}", err=True)
     typer.echo("source: server", err=True)
 
