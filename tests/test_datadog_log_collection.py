@@ -374,5 +374,7 @@ def test_every_service_serving_metrics_is_scraped_with_an_allowlist(name: str):
         assert instance["openmetrics_endpoint"] == "http://%%host_agnes_default%%:8000/metrics"
         assert instance["namespace"] == "agnes"
         assert instance["rename_labels"] == {"role": "process_role"}
-        names = [next(iter(m)) for m in instance["metrics"]]
-        assert names and all(re.fullmatch(r"agnes_[a-z0-9_]+", n) for n in names), names
+        metrics = instance["metrics"]
+        assert metrics and all(isinstance(m, dict) and len(m) == 1 for m in metrics), metrics
+        names = [name for m in metrics for name in m]
+        assert all(re.fullmatch(r"agnes_[a-z0-9_]+", n) for n in names), names
