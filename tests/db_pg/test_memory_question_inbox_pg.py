@@ -162,6 +162,15 @@ def test_ask_goes_to_the_metric_owner_then_on_after_not_me(ask_world):
     assert question_inbox.run_asks()["asked"] == 0
 
 
+def test_a_question_the_screen_holds_back_is_never_asked(ask_world, monkeypatch):
+    from src.corporate_memory import question_asks, question_inbox
+
+    _signal(NRR, "asker", "c1")
+    monkeypatch.setattr(question_asks, "screen", lambda question: question.subject != NRR)
+    assert question_inbox.run_asks()["asked"] == 0
+    assert _open_asks(ask_world) == []
+
+
 def test_answer_merges_the_ticked_lookalikes_and_closes_them_all(ask_world):
     from src.corporate_memory import question_inbox
     from src.corporate_memory.open_questions import list_open_questions
