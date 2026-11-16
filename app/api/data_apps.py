@@ -2070,6 +2070,26 @@ def _rollback_new_service_token(repo, app_id: str, new_token_id: str, previous_t
     repo.update(app_id, service_token_id=previous_token_id)
 
 
+_HOST_MEMORY_RECLAIM_ATTEMPTS = 3
+
+
+def _up_with_host_memory_reclaim(slug: str, spec: dict, config_json: dict) -> None:
+    from app.chat.manager import reclaim_paused_sandbox_from_thread
+
+    attempts = 0
+    while True:
+        try:
+            _runner().up(slug, spec, config_json)
+            return
+        except RunnerError as exc:
+            if exc.status_code != 503 or exc.detail != "host_memory_capacity_exceeded":
+                raise
+            attempts += 1
+            if attempts > _HOST_MEMORY_RECLAIM_ATTEMPTS or not reclaim_paused_sandbox_from_thread():
+                raise
+            logger.info("data app %s: freed a paused chat sandbox to make room, retrying", slug)
+
+
 def redeploy_current(row: dict) -> None:
     """Mint a fresh service token, build the runtime spec/config off
     ``row`` as it stands (i.e. whatever ``agnes-live`` currently points at
@@ -2167,7 +2187,7 @@ def redeploy_current(row: dict) -> None:
         raise
 
     try:
-        _runner().up(slug, spec, config_json)
+        _up_with_host_memory_reclaim(slug, spec, config_json)
     except (RunnerUnavailable, RunnerError) as exc:
         _rollback_new_service_token(repo, row["id"], new_token_id, previous_token_id)
         _revoke_quietly(git_token_id)
