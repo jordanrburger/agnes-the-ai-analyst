@@ -1085,6 +1085,10 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "hand_off_to_agent",
     "agent_handoffs_list",
     "task_wait",
+    "agent_handoff_chains_list",
+    "agent_handoff_chain_get",
+    "agent_handoff_chain_stop",
+    "agent_handoff_deny",
     "my_schedules_list",
     "my_schedule_set",
     "my_schedule_delete",
@@ -1968,6 +1972,10 @@ AGENT_PROFILE_TOOL_NAMES: frozenset[str] = frozenset(
         "agent_exchange_reply",
         "agent_exchange_withdraw",
         "agent_handoffs_list",
+        "agent_handoff_chains_list",
+        "agent_handoff_chain_get",
+        "agent_handoff_chain_stop",
+        "agent_handoff_deny",
         "agent_schedule_list",
         "agent_computer",
         "agent_computer_start",
@@ -1996,6 +2004,12 @@ RETIRED_TOOL_NAMES: frozenset[str] = frozenset(RETIRED_TOOL_ALIASES)
 
 PERSON_AGENT_TOOL_NAMES: frozenset[str] = frozenset({"agent_create", "agent_update", "agent_duplicate"})
 
+PERSON_HANDOFF_TOOL_NAMES: frozenset[str] = frozenset(
+    {"agent_handoff_chains_list", "agent_handoff_chain_get", "agent_handoff_chain_stop", "agent_handoff_deny"}
+)
+
+PERSON_PARITY_TOOL_NAMES: frozenset[str] = PERSON_HANDOFF_TOOL_NAMES
+
 INTERACTIVE_SESSION_ONLY_TOOL_NAMES: frozenset[str] = frozenset(
     {
         "agent_save_template",
@@ -2014,18 +2028,6 @@ ISSUE_CONNECTOR_TOOL_NAMES: frozenset[str] = frozenset({"issue_connector_list", 
 
 CANT_ANSWER_TOOL_NAMES: frozenset[str] = frozenset(
     {"report_cant_answer", "cant_answer_reports_list", "data_request_list", "data_request_get", "data_request_resolve"}
-)
-
-
-def _table_connection_edit_on() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("table_connection_edit"))
-
-
-_TABLE_CONNECTION_EDIT_OFF_MESSAGE = (
-    "Choosing a table's connection over MCP is switched off. An admin turns on "
-    "'Choose a table's connection' in /admin/server-config (features.table_connection_edit)."
 )
 
 
@@ -2724,6 +2726,15 @@ def feature_hidden_tool_names() -> frozenset[str]:
     if not handoffs_on:
         hidden |= AGENT_HANDOFF_TOOL_NAMES
     try:
+        from app.auth.agent_surface_parity import enabled as surface_parity_enabled
+        from src.agent_handoffs.settings import chains_enabled as handoff_chains_enabled
+
+        person_handoffs_on = handoffs_on and handoff_chains_enabled() and surface_parity_enabled()
+    except Exception:  # noqa: BLE001
+        person_handoffs_on = False
+    if not person_handoffs_on:
+        hidden |= PERSON_HANDOFF_TOOL_NAMES
+    try:
         from src.standing_instructions.settings import enabled as standing_instructions_enabled
 
         standing_on = standing_instructions_enabled()
@@ -2773,12 +2784,6 @@ def feature_hidden_tool_names() -> frozenset[str]:
         cant_answer_on = False
     if not cant_answer_on:
         hidden.update(CANT_ANSWER_TOOL_NAMES)
-    try:
-        connection_edit_on = _table_connection_edit_on()
-    except Exception:  # noqa: BLE001
-        connection_edit_on = False
-    if not connection_edit_on:
-        hidden.add("admin_update_table")
     try:
         from src.session_telemetry.health import enabled as telemetry_health_enabled
 
@@ -5331,6 +5336,7 @@ def register_foundation_tools(
         role: str = "",
         tone: str = "",
         template_entity_id: str = "",
+        greeting: str = "",
     ) -> dict:
         """Create a lasting Agnes agent for the person: it appears in their Agents list, keeps its own
         conversation and stays after this chat ends. Call it whenever the person asks in this live chat
@@ -5343,7 +5349,10 @@ def register_foundation_tools(
         (two or three words, such as "Invoice Summariser" or "Pipeline Watch"). Leave it empty only when
         they said neither: the agent then gets a generated name they can rename. `instructions`: the
         agent's continuing responsibility, from the person's words; empty when they gave none. Choose a
-        short stable `key` for this creation and reuse it on retry.
+        short stable `key` for this creation and reuse it on retry. `greeting`: one sentence the agent
+        opens its conversation with, in the person's language. When the person already said what the
+        agent should check with them before acting, end `instructions` with that check line: the new
+        agent then opens with its greeting and asks no setup questions.
 
         Resolve named knowledge with `library_list(tab="knowledge", query=...)` and confirm its kind and
         id with `library_show(kind=..., item_id=...)`; pass only confirmed ids. Pass specific knowledge,
@@ -5371,6 +5380,7 @@ def register_foundation_tools(
             ("role", role),
             ("tone", tone),
             ("template_entity_id", template_entity_id),
+            ("greeting", greeting),
         ):
             if value.strip():
                 payload[field] = value
@@ -5674,6 +5684,9 @@ def register_foundation_tools(
             denied["hint"] = "Several people match; ask your owner which one, or pass the email."
         return denied
 
+    def _server_origin(result: dict) -> dict:
+        return result if result.get("status") == "denied" else {"source": "server", **result}
+
     @tool(read_only=False, idempotent=False)
     async def ask_colleague_agent(
         colleague: str, question: str, why: str, thread_id: str = "", agent: str = "", wait_until: str = ""
@@ -5867,6 +5880,60 @@ def register_foundation_tools(
         status, data = await _wallet_call(
             "GET", "/api/v1/agent-handoffs", params={"limit": max(1, min(int(limit), 200))}
         )
+        return _exchange_result(status, data)
+
+    @tool(read_only=True)
+    async def agent_handoff_chains_list(session_id: str = "", agent_id: str = "", limit: int = 20) -> dict:
+        """The person's chains of work their agents handed to each other, newest first: which agents passed it on (`agents`, in order), each step with its `goal` and `status`, and where the chain stands (`working`, `waiting_for_permission`, `done`, `failed`, `denied`, `stopped`, `queued`). Narrow to one conversation with `session_id` or to the chains one agent took part in with `agent_id`. For the person themselves from their Claude connector; an agent run gets `sandbox_credential_not_allowed`. Free and read-only.
+
+        Args:
+            session_id: Only chains started in this conversation.
+            agent_id: Only chains this agent took part in.
+            limit: How many chains to return, newest first, at most 200.
+
+        Mirrors ``GET /api/v1/agent-handoff-chains``.
+        """
+        params: dict[str, Any] = {
+            key: value.strip() for key, value in (("session_id", session_id), ("agent_id", agent_id)) if value.strip()
+        }
+        params["limit"] = max(1, min(int(limit), 200))
+        status, data = await _wallet_call("GET", "/api/v1/agent-handoff-chains", params=params)
+        return _server_origin(_exchange_result(status, data))
+
+    @tool(read_only=True)
+    async def agent_handoff_chain_get(chain_id: str) -> dict:
+        """One chain of handed-off work: the agents in order, each step and where it stands, and `stoppable`. For the person themselves from their Claude connector. Free and read-only.
+
+        Args:
+            chain_id: The chain's id from `agent_handoff_chains_list`.
+
+        Mirrors ``GET /api/v1/agent-handoff-chains/{chain_id}``.
+        """
+        status, data = await _wallet_call("GET", f"/api/v1/agent-handoff-chains/{_path_segment(chain_id)}")
+        return _server_origin(_exchange_result(status, data))
+
+    @tool(read_only=False, destructive=True, idempotent=True)
+    async def agent_handoff_chain_stop(chain_id: str) -> dict:
+        """Stop a whole chain of handed-off work when the person asks: every agent still working or waiting in it stops and handoffs waiting for their permission are dropped. Only for the person themselves from their Claude connector; an agent run cannot stop a chain. Confirm with the person before you call it.
+
+        Args:
+            chain_id: The chain's id from `agent_handoff_chains_list`.
+
+        Mirrors ``POST /api/v1/agent-handoff-chains/{chain_id}/stop``.
+        """
+        status, data = await _wallet_call("POST", f"/api/v1/agent-handoff-chains/{_path_segment(chain_id)}/stop")
+        return _exchange_result(status, data)
+
+    @tool(read_only=False, idempotent=True)
+    async def agent_handoff_deny(handoff_id: str) -> dict:
+        """Refuse a handoff that waits for the person's permission (a step with status `waiting_for_permission`); nothing is handed over. Only for the person themselves from their Claude connector. There is no tool to allow a handoff: the person allows it on the chat card or with `agnes agent handoff allow`.
+
+        Args:
+            handoff_id: The waiting step's `handoff_id` from `agent_handoff_chains_list`.
+
+        Mirrors ``POST /api/v1/agent-handoffs/{handoff_id}/deny``.
+        """
+        status, data = await _wallet_call("POST", f"/api/v1/agent-handoffs/{_path_segment(handoff_id)}/deny")
         return _exchange_result(status, data)
 
     @tool(read_only=True)
@@ -6790,7 +6857,7 @@ def register_foundation_tools(
         `{"conflicted": true, "values": [...]}` instead of picking one
         silently. Use `graph_claims` on a result's `id` to see the
         underlying quotes, or `graph_neighbors` to traverse its edges.
-        Behind the `facts` feature flag (off by default); requires the
+        Behind the `graph` switch (on by default); requires the
         Postgres app-state backend. Mirrors `POST /api/graph/search` and
         `agnes graph search`.
 
@@ -6837,6 +6904,7 @@ def register_foundation_tools(
         database message.
         """
         from app.auth.access import require_graph_enabled
+        from src.audit_helpers import identity_for_audit, log_safe
         from src.repositories import graph_repo
         from src.repositories.graph_pg import GraphQueryTimeout
 
@@ -6857,6 +6925,12 @@ def register_foundation_tools(
             # The repository's message IS the hint (command-ux.md) — surface
             # it as the tool error instead of the driver's QueryCanceled text.
             raise ValueError(str(exc)) from None
+        await asyncio.to_thread(
+            log_safe,
+            user_id=identity_for_audit(scope.principal)[0],
+            action="graph.search",
+            params={"type": type, "result_count": len(result.get("subjects", [])), "limit": limit},
+        )
         return compact_listing(
             result,
             "graph_search",
@@ -6959,7 +7033,7 @@ def register_foundation_tools(
         type with nothing visible to you is omitted entirely rather than
         returned with a count of 0 — absence here means "nothing you can
         see", which is deliberately indistinguishable from "no such type".
-        Behind the `facts` feature flag (off by default); requires the
+        Behind the `graph` switch (on by default); requires the
         Postgres app-state backend. Mirrors `GET /api/graph/type-map` and
         `agnes graph type-map`.
 
@@ -9322,8 +9396,7 @@ def register_foundation_tools(
                 ``passthrough`` (read as each user's own Google credential).
             connection_id: Pin the table to a named source connection (an ``id`` from
                 ``admin_source_connections_list``). Omit to use the default connection for
-                ``source_type``; required to reach a non-default Keboola project. Needs the
-                ``table_connection_edit`` switch.
+                ``source_type``; required to reach a non-default Keboola project.
 
         Mirrors ``POST /api/admin/register-table`` and ``agnes admin register-table``.
         Requires an admin PAT.
@@ -9351,8 +9424,6 @@ def register_foundation_tools(
         if enforcement_mode:
             payload["enforcement_mode"] = enforcement_mode
         if connection_id:
-            if not _table_connection_edit_on():
-                raise ValueError(_TABLE_CONNECTION_EDIT_OFF_MESSAGE)
             payload["connection_id"] = connection_id
         path = "/api/admin/register-table/precheck" if dry_run else "/api/admin/register-table"
         async with _self_call_client() as c:
@@ -9423,10 +9494,8 @@ def register_foundation_tools(
             confirm_widen: Apply even when BigQuery tables would stop reading as each person.
 
         Mirrors ``PUT /api/admin/registry/{table_id}`` and ``agnes admin update-table``.
-        Requires an admin PAT and the ``table_connection_edit`` switch.
+        Requires an admin PAT.
         """
-        if not _table_connection_edit_on():
-            raise ValueError(_TABLE_CONNECTION_EDIT_OFF_MESSAGE)
         payload: dict[str, Any] = {}
         passthrough = {
             "name": name,

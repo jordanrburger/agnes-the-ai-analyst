@@ -10,7 +10,12 @@ import sqlalchemy as sa
 from connectors.sharepoint import content_delta, crawler, graph_client
 from connectors.sharepoint.access.http import AccessHttp
 from connectors.sharepoint.settings import SharePointSettings
-from src.repositories import corpus_file_sources_repo, sharepoint_acl_repo, source_connections_repo
+from src.repositories import (
+    corpus_file_sources_repo,
+    extraction_runs_repo,
+    sharepoint_acl_repo,
+    source_connections_repo,
+)
 from src.sharepoint_access.store_types import UnverifiedBinding
 from tests.db_pg.test_graph_audience import (  # noqa: F401
     _seed_collection,
@@ -214,6 +219,19 @@ def test_new_file_in_scope_is_ingested_and_gets_an_unverified_binding(env, pg_en
     assert _rows(pg_env, "SELECT content_cursor, content_completed_gen, requested_gen FROM sp_drives") == [
         (f"{DELTA}?token=c1", 1, 2)
     ]
+
+
+def test_a_run_and_a_deferral_are_logged_without_item_names(env, pg_env, caplog):  # noqa: F811
+    env.page = [_file("item-new", "folder-a")]
+    with caplog.at_level("INFO", logger="connectors.sharepoint"):
+        content_delta.run_content_delta("conn1", DRIVE)
+        extraction_runs_repo().start(connection_id="conn1", phase="walk")
+        deferred = content_delta.run_content_delta("conn1", DRIVE)
+    assert deferred["status"] == "deferred"
+    events = [m for m in caplog.messages if m.startswith("sharepoint content delta: ")]
+    for event in ("finished", "deferred"):
+        assert any(f": {event} connection=conn1 drive={DRIVE} " in m for m in events), event
+    assert not any("item-new" in m or "folder-a" in m for m in events)
 
 
 def test_file_moved_out_of_every_scope_is_deleted(env, pg_env):  # noqa: F811

@@ -5069,11 +5069,6 @@
             "title": "Sync Cycle Minutes",
             "type": "integer"
           },
-          "table_connection_edit_enabled": {
-            "default": false,
-            "title": "Table Connection Edit Enabled",
-            "type": "boolean"
-          },
           "table_retirement_enabled": {
             "default": false,
             "title": "Table Retirement Enabled",
@@ -44002,6 +43997,18 @@
             ],
             "title": "Description"
           },
+          "greeting": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Greeting"
+          },
           "instructions": {
             "anyOf": [
               {
@@ -49177,7 +49184,7 @@
             "type": "integer"
           },
           "triggered_by": {
-            "description": "`schedule`, or the id of the person who started the run by hand.",
+            "description": "Server-recorded origin: `schedule`, a person's id, `workflow:<run_id>`, or `workflow:instance:<owner_id>:<run_id>` for a live instance workflow.",
             "title": "Triggered By",
             "type": "string"
           },
@@ -49284,7 +49291,7 @@
             "type": "integer"
           },
           "triggered_by": {
-            "description": "`schedule`, or the id of the person who started the run by hand.",
+            "description": "Server-recorded origin: `schedule`, a person's id, `workflow:<run_id>`, or `workflow:instance:<owner_id>:<run_id>` for a live instance workflow.",
             "title": "Triggered By",
             "type": "string"
           },
@@ -123711,6 +123718,12 @@
             "maxLength": 100,
             "title": "Key",
             "type": "string"
+          },
+          "run_failure": {
+            "default": false,
+            "description": "This problem describes this run failing. For a child job of an instance workflow, the workflow reports its terminal failure once and this report closes no earlier problems. Other problems and jobs keep their own reports.",
+            "title": "Run Failure",
+            "type": "boolean"
           },
           "title": {
             "description": "One line shown to admins.",
@@ -258865,7 +258878,7 @@
     },
     "/api/v1/agent-handoff-chains": {
       "get": {
-        "description": "Your chains of handed-off work, newest first, narrowed to those started in one conversation (`session_id`) or those one agent took part in (`agent_id`): which agents passed the work on (`agents`, in order, with `openable` false for an agent you cannot open), each step and where the chain stands. Needs `agent_handoff_chains`.",
+        "description": "Your chains of handed-off work, newest first (`limit`, default 20), narrowed to those started in one conversation (`session_id`) or those one agent took part in (`agent_id`): which agents passed the work on (`agents`, in order, with `openable` false for an agent you cannot open), each step and where the chain stands. With `agent_surface_parity` on, the person may also use the CLI token or their Claude connector; an agent run never can. Needs `agent_handoff_chains`.",
         "operationId": "list_chains_api_v1_agent_handoff_chains_get",
         "parameters": [
           {
@@ -258902,6 +258915,18 @@
                 }
               ],
               "title": "Agent Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
             }
           },
           {
@@ -258957,7 +258982,7 @@
     },
     "/api/v1/agent-handoff-chains/{chain_id}": {
       "get": {
-        "description": "One chain of handed-off work: the agents in order, each step and where it stands. Only the person the chain works for; anyone else gets `404 handoff_chain_not_found`. Needs `agent_handoff_chains`.",
+        "description": "One chain of handed-off work: the agents in order, each step and where it stands. Only the person the chain works for; anyone else gets `404 handoff_chain_not_found`. With `agent_surface_parity` on, the person may also use the CLI token or their Claude connector; an agent run never can. Needs `agent_handoff_chains`.",
         "operationId": "get_chain_api_v1_agent_handoff_chains__chain_id__get",
         "parameters": [
           {
@@ -259022,7 +259047,7 @@
     },
     "/api/v1/agent-handoff-chains/{chain_id}/stop": {
       "post": {
-        "description": "Stop a whole chain of handed-off work: every agent still working on it or waiting in it stops, handoffs waiting for your permission are dropped, and a note says what was stopped. Only the person the chain works for; anyone else gets `404 handoff_chain_not_found`. Needs `agent_handoff_chains`.",
+        "description": "Stop a whole chain of handed-off work: every agent still working on it or waiting in it stops, handoffs waiting for your permission are dropped, and a note says what was stopped. Only the person the chain works for; anyone else gets `404 handoff_chain_not_found`. With `agent_surface_parity` on, the person may also use the CLI token or their Claude connector; an agent run never can. Needs `agent_handoff_chains`.",
         "operationId": "stop_chain_api_v1_agent_handoff_chains__chain_id__stop_post",
         "parameters": [
           {
@@ -259219,7 +259244,7 @@
     },
     "/api/v1/agent-handoffs/{handoff_id}/allow": {
       "post": {
-        "description": "Allow, once, an agent to hand work to another agent you use; this handoff starts now and later ones between the same two agents start without asking. Only the person the handoff works for, with their own sign-in; anyone else gets `404 handoff_not_found`. A handoff already decided answers `changed: false`. `409 handoff_agent_unavailable` when you can no longer use the receiving agent. Needs `agent_handoff_chains`.",
+        "description": "Allow, once, an agent to hand work to another agent you use; this handoff starts now and later ones between the same two agents start without asking. Only the person the handoff works for, with their own sign-in; anyone else gets `404 handoff_not_found`. A handoff already decided answers `changed: false`. `409 handoff_agent_unavailable` when you can no longer use the receiving agent. Needs a web session or a full-surface personal token (`agnes agent handoff allow`); a Claude connector, a CLI login token and an agent run cannot allow. Needs `agent_handoff_chains`.",
         "operationId": "allow_handoff_api_v1_agent_handoffs__handoff_id__allow_post",
         "parameters": [
           {
@@ -259284,7 +259309,7 @@
     },
     "/api/v1/agent-handoffs/{handoff_id}/deny": {
       "post": {
-        "description": "Refuse a handoff that waits for your permission; nothing is handed over, and an agent task waiting for it continues without it. Only the person the handoff works for; anyone else gets `404 handoff_not_found`. Needs `agent_handoff_chains`.",
+        "description": "Refuse a handoff that waits for your permission; nothing is handed over, and an agent task waiting for it continues without it. Only the person the handoff works for; anyone else gets `404 handoff_not_found`. With `agent_surface_parity` on, the person may also use the CLI token or their Claude connector; an agent run never can. Needs `agent_handoff_chains`.",
         "operationId": "deny_handoff_api_v1_agent_handoffs__handoff_id__deny_post",
         "parameters": [
           {
@@ -275522,7 +275547,7 @@
     },
     "/api/v1/conversational-agents": {
       "post": {
-        "description": "Create a ready, selected-scope agent for the original human in their live chat (web, Slack or Teams).\n\nThe server verifies the current human message and refuses unattended, delegated and shared sessions.\n`name` and `instructions` are optional. A request that states the agent's purpose (`instructions`,\n`description` or `role`) without a `name` answers `422 name_from_purpose_required`: the caller names\nthe agent from that purpose. With neither, the agent gets a generated name, the same on retry.\n`key` identifies this creation within that human message; an identical retry returns the same agent\nand main conversation. Changed terms under the same key return `409 idempotency_conflict`.\nRequested resources must be available to both the human and the current agent session.\nNo owner, scope modes, model policy, credentials, approvals or unattended permissions are accepted.",
+        "description": "Create a ready, selected-scope agent for the original human in their live chat (web, Slack or Teams).\n\nThe server verifies the current human message and refuses unattended, delegated and shared sessions.\n`name` and `instructions` are optional. A request that states the agent's purpose (`instructions`,\n`description` or `role`) without a `name` answers `422 name_from_purpose_required`: the caller names\nthe agent from that purpose. With neither, the agent gets a generated name, the same on retry.\n`key` identifies this creation within that human message; an identical retry returns the same agent\nand main conversation. Changed terms under the same key return `409 idempotency_conflict`.\nRequested resources must be available to both the human and the current agent session.\n`greeting` is the sentence the new agent opens its conversation with. When `instructions` already\nsay what to check before acting (their last line), the conversation opens with the greeting alone and\nasks no setup questions; when only that check is open, the greeting leads the one question.\nNo owner, scope modes, model policy, credentials, approvals or unattended permissions are accepted.",
         "operationId": "create_from_conversation_api_v1_conversational_agents_post",
         "parameters": [
           {

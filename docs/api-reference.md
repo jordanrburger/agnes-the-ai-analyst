@@ -1467,15 +1467,16 @@ id>:<16-character hash of the app slug and job name>`, fixed size so a long
 slug or job name leaves the full 100 characters for `key`), so a complete report from one job never closes another
 job's problems on the same account.
 
-- `PUT /api/service-problems` — body `{problems: [{key, title, body?}],
+- `PUT /api/service-problems` — body `{problems: [{key, title, body?, run_failure?}],
   complete}`. Every admin gets one **Service problem** item in Needs you per
   `key`, titled `<account name>: <title>` and opening the account's page; a
   repeat of an open problem adds nothing. With `complete` (default `true`) the
   list is every current problem, so an open one not in it is marked Handled
   ("No longer reported"); with `false` nothing is closed, for a run that did
-  not check everything. When the account had no open problem before, one post
-  goes to the instance alert webhook (`notifications.alert_webhook_url`), if
-  set. At most 100 problems; `key` matches `[a-z0-9][a-z0-9._:-]{0,99}` and is
+  not check everything. Newly opened problems in one report are sent together
+  in one post to the instance alert webhook (`notifications.alert_webhook_url`),
+  if set, including when other problems of the job are already open. Repeating
+  or closing problems sends no post. At most 100 problems; `key` matches `[a-z0-9][a-z0-9._:-]{0,99}` and is
   listed once; `title` is 1-200 characters, `body` up to 500; newlines and tabs
   fold into single spaces, any other control character is refused;
   otherwise `422 service_problem_invalid` and nothing changes. Answers
@@ -1483,6 +1484,21 @@ job's problems on the same account.
   account: one account cannot close another's. Audited as
   `service_problem.report`; a report made with a job run token adds
   `data_app_slug` and `job_run_id` to `params`.
+
+  `run_failure` defaults to `false`. Set it only when the problem describes
+  this run failing. When the server identifies this run as the live child job
+  of an instance workflow and the workflow engine is enabled, the workflow
+  reports its terminal failure once, using the job's recorded summary. The
+  marked problem creates no separate notification, and that report closes no
+  earlier problems, even with `complete: true`. Other problems in the report
+  are still reported. Manual jobs, other workflows and reports without a
+  server-recorded instance-workflow origin keep their normal per-job notifications. A client
+  cannot choose or override that origin. It is recorded with the job run and
+  survives cleanup of the workflow's run history. Legacy runs without that
+  recorded origin keep their previous per-job classification; a deleted
+  workflow link is not reconstructed or inferred from a generic workflow id.
+  Put the failure class in the job's
+  output so the workflow's notification and job history retain its cause.
 
 ### `/api/access-policies` — Access policies written by a job
 
@@ -9507,7 +9523,12 @@ bound to a service account, and `outcome`); the scheduler's starts write the sam
 `{data: [{id, job, status, started_at, finished_at, exit_code, summary,
 triggered_by, triggered_by_email, deployment_id, timeout_s}], has_more,
 next_cursor}`; `status` is `running`, `succeeded`, `failed`, `timed_out` or
-`lost`. `GET /{slug}/jobs/{name}/runs/{run_id}` adds `log_tail` (the last 64 KiB
+`lost`. `triggered_by` is server-recorded: `schedule`, the person id for a
+manual run, `workflow:<run_id>` for a workflow, or
+`workflow:instance:<owner_id>:<run_id>` for a live instance workflow. It is
+not a run-start request field. The instance origin stays with the job after
+workflow history retention removes the root and its execution link.
+`GET /{slug}/jobs/{name}/runs/{run_id}` adds `log_tail` (the last 64 KiB
 the run printed) and `container_name`, audited as `data_app.job_run_read`; `404
 data_app_job_run_not_found`. All four are for the owner, Collaborators and
 Admins; anyone else gets `403`, and an app's own token is refused
@@ -13427,7 +13448,7 @@ CLI: `agnes memory search-conversations <query> [--limit N] [--json]`. MCP: `pas
 
 Requires `agent_profiles`, `chief_of_staff` and `agent_conversations`. Only the current agent session of its owner may call it, while a verified human web turn is open. Scheduled, triggered, delegated, API and co-session runs are refused. A browser token or user PAT has no calling agent session and is refused; people can use `agnes agent create` for direct creation. MCP: `create_agent_from_conversation`.
 
-Body: `{key, name, instructions, description?, role?, tone?, knowledge?: [id], plugins?: [id], connections?: [id], template_entity_id?}`. The `key` is a stable identifier for one creation in the current human message. Ownership is resolved from the authenticated server principal and the human turn, never from the body. Every requested resource must be in both the original human's explicit access and the current source session's effective authority; a selected source agent cannot create a target with wider data, plugins or connections, and admin status does not widen either check. A template uses the same validation and defaults as normal agent creation, with the same resource check applied after its defaults. Unknown body fields are refused, including owner, scope modes, model, credentials and unattended approvals.
+Body: `{key, name, instructions, description?, role?, tone?, greeting?, knowledge?: [id], plugins?: [id], connections?: [id], template_entity_id?}`. The `key` is a stable identifier for one creation in the current human message. Ownership is resolved from the authenticated server principal and the human turn, never from the body. Every requested resource must be in both the original human's explicit access and the current source session's effective authority; a selected source agent cannot create a target with wider data, plugins or connections, and admin status does not widen either check. A template uses the same validation and defaults as normal agent creation, with the same resource check applied after its defaults. Unknown body fields are refused, including owner, scope modes, model, credentials and unattended approvals.
 
 Returns `201 {agent_id, slug, name, conversation_id, url, created: true}` after saving a ready agent with all four resource modes `selected`, graph access `none`, and its main conversation. The `url` opens that conversation. An identical retry returns `200` with the same identifiers and `created: false`; changed terms under the same key return `409 idempotency_conflict`. An incomplete attempt returns `409 creation_incomplete` rather than creating another agent. `403 scope_item_not_accessible` refuses unavailable resources before writing the agent; `403 human_turn_required` / `not_your_agent` refuses a session without its owner's current human turn. Creation does not schedule or run the new agent.
 
@@ -13515,7 +13536,7 @@ All behind the `agent_chat_setup` switch (`404 agent_chat_setup_disabled`).
 
 ### `/api/v1/conversational-agents` — an agent creates an agent for the person in chat
 
-`POST /api/v1/conversational-agents` — `{key, name?, instructions?, description?, role?, tone?, knowledge?: [str], plugins?: [str], connections?: [str], template_entity_id?}` → `201 {agent_id, slug, name, conversation_id, url, web_url, created: true}` (`url` is relative; `web_url` is the absolute link from the configured public URL, `null` when none is set); a retry with the same `key` in the same human message returns `200` with the same agent and `created: false`. Called by the `create_agent_from_conversation` tool with the credential of a live chat session; the owner is the person of the verified open human turn of their own agent's chat on the web, Slack or Teams (`403 not_your_agent`; `403 human_turn_required` for a scheduled, triggered, delegated, API or shared turn). The new agent is `ready`, scoped to `selected` items only, and each knowledge, plugin and connection id must be reachable by both the person and the current session (`403 scope_item_not_accessible`). A request that states the agent's purpose (`instructions`, `description` or `role`) without `name` or `template_entity_id` answers `422 name_from_purpose_required`, so the caller names it from that purpose; with neither, it gets a generated name, the same on retry. `409 idempotency_conflict` for the same `key` with different terms, `409 creation_in_progress` while another request works on the same creation, `409 creation_requires_recovery` / `agent_no_longer_available` when the agent from an earlier attempt was changed or deleted. Behind the `agent_chat_setup` switch (`404 agent_chat_setup_disabled`). No CLI command: a person creates an agent from the CLI with `agnes agent create`. Audited as `agent.create`. The `create_agent_from_conversation` tool adds `undo_available: true` to its result when the agent was just created, for the created-agent card's Undo.
+`POST /api/v1/conversational-agents` — `{key, name?, instructions?, description?, role?, tone?, greeting?, knowledge?: [str], plugins?: [str], connections?: [str], template_entity_id?}` → `201 {agent_id, slug, name, conversation_id, url, web_url, created: true}` (`url` is relative; `web_url` is the absolute link from the configured public URL, `null` when none is set); a retry with the same `key` in the same human message returns `200` with the same agent and `created: false`. Called by the `create_agent_from_conversation` tool with the credential of a live chat session; the owner is the person of the verified open human turn of their own agent's chat on the web, Slack or Teams (`403 not_your_agent`; `403 human_turn_required` for a scheduled, triggered, delegated, API or shared turn). The new agent is `ready`, scoped to `selected` items only, and each knowledge, plugin and connection id must be reachable by both the person and the current session (`403 scope_item_not_accessible`). A request that states the agent's purpose (`instructions`, `description` or `role`) without `name` or `template_entity_id` answers `422 name_from_purpose_required`, so the caller names it from that purpose; with neither, it gets a generated name, the same on retry. `409 idempotency_conflict` for the same `key` with different terms, `409 creation_in_progress` while another request works on the same creation, `409 creation_requires_recovery` / `agent_no_longer_available` when the agent from an earlier attempt was changed or deleted. Behind the `agent_chat_setup` switch (`404 agent_chat_setup_disabled`). No CLI command: a person creates an agent from the CLI with `agnes agent create`. Audited as `agent.create`. `greeting` is the sentence the new agent opens its conversation with: when its `instructions` end with the check line, its conversation asks no setup questions and shows the greeting first; when only the check is open, the greeting leads that one question. The `create_agent_from_conversation` tool adds `undo_available: true` to its result when the agent was just created, for the created-agent card's Undo.
 
 `POST /api/v1/conversational-agents/{agent_id}/undo` (the owner's browser session, where the created-agent card offers it) and `POST /api/v1/conversational-agents/{agent_id}/undo-in-chat` (the `agent_creation_undo` tool, the owner's verified live turn in a chat with their own agent; `403 human_turn_required` / `not_your_agent` otherwise) → `200 {agent_id, undone: true}`: the agent is deleted exactly as `DELETE /api/v1/agents/{agent_id}` deletes it, and the Chief of Staff and the default agent are refused as there. Only for a creation made in chat in the last 24 hours, by the agent of the calling chat for `/undo-in-chat` and by any of the owner's agents for `/undo`, otherwise `409 creation_not_undoable`. Only while the agent is untouched: no message from anyone in any conversation with it (the seeded opening does not count), no channel assignment, no computer of its own and no run, otherwise `409 agent_in_use`. The check and the delete hold the agent's lock (`409 change_in_progress`) and its use fence, so a message or run arriving while the undo runs is refused at once (`agent_deleting`; a retry then finds the agent deleted, `agent_deleted`), and one already being written makes the undo answer `409 agent_in_use`. `404 agent_not_found` for an agent the caller does not own. Behind `agent_chat_setup`. No CLI command. Audited as `agent.delete` with `undo_of: agent.create` and `undone_via` (`card` or `chat`); the in-chat undo also records `session_id` and `via_agent_id`.
 
@@ -13783,6 +13804,8 @@ Behind the `agent_handoffs` switch (needs `autonomous_agent`); Postgres only.
 `POST /api/v1/agent-handoffs` — `{agent, goal, context?}` → `201 {status: handed_off, handoff_id, agent, session_id, waiting, message}` from a live run of the handing agent. The other agent works on it as a task, as the owner; its result is posted into the conversation where the work was handed off (from a channel or an unattended run: the owner's private conversation with the handing agent). From an unattended run the handing task waits for the result (`agent_handoffs.wait_hours`) and continues with it in its note. `403 handoff_owner_only`, `409 handoff_depth_exceeded|handoff_from_answer_run`, `429 handoff_limit_open|handoff_daily_limit|handoff_budget_exhausted` (`agent_handoffs.max_open`, `max_per_day`). `GET /api/v1/agent-handoffs` lists them with `status`. Audited as `agent.handoff.start`, `agent.handoff.deliver`. MCP `hand_off_to_agent`, `agent_handoffs_list`.
 
 With `agent_handoff_chains` on, the receiving agent may be any agent the caller's person may use, work handed to an agent may be handed on, and a first handoff between two agents answers `status: needs_permission` until the person allows it. `POST /api/v1/agent-handoffs/{handoff_id}/allow|deny` → `{handoff_id, state, changed}` records or refuses that one-time permission (the person only, own credential; anyone else `404 handoff_not_found`). `GET /api/v1/agent-handoff-chains?session_id=|agent_id=` lists the person's chains and `GET /api/v1/agent-handoff-chains/{chain_id}` reads one: `{chain_id, agents: [{id, name, openable}], status, stoppable, session_id, steps}`. `POST /api/v1/agent-handoff-chains/{chain_id}/stop` cancels every task in the chain. `409 handoff_loop|handoff_chain_too_long` (`agent_handoffs.max_chain`). Off: `404 agent_handoff_chains_disabled`. Audited as `agent.handoff.allow`, `agent.handoff.deny`, `agent.handoff.stop`.
+
+With `agent_surface_parity` on, the chain reads, `/stop` and `/deny` also accept the person's own CLI login token, personal token or Claude connector (never an agent run, chat sandbox or agent token); `/allow` keeps needing a web session or a full-surface personal token. MCP `agent_handoff_chains_list`, `agent_handoff_chain_get`, `agent_handoff_chain_stop`, `agent_handoff_deny` (listed to a person's own connector only); CLI `agnes agent handoff chains|show|stop|allow|deny`.
 
 - /api/v1/agent-handoffs
 - /api/v1/agent-handoffs/{handoff_id}/allow

@@ -161,6 +161,10 @@ from cli.commands.agent_exchange import exchange_app
 
 agent_app.add_typer(exchange_app, name="exchange", rich_help_panel=_SECTION_RUNS)
 
+from cli.commands.agent_handoff import handoff_app  # noqa: E402
+
+agent_app.add_typer(handoff_app, name="handoff", rich_help_panel=_SECTION_RUNS)
+
 credential_app = typer.Typer(help="Manage the credentials an agent holds in its own right.")
 agent_app.add_typer(credential_app, name="credential", rich_help_panel=_SECTION_ACCESS)
 

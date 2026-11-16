@@ -483,3 +483,28 @@ def test_undo_refuses_while_a_message_is_landing_on_the_agent(creation_world, mo
         )
     assert refused.status_code == 409 and refused.json()["detail"]["code"] == "agent_in_use"
     assert agents_repo().get_by_id(made["agent_id"])["deleted_at"] is None
+
+
+def test_a_greeting_leads_the_open_check_and_a_settled_agent_asks_nothing(creation_world):
+    from src.repositories import agents_repo, chat_message_repo
+
+    world = creation_world
+    greeting = "I know my job: checking invoices."
+
+    def opened(**changes):
+        made = _create(world, _live_turn(world), **changes)
+        assert made.status_code == 201, made.text
+        body = made.json()
+        messages = chat_message_repo().list_recent_messages(body["conversation_id"])
+        return agents_repo().get_by_id(body["agent_id"]), [m.content for m in messages]
+
+    settled, greeted = opened(
+        key="settled",
+        name="Settled",
+        instructions="Check invoices.\n\nBefore acting, check with me: before any write, send or delete.",
+        greeting=greeting,
+    )
+    assert settled["greeting"] == greeting and greeted == [greeting]
+
+    _agent, asked = opened(key="check-open", name="Check Open", greeting=greeting)
+    assert len(asked) == 1 and asked[0].startswith(greeting) and "check with you before acting" in asked[0]

@@ -1634,6 +1634,90 @@ async def test_copilot_steering_acknowledges_sdk_acceptance_on_the_active_turn(
 
 
 @pytest.mark.anyio
+async def test_copilot_follow_up_joins_the_running_answer_when_the_agent_takes_it(tmp_path):
+    from types import SimpleNamespace
+
+    from app.chat import runner
+
+    frames = []
+    sent = []
+    withdrawn = []
+
+    async def send(text, *, mode):
+        sent.append((text, mode))
+        return f"msg-{len(sent)}"
+
+    async def withdraw_message(request):
+        withdrawn.append(request.message_id)
+        return SimpleNamespace(removed=True)
+
+    session = SimpleNamespace(send=send, rpc=SimpleNamespace(queue=SimpleNamespace(withdraw_message=withdraw_message)))
+    bridge = CopilotBridge(frames.append, tmp_path, None, None, TurnStopSignal(), 3)
+    follow_up = {"type": "user_msg", "turn_id": "turn-2", "text": "and for 2025?", "mergeable": True}
+    bridge.begin("turn-1", "claude-opus-5-5", "high")
+    assert await bridge.merge_follow_up(session, follow_up) is False
+    bridge.mergeable = True
+    assert await bridge.merge_follow_up(session, {**follow_up, "mergeable": False}) is False
+    bridge.observe({"type": "assistant.message", "data": {"content": "Revenue in 2024 was 10."}})
+    assert await bridge.merge_follow_up(session, follow_up) is True
+    assert sent == [(runner._merged_prompt(["and for 2025?"], cut_short=True), "immediate")]
+    assert "follow_up_taken" not in [frame["type"] for frame in frames]
+    bridge.observe({"type": "user.message", "data": {"messageId": "msg-1", "delivery": "queued"}})
+    assert "follow_up_taken" not in [frame["type"] for frame in frames]
+    bridge.observe({"type": "user.message", "data": {"messageId": "msg-1", "delivery": "steering"}})
+    assert frames[-1] == {"type": "follow_up_taken", "turn_ids": ["turn-2"]}
+    bridge.observe({"type": "assistant.message", "data": {"content": "2024: 10, 2025: 12"}})
+    bridge.terminal = True
+    bridge.finished.set()
+    bridge.finish()
+    answer = next(frame for frame in frames if frame["type"] == "assistant_message")
+    assert answer["content"] == "2024: 10, 2025: 12"
+
+    bridge.begin("turn-3", "claude-opus-5-5", "high")
+    bridge.mergeable = True
+    assert await bridge.merge_follow_up(session, {**follow_up, "turn_id": "turn-4"}) is True
+    bridge.terminal = True
+    bridge.observe({"type": "user.message", "data": {"messageId": "msg-2", "delivery": "steering"}})
+    assert frames[-1]["type"] != "follow_up_taken"
+    entry = bridge.follow_ups[0]
+    assert await bridge.withdraw_follow_up(session, entry) is True
+    assert (withdrawn, entry["state"]) == (["msg-2"], "withdrawn")
+
+
+@pytest.mark.anyio
+async def test_copilot_follow_up_keeps_text_after_an_early_pickup_and_flags_a_failed_send(tmp_path):
+    from types import SimpleNamespace
+
+    frames = []
+
+    async def send(text, *, mode):
+        return "msg-1"
+
+    async def failing_send(text, *, mode):
+        raise RuntimeError("rejected")
+
+    follow_up = {"type": "user_msg", "turn_id": "turn-2", "text": "and for 2025?", "mergeable": True}
+    bridge = CopilotBridge(frames.append, tmp_path, None, None, TurnStopSignal(), 3)
+    bridge.begin("turn-1", "claude-opus-5-5", "high")
+    bridge.mergeable = True
+    bridge.observe({"type": "assistant.message", "data": {"content": "Revenue in 2024 was 10."}})
+    bridge.observe({"type": "user.message", "data": {"messageId": "msg-1", "delivery": "steering"}})
+    bridge.observe({"type": "assistant.message", "data": {"content": "2024: 10, 2025: 12"}})
+    assert await bridge.merge_follow_up(SimpleNamespace(send=send), follow_up) is True
+    bridge.terminal = True
+    bridge.finished.set()
+    bridge.finish()
+    answer = next(frame for frame in frames if frame["type"] == "assistant_message")
+    assert answer["content"] == "2024: 10, 2025: 12"
+
+    failing = CopilotBridge(frames.append, tmp_path, None, None, TurnStopSignal(), 3)
+    failing.begin("turn-3", "claude-opus-5-5", "high")
+    failing.mergeable = True
+    assert await failing.merge_follow_up(SimpleNamespace(send=failing_send), follow_up) is True
+    assert failing.follow_ups[0]["state"] == "failed"
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("exit_kind", ["eof", "canceled_turn", "task_cancel", "invalid_policy"])
 async def test_copilot_executor_starts_while_waiting_and_closes_without_a_session(
     tmp_path, monkeypatch, capsys, exit_kind
