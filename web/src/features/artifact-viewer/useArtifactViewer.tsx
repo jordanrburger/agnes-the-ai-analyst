@@ -1643,6 +1643,7 @@ export function useArtifactViewer(
             editPeople: true,
           }}
           extraDirty={shareExtraDirty}
+          findPeople={detailClient.searchPeople}
           lead={
             at(data.viewer?.level, 'manage')
               ? (controls) => (
@@ -1668,16 +1669,6 @@ export function useArtifactViewer(
               onDirtyChange={setShareExtraDirty}
               guests={viewerGuestsEnabled(spaceContext.data, data.viewer?.level, trashed)}
               onGuestDraftChange={setShareGuestDraft}
-              onCommentSettings={
-                at(data.viewer?.level, 'manage')
-                  ? () => {
-                      setShareExtraDirty(false)
-                      setShareGuestDraft(false)
-                      setSharing(false)
-                      setSettings('pd-comments')
-                    }
-                  : undefined
-              }
             />
           )}
         />

@@ -21,6 +21,8 @@ export interface AccessEndFieldProps {
   problem?: string
   latest?: string
   latestReason?: string
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
   onChange: (endsAt: string | null) => void
 }
 
@@ -37,6 +39,8 @@ export function AccessEndField({
   problem,
   latest,
   latestReason,
+  open: openProp,
+  onOpenChange,
   onChange,
 }: AccessEndFieldProps) {
   const today = new Date()
@@ -47,7 +51,10 @@ export function AccessEndField({
   const last = limit && limit < furthest ? limit : furthest
   const closed = last < today
   const clearBlocked = Boolean(latest)
-  const [open, setOpen] = useState(false)
+  const [ownOpen, setOwnOpen] = useState(false)
+  const controlled = openProp !== undefined
+  const open = controlled ? openProp : ownOpen
+  const setOpen = (next: boolean) => (controlled ? onOpenChange?.(next) : setOwnOpen(next))
   if (!open && !problem && endsAt && hasEnded(endsAt))
     return (
       <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
@@ -94,7 +101,7 @@ export function AccessEndField({
       </div>
     )
   if (!endsAt && !open && !problem)
-    return (
+    return controlled ? null : (
       <div>
         <Button
           variant="invisible"
@@ -118,11 +125,19 @@ export function AccessEndField({
           placeholder="No end date"
           value={dayOfEnd(endsAt)}
           disabled={disabled || closed}
-          onValueChange={(day) => onChange(day ? endFromDay(day) : null)}
+          onValueChange={(day) => {
+            onChange(day ? endFromDay(day) : null)
+            if (controlled && day) setOpen(false)
+          }}
           startMonth={today}
           endMonth={closed ? today : last}
           disabledDays={[{ before: today }, { after: last }]}
         />
+        {controlled && !endsAt && (
+          <Button variant="invisible" size="small" onClick={() => setOpen(false)}>
+            Cancel
+          </Button>
+        )}
         {endsAt && (
           <Button
             variant="invisible"

@@ -222,6 +222,7 @@ export function AccessSection({
             editPeople: true,
           }}
           extraDirty={extraDirty}
+          findPeople={client.searchPeople}
           onClose={() => {
             setExtraDirty(false)
             setOpen(false)

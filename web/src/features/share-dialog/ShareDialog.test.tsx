@@ -55,6 +55,8 @@ beforeEach(() => {
         group_ids: sharedWith,
         users: [{ user_id: 'u1', email: 'ann@example.test', name: 'Ann', level: 'read' }],
       })
+    if (req.method === 'GET' && pathname === '/api/artifacts/people')
+      return json({ data: [{ user_id: 'u2', email: 'bo@example.test', name: 'Bo' }] })
     if (req.method === 'PUT' && pathname === '/api/sharing/artifact/a3') {
       calls.push({ method: 'PUT', path: pathname, body: await req.json() })
       return shareResponse()
@@ -179,7 +181,7 @@ describe('artifact sharing panels', () => {
     await userEvent.click(await dialog.findByRole('button', { name: 'Remove Ann' }))
     expect(dialog.queryByRole('checkbox', { name: /comment/ })).toBeNull()
     await chooseAccess(dialog, /^Everyone$/)
-    await userEvent.click(await dialog.findByRole('combobox', { name: 'Add a group' }))
+    await userEvent.click(await dialog.findByRole('combobox', { name: 'Add people or groups' }))
     await userEvent.click(await screen.findByRole('option', { name: 'Finance' }))
     await userEvent.click(dialog.getByRole('button', { name: /^Save( groups)?$/ }))
     await waitFor(() => expect(calls).toHaveLength(1))
@@ -272,7 +274,9 @@ describe('artifact sharing panels', () => {
     mountArtifact()
     await userEvent.click(screen.getByRole('button', { name: 'Share' }))
     const dialog = within(await screen.findByRole('dialog'))
-    expect(await dialog.findByRole('combobox', { name: 'Add a person' })).toBeInTheDocument()
+    expect(
+      await dialog.findByRole('combobox', { name: 'Add people or groups' }),
+    ).toBeInTheDocument()
     await userEvent.click(dialog.getByRole('button', { name: 'Remove Ann' }))
     await userEvent.click(dialog.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(calls).toHaveLength(1))
@@ -284,7 +288,7 @@ describe('artifact sharing panels', () => {
     mountArtifact()
     await userEvent.click(screen.getByRole('button', { name: 'Share' }))
     const dialog = within(await screen.findByRole('dialog'))
-    await userEvent.click(await dialog.findByRole('combobox', { name: 'Add a group' }))
+    await userEvent.click(await dialog.findByRole('combobox', { name: 'Add people or groups' }))
     await userEvent.click(await screen.findByRole('option', { name: 'Finance' }))
     await userEvent.click(dialog.getByRole('button', { name: /^Save( groups)?$/ }))
     expect(await dialog.findByRole('alert')).toHaveTextContent("Sharing couldn't be saved")
@@ -323,11 +327,55 @@ describe('artifact sharing panels', () => {
     expect(dialog.queryByText(/gets Reader access/)).toBeNull()
   })
 
+  it('adds a person and a group from the one field and lists them together', async () => {
+    shareResponse = () =>
+      json({ resource_type: 'artifact', resource_id: 'a3', group_ids: ['g_fin'] })
+    mountArtifact()
+    await userEvent.click(screen.getByRole('button', { name: 'Share' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    const field = await dialog.findByRole('combobox', { name: 'Add people or groups' })
+    await userEvent.type(field, 'bo')
+    await userEvent.click(await screen.findByRole('option', { name: /Bo/ }))
+    await userEvent.click(dialog.getByRole('combobox', { name: 'Add people or groups' }))
+    await userEvent.click(await screen.findByRole('option', { name: 'Finance' }))
+    const list = within(
+      dialog.getByRole('heading', { name: 'Who has access' }).parentElement!.parentElement!,
+    )
+    expect(list.getByText('Finance')).toBeInTheDocument()
+    expect(list.getByText('Bo')).toBeInTheDocument()
+    expect(list.getByText('Ann')).toBeInTheDocument()
+    await userEvent.click(dialog.getByRole('button', { name: /^Save( groups)?$/ }))
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0]?.body).toMatchObject({ group_ids: ['g_fin'] })
+    expect(calls[0]?.body).toMatchObject({
+      users: [
+        { email: 'ann@example.test', level: 'read' },
+        { email: 'bo@example.test', level: 'read' },
+      ],
+    })
+  })
+
+  it('keeps the end date out of the row until it is asked for', async () => {
+    mountArtifact()
+    await userEvent.click(screen.getByRole('button', { name: 'Share' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    await dialog.findByText('Ann')
+    expect(dialog.queryByRole('button', { name: /Add end date/ })).toBeNull()
+    expect(dialog.queryByLabelText('Access ends for Ann')).toBeNull()
+    await userEvent.click(dialog.getByRole('button', { name: 'Add an access end date for Ann' }))
+    expect(dialog.getByLabelText('Access ends for Ann')).toBeInTheDocument()
+    await userEvent.click(dialog.getByRole('button', { name: 'Cancel' }))
+    expect(dialog.queryByLabelText('Access ends for Ann')).toBeNull()
+    expect(dialog.queryByRole('button', { name: 'Comment settings' })).toBeNull()
+  })
+
   it('shows direct access from page context and opens its shared people editor', async () => {
     mountArtifact()
     expect(screen.getByText('Ann')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Share' }))
-    expect(await screen.findByRole('combobox', { name: 'Add a person' })).toBeInTheDocument()
+    expect(
+      await screen.findByRole('combobox', { name: 'Add people or groups' }),
+    ).toBeInTheDocument()
   })
 })
 

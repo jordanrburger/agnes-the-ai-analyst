@@ -78,6 +78,7 @@ export function ArtifactPanels({
               )
             : undefined
         }
+        findPeople={detailClient.searchPeople}
         onClose={closeShare}
         onDeclinesSeen={() => undefined}
         onSaved={() => void refresh()}
@@ -89,14 +90,6 @@ export function ArtifactPanels({
             publicLinks={bootstrap.artifacts?.public_links !== false}
             people={people}
             onDirtyChange={setExtraDirty}
-            onCommentSettings={
-              canManage
-                ? () => {
-                    setExtraDirty(false)
-                    onOpen({ kind: 'settings', target: 'pd-comments' })
-                  }
-                : undefined
-            }
           />
         )}
       />
