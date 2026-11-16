@@ -685,6 +685,23 @@ name people only if the user asked for it.
 
 The full settings list and every other operation: `references/tools.md`.
 
+## Look at what you built
+
+When `artifact_render` is available, look at the result before you say the
+artifact is done: render the version you just published (`artifact_render`
+with `artifact_id` and `version`, default viewports desktop and phone), open
+the screenshots and read the findings.
+
+- Quote the render result in your report: the version it checked, the
+  viewports, `outcome` (`rendered` or `errors_found`) and every console error,
+  uncaught exception, failed request, timeout or horizontal overflow it lists.
+  Fix what you can, publish again and render the new version; a render of an
+  older version says nothing about the new one.
+- `status: failed` means the render did not run (the `error` says why); say
+  so instead of claiming the page was checked.
+- A screenshot does not guarantee quality. It is one browser at a few sizes:
+  say what you saw, never that the page "looks right" everywhere.
+
 ## Rules you never break
 
 - Read before you write: bounded `artifact_knowledge`, its map and `omitted`,
@@ -700,6 +717,8 @@ The full settings list and every other operation: `references/tools.md`.
   wording; `artifact_decision_suggest` returns drafts and saves nothing.
 - Never publish secrets or credentials; a public link is readable by anyone
   who gets it.
+- Never call an artifact done because a render succeeded; describe what the
+  screenshots and findings show, and say when no render ran.
 
 ## When a call fails
 
@@ -727,6 +746,6 @@ Lead with the link the user needs (`url`, or `review_url` for reviewers),
 then the version number the link serves and who can open it, in which role
 (visibility, audience, groups and people). Mention anything held back — a
 pinned older version, live data waiting for its security check, a missing
-reader host. For an index homepage, report its current curation revision and
+reader host. Quote the render result for the version you report (or say no render ran). For an index homepage, report its current curation revision and
 mode separately from authored document versions; raw/source/export and named
 version reads preserve authored history. Leave internals out unless asked.

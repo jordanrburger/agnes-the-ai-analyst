@@ -1891,6 +1891,42 @@ _PART_OPS = {
 }
 
 
+def _artifact_render(ctx: _Ctx) -> None:
+    url = _str(ctx.get("url"))
+    if ctx.has("artifact_id"):
+        _resolve(ctx)
+        ctx.strong("open in a headless browser")
+        ctx.text(" ")
+        ctx.target()
+        version = _int(ctx.get("version"))
+        ctx.fact("Version", str(version) if version is not None else "newest")
+        if url:
+            ctx.refuse("give an artifact or a web address, not both")
+    else:
+        ctx.strong("open a web address in a headless browser")
+        if url:
+            ctx.text(" ")
+            ctx.quoted(url)
+        else:
+            ctx.refuse("give an artifact or a web address")
+        version = _int(ctx.get("version"))
+        if version is not None:
+            ctx.fact("Version", str(version))
+            ctx.refuse("a version needs an artifact, not a web address")
+    viewports = ctx.get("viewports")
+    shapes = [str(v) for v in viewports if isinstance(v, str)] if isinstance(viewports, list) else []
+    ctx.fact("Screen sizes", ", ".join(shapes[:3]) if shapes else "desktop, phone")
+    wait = _int(ctx.get("wait_ms"))
+    ctx.fact("Longest wait", f"{wait} ms" if wait is not None else None)
+    ctx.fact("Colour scheme", _str(ctx.get("color_scheme")))
+    ctx.fact("Whole page", "yes" if ctx.get("full_page") is True else None)
+    ctx.note(
+        "Agnes loads the page in a browser on the server and returns screenshots and load errors to this "
+        "conversation. An artifact opens with your read access; a web address opens without any Agnes sign-in, "
+        "only where agent sandboxes may connect."
+    )
+
+
 def _artifact_edit(ctx: _Ctx) -> None:
     _resolve(ctx)
     ctx.strong("change the page")
@@ -2086,6 +2122,7 @@ ACTIONS: dict[str, tuple[str, Callable[[_Ctx], None]]] = {
     "artifact_page_convert_media": ("Convert inline media of a page", _convert_media),
     "artifact_edit": ("Change an HTML artifact", _artifact_edit),
     "artifact_lock": ("Lock or unlock the look of an artifact", _artifact_lock),
+    "artifact_render": ("Render a page in a browser", _artifact_render),
     "artifact_sheet_create": ("Create a Sheet", _sheet_create),
     "artifact_sheet_write": ("Write cells in a Sheet", _sheet_write),
     "artifact_sheet_publish": ("Publish a Sheet version", _sheet_publish),

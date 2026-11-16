@@ -4874,6 +4874,10 @@ SWITCHES: tuple[Switch, ...] = (
             "design and behaviour parts enforced on every publish. Off: the edit, outline, part and lock routes and "
             "publishing with parts answer 404 artifact_content_and_design_separation_disabled, the MCP tools are "
             "hidden, the lock is not enforced, and published versions, composed ones included, are unaffected."
+            " Also gates the render service: an agent or person renders an artifact version or a URL in a "
+            "headless browser and gets screenshots and load errors (POST /api/render-jobs, MCP artifact_render, "
+            "CLI agnes render). Off: new renders answer 404 render_disabled, queued ones are cancelled, running ones "
+            "finish, and finished results stay readable to their caller until they expire."
         ),
     ),
     Switch(

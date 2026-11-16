@@ -30,7 +30,7 @@ export interface DraftEntry {
 
 export type Draft = Record<string, DraftEntry>
 
-const SYNONYM_PATTERN = /[^a-z0-9]+/
+const SYNONYM_PATTERN = /[^\p{L}\p{N}]+/u
 
 export function words(text: string | undefined | null): string[] {
   return String(text ?? '')

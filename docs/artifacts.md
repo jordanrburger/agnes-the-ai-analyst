@@ -7218,7 +7218,7 @@ bound to `html_sha256` work unchanged. Pages other than the home page are not co
   uses the same bytes (a hash grants no access: the reader serves only the compiled page). `artifact_parts` records
   each blob with its role and size; `artifact_version_parts` records the manifest of every version (the manifest is
   itself a part: part hashes, design provenance, compiler and the compiled page's hash). Both tables are Postgres
-  only (`0569_artifact_composed_parts`). Part blobs are uploaded before the publish reserves its version, each only
+  only (`0570_artifact_composed_parts`). Part blobs are uploaded before the publish reserves its version, each only
   when the store does not have it yet. The finalize transaction then takes an advisory lock on (artifact, hash) per
   part, inserts its row or refreshes `claimed_at`, checks again that the blob is in the store (restoring it when a
   concurrent cleanup or the reconcile pass removed it after staging), and records the manifest rows in the same

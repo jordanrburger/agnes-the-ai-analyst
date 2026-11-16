@@ -134,6 +134,7 @@ class EgressProxy:
         *,
         block_private: bool = True,
         resolver=None,
+        allow_ports: list[int] | None = None,
     ) -> None:
         self._allow_hosts = allow_hosts
         self._block_private = block_private
@@ -141,6 +142,7 @@ class EgressProxy:
             decide,
             allow_hosts=allow_hosts,
             block_private=block_private,
+            allow_ports=allow_ports,
             **({"resolver": resolver} if resolver is not None else {}),
         )
 
@@ -318,8 +320,9 @@ async def serve(
     host: str = "0.0.0.0",
     port: int = 3128,
     block_private: bool = True,
+    allow_ports: list[int] | None = None,
 ) -> asyncio.AbstractServer:
-    proxy = EgressProxy(allow_hosts, block_private=block_private)
+    proxy = EgressProxy(allow_hosts, block_private=block_private, allow_ports=allow_ports)
     server = await asyncio.start_server(proxy.handle, host, port)
     logger.info(
         "egress proxy listening on %s:%s (allowlist: %s; block_private=%s)",
@@ -377,9 +380,13 @@ def main() -> None:
     allow = [h.strip() for h in os.environ.get("EGRESS_ALLOW_HOSTS", "").split(",") if h.strip()]
     lhost, lport = _parse_listen(os.environ.get("EGRESS_LISTEN", "0.0.0.0:3128"))
     block_private = os.environ.get("EGRESS_BLOCK_PRIVATE", "1").lower() not in ("0", "false")
+    raw_ports = [p.strip() for p in os.environ.get("EGRESS_ALLOW_PORTS", "").split(",") if p.strip()]
+    ports = [int(p) for p in raw_ports if p.isdigit()] if raw_ports else None
+    if raw_ports and not ports:
+        ports = []
 
     async def _run() -> None:
-        server = await serve(allow, host=lhost, port=lport, block_private=block_private)
+        server = await serve(allow, host=lhost, port=lport, block_private=block_private, allow_ports=ports)
         async with server:
             await server.serve_forever()
 

@@ -731,6 +731,30 @@ key is read on each call, so an admin changes it without a restart, on
 | `computers.terminate_idle_days` | `0` | Days stopped before a machine is deleted; `0` never deletes. |
 | `computers.runner_url` | `http://computers-runner:8791` | Address of the computers runner sidecar. |
 
+### Render service
+
+Headless-browser renders of artifact versions and URLs (`POST /api/render-jobs`,
+MCP `artifact_render`, CLI `agnes render`), behind the
+`artifact_content_and_design_separation` switch. Every key is read on each
+call, on `/admin/server-config` (Integrations → Artifacts) or in
+`instance.yaml`; reader: `app.render.settings.settings()`. Renders run in the
+apps-runner sidecar (compose profile `apps`), from the Agnes image itself,
+which carries Chromium; URL renders follow `chat.docker_egress_mode` and
+`chat.docker_egress_allow_hosts`. See
+[`architecture.md` → Render service](architecture.md#render-service).
+
+| `instance.yaml` key | Default | Meaning |
+|---|---|---|
+| `render.max_concurrent` | `2` | Renders running at once (1 to 16); the rest wait in the queue. |
+| `render.max_queued` | `10` | Renders that may wait (1 to 200); one more answers `429 render_queue_full`. |
+| `render.max_per_caller` | `2` | Renders one caller may have queued or running (`429 render_caller_busy`). |
+| `render.timeout_seconds` | `60` | Hard limit for one render, browser start included (10 to 110). |
+| `render.retention_minutes` | `60` | How long results and screenshots stay readable to their caller. |
+| `render.browser_memory_mb` | `1024` | Memory limit of one browser container, in MiB (256 to 8192). |
+| `render.browser_cpus` | `1.0` | CPUs of one browser container (0.25 to 8). |
+| `render.browser_pids` | `512` | Process limit of one browser container (64 to 4096). |
+| `render.browser_tmp_mb` | `256` | In-memory temporary space of one browser container, in MiB (64 to 4096). |
+
 ### AI model routing
 
 Behind the `llm_model_routing` switch ([`feature-flags.md`](feature-flags.md)).
