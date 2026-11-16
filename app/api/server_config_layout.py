@@ -4711,6 +4711,16 @@ FIELDS: dict[str, _Field] = {
         "and is offered to the metric's owner as a suggested change. Off by default.",
         "control": "toggle",
     },
+    "features.memory_keep_quoted_evidence": {
+        "label": "Keep evidence a re-read misses but the conversation still says",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "When a conversation is re-read and the new read misses a lesson, its evidence stays if the quote is "
+        "still in the conversation word for word, so an applied item is not proposed for retirement over a missed "
+        "read. Off by default.",
+        "control": "toggle",
+    },
     "features.memory_group_scoped_knowledge": {
         "label": "Let groups keep their own knowledge",
         "area": "knowledge",

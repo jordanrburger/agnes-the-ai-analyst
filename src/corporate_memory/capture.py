@@ -34,7 +34,13 @@ from src.corporate_memory.signal_pass import (
     missing_knowledge_draft,
 )
 from src.corporate_memory.signal_routing import OUTCOME_STORED, dropped, route_signal
-from src.corporate_memory.withdrawal import finish_superseded, reconcile_superseded
+from src.corporate_memory.withdrawal import (
+    KEPT_REASON,
+    finish_superseded,
+    keep_quoted_on,
+    quoted_in,
+    reconcile_superseded,
+)
 from src.db_transient import is_transient_db_error
 from src.repositories import client_sessions_repo, memory_signals_repo
 from src.repository_errors import RequiresPostgresBackend
@@ -294,6 +300,7 @@ def store_signals(
     knowledge_signals: list[dict[str, Any]] | None = None,
     agent_rows: Sequence[dict[str, Any]] = (),
     recapture: bool = False,
+    still_quoted: Callable[[dict], bool] | None = None,
 ) -> bool:
     superseded: list[dict[str, Any]] = []
 
@@ -309,6 +316,7 @@ def store_signals(
                 thread_id=thread_id,
                 conversation_end=conversation_end,
                 prompt_version=prompt_version,
+                still_quoted=still_quoted,
             )
         except Exception as exc:
             raise ReconcileFailed(f"{source}/{thread_id}") from exc
@@ -341,14 +349,30 @@ def store_signals(
                 result="success",
                 client_kind="system",
             )
-        if outcome["withdrawn_evidence"] or outcome["repointed_evidence"]:
+        for proposal_id, kept in sorted(outcome["kept"].items()):
+            log_safe(
+                user_id=None,
+                action="memory.evidence_kept",
+                resource=f"improvement_proposal:{proposal_id}",
+                params={
+                    "source": source,
+                    "thread_id": thread_id,
+                    "prompt_version": prompt_version,
+                    "kept": kept,
+                    "reason": KEPT_REASON,
+                },
+                result="success",
+                client_kind="system",
+            )
+        if outcome["withdrawn_evidence"] or outcome["repointed_evidence"] or outcome["kept_evidence"]:
             logger.info(
-                "memory-signals: re-read of %s/%s at v%d withdrew %d and re-pointed %d evidence rows",
+                "memory-signals: re-read of %s/%s at v%d withdrew %d, re-pointed %d and kept %d evidence rows",
                 source,
                 thread_id,
                 prompt_version,
                 outcome["withdrawn_evidence"],
                 outcome["repointed_evidence"],
+                outcome["kept_evidence"],
             )
     return stored
 
@@ -394,6 +418,7 @@ def capture_signals(
                     for draft in dispatch.lessons
                 ],
                 recapture=recapture,
+                still_quoted=quoted_in(record.messages) if keep_quoted_on() else None,
             )
     except Exception as exc:
         logger.exception("memory-signals: could not store the signals of %s/%s", record.source, record.thread_id)

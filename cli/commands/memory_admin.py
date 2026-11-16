@@ -898,6 +898,9 @@ def memory_pipeline(
         f"captures waiting for a retry: {captures['pending_conversations']}  "
         f"abandoned: {captures['abandoned_conversations']}"
     )
+    reread = body.get("reread_evidence")
+    if reread:
+        typer.echo(f"evidence after conversation re-reads: kept={reread['kept']}  withdrawn={reread['withdrawn']}")
     unbacked = body["unbacked_evidence"]
     typer.echo(f"open memory proposals with evidence no stored signal backs: {unbacked['count']}")
     for proposal in unbacked["proposals"]:

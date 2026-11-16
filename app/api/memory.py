@@ -259,6 +259,14 @@ class UnbackedEvidenceOut(BaseModel):
     proposals: list[UnbackedProposalOut] = Field(description="The oldest of those proposals, at most 100.")
 
 
+class RereadEvidenceOut(BaseModel):
+    kept: int = Field(
+        description="Proposal evidence a conversation re-read did not find again but kept, because its quote is "
+        "still in the conversation."
+    )
+    withdrawn: int = Field(description="Proposal evidence a conversation re-read withdrew.")
+
+
 class ReviewBucketOut(BaseModel):
     count: int
     oldest_at: datetime | None = Field(
@@ -335,6 +343,11 @@ class PipelineOut(BaseModel):
     kai: KaiOut
     captures: CaptureHealthOut
     unbacked_evidence: UnbackedEvidenceOut
+    reread_evidence: RereadEvidenceOut | None = Field(
+        default=None,
+        description="Proposal evidence kept and withdrawn by conversation re-reads in the window; null while the "
+        "memory_keep_quoted_evidence switch is off.",
+    )
     honest_numbers: bool = Field(
         default=False,
         description="The `memory_impact_honest_numbers` switch is on: show automatic approvals apart from a reviewer's.",

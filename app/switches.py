@@ -2250,6 +2250,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="memory_keep_quoted_evidence",
+        purpose="rollout",
+        issue=4475,
+        introduced="2026-11-16",
+        config_keys=("features", "memory_keep_quoted_evidence"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "When a conversation is re-read and the new read does not find a lesson again, its proposal evidence "
+            "stays live if the evidence's quote is still in the conversation word for word (ignoring spacing and "
+            "case), and nothing is retired, reverted or rechecked on that basis; the audit log records "
+            "`memory.evidence_kept`. Evidence whose words are gone is withdrawn as before. Loop health counts "
+            "evidence kept and withdrawn by re-reads. Off: evidence a re-read does not find again is withdrawn. "
+            "Needs `corporate_memory_v2` on. Read on each capture."
+        ),
+    ),
+    Switch(
         name="memory_defined_term_guard",
         purpose="rollout",
         issue=3839,

@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import secrets
-from collections.abc import Collection, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -388,6 +388,7 @@ class ImprovementProposalsPgRepository:
         repoint: dict[tuple[str, str], dict[str, Any]],
         withdraw: set[tuple[str, str]],
         conn: Connection,
+        keep: Callable[[dict[str, Any]], bool] | None = None,
     ) -> dict[str, list[dict[str, Any]]]:
         evidence = self._evidence
         candidates = sa.and_(
@@ -414,7 +415,7 @@ class ImprovementProposalsPgRepository:
                 "id": existing.id,
                 "withdrawn": existing.withdrawn_at is not None,
             }
-        out: dict[str, list[dict[str, Any]]] = {"repointed": [], "withdrawn": []}
+        out: dict[str, list[dict[str, Any]]] = {"repointed": [], "withdrawn": [], "kept": []}
         for row in rows:
             key = (str(row["signal_kind"] or ""), normalise_statement(row["statement"]))
             replacement = repoint.get(key)
@@ -444,6 +445,8 @@ class ImprovementProposalsPgRepository:
                         )
                         holder["withdrawn"] = False
                 out["repointed"].append(row)
+            elif key in withdraw and keep is not None and keep(row):
+                out["kept"].append(row)
             elif key in withdraw:
                 conn.execute(sa.update(evidence).where(evidence.c.id == row["id"]).values(withdrawn_at=sa.func.now()))
                 out["withdrawn"].append(row)
@@ -455,6 +458,27 @@ class ImprovementProposalsPgRepository:
         self, *, source: str, thread_id: str, statement: str | None = None, conn: Connection | None = None
     ) -> list[str]:
         return self._set_withdrawn(source=source, thread_id=thread_id, withdrawn=True, statement=statement, conn=conn)
+
+    def restore_signal_evidence(self, evidence_ids: Sequence[str], *, conn: Connection) -> list[dict[str, Any]]:
+        evidence = self._evidence
+        matching = sa.and_(
+            evidence.c.id.in_(sorted(set(evidence_ids))),
+            evidence.c.evidence_kind == EVIDENCE_KIND_SIGNAL,
+            evidence.c.withdrawn_at.is_not(None),
+        )
+        conn.execute(
+            sa.select(self._proposals.c.id)
+            .where(self._proposals.c.id.in_(sa.select(evidence.c.proposal_id).where(matching)))
+            .order_by(self._proposals.c.id)
+            .with_for_update()
+        ).all()
+        rows = [
+            dict(r._mapping)
+            for r in conn.execute(sa.update(evidence).where(matching).values(withdrawn_at=None).returning(evidence))
+        ]
+        for proposal_id in sorted({row["proposal_id"] for row in rows}):
+            self._refresh_support(conn, proposal_id)
+        return sorted(rows, key=lambda row: row["id"])
 
     def restore_evidence(
         self, *, source: str, thread_id: str, statement: str | None = None, conn: Connection | None = None

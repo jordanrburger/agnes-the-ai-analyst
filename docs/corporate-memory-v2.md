@@ -496,7 +496,20 @@ back to the last supported revision, or a recheck. Nothing retires an item by
 itself, a rejected proposal stays rejected, and a source gap stays on the
 Source gaps tab. Each proposal touched writes one `memory.evidence_superseded`
 audit row with how many rows were withdrawn and re-pointed, and the proposal's
-evidence history shows the withdrawal. A second capture at the same version
+evidence history shows the withdrawal. With the `memory_keep_quoted_evidence`
+switch on, a row that would be withdrawn is kept live instead when the
+conversation still contains its `evidence_quote` word for word, compared after
+collapsing whitespace, ignoring case and redacting contact details as capture
+does, across every message of the conversation rather than the excerpt the
+signal pass read. A kept row files no retire, revert or recheck; its proposal
+gets one `memory.evidence_kept` audit row with the count and the reason. This
+holds for every re-read: a newer prompt version and an admin's same-end
+recapture alike. While the switch is on, Loop health reports
+`reread_evidence` (`kept`, `withdrawn`) over its window, summed from those two
+audit actions. `scripts/restore_kept_quote_evidence.py` restores rows a re-read
+withdrew before the switch existed, for the proposals it is given: dry run by
+default, `--apply` only with `--expect` naming the exact evidence ids, one
+`memory.evidence_restored` audit row each carrying `--ticket`. A second capture at the same version
 finds no older signals and changes nothing. If the reconcile fails, the whole
 capture rolls back, the older signals stay, and the capture is recorded as
 pending, so it is retried like a capture whose signal pass failed (and

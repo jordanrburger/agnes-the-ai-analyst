@@ -4,6 +4,7 @@ from src.corporate_memory.knowledge_scope import author_scope, load_knowledge_gr
 from src.corporate_memory.policy import OUTSIDE_LISTED_GROUPS_KEY
 from src.corporate_memory.scope import MemoryReader
 
+import json
 from collections.abc import Mapping
 from datetime import datetime, timedelta
 from typing import Any
@@ -14,7 +15,9 @@ from src.corporate_memory.checks import BUDGET_REASON, check_queue
 from src.corporate_memory.neighbour_checks import HOLD_RECHECK_PENDING, neighbour_hold
 from src.corporate_memory.policy import fair_scoring
 from src.corporate_memory.review import auto_apply_verdict, evidence_withdrawn
+from src.corporate_memory.withdrawal import keep_quoted_on
 from src.repositories import (
+    audit_repo,
     improvement_proposals_repo,
     jobs_repo,
     llm_calls_repo,
@@ -166,6 +169,36 @@ def review_work(config: Mapping | None = None) -> dict:
     }
 
 
+REREAD_ACTIONS = {"memory.evidence_kept": "kept", "memory.evidence_superseded": "withdrawn"}
+REREAD_PAGE = 500
+
+
+def _params(row: Mapping) -> Mapping:
+    value = row.get("params")
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return {}
+    return value if isinstance(value, Mapping) else {}
+
+
+def reread_evidence(since: datetime) -> dict[str, int]:
+    out = {"kept": 0, "withdrawn": 0}
+    cursor = None
+    while True:
+        rows, cursor = audit_repo().query(
+            action_in=list(REREAD_ACTIONS), since=since, cursor=cursor, limit=REREAD_PAGE
+        )
+        for row in rows:
+            field = REREAD_ACTIONS.get(str(row.get("action")))
+            count = _params(row).get(field) if field else None
+            if isinstance(count, int) and not isinstance(count, bool):
+                out[field] += count
+        if cursor is None:
+            return out
+
+
 def pipeline(*, days: int, now: datetime, config: Mapping) -> dict:
     since = now - timedelta(days=days)
     signals = memory_signals_repo()
@@ -196,6 +229,7 @@ def pipeline(*, days: int, now: datetime, config: Mapping) -> dict:
         "embeddings": _embeddings(),
         "kai": signals.external_counts(source=KAI_MEMORY_SOURCE, reader=MemoryReader.organisation()),
         "captures": signals.capture_health(since=since, reader=MemoryReader.organisation()),
+        "reread_evidence": reread_evidence(since) if keep_quoted_on() else None,
         "unbacked_evidence": improvement_proposals_repo().unbacked_evidence(
             limit=UNBACKED_LISTED, reader=MemoryReader.organisation()
         ),

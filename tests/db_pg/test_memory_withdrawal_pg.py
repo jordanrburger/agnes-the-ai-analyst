@@ -603,6 +603,48 @@ def test_a_prompt_bump_withdraws_evidence_for_a_lesson_it_no_longer_finds(store)
     assert len(rows) == 2
 
 
+def test_a_reread_that_misses_a_lesson_still_quoted_in_the_conversation_keeps_its_evidence(store):
+    from src.corporate_memory.capture import store_signals
+    from src.corporate_memory.withdrawal import quoted_in
+    from src.repositories import audit_repo, memory_signals_repo
+    from src.session_analysis.record import SIGNALS_PROMPT_VERSION, Message
+
+    proposals, items = store
+    v3, v4 = SIGNALS_PROMPT_VERSION - 1, SIGNALS_PROMPT_VERSION
+    _read([_signal_row(0, "fiscal year", FISCAL), _signal_row(1, "definition of bench", BENCH)], version=v3)
+    quote = {**_signal_evidence(FISCAL), "evidence_quote": "our fiscal year   starts in July."}
+    item = _approve(proposals, action="create", statement=FISCAL, evidence=[quote])
+    bench = proposals.create(
+        action="create", subject="bench", payload=_payload(BENCH), evidence=[_signal_evidence(BENCH)]
+    )
+    conversation = [
+        Message(role="user", content="Remember this: Our  Fiscal Year starts in july. Thanks."),
+        Message(role="assistant", content="Noted."),
+    ]
+
+    store_signals(
+        memory_signals_repo(),
+        source="chat",
+        thread_id="s1",
+        conversation_end=T0,
+        prompt_version=v4,
+        rows=[_signal_row(0, "something else", "Revenue is booked net of VAT.")],
+        still_quoted=quoted_in(conversation),
+    )
+
+    (applied,) = [p for p in proposals.list(limit=None, reader=MemoryReader.organisation()) if p["status"] == "applied"]
+    kept = proposals.get(applied["id"], reader=MemoryReader.organisation())
+    assert kept["evidence"][0]["withdrawn_at"] is None
+    assert kept["support_distinct_users"] == 1
+    assert _open_proposals(proposals, item["id"], "retire") == []
+    assert _open_proposals(proposals, item["id"], "update") == []
+    assert proposals.get(bench["id"], reader=MemoryReader.organisation())["evidence"][0]["withdrawn_at"] is not None
+    rows, _ = audit_repo().query(action="memory.evidence_kept", limit=10)
+    assert [(row["resource"], row["params"]["kept"]) for row in rows] == [
+        (f"improvement_proposal:{applied['id']}", 1)
+    ]
+
+
 def test_a_prompt_bump_keeps_rejected_and_source_gap_proposals_where_they_are(store):
     from src.corporate_memory.review import decide
     from src.session_analysis.record import SIGNALS_PROMPT_VERSION

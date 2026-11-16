@@ -41147,6 +41147,7 @@ export interface components {
             judgement: components["schemas"]["JudgementRowOut"][];
             kai: components["schemas"]["KaiOut"];
             proposals_open: number;
+            reread_evidence?: components["schemas"]["RereadEvidenceOut"] | null;
             review_work?: components["schemas"]["ReviewWorkOut"] | null;
             signals: components["schemas"]["SignalVolumeOut"];
             stages: components["schemas"]["StageOut"][];
@@ -42572,6 +42573,10 @@ export interface components {
             members: components["schemas"]["RequiredMemberRow"][];
             stale_after_days: number;
             stale_members: number;
+        };
+        RereadEvidenceOut: {
+            kept: number;
+            withdrawn: number;
         };
         RescopeSurfaceResponse: {
             email: string;
