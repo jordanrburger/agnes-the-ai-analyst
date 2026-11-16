@@ -809,7 +809,7 @@ def test_a_failed_test_stops_needing_attention_once_its_area_changes(seeded_app,
     assert "test_failed:card-chat-section" not in _attention(_overview(seeded_app))
 
 
-def test_a_failed_google_group_sync_test_needs_attention_only_while_its_switch_is_on(seeded_app, quiet):
+def test_a_failed_google_group_sync_test_needs_attention_only_while_its_switch_is_on(seeded_app):
     client, auth = seeded_app["client"], _auth(seeded_app)
 
     def switch(on: bool) -> None:
