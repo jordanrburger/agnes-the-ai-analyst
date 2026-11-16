@@ -835,7 +835,12 @@ class TestDeploy:
             asyncio.run_coroutine_threadsafe(stub._reclaim_lock.acquire(), loop).result(5)
             assert chat_manager.reclaim_paused_sandbox_from_thread(timeout=0.2) is False
             loop.call_soon_threadsafe(stub._reclaim_lock.release)
-            asyncio.run_coroutine_threadsafe(asyncio.sleep(0.1), loop).result(5)
+
+            async def _after_queued_waiters():
+                async with stub._reclaim_lock:
+                    pass
+
+            asyncio.run_coroutine_threadsafe(_after_queued_waiters(), loop).result(5)
             assert reclaims == [1]
         finally:
             chat_manager._current_manager = None
