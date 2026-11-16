@@ -416,7 +416,7 @@ class CopilotBridge:
         self.maintenance_interrupted = asyncio.Event()
         self.mergeable = False
         self.follow_ups: list[dict] = []
-        self.seen_user_messages: set[str] = set()
+        self.seen_user_messages: dict[str, tuple[int, int]] = {}
 
     def provider_config(self) -> dict:
         return _provider(self.wire)
@@ -799,8 +799,12 @@ class CopilotBridge:
         try:
             async with asyncio.timeout(5):
                 entry["message_id"] = await session.send(prompt, mode="immediate")
-        except Exception:
+        except TimeoutError:
             logging.getLogger(__name__).exception("Copilot follow-up delivery is unconfirmed")
+            return True
+        except Exception:
+            logging.getLogger(__name__).exception("Copilot follow-up was not delivered")
+            entry["state"] = "failed"
             return True
         entry["state"] = "steered"
         if entry["message_id"] in self.seen_user_messages:
@@ -817,14 +821,20 @@ class CopilotBridge:
             None,
         )
         if entry is None:
-            self.seen_user_messages.add(message_id)
+            self.seen_user_messages[message_id] = (len(self.messages), len(self.deltas))
             return
         from app.chat import runner
 
         entry["state"] = "taken"
-        self.messages.clear()
-        self.deltas.clear()
+        picked_messages, picked_deltas = self.seen_user_messages.pop(message_id, (len(self.messages), len(self.deltas)))
+        kept_messages = self.messages[picked_messages:]
+        kept_deltas = self.deltas[picked_deltas:]
+        resend = "".join(kept_deltas) or ("" if self.deltas else "\n\n".join(kept_messages))
+        self.messages[:] = kept_messages
+        self.deltas[:] = kept_deltas
         self.emit(runner._follow_up_taken([entry["frame"]]))
+        if resend:
+            self.emit({"type": "token", "text": resend})
 
     async def withdraw_follow_up(self, session: Any, entry: dict) -> bool:
         from copilot.generated.rpc import QueueWithdrawMessageRequest
@@ -1840,7 +1850,7 @@ async def copilot_agent_loop(
                 frame = entry["frame"]
                 if entry["state"] == "steered" and session is not None:
                     await bridge.withdraw_follow_up(session, entry)
-                if entry["state"] == "withdrawn" or frame.get("turn_id") in dropped:
+                if entry["state"] in ("withdrawn", "failed") or frame.get("turn_id") in dropped:
                     requeued.append(frame)
                 elif requeued:
                     requeued.append({**frame, "type": "_absorbed"})
