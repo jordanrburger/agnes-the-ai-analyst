@@ -54,6 +54,10 @@ _PARTITION_FORMAT = {"client_session_events": "%Y_%m", "telemetry_batches": "%Y_
 _DROP_LOCK_TIMEOUT = "5s"
 _IDENTITY_SEEN_REFRESH = timedelta(minutes=5)
 _CLAIM_SESSIONS = 500
+_NEWER_HINT = (
+    "case when excluded.hint_seen_at is not null and (client_identities.hint_seen_at is null "
+    "or excluded.hint_seen_at >= client_identities.hint_seen_at) then "
+)
 _PURGE_LOCK_TIMEOUT_SECONDS = 5
 _PURGE_LOCK_TIMEOUT_MAX_SECONDS = 600
 _LOCK_NOT_AVAILABLE = "55P03"
@@ -258,9 +262,7 @@ def identity_of(owner_source: str | None, owner_user_id: str | None) -> str:
 def _hint_is_news(known: Any, hint: IdentityHint) -> bool:
     if known.hint_seen_at is not None and hint.seen_at < known.hint_seen_at:
         return False
-    changed = (hint.user_email or known.hint_user_email) != known.hint_user_email or (
-        hint.agnes_user or known.hint_agnes_user
-    ) != known.hint_agnes_user
+    changed = (hint.user_email, hint.agnes_user) != (known.hint_user_email, known.hint_agnes_user)
     return changed or known.hint_seen_at is None or known.hint_seen_at < hint.seen_at - _IDENTITY_SEEN_REFRESH
 
 
@@ -733,7 +735,7 @@ class ClientSessionsPgRepository:
         hinted = {
             "hu": hint.user_email if hint else None,
             "ha": hint.agnes_user if hint else None,
-            "hat": _utc(hint.seen_at) if hint else None,
+            "hat": _utc(hint.seen_at) if hint and (hint.user_email or hint.agnes_user) else None,
         }
         known = conn.execute(
             sa.text(
@@ -749,9 +751,9 @@ class ClientSessionsPgRepository:
                     "hint_user_email, hint_agnes_user, hint_seen_at) values (:id, :kind, :value, :at, :at, :hu, :ha, :hat) "
                     "on conflict (kind, value) do update set "
                     "last_seen_at = greatest(client_identities.last_seen_at, excluded.last_seen_at), "
-                    "hint_user_email = coalesce(excluded.hint_user_email, client_identities.hint_user_email), "
-                    "hint_agnes_user = coalesce(excluded.hint_agnes_user, client_identities.hint_agnes_user), "
-                    "hint_seen_at = coalesce(excluded.hint_seen_at, client_identities.hint_seen_at) "
+                    f"hint_user_email = {_NEWER_HINT}excluded.hint_user_email else client_identities.hint_user_email end, "
+                    f"hint_agnes_user = {_NEWER_HINT}excluded.hint_agnes_user else client_identities.hint_agnes_user end, "
+                    f"hint_seen_at = {_NEWER_HINT}excluded.hint_seen_at else client_identities.hint_seen_at end "
                     "returning id, user_id, last_seen_at, hint_user_email, hint_agnes_user, hint_seen_at"
                 ),
                 {"id": str(uuid.uuid4()), "kind": identity.kind, "value": identity.value, "at": at, **hinted},
@@ -769,12 +771,12 @@ class ClientSessionsPgRepository:
             conn.execute(
                 sa.text(
                     "update client_identities set last_seen_at = greatest(last_seen_at, :at), "
-                    "hint_user_email = coalesce(:hu, hint_user_email), "
-                    "hint_agnes_user = coalesce(:ha, hint_agnes_user), "
-                    "hint_seen_at = greatest(hint_seen_at, :hat) "
+                    "hint_user_email = case when :news then :hu else hint_user_email end, "
+                    "hint_agnes_user = case when :news then :ha else hint_agnes_user end, "
+                    "hint_seen_at = case when :news then :hat else hint_seen_at end "
                     "where id = (select id from client_identities where id = :id for no key update skip locked)"
                 ),
-                {"id": known.id, "at": seen, **(hinted if news else dict.fromkeys(hinted))},
+                {"id": known.id, "at": seen, "news": news, **hinted},
             )
         return known.id, known.user_id
 
@@ -1951,19 +1953,18 @@ class ClientSessionsPgRepository:
             )
         return dict(row) if row else None
 
-    def identity_batches(self, identity_id: str, *, since: date, limit: int) -> list[dict]:
+    def identity_batches(self, identity_id: str, *, since: date, limit: int) -> tuple[set[str], list[dict]]:
         with self._engine.connect() as conn:
-            refs = list(
-                conn.execute(
-                    sa.text(
-                        "select id from client_sessions where identity_id = :id "
-                        "order by last_received_at desc limit :sessions"
-                    ),
-                    {"id": identity_id, "sessions": _CLAIM_SESSIONS},
-                ).scalars()
-            )
+            sessions = conn.execute(
+                sa.text(
+                    "select id, client_session_id from client_sessions where identity_id = :id "
+                    "order by last_received_at desc limit :sessions"
+                ),
+                {"id": identity_id, "sessions": _CLAIM_SESSIONS},
+            ).all()
+            refs = [row.id for row in sessions]
             if not refs:
-                return []
+                return set(), []
             rows = (
                 conn.execute(
                     sa.text(
@@ -1975,7 +1976,7 @@ class ClientSessionsPgRepository:
                 .mappings()
                 .all()
             )
-        return [dict(row) for row in rows]
+        return {row.client_session_id for row in sessions}, [dict(row) for row in rows]
 
     def assign_identity(self, identity_id: str, user_id: str, by_user_id: str) -> int | None:
         moved = self.assign_identity_sessions(identity_id, user_id, by_user_id)
@@ -2054,13 +2055,24 @@ class ClientSessionsPgRepository:
                 sa.text("update client_identities set assigned_by = null where assigned_by = :u"), {"u": user_id}
             )
             if email:
-                conn.execute(
-                    sa.text(
-                        "update client_identities set hint_user_email = null, hint_agnes_user = null, "
-                        "hint_seen_at = null where hint_user_email = lower(:e) or hint_agnes_user = lower(:e)"
-                    ),
-                    {"e": email.strip()},
+                hinted = list(
+                    conn.execute(
+                        sa.text(
+                            "update client_identities set hint_user_email = null, hint_agnes_user = null, "
+                            "hint_seen_at = null where hint_user_email = lower(:e) or hint_agnes_user = lower(:e) "
+                            "returning id"
+                        ),
+                        {"e": email.strip()},
+                    ).scalars()
                 )
+                if hinted:
+                    conn.execute(
+                        sa.text(
+                            "delete from telemetry_batches where owner_user_id is null and session_refs && "
+                            "array(select id::varchar from client_sessions where identity_id = any(:ids))"
+                        ),
+                        {"ids": hinted},
+                    )
             personal = _email_identities(conn, email) if email else []
             if personal:
                 conn.execute(

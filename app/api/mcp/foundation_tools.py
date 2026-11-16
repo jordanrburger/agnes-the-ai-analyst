@@ -2818,13 +2818,9 @@ def feature_hidden_tool_names() -> frozenset[str]:
         hidden |= COLLABORATIVE_SESSION_TOOL_NAMES
     if not quiet_on:
         hidden.update(("admin_telemetry_quiet", "telemetry_status"))
-    try:
-        from src.session_telemetry.ownership import hints_enabled
+    from src.session_telemetry.ownership import hints_enabled
 
-        hints_on = hints_enabled()
-    except Exception:  # noqa: BLE001
-        hints_on = False
-    if not hints_on:
+    if not hints_enabled():
         hidden.add("admin_telemetry_identity_claims")
     try:
         from app.api.cant_answer import enabled as cant_answer_enabled

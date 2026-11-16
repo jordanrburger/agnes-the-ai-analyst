@@ -1194,10 +1194,10 @@ def _error_code(resp) -> str | None:
 
 def _identity_error(resp, context: str) -> None:
     if resp.status_code == 404:
-        try:
-            code = (resp.json().get("detail") or {}).get("code")
-        except Exception:
-            code = None
+        code = _error_code(resp)
+        if code == "identity_hints_disabled":
+            typer.echo("[err] identity hints are not switched on on this server", err=True)
+            raise typer.Exit(1)
         if code == "identity_not_found":
             typer.echo(
                 "[err] identity not found — list ids with `agnes admin telemetry identities`",
@@ -1211,11 +1211,7 @@ def _identity_error(resp, context: str) -> None:
             )
             raise typer.Exit(1)
     if resp.status_code == 422:
-        try:
-            code = (resp.json().get("detail") or {}).get("code")
-        except Exception:
-            code = None
-        if code == "user_not_assignable":
+        if _error_code(resp) == "user_not_assignable":
             typer.echo("[err] that account cannot own telemetry sessions — assign a human account", err=True)
             raise typer.Exit(1)
     _handle_llm_error(resp, context)
@@ -1474,15 +1470,12 @@ def identities(
 
 @app.command("claims", rich_help_panel=_SECTION_SESSIONS)
 def claims(
-    identity_id: str = typer.Argument(..., help="Identity id from `identities`"),
+    identity_id: str = typer.Argument(..., help="Identity id, as agnes admin telemetry identities lists it"),
     limit: int = typer.Option(20, "--limit", min=1, max=50, help="Latest stored batches to read."),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON instead of a list."),
 ):
-    """Show what a client identity's latest stored telemetry batches said about who sent them."""
+    """Show what an identity's stored telemetry says about who sent it."""
     resp = api_get(f"{_IDENTITIES_PATH}/{quote(identity_id, safe='')}/claims", params={"limit": limit})
-    if resp.status_code == 404 and _error_code(resp) == "identity_hints_disabled":
-        typer.echo("[err] identity hints are not switched on on this server", err=True)
-        raise typer.Exit(1)
     _identity_error(resp, "telemetry claims")
     data = resp.json()
     if as_json:

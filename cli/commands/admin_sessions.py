@@ -151,8 +151,8 @@ def list_sessions(
     identity: str | None = typer.Option(
         None,
         "--identity",
-        help="Only telemetry sessions of this client identity, an id from `agnes admin telemetry identities`. "
-        "Needs Postgres.",
+        help="Only telemetry sessions of this client identity, an id that agnes admin telemetry identities "
+        "lists. Needs Postgres.",
     ),
     limit: int = typer.Option(50, "--limit", help="Rows per page (1–200)"),
     offset: int = typer.Option(0, "--offset", help="Rows to skip (up to 50000)"),

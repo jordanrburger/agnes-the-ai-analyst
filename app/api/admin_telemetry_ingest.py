@@ -20,7 +20,7 @@ from src.repositories import (
 )
 from src.service_accounts import HUMAN_KIND
 from src.session_telemetry.inbox import store_first_enabled
-from src.session_telemetry.ownership import ClientIdentity, hints_enabled, identity_claims
+from src.session_telemetry.ownership import hints_enabled, identity_claims, masked_hints
 from src.session_telemetry.upload_only import holds_telemetry_token
 
 router = APIRouter(prefix="/api/admin/telemetry", tags=["admin-telemetry-ingest"])
@@ -106,14 +106,6 @@ class IdentityClaimsResponse(BaseModel):
     batches: list[IdentityClaimBatch]
 
 
-_HINT_FIELDS = ("hint_user_email", "hint_agnes_user", "hint_seen_at")
-
-
-def _shown_hints(rows: list[dict]) -> list[dict]:
-    if not hints_enabled():
-        for row in rows:
-            row.update(dict.fromkeys(_HINT_FIELDS))
-    return rows
 
 
 class RequiredGroupRow(BaseModel):
@@ -253,7 +245,7 @@ def list_identities(
     admin: dict = Depends(require_admin),
 ) -> dict:
     """Client identities seen through shared tokens, with the account each is assigned to and, while the telemetry_identity_hints switch is on, the latest `user.email` and `agnes.user` their sessions sent that matched no account (`hint_*`, a hint for assigning, never used to attribute a session)."""
-    rows = _shown_hints(client_sessions_repo().list_identities(unassigned_only=unassigned, limit=limit))
+    rows = masked_hints(client_sessions_repo().list_identities(unassigned_only=unassigned, limit=limit))
     emails = users_repo().get_by_ids([r["user_id"] for r in rows if r["user_id"]])
     for r in rows:
         r["user_email"] = emails.get(r["user_id"]) if r["user_id"] else None
@@ -301,7 +293,7 @@ def assign_identity(
     row = repo.get_identity(identity_id)
     if row is None:
         raise HTTPException(status_code=404, detail={"code": "identity_not_found"})
-    return {**_shown_hints([row])[0], "user_email": user["email"], "reowned_sessions": reowned}
+    return {**masked_hints([row])[0], "user_email": user["email"], "reowned_sessions": reowned}
 
 
 @router.get("/identities/{identity_id}/claims", response_model=IdentityClaimsResponse)
@@ -321,14 +313,14 @@ def identity_claims_view(
         raise HTTPException(status_code=404, detail={"code": "identity_not_found"})
     now = datetime.now(UTC)
     since = (now - timedelta(days=TELEMETRY_BATCH_RETENTION_DAYS)).date()
-    identity = ClientIdentity(row["kind"], row["value"])
+    session_ids, stored = repo.identity_batches(identity_id, since=since, limit=limit)
     batches = [
         {
             "received_at": batch["received_at"],
             "signal": batch["signal"],
-            **identity_claims(batch["signal"], bytes(batch["body"]), identity),
+            **identity_claims(batch["signal"], bytes(batch["body"]), session_ids),
         }
-        for batch in repo.identity_batches(identity_id, since=since, limit=limit)
+        for batch in stored
     ]
     log_safe(
         user_id=admin["id"],
@@ -343,7 +335,7 @@ def identity_claims_view(
         "last_seen_at": row["last_seen_at"],
         "retention_days": TELEMETRY_BATCH_RETENTION_DAYS,
         "past_retention": not batches and row["last_seen_at"] < now - timedelta(days=TELEMETRY_BATCH_RETENTION_DAYS),
-        "batches": [batch for batch in batches if batch["records"]],
+        "batches": batches,
     }
 
 

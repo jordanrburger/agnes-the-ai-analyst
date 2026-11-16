@@ -303,7 +303,11 @@ def test_an_identity_keeps_the_emails_that_matched_no_account_as_a_hint(admin_cl
         owners = dict(conn.execute(sa.text("select client_session_id, owner_user_id from client_sessions")).all())
     assert owners == {"s1": None, "s2": "analyst1", "s3": None}
     _shared_prompt("s4", account="acct-1", email="newer@personal.example")
-    assert _identities(admin_client)["acct-1"]["hint_user_email"] == "newer@personal.example"
+    hinted = _identities(admin_client)["acct-1"]
+    assert (hinted["hint_user_email"], hinted["hint_agnes_user"]) == ("newer@personal.example", None)
+    _shared_prompt("s5", account="acct-1", agnes_user="analyst@test.com", grouped=True)
+    cleared = _identities(admin_client)["acct-1"]
+    assert (cleared["hint_user_email"], cleared["hint_agnes_user"], cleared["hint_seen_at"]) == (None, None, None)
 
 
 def test_no_hint_is_kept_or_shown_while_the_switch_is_off(admin_client, monkeypatch):

@@ -793,7 +793,6 @@ def list_sessions(
     annotations = _annotation_store()
     filters.update(_annotation_filter_terms(annotations, tag=tag, review=review, rating=rating))
     if identity_id:
-        client_sessions_repo()
         filters["identity_id"] = identity_id
     repo = usage_repo()
     total = repo.sessions_count(filters)

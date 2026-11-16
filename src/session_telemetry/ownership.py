@@ -115,9 +115,24 @@ def unmatched_emails(
     claims: SessionClaims, user_by_email: Callable[[str], dict | None]
 ) -> tuple[str | None, str | None] | None:
     emails = (claims.client_email, claims.management_email)
-    if not any(emails) or any(_active_human(user_by_email(email)) for email in emails if email):
+    if not any(emails):
         return None
+    if any(_active_human(user_by_email(email)) for email in emails if email):
+        return (None, None)
     return emails
+
+
+def better_hint(
+    current: tuple[str | None, str | None] | None, found: tuple[str | None, str | None] | None
+) -> tuple[str | None, str | None] | None:
+    return found if found is not None and (current is None or any(found)) else current
+
+
+def masked_hints(rows: list[dict]) -> list[dict]:
+    if not hints_enabled():
+        for row in rows:
+            row.update(dict.fromkeys(("hint_user_email", "hint_agnes_user", "hint_seen_at")))
+    return rows
 
 
 def resolve_owner(
@@ -144,7 +159,13 @@ def _sent(value: Any) -> str | None:
     return text.strip()[:256] or None if text else None
 
 
-def identity_claims(signal: str, body: bytes, identity: ClientIdentity) -> dict[str, Any]:
+def _session_of(record: LogRecord | Span) -> str | None:
+    if isinstance(record, LogRecord) and is_codex(record.service):
+        return as_id(record.attrs.get("conversation.id"))
+    return as_id(record.attrs.get("session.id"))
+
+
+def identity_claims(signal: str, body: bytes, session_ids: set[str]) -> dict[str, Any]:
     from src.session_telemetry.otlp import UndecodableBatch, decode_logs, decode_traces
 
     try:
@@ -154,7 +175,7 @@ def identity_claims(signal: str, body: bytes, identity: ClientIdentity) -> dict[
     found: dict[str, set[str]] = {"agnes_users": set(), "user_emails": set(), "service_names": set(), "os_types": set()}
     count = 0
     for record in records:
-        if _identity(record.attrs) != identity:
+        if _session_of(record) not in session_ids:
             continue
         count += 1
         for field, value in (

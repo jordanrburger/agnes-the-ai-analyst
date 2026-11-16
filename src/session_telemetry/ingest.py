@@ -18,6 +18,7 @@ from src.session_telemetry.ownership import (
     SessionClaims,
     claims_from_logs,
     claims_from_spans,
+    better_hint,
     hints_enabled,
     resolve_owner,
     unmatched_emails,
@@ -101,10 +102,10 @@ def ingest(
                 claim = claims.get(key)
                 if claim and claim.identity:
                     emails = unmatched_emails(claim, user_by_email) if hinting else None
-                    wanted[claim.identity] = emails or wanted.get(claim.identity)
+                    wanted[claim.identity] = better_hint(wanted.get(claim.identity), emails)
             for identity in sorted(wanted, key=lambda i: (i.kind, i.value)):
                 emails = wanted[identity]
-                hint = IdentityHint(emails[0], emails[1], at) if emails else None
+                hint = IdentityHint(emails[0], emails[1], at) if emails is not None else None
                 identities[identity] = repo.upsert_identity_in(conn, identity, at, hint=hint)
         for key in keys:
             claim = claims.get(key) or _no_claim(key)
@@ -320,11 +321,11 @@ def _group_identities(
             claim = batch.claims.get(key)
             if claim and claim.identity:
                 emails = unmatched_emails(claim, user_by_email) if hinting else None
-                found[claim.identity] = emails or found.get(claim.identity)
+                found[claim.identity] = better_hint(found.get(claim.identity), emails)
         for identity, emails in found.items():
             sightings.setdefault(identity, []).append(batch.received_at)
             latest = hints.get(identity)
-            if emails and (latest is None or latest.seen_at <= batch.received_at):
+            if emails is not None and (latest is None or latest.seen_at <= batch.received_at):
                 hints[identity] = IdentityHint(emails[0], emails[1], batch.received_at)
     return {
         identity: repo.upsert_identity_in(
