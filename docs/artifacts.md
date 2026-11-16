@@ -7114,7 +7114,8 @@ design a person approved drifts every time its text is corrected. The caller sen
 `base_version`; Agnes publishes one new version through `submit_version` (with `inherit_design`) or nothing.
 
 - **Who.** `ArtifactContentAccess.require_edit` (Editors, admins and agents with an explicit content grant and their
-  own read access), checked before planning and again inside the publish transaction with the artifact row locked;
+  own read access), checked before planning and again inside the publish transaction with the artifact row locked,
+  where the caller's level and an agent's read authority are resolved again instead of reusing the request's;
   final and trashed artifacts, Sheets, workflows and Markdown versions are refused. Pages other than the home page are
   not supported yet.
 - **Matching.** The scanner shares `_parse_tag` and the comment rules with `media_scan` and walks the document once.
@@ -7128,14 +7129,23 @@ design a person approved drifts every time its text is corrected. The caller sen
 - **Splice.** All replacements are resolved against the same document, overlaps are refused, `new_text` is escaped
   once (`&`, `<`, `>`) and the spans are replaced in one splice, so every other character keeps its exact bytes. The
   publish transaction compares the stored `html_sha256` with the spliced document before it commits.
-- **Companion.** A version with `source.md` gets the same change in its prose: each `old_text` must occur once outside
-  code, link addresses, autolinks, HTML and front matter, and `new_text` is escaped for Markdown. Anything else is
+- **Verification.** The edited document is scanned again: its text nodes must read exactly as expected and every
+  byte outside them must be unchanged, so a `new_text` that would extend a neighbouring character reference (`&#65`
+  followed by a digit, `&not` followed by `in;`) is refused with `409 neighbouring_text_changed`. Numeric references
+  decode as the HTML tokenizer decodes them, and tag names compare ASCII-only.
+- **Companion.** A version with `source.md` gets the same change: each `old_text` must occur exactly once in the text
+  of the companion as the Markdown renderer reads it (`make_markdown(math=True)`), and the companion parsed after the
+  change must have the same structure (tokens, attributes, link references) with only that text changed. `new_text`
+  is escaped for Markdown, more strictly when the plain escaping would change the structure. Anything else is
   `409 companion_conflict` and nothing is published, because `agent_text()` prefers the companion and a stale one would
   tell the next agent the old text.
 - **Retries.** The publish token `txt:` is a hash of the actor, the agent, the artifact and the idempotency key; the
   receipt in `artifact_text_edits` (Postgres only) stores a digest of the request and is written in the version's
   finalize transaction. The same key and request returns the first result even after newer versions; a different
   request with the same key is `409 idempotency_conflict`; a reservation still in flight is `409 publish_in_progress`.
+  A finalization that fails before it commits (a receipt the database refuses, an unexpected database error) removes
+  its reservation and blobs, so a retry is not blocked until the expiry job runs; the reserved row is deleted only
+  while it is still reserved, so a commit whose outcome was uncertain is never undone.
 - **What it promises.** Only the selected text changed; markup, styles and scripts are unchanged. It does not promise
   that the page looks or behaves the same: longer text can wrap or overflow, and a script that reads the text can act
   differently. The new version therefore gets its own security review, and the result says how the page looks has

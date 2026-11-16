@@ -1350,7 +1350,7 @@ The artifacts.host side, reached only through ArtifactsHostMiddleware: renders /
 
 *Component · Python*
 
-ArtifactsService, the single place artifact state changes (publish and build, versions, diff, Markdown export, comment anchors, decisions, links, reader-host secrets, read access for Ask Agnes) for the REST API, the reader host, the CLI and the MCP tools; plus design-system bundle validation and atomic HTML or Markdown Page publication with an agent-readable companion. A rule enforced in a router instead of here drifts across those four surfaces.
+ArtifactsService, the single place artifact state changes (publish and build, versions, diff, Markdown export, comment anchors, decisions, links, reader-host secrets, read access for Ask Agnes) for the REST API, the reader host, the CLI and the MCP tools; plus design-system bundle validation and atomic HTML or Markdown Page publication with an agent-readable companion; and, behind artifact_content_and_design_separation, the text edit of an HTML home page, which changes only chosen text spans, patches the companion the same way or refuses, and records one receipt per idempotency key in artifact_text_edits. A rule enforced in a router instead of here drifts across those four surfaces.
 
 - Uses:
   - → `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Checks explicit content editing grants and publishes additional page versions [in-process]
@@ -3467,7 +3467,7 @@ Leases, pub/sub, streams, TTL keys and counters behind one contract. A default i
 
 *Container · PostgreSQL | DuckDB*
 
-Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, agents, tokens, artifacts and audit_log. Postgres is required for any role split; the DuckDB backend is frozen.
+Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, agents, tokens, artifacts (with receipts of text edits and media conversions) and audit_log. Postgres is required for any role split; the DuckDB backend is frozen.
 
 - Used by:
   - ← `cli` agnes CLI — Break-glass, metric import and repair commands open app state directly on the server host [SQL]

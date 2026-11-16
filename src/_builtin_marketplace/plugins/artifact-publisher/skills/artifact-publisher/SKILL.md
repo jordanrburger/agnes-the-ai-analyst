@@ -437,7 +437,8 @@ artifact_text_edit(
 
 - Each `old_text` must match once inside one element's text. On
   `text_ambiguous` add surrounding words from the listed candidates; on
-  `text_not_found` read its `reason` (`crosses_markup`: split it per element;
+  `text_not_found` read its `reason` (`source_form`: send the text decoded,
+  `&` rather than `&amp;`; `crosses_markup`: split it per element;
   `not_editable_here`: the text is in a script, style, attribute, title or
   SVG and cannot be changed this way).
 - On any refusal (`companion_conflict`, `document_not_editable`,
