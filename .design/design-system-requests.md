@@ -496,8 +496,8 @@ Statuses: `Open`, `Asked` (raised with the design system team, link it),
   `tw:border-solid` and `tw:border-input` (or, in error and warning state,
   `tw:border-destructive` / `tw:border-warning-500`) classes and sets the card
   fill, an ink hairline, 12px padding (on the inner input and the addons for
-  `InputGroup`) and a 3px halo (D77), skipping OTP slots.
-  `web/src/patterns/field-theme-guard.test.tsx` fails if a design-system
-  upgrade renames those classes.
+  `InputGroup`) and a 3px halo (D77), skipping OTP slots. It stops applying
+  silently if a design-system upgrade renames those classes, so check fields
+  in the new look after each `@keboola/design` bump until this ships.
 - **Source:** field refresh, 2026-11-13. It also covers fields on a sunken
   group, so no surface needs its own field patch.
