@@ -260,12 +260,13 @@ def test_run_sync_filters_local_tables_by_schedule(monkeypatch, tmp_path):
             self.cmd = cmd
             self.returncode = 0
             self.pid = 999
+            self.configs = kwargs["stdin"].read()
 
         def communicate(self, input=None, timeout=None):
             import json as _json
 
-            if input is not None:
-                captured["configs"] = _json.loads(input)
+            if self.configs:
+                captured["configs"] = _json.loads(self.configs)
             return ("{}", "")
 
     monkeypatch.setattr(sync_module.subprocess, "Popen", _FakePopen)

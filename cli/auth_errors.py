@@ -101,6 +101,41 @@ _REAUTH_MESSAGE_BY_DETAIL: dict[str, str] = {
 }
 
 
+_LOGIN_SUFFIX = " Run: agnes auth login"
+
+
+def _sent_token(request: Any) -> str | None:
+    try:
+        header = request.headers.get("authorization")
+    except Exception:
+        return None
+    if isinstance(header, str) and header.lower().startswith("bearer "):
+        return header[7:].strip() or None
+    return None
+
+
+def response_request(r: Any) -> Any:
+    try:
+        return r.request
+    except RuntimeError:
+        return None
+
+
+def _reauth_message(message: str, request: Any = None) -> str:
+    from cli.config import get_token
+    from cli.token_status import service_account_renewal_hint, service_account_slug
+
+    try:
+        token = _sent_token(request) if request is not None else get_token()
+        slug = service_account_slug(token)
+    except Exception:
+        slug = None
+    if slug and message.endswith(_LOGIN_SUFFIX):
+        hint = service_account_renewal_hint(slug)
+        return f"{message[: -len(_LOGIN_SUFFIX)]} Please {hint}."
+    return message
+
+
 def _detail_of(body: Any) -> Any:
     """The literal ``detail`` string out of a parsed 401 error body — the
     plain shape FastAPI serializes an ``HTTPException(401, detail=...)``
@@ -118,7 +153,7 @@ def _looks_like_prose(detail: str) -> bool:
     return " " in detail
 
 
-def classify_401(body: Any) -> AuthError:
+def classify_401(body: Any, *, request: Any = None) -> AuthError:
     """Map a 401 response body to one of the three typed classes.
 
     - `NotSignedIn` only when the server itself says no credential arrived
@@ -138,11 +173,14 @@ def classify_401(body: Any) -> AuthError:
         return NotSignedIn(body=body)
     if isinstance(detail, str) and detail:
         if detail in REAUTH_FIXES_IT_DETAILS:
-            return CredentialExpired(_REAUTH_MESSAGE_BY_DETAIL.get(detail), body=body)
+            mapped = _REAUTH_MESSAGE_BY_DETAIL.get(detail)
+            return CredentialExpired(_reauth_message(mapped or CredentialExpired.default_message, request), body=body)
         if _looks_like_prose(detail):
             return CredentialRejected(detail, body=body)
         return CredentialRejected(body=body)
-    return CredentialExpired("The server refused your credential. Run: agnes auth login", body=body)
+    return CredentialExpired(
+        _reauth_message("The server refused your credential. Run: agnes auth login", request), body=body
+    )
 
 
 def emit(exc: AuthError, *, as_json: bool) -> NoReturn:

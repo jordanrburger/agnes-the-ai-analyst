@@ -30,8 +30,10 @@ import typer
 
 from cli import issue_status_filter
 from cli.client import api_get, api_post, api_put, error_detail_object
+from cli.commands.admin_issue_connector import admin_issue_connector_app
 from cli.error_render import render_error
 from cli.issue_render import fit as _fit
+from cli.issue_render import comment_author as _comment_author
 from cli.issue_render import header_line as _header_line
 from cli.lib.user_input import decode_user_text
 from cli.query_hints import issue_not_found_hint
@@ -134,10 +136,7 @@ def show_issue(
     typer.echo("")
     typer.echo(f"--- {len(comments)} comment{'' if len(comments) == 1 else 's'}")
     for c in comments:
-        # `author_display_name` first — a synced comment has no local
-        # identity, so the other two are None and this printed "None".
-        _who = c.get("author_display_name") or c.get("author_email") or c.get("author_id") or "—"
-        typer.echo(f"[{c.get('author_kind')}] {_who} {c.get('created_at')}")
+        typer.echo(f"[{c.get('author_kind')}] {_comment_author(c)} {c.get('created_at')}")
         typer.echo(f"  {c.get('body')}")
 
 
@@ -273,6 +272,7 @@ admin_issue_rubric_app = typer.Typer(
     help="Who answers which issue reports: responders and coordinators.", no_args_is_help=True
 )
 admin_issue_app.add_typer(admin_issue_rubric_app, name="rubric")
+admin_issue_app.add_typer(admin_issue_connector_app, name="connector")
 
 
 def _print_rubric(body: dict) -> None:
@@ -285,7 +285,8 @@ def _print_rubric(body: dict) -> None:
         return
     for r in responders:
         where = "support tracker" if r.get("kind") == "support_tracker" else f"group {r.get('group_id')}"
-        typer.echo(f"{r.get('id'):<20} {where:<30} {r.get('name')}")
+        sensitive = "  (sensitive: never held for an automated answer)" if r.get("sensitive") else ""
+        typer.echo(f"{r.get('id'):<20} {where:<30} {r.get('name')}{sensitive}")
 
 
 def _emit_rubric(resp, as_json: bool) -> None:
@@ -312,9 +313,11 @@ def set_rubric(
     """Replace the issue triage rubric with the one in a JSON file.
 
     The file holds `responders` (each with `id`, `name`, `description`, `kind`
-    of `group` or `support_tracker`, and `group_id` for a group), an optional
-    `coordinators_group_id`, and `enabled`. Switching it on makes new reports
-    wait for triage; reports filed before that are sent as before.
+    of `group` or `support_tracker`, `group_id` for a group, and an optional
+    `sensitive: true` that sends its reports straight to it, never held for an
+    automated answer), an optional `coordinators_group_id`, and `enabled`.
+    Switching it on makes new reports wait for triage; reports filed before
+    that are sent as before.
     """
     try:
         rubric = json.loads(decode_user_text(path))

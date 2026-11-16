@@ -66,6 +66,8 @@ def _names(prior: Mapping[str, Any], rows: Sequence[Mapping[str, Any]]) -> dict[
 
 def _check_shape(rows: Sequence[Mapping[str, Any]]) -> None:
     for row in rows:
+        if row.get("source") == "file":
+            raise Fallback("file_window")
         if row.get("source") != "telemetry" or (row.get("attrs") or {}).get("message_id"):
             raise Fallback("shape")
         prefix = _KEY_PREFIX.get(row["kind"])
@@ -99,6 +101,7 @@ def project_rows(
     lookup: Any,
     prior: Mapping[str, Any] | None = None,
     cut: datetime | None = None,
+    carry_cwds: bool = False,
 ) -> ProjectionPass:
     if prior is None:
         names = agent_names(rows)
@@ -116,7 +119,7 @@ def project_rows(
     renamed = rename_agents(rows, names)
     if prior is not None and any(cwd_of(row) for row in renamed):
         raise Fallback("cwd")
-    cwds = first_cwds(renamed)
+    cwds = first_cwds(renamed) if prior is None else dict(prior.get("cwds") or [])
     builder = TurnBuilder(
         client_session_id=session["client_session_id"], client=session["client"], cwds=cwds, open_lines=open_lines
     )
@@ -127,6 +130,7 @@ def project_rows(
     for row in renamed[:split]:
         builder.feed(row)
     head_count = len(builder.lines)
+    head_cwds = builder.cwds()
     frozen = [(open_line, _slim(open_line[2])) for open_line in builder.open_lines()]
     for row in renamed[split:]:
         builder.feed(row)
@@ -145,7 +149,7 @@ def project_rows(
     summary_fold.add_lines(lines)
     summary_fold.add_events(event_rows)
     state = None
-    if cut is not None and not cwds:
+    if cut is not None and (carry_cwds or not cwds):
         head = lines[:head_count]
         still_open = {id(line) for (_agent, _ref, line), _slimmed in frozen}
         closed = {line["uuid"] for line in reopened + head if id(line) not in still_open}
@@ -161,6 +165,7 @@ def project_rows(
             "errors": sorted((set(errors) | set(collect_error_map(head))) & held),
             "fold": fold.to_state(),
             "unanswered_prompts": head_unanswered,
+            "cwds": [[agent, cwd] for agent, cwd in head_cwds.items()],
         }
     return ProjectionPass(
         lines=lines,

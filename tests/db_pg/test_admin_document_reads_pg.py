@@ -100,7 +100,7 @@ def test_under_all_evidence_a_library_count_leaves_out_a_subject_a_refusing_kind
 ):
     if state_backend != "pg":
         pytest.skip("PG-only")
-    graph = _graph_with_a_refusing_kind()
+    _graph_with_a_refusing_kind()
     _write_config(True, extra=ALL_EVIDENCE + ON)
 
     page, calls = _library_page(seeded_app_both["client"], seeded_app_both["admin_token"], monkeypatch)
@@ -128,7 +128,11 @@ def _corrected(repo, kind: str, subject_id: str, verdict: str) -> None:
 
 def _doc_claim(repo, graph: dict, **subject) -> None:
     repo.add_claim(
-        corpus_file_id=graph["file_id"], corpus_id=graph["corpus_id"], file_sha256="doc-sha", quote=str(subject), **subject
+        corpus_file_id=graph["file_id"],
+        corpus_id=graph["corpus_id"],
+        file_sha256="doc-sha",
+        quote=str(subject),
+        **subject,
     )
 
 
@@ -344,9 +348,10 @@ def test_a_narrowed_or_ordinary_admin_gains_no_reach_from_the_split(repo, split_
         assert other not in {row[0] for row in _node_rows(repo, scope)}
         assert graph["refused"]["node"] not in {row[0] for row in _node_rows(repo, scope)}
         assert "secret-skill" not in str(repo.facet_values(scope, types=["client", "skill"]))
-        assert "skill" not in repo.count_visible_nodes_by_type(scope) or repo.count_visible_nodes_by_type(scope)[
-            "skill"
-        ] <= 2
+        assert (
+            "skill" not in repo.count_visible_nodes_by_type(scope)
+            or repo.count_visible_nodes_by_type(scope)["skill"] <= 2
+        )
 
     checks(read_scope_for_request(_admin(credential_surface="stack")))
     super_admin_on(["someone-else@test.com"])

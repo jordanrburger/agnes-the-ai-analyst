@@ -147,6 +147,20 @@ One function is deliberately outside this: `agnes_hmac()` (the `pseudonymize_key
 
 A policy that fails to transpile to *any* remote engine (BigQuery, Databricks, Snowflake) is rejected at save time (`policy_untranspilable`), not at read time — a policy that denies because it cannot be compiled is an outage wearing an access rule's clothes.
 
+### Time-bound rules
+
+With the `synced_row_rules` switch on, a rule may stop granting rows at a fixed instant ([ADR 0018](adr/0018-table-access-rules-may-depend-on-time.md)):
+
+```sql
+SELECT * FROM orders
+WHERE CURRENT_TIMESTAMP < TIMESTAMPTZ '2026-11-12 18:00:00+00:00'
+  AND list_contains($user_groups, unit)
+```
+
+`CURRENT_TIMESTAMP` is accepted only compared (`<`, `<=`, `>`, `>=`) with `TIMESTAMPTZ '<instant with an explicit offset>'`; anything else is refused with `policy_time_comparison`. The offset is what makes every engine read the same instant: a value without one is read in the session time zone, which differs between DuckDB sessions, BigQuery, Databricks and Snowflake. With the switch off, a rule with `CURRENT_TIMESTAMP` is refused as before (`policy_disallowed_construct`).
+
+Caches respect the bound. The data-app query cache and the `/api/v2/sample` cache do not store a result over a table whose rule has a bound still ahead. Artifact live-data results (per-viewer, filtered, parameter and shared) are withheld when a bound of the table's current rule passed after the rows were computed; a refresh computes them again. Not covered: a snapshot already downloaded with `agnes pull` or `agnes snapshot create` keeps its rows after the bound until it expires or is refreshed (see [Snapshots and staleness](#snapshots-and-staleness)).
+
 ## Mapping tables
 
 The common shape beyond a bare predicate is a join against a table maintained **upstream**, in the source system — a person → cost-centre mapping usually already exists there, and hand-copying it into Agnes creates a second copy that drifts:
@@ -261,7 +275,7 @@ This calls the same single-persona primitive the web modal uses (`POST /api/admi
 3. **View, materialized view, or any object that refuses `TABLESAMPLE`: rows from a few random days.** BigQuery refuses to sample a logical or materialized view, and a plain `LIMIT` over one is priced as a full scan. The preview finds a pruning column with dry runs only (free): for each `DATE`, `DATETIME` or `TIMESTAMP` column of the object it dry-runs a one-day filter, and a column prunes when that estimate is a small fraction of the unfiltered one. It then finds days that hold data the same way (a day with data has a non-zero estimate), never with `MIN`/`MAX`, which scan the column; the number of dry runs is bounded. It picks as many random days, spread over the history, as fit the window budget and reads `SELECT * FROM <path> WHERE <col> IN UNNEST(@days) ORDER BY RAND() LIMIT <n>` (a `DATETIME` or `TIMESTAMP` column as half-open day ranges), the days bound as query parameters. That job carries the cap.
 4. **Otherwise counts without sample rows.**
 
-Without a window, `sample_rows` and `base_sample_rows` are empty, `base_sample_comparable` is `false`, and the matrix's sample-derived `union_coverage` and `pairwise_overlap` are `null` (its `no_op` is then read from the counts). `native_execution.sample_skipped_reason` says why, one of: `identity_only_policy`; `sampling_unsupported` (the object refuses `TABLESAMPLE` and has no `DATE`, `DATETIME` or `TIMESTAMP` column, or cannot be read with `SELECT *` at all); `no_partitioned_window` (no date column prunes, or no day with data was found within the dry-run bound); `window_too_expensive` (the window does not fit the cap after the counts); `window_price_unknown` (the object's reads cannot be priced in advance); `window_failed` (the window job failed on BigQuery; the counts still stand). A window that ran hands its rows back to each persona's policied sample as an `ARRAY<STRUCT>` query parameter shadowing the table's own name in a CTE, so both halves cover the same rows, the guarantee the local arm's `_policy_preview_samples` documents, and the policied half never touches the table again. A column type that parameter cannot carry falls back to an independent policied sample with `base_sample_comparable: false`, exactly as the local arm's own fallback does. More personas than `access_policies.native_preview_max_personas` (default 10; the matrix and the per-group sweep run one count job per persona) is refused with `422 policy_preview_too_many_personas` naming the cap, so narrow the persona set (`--limit`, `--personas policy_groups`) or raise the cap. Both keys are read on every call. The response then carries `native_execution: {dialect, estimated_bytes, estimate_source, object_type, count_filter_column, bytes_billed, job_ids, sample_method, sample_percent, sample_skipped_reason, sample_column, sample_days}` (`sample_method` is `tablesample`, `limit` for an object small enough to read whole within the window budget, `partition_days`, or `null`) — the evidence an auditor keeps next to the counts; the CLI prints it as one `ran on bigquery: …` line and the audit rows (`access_policy.preview`, `access_policy.preview_groups`, `access_policy.preview_matrix`, unchanged actions) carry `native`, `estimated_bytes` and `bytes_billed`. A passthrough (per-user credential) BigQuery connection is refused up front exactly as before, since the preview runs under the service identity. With the switch off, or on a `local`/`materialized` row, nothing changes.
+Without a window, `sample_rows` and `base_sample_rows` are empty, `base_sample_comparable` is `false`, and the matrix's sample-derived `union_coverage` and `pairwise_overlap` are `null` (its `no_op` is then read from the counts). `native_execution.sample_skipped_reason` says why, one of: `identity_only_policy`; `sampling_unsupported` (the object refuses `TABLESAMPLE` and has no `DATE`, `DATETIME` or `TIMESTAMP` column, or cannot be read with `SELECT *` at all); `no_partitioned_window` (no date column prunes, or no day with data was found within the dry-run bound); `window_too_expensive` (the window does not fit the cap after the counts); `window_price_unknown` (the object's reads cannot be priced in advance); `window_failed` (the window job failed on BigQuery; the counts still stand). A window that ran hands its rows back to each persona's policied sample as an `ARRAY<STRUCT>` query parameter shadowing the table's own name in a CTE, so both halves cover the same rows, the guarantee the local arm's `_policy_preview_samples` documents, and the policied half never touches the table again. While some BigQuery tables read as each person, every preview statement passes the service-statement gate (`bq_references.assert_service_statement`) before it runs. The policied half reads no table of its own, so BigQuery's dry run lists none and the gate would refuse it as unverified; it is checked instead as the same statement with the window's table in place of the parameter, so the tables the policy body names (a mapping table) are classified as they are on every other statement. A column type that parameter cannot carry falls back to an independent policied sample with `base_sample_comparable: false`, exactly as the local arm's own fallback does. More personas than `access_policies.native_preview_max_personas` (default 10; the matrix and the per-group sweep run one count job per persona) is refused with `422 policy_preview_too_many_personas` naming the cap, so narrow the persona set (`--limit`, `--personas policy_groups`) or raise the cap. Both keys are read on every call. The response then carries `native_execution: {dialect, estimated_bytes, estimate_source, object_type, count_filter_column, bytes_billed, job_ids, sample_method, sample_percent, sample_skipped_reason, sample_column, sample_days}` (`sample_method` is `tablesample`, `limit` for an object small enough to read whole within the window budget, `partition_days`, or `null`) — the evidence an auditor keeps next to the counts; the CLI prints it as one `ran on bigquery: …` line and the audit rows (`access_policy.preview`, `access_policy.preview_groups`, `access_policy.preview_matrix`, unchanged actions) carry `native`, `estimated_bytes` and `bytes_billed`. A passthrough (per-user credential) BigQuery connection is refused up front exactly as before, since the preview runs under the service identity. With the switch off, or on a `local`/`materialized` row, nothing changes.
 
 **A failing preview never quotes the engine.** When the policy body cannot be executed, both previews answer `policy_preview_failed: … (<reason class>)` naming the table, and the per-group sweep puts that same message in the failing group's `error` — a raw DuckDB/BigQuery message can quote literals and column names straight out of the policy body, so it goes to the server log instead (same rule as the live `policy_error`).
 
@@ -386,6 +400,8 @@ The table id is what makes this work for `--from-query` snapshots (including eve
 
 `agnes snapshot create` against a policied table now defaults to a 4h expiry when the caller passes no `--ttl` at all — an unbounded snapshot of policy-filtered rows would otherwise reproduce the same "downloaded forever, never re-checked" risk the fingerprint check above already closes for the pull path. Pass `--ttl none` to opt out and keep the snapshot indefinitely; any other explicit `--ttl` (or a fetch from an unpolicied table) behaves as before. Separately, `agnes pull` now prints a hint — naming the exact `agnes snapshot create` command — for any table that drops out of its auto-sync this run because it just flipped to `server_only` while the caller remained authorized (the hint only claims the resulting fetch is "policy-applied" when the manifest actually marks that table with an access policy).
 
+A time-bound rule ([Time-bound rules](#time-bound-rules)) does not change the fingerprint when its bound passes, so a snapshot downloaded before the bound stays readable after it until it expires or is refreshed.
+
 ## `agnes pull` auto-snapshot (#2536, follow-up to #1979)
 
 A policied table can never be plain-distributed — that interlock (above) stays. But a plain `agnes pull` no longer leaves an analyst with nothing for it either, for a `local` or `materialized` policied table (the `server_only` case): the first time it sees no existing local copy, `pull` transparently fetches the caller's own filtered slice via the exact `POST /api/v2/scan` mechanism `agnes snapshot create <table>` uses (no `--select`/`--where` — the policy itself is the filter) and stores it under `user/snapshots/<table>.parquet`, claiming the table's own bare name so `agnes query "SELECT * FROM <table>"` (scope local) just works afterward. It is stamped with the same `SnapshotMeta.policy_fingerprint`/`policy_table_id` a manual `agnes snapshot create` records, so the staleness sweep above treats it identically to a hand-created snapshot on every later pull.
@@ -414,3 +430,34 @@ Two known gaps, both fail-closed (nothing here degrades to leaking unfiltered da
 - [`admin/query-modes.md`](admin/query-modes.md) — `query_mode` and `server_only`, the two states a policied table must be in.
 - [`feature-flags.md`](feature-flags.md) — the `access_policies` flag row and the general feature-flag convention.
 - [`superpowers/specs/2026-08-11-table-access-policies-design.md`](superpowers/specs/2026-08-11-table-access-policies-design.md) — full design: the resolver architecture, the BigQuery transpile, the enforcement ratchet, and the decisions behind each rule above.
+
+
+## Service-app policy writers
+
+An admin can delegate writing a table's policy to one service account in
+**Access policy tables** on the account's page, or with
+`agnes admin service-account policy-tables add <account> <table-id>`.
+The account also needs the `write:access-policies` job right. This delegates
+policy authorship, including the ability to allow every row, without granting
+access to the table's data. Only remote or server-only tables are eligible.
+The PG-only allowance is separate from group and data-package grants.
+
+Jobs use `PUT /api/access-policies/{table_id}` with `{sql, note}` and receive
+`{table_id, updated}`. They cannot clear a policy. The operation shares the
+admin validator, table lock, live probe, revision history and audit path.
+Audit provenance stores the deployment and commit on the run itself, so pruning
+deployment history preserves the version responsible for a policy write.
+A stopped run, revoked allowance, changed app identity or inactive
+account is refused. An allowance added after the run was created is refused,
+even when added before its token was minted; revoking and re-adding it never
+revives that run. Revocation takes the same table lock as a policy write.
+An admin remains responsible for configuring one writing job per table.
+The allowance API and the service account's Access policy tables section are
+available only while `synced_row_rules` is on.
+
+The companion `POST /api/access-policies/context` exposes only synchronization
+times for explicitly named mapping tables and existence/ownership of one
+explicitly named full-access group. It grants neither registry/schema access
+nor group membership access. An external full-access group may exist without
+being owned by the writing account; the synchronization must not change it.
+See [API reference](api-reference.md#access-policy-writer-allowances).

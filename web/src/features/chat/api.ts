@@ -11,6 +11,7 @@ import type { SkillsCatalog } from './slashCommands'
 import type { OpenSocket, Ticket } from './stream'
 
 export type SessionRow = components['schemas']['ChatSessionRow']
+export type ModelChoices = components['schemas']['ChatModelChoices']
 export type TurnStatus = components['schemas']['TurnStatusResponse']
 export type TurnCancel = components['schemas']['TurnCancelResponse']
 export type ThreadView = components['schemas']['ThreadOut']
@@ -51,6 +52,7 @@ const PickerAgentSchema = z.object({
   is_default: z.boolean().nullish(),
   mine: z.boolean().nullish(),
   voice_enabled: z.boolean().nullish(),
+  model: z.string().nullish(),
   owner_name: z.string().nullish(),
   ownership: OwnershipSchema,
   card: z.object({ ownership: OwnershipSchema }).nullish(),
@@ -75,6 +77,7 @@ export const errorCode = (error: unknown): string => {
   if (isRecord(detail)) {
     if (typeof detail.kind === 'string') return detail.kind
     if (typeof detail.code === 'string') return detail.code
+    if (typeof detail.error === 'string') return detail.error
   }
   if (typeof body.error === 'string') return body.error
   return typeof detail === 'string' && !/\s/.test(detail) ? detail : ''
@@ -298,6 +301,15 @@ export const chatApi = (api: ApiClient) => {
     },
     reportWrongAnswer: async (question: string, comment: string): Promise<void> => {
       await call(api.POST('/api/semantic-feedback', { body: { question, comment } }))
+    },
+    models: (): Promise<ModelChoices> => call(api.GET('/api/chat/models')),
+    setModel: async (chatId: string, model: string | null): Promise<void> => {
+      await call(
+        api.PUT('/api/chat/sessions/{chat_id}/model', {
+          params: { path: path(chatId) },
+          body: { model },
+        }),
+      )
     },
     rename: async (chatId: string, title: string): Promise<void> => {
       await call(

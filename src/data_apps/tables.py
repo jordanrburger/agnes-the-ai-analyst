@@ -269,6 +269,11 @@ def source_name_for(app_id: str) -> str:
     return f"data_app_{app_id}"
 
 
+TABLES_FILE_EXPECTED_SHAPE = (
+    '{"tables": {"<table>": {"columns": [{"name": "...", "type": "..."}], "primary_key": ["..."]}}}'
+)
+
+
 def parse_tables_file(raw: str, *, max_bytes: int = 262144) -> dict[str, dict]:
     """Parse an `agnes-config/tables.json` blob's outer shape.
 
@@ -289,12 +294,12 @@ def parse_tables_file(raw: str, *, max_bytes: int = 262144) -> dict[str, dict]:
         raise SchemaError("tables_file_invalid_json", {"error": str(exc)}) from exc
 
     if not isinstance(data, dict) or not isinstance(data.get("tables"), dict):
-        raise SchemaError("tables_file_invalid_shape", {})
+        raise SchemaError("tables_file_invalid_shape", {"expected": TABLES_FILE_EXPECTED_SHAPE})
 
     tables = data["tables"]
     for name, decl in tables.items():
         if not isinstance(name, str) or not isinstance(decl, dict):
-            raise SchemaError("tables_file_invalid_shape", {"table": name})
+            raise SchemaError("tables_file_invalid_shape", {"table": name, "expected": TABLES_FILE_EXPECTED_SHAPE})
     return tables
 
 

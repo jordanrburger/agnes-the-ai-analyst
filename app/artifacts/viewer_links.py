@@ -1,0 +1,170 @@
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from urllib.parse import quote, urlencode
+
+from starlette.datastructures import QueryParams
+from starlette.requests import Request
+
+STAY = "reader"
+ONCE = "once"
+ANCHOR_COOKIE = "pub_anchor"
+MEMBER_COOKIE = "pub_member"
+MEMBER_COOKIE_MAX_AGE = 180 * 24 * 3600
+STAY_COOKIE_PREFIX = "pub_stay_"
+
+_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+_ANCHOR_RE = re.compile(
+    r"^(?:rv-thread-[A-Za-z0-9_-]{1,128}|present(?:=[1-9][0-9]{0,4})?|[A-Za-z][A-Za-z0-9_-]{0,127})$"
+)
+_TAG_KEYS = ("utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content")
+_SPACE_PATH_MAX = 8
+_SPACE_NUMBERS = (("space_position", 0, 10_000_000), ("space_offset", 0, 100_000), ("space_limit", 1, 100))
+_SPACE_QUERY_MAX = 200
+
+
+@dataclass(frozen=True)
+class Place:
+    page_id: str | None = None
+    page_version: int | None = None
+    version: int | None = None
+    comments: bool = False
+    tags: tuple[tuple[str, str], ...] = field(default=())
+    section: str | None = None
+    space: tuple[tuple[str, str], ...] = field(default=())
+
+    def query(self) -> dict[str, str]:
+        out: dict[str, str] = {}
+        if self.page_id:
+            out["page"] = self.page_id
+            if self.page_version:
+                out["page_version"] = str(self.page_version)
+        elif self.version:
+            out["version"] = str(self.version)
+        if self.comments:
+            out["comments"] = "1"
+        out.update(self.tags)
+        out.update(self.space)
+        return out
+
+
+def tags_from(params: Mapping[str, str]) -> tuple[tuple[str, str], ...]:
+    return tuple((key, str(params[key])[:200]) for key in _TAG_KEYS if params.get(key))
+
+
+def _only(params: QueryParams, key: str) -> str | None:
+    values = params.getlist(key)
+    return values[0] if len(values) == 1 else None
+
+
+def space_from(params: QueryParams) -> tuple[tuple[str, str], ...]:
+    space = _only(params, "space")
+    if space is None or not _ID_RE.match(space):
+        return ()
+    out: list[tuple[str, str]] = [("space", space)]
+    path = _only(params, "space_path")
+    if path is not None:
+        trail = path.split(",")
+        if (
+            len(trail) <= _SPACE_PATH_MAX
+            and len(set(trail)) == len(trail)
+            and trail[-1] == space
+            and all(_ID_RE.match(item) for item in trail)
+        ):
+            out.append(("space_path", path))
+    for key, low, high in _SPACE_NUMBERS:
+        value = _only(params, key)
+        if value is not None and value.isascii() and value.isdigit() and len(value) <= 8 and low <= int(value) <= high:
+            out.append((key, str(int(value))))
+    query = _only(params, "space_q")
+    if query is not None and query and len(query) <= _SPACE_QUERY_MAX:
+        out.append(("space_q", query))
+    return tuple(out)
+
+
+def place_from(
+    page: str = "",
+    page_version: str = "",
+    version: str = "",
+    comments: str = "",
+    tags: tuple[tuple[str, str], ...] = (),
+    space: tuple[tuple[str, str], ...] = (),
+) -> Place:
+    def number(value: str) -> int | None:
+        return int(value) if value.isdigit() and 0 < int(value) < 1_000_000 else None
+
+    page_id = page if _ID_RE.match(page or "") else None
+    return Place(
+        page_id=page_id,
+        page_version=number(page_version) if page_id else None,
+        version=None if page_id else number(version),
+        comments=comments == "1",
+        tags=tags,
+        space=space,
+    )
+
+
+def valid_id(value: str) -> bool:
+    return bool(_ID_RE.match(value or ""))
+
+
+def anchor_for(cookie: str, share_id: str) -> str | None:
+    share, _, anchor = (cookie or "").partition(":")
+    return anchor if share == share_id and _ANCHOR_RE.match(anchor) else None
+
+
+def stay_cookie(share_id: str) -> str:
+    return STAY_COOKIE_PREFIX + share_id
+
+
+def printing_once(request: Request) -> bool:
+    return request.query_params.get(STAY) == ONCE
+
+
+def moving_inside_reader(request: Request) -> bool:
+    return (request.headers.get("sec-fetch-site") or "").lower() == "same-origin"
+
+
+def without_stay(request: Request) -> str:
+    query = [(k, v) for k, v in request.query_params.multi_items() if k != STAY]
+    path = request.scope.get("agnes_artifacts_original_path") or request.url.path
+    return path + (f"?{urlencode(query)}" if query else "")
+
+
+def opened_in_tab(request: Request, *, strict: bool = False) -> bool:
+    if request.method != "GET":
+        return False
+    if "text/html" not in (request.headers.get("accept") or "").lower():
+        return False
+    dest = (request.headers.get("sec-fetch-dest") or "").lower()
+    if dest:
+        return dest == "document"
+    return not strict
+
+
+def viewer_url(main_origin: str, artifact_id: str, place: Place) -> str:
+    query = place.query()
+    url = f"{main_origin}/artifacts/{quote(artifact_id, safe='')}" + (f"?{urlencode(query)}" if query else "")
+    return url + (f"#{place.section}" if place.section else "")
+
+
+def probe_url(main_origin: str, share_id: str, place: Place) -> str:
+    return f"{main_origin}/artifacts/open?{urlencode({'share': share_id, **place.query()})}"
+
+
+def reader_url(reader_origin: str, share_id: str, place: Place) -> str:
+    base = f"{reader_origin}/p/{quote(share_id, safe='')}"
+    query: dict[str, str] = {STAY: "1"}
+    if place.page_id:
+        base += f"/pages/{quote(place.page_id, safe='')}"
+        if place.page_version:
+            base += f"/v/{place.page_version}"
+    elif place.comments:
+        base += "/review"
+        if place.version:
+            query["v"] = str(place.version)
+    elif place.version:
+        base += f"/v/{place.version}"
+    return f"{base}?{urlencode({**query, **dict(place.tags), **dict(place.space)})}"

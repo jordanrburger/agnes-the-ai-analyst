@@ -82,6 +82,9 @@ from collections import Counter
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any
 
+import sqlalchemy as sa
+
+from src.db_pg import exceeded_statement_bound
 from src.ingest.embeddings import embed_query, embedding_capability
 from src.repositories import corpus_chunks_repo, corpus_files_repo
 from src.source_links import source_urls_for_files
@@ -225,7 +228,7 @@ class SearchQueryTooBroad(Exception):
     actionable message without re-deriving them.
     """
 
-    def __init__(self, *, cap: int, chunk_count: int, reason: str = "no_usable_term") -> None:
+    def __init__(self, *, cap: int, chunk_count: int | None, reason: str = "no_usable_term") -> None:
         self.cap = cap
         self.chunk_count = chunk_count
         self.reason = reason
@@ -234,7 +237,17 @@ class SearchQueryTooBroad(Exception):
             if reason == "no_usable_term"
             else "the capped candidate scan contained no match for this query"
         )
-        super().__init__(f"{detail} on a {chunk_count}-chunk corpus (cap {cap}) — narrow the query or the collection")
+        corpus = "a corpus too large to count in time" if chunk_count is None else f"a {chunk_count}-chunk corpus"
+        super().__init__(f"{detail} on {corpus} (cap {cap}) — narrow the query or the collection")
+
+
+def _chunk_count_or_none(chunks_repo: Any, scope: ReadScope) -> int | None:
+    try:
+        return int(chunks_repo.count_for_corpora(scope))
+    except sa.exc.OperationalError as exc:
+        if not exceeded_statement_bound(exc):
+            raise
+        return None
 
 
 #: Shared between the 422 (the cap ate the query, either reason above) and
@@ -242,6 +255,12 @@ class SearchQueryTooBroad(Exception):
 #: was still capped) responses — both are the same underlying situation from
 #: the caller's point of view: this search spans more than the server will
 #: rank in one request.
+TIMED_OUT_NOTE = (
+    "This search ran out of time matching passages word by word, so these results come "
+    "from only part of the documents in scope and may be incomplete. Use fewer, more "
+    "distinctive words, or narrow with collection_id or path_prefix."
+)
+
 BROAD_CORPUS_HINT = (
     "This search spans more chunks than a single query can safely rank — narrow it "
     "with collection_id or path_prefix, or use a more specific (less common) query term."
@@ -675,6 +694,7 @@ def apply_filename_fallback(
     *,
     k: int = 10,
     prepare: Any = None,
+    body_unavailable: bool = False,
 ) -> tuple[list[tuple[float, dict[str, Any]]], str, set]:
     """Let file NAMES answer when they explain the question better than any body.
 
@@ -709,7 +729,7 @@ def apply_filename_fallback(
     # passage that explains the whole question but ranked k+1 would otherwise
     # be invisible here and the pass would fire on a partial view.
     # (Devin Review on #1267.)
-    best_body_cover = max((_cover(ch.get("text", "")) for ch in chunks), default=0.0)
+    best_body_cover = 0.0 if body_unavailable else max((_cover(ch.get("text", "")) for ch in chunks), default=0.0)
     if best_body_cover >= _NAME_PASS_BODY_CEILING:
         # Some passage already explains the WHOLE question — no name can beat
         # that, so neither the pass nor whatever `prepare` loads is needed.
@@ -738,7 +758,7 @@ def apply_filename_fallback(
         name_cover = _cover(filename_of(pair[1].get("file_id")) or "")
         if name_cover <= best_body_cover:
             continue
-        if _cover(pair[1].get("text", "")) >= name_cover:
+        if not body_unavailable and _cover(pair[1].get("text", "")) >= name_cover:
             continue
         name_hits.append(pair)
         if len(name_hits) >= k:
@@ -859,7 +879,7 @@ def _search_with_meta(
     still finds a file whose body shares no words with the question.
     """
     if not reaches_collections(scope) or not (query or "").strip():
-        return {"results": [], "truncated": False, "cap": None, "truncated_source": None}
+        return {"results": [], "truncated": False, "cap": None, "truncated_source": None, "timed_out": False}
 
     chunks_repo = corpus_chunks_repo()
     # Two bounds, composed — see the module docstring's "Scale bounds": the
@@ -869,8 +889,16 @@ def _search_with_meta(
     # second ceiling on the same candidate set, so the SQL LIMIT is the
     # smaller of the two. With the defaults the second never binds.
     cap = min(_max_candidate_chunks(), _search_max_chunks())
-    body_chunks = chunks_repo.search_candidates(scope, query, limit=cap, path_prefix=path_prefix)
-    body_capped = len(body_chunks) >= cap
+    try:
+        body_chunks = chunks_repo.search_candidates(scope, query, limit=cap, path_prefix=path_prefix)
+    except sa.exc.OperationalError as exc:
+        if not exceeded_statement_bound(exc):
+            raise
+        body_chunks = []
+        body_timed_out = True
+    else:
+        body_timed_out = bool(getattr(body_chunks, "partial", False))
+    body_capped = len(body_chunks) >= cap or body_timed_out
 
     # Filename-match candidates, kept SEPARATE from `body_chunks` (see the
     # docstring above / `search_by_filename`'s own docstring) — gated on the
@@ -905,7 +933,7 @@ def _search_with_meta(
         # ordinary search — see this class's docstring.
         return SearchQueryTooBroad(
             cap=cap,
-            chunk_count=chunks_repo.count_for_corpora(scope),
+            chunk_count=_chunk_count_or_none(chunks_repo, scope),
             reason=reason,
         )
 
@@ -922,7 +950,7 @@ def _search_with_meta(
             # cap) but kept explicit: a capped scan never leaves by the
             # empty-result door.
             raise _too_broad("capped_no_match")
-        return {"results": [], "truncated": False, "cap": None, "truncated_source": None}
+        return {"results": [], "truncated": False, "cap": None, "truncated_source": None, "timed_out": False}
 
     q_vec = embed_query(query)  # None when the extra is absent or the encode failed
     if q_vec is not None and body_chunks:
@@ -979,7 +1007,14 @@ def _search_with_meta(
     # `_load_pool_names` resolves names for exactly that pool — never an
     # unbounded full corpus listing.
     top, confidence, filename_ids = apply_filename_fallback(
-        fallback_pool, query, _filename, top, confidence, k=k, prepare=_load_pool_names
+        fallback_pool,
+        query,
+        _filename,
+        top,
+        confidence,
+        k=k,
+        prepare=_load_pool_names,
+        body_unavailable=body_timed_out and not body_chunks,
     )
 
     source_urls = source_urls_for_files(scope, (ch.get("file_id") for _score, ch in top))
@@ -1019,6 +1054,7 @@ def _search_with_meta(
         "truncated": truncated,
         "cap": cap if truncated else None,
         "truncated_source": truncated_source,
+        "timed_out": body_timed_out,
     }
 
 

@@ -387,11 +387,9 @@ def test_a_recorded_stop_decides_the_verdict_and_unknown_leaves_it(pg_engine_wit
 
     db_pg.dispose()
 
-    import app.worker.kinds_session_facets as mod
     from app.chat.types import Surface
     from src.repositories import session_facets_repo, users_repo
 
-    monkeypatch.setattr(mod, "switch_value", lambda name: name == "session_analysis_run_end")
     users_repo().create(id="alice-1", email="alice@test.com", name="Alice")
     stopped = _seed_settled_chat(pg_engine_with_schema, "alice@test.com", Surface.WEB)
     unknown = _seed_settled_chat(pg_engine_with_schema, "alice@test.com", Surface.WEB)

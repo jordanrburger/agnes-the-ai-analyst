@@ -11,13 +11,16 @@ import subprocess
 import sys
 import threading
 import time
+import zipfile
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 
+from scripts.ci.shadow_recall import coverage_complete
 from scripts.rc.slack_message import SECTION_LIMIT, escape, message
 from scripts.rc.slack_message import field as slack_field
 
@@ -44,6 +47,8 @@ WORKFLOW_NAME_LIMIT = 60
 CI_WORKFLOW_PATH = ".github/workflows/ci.yml"
 QUEUE_EVENT = "merge_group"
 NIGHTLY_EVENT = "schedule"
+TEST_JOB_SET_FILE = Path(__file__).with_name("test_job_set.json")
+BUCKET_ORDER = ("pr", "merge_queue", "post_merge")
 MATRIX_SUFFIX = re.compile(r"\s*\(.*\)$")
 CORES = re.compile(r"(\d+)[- ]?cores?", re.IGNORECASE)
 HOSTED_RUNNER_GROUP = "GitHub Actions"
@@ -72,6 +77,7 @@ class Run:
     created: datetime
     started: datetime | None
     updated: datetime | None
+    branch: str = ""
 
     @property
     def stratum(self) -> tuple[str, str, str]:
@@ -106,6 +112,8 @@ class Aggregate:
     by_workflow: dict[str, list[float]] = field(default_factory=lambda: defaultdict(lambda: [0.0, 0.0]))
     by_event: dict[str, list[float]] = field(default_factory=lambda: defaultdict(lambda: [0.0, 0.0]))
     by_job: dict[str, list[float]] = field(default_factory=lambda: defaultdict(lambda: [0.0, 0.0]))
+    test_minutes: dict[str, float] = field(default_factory=lambda: defaultdict(float))
+    test_exact: dict[str, int] = field(default_factory=lambda: defaultdict(int))
 
 
 def runner_rate(labels: list[str]) -> float:
@@ -179,6 +187,16 @@ def gh_call(command: list[str], counter: list[int] | None) -> str:
     raise CostError(f"{' '.join(command[:4])} failed: {stderr}")
 
 
+def gh_bytes(args: list[str], counter: list[int] | None) -> bytes:
+    result = subprocess.run(["gh", "api", *args], capture_output=True, check=False)
+    if counter is not None:
+        with COUNTER_LOCK:
+            counter[0] += 1
+    if result.returncode != 0:
+        raise CostError(f"gh api {args[0][:60]} failed: {result.stderr.decode(errors='replace').strip()[:200]}")
+    return result.stdout
+
+
 def gh_json(args: list[str], counter: list[int] | None = None) -> Any:
     out = gh_call(["gh", "api", *args], counter)
     return json.loads(out) if out.strip() else None
@@ -200,6 +218,7 @@ def to_run(item: dict[str, Any]) -> Run:
         created=parse_time(item["created_at"]),
         started=parse_time(item["run_started_at"]) if item.get("run_started_at") else None,
         updated=parse_time(item["updated_at"]) if item.get("updated_at") else None,
+        branch=item.get("head_branch") or "",
     )
 
 
@@ -322,12 +341,19 @@ def pick_sample(
     weights: dict[tuple[str, str, str], float] = {}
     if needed <= budget:
         return list(runs), weights, 0
+    mandatory = {run.id for run in runs if run.path == CI_WORKFLOW_PATH and uncached_attempts(run, cache) > 0}
+    mandatory_needed = sum(uncached_attempts(run, cache) for run in runs if run.id in mandatory)
+    if mandatory_needed > budget:
+        mandatory = set()
+        mandatory_needed = 0
     strata: dict[tuple[str, str, str], list[Run]] = defaultdict(list)
     for run in runs:
-        if uncached_attempts(run, cache) > 0:
+        if uncached_attempts(run, cache) > 0 and run.id not in mandatory:
             strata[run.stratum].append(run)
     sizes = {key: sum(run_size(run) for run in members) for key, members in strata.items()}
-    slots = allocate_slots(sizes, {key: len(members) for key, members in strata.items()}, max(budget, 0))
+    slots = allocate_slots(
+        sizes, {key: len(members) for key, members in strata.items()}, max(budget - mandatory_needed, 0)
+    )
     chosen: set[int] = set()
     unsampled = 0
     for stratum, members in strata.items():
@@ -340,7 +366,7 @@ def pick_sample(
         picked = [members[min(int(i * step + step / 2), len(members) - 1)] for i in range(want)]
         chosen.update(run.id for run in picked)
         weights[stratum] = sizes[stratum] / sum(run_size(run) for run in picked)
-    kept = [run for run in runs if uncached_attempts(run, cache) == 0 or run.id in chosen]
+    kept = [run for run in runs if uncached_attempts(run, cache) == 0 or run.id in chosen or run.id in mandatory]
     return kept, weights, unsampled
 
 
@@ -371,7 +397,9 @@ def aggregate(
     jobs_by_run: dict[int, list[JobCost]],
     weights: dict[tuple[str, str, str], float],
     cache_hit: set[int],
+    job_set: dict[str, Any] | None = None,
 ) -> Aggregate:
+    job_set = load_job_set() if job_set is None else job_set
     agg = Aggregate()
     sampled_runs: dict[tuple[str, str, str], list[Run]] = defaultdict(list)
     for run in runs:
@@ -380,8 +408,13 @@ def aggregate(
             if weight != 1.0:
                 agg.sampled = True
             sampled_runs[run.stratum].append(run)
+            bucket = suite_bucket(run, job_set)
+            if bucket and weight == 1.0:
+                agg.test_exact[bucket] += 1
             for job in jobs_by_run[run.id]:
                 minutes = job.minutes * weight
+                if bucket and job_group(job.name) in job_set["jobs"]:
+                    agg.test_minutes[bucket] += minutes
                 dollars = job.dollars * weight
                 agg.minutes += minutes
                 agg.dollars += dollars
@@ -396,6 +429,93 @@ def aggregate(
                     table[key][1] += dollars
     agg.runs = len(runs)
     return agg
+
+
+def load_job_set() -> dict[str, Any]:
+    data = json.loads(TEST_JOB_SET_FILE.read_text(encoding="utf-8"))
+    data["jobs"] = frozenset(data["jobs"])
+    return data
+
+
+def suite_bucket(run: Run, job_set: dict[str, Any]) -> str | None:
+    if run.path != job_set["workflow_path"]:
+        return None
+    post = job_set["post_merge"]
+    if run.event in post["events"]:
+        return post["bucket"] if run.branch == post["branch"] else None
+    return job_set["buckets"].get(run.event)
+
+
+def suite_run_counts(runs: list[Run], job_set: dict[str, Any]) -> dict[str, int]:
+    counts = {bucket: 0 for bucket in BUCKET_ORDER}
+    for run in runs:
+        bucket = suite_bucket(run, job_set)
+        if bucket and run.conclusion:
+            counts[bucket] += 1
+    return counts
+
+
+def suite_minutes_summary(
+    current: Aggregate, runs: list[Run], merged: int | None, job_set: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    job_set = load_job_set() if job_set is None else job_set
+    minutes = {bucket: round(current.test_minutes.get(bucket, 0.0)) for bucket in BUCKET_ORDER}
+    total = sum(minutes.values())
+    per_pr = {bucket: round(value / merged, 1) if merged else None for bucket, value in minutes.items()}
+    return {
+        "minutes": {**minutes, "total": total},
+        "runs": suite_run_counts(runs, job_set),
+        "runs_counted_exactly": {bucket: current.test_exact.get(bucket, 0) for bucket in BUCKET_ORDER},
+        "per_merged_pr": {**per_pr, "total": round(total / merged, 1) if merged else None},
+        "jobs": sorted(job_set["jobs"]),
+    }
+
+
+def selector_recall(data: dict[str, Any], pr_selector: str) -> dict[str, Any] | None:
+    if pr_selector != "coverage":
+        return data["overall"]
+    section = data.get("coverage_selector")
+    if not section or not coverage_complete(section) or "pr_lane" not in section:
+        return None
+    if section["defect_runs_evaluated"] != section["defect_runs"]:
+        return None
+    return section["pr_lane"]["overall"]
+
+
+def latest_recall(pr_selector: str, counter: list[int] | None = None) -> dict[str, Any] | None:
+    config = load_job_set()["recall"]
+    try:
+        runs = gh_json(
+            [
+                f"repos/{{owner}}/{{repo}}/actions/workflows/{config['workflow']}/runs"
+                "?status=success&branch=main&per_page=1&exclude_pull_requests=true"
+            ],
+            counter,
+        )["workflow_runs"]
+        if not runs:
+            return None
+        artifacts = gh_json(
+            [f"repos/{{owner}}/{{repo}}/actions/runs/{runs[0]['id']}/artifacts?name={config['artifact']}"], counter
+        )["artifacts"]
+        usable = [a for a in artifacts if not a.get("expired")]
+        if not usable:
+            return None
+        raw = gh_bytes([f"repos/{{owner}}/{{repo}}/actions/artifacts/{usable[0]['id']}/zip"], counter)
+        with zipfile.ZipFile(BytesIO(raw)) as archive:
+            data = json.loads(archive.read(config["file"]))
+        overall = selector_recall(data, pr_selector)
+        if overall is None:
+            return None
+        return {
+            "selector": "coverage" if pr_selector == "coverage" else "impacted",
+            "change_level": overall["change_level_recall"],
+            "test_level": overall["test_level_recall"],
+            "runs_replayed": overall["runs_replayed"],
+            "window_days": data.get("window_days"),
+            "date": (data.get("generated_at") or runs[0]["created_at"])[:10],
+        }
+    except (CostError, KeyError, ValueError, zipfile.BadZipFile, IndexError, TypeError):
+        return None
 
 
 def run_rate(dollars: float, days: float) -> float:
@@ -566,6 +686,8 @@ def build_report(
     notes: list[str],
     sampled_note: str | None,
     ended: datetime,
+    tests: dict[str, Any] | None = None,
+    recall: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     rate = run_rate(current.dollars, days)
     prev_rate = run_rate(previous["dollars"], days)
@@ -594,6 +716,8 @@ def build_report(
         "top_jobs": [list(row) for row in top_table(current.by_job, TOP_JOBS)],
         "quality": quality(runs_now),
         "previous_quality": previous["quality"],
+        "test_minutes": tests,
+        "recall": recall,
         "sampled": current.sampled or previous["sampled"],
         "sampled_note": sampled_note,
         "requests_used": requests_used,
@@ -607,6 +731,46 @@ def fmt_pct(value: float | None) -> str:
 
 def fmt_num(value: float | None, suffix: str = "") -> str:
     return "n/a" if value is None else f"{value:.1f}{suffix}"
+
+
+BUCKET_LABELS = {"pr": "PR", "merge_queue": "merge queue", "post_merge": "post-merge", "total": "total"}
+
+
+def suite_minutes_text(report: dict[str, Any]) -> str | None:
+    tests = report.get("test_minutes")
+    if not tests:
+        return None
+    merged = report["merged_prs"]
+    per_pr = tests["per_merged_pr"]
+    if merged is None:
+        head = "n/a per merged PR (merged PR count unavailable)"
+    elif not merged:
+        head = "n/a per merged PR (no merged PRs)"
+    else:
+        head = f"{per_pr['total']:,.0f} per merged PR"
+    parts = ", ".join(
+        f"{BUCKET_LABELS[bucket]} {tests['minutes'][bucket]:,} min ({tests['runs'][bucket]} runs)"
+        for bucket in BUCKET_ORDER
+    )
+    count = "n/a" if merged is None else f"{merged}"
+    runs_total = sum(tests["runs"].values())
+    exact_total = sum(tests.get("runs_counted_exactly", {}).values())
+    basis = (
+        "every run counted from its jobs"
+        if exact_total == runs_total
+        else f"estimate: {exact_total} of {runs_total} runs counted from their jobs, the rest extrapolated or missing"
+    )
+    return f"Test job-minutes: {head}; {tests['minutes']['total']:,} min over {count} merged PRs. {parts} ({basis})"
+
+
+def recall_text(report: dict[str, Any]) -> str:
+    recall = report.get("recall")
+    if not recall:
+        return "Selection recall: not available (no complete weekly recall report for the active PR selector)"
+    return (
+        f"Selection recall, {recall['selector']} selector (weekly, {recall['date']}): change-level {fmt_pct(recall['change_level'])}, "
+        f"test-level {fmt_pct(recall['test_level'])}, {recall['runs_replayed']} runs replayed"
+    )
 
 
 def render_table(title: str, rows: list[list[Any]], total_dollars: float) -> list[str]:
@@ -645,6 +809,10 @@ def render_markdown(report: dict[str, Any], test_level_text: str) -> str:
         f"- Workflow runs: {report['runs']:,} (previous {report['previous_runs']:,}); merged PRs: {merged}; "
         + f"runs per merged PR: {fmt_num(report['runs_per_merged_pr'])}; dollars per merged PR: {per_pr_text}"
     )
+    tests_line = suite_minutes_text(report)
+    if tests_line:
+        lines.append(f"- {tests_line}")
+        lines.append(f"- {recall_text(report)}")
     if report["sampled"]:
         lines.append(f"- **Sampled**: {report['sampled_note']}")
     lines.append("")
@@ -759,6 +927,11 @@ def slack_payload(
         ]
     )
     sections = [slack_field("Top cost drivers", drivers), slack_field("Quality", quality_lines)]
+    tests_line = suite_minutes_text(report)
+    if tests_line:
+        sections.insert(
+            1, slack_field("Test cost per merged PR", f"{escape(tests_line)}\n{escape(recall_text(report))}")
+        )
     if report["notes"]:
         headline += " (figures incomplete)"
         listed = [f"• {escape(note)}" for note in report["notes"]]
@@ -776,6 +949,8 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     )
     parser.add_argument("--days", type=int, default=DEFAULT_WINDOW_DAYS)
     parser.add_argument("--budget", type=float, default=float(os.environ.get("CI_MONTHLY_BUDGET_USD") or 3000))
+    parser.add_argument("--pr-selector", default="", help="the PR_SELECTION repository variable; coverage or impacted")
+    parser.add_argument("--until", type=date.fromisoformat, default=None, help="end of the window, UTC date, exclusive")
     parser.add_argument("--max-requests", type=int, default=DEFAULT_REQUEST_BUDGET)
     parser.add_argument("--cache-dir", type=Path, default=None)
     parser.add_argument("--org", default=None)
@@ -812,6 +987,8 @@ def main(argv: list[str] | None = None) -> int:
     notes: list[str] = []
     today = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
     window_end = today - timedelta(days=SETTLE_DAYS)
+    if args.until:
+        window_end = datetime(args.until.year, args.until.month, args.until.day, tzinfo=UTC)
     boundary = window_end - timedelta(days=args.days)
     earliest = boundary - timedelta(days=args.days)
     cache = JobCache(args.cache_dir)
@@ -842,6 +1019,8 @@ def main(argv: list[str] | None = None) -> int:
             previous = previous_window(earlier, runs_prev, merged_prs(earliest, boundary, repo, counter))
         org = args.org or repo.split("/")[0]
         billing = billing_cost(org, repo.split("/")[1], boundary, window_end)
+        tests = suite_minutes_summary(current, runs_now, merged_now)
+        recall = latest_recall(args.pr_selector, counter)
     except CostError as exc:
         print(f"actions_cost: {exc}", file=sys.stderr)
         return 1
@@ -857,6 +1036,8 @@ def main(argv: list[str] | None = None) -> int:
         notes,
         sampled_note,
         window_end,
+        tests,
+        recall,
     )
     markdown = render_markdown(report, test_level_text())
     print(markdown)

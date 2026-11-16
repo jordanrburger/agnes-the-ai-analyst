@@ -10,7 +10,14 @@ import {
   type StatusMarkProps,
 } from '../../patterns'
 import type { AdminAppRow } from './api'
+import { identityKind, type IdentityKind } from '../data-app-detail/identityCopy'
 import { pluralize } from '../../patterns/pluralize'
+
+const IDENTITY_WORDS: Record<IdentityKind, string> = {
+  owner: 'owner',
+  viewer: 'viewer',
+  service_account: 'service account',
+}
 
 export const ORDERINGS: IndexOrdering<AdminAppRow>[] = [
   {
@@ -31,6 +38,7 @@ export const ORDERINGS: IndexOrdering<AdminAppRow>[] = [
 ]
 
 export function stateWord(row: AdminAppRow): string {
+  if (row.trashed_at) return 'in trash'
   return row.kind === 'linked' ? 'linked' : row.state
 }
 
@@ -55,6 +63,7 @@ const HOSTED_MARK: Partial<Record<string, StatusMarkProps>> = {
 function StateCell({ row }: { row: AdminAppRow }) {
   const context = useRouter().options.context as { bootstrap?: Bootstrap } | undefined
   const marks = context?.bootstrap?.switches?.admin_apps_status_marks === true
+  if (row.trashed_at) return <StatusMark tone="stopped" label="In trash" />
   const mark = marks && row.kind === 'hosted' ? HOSTED_MARK[row.state] : undefined
   if (mark) return <StatusMark {...mark} />
   if (row.kind === 'hosted' && row.state === 'error') return <StatusMark tone="failed" />
@@ -115,5 +124,9 @@ export const COLUMNS: Column<AdminAppRow>[] = [
     headTitle: 'Total opens / people who opened it',
     cell: (row) => <OpensCell row={row} />,
   },
-  { id: 'identity', header: 'Data identity', cell: (row) => row.data_identity },
+  {
+    id: 'identity',
+    header: 'Data identity',
+    cell: (row) => IDENTITY_WORDS[identityKind(row.data_identity)],
+  },
 ]

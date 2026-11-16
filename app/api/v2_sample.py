@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import math
 import time
@@ -16,17 +17,18 @@ from app.auth.dependencies import _get_db, get_current_user
 from connectors.bigquery.access import BqAccess, BqAccessError, BqQueryTimeout, get_bq_access
 from connectors.bigquery.labels import job_labels_for
 from src.access_policy import (
+    PoliciedRelation,
     PolicyError,
     PolicyIdentityUnresolvable,
     assert_unique_output_columns,
     policied_from_sql,
     policied_relation,
-    policy_cache_identity,
+    policy_mapping_statuses,
     row_scope_payload,
 )
-from src.access_policy_udf import register_policy_udfs
+from src.access_policy_time import has_future_bound
 from src.audit_helpers import client_kind_from_user, identity_for_audit
-from src.db import _open_duckdb
+from src.db import _open_duckdb, get_analytics_db_readonly
 from src.query_error_hints import without_catalog_suggestion
 from src.rbac import can_access_table
 from src.repositories import (
@@ -385,8 +387,8 @@ def _fetch_policied_remote_view_sample(table_id: str, row: dict, n: int, user) -
                 f"SELECT * FROM {quote_ident(view_name)} LIMIT {int(n)}", user
             )
             assert_policied_reads_unique(conn, policied_ids, user)
-        except PolicyIdentityUnresolvable:
-            raise HTTPException(status_code=403, detail={"reason": "policy_identity_unresolvable"})
+        except PolicyIdentityUnresolvable as identity_exc:
+            raise HTTPException(status_code=403, detail=identity_exc.detail())
         except PolicyError as exc:
             raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
         try:
@@ -438,6 +440,12 @@ def _sample_is_cacheable(
     if (source_type or "").lower() == "bigquery":
         return True
     return query_mode != "remote"
+
+
+def _policied_sample_key(table_id: str, n: int, relation: PoliciedRelation) -> str:
+    params = sorted((k, tuple(sorted(v)) if isinstance(v, list) else v) for k, v in relation.params.items())
+    digest = hashlib.sha256(repr((relation.policied, relation.relation_sql, params)).encode()).hexdigest()
+    return f"{table_id}|{n}|policy:{digest}"
 
 
 def build_sample(
@@ -573,8 +581,8 @@ def build_sample(
             # has none of those today), not just a mechanical swap.
             try:
                 bq_relation = policied_relation(table_id, user)
-            except PolicyIdentityUnresolvable:
-                raise HTTPException(status_code=403, detail={"reason": "policy_identity_unresolvable"})
+            except PolicyIdentityUnresolvable as identity_exc:
+                raise HTTPException(status_code=403, detail=identity_exc.detail())
             except PolicyError as exc:
                 raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
             if bq_relation.policied:
@@ -609,8 +617,8 @@ def build_sample(
             # rows. Admin bypass preserved — `policied_relation` decides.
             try:
                 remote_relation = policied_relation(table_id, user)
-            except PolicyIdentityUnresolvable:
-                raise HTTPException(status_code=403, detail={"reason": "policy_identity_unresolvable"})
+            except PolicyIdentityUnresolvable as identity_exc:
+                raise HTTPException(status_code=403, detail=identity_exc.detail())
             except PolicyError as exc:
                 raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
             if remote_relation.policied:
@@ -650,16 +658,10 @@ def build_sample(
             # alone, a recorded failure never surfaced for a slugified row.
             raise TableNotSyncedError(table_id, _not_synced_detail(table_id, registry_name=row.get("name")))
 
-        # Table access policies (§5): this connection is a throwaway
-        # :memory: DB with nothing but the parquet attached — no analytics
-        # catalog, so the policy body's own `FROM <name>` has nothing to
-        # bind against unless we wrap it. Resolve first; the inert (not
-        # policied) branch below stays byte-identical to the pre-existing
-        # code.
         try:
             relation = policied_relation(table_id, user)
-        except PolicyIdentityUnresolvable:
-            raise HTTPException(status_code=403, detail={"reason": "policy_identity_unresolvable"})
+        except PolicyIdentityUnresolvable as identity_exc:
+            raise HTTPException(status_code=403, detail=identity_exc.detail())
         except PolicyError as exc:
             raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
 
@@ -670,18 +672,18 @@ def build_sample(
         if relation.policied:
             assert_no_empty_policy_mapping(table_id=relation.table_id, row=row)
 
-        if has_access_policy:
-            # Task 12 (§9): re-key on the caller's identity now that
-            # identity resolution has actually run — covers BOTH the
-            # genuinely-filtered case AND the admin-bypass one (a policied
-            # table with `relation.policied=False` for an admin must still
-            # not be cached under the same key a non-admin's filtered
-            # slice would read from). Re-check the cache now that the real
-            # key is known — a hit skips the DuckDB read below entirely —
-            # and write under the SAME key at the bottom.
-            cache_key = f"{table_id}|{n}|policy:{policy_cache_identity(user, table_id=table_id)!r}"
-            cacheable = True
-            cached = _sample_cache.get(cache_key)
+        if has_access_policy or relation.policied:
+            cache_key = _policied_sample_key(table_id, n, relation)
+            cacheable = not (
+                relation.policied
+                and (
+                    has_future_bound(relation.relation_sql)
+                    or policy_mapping_statuses(
+                        relation.relation_sql, table_id=relation.table_id, table_name=relation.name
+                    )
+                )
+            )
+            cached = _sample_cache.get(cache_key) if cacheable else None
             if cached is not None:
                 return cached
 
@@ -691,16 +693,9 @@ def build_sample(
         if relation.policied:
             row_scope = row_scope_payload([relation.table_id])
 
-        c = _open_duckdb(":memory:")
+        c = get_analytics_db_readonly() if relation.policied else _open_duckdb(":memory:")
         try:
             if relation.policied:
-                # `agnes_hmac` (the `pseudonymize_keyed` mask) is registered
-                # by Agnes on the connection a policy body runs on. This
-                # throwaway :memory: DB is one of them -- it is NOT
-                # `get_analytics_db_readonly()`, whose registration covers
-                # /api/query -- so without this the mask would 500 here (fail
-                # closed, but broken) on a table it serves correctly elsewhere.
-                register_policy_udfs(c)
                 # The parquet path is server-resolved, never user input, so
                 # it is safe to splice as an escaped literal — it must NOT
                 # be a `?` placeholder: the policy binds named `$user_*`
@@ -851,12 +846,9 @@ def sample(
         if isinstance(exc, FileNotFoundError):
             raise HTTPException(status_code=404, detail=f"table {table_id!r} not found")
         if isinstance(exc, PermissionError):
-            from src.rbac import table_not_in_stack_message
+            from src.rbac import deny_table
 
-            raise HTTPException(
-                status_code=403,
-                detail=table_not_in_stack_message(table_id, user),
-            )
+            raise deny_table(user, table_id, surface="catalog.sample")
         if isinstance(exc, ValueError):
             raise HTTPException(
                 status_code=400,

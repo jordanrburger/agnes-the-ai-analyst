@@ -175,7 +175,7 @@ def test_every_alert_site_writes_a_marker_with_a_stable_slug():
     )
 
     calls = re.findall(r'^\s*.*\badd "(?P<msg>[^"]+)"(?P<rest>[^\n]*)$', sh, re.MULTILINE)
-    assert len(calls) == 15, f"expected 15 alert sites, found {len(calls)}"
+    assert len(calls) == 16, f"expected 16 alert sites, found {len(calls)}"
     slugs = set()
     for msg, rest in calls:
         slug = rest.strip()
@@ -198,6 +198,7 @@ def test_every_alert_site_writes_a_marker_with_a_stable_slug():
         "scheduler",
         "disk",
         "job-failed",
+        "disk-grow",
     }
     # The two CONTAINER alerts share an anti-spam prefix but are materially
     # different incidents: one replica missing vs the whole project gone.

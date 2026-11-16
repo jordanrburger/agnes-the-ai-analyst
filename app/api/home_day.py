@@ -8,6 +8,7 @@ from typing import Any, Literal, NamedTuple
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 from app.api.home_layout import _require_home_dashboard
@@ -38,7 +39,9 @@ LINEAR_HOME = "https://linear.app"
 FALLBACK_URL: dict[str, str] = {"meetings": CALENDAR_URL, "tasks": LINEAR_HOME}
 LINEAR_URL = re.compile(r"^(https://linear\.app/[^/]+)/")
 LINE_BREAK = re.compile(r"<(?:br|/?p|/?div|/?li)\b[^>]*>", re.IGNORECASE)
-TAG = re.compile(r"</?(?:a|b|i|u|em|strong|span|font|ul|ol|li|p|div|br|h[1-6]|code|pre|blockquote)\b[^>]*>", re.IGNORECASE)
+TAG = re.compile(
+    r"</?(?:a|b|i|u|em|strong|span|font|ul|ol|li|p|div|br|h[1-6]|code|pre|blockquote)\b[^>]*>", re.IGNORECASE
+)
 
 DESCRIPTION_MAX = 1500
 ATTENDEES_MAX = 20
@@ -456,7 +459,7 @@ async def get_day(
 
 
 async def day_feed(kind: str, request: Request, user: dict, zone: ZoneInfo | None, fresh: bool = False) -> DayFeed:
-    target = _target(user, kind)
+    target = await run_in_threadpool(_target, user, kind)
     key = f"{user['id']}|{kind}|{zone.key if zone else ''}|{_today(zone).isoformat()}"
     if isinstance(target, DayFeed):
         _cache.invalidate(key)
@@ -608,13 +611,13 @@ async def _issue_call(tool: dict, arguments: dict, request: Request, user: dict)
 
 
 async def read_issue(key: str, request: Request, user: dict) -> LinearIssueDetail:
-    target = _target(user, "tasks")
+    target = await run_in_threadpool(_target, user, "tasks")
     if isinstance(target, DayFeed):
         return LinearIssueDetail(state="unavailable" if target.state == "unavailable" else target.state)
-    get_tool = _named_tool(target.source, "get_issue", user)
+    get_tool = await run_in_threadpool(_named_tool, target.source, "get_issue", user)
     if get_tool is None:
         return LinearIssueDetail(state="unavailable")
-    comment_tool = _named_tool(target.source, "list_comments", user)
+    comment_tool = await run_in_threadpool(_named_tool, target.source, "list_comments", user)
     try:
         issue = await _issue_call(get_tool, {"id": key, "includeRelations": True}, request, user)
     except HTTPException as exc:
@@ -649,10 +652,11 @@ async def get_issue_detail(
     if not ISSUE_KEY.fullmatch(key):
         raise HTTPException(status_code=422, detail={"error": "invalid_issue_key"})
     cache_key = f"{user['id']}|{key.upper()}"
-    if isinstance(target := _target(user, "tasks"), DayFeed):
+    target = await run_in_threadpool(_target, user, "tasks")
+    if isinstance(target, DayFeed):
         _issue_cache.invalidate(cache_key)
         return LinearIssueDetail(state=target.state)
-    if _named_tool(target.source, "get_issue", user) is None:
+    if await run_in_threadpool(_named_tool, target.source, "get_issue", user) is None:
         _issue_cache.invalidate(cache_key)
         return LinearIssueDetail(state="unavailable")
     if not fresh and (cached := _issue_cache.get(cache_key)) is not None:

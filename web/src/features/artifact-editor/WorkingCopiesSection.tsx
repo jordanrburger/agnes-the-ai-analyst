@@ -85,6 +85,7 @@ export function WorkingCopiesSection({ client }: { client: ApiClient }) {
   const queryClient = useQueryClient()
   const [asking, setAsking] = useState<WorkingCopySummary | null>(null)
   const [showAll, setShowAll] = useState(false)
+  const [expanded, setExpanded] = useState(false)
   const [term, setTerm] = useState('')
   const list = useMyWorkingCopies(client)
   const remove = useMutation({
@@ -109,96 +110,124 @@ export function WorkingCopiesSection({ client }: { client: ApiClient }) {
       aria-labelledby="working-copies-heading"
       style={{
         margin: '0 0 16px',
-        padding: '12px 16px',
+        padding: '6px 8px 6px 16px',
         borderRadius: 'var(--ds-radius-md)',
         background: 'var(--ds-surface-sunken)',
       }}
     >
-      <h2 id="working-copies-heading" style={{ margin: 0, fontSize: 15, fontWeight: 600 }}>
-        Open in the editor, not published
-      </h2>
-      <p style={{ margin: '2px 0 8px', fontSize: 13, color: 'var(--ds-text-muted)' }}>
-        Changes you made in the editor. Nobody else sees them until you publish.
-      </p>
-      {(all.length > QUICK_FILTER_THRESHOLD || list.hasNextPage) && (
-        <div style={{ margin: '0 0 8px' }}>
-          <ListSearch
-            count={all.length}
-            noun={{ one: 'working copy', other: 'working copies' }}
-            value={term}
-            onChange={setTerm}
-          />
-        </div>
-      )}
-      {filtering && rows.length === 0 && (
-        <p style={{ margin: '0 0 8px', fontSize: 13, color: 'var(--ds-text-muted)' }}>
-          No working copy matches. Clear the search to see them all.
-        </p>
-      )}
-      <div style={{ display: 'grid', gap: 4 }}>
-        {shown.map((row) => (
-          <ListRow
-            key={row.id}
-            interactive={false}
-            title={
-              row.access_lost
-                ? 'Working copy of an artifact you can no longer open'
-                : row.title || 'Untitled document'
-            }
-            sub={row.access_lost ? 'Only deleting is possible' : copyDetail(row)}
-            action={
-              <span style={{ display: 'flex', gap: 8 }}>
-                {!row.access_lost && (
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="small"
-                    onClick={() => window.location.assign(editorPath(row.id))}
-                  >
-                    Open
-                  </Button>
-                )}
-                <Button
-                  type="button"
-                  variant="invisible"
-                  size="small"
-                  onClick={() => setAsking(row)}
-                >
-                  Discard
-                </Button>
-              </span>
-            }
-          />
-        ))}
-      </div>
-      {list.hasNextPage && (
-        <Button
-          type="button"
-          variant="secondary"
-          size="small"
-          disabled={list.isFetchingNextPage}
-          onClick={() => void list.fetchNextPage()}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+        <h2
+          id="working-copies-heading"
+          style={{ margin: 0, fontSize: 14, fontWeight: 600, whiteSpace: 'nowrap' }}
         >
-          {list.isFetchingNextPage
-            ? 'Loading…'
-            : list.isFetchNextPageError
-              ? 'Could not load the rest. Retry'
-              : 'Load more'}
-        </Button>
-      )}
-      {!filtering && rows.length > VISIBLE && (
+          Unpublished changes
+        </h2>
+        <span
+          style={{
+            flex: '1 1 auto',
+            minWidth: 0,
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
+            fontSize: 13,
+            color: 'var(--ds-text-muted)',
+          }}
+        >
+          {`${expanded ? 'Made in the editor. Only you see them until you publish.' : `${all.length}${list.hasNextPage ? '+' : ''} in the editor: ${all.map((row) => (row.access_lost ? 'an artifact you can no longer open' : row.title || 'Untitled document')).join(', ')}`}`}
+        </span>
         <Button
           type="button"
           variant="invisible"
           size="small"
-          onClick={() => setShowAll((all) => !all)}
+          aria-expanded={expanded}
+          aria-controls="working-copies-list"
+          aria-label={expanded ? 'Hide unpublished changes' : 'Show unpublished changes'}
+          onClick={() => setExpanded((v) => !v)}
         >
-          {showAll ? 'Show fewer' : `Show all ${rows.length}`}
+          {expanded ? 'Hide' : 'Show'}
         </Button>
-      )}
+      </div>
+      <div id="working-copies-list" hidden={!expanded} style={{ padding: '4px 0 6px' }}>
+        {(all.length > QUICK_FILTER_THRESHOLD || list.hasNextPage) && (
+          <div style={{ margin: '0 0 8px' }}>
+            <ListSearch
+              count={all.length}
+              noun={{ one: 'working copy', other: 'working copies' }}
+              value={term}
+              onChange={setTerm}
+            />
+          </div>
+        )}
+        {filtering && rows.length === 0 && (
+          <p style={{ margin: '0 0 8px', fontSize: 13, color: 'var(--ds-text-muted)' }}>
+            No working copy matches. Clear the search to see them all.
+          </p>
+        )}
+        <div style={{ display: 'grid', gap: 4 }}>
+          {shown.map((row) => (
+            <ListRow
+              key={row.id}
+              interactive={false}
+              title={
+                row.access_lost
+                  ? 'Working copy of an artifact you can no longer open'
+                  : row.title || 'Untitled document'
+              }
+              sub={row.access_lost ? 'Only deleting is possible' : copyDetail(row)}
+              action={
+                <span style={{ display: 'flex', gap: 8 }}>
+                  {!row.access_lost && (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="small"
+                      onClick={() => window.location.assign(editorPath(row.id))}
+                    >
+                      Open
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    variant="invisible"
+                    size="small"
+                    onClick={() => setAsking(row)}
+                  >
+                    Discard
+                  </Button>
+                </span>
+              }
+            />
+          ))}
+        </div>
+        {list.hasNextPage && (
+          <Button
+            type="button"
+            variant="secondary"
+            size="small"
+            disabled={list.isFetchingNextPage}
+            onClick={() => void list.fetchNextPage()}
+          >
+            {list.isFetchingNextPage
+              ? 'Loading…'
+              : list.isFetchNextPageError
+                ? 'Could not load the rest. Retry'
+                : 'Load more'}
+          </Button>
+        )}
+        {!filtering && rows.length > VISIBLE && (
+          <Button
+            type="button"
+            variant="invisible"
+            size="small"
+            onClick={() => setShowAll((all) => !all)}
+          >
+            {showAll ? 'Show fewer' : `Show all ${rows.length}`}
+          </Button>
+        )}
+      </div>
       <ConfirmAction
         open={asking !== null}
-        title="Discard this working copy?"
+        title="Discard your unpublished changes?"
         body={discardBody(asking?.pending_pages ?? 0)}
         confirmLabel="Discard"
         busyLabel="Discarding…"

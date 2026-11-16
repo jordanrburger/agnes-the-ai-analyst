@@ -134,7 +134,20 @@
     return b;
   }
 
+  var quiet = /[?&]pill=0(?:&|$)/.test(window.location.search || "");
+
+  function reportCount() {
+    if (!window.parent || window.parent === window) return;
+    try {
+      window.parent.postMessage({ type: "agnes-embed-diff-count", count: state.marked.length }, "*");
+    } catch (e) {}
+  }
+
   function renderPill() {
+    if (quiet) {
+      reportCount();
+      return;
+    }
     if (!state.pill) {
       state.pill = document.createElement("div");
       state.pill.className = "agnes-diff-pill";
@@ -210,6 +223,11 @@
       { passive: true }
     );
     window.addEventListener("message", function (e) {
+      if (e.source === window.parent && e.data && e.data.type === "agnes-embed-diff-step") {
+        if (e.data.dir === -1) focusAt(state.index < 0 ? state.marked.length - 1 : state.index - 1);
+        else focusAt(state.index + 1);
+        return;
+      }
       if (e.source !== window.parent || !e.data || e.data.type !== "agnes-embed-scroll-to") return;
       var ratio = Number(e.data.ratio);
       if (!(ratio >= 0 && ratio <= 1)) return;

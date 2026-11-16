@@ -2,6 +2,18 @@
 
 # Deployment Guide
 
+**Runtime shape.** Every deployment path below runs Agnes as **one app process**
+(`AGNES_ROLE=all`, one uvicorn worker), behind Caddy when the proxy runs
+(the `tls` profile; otherwise on port 8000 directly), with the **in-memory
+coordination backend and no Redis**. The shipped configurations add Redis
+in two opt-in shapes only: the extraction worker lane, which adds
+`extraction-worker` containers that run jobs while the web stays one
+process, and the `mtier` role-split profile, the only shipped shape with
+more than one web process behind the proxy. The
+table and the design rule that follows from it are in
+[`architecture.md` → *Runtime shape*](architecture.md#runtime-shape);
+[*Multi-process*](#multi-process) below covers the two opt-in shapes.
+
 Agnes supports two deployment paths. Pick the one that matches your use case.
 
 ## 1. Terraform — managed, multi-customer (recommended)
@@ -50,7 +62,7 @@ matches a bigger or smaller `machine_type`. Re-derived on EVERY boot
 | Postgres `random_page_cost` | fixed `1.1` (every data disk is `pd-ssd`) |
 | Postgres `max_parallel_workers_per_gather` | `min(4, vCPU / 8)` |
 | Postgres `jit` | fixed `off` (measured slower on this app's visibility CTEs) |
-| Postgres `shm_size` (Docker's `/dev/shm`) | `2% of RAM`, floored at `256 MiB` |
+| Postgres `shm_size` (Docker's `/dev/shm`) | `maintenance_work_mem + 2% of RAM`, floored at `256 MiB`: room for one parallel index build (HNSW included) on top of the earlier 2% allowance for parallel queries |
 | Postgres `max_connections` | `max(100, 15 + 15 + extraction_worker_replicas × 16 + 40)` — see *Sizing an extraction instance* below |
 
 Set an explicit value (e.g. `app_mem_limit = "8g"`) to override `"auto"`
@@ -61,6 +73,25 @@ Postgres' stock defaults (`shared_buffers` 128-160 MiB, `work_mem` 4 MiB,
 64-vCPU / 251 GiB VM OOM-killed the app four times serving DuckDB queries and
 made every Postgres parallel worker fail with "could not resize shared
 memory segment" (~2850 times in 30 minutes), killing a facts extraction job.
+
+`postgres_mem_limit` and `caddy_mem_limit` (same per-VM objects) default to
+`""`, which leaves the Postgres side-car and Caddy without a memory limit. Set
+them (e.g. `postgres_mem_limit = "20g"`, `caddy_mem_limit = "256m"`) when the
+instance runs with `data_apps.host_memory_reserve_bytes` above zero: that
+admission check refuses every new chat sandbox and data app while any running
+container has no limit. The startup script writes them to
+`docker-compose.caddy-memory.yml` and `docker-compose.postgres-memory.yml`,
+and the shared compose-file resolver engages each one on every boot, upgrade
+tick and state-applier run. The Postgres overlay goes with the Postgres
+side-car: it is engaged whenever the resolver engages
+`docker-compose.postgres.yml`, including while the state-applier brings the
+side-car up for a migration. On a fresh boot, an image whose resolver predates
+these overlays ignores both fields and the startup script logs a warning.
+Before rolling a VM that already runs with them back to such an image without
+replacing it, remove both overlays from `COMPOSE_FILE` in `/opt/agnes/.env`:
+the older resolver keeps them as unknown entries, and after a later move off
+`side_car` the Postgres one would leave a service with no image. Keep the
+Postgres limit above `shared_buffers` plus `shm_size` from the table above.
 
 The derivation is startup-script logic — see `agnes_auto_app_mem_limit_gb` /
 `agnes_pg_shared_buffers_mb` / etc. in `infra/modules/customer-instance/
@@ -162,6 +193,14 @@ module creates and owns the data directories of the `postgres`,
 them, and Postgres does not start on a data directory from another major
 version. An existing VM picks the value up on its next recreate. On a Compose self-host, set the same two
 keys in `.env`, also by digest.
+
+The extraction lane's Redis (`extraction_worker_enabled = true`) runs
+`redis:7-alpine` unless `redis_image` names a digest-pinned reference, same
+grammar and digest rule as above, for example
+`<registry>/redis:7.4.12-alpine@sha256:<digest>`. The module writes it into
+the `docker-compose.extraction.yml` it renders, so an existing VM picks it up
+on its next recreate. The image must run `redis-server` and `redis-cli` like
+the official Alpine image at major version 7.
 
 ### Host monitoring with Datadog
 
@@ -484,7 +523,7 @@ AGNES_PG_EFFECTIVE_CACHE_SIZE=19660MB
 AGNES_PG_WORK_MEM=64MB
 AGNES_PG_MAINTENANCE_WORK_MEM=2048MB
 AGNES_PG_MAX_PARALLEL_WORKERS_PER_GATHER=1
-AGNES_PG_SHM_SIZE=655m
+AGNES_PG_SHM_SIZE=2703m
 AGNES_PG_MAX_CONNECTIONS=100
 EOF
 ```
@@ -1153,11 +1192,23 @@ that first embeds loads the model and holds about 600 MB more memory: the
 worker for topic clustering, and the API process for Collections search.
 
 Chunks indexed before an instance had the extra have no vector. The
-`corpus-chunks-embed` job fills them in every 15 minutes, for up to a minute
-per run. That is about 10–20 chunks a second on two CPUs, or roughly 2,400–4,800
-chunks an hour, so 10,000 chunks take two to four hours and 100,000 take one
-to two days, with no re-ingest. Each run holds one of the two LIGHT-lane
-slots for at most about a minute.
+`corpus-chunks-embed` job fills them in, with no re-ingest. The scheduler
+starts it every 15 minutes, and each run lasts up to a minute. While chunks
+are still missing a vector, a run queues the next one as soon as it ends,
+carrying on from the last chunk it reached. When a pass that began partway
+through the table reaches its end, it goes back to the beginning once, so a
+chunk added behind it in the meantime is not missed. The follow-up run has a lower
+priority than other queued jobs, so the backfill runs back to back until
+it is done and other LIGHT-lane jobs still go first. Each run holds one of
+the two LIGHT-lane slots for at most about a minute.
+
+The model encodes on half the CPUs of the container it runs in, at most
+four threads: one thread on the default two-CPU app container, four on a
+container with eight or more. One thread embeds about 10–20 chunks a second,
+or roughly 36,000–72,000 an hour. So 10,000 chunks take about 10–20 minutes,
+100,000 take two to three hours and a million take about a day. Four
+threads are roughly twice as fast. While a backlog drains, those threads
+stay busy.
 
 One capability stays an optional extra, because it adds layout models on
 top of torch:
@@ -1219,6 +1270,13 @@ everywhere.
 | Best for | Multi-tenant SaaS, production | Single-instance self-host, learning |
 
 ## Multi-process
+
+Opt-in only. The default is one `all`-role process with the `memory`
+coordination backend, and nothing in this section applies to it. Two
+shapes use it: the extraction worker lane (`extraction_worker_enabled`,
+where the web stays one process) and the `mtier` role-split profile
+(`docker-compose.mtier.yml`, two `api` processes and a `gateway` behind
+`deploy/caddy/Caddyfile.mtier`).
 
 `AGNES_ROLE` (env or `instance.yaml::deployment.role`) selects which planes a
 process serves: `api`, `gateway`, `worker`, or `all` (default — today's
@@ -1359,15 +1417,16 @@ leaf a deployment pins via an env var; no `extraction` leaf is one today.
 (env) selects the `CoordinationBackend` implementation everything above
 (and several other cross-process concerns) rides on: `memory` (default)
 or `redis`, pointed at `redis.url` / `AGNES_REDIS_URL`. `memory` is
-process-local — fine for `all`-role, single-process deployments, and it's
-what every non-multi-process topology uses today. `redis` is required as
-soon as any process is split by role or `UVICORN_WORKERS > 1` — it is
-itself one of the three conditions `is_multi_process()` checks (alongside
-`DATABASE_URL`/`database.backend` and `UVICORN_WORKERS > 1`), so
-configuring it alone is enough to opt a topology into the multi-process
-startup guards even before an actual role split.
+process-local and is what a default one-process instance runs. `redis` is
+required as soon as any process is split by role or `UVICORN_WORKERS > 1`:
+the shipped extraction worker lane and `mtier` role-split profile, and any
+hand-built split or multi-worker topology.
+It is itself one of the three conditions `is_multi_process()` checks
+(alongside a role split and `UVICORN_WORKERS > 1`), so configuring it alone
+is enough to opt a topology into the multi-process startup guards even
+before an actual role split.
 
-In `redis` mode the backend carries:
+In `redis` mode (extraction worker lane or `mtier` profile only) the backend carries:
 
 - WS auth tickets (chat stream/join and the admin tail route) — single-use,
   60 s TTL, visible to whichever replica the client's next request lands on;
@@ -1628,6 +1687,16 @@ one runs nginx + supervisord, which write to `/var/run`, `/var/log` and
 on only after booting your image with it and extending that list from the real
 failures, or every app crash-loops.
 
+**Jobs.** With the `data_app_jobs` switch on, an app runs the commands its
+`agnes-config/jobs.json` declares in one-off containers through the same
+`apps-runner`, with the same hardening and memory admission as its web
+container; no other service or profile is needed. The `data-app-jobs-due`
+worker job starts and reaps them every minute, so on a role split the worker
+needs the app's `APPS_RUNNER_TOKEN` (and `APPS_RUNNER_URL` when the runner is
+not `http://apps-runner:8600`) and a route to the runner; the shipped Compose
+files give it both through `.env`. A run's time limit is enforced inside its
+container as well, so a run still ends when no worker is running.
+
 **Subdomain routing (optional).** By default apps are reached at
 `/apps/<slug>/` on the main host. Setting `data_apps.subdomain_base` (e.g.
 `apps.example.com`) additionally serves each app at `<slug>.apps.example.com`
@@ -1880,6 +1949,7 @@ The `customer-instance` Terraform module's host-side scripts (deployed to
   (authenticated with `SCHEDULER_API_TOKEN`) alongside the existing
   `/api/sync/status` check, so it defers correctly when sync runs in a
   separate `worker` container.
+- **`agnes-watchdog.sh` grows the `/data` filesystem onto its device.** Raising `data_disk_gb` resizes the disk in place; on every 5-minute tick the watchdog compares the ext4 size with the device and, when the device is more than 64 MiB larger, runs `resize2fs` online (it is a no-op otherwise, and skipped when `/data` is not mounted from `/dev/disk/by-id/google-data` or the device is not ext4). A success is an info line, a failure raises `DISK-GROW` with the `disk-grow` marker. The script reaches a VM through its startup script, which the VM resource ignores after creation, so a VM created by an older module version keeps the manual `resize2fs` until it is replaced.
 - **`agnes-watchdog.sh` monitors every role container**, not just a single
   hardcoded `app` — services are enumerated via `docker compose ps`
   (`app`, `worker`, `gateway`, `api<N>`; falls back to the legacy
@@ -2104,6 +2174,10 @@ the chat surfaces to gateway-role upstreams:
   `/api/v1/agents/*/delegate` — and `/api/v1/agents/*/conversation`;
 - `/api/artifacts/*/action-runs/*/approval`, which resumes a paused action
   run in its session;
+- `/api/artifacts/*/presence` and `/api/me/artifact-live-cursors`, the
+  artifact viewer's "Reading now" roster and its Show/Hide cursor choice: both
+  read or update the live-cursor rooms, which live in memory in the gateway
+  process that also serves the reader host's `/p/*/presence/*`;
 - the LLM broker the chat sandboxes and the kai-agent engine call through
   the public host, `/api/broker/anthropic` and `/api/broker/anthropic/*`
   (it resolves the ticket's session through the `ChatManager`); the other
@@ -2144,6 +2218,20 @@ already owns its session) meaningfully reduces how often that cost is
 paid. Put plainly: **no stickiness is REQUIRED for correctness — affinity
 is RECOMMENDED for UX** (fewer needless takeovers, fewer dropped in-flight
 turns on an ordinary reconnect).
+
+### Live cursors in a multi-replica deployment
+
+Live cursors on artifact documents (switch `artifact_live_cursors`,
+[`artifacts.md`](artifacts.md) → *Live cursors*) keep their rooms in the memory
+of one app process; nothing about cursors goes through the coordination
+backend apart from spending each one-shot ticket. A role-split deployment
+therefore routes the reader host's `/p/*/presence/*` paths (ticket,
+visibility, choice page and socket) to the gateway, the same way the main site
+pins chat and notifications: both `Caddyfile` and
+`deploy/caddy/Caddyfile.mtier` carry an `@presence` matcher in their reader-host
+block. Readers only see each other when their sockets sit in the same process,
+so the gateway that serves them runs one uvicorn worker. A restart closes every
+cursor socket with `1012` and the readers' pages reconnect on their own.
 
 ### Chat LLM credential failures (runbook)
 

@@ -10,6 +10,7 @@ export interface VersionsSectionProps {
   loading: boolean
   failed: string | null
   head: number | null | undefined
+  readers?: number | null
   canManage: boolean
   onCompare: (number: number) => void
   onMakeCurrent: (number: number) => void
@@ -21,6 +22,7 @@ export function VersionsSection({
   loading,
   failed,
   head,
+  readers,
   canManage,
   onCompare,
   onMakeCurrent,
@@ -41,6 +43,11 @@ export function VersionsSection({
           {v.number === head && (
             <Badge variant="pill" color="green-inverse">
               current version
+            </Badge>
+          )}
+          {v.number === readers && (
+            <Badge variant="pill" color="blue-inverse">
+              readers see this version
             </Badge>
           )}
         </span>

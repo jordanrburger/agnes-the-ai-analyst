@@ -3,6 +3,7 @@ import type { NotificationItem } from '../api'
 import { AgentSharedPanel } from './AgentSharedPanel'
 import { DeclinesPanel } from './DeclinesPanel'
 import { MentionPanel } from './MentionPanel'
+import { OwnershipOfferPanel } from './OwnershipOfferPanel'
 import { ReviewQueuePanel } from './ReviewQueuePanel'
 import type { PanelSpec } from './panelFor'
 import { SharePanel } from './SharePanel'
@@ -66,6 +67,17 @@ export function KindPanel({
         item={item}
         requestId={panel.requestId}
         onLeave={onLeave}
+      />
+    )
+  }
+  if (panel.name === 'ownership_offer') {
+    return (
+      <OwnershipOfferPanel
+        key={item.id}
+        api={api}
+        item={item}
+        transferId={panel.transferId}
+        now={now}
       />
     )
   }

@@ -15,7 +15,7 @@ const toPrincipals = (rows: DataAppCollaborator[]): Principal[] =>
   rows.map((r) => ({ type: r.type, id: r.id }))
 
 export function collaboratorLabel(c: DataAppCollaborator): string {
-  return c.type === 'user' ? (c.email ?? c.name ?? c.id) : (c.name ?? c.id)
+  return c.type === 'user' ? (c.email ?? c.name ?? c.id) : (c.label ?? c.name ?? c.id)
 }
 
 export function useCollaborators(api: ApiClient, slug: string, enabled = true) {

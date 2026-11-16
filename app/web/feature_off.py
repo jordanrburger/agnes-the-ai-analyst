@@ -84,6 +84,12 @@ FEATURES: dict[str, OffFeature] = {
         "How often each app is opened and by how many people.",
         "open_counts",
     ),
+    "service_accounts_v2": OffFeature(
+        "Service accounts for automations",
+        "Accounts your automations run as, each with an owner group, a purpose and a page of its own that lists "
+        "its groups, grants and tokens.",
+        "service_accounts_v2",
+    ),
     "wallet": OffFeature(
         "Wallet", "Budgets and purchases of paid data and tools, in one place.", "wallet", lambda: _wallet_available()
     ),

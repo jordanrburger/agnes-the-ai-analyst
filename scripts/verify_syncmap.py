@@ -891,7 +891,7 @@ _PYTHON_DIRECTIVE_RE = re.compile(
     r"^#(?:!|\s*(?:noqa|type:\s*ignore|pragma\b|nosec|fmt:|isort:|pyright:|mypy:|pylint:|-\*-\s*coding))"
 )
 _DIRECTIVE_RE = re.compile(
-    r"^\s*#!|eslint-(?:disable|enable)|@ts-expect-error|@ts-ignore|prettier-ignore|biome-ignore|"
+    r"^\s*#!|^#cloud-config\b|eslint-(?:disable|enable)|@ts-expect-error|@ts-ignore|prettier-ignore|biome-ignore|"
     r"shellcheck\s|#\s*syntax=|yaml-language-server:|tflint-ignore|SPDX-License-Identifier|^\s*///\s*<reference"
 )
 _HASH = re.compile(r"^\s*#")
@@ -1007,6 +1007,38 @@ def check_code_comments(added: dict[str, list[tuple[int, str]]], sources: dict[s
                     f"directives (`# noqa`, `# type: ignore[...]`) are not comments."
                 ),
                 mirror="CONTRIBUTING.md#no-comments-in-code",
+            )
+        )
+    return findings
+
+
+_RAW_HEADING_RE = re.compile(r"<h[12](?![\w-])|['\"]h[12]['\"]")
+_RAW_HEADING_ROOTS = ("web/src/routes/", "web/src/features/")
+
+
+def check_raw_page_headings(added: dict[str, list[tuple[int, str]]]) -> list[Finding]:
+    findings: list[Finding] = []
+    for path, lines in added.items():
+        if not path.startswith(_RAW_HEADING_ROOTS) or not path.endswith(".tsx"):
+            continue
+        if path.endswith((".test.tsx", ".stories.tsx")):
+            continue
+        hits = [n for n, text in lines if _RAW_HEADING_RE.search(text)]
+        if not hits:
+            continue
+        shown = ", ".join(str(n) for n in hits[:15]) + (", …" if len(hits) > 15 else "")
+        findings.append(
+            Finding(
+                file=path,
+                line=hits[0],
+                severity=WARN,
+                rule="Page and record titles come from the shared heading patterns",
+                message=(
+                    f"Added raw h1/h2 on line(s) {shown}. Use PageHeader, ListPaneHeader, ActorHeader or "
+                    f"RecordTitle for a title and SectionTitle or IndexSection for a section under it: they "
+                    f"pick the level from the layout and take their look from a class."
+                ),
+                mirror="web/src/patterns/README.md#headings",
             )
         )
     return findings
@@ -1713,6 +1745,7 @@ def collect_findings(base: str, *, agent_rules_only: bool = False) -> list[Findi
     order = {BLOCKING: 0, WARN: 1}
     agent_rule_findings = [
         *check_code_comments(added, sources),
+        *check_raw_page_headings(added),
         *check_cloud_provider_dependencies(added, sources),
         *check_new_env_reads(added, _env_name_exists_at(base), sources),
         *check_async_route_blocking_repo(added, sources),

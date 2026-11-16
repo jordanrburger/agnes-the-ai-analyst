@@ -126,6 +126,9 @@ class TurnBuilder:
             if ref:
                 self._by_ref[ref] = line
 
+    def cwds(self) -> dict[str | None, str]:
+        return dict(self._cwds)
+
     def open_lines(self) -> list[OpenLine]:
         refs = {id(line): ref for ref, line in self._by_ref.items()}
         return [(agent, refs.get(id(line)), line) for agent, line in self._current.items()]

@@ -43,6 +43,7 @@ def _app_row(**overrides: object) -> dict:
         "description_override": None,
         "last_request_at": now,
         "last_deploy_at": now,
+        "trashed_at": None,
         "created_at": now,
         "updated_at": now,
     }

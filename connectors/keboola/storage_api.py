@@ -61,6 +61,7 @@ except ImportError:  # pragma: no cover - boto3 is a declared dependency
     AWSRequest = None  # type: ignore[assignment]
     Credentials = None  # type: ignore[assignment]
 
+from connectors.keboola.scratch_meter import sample_scratch, watch_scratch
 from src.parquet_publish import atomic_publish
 
 logger = logging.getLogger(__name__)
@@ -100,6 +101,8 @@ _DEFAULT_POLL_INTERVAL_SEC = float(os.environ.get("AGNES_KEBOOLA_POLL_INTERVAL_S
 # bounded in size by Storage API's slicer (typically ~100 MiB), so a few
 # minutes is plenty for one HTTP GET.
 _DEFAULT_SLICE_DOWNLOAD_TIMEOUT_SEC = int(os.environ.get("AGNES_KEBOOLA_SLICE_TIMEOUT_SEC", "300"))
+DOWNLOAD_HEADROOM_FACTOR = 1.25
+GUNZIP_HEADROOM_FACTOR = 5
 
 
 def get_temp_root(*, strict: bool = False) -> Optional[str]:
@@ -181,8 +184,10 @@ def hold_scratch_owner_lock(scratch_dir: str):
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
         os.rename(staged, lock_path)
+        watch_scratch(scratch_dir)
         yield
     finally:
+        sample_scratch()
         os.close(fd)
 
 
@@ -215,6 +220,10 @@ def _scratch_owner_gone(scratch_dir: str) -> bool | None:
     return True
 
 
+def scratch_max_age_seconds() -> float:
+    return float(os.environ.get("AGNES_SCRATCH_MAX_AGE_SEC", "3600"))
+
+
 def sweep_orphaned_scratch(
     root: Optional[str] = None,
     max_age_seconds: Optional[float] = None,
@@ -245,7 +254,7 @@ def sweep_orphaned_scratch(
     if not root:
         return 0
     if max_age_seconds is None:
-        max_age_seconds = float(os.environ.get("AGNES_SCRATCH_MAX_AGE_SEC", "3600"))
+        max_age_seconds = scratch_max_age_seconds()
     try:
         entries = list(os.scandir(root))
     except OSError:
@@ -1181,7 +1190,7 @@ class KeboolaStorageClient:
                 except (TypeError, ValueError):
                     expected_bytes = None
                 if expected_bytes is not None and expected_bytes > 0:
-                    headroom_mult = 5 if gunzip_on_read else 1.25
+                    headroom_mult = GUNZIP_HEADROOM_FACTOR if gunzip_on_read else DOWNLOAD_HEADROOM_FACTOR
                     needed = int(expected_bytes * headroom_mult)
                     dest_path.parent.mkdir(parents=True, exist_ok=True)
                     free = shutil.disk_usage(dest_path.parent).free

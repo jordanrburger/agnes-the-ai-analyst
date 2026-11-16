@@ -69,7 +69,7 @@ from starlette.responses import HTMLResponse, RedirectResponse, Response
 
 from app.auth.mcp_redirect_policy import is_loopback_host as _is_loopback_host
 from app.auth.mcp_redirect_policy import mcp_redirect_uri_allowed, mcp_redirect_uri_allowed_by_allowlist
-from app.instance_config import get_mcp_oauth_redirect_uri_allowlist
+from app.instance_config import get_instance_brand, get_mcp_oauth_redirect_uri_allowlist
 
 # ---------------------------------------------------------------------------
 # RFC 8252 §7.3 — loopback redirect URI helpers
@@ -153,12 +153,12 @@ _CONSENT_OUTCOME_TTL = 600  # 10 minutes
 # therefore misleading: the consent screen said "read" and the client then
 # offered dozens of write/delete tools.
 _SCOPE_DESCRIPTIONS = {
-    "read": "Read what you can already see in Agnes — catalog, tables, query results, documents, memory",
+    "read": "Read what you can already see in {brand} — catalog, tables, query results, documents, memory",
 }
 _WRITE_CAPABILITY = (
-    "Act on your behalf through Agnes tools that create, update and delete — this connection is not read-only"
+    "Act on your behalf through {brand} tools that create, update and delete — this connection is not read-only"
 )
-_RBAC_CAPABILITY = "Never do more than your own Agnes permissions allow"
+_RBAC_CAPABILITY = "Never do more than your own {brand} permissions allow"
 
 
 # ---------------------------------------------------------------------------
@@ -1126,11 +1126,12 @@ def _finished_or_expired_response(pending: str) -> Response:
 
     if outcome is not None and (outcome.get("state") or "") == "allow":
         client_name = outcome.get("redirect_uri") or "the application"
+        brand = get_instance_brand()
         return HTMLResponse(
             _render_notice_page(
-                title="Connected to Agnes",
+                title=f"Connected to {brand}",
                 body=(
-                    f"Access to Agnes was granted to <span class='app-name'>{_esc(client_name)}</span>. "
+                    f"Access to {_esc(brand)} was granted to <span class='app-name'>{_esc(client_name)}</span>. "
                     "You can close this window and continue in the app."
                 ),
             )
@@ -1141,7 +1142,8 @@ def _finished_or_expired_response(pending: str) -> Response:
             _render_notice_page(
                 title="Access denied",
                 body=(
-                    f"<span class='app-name'>{_esc(client_name)}</span> was not given access to Agnes. "
+                    f"<span class='app-name'>{_esc(client_name)}</span> was not given access to "
+                    f"{_esc(get_instance_brand())}. "
                     "You can close this window. If you meant to allow it, start the connection "
                     "again from the app."
                 ),
@@ -1255,7 +1257,8 @@ def _render_notice_page(title: str, body: str) -> str:
     is escaped by the caller.
     """
     # "Connected to Agnes — Agnes" reads as a stutter in the tab strip.
-    tab_title = title if "Agnes" in title else f"{title} — Agnes"
+    brand = get_instance_brand()
+    tab_title = title if brand in title else f"{title} — {brand}"
     return _page_shell(
         tab_title,
         f"""    <h1>{_esc(title)}</h1>
@@ -1270,11 +1273,15 @@ def _access_summary(scopes: list[str]) -> list[str]:
     page exists because it under-described what the connection could do, and
     silently swallowing an unrecognised scope would be the same bug again.
     """
-    lines = [_SCOPE_DESCRIPTIONS.get(s) or f"Scope requested by the app: {s}" for s in scopes]
+    brand = get_instance_brand()
+    lines = [
+        _SCOPE_DESCRIPTIONS[s].format(brand=brand) if s in _SCOPE_DESCRIPTIONS else f"Scope requested by the app: {s}"
+        for s in scopes
+    ]
     if not lines:
-        lines.append(_SCOPE_DESCRIPTIONS["read"])
-    lines.append(_WRITE_CAPABILITY)
-    lines.append(_RBAC_CAPABILITY)
+        lines.append(_SCOPE_DESCRIPTIONS["read"].format(brand=brand))
+    lines.append(_WRITE_CAPABILITY.format(brand=brand))
+    lines.append(_RBAC_CAPABILITY.format(brand=brand))
     return lines
 
 
@@ -1312,21 +1319,23 @@ def _render_consent_page(
     else:
         redirect_target = f"{destination.scheme}:{destination.path}"
     esc_redirect_target = _esc(redirect_target)
+    brand = get_instance_brand()
+    esc_brand = html.escape(brand)
     capability_items = "".join(f"<li>{html.escape(line)}</li>" for line in _access_summary(list(scopes or [])))
     return _page_shell(
         # NB: the raw name — _page_shell escapes the title itself, and passing
         # the pre-escaped value double-escaped it in the browser tab.
-        f"Authorize {client_name or ''} — Agnes",
+        f"Authorize {client_name or ''} — {brand}",
         f"""    <h1>Authorize access</h1>
     <p class="sub">
       <span class="app-name">{esc_client}</span>
-      is asking to connect to Agnes as you. If you allow it, it will be able to:
+      is asking to connect to {esc_brand} as you. If you allow it, it will be able to:
     </p>
     <ul class="scope-list">
       {capability_items}
     </ul>
     <p class="note">
-      Agnes issues one connection for the whole MCP toolset, so the app sees both
+      {esc_brand} issues one connection for the whole MCP toolset, so the app sees both
       read and write tools. Access ends when you disconnect the app.
     </p>
     <p class="app-name">After you allow, you will be sent to: <strong>{esc_redirect_target}</strong></p>

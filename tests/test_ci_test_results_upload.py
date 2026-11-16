@@ -69,7 +69,7 @@ def test_only_failures_and_rerun_recoveries_become_result_rows_and_every_shard_g
     plus.mkdir()
     (plus / "junit.xml").write_text(JUNIT)
 
-    results, _, runs = upload.build_tables(tmp_path, {"event": "merge_group"}, [], "now")
+    results, _, runs, files = upload.build_tables(tmp_path, {"event": "merge_group"}, [], "now")
 
     assert {row["test_id"] for row in results if row["job"] == "test-pg"} == {
         "connectors/jira/tests/test_y.py::test_flaky",
@@ -81,6 +81,11 @@ def test_only_failures_and_rerun_recoveries_become_result_rows_and_every_shard_g
     assert by_job["test-pg"]["tests_run"] == "5"
     assert by_job["test-pg"]["tests_failed"] == "2"
     assert by_job["test-pg"]["tests_passed_on_rerun"] == "1"
+    assert {(row["job"], row["test_file"]) for row in files} == {
+        (job, path)
+        for job in ("test-pg", "cq-plus-shard")
+        for path in ("connectors/jira/tests/test_y.py", "tests/test_z.py", "tests/api/test_x.py")
+    }
 
 
 def test_collected_lists_hold_every_node_id_of_a_shard(tmp_path):

@@ -672,9 +672,19 @@ def error_detail(resp: httpx.Response) -> str:
         body = None
     if isinstance(body, dict) and body.get("detail") is not None:
         detail = body["detail"]
-        from cli.error_render import credential_refusal_text, super_admin_refusal_text, validation_errors_text
+        from cli.error_render import (
+            credential_refusal_text,
+            message_refusal_text,
+            super_admin_refusal_text,
+            validation_errors_text,
+        )
 
-        readable = credential_refusal_text(detail) or super_admin_refusal_text(detail) or validation_errors_text(detail)
+        readable = (
+            credential_refusal_text(detail)
+            or super_admin_refusal_text(detail)
+            or validation_errors_text(detail)
+            or message_refusal_text(detail)
+        )
         if readable is not None:
             return readable
         return detail if isinstance(detail, str) else _json.dumps(detail)

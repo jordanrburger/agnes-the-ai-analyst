@@ -1,5 +1,6 @@
 import { AppLink } from '../../patterns/AppLink'
-import { Avatar, Badge, Button, Checkbox, DropdownMenu, Toggle, Tooltip } from '@keboola/design'
+import { Badge, Button, Checkbox, DropdownMenu, Toggle, Tooltip } from '@keboola/design'
+import { PersonAvatar } from '../../patterns/PersonAvatar'
 import {
   Activity,
   Bot,
@@ -8,9 +9,11 @@ import {
   Eye,
   Globe,
   Lock,
+  Maximize2,
   MessageSquare,
   Shield,
   Users,
+  LayersIcon,
 } from '@keboola/design/icons'
 import { useState, type MouseEvent, type ReactNode } from 'react'
 import {
@@ -25,19 +28,20 @@ import { readableName } from '../library/ask'
 import { useLookNext } from '../../patterns/look'
 import { STATUS_WORDS } from '../../patterns/statusWords'
 import {
-  APP,
   KIND_HINTS,
   NOT_PUBLISHED,
-  PAGE,
+  SPACE,
+  kindOf,
   appStatus,
   isUnpublished,
   visibleAsAdmin,
 } from './appRows'
 import { Snippet } from './Snippet'
-
+import { canPreview } from './ArtifactPreview'
 import { T } from './styles'
 import type { ArtifactRowData } from './types'
 import type { Property } from './Display'
+import { artifactCount } from '../artifact-detail/InSpaces'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
 
 const EXPIRY_WARNING_DAYS = 14
@@ -59,9 +63,12 @@ export interface RowContext {
   onSetStatus: (row: ArtifactRowData, status: 'final' | 'draft') => void
   onTrash: (row: ArtifactRowData) => void
   onRestore: (row: ArtifactRowData) => void
-  onShareApp?: (row: ArtifactRowData) => void
+  viewer?: boolean
+  onShare?: (row: ArtifactRowData) => void
+  onQuickLook?: (row: ArtifactRowData) => void
   canWebEdit?: (row: ArtifactRowData) => boolean
   onWebEdit?: (row: ArtifactRowData) => void
+  onAddToSpace?: (rows: ArtifactRowData[]) => void
   modifierOpen?: boolean
   look?: boolean
   kinds?: boolean
@@ -71,6 +78,13 @@ export interface RowContext {
 }
 
 const PAGE_ID = /^[A-Za-z0-9_-]{1,128}$/
+
+function opensInNewTab(
+  row: ArtifactRowData,
+  ctx: Pick<RowContext, 'viewer' | 'pageLinks'>,
+): string | null {
+  return ctx.viewer && !row.app ? null : readerUrl(row, ctx.pageLinks)
+}
 
 export function readerUrl(row: ArtifactRowData, pageLinks = false): string | null {
   if (row.status === 'trashed' || !row.url) return null
@@ -110,7 +124,10 @@ export function openByModifier(
   if (window.getSelection()?.isCollapsed === false) return false
   event.preventDefault()
   if (target === 'edit') ctx.onWebEdit?.(row)
-  else window.location.assign(ctx.detailsHref(row))
+  else
+    window.location.assign(
+      ctx.viewer && !row.app ? ctx.detailsHref(row, 'pd-sheet') : ctx.detailsHref(row),
+    )
   return true
 }
 
@@ -281,13 +298,24 @@ function ArtifactState({ row }: { row: ArtifactRowData }) {
 }
 
 function KindMark({ row, size }: { row: ArtifactRowData; size: 18 | 24 | 28 | 32 }) {
+  const kind = kindOf(row)
   return (
-    <Tooltip tooltip={KIND_HINTS[row.app ? APP : PAGE]} triggerAsChild>
-      <span className="tw:inline-flex tw:shrink-0" aria-label={row.app ? APP : PAGE} role="img">
-        <KindTile kind={row.app ? 'app' : 'page'} size={size} />
+    <Tooltip tooltip={KIND_HINTS[kind]} triggerAsChild>
+      <span className="tw:inline-flex tw:shrink-0" aria-label={kind} role="img">
+        <KindTile kind={row.app ? 'app' : 'page'} size={size}>
+          {kind === SPACE ? <LayersIcon aria-hidden size={size >= 28 ? 16 : 13} /> : undefined}
+        </KindTile>
       </span>
     </Tooltip>
   )
+}
+
+export function spaceFacts(row: ArtifactRowData): string | null {
+  if (row.is_space) return artifactCount(row.space_member_count ?? 0, row.space_locked_count ?? 0)
+  const spaces = row.spaces ?? []
+  if (spaces.length === 0) return null
+  if (spaces.length <= 2) return `In ${spaces.map((space) => space.title).join(' and ')}`
+  return `In ${spaces[0]?.title} and ${spaces.length - 1} more spaces`
 }
 
 function AppStatus({ row }: { row: ArtifactRowData }) {
@@ -320,7 +348,7 @@ function TitleLine({
   showFlags?: boolean
 }) {
   const flags = showFlags ? rowFlags(row, ctx.me, undefined, ctx.unpublished) : []
-  const opens = readerUrl(row, ctx.pageLinks)
+  const opens = opensInNewTab(row, ctx)
   const link = opens
     ? {
         href: opens,
@@ -328,17 +356,7 @@ function TitleLine({
         rel: 'noopener noreferrer',
         onClick: toggleWhileSelecting(row, ctx),
       }
-    : {
-        href: ctx.detailsHref(row),
-        onClick: (event: MouseEvent<HTMLAnchorElement>) => {
-          if (openByModifier(row, ctx, event)) return
-          if (!isPlainClick(event)) return
-          if (ctx.checked.size > 0) {
-            event.preventDefault()
-            toggleCheck(row, ctx)
-          }
-        },
-      }
+    : { href: ctx.detailsHref(row), onClick: toggleWhileSelecting(row, ctx) }
   return (
     <div className="tw:flex tw:min-w-0 tw:items-center tw:gap-2">
       {lead}
@@ -384,22 +402,37 @@ function sectionLine(row: ArtifactRowData): string | null {
   return line || null
 }
 
-function SummaryLine({ row, search = false }: { row: ArtifactRowData; search?: boolean }) {
+function SummaryLine({
+  row,
+  summary = true,
+  search = false,
+  compact = false,
+}: {
+  row: ArtifactRowData
+  summary?: boolean
+  search?: boolean
+  compact?: boolean
+}) {
+  const facts = spaceFacts(row)
   const clamp = search ? 'tw:line-clamp-2' : 'tw:line-clamp-1'
-  const matched = search ? sectionLine(row) : null
-  const text = row.search_snippet ? (
-    <span className={`${clamp} tw:text-sm`} style={{ color: T.textSecondary }}>
-      <Snippet html={row.search_snippet} />
-    </span>
+  const matched = summary && search ? sectionLine(row) : null
+  const body = !summary ? null : row.search_snippet ? (
+    <Snippet html={row.search_snippet} />
   ) : row.head_summary && !matched ? (
-    <span
-      className={`${clamp} tw:text-sm`}
-      title={row.head_summary}
-      style={{ color: T.textSecondary }}
-    >
-      {row.head_summary}
-    </span>
+    row.head_summary
   ) : null
+  const text =
+    facts || body ? (
+      <span
+        className={`${clamp} ${compact ? 'artifact-card__facts' : 'tw:text-sm'}`}
+        title={!row.search_snippet && body ? (row.head_summary ?? undefined) : undefined}
+        style={{ color: T.textSecondary }}
+      >
+        {facts && <span style={{ color: T.textMuted }}>{facts}</span>}
+        {facts && body ? ' · ' : null}
+        {body}
+      </span>
+    ) : null
   if (!matched) return text
   return (
     <span className="tw:flex tw:min-w-0 tw:flex-col">
@@ -425,11 +458,13 @@ function ChipLine({
   row,
   groups,
   summary,
+  text = true,
   search = false,
 }: {
   row: ArtifactRowData
   groups: ChipGroup[]
   summary: boolean
+  text?: boolean
   search?: boolean
 }) {
   if (groups.length === 0 && !summary) return null
@@ -446,7 +481,7 @@ function ChipLine({
       )}
       {summary && (
         <span className="tw:min-w-0 tw:flex-1">
-          <SummaryLine row={row} search={search} />
+          <SummaryLine row={row} summary={text} search={search} />
         </span>
       )}
     </div>
@@ -466,12 +501,19 @@ function chipGroups(row: ArtifactRowData, ctx: RowContext): ChipGroup[] {
 function NameCell({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
   const groups = chipGroups(row, ctx)
   const summary =
-    seen(ctx, 'summary') &&
-    Boolean(row.search_snippet || row.head_summary || (ctx.searchMode && row.best_section))
+    (seen(ctx, 'summary') &&
+      Boolean(row.search_snippet || row.head_summary || (ctx.searchMode && row.best_section))) ||
+    Boolean(spaceFacts(row))
   const text = (
     <>
       <TitleLine row={row} ctx={ctx} showFlags={seen(ctx, 'marks')} />
-      <ChipLine row={row} groups={groups} summary={summary} search={ctx.searchMode === true} />
+      <ChipLine
+        row={row}
+        groups={groups}
+        summary={summary}
+        text={seen(ctx, 'summary')}
+        search={ctx.searchMode === true}
+      />
     </>
   )
   if (!ctx.kinds)
@@ -670,9 +712,28 @@ export function WatchButton({ row, ctx }: { row: ArtifactRowData; ctx: RowContex
   )
 }
 
+export function QuickLookButton({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
+  if (!ctx.onQuickLook || row.app || !canPreview(row)) return null
+  const open = ctx.onQuickLook
+  return (
+    <Tooltip tooltip="Quick look (Space)" triggerAsChild>
+      <Button
+        type="button"
+        variant="invisible"
+        size="small"
+        aria-label={`Quick look at ${row.title || 'Untitled artifact'}`}
+        onClick={() => open(row)}
+      >
+        <Maximize2 aria-hidden size={15} />
+      </Button>
+    </Tooltip>
+  )
+}
+
 export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
   const app = row.app
   const title = row.title || 'Untitled artifact'
+  const settingsInSheet = !app && ctx.viewer === true
   const canEdit = row.capabilities?.edit === true
   const trashed = row.status === 'trashed'
   return (
@@ -700,10 +761,16 @@ export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext })
         )}
         <DropdownMenu.Item asChild>
           <AppLink
-            href={ctx.detailsHref(row)}
+            href={settingsInSheet ? ctx.detailsHref(row, 'pd-sheet') : ctx.detailsHref(row)}
             title={ctx.modifierOpen ? 'Alt+click on the artifact opens this' : undefined}
           >
-            {(app ? app.can_edit : canEdit) ? 'Open settings' : 'Open details'}
+            {settingsInSheet
+              ? canEdit
+                ? 'Settings…'
+                : 'Details…'
+              : (app ? app.can_edit : canEdit)
+                ? 'Open settings'
+                : 'Open details'}
           </AppLink>
         </DropdownMenu.Item>
         {(app || row.url) && !trashed && (
@@ -718,13 +785,18 @@ export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext })
             </AppLink>
           </DropdownMenu.Item>
         )}
+        {!trashed && !app && ctx.onAddToSpace && (
+          <DropdownMenu.Item onSelect={() => ctx.onAddToSpace?.([row])}>
+            Add to space…
+          </DropdownMenu.Item>
+        )}
         {row.capabilities?.share === true &&
           !trashed &&
-          (app && ctx.onShareApp ? (
-            <DropdownMenu.Item onSelect={() => ctx.onShareApp?.(row)}>Share…</DropdownMenu.Item>
+          ((app || ctx.viewer) && ctx.onShare ? (
+            <DropdownMenu.Item onSelect={() => ctx.onShare?.(row)}>Share…</DropdownMenu.Item>
           ) : (
             <DropdownMenu.Item asChild>
-              <AppLink href={ctx.detailsHref(row, 'pd-access')}>Share…</AppLink>
+              <AppLink href={ctx.detailsHref(row, 'share')}>Share…</AppLink>
             </DropdownMenu.Item>
           ))}
         {canEdit && !trashed && (
@@ -740,7 +812,7 @@ export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext })
         {canEdit && !trashed && (
           <DropdownMenu.Item onSelect={() => ctx.onTrash(row)}>Move to trash</DropdownMenu.Item>
         )}
-        {canEdit && trashed && (
+        {(app ? app.can_edit : canEdit) && trashed && (
           <DropdownMenu.Item onSelect={() => ctx.onRestore(row)}>Restore</DropdownMenu.Item>
         )}
       </DropdownMenu.Content>
@@ -771,12 +843,14 @@ function PreviewLink({
   preview: ReactNode
   className?: string
 }) {
-  const opens = readerUrl(row, ctx.pageLinks)
-  if (!opens) return <>{preview}</>
+  const opens = opensInNewTab(row, ctx)
+  const href = opens ?? (ctx.viewer ? ctx.detailsHref(row) : null)
+  if (!href) return <>{preview}</>
   return (
     <AppLink
-      href={opens}
-      external
+      href={href}
+      external={opens !== null}
+      externalMark={false}
       tabIndex={-1}
       aria-hidden
       data-row-actions
@@ -847,6 +921,7 @@ function GridPreview({
         <SelectCell row={row} ctx={ctx} />
       </span>
       <span className="artifact-card__actions" data-row-actions>
+        <QuickLookButton row={row} ctx={ctx} />
         <WatchButton row={row} ctx={ctx} />
         <RowMenu row={row} ctx={ctx} />
       </span>
@@ -923,11 +998,12 @@ export function columns(
       header: <span className="tw:sr-only">Actions</span>,
       cell: (row) => (
         <span className="tw:flex tw:items-center tw:justify-end">
+          <QuickLookButton row={row} ctx={ctx} />
           <WatchButton row={row} ctx={ctx} />
           <RowMenu row={row} ctx={ctx} />
         </span>
       ),
-      col: { width: '84px' },
+      col: { width: ctx.onQuickLook ? '116px' : '84px' },
     },
   ]
   const optional = new Set<string>(['status', 'made_by', 'access', 'created', 'opens', 'edited'])
@@ -937,7 +1013,9 @@ export function columns(
 
 function cardStatus(row: ArtifactRowData): ReactNode {
   if (row.app) {
-    if (isUnpublished(row.app)) return <span className="artifact-card__warn">{NOT_PUBLISHED}</span>
+    if (!row.app.trashed_at && isUnpublished(row.app)) {
+      return <span className="artifact-card__warn">{NOT_PUBLISHED}</span>
+    }
     const mark = appStatus(row.app)
     return mark ? <StatusMark tone={mark.tone} label={mark.label} /> : null
   }
@@ -965,10 +1043,10 @@ function CoverCard({
             key: 'owner',
             node: (
               <span className="artifact-card__owner" title={owner}>
-                <Avatar
+                <PersonAvatar
                   aria-hidden
                   user={{ name: row.owner_name || owner, email: row.owner_email ?? undefined }}
-                  size={16}
+                  size={18}
                 />
                 <span>{owner}</span>
               </span>
@@ -1008,13 +1086,31 @@ function CoverCard({
           <span className="artifact-card__meta">
             {parts.map((part, i) => (
               <span key={part.key} className="artifact-card__part">
-                {i > 0 && <span aria-hidden>·</span>}
+                {i > 0 && (
+                  <span aria-hidden className="artifact-card__dot">
+                    ·
+                  </span>
+                )}
                 {part.node}
               </span>
             ))}
           </span>
         )}
-        {seen(ctx, 'summary') && <SummaryLine row={row} search={ctx.searchMode === true} />}
+        {(seen(ctx, 'summary') || spaceFacts(row)) && (
+          <span className="artifact-card__row">
+            {spaceFacts(row) && (
+              <span className="artifact-card__lead" aria-hidden>
+                <LayersIcon size={13} />
+              </span>
+            )}
+            <SummaryLine
+              row={row}
+              summary={seen(ctx, 'summary')}
+              search={ctx.searchMode === true}
+              compact
+            />
+          </span>
+        )}
         {flags.length + tags.length > 0 && (
           <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
             {flags}
@@ -1064,6 +1160,7 @@ export function ArtifactCard({
         lead={ctx.kinds ? <KindMark row={row} size={24} /> : undefined}
         actions={
           <span className="tw:flex tw:items-center">
+            <QuickLookButton row={row} ctx={ctx} />
             <WatchButton row={row} ctx={ctx} />
             <RowMenu row={row} ctx={ctx} />
           </span>
@@ -1071,7 +1168,9 @@ export function ArtifactCard({
         wrap
         showFlags={false}
       />
-      {seen(ctx, 'summary') && <SummaryLine row={row} search={ctx.searchMode === true} />}
+      {(seen(ctx, 'summary') || spaceFacts(row)) && (
+        <SummaryLine row={row} summary={seen(ctx, 'summary')} search={ctx.searchMode === true} />
+      )}
       {flags.length + tags.length > 0 && (
         <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
           {flags}

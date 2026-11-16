@@ -6,7 +6,6 @@ import json
 from pathlib import Path
 
 import duckdb
-import pytest
 
 
 def _make_duckdb_with_audit_rows(tmp_path: Path, rows: list[dict]) -> Path:

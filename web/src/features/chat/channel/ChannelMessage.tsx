@@ -1,4 +1,5 @@
-import { Avatar, ChatNotice, MessageBubble } from '@keboola/design'
+import { ChatNotice, MessageBubble } from '@keboola/design'
+import { PersonAvatar } from '../../../patterns/PersonAvatar'
 import { AgentAvatar } from '../../../patterns/AgentAvatar'
 import { AnswerMarkdown } from '../AnswerMarkdown'
 import type { ChannelMessage as Message } from './channelApi'
@@ -46,7 +47,7 @@ export const ChannelMessage = ({
       timestamp="visible"
       author={author}
       avatar={
-        <Avatar
+        <PersonAvatar
           aria-hidden
           size={24}
           user={{

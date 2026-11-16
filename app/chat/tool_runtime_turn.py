@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import json
 import logging
 import time
@@ -16,7 +18,7 @@ from mcp.client.streamable_http import streamable_http_client
 from pydantic_ai import Agent, ModelRequestContext, ModelResponse, RunContext
 from pydantic_ai.capabilities import AbstractCapability, WrapModelRequestHandler
 from pydantic_ai.exceptions import ToolFailed
-from pydantic_ai.messages import ModelMessage, TextPart, ToolCallPart
+from pydantic_ai.messages import BinaryContent, ModelMessage, TextPart, ToolCallPart, ToolReturn
 from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.toolsets import AbstractToolset, WrapperToolset
 from pydantic_ai.toolsets.abstract import ToolsetTool
@@ -61,6 +63,9 @@ class ToolTurn:
     run_id: str | None = None
     job_id: str | None = None
     background: bool = False
+    monitoring_evaluation_id: str | None = None
+    monitoring_attempt_token: str | None = None
+    monitoring_input: dict[str, Any] | None = None
 
 
 @dataclass
@@ -159,6 +164,18 @@ def _result_text(result: mcp_types.CallToolResult) -> str:
     if result.structured_content is not None:
         return json.dumps(result.structured_content, default=str)
     return ""
+
+
+def _result_images(result: mcp_types.CallToolResult) -> list[BinaryContent]:
+    images: list[BinaryContent] = []
+    for block in result.content:
+        if not isinstance(block, mcp_types.ImageContent):
+            continue
+        try:
+            images.append(BinaryContent(data=base64.b64decode(block.data, validate=True), media_type=block.mime_type))
+        except (binascii.Error, ValueError):
+            continue
+    return images
 
 
 class SessionTokenAuth(httpx2.Auth):
@@ -262,7 +279,8 @@ class AgnesToolset(AbstractToolset[None]):
         text = _result_text(result)
         if result.is_error:
             raise ToolFailed(text or f"{name} returned an error.")
-        return text
+        images = _result_images(result)
+        return ToolReturn(return_value=text, content=images) if images else text
 
 
 class Transcript:
@@ -293,6 +311,8 @@ class Transcript:
             frame["approval"] = decision
 
     def result(self, tool_call_id: str, result: Any, is_error: bool) -> None:
+        if isinstance(result, ToolReturn):
+            result = result.return_value
         if tool_call_id in self._calls:
             self.frames.append(
                 {"type": "tool_result", "tool_use_id": tool_call_id, "result": result, "is_error": is_error}
@@ -350,9 +370,18 @@ class TurnState:
         from app.chat.agent_run_cancel import cancel_requested
         from app.chat.tool_runtime import tools_runtime_available
 
+        if self.turn.monitoring_evaluation_id:
+            from src.monitoring.runtime import assert_evaluation_current
+            from src.monitoring.schemas import MonitoringRefused
+
+            try:
+                assert_evaluation_current(self.turn.monitoring_evaluation_id, self.turn.monitoring_attempt_token or "")
+            except MonitoringRefused as exc:
+                return TurnStopped(exc.code, exc.message)
+
         if self.turn.run_id and cancel_requested(self.turn.run_id):
             return TurnStopped("cancelled", "The run was cancelled.", local_cause="cancel_requested")
-        if not tools_runtime_available():
+        if not self.turn.monitoring_evaluation_id and not tools_runtime_available():
             return TurnStopped("tools_runtime_off", "The tools runtime was turned off while the run was going.")
         return None
 
@@ -384,11 +413,15 @@ class TurnState:
 
     def audit_call(self, name: str, arguments: dict[str, Any], started: float, ok: bool) -> None:
         from app.chat.audit import hash_args, write_audit
+        from src.artifacts.recent_opens import is_private_history_tool
 
+        details: dict[str, Any] = {"session_id": self.turn.session_id, "tool": tool_label(name)}
+        if not is_private_history_tool(name):
+            details["args_hash"] = hash_args(arguments)
         write_audit(
             user_email=self.turn.caller_email,
             action="chat.tool_call",
-            details={"session_id": self.turn.session_id, "tool": tool_label(name), "args_hash": hash_args(arguments)},
+            details=details,
             duration_ms=int((time.monotonic() - started) * 1000),
             result="success" if ok else "error",
         )
@@ -715,10 +748,16 @@ _STOP_REASONS = {"stop": "end_turn", "length": "max_tokens", "content_filter": "
 
 
 async def _run(turn: ToolTurn, state: TurnState, spec: ModelSpec, model: str, instructions: str) -> None:
-    from app.api.sandbox_foundation import _mcp_internal_base
-
     remaining = max(1.0, state.deadline - time.monotonic())
-    toolset = UnattendedGate(AgnesToolset(_mcp_internal_base() + MCP_PATH, turn.session_id), state=state)
+    if turn.monitoring_evaluation_id:
+        from src.monitoring.toolset import MonitoringToolset
+
+        base_toolset = MonitoringToolset(turn)
+    else:
+        from app.api.sandbox_foundation import _mcp_internal_base
+
+        base_toolset = AgnesToolset(_mcp_internal_base() + MCP_PATH, turn.session_id)
+    toolset = UnattendedGate(base_toolset, state=state)
     from app.chat.run_review import MAX_REVIEWS
 
     guard = RunGuard(state, spec=spec, model=model)

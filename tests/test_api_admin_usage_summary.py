@@ -2,7 +2,6 @@
 import uuid
 from datetime import datetime, timezone, timedelta
 
-import pytest
 
 
 def _seed_usage_events(conn, *, n_tools=5, n_users=3, days_back=7):

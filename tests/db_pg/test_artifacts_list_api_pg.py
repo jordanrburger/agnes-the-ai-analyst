@@ -75,6 +75,19 @@ def _instance_view(c, path: str, headers: dict, hidden: dict) -> None:
 
 
 @pytest.mark.pg_only
+def test_each_row_says_whether_its_head_is_a_document_or_a_page(state_backend, seeded_app_both):
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    doc = _create(c, me, "Travel rules")
+    r = c.post("/api/artifacts", json={"html": "<h1>Q3</h1>", "title": "Q3 dashboard"}, headers=me)
+    assert r.status_code == 201, r.text
+    page = r.json()
+
+    rows = {row["id"]: row for row in c.get("/api/artifacts", headers=me).json()["data"]}
+    assert rows[doc["id"]]["head_source_type"] == "markdown"
+    assert rows[page["id"]]["head_source_type"] == "html"
+
+
+@pytest.mark.pg_only
 @pytest.mark.parametrize("path", ["/api/artifacts", "/api/artifacts/facets"])
 def test_instance_view_is_admin_only(state_backend, seeded_app_both, super_admin_on, path):
     c = seeded_app_both["client"]

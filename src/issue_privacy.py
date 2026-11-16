@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from typing import Any
 from urllib.parse import urlsplit
 
+from src.session_analysis.failure_issues import SIGNALS_SURFACE as SESSION_ANALYSIS_SIGNALS_SURFACE
 from src.session_analysis.failure_issues import SOURCE_SURFACE as SESSION_ANALYSIS_SURFACE
 
 TRANSCRIPT_RIGHT = "transcript_access"
@@ -41,7 +42,7 @@ def restricted_page_sql(rights: tuple[str, ...], column: str = "page_url") -> st
 
 
 def withheld_from_sinks(row: Mapping[str, Any]) -> bool:
-    if issue_right(row) is None:
+    if issue_right(row) is None and row.get("source_surface") != SESSION_ANALYSIS_SIGNALS_SURFACE:
         return False
     from app.auth.super_admin import super_admin_mode
 

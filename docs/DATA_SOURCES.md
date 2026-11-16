@@ -73,10 +73,11 @@ against an allowlist). Each connection has up to three slots, selected by
 | `passphrase` | the passphrase that decrypts a key-pair private key | `snowflake` |
 
 Not every type has a credential of its own: a BigQuery connection
-authenticates instance-wide (ADC, then the `BIGQUERY_SERVICE_ACCOUNT_JSON`
-datasource secret), and nothing under `connectors/bigquery/` reads a
-connection slot — so a secret written there is dead storage that badges as SET
-and authenticates nothing. The spec declares this
+authenticates instance-wide (`GOOGLE_APPLICATION_CREDENTIALS`, then the
+`BIGQUERY_SERVICE_ACCOUNT_JSON` datasource secret, then ambient ADC), and
+nothing under `connectors/bigquery/` reads a connection slot — so a secret
+written there is dead storage that badges as SET and authenticates nothing.
+The spec declares this
 (`ConnectionSpec.uses_connection_secret`), and the CLI refuses `add --token`
 for such a type rather than reporting a false success.
 
@@ -248,7 +249,12 @@ Queries BigQuery tables on-demand using the DuckDB BigQuery extension (remote at
 ### Requirements
 
 - Google Cloud project with BigQuery access
-- Application Default Credentials (ADC) configured
+- Credentials: a service account key stored as the `BIGQUERY_SERVICE_ACCOUNT_JSON`
+  datasource secret, or Application Default Credentials (ADC). A stored key wins
+  over ambient ADC, including the VM's own service account on GCE; only
+  `GOOGLE_APPLICATION_CREDENTIALS` takes precedence over it. A
+  `BIGQUERY_SERVICE_ACCOUNT_JSON` environment variable, when set, replaces the
+  vault value, as for every datasource secret.
 
 ### Configuration
 
@@ -275,7 +281,11 @@ filtered subsets locally.
 - Credentials resolution: `GOOGLE_APPLICATION_CREDENTIALS` first, then the vault
   `BIGQUERY_SERVICE_ACCOUNT_JSON` secret, then the GCE metadata server, then
   Application Default Credentials (`gcloud auth application-default login`).
-  See `connectors/bigquery/auth.py`.
+  The DuckDB extension token and the Python BigQuery client share the explicit
+  part of this order (`GOOGLE_APPLICATION_CREDENTIALS`, then the vault secret;
+  `connectors/bigquery/auth.py`), so a configured key is the service identity of
+  both. Without one, the Python client uses ambient ADC (google-auth's own order:
+  gcloud user credentials, then the GCE metadata server). Delegated (per-user) BigQuery access is separate.
 
 ### Configuration
 

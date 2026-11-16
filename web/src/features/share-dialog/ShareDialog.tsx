@@ -1,5 +1,5 @@
 import { Alert, AlertModal, Badge, Button, Combobox, Modal, Select } from '@keboola/design'
-import { Lock, Search, Users } from '@keboola/design/icons'
+import { Lock, Search, Users, XIcon } from '@keboola/design/icons'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   useCallback,
@@ -13,17 +13,22 @@ import {
 import type { ApiClient } from '../../api/client'
 import { agentsListApi } from '../agents-list/api'
 import { toast } from '../../patterns/toast'
-import { dialogOpener } from '../../patterns/DialogShell'
+import { dialogOpener, useDiscardGuard } from '../../patterns/DialogShell'
+import { IconButton } from '../../patterns'
 import {
   addGroup,
   addPerson,
   applyAct,
   audienceCount,
   availableGroups,
+  sharedGroupNames,
   buildRows,
   changeSummary,
   clearedDeclines,
   desiredGroupIds,
+  endKey,
+  groupEndsBody,
+  isEveryoneId,
   groupName,
   groupsDirty,
   needsMarkReady,
@@ -34,6 +39,8 @@ import {
   peopleBody,
   removePerson,
   savedToast,
+  setGroupEnds,
+  setPersonEnds,
   setPersonLevel,
   sharingSaveError,
   type Act,
@@ -50,6 +57,7 @@ import { StatusMark } from '../../patterns/StatusMark'
 import type { StatusTone } from '../../patterns/statusWords'
 import { formatTimestamp } from '../../patterns/timeFormat'
 import { pluralWord } from '../../patterns/pluralize'
+import { AccessEndField } from '../artifact-detail/AccessEndField'
 
 const C = {
   text: 'var(--ds-text-primary)',
@@ -94,8 +102,10 @@ export interface PeopleEditor {
   people: SharePerson[]
   add: (person: SharePerson) => void
   setLevel: (id: string, level: string) => void
+  setEnds: (id: string, endsAt: string | null) => void
   remove: (id: string) => void
   registerSave: (key: string, entry: ExtraSave | null) => void
+  dirty: boolean
 }
 
 export interface ShareDialogProps {
@@ -107,6 +117,7 @@ export interface ShareDialogProps {
   onMarkedReady?: () => void
   extra?: ReactNode | ((people: PeopleEditor) => ReactNode)
   extraDirty?: boolean
+  draftNote?: string
 }
 
 export function ShareDialog({
@@ -118,6 +129,7 @@ export function ShareDialog({
   onMarkedReady,
   extra,
   extraDirty = false,
+  draftNote,
 }: ShareDialogProps) {
   const queryClient = useQueryClient()
   const type = request.resourceType
@@ -190,16 +202,21 @@ export function ShareDialog({
   )
   const summary = model ? changeSummary(model) : null
   const dirty = Boolean(summary?.dirty) || extraDirty
+  const unsaved = dirty || Boolean(draftNote)
+  useDiscardGuard({ open: true, dirty: unsaved })
   const footerText = summary?.dirty
     ? extraDirty
       ? `${summary.text} Link and comment changes save too.`
       : summary.text
     : extraDirty
       ? 'Changes not saved yet.'
-      : savedAll
-        ? 'All changes saved.'
-        : (summary?.text ?? '')
+      : draftNote
+        ? draftNote
+        : savedAll
+          ? 'All changes saved.'
+          : (summary?.text ?? '')
   const options = model ? availableGroups(model, query) : []
+  const sharedNames = sharedGroupNames(model?.groups ?? [])
 
   useEffect(() => {
     const want = focusAfter.current
@@ -214,7 +231,7 @@ export function ShareDialog({
 
   const requestClose = () => {
     if (busy) return
-    if (dirty) setConfirmDiscard(true)
+    if (unsaved) setConfirmDiscard(true)
     else onClose()
   }
 
@@ -267,6 +284,7 @@ export function ShareDialog({
       setBusy(false)
       if (!ok) return
       setSavedAll(true)
+      if (hadExtras && state.data) onSaved({ state: state.data, queued: false })
       toast(
         cleared ? pluralWord(cleared, 'Decline cleared.', 'Declines cleared.') : 'Changes saved.',
         'success',
@@ -276,6 +294,7 @@ export function ShareDialog({
     }
     const ids = desiredGroupIds(model)
     const users = model.editPeople ? peopleBody(model) : null
+    const groupEnds = groupEndsBody(model)
     const sendGroups = !users || groupsDirty(model)
     const levels =
       model.levelOptions.length > 0
@@ -324,6 +343,7 @@ export function ShareDialog({
           confirm_broad_share: confirmBroadShare,
           ...(sendGroups && levels ? { levels } : {}),
           ...(users ? { users } : {}),
+          ...(groupEnds ? { group_ends_at: groupEnds } : {}),
         },
       })
       const data = (ok ?? failed ?? {}) as { detail?: unknown } & ShareState
@@ -395,8 +415,10 @@ export function ShareDialog({
     people: model?.people ?? [],
     add: (person) => setModel((m) => (m ? addPerson(m, person) : m)),
     setLevel: (personId, level) => setModel((m) => (m ? setPersonLevel(m, personId, level) : m)),
+    setEnds: (personId, endsAt) => setModel((m) => (m ? setPersonEnds(m, personId, endsAt) : m)),
     remove: (personId) => setModel((m) => (m ? removePerson(m, personId) : m)),
     registerSave,
+    dirty,
   }
 
   return (
@@ -416,13 +438,13 @@ export function ShareDialog({
             opener.current = null
           }}
           onEscapeKeyDown={(e) => {
-            if (dirty) {
+            if (unsaved) {
               e.preventDefault()
               requestClose()
             }
           }}
           onInteractOutside={(e) => {
-            if (dirty) {
+            if (unsaved) {
               e.preventDefault()
               requestClose()
             }
@@ -497,6 +519,13 @@ export function ShareDialog({
                               Every account, including people who join later
                             </span>
                           </span>
+                        ) : g.key && g.key !== g.name && sharedNames.has(g.name.toLowerCase()) ? (
+                          <span className="tw:flex tw:flex-col">
+                            <span>{g.name}</span>
+                            <span className="tw:text-xs" style={{ color: C.textMuted }}>
+                              {g.key}
+                            </span>
+                          </span>
                         ) : (
                           g.name
                         )
@@ -543,8 +572,14 @@ export function ShareDialog({
                   ref={listRef}
                   className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-1 tw:p-0"
                 >
+                  {rows.length === 0 && hasExtra && (
+                    <li className="tw:py-1 tw:text-sm" style={{ color: C.textMuted }}>
+                      Not shared with any group yet.
+                    </li>
+                  )}
                   {rows.length === 0 &&
-                    (hasExtra || !(model.editPeople && model.people.length > 0)) && (
+                    !hasExtra &&
+                    !(model.editPeople && model.people.length > 0) && (
                       <li
                         className="tw:flex tw:flex-col tw:items-center tw:gap-1 tw:rounded-lg tw:px-4 tw:py-5 tw:text-center"
                         style={{ background: C.sunken }}
@@ -575,6 +610,20 @@ export function ShareDialog({
                         focusAfter.current = null
                         setModel((m) => (m ? { ...m, levels: { ...m.levels, [r.id]: level } } : m))
                       }}
+                      end={
+                        model.artifact &&
+                        !r.removing &&
+                        (r.kind === 'granted' || r.kind === 'added') &&
+                        !(isEveryoneId(model, r.id) && model.audience === 'everyone') ? (
+                          <AccessEndField
+                            target={r.name}
+                            endsAt={model.groupEnds[endKey(model, r.id)] ?? null}
+                            onChange={(endsAt) =>
+                              setModel((m) => (m ? setGroupEnds(m, r.id, endsAt) : m))
+                            }
+                          />
+                        ) : undefined
+                      }
                     />
                   ))}
                 </ul>
@@ -624,18 +673,20 @@ export function ShareDialog({
             >
               {footerText}
             </span>
-            <Button type="button" variant="invisible" onClick={requestClose} disabled={busy}>
-              {extra ? 'Done' : 'Cancel'}
-            </Button>
-            <Button
-              type="button"
-              variant="primary"
-              disabled={busy}
-              disabledReason={dirty ? undefined : 'Nothing to save yet.'}
-              onClick={() => void save()}
-            >
-              {busy ? 'Saving…' : (summary?.saveLabel ?? 'Save')}
-            </Button>
+            <span className="tw:ml-auto tw:flex tw:shrink-0 tw:items-center tw:gap-2">
+              <Button type="button" variant="invisible" onClick={requestClose} disabled={busy}>
+                {extra ? 'Done' : 'Cancel'}
+              </Button>
+              <Button
+                type="button"
+                variant="primary"
+                disabled={busy}
+                disabledReason={dirty ? undefined : 'Nothing to save yet.'}
+                onClick={() => void save()}
+              >
+                {busy ? 'Saving…' : (summary?.saveLabel ?? 'Save')}
+              </Button>
+            </span>
           </Modal.Footer>
         </Modal.Content>
       </Modal>
@@ -684,18 +735,20 @@ function ShareRow({
   levelOptions,
   onAct,
   onLevel,
+  end,
 }: {
   row: Row
   levelOptions: readonly (readonly [string, string])[]
   onAct: (a: Act) => void
   onLevel: (level: string) => void
+  end?: ReactNode
 }) {
   const tile = TILE[r.tone]
   const state = rowState(r)
   return (
     <li
       data-group-id={r.id}
-      className="tw:grid tw:items-start tw:gap-x-3 tw:py-2.5"
+      className="share-row tw:grid tw:items-start tw:gap-x-3 tw:py-2.5"
       style={{ gridTemplateColumns: '32px minmax(0, 1fr) auto', rowGap: 6 }}
     >
       <span
@@ -750,20 +803,33 @@ function ShareRow({
             onValueChange={(v) => v && onLevel(v)}
           />
         )}
-        {r.actions.map((a) => (
-          <Button
-            key={a.act}
-            type="button"
-            size="small"
-            variant={a.quiet ? 'invisible' : 'secondary'}
-            aria-label={
-              a.act === 'dismiss' ? `Got it, keep ${r.name} declined` : `${a.label} ${r.name}`
-            }
-            onClick={() => onAct(a.act)}
-          >
-            {a.label}
-          </Button>
-        ))}
+        {r.actions.map((a) =>
+          a.label === 'Remove' ? (
+            <span key={a.act} className="share-row__remove">
+              <IconButton
+                label={`Remove ${r.name}`}
+                variant="invisible"
+                size="icon-sm"
+                onClick={() => onAct(a.act)}
+              >
+                <XIcon aria-hidden size={16} />
+              </IconButton>
+            </span>
+          ) : (
+            <Button
+              key={a.act}
+              type="button"
+              size="small"
+              variant={a.quiet ? 'invisible' : 'secondary'}
+              aria-label={
+                a.act === 'dismiss' ? `Got it, keep ${r.name} declined` : `${a.label} ${r.name}`
+              }
+              onClick={() => onAct(a.act)}
+            >
+              {a.label}
+            </Button>
+          ),
+        )}
       </span>
       {r.quote && (
         <blockquote
@@ -778,6 +844,11 @@ function ShareRow({
         >
           {r.quote}
         </blockquote>
+      )}
+      {end && (
+        <div className="tw:text-sm" style={{ gridColumn: '2 / -1' }}>
+          {end}
+        </div>
       )}
     </li>
   )

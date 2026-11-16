@@ -88,6 +88,42 @@ def set_artifact_comment_emails(
     return ArtifactCommentEmails(artifact_comment_emails=value)
 
 
+class GoogleChatNotifications(BaseModel):
+    """Whether Agnes may send the caller direct messages in Google Chat. `true` until they turn it off."""
+
+    google_chat_notifications: bool
+
+
+def _require_google_chat() -> None:
+    if not switches.switch_value("google_chat_notifications"):
+        raise HTTPException(status_code=404, detail={"kind": "google_chat_disabled"})
+
+
+@router.get("/google-chat-notifications", response_model=GoogleChatNotifications)
+def get_google_chat_notifications(user: dict = Depends(current_user)) -> GoogleChatNotifications:
+    """Whether Agnes may send the caller direct messages in Google Chat. On until they turn it off."""
+    _require_google_chat()
+    return GoogleChatNotifications(
+        google_chat_notifications=user_preferences_repo().get_google_chat_notifications(str(user["id"]))
+    )
+
+
+@router.put("/google-chat-notifications", response_model=GoogleChatNotifications)
+def set_google_chat_notifications(
+    body: GoogleChatNotifications, user: dict = Depends(current_user)
+) -> GoogleChatNotifications:
+    """Turn Google Chat direct messages from Agnes on or off for the caller. Agnes notifications, email, Slack and Telegram are unchanged."""
+    _require_google_chat()
+    value = user_preferences_repo().set_google_chat_notifications(str(user["id"]), body.google_chat_notifications)
+    log_safe(
+        user_id=user["id"],
+        action="user.google_chat_notifications.update",
+        resource=f"user:{user['id']}",
+        params={"google_chat_notifications": value},
+    )
+    return GoogleChatNotifications(google_chat_notifications=value)
+
+
 ApprovalLevelValue = Literal["ask", "except_critical", "everything"]
 
 

@@ -1,0 +1,48 @@
+import json
+import os
+from pathlib import Path
+MODEL = os.environ["MODEL"]
+ROLE = os.environ["ROLE"]
+ACTION = os.environ["ACTION"]
+MEMBERS = json.loads(os.environ["MEMBERS"])
+state = json.loads((Path(os.environ["PBI_HOME"]) / "state.json").read_text())
+ws_id = next(ws["id"] for ws in state["workspaces"].values() if MODEL in ws.get("models", {}))
+await page.goto(f"https://app.powerbi.com/groups/{ws_id}/list", wait_until="domcontentloaded")
+await page.wait_for_timeout(15000)
+row = page.locator("[role=row]").filter(has=page.get_by_text(MODEL, exact=True)).first
+await row.hover()
+await row.get_by_role("button", name="More options").first.click()
+await page.wait_for_timeout(2000)
+await page.get_by_role("menuitem", name="Security").first.click()
+await page.wait_for_timeout(15000)
+await page.get_by_text(ROLE, exact=True).first.click()
+await page.wait_for_timeout(3000)
+items = page.locator("[data-testid=current-user-list-item]")
+for m in MEMBERS:
+    present = items.filter(has_text=m["label"])
+    if ACTION == "add" and not await present.count():
+        inp = page.get_by_placeholder("Enter email addresses")
+        await inp.click()
+        await inp.type(m["query"], delay=40)
+        await page.wait_for_timeout(5000)
+        option = page.locator("[role=option]").filter(has_text=m["label"])
+        if await option.count():
+            await option.first.click()
+        else:
+            await inp.press("Enter")
+        await page.wait_for_timeout(1000)
+        await page.get_by_role("button", name="Add").click()
+        await page.wait_for_timeout(1500)
+    if ACTION == "remove" and await present.count():
+        await present.first.locator("[data-testid=remove-btn]").click()
+        await page.wait_for_timeout(1500)
+save = page.get_by_role("button", name="Save")
+if await save.is_enabled():
+    await save.click()
+    await page.wait_for_timeout(6000)
+await page.reload()
+await page.wait_for_timeout(15000)
+await page.get_by_text(ROLE, exact=True).first.click()
+await page.wait_for_timeout(3000)
+names = [t.strip() for t in await page.locator("[data-testid=current-user-list-item]").all_inner_texts()]
+return f"{ROLE} members in the UI: {names}"

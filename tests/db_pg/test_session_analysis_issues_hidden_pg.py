@@ -81,3 +81,39 @@ def test_queue_total_counts_only_what_the_admin_may_read(state_backend, seeded_a
     body = client.get("/api/admin/issues?limit=1", headers=admin).json()
     assert body["count"] == 1
     assert body["truncated"] is None
+
+
+def test_a_report_without_conversation_links_is_readable_and_its_links_need_the_right(
+    state_backend, seeded_app_both, super_admin_on
+):
+    from datetime import UTC, datetime
+
+    from src.repositories import session_failure_issues_repo
+    from src.session_analysis.failure_issues import SIGNALS_SURFACE, SYSTEM_REPORTER_ID
+
+    client, admin = seeded_app_both["client"], _auth(seeded_app_both["admin_token"])
+    filed = _file(
+        title="Recurring platform failure: unpaired_tool_call",
+        created_by=SYSTEM_REPORTER_ID,
+        source_surface=SIGNALS_SURFACE,
+        context={"session_analysis_cluster": "platform:unpaired_tool_call"},
+    )
+    session_failure_issues_repo().record_conversations(
+        filed["id"],
+        [{"source": "chat", "thread_id": "chat_abc", "ended_at": datetime(2026, 11, 9, 10, tzinfo=UTC)}],
+        now=datetime.now(UTC),
+    )
+
+    from src.issue_privacy import withheld_from_sinks
+
+    assert not withheld_from_sinks(filed)
+    super_admin_on(["root@example.com"])
+    assert withheld_from_sinks(filed)
+    detail = client.get(f"/api/issues/{filed['id']}", headers=admin)
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["session_analysis_conversations"] is None
+    assert filed["id"] in [row["id"] for row in client.get("/api/admin/issues", headers=admin).json()["data"]]
+
+    _grant_transcript_access("admin1")
+    [conversation] = client.get(f"/api/issues/{filed['id']}", headers=admin).json()["session_analysis_conversations"]
+    assert conversation["href"] == "/admin/session-analysis?thread=chat_abc&source=chat"

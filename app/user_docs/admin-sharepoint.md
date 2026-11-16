@@ -67,6 +67,15 @@ project library, a knowledge base, contract templates. Avoid connecting a
 whole site full of everyone's working files: drafts and old versions make
 answers worse, and the crawl takes longer.
 
+- **Pick the parent folder, not each subfolder.** A scope covers every
+  folder inside it, including folders created later. One scope per
+  subfolder leaves out every folder added after you picked them. With
+  **Suggest the parent folder as a SharePoint scope** on in
+  [Instance settings](/admin/server-config) (off by default), the Scope step
+  suggests the parent once three or more, and at least half, of its
+  subfolders are scopes: its **Use … instead** button picks the parent and
+  removes the subfolder scopes you picked. Keep separate scopes only when
+  the subfolders need different groups.
 - **Plan collections by audience.** Under the *Collection* read model,
   everyone who can read a collection can read every document in it. If two
   groups must not see the same documents, put them in two scopes with two
@@ -86,8 +95,12 @@ answers worse, and the crawl takes longer.
   default model. A document that cannot be anonymized is left out, never stored
   as it was. It is masking, not access control.
 - **What is skipped.** The crawl skips video, audio, program files, fonts,
-  Visio, SVG, Power BI and similar files, and files over 50 MB
-  (`extraction.crawler.max_file_mb`, set by the server operator).
+  Visio, SVG, Power BI and similar files, and files over 50 MB. Change the
+  size in [Instance settings](/admin/server-config) → **Largest file to
+  index** (`extraction.crawler.max_file_mb`, 0 means no limit).
+- **Slow files.** One file may take 5 minutes plus 20 seconds per MB to
+  convert, up to 30 minutes, and then counts as failed. Change the base in
+  **Per-file conversion time** (`extraction.crawler.item_timeout_s`).
 - **Scans.** A scanned PDF has no text unless scan OCR is on
   (`extraction.scan_ocr.enabled`, off by default because it sends each page
   to the AI model).
@@ -153,7 +166,11 @@ them, while the browser pages still show an admin everything.
    `agnes admin sharepoint completeness <connection-id>` compares the number of
    documents in SharePoint with the number indexed, and `agnes admin
    sharepoint breakdown <connection-id>` lists what is missing by file type and
-   reason. Then sign in as a person who is not an admin (an admin reads every
+   reason. The completeness report (also **Completeness** on the source card)
+   lists **uncovered folders**: a folder next to two or more folder scopes
+   that is not a scope itself. Agnes never crawls it. This is how a
+   folder created after you confirmed the scopes shows up; add it as a scope
+   to crawl it. Then sign in as a person who is not an admin (an admin reads every
    collection) and ask the questions your users will ask.
 7. **Optional: the *Document* read model.** Check the app's permissions
    with `agnes admin sharepoint access consent-check <connection-id>` and
@@ -191,6 +208,14 @@ them, while the browser pages still show an admin everything.
   limits one pass, whatever started it (1000 by default, 0 for no limit). Past
   it the pass stops and the source shows "N documents left, limit reached". The
   next pass picks up from there.
+- **A start date** keeps older documents out. With **Start fact extraction
+  from a date** on in Instance settings (off by default), `agnes admin
+  sharepoint facts-config <connection-id> --extract-since 2026-11-10` makes
+  that connection read only documents changed in SharePoint on or after the
+  date. Otherwise turning extraction on reads every document never read
+  before, oldest first. Older documents are not read and are not counted as
+  waiting. `--clear-extract-since` brings them back. A trial on named
+  documents still reads them.
 - **Daily spend cap** in Instance settings stops extraction for the rest of the
   UTC day once it has spent the amount you set, across every connection. Turn
   it on and set an amount: on with no amount caps nothing, and the source says
@@ -203,7 +228,34 @@ them, while the browser pages still show an admin everything.
   document. **Rows per table part** (50 by default) and **Characters per table
   part** (10000 by default) set how big a table part is. A document read in parts
   costs more, mostly because its later rows now produce facts, and it counts as
-  read only when every table part was.
+  read only when every table part was. A table part whose rows yield no facts
+  is read once more, and if it is still empty the run's report counts it under
+  empty table parts.
+- **Relationships from table rows** in Instance settings (off by default) reads
+  a table row as a statement. When a row names both ends of a relationship in
+  your ontology, such as a deal and its client, extraction records that
+  relationship and quotes the row as its evidence, for every row of the table.
+  Off, two names in one row are treated as mentioned together, and no
+  relationship is recorded. A column header that names some other relation,
+  such as a competitor, records none. Documents already read get the rule only
+  when you read them again.
+- **Coverage manifest** in Instance settings (off by default) records, for each
+  document extraction reads, what it said that no kept fact holds: table rows
+  no fact ties, and amounts, ids and person names no fact holds. It stores
+  positions in the document and counts, never the document's text, and it
+  costs no model call, and it is kept under the document's own access rule.
+  This release shows admins counts only. The run's report counts documents flagged, rows untied and flags
+  by kind, and the extraction page shows documents flagged and rows untied
+  next to the facts count.
+- **Coverage second pass** in Instance settings (off by default) acts on that
+  manifest. For each document whose table rows or amounts were left unheld,
+  extraction makes one more model call over only those lines, with the
+  document's opening and the facts already kept for them, and keeps what it
+  finds under the same quote check. It runs only while **Second pass spend
+  cap** is above 0, the most one extraction pass may spend on it. An amount
+  that no attribute of its entity types could hold isn't sent; it's counted
+  as an ontology-gap candidate, a sign the ontology needs a field. The run's
+  report shows the spend, the documents sent and the facts added.
 
 ## Keeping it current
 
@@ -238,6 +290,13 @@ them, while the browser pages still show an admin everything.
   crawl without one completing.
 - **More folders, other groups.** The source card's **Add folders** adds
   scopes, and **Edit sharing** changes the groups.
+- **New folders are not added by themselves.** A crawl reads only inside
+  the scopes you confirmed. If you confirmed one scope per folder (for
+  example one per customer folder), a folder created next to them later is
+  never crawled. **Completeness** on the source card, or `agnes admin
+  sharepoint completeness <connection-id>`, lists these as **uncovered
+  folders**. Add the ones you want with **Add folders**. A scope on
+  the parent folder covers every new subfolder instead.
 
 ## Removing a connection
 

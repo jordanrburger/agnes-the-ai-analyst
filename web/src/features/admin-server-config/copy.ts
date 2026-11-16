@@ -11,6 +11,14 @@ const empty = (v: SettingValue): boolean =>
 
 const BUILT_IN_MODEL = 'claude-haiku-5-5'
 
+export const AI_AREA_ABOUT =
+  'The AI services Agnes uses, the models for its own work and for chat, and their keys.'
+
+export const OWN_WORK_MODEL = {
+  label: 'Model for Agnes’s own work',
+  help: 'The model for Agnes’s own work: summaries, analysis and checks. Faster models cost less; stronger ones handle harder questions. Chat has its own model, below.',
+}
+
 export const OPTION_LABELS: Record<string, string> = {
   anthropic: 'Anthropic',
   openai_compat: 'OpenAI-compatible gateway',
@@ -79,6 +87,10 @@ const QUESTIONS: [RegExp, string[]][] = [
   [
     /\b(subprocessors?|residency|(another|second|extra|more) (ai |llm )?(providers?|gateways?|compan(y|ies))|(another|second) ai)\b/i,
     ['ai.providers'],
+  ],
+  [
+    /\bchat\b.*\bmodels?\b|\bmodels?\b.*\bchat\b/i,
+    ['chat.copilot.conversation.model', 'chat.copilot.choice.models'],
   ],
   [/\b(ai|model|claude|gpt|llm)\b/i, ['ai.provider', 'ai.model', 'ai.api_key']],
   [
@@ -193,6 +205,11 @@ export const ALIAS_OPTIONS: Record<string, string[]> = {
   'data_source.type': ['csv'],
 }
 
+export const GROUP_LISTS: Record<string, { anyCase: boolean }> = {
+  'session_telemetry.required_for_groups': { anyCase: true },
+  'corporate_memory_v2.knowledge_groups': { anyCase: false },
+}
+
 export const SYNONYMS: Record<string, string[]> = {
   llm: ['ai', 'model'],
   gpt: ['openai'],
@@ -217,6 +234,8 @@ export const SYNONYMS: Record<string, string[]> = {
   bq: ['bigquery'],
   kbc: ['keboola'],
   url: ['link'],
+  tier: ['model'],
+  copilot: ['chat'],
 }
 
 const brand = (view: SettingsView) => text(view('instance.brand')) || 'Agnes'
@@ -347,6 +366,8 @@ export function groupNote(group: string, view: SettingsView): string | undefined
       return 'These apply to every Databricks table, whatever the main data source is.'
     case 'Snowflake':
       return 'These apply to every Snowflake table, whatever the main data source is.'
+    case 'Chat models':
+      return 'These set the models chat runs on. Pick the three tiers all from Claude, or all from your other providers: OpenAI on its own, or OpenAI-compatible and Google Cloud (Vertex AI) together.'
     case 'Keboola':
       return `Used for Keboola tables, and as the fallback address for Keboola sign-in.${main === 'keboola' ? ' Keboola is the main data source.' : ''}`
     default:
