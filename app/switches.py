@@ -572,7 +572,8 @@ SWITCHES: tuple[Switch, ...] = (
             "unattended tools), sharing it with everyone and removing every allowed-action limit always ask. A "
             "settings change that touches schedules is confirmed or undone only in the browser. Sharing an "
             "artifact from chat skips the card only in a chat with the person's own agent or the default chat. "
-            "Without approval levels on, everyone counts as everything except critical. Off: settings changes "
+            "Without approval levels on, everyone counts as everything except critical. Needs agent_chat_setup, "
+            "whose cards carry the proposals. Off: settings changes "
             "in the owner's live chat apply at once unless they widen the agent's reach, as before."
         ),
     ),
