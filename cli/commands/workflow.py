@@ -85,7 +85,10 @@ def workflow_templates(
     department: str | None = typer.Option(None, "--department", help="Only this department's templates."),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """List the curated workflow templates by department: starting points to adapt to your case."""
+    """List the curated workflow templates, by department.
+
+    A template is a starting point the designer adapts to your case.
+    """
     resp = api_get("/api/workflows/templates", params={"department": department} if department else None)
     if resp.status_code != 200:
         _fail(resp)
@@ -109,7 +112,10 @@ def workflow_template(
     template_id: str = typer.Argument(..., metavar="TEMPLATE"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Show one workflow template: what it does and its definition as YAML. Nothing is saved."""
+    """Show one workflow template and its definition as YAML.
+
+    Nothing is saved.
+    """
     resp = api_get(f"/api/workflows/templates/{quote(template_id, safe='')}")
     if resp.status_code != 200:
         _fail(resp)
