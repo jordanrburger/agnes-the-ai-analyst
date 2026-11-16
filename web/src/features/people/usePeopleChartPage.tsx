@@ -12,6 +12,7 @@ import { DEFAULT_LEVELS } from './chartLevels'
 import { personHref, unitParam } from './model'
 import { PEOPLE_VIEWS, peopleFacets } from './PeopleIndex'
 import { PeopleTabs } from './PeopleTabs'
+import { chartHelp, viewHint } from './viewHelp'
 import { usePeopleAside } from './PersonPanel'
 import { ReportingTree } from './ReportingTree'
 import { personId } from './useReportingLines'
@@ -102,8 +103,10 @@ export function usePeopleChartPage({
               id: view.id,
               label: view.label,
               href: groupHref(view.id),
+              hint: viewHint(view.id),
             }))}
             activeId={group ?? 'everyone'}
+            description={chartHelp(group ?? 'everyone')}
             onSelect={(id) => go({ group: PEOPLE_GROUPS.find((value) => value === id) })}
           />
         }

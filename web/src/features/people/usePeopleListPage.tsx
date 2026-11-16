@@ -22,6 +22,7 @@ import {
 } from './PeopleIndex'
 import { peopleColumns } from './PeopleTable'
 import { PeopleTabs } from './PeopleTabs'
+import { listHelp, viewHint } from './viewHelp'
 import { personHref, unitParam, type PeopleSearchRow } from './model'
 import {
   NOT_IN_DIRECTORY_PARAM,
@@ -123,8 +124,10 @@ export function usePeopleListPage({
           label: view.label,
           href: peopleGroupHref(search, view.id),
           count: viewCount(first?.view_counts, view.id),
+          hint: viewHint(view.id),
         }))}
         activeId={search.group ?? 'everyone'}
+        description={listHelp(search.group ?? 'everyone')}
         onSelect={(id) => go({ ...search, group: PEOPLE_GROUPS.find((value) => value === id) })}
       />
     ),

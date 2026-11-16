@@ -20,6 +20,7 @@ export interface ViewTab {
   count?: number
   countTone?: 'info'
   href: string
+  hint?: string
   changed?: boolean
   saved?: boolean
 }
@@ -43,6 +44,7 @@ export interface ViewTabsProps {
   onSelect?: (id: string, kind: 'view' | 'place') => void
   compact?: boolean
   narrow?: boolean
+  description?: ReactNode
 }
 
 function isPlainClick(event: MouseEvent<HTMLAnchorElement>): boolean {
@@ -70,7 +72,7 @@ function ChangedDot({ name }: { name: string }) {
 function ViewLabel({ view }: { view: ViewTab }) {
   return (
     <>
-      <span className="tw:max-w-40 tw:truncate" title={view.label}>
+      <span className="tw:max-w-40 tw:truncate" title={view.hint ? undefined : view.label}>
         {view.label}
       </span>
       {view.count !== undefined && (
@@ -106,7 +108,7 @@ function Tab({
     .filter(Boolean)
     .join(' ')
   const current = active ? ('page' as const) : undefined
-  const tip = place ? (label ?? hint) : undefined
+  const tip = place ? (label ?? hint) : hint
   const title = tip ? undefined : (label ?? hint)
   const link = !onOpen ? (
     <AppLink
@@ -344,7 +346,12 @@ function ViewTabsBody({
         <GooPill selector='[aria-current="page"]' attribute="aria-current" />
         {shownBuiltins.map((view) => (
           <span key={view.id} className="tw:flex tw:shrink-0">
-            <Tab href={view.href} active={activeId === view.id} onOpen={tabOpener(view)}>
+            <Tab
+              href={view.href}
+              active={activeId === view.id}
+              hint={view.hint}
+              onOpen={tabOpener(view)}
+            >
               <ViewLabel view={view} />
             </Tab>
           </span>
@@ -487,10 +494,20 @@ function ViewTabsBody({
   )
 }
 
-export function ViewTabs(props: ViewTabsProps) {
+export function ViewTabs({ description, ...props }: ViewTabsProps) {
+  if (!description) {
+    return (
+      <TooltipProvider>
+        <ViewTabsBody {...props} />
+      </TooltipProvider>
+    )
+  }
   return (
     <TooltipProvider>
-      <ViewTabsBody {...props} />
+      <div className="view-tabs">
+        <ViewTabsBody {...props} />
+        <p className="view-tabs__description">{description}</p>
+      </div>
     </TooltipProvider>
   )
 }
