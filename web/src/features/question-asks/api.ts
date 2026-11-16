@@ -1,5 +1,5 @@
 import type { ApiClient } from '../../api/client'
-import { ApiError, errorCode, unwrap } from '../../api/errors'
+import { ApiError, errorCode, irreversible, unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
 
 export type QuestionAsk = components['schemas']['QuestionAskOut']
@@ -25,7 +25,7 @@ export const questionAskApi = (api: ApiClient) => ({
       }),
     ),
   dismiss: (askId: string): Promise<QuestionAsk> =>
-    unwrap(
+    irreversible(
       api.POST('/api/memory/question-asks/{ask_id}/dismissal', {
         params: { path: { ask_id: askId } },
         body: {},

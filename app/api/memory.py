@@ -303,10 +303,14 @@ class QuestionOffersOut(BaseModel):
 
 class QuestionAsksHealthOut(BaseModel):
     asked: int = Field(0, description="Inbox asks made in the last 7 days.")
-    answered: int = Field(0, description="Of those, answered.")
-    not_me: int = Field(0, description="Of those, passed on with Not me.")
-    dismissed: int = Field(0, description="Of those, dismissed.")
-    expired: int = Field(0, description="Of those, left unsettled for 7 days.")
+    answered: int = Field(0, description="Inbox asks answered in the last 7 days, whenever they were made.")
+    not_me: int = Field(0, description="Inbox asks passed on with Not me in the last 7 days.")
+    dismissed: int = Field(0, description="Inbox asks dismissed in the last 7 days.")
+    expired: int = Field(
+        0,
+        description="Inbox asks closed in the last 7 days without an answer from the person asked: left for 7 days, "
+        "or settled by someone else first.",
+    )
 
 
 class PipelineOut(BaseModel):

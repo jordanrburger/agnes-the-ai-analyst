@@ -108938,7 +108938,7 @@
         "properties": {
           "answered": {
             "default": 0,
-            "description": "Of those, answered.",
+            "description": "Inbox asks answered in the last 7 days, whenever they were made.",
             "title": "Answered",
             "type": "integer"
           },
@@ -108950,19 +108950,19 @@
           },
           "dismissed": {
             "default": 0,
-            "description": "Of those, dismissed.",
+            "description": "Inbox asks dismissed in the last 7 days.",
             "title": "Dismissed",
             "type": "integer"
           },
           "expired": {
             "default": 0,
-            "description": "Of those, left unsettled for 7 days.",
+            "description": "Inbox asks closed in the last 7 days without an answer from the person asked: left for 7 days, or settled by someone else first.",
             "title": "Expired",
             "type": "integer"
           },
           "not_me": {
             "default": 0,
-            "description": "Of those, passed on with Not me.",
+            "description": "Inbox asks passed on with Not me in the last 7 days.",
             "title": "Not Me",
             "type": "integer"
           }

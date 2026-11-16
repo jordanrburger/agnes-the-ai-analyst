@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { QuestionAsk } from '../../question-asks/api'
 import { QuestionAskPanel } from './QuestionAskPanel'
-import { Providers, currentApi, json, notification, stubApi } from './testSupport'
+import { RoutedProviders, currentApi, json, notification, stubApi } from './testSupport'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -34,14 +34,14 @@ const ASK: QuestionAsk = {
 
 function mount() {
   render(
-    <Providers>
+    <RoutedProviders>
       <QuestionAskPanel
         api={currentApi()}
         item={ITEM}
         askId="ask_1"
         now={new Date('2026-11-16T10:00:00Z')}
       />
-    </Providers>,
+    </RoutedProviders>,
   )
 }
 
@@ -83,8 +83,8 @@ describe('QuestionAskPanel', () => {
     expect(await screen.findByText(/You passed this question on/)).toBeVisible()
   })
 
-  it('says in plain words when someone else settled it first', async () => {
-    stubApi({
+  it('asks before dismissing for everyone, and says plainly when someone else settled it first', async () => {
+    const calls = stubApi({
       'GET /api/memory/question-asks/ask_1': () => json(ASK),
       'POST /api/memory/question-asks/ask_1/dismissal': () =>
         json({ detail: { error: 'ask_settled' } }, 409),
@@ -92,6 +92,10 @@ describe('QuestionAskPanel', () => {
     const user = userEvent.setup()
     mount()
     await user.click(await screen.findByRole('button', { name: 'Dismiss' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent(/already settled/)
+    expect(calls.some((call) => call.path.endsWith('/dismissal'))).toBe(false)
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveTextContent(/closes for everyone/)
+    await user.click(screen.getByRole('button', { name: 'Dismiss for everyone' }))
+    expect(await screen.findByText(/already settled/)).toBeVisible()
   })
 })

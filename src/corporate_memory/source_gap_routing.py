@@ -258,10 +258,9 @@ def merge_source_gaps(gap_ids: list[str], *, actor_id: str) -> RoutedGap:
         rows.values(), key=lambda r: (-int(r.get("support_distinct_users") or 0), r.get("created_at"), r["id"])
     )
     target, others = ordered[0], ordered[1:]
-    domains = next(
-        ((r.get("payload") or {}).get("domain_ids") for r in ordered if (r.get("payload") or {}).get("domain_ids")),
-        None,
-    )
+    source = next((r for r in ordered if (r.get("payload") or {}).get("domain_ids")), None)
+    domains = (source.get("payload") or {}).get("domain_ids") if source else None
+    person_set = bool(source and (source.get("payload") or {}).get(PERSON_SET_KEY) is True)
     repo = improvement_proposals_repo()
     with memory_items_repo().transaction() as conn:
         for row in ordered:
@@ -273,4 +272,5 @@ def merge_source_gaps(gap_ids: list[str], *, actor_id: str) -> RoutedGap:
             repo.mark_merged(other["id"], into=target["id"], decided_by=actor_id, conn=conn)
         if domains and not (target.get("payload") or {}).get("domain_ids"):
             repo.set_payload_value(target["id"], "domain_ids", list(domains), conn=conn)
+            repo.set_payload_value(target["id"], PERSON_SET_KEY, person_set, conn=conn)
     return find_source_gap(target["id"])

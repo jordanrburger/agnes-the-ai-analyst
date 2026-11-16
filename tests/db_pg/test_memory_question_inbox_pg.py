@@ -236,6 +236,57 @@ def test_the_chat_offer_opt_out_does_not_stop_inbox_asks(ask_world):
     assert _open_asks(ask_world) == [("owner", NRR, METRIC_OWNER)]
 
 
+def test_lookalikes_the_person_may_not_see_are_hidden_and_never_merged(ask_world, monkeypatch):
+    from src.corporate_memory import question_inbox
+    from src.corporate_memory.open_questions import OpenQuestionError
+    from src.repositories import memory_question_asks_repo
+
+    _signal(NRR, "asker", "c1")
+    _signal(NRR_ALIKE, "asker", "c2")
+    question_inbox.run_asks()
+    ask = next(a for a in memory_question_asks_repo().open_for_user("owner", channel="inbox") if a["subject"] == NRR)
+    _, question = question_inbox.ask_detail(ask["id"], user=_person("owner"))
+    hidden = [question_id for question_id, _ in question.suggested]
+    monkeypatch.setattr(question_inbox, "meant_for_ids", lambda user, questions: set())
+    _, restricted = question_inbox.ask_detail(ask["id"], user=_person("owner"))
+    assert restricted.suggested == []
+    with pytest.raises(OpenQuestionError) as refused:
+        question_inbox.answer(ask["id"], user=_person("owner"), text="Yes.", merge_question_ids=hidden)
+    assert refused.value.code == "not_a_suggested_merge"
+
+
+def test_an_admin_answer_closes_the_ask_and_a_later_dismiss_cannot_overwrite_it(ask_world):
+    from src.corporate_memory import question_inbox
+    from src.corporate_memory.open_questions import OpenQuestionError, answer_open_question, find_open_question
+    from src.repositories import memory_question_asks_repo
+
+    _signal(NRR, "asker", "c1")
+    question_inbox.run_asks()
+    ask = memory_question_asks_repo().open_for_user("owner", channel="inbox")[0]
+    answer_open_question(ask["question_id"], answer="Yes, they count.", actor_id="admin")
+    assert question_inbox.my_asks(_person("owner")) == []
+    with pytest.raises(OpenQuestionError) as refused:
+        question_inbox.dismiss(ask["id"], user=_person("owner"), note=None)
+    assert refused.value.code == "question_decided"
+    assert find_open_question(ask["question_id"]).status == "answered"
+    assert question_inbox.close_settled_elsewhere() == 1
+    assert memory_question_asks_repo().get(ask["id"])["outcome"] == "expired"
+
+
+def test_a_confident_suggested_domain_reaches_curators_without_curator_routing(ask_world, monkeypatch):
+    from src.corporate_memory import question_inbox
+    from src.repositories import memory_domains_repo
+
+    memory_domains_repo().ensure_seed(
+        domain_id="md_fin", slug="finance", name="Net revenue retention include churned accounts"
+    )
+    monkeypatch.setattr(question_inbox, "_metrics", lambda: [])
+    monkeypatch.setattr(question_inbox, "_curators_by_domain", lambda: {"md_fin": ["curator"]})
+    _signal(NRR, "asker", "c1")
+    question_inbox.run_asks()
+    assert _open_asks(ask_world) == [("curator", NRR, CURATOR)]
+
+
 def test_nobody_gets_a_fourth_ask_in_a_week(ask_world):
     from src.corporate_memory import question_inbox
 

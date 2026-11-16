@@ -3,7 +3,15 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import type { ApiClient } from '../../../api/client'
 import { ApiError } from '../../../api/errors'
-import { Note, OutcomeView, StateView, Timestamp, pluralize } from '../../../patterns'
+import {
+  ConfirmAction,
+  Note,
+  OutcomeView,
+  StateView,
+  Timestamp,
+  pluralize,
+} from '../../../patterns'
+import { LeaveGuard } from '../../../patterns/leaveGuard'
 import {
   ASK_KEYS,
   SETTLED_TEXT,
@@ -44,6 +52,7 @@ export function QuestionAskPanel({ api, item, askId, now }: QuestionAskPanelProp
   const queryClient = useQueryClient()
   const [text, setText] = useState('')
   const [same, setSame] = useState<ReadonlySet<string>>(new Set())
+  const [confirming, setConfirming] = useState(false)
   const ask = useQuery({
     queryKey: ASK_KEYS.ask(askId),
     queryFn: () => client.get(askId),
@@ -132,7 +141,7 @@ export function QuestionAskPanel({ api, item, askId, now }: QuestionAskPanelProp
             variant="invisible"
             size="small"
             disabled={busy}
-            onClick={() => settle.mutate({ action: 'dismiss' })}
+            onClick={() => setConfirming(true)}
           >
             {busy && step === 'dismiss' ? 'Dismissing…' : 'Dismiss'}
           </Button>
@@ -140,6 +149,20 @@ export function QuestionAskPanel({ api, item, askId, now }: QuestionAskPanelProp
       }
       footnote="Your answer goes to review, with the usual checks, before it reaches anyone. Not me passes the question to the next person likely to know. Dismiss closes it for everyone."
     >
+      <LeaveGuard dirty={text.trim() !== '' && !settle.isSuccess} />
+      <ConfirmAction
+        open={confirming}
+        title="Dismiss this question for everyone?"
+        body={`"${data.subject}" closes for everyone who asked it, and nobody is asked it again. Only an admin can reopen it. If you just don't know the answer, choose Not me instead.`}
+        confirmLabel="Dismiss for everyone"
+        busyLabel="Dismissing…"
+        busy={busy && step === 'dismiss'}
+        error={step === 'dismiss' && settle.error ? askErrorText(settle.error) : undefined}
+        onCancel={() => setConfirming(false)}
+        onConfirm={() =>
+          settle.mutate({ action: 'dismiss' }, { onSuccess: () => setConfirming(false) })
+        }
+      />
       <Textarea
         aria-label="Your answer"
         placeholder="Type your answer…"
@@ -172,7 +195,7 @@ export function QuestionAskPanel({ api, item, askId, now }: QuestionAskPanelProp
           })}
         </div>
       )}
-      {settle.error && (
+      {settle.error && step !== 'dismiss' && (
         <Note tone="danger" role="alert">
           {askErrorText(settle.error)}
         </Note>

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime
 from typing import Any, cast
 from uuid import uuid4
@@ -128,6 +130,33 @@ class MemoryQuestionAsksPgRepository:
             "expired": found.get("expired", 0),
             "open": found.get("open", 0),
         }
+
+    @contextmanager
+    def routing_lock(self, *, wait: bool = True) -> Iterator[bool]:
+        key = {"key": "memory-question-routing"}
+        with self._engine.connect() as conn:
+            if wait:
+                conn.execute(sa.text("SELECT pg_advisory_lock(hashtext(:key))"), key)
+                held = True
+            else:
+                held = bool(conn.execute(sa.text("SELECT pg_try_advisory_lock(hashtext(:key))"), key).scalar())
+            try:
+                yield held
+            finally:
+                if held:
+                    conn.execute(sa.text("SELECT pg_advisory_unlock(hashtext(:key))"), key)
+                conn.commit()
+
+    def settled_since(self, since: datetime, *, channel: str) -> dict[str, int]:
+        t = self._table
+        stmt = (
+            sa.select(t.c.outcome, sa.func.count())
+            .where(t.c.outcome_at >= since, t.c.channel == channel, t.c.outcome.is_not(None))
+            .group_by(t.c.outcome)
+        )
+        with self._engine.connect() as conn:
+            found = {str(k): int(n) for k, n in conn.execute(stmt)}
+        return {outcome: found.get(outcome, 0) for outcome in ASK_OUTCOMES}
 
     def open_question_keys(self, *, channel: str) -> list[str]:
         t = self._table

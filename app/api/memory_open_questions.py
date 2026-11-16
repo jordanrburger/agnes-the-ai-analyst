@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 from typing import Any, Literal
 
@@ -29,6 +30,8 @@ from src.corporate_memory.open_questions import (
     unsplit_open_question,
 )
 from src.corporate_memory.who_decides import curators_of
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/api/memory/open-questions", tags=["memory"], dependencies=[Depends(require_transcript_access)]
@@ -271,6 +274,19 @@ def _out(
     )
 
 
+def _close_pending_asks() -> None:
+    from src.corporate_memory.question_routing import asks_on
+
+    if not asks_on():
+        return
+    try:
+        from src.corporate_memory.question_inbox import close_settled_elsewhere
+
+        close_settled_elsewhere()
+    except Exception:
+        logger.warning("closing the inbox asks of a settled question failed", exc_info=True)
+
+
 def _error(exc: OpenQuestionError) -> HTTPException:
     return HTTPException(status_code=exc.status, detail={"error": exc.code})
 
@@ -343,6 +359,7 @@ def answer_memory_open_question(
     except OpenQuestionError as exc:
         raise _error(exc) from exc
     _audit(user, "memory.open_question_answered", question_id, {"answer_signal_id": question.answer_signal_id})
+    _close_pending_asks()
     return _out(question)
 
 
@@ -363,6 +380,7 @@ def dismiss_memory_open_question(
     except OpenQuestionError as exc:
         raise _error(exc) from exc
     _audit(user, "memory.open_question_dismissed", question_id, {"note": body.note})
+    _close_pending_asks()
     return _out(question)
 
 
@@ -588,6 +606,7 @@ def list_curated_open_questions(
     titles = _decision_titles(questions)
     domains = _domains(questions)
     return OpenQuestionListResponse(
+        total=None,
         questions=[
             _out(q, titles, domains).model_copy(update={"samples": [], "suggested_merges": [], "linked_gaps": []}) for q in questions
         ]

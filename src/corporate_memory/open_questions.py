@@ -372,11 +372,12 @@ def _group(
 
 def _all_groups(
     *,
+    route: bool = False,
     suggestions: bool = False,
     gaps: list[GapRef] | None = None,
     profiles: list[DomainProfile] | None = None,
 ) -> list[OpenQuestion]:
-    routed = gaps is not None or routing_on()
+    routed = route or gaps is not None or routing_on()
     repo = memory_open_questions_repo()
     reader = MemoryReader.organisation()
     rows = repo.questions(prompt_version=SIGNALS_PROMPT_VERSION, reader=reader)
@@ -509,8 +510,9 @@ def curated_domain_id(question: OpenQuestion, dropped: set[str]) -> str | None:
 def list_domain_questions(domain_ids: set[str] | None, *, limit: int) -> list[OpenQuestion]:
     from src.corporate_memory.question_routing import asks_on
 
-    candidates = [g for g in _all_groups() if g.status == QUESTION_OPEN and g.is_question]
-    if asks_on():
+    routing = asks_on()
+    candidates = [g for g in _all_groups(route=routing) if g.status == QUESTION_OPEN and g.is_question]
+    if routing:
         from src.corporate_memory.question_inbox import dropped_suggestions
 
         dropped = dropped_suggestions(candidates)
@@ -537,6 +539,10 @@ def _find(question_id: str, *, suggestions: bool = False) -> OpenQuestion:
         if any(v.question_id == question_id for v in group.wordings):
             return group
     raise OpenQuestionError("question_not_found", 404)
+
+
+def routed_open_groups() -> list[OpenQuestion]:
+    return [g for g in _all_groups(route=True, suggestions=True) if g.status == QUESTION_OPEN]
 
 
 def find_open_question(question_id: str) -> OpenQuestion:

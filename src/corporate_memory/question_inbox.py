@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -10,9 +10,10 @@ from src.corporate_memory.curator_routing import is_question
 from src.corporate_memory.open_questions import (
     OpenQuestion,
     OpenQuestionError,
+    QUESTION_OPEN,
     find_open_question,
     merge_open_questions,
-    open_groups,
+    routed_open_groups,
     suggested_for,
 )
 from src.corporate_memory.question_asks import (
@@ -21,6 +22,7 @@ from src.corporate_memory.question_asks import (
     decline_ask,
     dismiss_ask,
     eligible_for,
+    meant_for_ids,
     still_meant_for,
 )
 from src.corporate_memory.question_routing import (
@@ -40,6 +42,7 @@ KIND = "memory_question_ask"
 TARGET_TYPE = "memory_question_ask"
 EVENT_PREFIX = "memory-question-ask:"
 ASK_TTL = timedelta(days=7)
+LOOKALIKES_SHOWN = 6
 OUTCOME_EXPIRED = "expired"
 OUTCOME_ANSWERED = "answered"
 OUTCOME_DISMISSED = "dismissed"
@@ -166,8 +169,12 @@ def dropped_suggestions(groups: Sequence[OpenQuestion]) -> set[str]:
     return {q.question_id for q in groups if context.suggestion_dropped(q)}
 
 
+def asked_question_keys_list() -> list[str]:
+    return memory_question_asks_repo().open_question_keys(channel=INBOX)
+
+
 def asked_question_keys() -> set[str]:
-    return set(memory_question_asks_repo().open_question_keys(channel=INBOX))
+    return set(asked_question_keys_list())
 
 
 def askable(question: OpenQuestion) -> bool:
@@ -246,19 +253,34 @@ def expire(now: datetime) -> int:
     return len(expired)
 
 
+def close_settled_elsewhere(groups: Sequence[OpenQuestion] | None = None) -> int:
+    open_keys = {key for g in (routed_open_groups() if groups is None else groups) for key in g.member_keys}
+    repo = memory_question_asks_repo()
+    closed = 0
+    for row in repo.open_for_keys(asked_question_keys_list(), channel=INBOX):
+        if str(row["question_key"]) in open_keys:
+            continue
+        if repo.settle(str(row["id"]), user_id=str(row["user_id"]), outcome=OUTCOME_EXPIRED) is not None:
+            _resolve(str(row["id"]), "This question was settled elsewhere")
+            closed += 1
+    return closed
+
+
 def run_asks(now: datetime | None = None) -> dict[str, int]:
     if not asks_on():
         return {"asked": 0, "expired": 0, "skipped": 1}
     now = now or datetime.now(UTC)
-    expired = expire(now)
-    groups = open_groups()
-    pending = asked_question_keys()
-    waiting = ask_order([q for q in groups if askable(q) and not pending & set(q.member_keys)])
-    context = load_context(groups)
-    asked = 0
-    for question in waiting:
-        if route(question, context, now) is not None:
-            asked += 1
+    with memory_question_asks_repo().routing_lock():
+        expired = expire(now)
+        groups = routed_open_groups()
+        expired += close_settled_elsewhere(groups)
+        pending = asked_question_keys()
+        waiting = ask_order([q for q in groups if askable(q) and not pending & set(q.member_keys)])
+        context = load_context(groups)
+        asked = 0
+        for question in waiting:
+            if route(question, context, now) is not None:
+                asked += 1
     return {"asked": asked, "expired": expired, "skipped": 0}
 
 
@@ -269,8 +291,27 @@ def _own_open_ask(ask_id: str, user_id: str) -> dict[str, Any]:
     return row
 
 
+def _still_open(question_id: str) -> bool:
+    try:
+        return find_open_question(question_id).status == QUESTION_OPEN
+    except OpenQuestionError:
+        return False
+
+
 def _meant_for(user: Mapping[str, Any], row: Mapping[str, Any]) -> bool:
-    return row["outcome"] is not None or still_meant_for(user, str(row["question_id"]))
+    if row["outcome"] is not None:
+        return True
+    question_id = str(row["question_id"])
+    return _still_open(question_id) and still_meant_for(user, question_id)
+
+
+def visible_lookalikes(user: Mapping[str, Any], question: OpenQuestion) -> list[tuple[str, str]]:
+    if not question.suggested:
+        return []
+    wanted = {other for other, _ in question.suggested}
+    others = [g for g in routed_open_groups() if g.question_id in wanted]
+    allowed = meant_for_ids(user, others)
+    return [(other, subject) for other, subject in question.suggested if other in allowed][:LOOKALIKES_SHOWN]
 
 
 def ask_detail(ask_id: str, *, user: Mapping[str, Any]) -> tuple[dict[str, Any], OpenQuestion | None]:
@@ -280,9 +321,10 @@ def ask_detail(ask_id: str, *, user: Mapping[str, Any]) -> tuple[dict[str, Any],
     if not _meant_for(user, row):
         raise OpenQuestionError("ask_not_found", 404)
     try:
-        return row, suggested_for(str(row["question_id"]))
+        question = suggested_for(str(row["question_id"]))
     except OpenQuestionError:
         return row, None
+    return row, replace(question, suggested=visible_lookalikes(user, question))
 
 
 def answer(ask_id: str, *, user: Mapping[str, Any], text: str, merge_question_ids: Sequence[str]) -> dict[str, Any]:
@@ -294,7 +336,7 @@ def answer(ask_id: str, *, user: Mapping[str, Any], text: str, merge_question_id
         raise OpenQuestionError("ask_not_found", 404)
     if merge_question_ids:
         question = suggested_for(str(row["question_id"]))
-        offered = {other for other, _ in question.suggested}
+        offered = {other for other, _ in visible_lookalikes(user, question)}
         if not set(merge_question_ids) <= offered:
             raise OpenQuestionError("not_a_suggested_merge", 422)
         merge_open_questions([str(row["question_id"]), *merge_question_ids], actor_id=user_id)
@@ -336,12 +378,15 @@ def _reroute(question_id: str, now: datetime) -> None:
     if not asks_on():
         return
     try:
-        groups = open_groups()
-        question = next(
-            (g for g in groups if any(w.question_id == question_id for w in g.wordings) and askable(g)), None
-        )
-        if question is not None:
-            route(question, load_context(groups), now)
+        with memory_question_asks_repo().routing_lock(wait=False) as held:
+            if not held:
+                return
+            groups = routed_open_groups()
+            question = next(
+                (g for g in groups if any(w.question_id == question_id for w in g.wordings) and askable(g)), None
+            )
+            if question is not None and not asked_question_keys() & set(question.member_keys):
+                route(question, load_context(groups), now)
     except Exception:
         logger.warning("re-routing question %s after not-me failed", question_id, exc_info=True)
 
@@ -364,4 +409,5 @@ def my_asks(user: Mapping[str, Any]) -> list[dict[str, Any]]:
 def health(*, since: datetime) -> dict[str, int] | None:
     if not asks_on():
         return None
-    return memory_question_asks_repo().counts_since(since, channel=INBOX)
+    repo = memory_question_asks_repo()
+    return {"asked": repo.counts_since(since, channel=INBOX)["asked"], **repo.settled_since(since, channel=INBOX)}
