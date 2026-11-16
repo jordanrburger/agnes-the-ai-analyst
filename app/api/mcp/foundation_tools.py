@@ -2631,8 +2631,11 @@ def feature_hidden_tool_names() -> frozenset[str]:
         }
     try:
         from src.artifacts.text_edit import enabled as text_edit_enabled
+        from src.repositories import artifact_text_edits_repo
 
         text_edit_on = artifacts_on and text_edit_enabled()
+        if text_edit_on:
+            artifact_text_edits_repo()
     except Exception:  # noqa: BLE001
         text_edit_on = False
     if not text_edit_on:

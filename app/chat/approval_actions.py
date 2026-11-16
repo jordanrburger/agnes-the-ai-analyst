@@ -1852,7 +1852,7 @@ def _text_edit(ctx: _Ctx) -> None:
     pairs = [item for item in replacements if isinstance(item, dict)] if isinstance(replacements, list) else []
     if pairs:
         ctx.fact("Replacements", str(len(pairs)))
-        for position, item in enumerate(pairs[:5], start=1):
+        for position, item in enumerate(pairs, start=1):
             old, new = item.get("old_text"), item.get("new_text")
             ctx.fact(f"Change {position}", _raw(f"{_raw(old)} -> {_raw(new)}"))
     else:

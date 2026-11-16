@@ -652,13 +652,15 @@ def text_edit(
     note: str | None = typer.Option(None, "--note"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Change chosen text on an HTML artifact without touching its design.
+    """Change chosen text on an HTML artifact; markup, styles and scripts stay.
 
     Each --old must match exactly once in the text of one element on the home page.
 
     Scripts, styles, attributes and SVG are never changed; everything else keeps its exact bytes.
 
     A Markdown companion is patched the same way, or nothing is published.
+
+    How the page looks is not checked.
     """
     import uuid
 

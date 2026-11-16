@@ -7,12 +7,13 @@ from pydantic import BaseModel, Field
 
 from app.api.artifacts import _actor, _require_read, _service, _translate
 from app.artifacts.access import human_id, require_artifacts_enabled
+from app.auth.dependencies import get_current_user
 from src.artifacts.errors import ArtifactError
 from src.artifacts.text_edit import MAX_KEY_CHARS, MAX_REPLACEMENTS, MAX_TEXT_CHARS, request_digest
 from src.audit_helpers import log_safe
 
 
-def _require_switch() -> None:
+def _require_switch(user: Any = Depends(get_current_user)) -> None:
     from src.artifacts.text_edit import enabled
 
     if not enabled():
