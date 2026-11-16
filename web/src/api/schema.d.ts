@@ -35893,6 +35893,7 @@ export interface components {
             counted: number;
             group?: string | null;
             no_value: number;
+            no_via?: number | null;
             provisional?: number | null;
             unparsed: number;
             value?: number | string | null;
@@ -35909,11 +35910,13 @@ export interface components {
             exact_over: string;
             group_count?: number | null;
             groups?: components["schemas"]["GraphAggregateGroup"][] | null;
+            groups_overlap?: boolean | null;
             groups_truncated?: boolean | null;
             metric: string;
             next_groups_after?: string | null;
             next_rows_after?: string | null;
             no_value: number;
+            no_via?: number | null;
             provisional?: number | null;
             provisional_included?: boolean | null;
             rows: components["schemas"]["GraphAggregateRow"][];
@@ -35940,19 +35943,30 @@ export interface components {
             metric: string;
             of?: string | null;
             period?: components["schemas"]["GraphAggregatePeriod"] | null;
+            row_attributes?: string[];
             rows_after?: string | null;
             src_id?: string | null;
             src_type?: string | null;
             type?: string | null;
+            via?: components["schemas"]["GraphAggregateVia"] | null;
         };
         GraphAggregateRow: {
             aliases?: string[] | null;
+            attributes?: {
+                [key: string]: unknown;
+            } | null;
             dst?: string | null;
             group?: string | null;
             id: string;
             provisional?: boolean | null;
             src?: string | null;
             value?: number | string | null;
+        };
+        GraphAggregateVia: {
+            edge_type: string;
+            far_id?: string | null;
+            far_type?: string | null;
+            from: string;
         };
         GraphCorrectionRequest: {
             reason: string;
