@@ -4091,8 +4091,6 @@ def _page_embed_diff_tail(ctx: ReaderContext, page_id: str, row: dict, vs: str) 
 
 
 def _render_grant_context(share_id: str, number: int, token: str) -> ReaderContext | str:
-    """Redeem a one-time render grant (``app.render.grants``) into a read-only
-    plain-embed :class:`ReaderContext` for the render browser."""
     from app.artifacts.access import human_id
     from app.render.grants import redeem
 

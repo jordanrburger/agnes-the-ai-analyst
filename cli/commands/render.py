@@ -43,7 +43,7 @@ def render_command(
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Open an artifact version or a URL in a headless browser and download screenshots and load errors.
+    """Render an artifact version or a URL and save its screenshots.
 
     Artifact versions open with your own read access; URLs open with no Agnes credentials through the
     instance's sandbox egress rules.

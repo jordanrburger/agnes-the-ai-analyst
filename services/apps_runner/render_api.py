@@ -1,20 +1,3 @@
-"""apps-runner: the render (`/renders/*`) half of the Docker socket API.
-
-Runs one headless-browser render per call in disposable containers of this
-sidecar's own image, the Agnes image, which carries Chromium and Playwright.
-Same posture as `/sandboxes/*`: token-gated with ``X-Runner-Token``, no policy
-beyond the confinement below; the Agnes app decides what to render, with which
-egress allowlist and limits.
-
-Per job: an ``internal: true`` network that only this job uses, an egress
-proxy container (``services.egress_proxy``) attached to that network and to
-Docker's default ``bridge``, and the browser container on the job network
-alone. The browser has no route out except the proxy, which applies the job's
-host and port allowlist with metadata endpoints always denied. All three are
-removed when the call returns; each carries a hard lifetime of its own, and a
-reconciliation loop removes what a crashed sidecar left behind.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -54,6 +37,7 @@ _RECONCILE_EVERY_SECONDS = 60
 _PROXY_MEM = "128m"
 _active: set[str] = set()
 _active_lock = threading.Lock()
+_used = threading.Event()
 
 
 def _client(x_runner_token: str | None):
@@ -85,11 +69,6 @@ def _age_seconds(attrs: dict[str, Any], now: float) -> float:
 
 
 def reconcile(client) -> int:
-    """Remove render containers and networks no live job of this process owns.
-
-    A job of this process is never touched; anything else goes once it is past
-    the grace period (so a job another request is starting right now keeps its
-    network), and everything goes past the hard lifetime."""
     now = time.time()
     with _active_lock:
         active = set(_active)
@@ -120,11 +99,22 @@ async def reconcile_loop() -> None:
     from services.apps_runner import api
 
     while True:
-        try:
-            await asyncio.to_thread(reconcile, api._docker())
-        except Exception:  # noqa: BLE001
-            logger.debug("render reconcile pass failed", exc_info=True)
+        if _used.is_set():
+            try:
+                await asyncio.to_thread(reconcile, api._docker())
+            except Exception:  # noqa: BLE001
+                logger.debug("render reconcile pass failed", exc_info=True)
         await asyncio.sleep(_RECONCILE_EVERY_SECONDS)
+
+
+def _first_use(client) -> None:
+    if _used.is_set():
+        return
+    _used.set()
+    try:
+        reconcile(client)
+    except Exception:  # noqa: BLE001
+        logger.debug("render reconcile on first use failed", exc_info=True)
 
 
 def _bounded(payload: dict, key: str, low: float, high: float, default: float) -> float:
@@ -231,6 +221,7 @@ def render_run(payload: dict = Body(...), x_runner_token: str | None = Header(de
     client = _client(x_runner_token)
     job = _validate(payload or {})
     _claim(job["job"], job["capacity"])
+    _first_use(client)
     labels = {RENDER_LABEL: "1", JOB_LABEL: job["job"]}
     network = proxy = browser = None
     try:

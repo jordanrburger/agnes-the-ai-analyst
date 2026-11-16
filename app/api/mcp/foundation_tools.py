@@ -17400,6 +17400,7 @@ def register_foundation_tools(
             params={"offset": offset, "limit": limit},
         )
         return _artifact_page_data(body)
+
     @tool(read_only=False, open_world=True, title="Render A Page In A Browser")
     async def artifact_render(
         artifact_id: str | None = None,
@@ -17461,7 +17462,7 @@ def register_foundation_tools(
                     continue
                 content.append(
                     mcp_types.ImageContent(
-                        type="image", data=base64.b64encode(r.content).decode("ascii"), mimeType="image/png"
+                        type="image", data=base64.b64encode(r.content).decode("ascii"), mime_type="image/png"
                     )
                 )
         return content

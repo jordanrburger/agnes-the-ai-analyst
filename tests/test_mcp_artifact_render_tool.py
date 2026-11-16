@@ -80,5 +80,5 @@ def test_artifact_render_waits_for_the_job_and_returns_the_screenshots_as_images
     assert json.loads(content[0].text)["status"] == "done"
     images = [item for item in content if getattr(item, "type", None) == "image"]
     assert len(images) == 1
-    assert images[0].mimeType == "image/png" and base64.b64decode(images[0].data) == PNG
+    assert images[0].mime_type == "image/png" and base64.b64decode(images[0].data) == PNG
     assert json.loads(sent[0].content) == {"full_page": False, "url": "https://example.com/"}

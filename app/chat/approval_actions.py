@@ -1855,13 +1855,16 @@ def _artifact_render(ctx: _Ctx) -> None:
         if url:
             ctx.refuse("give an artifact or a web address, not both")
     else:
-        ctx.get("version")
         ctx.strong("open a web address in a headless browser")
         if url:
             ctx.text(" ")
             ctx.quoted(url)
         else:
             ctx.refuse("give an artifact or a web address")
+        version = _int(ctx.get("version"))
+        if version is not None:
+            ctx.fact("Version", str(version))
+            ctx.refuse("a version needs an artifact, not a web address")
     viewports = ctx.get("viewports")
     shapes = [str(v) for v in viewports if isinstance(v, str)] if isinstance(viewports, list) else []
     ctx.fact("Screen sizes", ", ".join(shapes[:3]) if shapes else "desktop, phone")

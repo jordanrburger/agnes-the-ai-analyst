@@ -38,10 +38,6 @@ def mint(job: dict[str, Any], *, share_id: str, host: str, ttl_s: int) -> str:
 
 
 def job_level(job: dict[str, Any], artifact: dict) -> tuple[dict, str] | None:
-    """The person row and the level a running render job may read ``artifact``
-    with right now: the person's own reader level, or for an agent or shared
-    session its current authority intersected with the scope it had when the
-    job was queued. ``None`` when that is no access at all."""
     from app.artifacts.access import effective_level
     from app.artifacts.reader_auth import account_usable, reader_level
     from app.render import principal as render_principal

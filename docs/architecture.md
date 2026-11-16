@@ -1802,10 +1802,12 @@ all capabilities dropped, `no-new-privileges`, memory, CPU, PID and tmpfs
 limits from `render.browser_*`, no mounts and only `HOME`. Every navigation,
 redirect and subresource goes through the proxy; nothing else has a route out.
 All three are removed when the job returns; each also runs under `timeout -s
-KILL`, and a reconciliation loop in the sidecar (at start and every minute,
-independent of new jobs and of the switch) removes render containers and
-networks no live job of the process owns once they are past a one-minute grace
-period, and everything past five minutes. The sidecar runs at most
+KILL`, so a crashed sidecar leaves no running browser or proxy behind. Once
+the sidecar process has served a render, a reconciliation pass (at that first
+render and every minute after, whatever the switch says) removes render
+containers and networks no live job of the process owns once they are past a
+one-minute grace period, and everything past five minutes; a sidecar that
+never renders makes no Docker calls for it. The sidecar runs at most
 `render.max_concurrent` renders at once.
 
 **Egress.** A URL target gets the instance's sandbox egress policy, the one
