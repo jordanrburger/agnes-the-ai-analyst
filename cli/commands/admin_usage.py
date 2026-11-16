@@ -1269,7 +1269,8 @@ def required(
         return
     for group in data["groups"]:
         state = f"{group['members']} member(s)" if group["found"] else "not found on this instance"
-        typer.echo(f"group {group['name']}: {state}")
+        shown = group["name"] if group.get("label") in (None, group["name"]) else f"{group['label']} ({group['name']})"
+        typer.echo(f"group {shown}: {state}")
     typer.echo(
         f"members: {len(data['members'])}, stale (no session in {data['stale_after_days']} days): {data['stale_members']}"
     )

@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0546_support_pull_state",
+    "0547_mcp_source_everyone_scope"
+  ],
+  "stamp": "0548_artifact_comment_asset_refs"
+}

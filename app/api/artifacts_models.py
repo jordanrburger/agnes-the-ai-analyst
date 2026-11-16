@@ -96,6 +96,7 @@ class ArtifactOut(ArtifactReaderUrls):
     created_by_agent_id: str | None = None
     created_by_context: dict[str, Any] | None = None
     title: str | None = None
+    content_kind: Literal["document", "sheet"] = "document"
     visibility: str | None = None
     instance_audience: str | None = None
     password_epoch: int | None = None
@@ -223,8 +224,172 @@ class OwnershipTransfer(_Out):
     )
 
 
+class ArtifactLastRead(_Out):
+    version: int
+    at: Stamp | None = None
+
+
+class ArtifactEditEntry(_Out):
+    state: Literal["edit", "final"] = Field(
+        description="edit: the caller can start editing; final: the artifact is Final, so it is reopened as a draft first."
+    )
+    route: Literal["editor", "sheet", "agnes"] = Field(
+        default="editor",
+        description=(
+            "editor: open the web editor (POST /api/artifacts/working-copies); sheet: open the Sheet editor; "
+            "agnes: open agnes_url instead."
+        ),
+    )
+    reason: str | None = Field(
+        default=None, description="Why the web editor cannot keep this page, when route is agnes."
+    )
+    agnes_url: str | None = Field(default=None, description="Where editing with Agnes starts, when route is agnes.")
+    draft_saved_at: str | None = Field(
+        default=None,
+        description="When the caller last saved a working copy of this artifact that is not published yet; null when there is none.",
+    )
+
+
+class ArtifactHeadSystem(_Out):
+    label: str
+    href: str | None = Field(
+        default=None, description="The system's page; null when it no longer resolves or the caller cannot see it."
+    )
+
+
+class ArtifactViewerSharing(_Out):
+    level: Literal["private", "groups", "everyone", "public"]
+    groups: list[str] = []
+    people: int = 0
+
+
+class ArtifactViewerStatusBars(_Out):
+    draft_mode: Literal["badge", "full"] = Field(
+        description="How a draft is marked to readers: a small badge, or a full-width bar (artifacts.status_bars.draft)."
+    )
+    expiry_warning_days: int = Field(
+        description="How many days before an artifact expires readers are warned (artifacts.status_bars.expiry_warning_days)."
+    )
+
+
+class ArtifactViewerContext(_Out):
+    """What the artifact viewer needs about the caller (``include=viewer``)."""
+
+    level: str = Field(description="The caller's level: read, contribute, manage, owner or admin.")
+    is_admin: bool
+    owner_name: str | None = None
+    ask_url: str | None = Field(default=None, description="Ask Agnes on this artifact, when the caller may start one.")
+    may_start_chat: bool = Field(description="The caller may open a chat, e.g. to incorporate a comment.")
+    last_read: ArtifactLastRead | None = Field(
+        default=None, description="The version the caller last opened and when, while readership is on."
+    )
+    can_edit_summary: bool = Field(
+        default=False, description="The caller may edit the current version's summary (an Editor or its author)."
+    )
+    ai_available: bool = Field(
+        default=False, description="A server-side model is configured, so summary and decision suggestions work."
+    )
+    my_tags: list[str] | None = Field(
+        default=None, description="The caller's own tags on it; null when they cannot tag it (an agent, or trashed)."
+    )
+    edit: ArtifactEditEntry | None = Field(
+        default=None,
+        description="How the caller edits it with the web editor switch on; null when they cannot edit it from the web.",
+    )
+    numbers: bool = Field(
+        default=False, description="The current version has numbers a reader can check on its Check numbers page."
+    )
+    sharing: ArtifactViewerSharing | None = Field(
+        default=None, description="Who can open it, for the bar's sharing mark; null when it could not be read."
+    )
+    content_system: ArtifactHeadSystem | None = Field(
+        default=None, description="The content system the current version was written with, when it names one."
+    )
+    design_system: ArtifactHeadSystem | None = Field(
+        default=None, description="The design system the current version was styled with, when it names one."
+    )
+    status_bars: ArtifactViewerStatusBars | None = Field(
+        default=None, description="The instance's status-bar settings, read on every request."
+    )
+
+
+class ArtifactReachText(_Out):
+    text: str
+    detail: str | None = None
+    account_id: str | None = None
+    account_name: str | None = None
+
+
+class ArtifactReachCheck(_Out):
+    tone: Literal["ok", "warn", "danger"]
+    text: str
+
+
+class ArtifactSettingsReach(_Out):
+    """The "Who sees what" card, every sentence computed server-side."""
+
+    who: ArtifactReachText
+    data: ArtifactReachText
+    checks: list[ArtifactReachCheck] = []
+    password_badge: str | None = None
+    password_inert_note: str | None = None
+
+
+class ArtifactOption(_Out):
+    value: str
+    label: str
+
+
+class ArtifactBackingAccount(_Out):
+    id: str
+    label: str
+    audience_names: list[str] = []
+    unreadable_tables: list[str] | None = None
+
+
+class ArtifactReaderMenuItem(_Out):
+    key: str
+    group: str
+    group_label: str
+    label: str
+    hint: str | None = None
+    checked: bool
+
+
+class ArtifactViewerAuthors(_Out):
+    approved: bool
+    group: str
+    group_id: str | None = None
+
+
+class ArtifactSettingsContext(_Out):
+    """What the artifact viewer's settings sheet needs (``include=settings``); readers get the reach card only."""
+
+    reach: ArtifactSettingsReach
+    public_links: bool
+    chat_switch: bool = Field(description="The instance lets artifacts offer Ask Agnes at all.")
+    chat_agent_options: list[ArtifactOption] = []
+    chat_questions_max: int
+    chat_question_max_chars: int
+    remind_agent_ref: str | None = Field(default=None, description="The reminder agent's slug, else its id.")
+    author_slides: int | None = Field(default=None, description="Slides the author marked in the current version.")
+    reader_menu_items: list[ArtifactReaderMenuItem] = []
+    cadence_choices: list[ArtifactOption] = []
+    backing_accounts: list[ArtifactBackingAccount] = []
+    other_service_accounts: int = 0
+    remote_tables_available: bool = False
+    viewer_authors: ArtifactViewerAuthors | None = None
+
+
 class ArtifactDetail(ArtifactOut, ArtifactHeadSummary):
     """``GET /api/artifacts/{id}`` — the artifact plus its head version's summary and cover."""
+
+    viewer: ArtifactViewerContext | None = Field(
+        default=None, description="Only with include=viewer: the caller's view of the artifact."
+    )
+    settings: ArtifactSettingsContext | None = Field(
+        default=None, description="Only with include=settings: what the settings sheet needs at the caller's level."
+    )
 
     cover_source: Literal["author", "extracted", "generated"] | None = Field(
         default=None,
@@ -522,8 +687,12 @@ class ArtifactVersionPublished(ArtifactVersion, ArtifactReaderUrls):
     notices: list[ArtifactNotice] = Field(default_factory=list)
 
 
+class ArtifactVersionListed(ArtifactVersion):
+    author_name: str | None = Field(default=None, description="The person's name, or the agent's, who published it.")
+
+
 class ArtifactVersionsResponse(_Out):
-    data: list[ArtifactVersion]
+    data: list[ArtifactVersionListed]
     head_version: int | None = None
     reader_version: int | None = Field(
         default=None,
@@ -542,6 +711,124 @@ class ArtifactSummarySuggestion(_Out):
 class ArtifactEmbedCodesResponse(_Out):
     codes: dict[str, str] = Field(description="version number -> one-time code")
     expires_in: int
+    frames: dict[str, str] | None = Field(
+        default=None,
+        description=(
+            "purpose=view only: version number -> frame ticket. Pass it as `frame` to "
+            "GET /api/artifacts/{artifact_id}/data-status to learn whether the frame opened with that code still "
+            "has live data."
+        ),
+    )
+
+
+class ArtifactDataHeld(_Out):
+    state: str
+    message: str
+
+
+class ArtifactDataContact(_Out):
+    owner_name: str | None = None
+    owner_email: str | None = None
+    support: bool = False
+
+
+class ArtifactDataError(_Out):
+    query: str | None = None
+    code: Literal["access_policy", "refresh_failed"]
+    message: str = Field(description="An approved reader-facing sentence; never the error text of the query.")
+
+
+class ArtifactDataRefusal(_Out):
+    query: str | None = None
+    kind: str
+    source: str | None = None
+    source_id: str | None = Field(default=None, description="The source to connect, when it is a valid id.")
+    refreshed_at: str | None = None
+
+
+class ArtifactDataAttempt(_Out):
+    at: str
+    outcome: Literal["succeeded", "failed"]
+
+
+class ArtifactDataRefreshState(_Out):
+    state: Literal["idle", "queued", "running", "unobservable"] = Field(
+        description=(
+            "shared: the worker job is queued or running; viewer with fetches: this reader's fetch run is running; "
+            "unobservable: a viewer refresh runs inside the reader's own request and cannot be seen from here."
+        )
+    )
+
+
+class ArtifactFrameState(_Out):
+    state: Literal["connected", "disconnected", "unknown"] = Field(
+        description=(
+            "Whether the frame opened with the given frame ticket still has live data: unknown when no valid "
+            "ticket for this caller and version was given."
+        )
+    )
+    reason: Literal["session_ended", "sharing_changed", "queries_changed", "password_changed"] | None = None
+
+
+class ArtifactDataStatus(_Out):
+    """Live-data state of one version for the caller, as the reader host would answer that caller's frame."""
+
+    mode: Literal["none", "shared", "viewer"]
+    version: int
+    reader: Literal["self", "view_as", "non_interactive"] = Field(
+        description="self: the person in their own browser session; anyone else gets no per-reader state."
+    )
+    frame: ArtifactFrameState
+    held: ArtifactDataHeld | None = None
+    readers_note: str | None = Field(default=None, description="Managers only: which version readers see.")
+    contact: ArtifactDataContact | None = None
+    can_refresh: bool = False
+    next_allowed_at: str | None = None
+    refresh_min_interval_s: int | None = None
+    has_fetches: bool = False
+    refreshed_at: str | None = None
+    oldest_refreshed_at: str | None = None
+    stale_seconds: int | None = None
+    last_attempt_at: str | None = None
+    truncated: bool = False
+    incomplete: bool = False
+    stale: bool = False
+    last_error: ArtifactDataError | None = None
+    refusals: list[ArtifactDataRefusal] = []
+    last_attempt: ArtifactDataAttempt | None = None
+    refresh: ArtifactDataRefreshState | None = None
+
+
+class ArtifactDataProgressFetch(_Out):
+    name: str
+    source: str | None = None
+    pages_received: int = 0
+    pages_expected: int | None = None
+    state: str
+
+
+class ArtifactDataProgress(_Out):
+    state: Literal["idle", "running"]
+    phase: str | None = None
+    started_at: str | None = None
+    fetches: list[ArtifactDataProgressFetch] = []
+
+
+class ArtifactPresencePerson(_Out):
+    u: str = Field(description="Stable for one person in one room, without exposing their id.")
+    name: str
+    colour: str
+
+
+class ArtifactPresenceRoster(_Out):
+    enabled: bool
+    visibility: Literal["unset", "visible", "hidden"]
+    count: int = 0
+    people: list[ArtifactPresencePerson] = []
+
+
+class ArtifactLiveCursorsChoice(_Out):
+    visibility: Literal["unset", "visible", "hidden"]
 
 
 class ArtifactDiffStats(_Out):
@@ -591,6 +878,7 @@ class ArtifactRead(_Out):
     artifact_id: str | None = None
     version_number: int | None = None
     user_id: str | None = None
+    guest_id: str | None = None
     anonymous: bool | None = None
     source: str | None = None
     read_at: Stamp | None = None
@@ -599,6 +887,7 @@ class ArtifactRead(_Out):
 
 class ArtifactReader(_Out):
     user_id: str | None = None
+    guest_id: str | None = None
     anonymous: bool
     opens: int
     last_read_at: Stamp | None = None
@@ -1048,6 +1337,15 @@ class ArtifactCommentsResponse(_Out):
     counts: ArtifactCommentCounts
     may_comment: bool
     may_moderate: bool
+    page_passages: bool | None = Field(
+        default=None,
+        description="Passage comments can be made on the artifact's Pages, not only on its home document.",
+    )
+    guest_visibility: Literal["all", "own"] | None = Field(
+        default=None,
+        description="Set while invited guests can sign in to this artifact (switch `artifact_guests`): `all` when "
+        "they see every thread, `own` when they see only the threads they start. Null without live guests.",
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1495,7 +1793,7 @@ class ArtifactKnowledgeAsOf(_Out):
 
 class ArtifactKnowledgePage(_Out):
     reader_url: str | None = None
-    source_type: Literal["markdown", "html"] = "markdown"
+    source_type: Literal["markdown", "html", "sheet"] = "markdown"
     id: str
     canonical_id: str | None = None
     kind: Literal["home", "page"] | None = None
@@ -1555,11 +1853,6 @@ class ArtifactKnowledgeResponse(_Out):
     max_chars: int
 
 
-class ArtifactReachCheck(_Out):
-    tone: Literal["ok", "warn", "danger"]
-    text: str
-
-
 class ArtifactReachWho(_Out):
     text: str
     detail: str | None = None
@@ -1580,13 +1873,6 @@ class ArtifactReach(_Out):
     password_inert_note: str | None = None
 
 
-class ArtifactEditEntry(_Out):
-    state: str = Field(description="edit: the caller may open an editor; final: the artifact is final.")
-    route: str = Field(description="editor: the in-app editor; agnes: edited through a chat with the assistant.")
-    reason: str | None = None
-    agnes_url: str | None = None
-
-
 class ArtifactChatAgentOption(_Out):
     value: str
     label: str
@@ -1595,15 +1881,6 @@ class ArtifactChatAgentOption(_Out):
 class ArtifactChatQuestionsLimits(_Out):
     max: int
     max_chars: int
-
-
-class ArtifactReaderMenuItem(_Out):
-    key: str
-    group: str
-    group_label: str
-    label: str
-    hint: str | None = None
-    checked: bool
 
 
 class ArtifactSharedGroup(_Out):
@@ -1618,26 +1895,6 @@ class ArtifactSharedPerson(_Out):
     user_id: str
     name: str
     level: str
-
-
-class ArtifactHeadSystem(_Out):
-    label: str
-    href: str | None = Field(
-        default=None, description="The system's page; null when it no longer resolves or the caller cannot see it."
-    )
-
-
-class ArtifactBackingAccount(_Out):
-    id: str
-    label: str
-    audience_names: list[str] = Field(default_factory=list)
-    unreadable_tables: list[str] | None = None
-
-
-class ArtifactViewerAuthors(_Out):
-    approved: bool
-    group: str
-    group_id: str | None = None
 
 
 class ArtifactCadenceChoice(_Out):
@@ -1670,6 +1927,11 @@ class ArtifactPageContext(_Out):
         default=False,
         description="Share opens the share dialog and access requests are answered with a role "
         "(rollout switch `artifact_quick_share`).",
+    )
+    guests_enabled: bool = Field(
+        default=False,
+        description="Artifact guests are rolled out on this instance (switch `artifact_guests`, Postgres only), "
+        "so Editors see the Guests section.",
     )
     space_reader_enabled: bool = False
     knowledge_spaces_enabled: bool = False

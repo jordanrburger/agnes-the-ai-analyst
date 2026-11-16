@@ -102,6 +102,18 @@
       "kind": "internal",
       "reason": "Discards an untouched seed working copy the editor cannot open; the person never edited it."
     },
+    "features/artifact-viewer/DetailsPanel.tsx": {
+      "kind": "reversible",
+      "reason": "Removes a related-artifact link from Details; neither artifact changes and the link can be added again."
+    },
+    "features/artifact-viewer/settings/SpaceSettings.tsx": {
+      "kind": "undo",
+      "reason": "Remove takes a document out of the space and shows a toast with Undo that puts it back at its old place; the document itself is untouched."
+    },
+    "features/artifact-viewer/useArtifactViewer.tsx": {
+      "kind": "delegated",
+      "reason": "Trash, purge, clear password and discarding the working copy run only from ConfirmDialog (features/artifact-viewer/dialogs.tsx), a ConfirmAction."
+    },
     "features/artifact-watches/WatchList.tsx": {
       "kind": "reversible",
       "reason": "Stops the person's own watch on one artifact; Watch on that artifact starts it again."
@@ -188,6 +200,10 @@
     }
   },
   "unsaved-changes": {
+    "features/artifact-detail/GuestsSection.tsx": {
+      "kind": "not-a-draft",
+      "reason": "Two short fields (email, name) that invite a guest; the hosting dialogs already ask before dismissing an unsent invite, and retyping costs seconds."
+    },
     "features/channels/MembersSection.tsx": {
       "kind": "not-a-draft",
       "reason": "One email field that adds a member; nothing is lost that cannot be retyped in a second."
@@ -1948,11 +1964,6 @@
   },
   "field-errors-at-the-field": {
     "features/admin-agents/decisions.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: server errors show in one form-level message, not at the field."
-    },
-    "features/admin-tables/PolicyPreview.tsx": {
       "kind": "debt",
       "count": 1,
       "reason": "Written before the principle: server errors show in one form-level message, not at the field."

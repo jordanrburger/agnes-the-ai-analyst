@@ -133,6 +133,43 @@ names. Two lists were tried, wordfreq 3.1.1 and the Leipzig Corpora Collection n
 downloadable corpora are CC BY, but the same page calls its data in general CC BY-NC. Legal has to confirm that a word list derived
 from either can ship on-prem before either is built in.
 
+**Ruling (Jordan, 13 Nov): the common-word gate, not the curated list.** Artifact mentions of organisations match against the whole
+CRM account table through the gate, so there's no hand-built list and no filtered table. `graph.organisation_list_table` names the
+account table itself. Vendor and tool links stay: they're labelled as mentions, and an artifact that names a vendor does mention it.
+The word list is wordfreq, as recommended. It can't be built in until legal clears its licence. Leipzig is the fallback only if legal
+clears it and not wordfreq. The larger review list, mostly the instance's own company and duplicate vendor rows, is part of the cost.
+
+**Own-text gate (13 Nov).** Jordan asked whether a friendlier dependency than wordfreq exists. This one has none: the instance's own
+text decides what counts as a common word. Same data and rule as above, and judgements from the earlier runs. The 22 names those
+runs never linked were judged by reading them in context. The gate counts each word's mid-sentence uses across the instance's
+artifacts, skills and memory, 26,270 words in all. A one-word name doesn't link when its word appears in lowercase at least twice and
+in at least 10% of those uses.
+
+| | Links | With a link | Right company | Recall of 36 | Vendors or tools |
+|---|---|---|---|---|---|
+| Artifacts, wordfreq (above) | 930 | 335 (41%) | 98.7% | 14 | 42% |
+| Artifacts, own text | 1,159 | 401 (49%) | 97.3% | 14 | 51% |
+| Artifacts, own text, 2-character floor | 1,224 | 407 (50%) | 95.5% | 21 | 48% |
+| Artifacts, own text, any lowercase use | 645 | 154 (19%) | 98.0% | 14 | 18% |
+| Skills + memory, own text | 64 | 48 of 121 | 98.4% | n/a | 92% |
+
+- **Threshold barely matters.** At least 2 uses and 10% through at least 5 uses and 50% gives 1,159 to 1,288 links, all at 97.3% to
+  97.4% right. Counting any lowercase use is too strict: it drops 155 links the shipped rule kept, mostly developer tools whose names
+  appear in lowercase in code and URLs.
+- **One first name makes most of the gap.** 17 of the 31 wrong artifact links are one customer whose one-word name is a staff member's
+  first name, always written capitalised, so the instance's text never marks it as common. wordfreq blocks it as a common word.
+  Without that row, precision is 98.8%. Telling first names apart without a list could use the instance's own user names. That's
+  untested.
+- **The review list shrinks** against wordfreq's from 340 mentions to 92 on artifacts and from 65 to 3 on skills and memory. The instance's own company
+  name appears in lowercase in URLs and code, so it never links. A big tech brand with several CRM rows now tops the list at 53.
+- **Vendors rise to about half,** because big brand names that wordfreq treats as common words link here.
+- **The 2-character floor costs more here** (95.5%), since acronyms and quarter labels are always capitalised.
+- **No dependency, no licence, any language.** An instance with little text has fewer words marked common, so it behaves more like
+  linking every capitalised one-word name. How little text is too little isn't measured. This instance has 819 artifacts and 121
+  skill and memory items.
+
+Having seen this, Jordan kept wordfreq (13 Nov), so the licence check stays a precondition for building the gate.
+
 Every figure here is one reader's judgement, read-only, with no LLM call and nothing written to the instance.
 
 Some connections need no declaring. An artifact's data queries already name the tables it

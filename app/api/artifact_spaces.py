@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Response
@@ -43,6 +44,10 @@ class SpaceItem(BaseModel):
     can_edit: bool = Field(
         default=False,
         description="True when the viewer may open this artifact in the web editor: Editor level, editor switched on, not frozen.",
+    )
+    navigation_enabled: bool | None = Field(
+        default=None,
+        description="GET /spaces only: the Space shows its navigation to readers. Absent elsewhere.",
     )
 
 
@@ -109,9 +114,13 @@ def remove_space_member(artifact_id: str, member_id: str, user: Any = Depends(_r
 @router.get("/{artifact_id}/spaces", response_model=SpaceItems)
 def list_artifact_spaces(artifact_id: str, user: Any = Depends(_require_read)) -> dict:
     try:
-        rows, partial, locked = spaces.service().list_spaces(user=user[0], artifact_id=artifact_id)
+        svc = spaces.service()
+        rows, partial, locked = svc.list_spaces(user=user[0], artifact_id=artifact_id)
     except ArtifactError as exc:
         raise _translate(exc) from exc
+    for row in rows:
+        space = svc.repo.get(row["id"])
+        row["navigation_enabled"] = bool(space["navigation_enabled"]) if space else True
     return {"data": rows, "partial": partial, "locked_count": locked}
 
 
@@ -148,6 +157,8 @@ class SpaceIndexItem(BaseModel):
     url: str | None = None
     summary: str | None = None
     cover_url: str | None = None
+    cover_source: Literal["author", "extracted", "generated"] | None = None
+    updated_at: datetime | None = None
     group_label: str | None = None
     locked: bool = False
     request_access_url: str | None = None

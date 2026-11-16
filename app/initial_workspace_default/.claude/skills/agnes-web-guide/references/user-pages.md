@@ -173,6 +173,12 @@ user sees there, and when to send them.
   version and its original quote shown as present, repeated or gone in the
   version being viewed. It exists only while the `artifact_knowledge_spaces`
   and `artifact_space_reader` switches are on.
+- `/artifacts/sheet/{id}` — the Sheet editor: a Sheet's one shared draft as a
+  spreadsheet with formulas, edited by everyone with edit access, then
+  *Publish* to make it the version readers see as a read-only table they can
+  download as xlsx. Reached from *Edit sheet* on the Sheet's page; a new Sheet
+  comes from *New → New sheet* on `/artifacts` (empty, or from an .xlsx file).
+  Only while the `artifact_sheets` switch is on.
 - `/artifacts/access-requests/{request_id}` — answering one access request:
   who asks, their message, a Reader / Commenter / Editor choice and *Share* or
   *Decline*. Opened from the owner's request email (*Share as …*, *Decline*),
@@ -263,6 +269,7 @@ user sees there, and when to send them.
   most used skills with their author (only skills at least 3 people used in
   the period), and new and updated skills per week with the top contributors.
 - `/me/personal-agent` — Your artifact agent (Settings › Notifications → *Open artifact agent* opens its conversation, or this page; when the personal artifact agent is on): whether the agent is waking or paused, this month's spend against its allowance, the standing rules it follows, its latest wakes, and the daily digests of what it parked and what it left alone, each with Report a missed change. Also the digest time, time zone, automatic following and pause or resume. `?digest=<id>` opens one digest.
+- `/me/knowledge-repository` — Your repository (when Personal Knowledge Repositories are on for them): the hosted copy of their Scout vault, its last push and how many Agnes commits wait to be pulled. With Shared Areas on, it lists what they share and with whom (folders and notes, people, groups and their members, note counts, private notes left out, stops), who was shown which shared note and when (read, or shown in a search, never what was searched), and **Stop sharing** for everyone or one person, in force from the next read. Agnes only stops a share; sharing more is `scoutctl kb share` in their vault.
 - `/inbox` — their Inbox: access requests on their artifacts, mentions, shares, watch answers, schedules that need them and similar, each with why they got it; selecting one opens the page where they act beside the list (newer pages render right there, others show a summary with Open page); filter by type; mark updates as read. Only on instances whose app state runs on Postgres.
 - `/me/issues` — the reports they've filed with "Report a problem" (Help menu →
   *My reports*): status, replies and age at a glance, and a detail

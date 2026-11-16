@@ -9,7 +9,9 @@
     "chrome": "app",
     "guard": "artifacts",
     "admin": false,
-    "entity": "artifact"
+    "entity": "artifact",
+    "app_screen": true,
+    "switch": "artifact_viewer"
   },
   "gate": {
     "seed": "artifact"

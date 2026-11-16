@@ -95,8 +95,12 @@ answers worse, and the crawl takes longer.
   default model. A document that cannot be anonymized is left out, never stored
   as it was. It is masking, not access control.
 - **What is skipped.** The crawl skips video, audio, program files, fonts,
-  Visio, SVG, Power BI and similar files, and files over 50 MB
-  (`extraction.crawler.max_file_mb`, set by the server operator).
+  Visio, SVG, Power BI and similar files, and files over 50 MB. Change the
+  size in [Instance settings](/admin/server-config) → **Largest file to
+  index** (`extraction.crawler.max_file_mb`, 0 means no limit).
+- **Slow files.** One file may take 5 minutes plus 20 seconds per MB to
+  convert, up to 30 minutes, and then counts as failed. Change the base in
+  **Per-file conversion time** (`extraction.crawler.item_timeout_s`).
 - **Scans.** A scanned PDF has no text unless scan OCR is on
   (`extraction.scan_ocr.enabled`, off by default because it sends each page
   to the AI model).
@@ -243,6 +247,15 @@ them, while the browser pages still show an admin everything.
   This release shows admins counts only. The run's report counts documents flagged, rows untied and flags
   by kind, and the extraction page shows documents flagged and rows untied
   next to the facts count.
+- **Coverage second pass** in Instance settings (off by default) acts on that
+  manifest. For each document whose table rows or amounts were left unheld,
+  extraction makes one more model call over only those lines, with the
+  document's opening and the facts already kept for them, and keeps what it
+  finds under the same quote check. It runs only while **Second pass spend
+  cap** is above 0, the most one extraction pass may spend on it. An amount
+  that no attribute of its entity types could hold isn't sent; it's counted
+  as an ontology-gap candidate, a sign the ontology needs a field. The run's
+  report shows the spend, the documents sent and the facts added.
 
 ## Keeping it current
 

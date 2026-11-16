@@ -55,15 +55,17 @@ export function EditorPage({
       />
     )
   }
-  return <Opened api={api} copy={copy.data} userId={userId} />
+  return <Opened api={api} client={client} copy={copy.data} userId={userId} />
 }
 
 function Opened({
   api,
+  client,
   copy,
   userId,
 }: {
   api: ReturnType<typeof editorApi>
+  client: ApiClient
   copy: WorkingCopy
   userId: string
 }) {
@@ -78,5 +80,14 @@ function Opened({
       .catch(() => undefined)
   }, [api, copy.id, discardUnsaved, queryClient])
   if (prepared.refusal) return <RefusedView copy={copy} reason={prepared.refusal} />
-  return <LiveEditor key={copy.id} api={api} copy={copy} prepared={prepared} userId={userId} />
+  return (
+    <LiveEditor
+      key={copy.id}
+      api={api}
+      client={client}
+      copy={copy}
+      prepared={prepared}
+      userId={userId}
+    />
+  )
 }

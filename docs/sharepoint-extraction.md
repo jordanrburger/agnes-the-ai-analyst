@@ -600,7 +600,9 @@ works while the connection's crawl is running, queued or hung.
   `sharepoint-folder-reindex:{connection}:{folder_item_id}`, so repeated
   clicks share one job. A Library page opened while a reindex of that exact
   folder is queued or running gets its job id and follows it, so a reload
-  keeps the progress. The job times out after 15 minutes. Above 5,000 and
+  keeps the progress. The job stops after `extraction.folder_reindex_timeout_s`
+  (default 900 seconds, 60 to 86400, admin-editable in `/admin/server-config`),
+  not the crawl's `extraction.timeout_s`. Above 5,000 and
   50,000 indexed files under the folder, the request is refused with
   `409 folder_is_large` until it carries `confirm_large: true`: the Library
   asks the person when they click the button, the CLI needs `--yes`, and the
@@ -1027,7 +1029,8 @@ retry-empty, a sharded crawl's parent, streamed passes and folder reindexes.
 - The `extraction_facts_spend_cap` switch and
   `extraction.facts.daily_spend_cap_usd` cap one UTC day across the instance.
   The figure is `llm_calls` for workload `extraction`, purposes
-  `facts_extraction`, `facts_retry` and `facts_batch`, checked at most every 5
+  `facts_extraction`, `facts_retry`, `facts_batch` and `facts_second_pass`,
+  checked at most every 5
   seconds. At the cap in-flight calls finish, the pass completes with
   `interrupted_reason: spend_cap`, manual triggers answer `409
   facts_spend_cap_reached` and streamed enqueues skip; nothing restarts by
@@ -1212,6 +1215,142 @@ the cases need, at about 83% precision against an incomplete truth file.
 On a real corpus, tables that merge cells, have no header or spill across
 pages will tie rows less well. The manifest finds only what is missing,
 never a wrong value.
+
+### Coverage second pass
+
+The coverage manifest says where a first pass left something unkept; the
+`extraction_facts_coverage_second_pass` switch (off by default,
+`extraction.facts.coverage_second_pass_enabled`) acts on it. After a
+document's first pass, every retry and table part included, the manifest is
+computed on its kept claims. When it flags table rows or amounts, the pass
+makes one more model call for the document, with the same system prompt and
+ontology. The call carries:
+
+- the document's opening, up to 1,500 characters;
+- for each flagged table row, the table's header row and the row itself;
+- each sentence holding a flagged amount;
+- the claims already kept for those lines (the claims quoting them, and the
+  nodes their cells name), without their evidence, so the model reuses their
+  ids and adds rather than repeats.
+
+A document's units go in calls, in document order, and a document gets at
+most 10 calls. A call takes units until their estimated output would pass
+three quarters of the reply allowance (12,000 of 16,000 tokens, so about 31
+table rows), and never more than 40. Each call carries the same system prompt and
+opening, the header of each table its rows come from, and the claims kept for
+its own units. Id and person-name flags are not sent.
+
+Routing an amount: the unit's entity types are those of the kept nodes that
+quote it or whose name it contains. When it has such types and none of them
+can hold the amount, no call can store it. A type holds an amount through an
+attribute whose name or description fits (a currency amount needs a price,
+cost, budget, sales or value attribute; a percentage a share or rate; "x out
+of y" a rating or score; any other number a count or measure), or through a
+relationship whose description says it carries such an attribute, as
+`supplies` carries a yearly cost. The amount is recorded as an **ontology-gap
+candidate** for ontology review instead. An amount on a unit with no such
+types is sent.
+
+The reply passes the same quote check as the first pass: the deterministic
+quote repair runs, and whatever is still not verbatim is dropped and counted.
+There is no corrective retry. Kept facts merge with the document's by
+identity, as table parts do, so a node repeated with a new attribute gains
+it. The merged claims then go through the usual fold: off-ontology types are
+dropped, citations are set and the facts are shipped to ingest. The stored
+coverage manifest is computed on the merged claims, so it shows what is
+still missing after the second pass.
+
+The call is synchronous on both transports. On the sync transport it runs in
+the worker that extracted the document; on the batch transport it runs as the
+document's batch result is accepted. Second-pass replies are not cached.
+
+**Spend.** The second pass runs only while
+`extraction.facts.coverage_second_pass_max_usd` is above 0. It is the most
+one pass may spend on second-pass calls, read at the start of every pass.
+The cap holds on actual spend: before each call starts, the pass reserves the
+most that call could cost, its input counted at one token a character (the
+dense-table rate) plus the full output allowance, and once
+the call returns the reservation is replaced by the cost its usage records. A
+document whose reservation would take spend past the cap is skipped
+(`skipped_cap`). The reported estimate prices output by unit kind, about 180
+tokens a call plus 380 a table row and 90 per other unit, measured on Test B
+where an answered price-list row ran about 380 tokens. Calls are recorded in `llm_calls`
+as purpose `facts_second_pass`, priced through `src/llm_pricing.py`, and
+count toward the daily spend cap (`extraction_facts_spend_cap`) like every
+other extraction call.
+
+**State.** Each document's second pass is recorded in its state entry and,
+when the coverage manifest is on, in the manifest row's `second_pass`
+column: status (`not_needed`, `done` when at least one call returned,
+otherwise the first call's `skipped_cap`, `skipped_deadline` or `failed`),
+calls planned and done, units sent as offsets, every unit not sent as offsets
+with its reason (`call_limit`, `skipped_cap`, `skipped_deadline`, `failed`,
+or `truncated` for a unit no fact quotes in a reply cut off at the output
+allowance, whose complete lines are still gated and kept), cost, nodes and edges added, facts given new attributes, quotes
+dropped, and the ontology-gap candidates as offsets plus the quoting node
+types. No document text is stored. A failed call keeps
+the first pass's facts, never fails the document and is counted in
+`failed_calls`; with no usage returned it charges nothing to the cap. The run report gains a
+`coverage_second_pass` block with the cap, spend, documents by status and
+the same totals, including the units not sent and the failed calls; it is `null` when the switch
+is off.
+
+On Test B (5,000 synthetic documents) the 828 flagged documents become 671
+calls over 1,345 units, two long price lists taking two calls each (the
+largest call is estimated at 11,960 output tokens), and 387
+amount flags become ontology-gap candidates, 385 of them store sales and
+ratings the `store` type cannot hold. The free estimate is about $0.44 a run
+synchronously on Haiku 5.5; two paid runs cost $0.21 each.
+`python -m scripts.eval.coverage_check second-pass --dry-run` rebuilds those
+requests from a pinned build and prints the estimate.
+
+### Empty replies on long documents
+
+The model sometimes answers a long, dense document with the `NODES` and
+`EDGES` headings and nothing under them. Taken as a result, that reply marks
+the document done with no facts, is cached for every later pass at the same
+version, and, because ingest replaces a document's claims, deletes the facts
+an earlier pass found on every copy of the document. The
+`extraction_facts_empty_reply_guard` switch (off by default) treats it as a
+failure instead:
+
+- A reply whose facts name nothing beyond the document's own node, on a
+  document of at least `extraction.facts.empty_reply_min_chars` characters
+  sent (default 10000), is an empty reply. A cached empty reply counts too.
+- The empty reply is not cached and the document is not shipped, so its
+  existing claims stay.
+- The document is read once more in sections cut at paragraph or line
+  boundaries, never inside a line: up to `extraction.facts.table_part_rows`
+  lines and `extraction.facts.table_part_chars` characters a section, so a
+  long list of short lines is cut as small as a markdown table would be.
+  Every section after the first starts with the document's opening text (up
+  to 1,500 characters and a quarter of a section, stopping at the first
+  table) and, when it continues a markdown table, the table's header row. The metadata row says which section it is. This works for any
+  long document, tables or not, and uses the table parts' machinery: each
+  section has its own cache entry, gate and corrective retry, and the facts
+  are merged under the one document.
+- Facts from the sections make the document done as usual. Still none: the
+  ledger status is `empty_reply` (with `attempts`) and the existing claims
+  stay. A later pass reads the document again only once its content, the
+  model or the prompt changes, so a document that truly states nothing is not
+  paid for on every pass. Its claims from before stay until then, even when
+  they came from an older version of the document.
+- The run report counts `empty_replies`, `empty_replies_rescued` and
+  `empty_replies_still_empty`.
+
+On the batch transport the sections are read with synchronous calls when the
+initial batch result is collected, priced at the synchronous rate; with the
+pass deadline already gone the document is left `empty_reply` for the next
+pass. The coverage second pass does not run on a document still empty. A
+document already read in table parts is not checked, because each of its
+calls covers only a part.
+
+The default threshold is one section's character budget, the default of
+`extraction.facts.table_part_chars`. Below it a document fits one section by
+size, though more than 50 lines still split it, and the guard leaves it alone:
+a short document with no facts more likely states none. Above it a split costs
+about one more read of the document. The number follows the rescue, not a
+benchmark; dense text has come back empty from well under 20,000 characters.
 
 ### Parallel passes (TCRD-296 gap #67)
 

@@ -358,7 +358,7 @@ def test_off_no_run_starts_but_a_running_one_is_still_recorded_and_its_tokens_de
 
 
 def test_a_bound_app_job_runs_as_its_account_and_tells_admins_when_it_fails(env):
-    from app.services.data_app_jobs import problem_source
+    from app.services.data_app_jobs import problem_source, settle_run
     from app.services.service_problems import EVENT_PREFIX, KIND
     from src.repositories import access_token_repo, data_app_jobs_repo, notifications_inbox_repo
 
@@ -391,6 +391,14 @@ def test_a_bound_app_job_runs_as_its_account_and_tells_admins_when_it_fails(env)
     _sweep()
     assert open_problems() == [f"{EVENT_PREFIX}job:sync:sync"]
 
+    runner.exit(retry["id"], 0, "pushed 1 row\n")
+    settle_run(retry["id"])
+    assert _run(env, retry["id"])["status"] == "succeeded"
+    tick = _sweep()
+    assert tick["started"] == 0 and not any(tick["reaped"].values())
+    assert open_problems() == []
+
+    retry = client.post("/api/data-apps/sync/jobs/sync/runs", headers=owner).json()
     unbound = client.patch("/api/data-apps/sync", json={"data_identity": "owner"}, headers=admin)
     assert unbound.status_code == 200, unbound.text
     assert [access_token_repo().get_by_id(t) for t in data_app_jobs_repo().running_runs()[0]["credential_ids"]] == [

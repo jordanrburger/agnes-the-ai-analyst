@@ -5,6 +5,7 @@ from datetime import UTC, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any
 
+from src.job_priority import DEFAULT
 from src.repositories.workflow_engine_pg import OpenRunExists
 from src.workflows import watcher
 from src.workflows.engine.coordinator import Coordinator
@@ -26,12 +27,13 @@ def job_key(root_run_id: str) -> str:
     return f"{WORKFLOW_RUN_KIND}:{root_run_id}"
 
 
-def kick_run(root_run_id: str) -> None:
+def kick_run(root_run_id: str, *, priority: int = DEFAULT) -> None:
     from src.repositories import jobs_repo, workflow_engine_repo
 
     job = jobs_repo().enqueue(
         WORKFLOW_RUN_KIND,
         {"root_run_id": root_run_id},
+        priority=priority,
         max_attempts=RUN_JOB_MAX_ATTEMPTS,
         idempotency_key=job_key(root_run_id),
     )

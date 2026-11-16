@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
+import { PageTitledContext } from './PaneHost'
 import { SplitView } from './SplitView'
 import { SPLIT_QUERY, useNarrow } from './useNarrow'
 
@@ -34,13 +35,15 @@ export function ListPanePage({
           {tabs}
         </>
       )}
-      <SplitView
-        framed={!narrow}
-        paneKey={paneKey}
-        list={list}
-        pane={recordOpen || !narrow ? pane : null}
-        empty={empty}
-      />
+      <PageTitledContext.Provider value={!paneOnly}>
+        <SplitView
+          framed={!narrow}
+          paneKey={paneKey}
+          list={list}
+          pane={recordOpen || !narrow ? pane : null}
+          empty={empty}
+        />
+      </PageTitledContext.Provider>
       {children}
     </div>
   )

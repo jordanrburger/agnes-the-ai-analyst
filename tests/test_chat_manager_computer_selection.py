@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import importlib
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -29,6 +30,7 @@ def wired(manager, monkeypatch):  # noqa: F811
         def get_by_email(self, email):
             return {"id": "u1", "email": email}
 
+    importlib.import_module("app.main")
     monkeypatch.setattr("src.repositories.users_repo", lambda: Users())
     audits = []
     monkeypatch.setattr("app.chat.manager.write_audit", lambda **kw: audits.append(kw))
@@ -230,6 +232,22 @@ def test_capacity_reclaim_skips_computer_rows(wired):
     assert asyncio.run(mgr._reclaim_oldest_paused_sandbox()) is True
     mgr._provider.destroy.assert_awaited_once_with(sandbox_id="docker-sbx-b")
     mgr._computer_provider.destroy.assert_not_awaited()
+
+
+def test_capacity_reclaim_skips_refs_of_another_runtime(wired):
+    mgr, *_ = wired
+    refs = ["kai-engine:0b7e", "copilot-gateway:g1", "agnes-chatsbx-chat_b"]
+    sessions = []
+    for minute, ref in enumerate(refs, start=1):
+        s = mgr._repo.create_session(user_email="u@x", surface=Surface.WEB)
+        mgr._repo.set_sandbox_ref(s.id, sandbox_id=ref, runner_pid=1)
+        mgr._repo.set_sandbox_paused_at(s.id, datetime(2026, 1, 1, 0, minute, tzinfo=UTC))
+        sessions.append(s.id)
+    mgr._provider.destroy = AsyncMock()
+
+    assert asyncio.run(mgr._reclaim_oldest_paused_sandbox()) is True
+    mgr._provider.destroy.assert_awaited_once_with(sandbox_id="agnes-chatsbx-chat_b")
+    assert [mgr._repo.get_session(i).sandbox_id for i in sessions] == [*refs[:2], None]
 
 
 def test_evicting_a_paused_computer_session_destroys_it_in_the_computer(wired):

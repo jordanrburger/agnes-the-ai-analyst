@@ -3017,7 +3017,13 @@ class TestPolicyPreviewNativeBigQuery:
         )
         assert resp.status_code == 200, resp.text
         by_group = {g["group"]: g for g in resp.json()["groups"]}
-        assert by_group["Finance"] == {"group": "Finance", "rows_visible": 2, "error": None, "row_verdict": None}
+        assert by_group["Finance"] == {
+            "group": "Finance",
+            "label": "Finance",
+            "rows_visible": 2,
+            "error": None,
+            "row_verdict": None,
+        }
         assert by_group["Ops"]["rows_visible"] is None
         assert by_group["Ops"]["error"].startswith("policy_preview_failed:")
         assert "oops" not in by_group["Ops"]["error"]

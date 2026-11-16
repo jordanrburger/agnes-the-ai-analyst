@@ -116,6 +116,52 @@ class ToolCallResult:
     error_document: Optional[str] = None
     response_bytes: Optional[int] = None
     too_large: bool = False
+    images: tuple["RawImage", ...] = ()
+    image_omissions: tuple["ImageOmission", ...] = ()
+
+
+IMAGE_MAX_ENCODED_BYTES = 10_000_000
+IMAGE_MAX_COUNT = 20
+IMAGE_MAX_TOTAL_ENCODED_BYTES = 40_000_000
+
+
+@dataclass(frozen=True)
+class RawImage:
+    mime_type: str
+    data: str = field(repr=False)
+
+
+@dataclass(frozen=True)
+class ImageOmission:
+    reason: str
+    encoded_bytes: int
+
+
+def _collect_images(content_blocks: List[Any]) -> tuple[tuple[RawImage, ...], tuple[ImageOmission, ...], int]:
+    kept: List[RawImage] = []
+    omitted: List[ImageOmission] = []
+    received = 0
+    kept_bytes = 0
+    for block in content_blocks:
+        if getattr(block, "type", None) != "image":
+            continue
+        data = getattr(block, "data", None)
+        mime_type = getattr(block, "mime_type", None) or getattr(block, "mimeType", None)
+        if not isinstance(data, str) or not isinstance(mime_type, str):
+            omitted.append(ImageOmission("bad_base64", 0))
+            continue
+        encoded = len(data)
+        received += encoded
+        if encoded > IMAGE_MAX_ENCODED_BYTES:
+            omitted.append(ImageOmission("too_large", encoded))
+        elif len(kept) >= IMAGE_MAX_COUNT:
+            omitted.append(ImageOmission("too_many", encoded))
+        elif kept_bytes + encoded > IMAGE_MAX_TOTAL_ENCODED_BYTES:
+            omitted.append(ImageOmission("call_total_exceeded", encoded))
+        else:
+            kept.append(RawImage(mime_type, data))
+            kept_bytes += encoded
+    return tuple(kept), tuple(omitted), received
 
 
 def _lower_bound_over(value: Any, limit: int) -> Optional[int]:
@@ -198,8 +244,9 @@ def _to_call_result(
         if t is not None:
             text_parts.append(t)
     text = "\n".join(text_parts)
+    images, image_omissions, image_bytes = _collect_images(content_blocks)
 
-    size = response_size(text, structured, max_text_bytes) if max_text_bytes is not None else None
+    size = response_size(text, structured, max_text_bytes) + image_bytes if max_text_bytes is not None else None
     if size is not None and max_text_bytes is not None and size > max_text_bytes:
         return ToolCallResult(
             text="",
@@ -228,6 +275,8 @@ def _to_call_result(
         structured_present=structured is not None,
         block_types=tuple(block_types),
         response_bytes=size,
+        images=images,
+        image_omissions=image_omissions,
     )
 
 
