@@ -34,6 +34,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
 }
 SPAN_EXAMPLE = {"op": "replace_text", "span": "s14_3f2a9c0d1b7e", "new": "Q3 revenue: $4.3M"}
 _END = r"(?![\s\S])"
+_STORABLE = r"^(?:[^\u0000\uD800-\uDFFF]|[\uD800-\uDBFF][\uDC00-\uDFFF])*$"
 _BLOCK_ID = {
     "type": "string",
     "pattern": rf"^[A-Za-z][A-Za-z0-9_-]{{0,{MAX_BLOCK_ID_CHARS - 1}}}{_END}",
@@ -48,25 +49,38 @@ _PROPERTIES: dict[str, dict[str, dict[str, Any]]] = {
             "type": "string",
             "minLength": 1,
             "maxLength": MAX_TEXT_CHARS,
+            "pattern": _STORABLE,
             "description": "The text exactly as a reader sees it; it must occur once",
         },
         "span": {
             "type": "string",
             "minLength": 1,
             "maxLength": MAX_SPAN_CHARS,
+            "pattern": _STORABLE,
             "description": "A span id from artifact_outline of from_version",
         },
-        "new": {"type": "string", "maxLength": MAX_TEXT_CHARS, "description": "Plain text that replaces it"},
+        "new": {
+            "type": "string",
+            "maxLength": MAX_TEXT_CHARS,
+            "pattern": _STORABLE,
+            "description": "Plain text that replaces it",
+        },
     },
     "set_text": {
         "block_id": _BLOCK_ID,
-        "text": {"type": "string", "maxLength": MAX_TEXT_CHARS, "description": "The block's new plain text"},
+        "text": {
+            "type": "string",
+            "maxLength": MAX_TEXT_CHARS,
+            "pattern": _STORABLE,
+            "description": "The block's new plain text",
+        },
     },
     "insert_block": {
         "html": {
             "type": "string",
             "minLength": 1,
             "maxLength": MAX_HTML_CHARS,
+            "pattern": _STORABLE,
             "description": "The new block or blocks as tagged HTML",
         },
         "after": _PLACE,
@@ -79,6 +93,7 @@ _PROPERTIES: dict[str, dict[str, dict[str, Any]]] = {
             "type": "string",
             "minLength": 1,
             "maxLength": MAX_HTML_CHARS,
+            "pattern": _STORABLE,
             "description": "The replacement block as HTML",
         },
     },
@@ -102,9 +117,15 @@ _PROPERTIES: dict[str, dict[str, dict[str, Any]]] = {
             "type": "string",
             "minLength": 1,
             "maxLength": MAX_HTML_CHARS,
+            "pattern": _STORABLE,
             "description": "CSS or script text that occurs once in the part",
         },
-        "new": {"type": "string", "maxLength": MAX_HTML_CHARS, "description": "The text that replaces it"},
+        "new": {
+            "type": "string",
+            "maxLength": MAX_HTML_CHARS,
+            "pattern": _STORABLE,
+            "description": "The text that replaces it",
+        },
     },
 }
 _SUMMARIES = {

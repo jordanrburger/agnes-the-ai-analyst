@@ -313,6 +313,9 @@ def _server_accepts(item: dict) -> bool:
         {"op": "patch_part", "part": "design", "old": "a", "new": ""},
         {"op": "delete_block", "block_id": "b5", "html": "<p>x</p>"},
         {"op": "rewrite_page", "html": "<p>x</p>"},
+        {"op": "replace_text", "old": "x", "new": "a\u0000b"},
+        {"op": "set_text", "block_id": "b1", "text": "\ud800"},
+        {"op": "set_text", "block_id": "b1", "text": "emoji \U0001f600 ok"},
     ]
     + [*EXAMPLES.values(), SPAN_EXAMPLE],
 )
@@ -353,6 +356,7 @@ def test_the_companion_keeps_new_text_readable_where_markdown_allows_it():
         ("<dl><dt>T<dd>D<dt>U</dl>", ["dl > dt", "dl > dd", "dl > dt"]),
         ("<div><p>x</div>y", ["div > p", ""]),
         ("<p>a<button>b</button>c", ["p", "p"]),
+        ("<template><table><tr><td>Hidden</template><p>Visible</p>", ["p"]),
     ],
 )
 def test_outline_paths_close_elements_the_way_a_browser_does(document, paths):
@@ -378,3 +382,6 @@ def test_an_outline_cursor_only_continues_the_version_it_was_issued_for():
     with pytest.raises(ArtifactError) as unbound:
         outline(document, outline(document, None, 1)["next_cursor"], 1, version=7)
     assert unbound.value.code == "invalid_cursor"
+    with pytest.raises(ArtifactError) as odd:
+        outline(document, "dDp2Nx_Csg", 1, version=7)
+    assert (odd.value.code, odd.value.status) == ("invalid_cursor", 400)

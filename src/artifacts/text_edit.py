@@ -19,6 +19,8 @@ CONTEXT_HEADING_CHARS = 120
 SPAN_TEXT_CHARS = 300
 _HTML_SPACE = " \t\n\f\r"
 _SPAN_ID = re.compile(r"s([0-9]+)_([0-9a-f]{12})")
+_CURSOR_VERSION = re.compile(r"v[1-9][0-9]{0,9}")
+_CURSOR_OFFSET = re.compile(r"[0-9]{1,16}")
 
 
 @dataclass(frozen=True)
@@ -228,15 +230,16 @@ def outline_offset(cursor: str | None, version: int | None) -> int:
     if key is None:
         return 0
     issued, offset = key
-    if not (issued[:1] == "v" and issued[1:].isdigit() and offset.isdigit()):
+    if not (_CURSOR_VERSION.fullmatch(issued) and _CURSOR_OFFSET.fullmatch(offset)):
         raise unknown
-    if int(issued[1:]) != version:
+    number = int(issued[1:])
+    if number != version:
         raise ArtifactError(
             "invalid_cursor",
             400,
-            f"the cursor belongs to the outline of v{int(issued[1:])}, not v{version}",
-            hint=f"repeat with version {int(issued[1:])}, or list v{version} again without a cursor",
-            extra={"cursor_version": int(issued[1:])},
+            f"the cursor belongs to the outline of v{number}, not v{version}",
+            hint=f"repeat with version {number}, or list v{version} again without a cursor",
+            extra={"cursor_version": number},
         )
     return int(offset)
 

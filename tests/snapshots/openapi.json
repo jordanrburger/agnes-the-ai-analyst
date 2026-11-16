@@ -58612,12 +58612,14 @@
                     "new": {
                       "description": "Plain text that replaces it",
                       "maxLength": 10000,
+                      "pattern": "^(?:[^\\u0000\\uD800-\\uDFFF]|[\\uD800-\\uDBFF][\\uDC00-\\uDFFF])*$",
                       "type": "string"
                     },
                     "old": {
                       "description": "The text exactly as a reader sees it; it must occur once",
                       "maxLength": 10000,
                       "minLength": 1,
+                      "pattern": "^(?:[^\\u0000\\uD800-\\uDFFF]|[\\uD800-\\uDBFF][\\uDC00-\\uDFFF])*$",
                       "type": "string"
                     },
                     "op": {
@@ -58649,6 +58651,7 @@
                     "new": {
                       "description": "Plain text that replaces it",
                       "maxLength": 10000,
+                      "pattern": "^(?:[^\\u0000\\uD800-\\uDFFF]|[\\uD800-\\uDBFF][\\uDC00-\\uDFFF])*$",
                       "type": "string"
                     },
                     "old": {
@@ -58661,6 +58664,7 @@
                       "description": "A span id from artifact_outline of from_version",
                       "maxLength": 64,
                       "minLength": 1,
+                      "pattern": "^(?:[^\\u0000\\uD800-\\uDFFF]|[\\uD800-\\uDBFF][\\uDC00-\\uDFFF])*$",
                       "type": "string"
                     }
                   },
@@ -58694,6 +58698,7 @@
                     "text": {
                       "description": "The block's new plain text",
                       "maxLength": 10000,
+                      "pattern": "^(?:[^\\u0000\\uD800-\\uDFFF]|[\\uD800-\\uDBFF][\\uDC00-\\uDFFF])*$",
                       "type": "string"
                     }
                   },
@@ -58758,6 +58763,7 @@
                       "description": "The new block or blocks as tagged HTML",
                       "maxLength": 200000,
                       "minLength": 1,
+                      "pattern": "^(?:[^\\u0000\\uD800-\\uDFFF]|[\\uD800-\\uDBFF][\\uDC00-\\uDFFF])*$",
                       "type": "string"
                     },
                     "op": {
@@ -58817,6 +58823,7 @@
                       "description": "The replacement block as HTML",
                       "maxLength": 200000,
                       "minLength": 1,
+                      "pattern": "^(?:[^\\u0000\\uD800-\\uDFFF]|[\\uD800-\\uDBFF][\\uDC00-\\uDFFF])*$",
                       "type": "string"
                     },
                     "op": {
@@ -58921,12 +58928,14 @@
                     "new": {
                       "description": "The text that replaces it",
                       "maxLength": 200000,
+                      "pattern": "^(?:[^\\u0000\\uD800-\\uDFFF]|[\\uD800-\\uDBFF][\\uDC00-\\uDFFF])*$",
                       "type": "string"
                     },
                     "old": {
                       "description": "CSS or script text that occurs once in the part",
                       "maxLength": 200000,
                       "minLength": 1,
+                      "pattern": "^(?:[^\\u0000\\uD800-\\uDFFF]|[\\uD800-\\uDBFF][\\uDC00-\\uDFFF])*$",
                       "type": "string"
                     },
                     "op": {

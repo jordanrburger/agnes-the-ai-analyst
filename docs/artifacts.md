@@ -7140,8 +7140,9 @@ lists every operation with its example in the short description because web chat
 operation with a missing or unknown field is `422 invalid_edit` carrying `required_fields`, `optional_fields` and
 `example`. Validation itself is unchanged: the schema describes what `validate` accepts (lengths, block id and dataset
 patterns, `null` accepted where the server treats it as absent, `after` and `before` mutually exclusive), and a test
-runs every example and a set of edge payloads through both and requires the same verdict. NUL characters, which the
-server refuses in stored text, are the one rule the schema does not express.
+runs every example and a set of edge payloads through both and requires the same verdict. Text fields carry a pattern
+that refuses NUL characters and lone surrogates, which the server cannot store; dataset values (`value`, `json`) are
+any JSON and are checked by the server alone.
 
 - **Outline.** `GET /api/artifacts/{id}/versions/{n}/outline` (CLI `agnes artifact outline`, MCP `artifact_outline`,
   any reader, paged in the standard `data`/`has_more`/`next_cursor` envelope) lists the editable text spans of a

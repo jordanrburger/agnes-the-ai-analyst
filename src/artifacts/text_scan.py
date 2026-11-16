@@ -263,7 +263,9 @@ def _open(
 
 
 def _close(elements: list[tuple[str, str, int]], name: str) -> None:
-    if name == "p":
+    if name == "template":
+        _pop_to(elements, frozenset({"template"}), frozenset())
+    elif name == "p":
         _pop_to(elements, frozenset({"p"}), _BUTTON_SCOPE)
     elif name == "li":
         _pop_to(elements, frozenset({"li"}), _LIST_SCOPE)
