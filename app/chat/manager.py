@@ -1658,10 +1658,6 @@ def _turn_user_text(recent_messages: list[Any], turn_id: str | None) -> str | No
     return None
 
 
-def _same_sender(first: str | None, second: str | None) -> bool:
-    return bool(first) and bool(second) and str(first).casefold() == str(second).casefold()
-
-
 def _executing_turn_id(live: LiveSession) -> str | None:
     """The turn ``live``'s runner is executing: the oldest delivered turn
     whose ``done`` has not come back (``LiveSession.turns_undone``). With
@@ -2667,10 +2663,8 @@ class ChatManager:
         self._cancel_evidence_tasks.add(task)
         task.add_done_callback(self._cancel_evidence_tasks.discard)
 
-    def _follow_up_mergeable(self, live: LiveSession, turn_id: str | None, sender_email: str | None) -> bool:
+    def _follow_up_mergeable(self, live: LiveSession, turn_id: str | None) -> bool:
         if live.surface != Surface.WEB.value or not turn_id or turn_id in live.run_for_turn:
-            return False
-        if not _same_sender(sender_email, self._previous_sender(live)):
             return False
         from app.switches import switch_value
 
@@ -2679,11 +2673,6 @@ class ChatManager:
         except Exception:
             logger.warning("chat_merge_follow_ups could not be resolved; treating it as off", exc_info=True)
             return False
-
-    @staticmethod
-    def _previous_sender(live: LiveSession) -> str | None:
-        previous = live.deferred_turn_opens.get(live.turns_undone[-1]) if live.turns_undone else None
-        return previous[2] if previous is not None else live.turn_sender_email
 
     def expect_run(self, chat_id: str, turn_id: str, run_id: str) -> None:
         live = self._live.get(chat_id)
@@ -10330,8 +10319,9 @@ class ChatManager:
                     live.copilot_routed_turns.add(new_turn_id)
                 if response_format is not None:
                     frame["response_format"] = response_format
-                elif self._follow_up_mergeable(live, live.turn_id, sender_email):
+                elif self._follow_up_mergeable(live, live.turn_id):
                     frame["mergeable"] = True
+                    frame[runner.MERGE_GROUP] = (sender_email or "").casefold()
                 payload = json.dumps(frame) + "\n"
                 # Queued BEFORE the write, still under the lock (so the queue
                 # order is the stdin order): `drain()` can yield under write

@@ -93,8 +93,10 @@ command line too:
 - `agnes agent settings-change list --status pending` lists the changes your
   agents proposed, `show <id>` shows one, and `confirm <id>`, `decline <id>` or
   `undo <id>` decide it. Confirming and undoing need your own full-surface
-  personal token, because they can widen what an agent may do; declining works
-  with the token `agnes auth login` stores and from Claude.
+  personal token, and only for a change that does not widen what an agent may
+  do; a critical change, or an undo that would widen it, is confirmed in
+  {{ brand }}. Declining works with the token `agnes auth login` stores and
+  from Claude.
 - `agnes agent connection list <agent>` shows every service with whether you can
   use it and whether the agent does, `attach <agent> <service id>` and
   `detach <agent> <service id>` change that, and `request-access <service id>`
