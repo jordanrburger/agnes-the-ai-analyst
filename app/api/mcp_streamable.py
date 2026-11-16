@@ -526,19 +526,19 @@ def _with_basic_auth_client_id(app: ASGIApp) -> ASGIApp:
         while True:
             message = await receive()
             messages.append(message)
-            if message["type"] != "http.request":
+            if message["type"] == "http.disconnect":
                 break
             size += len(message.get("body", b""))
             if not message.get("more_body", False) or size > _OAUTH_FORM_BODY_LIMIT:
                 break
 
         last = messages[-1]
-        complete = last["type"] == "http.request" and not last.get("more_body", False)
+        complete = last["type"] != "http.disconnect" and not last.get("more_body", False)
         if complete and size <= _OAUTH_FORM_BODY_LIMIT:
             body = b"".join(m.get("body", b"") for m in messages)
             if not _form_has_field(body, b"client_id"):
                 body = body + (b"&" if body else b"") + urlencode({"client_id": client_id}).encode("ascii")
-                messages = deque([{"type": "http.request", "body": body, "more_body": False}])
+                messages = deque([{**last, "body": body, "more_body": False}])
                 headers = [(k, v) for k, v in headers if k.lower() != b"content-length"]
                 headers.append((b"content-length", str(len(body)).encode("ascii")))
                 scope = {**scope, "headers": headers}
