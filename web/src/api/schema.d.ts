@@ -29882,7 +29882,6 @@ export interface components {
             inbound_triggers?: boolean | null;
             instruction_history: boolean;
             model_routing: boolean;
-            personal_agent_link: boolean;
             report_actions: boolean;
             standing_instructions: boolean;
             tools_runtime: boolean;

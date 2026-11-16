@@ -99,7 +99,6 @@ class BuilderSwitches(BaseModel):
     agent_panel: bool = False
     chat_channels: bool = False
     approval_levels: bool = False
-    personal_agent_link: bool = False
 
 
 class BuilderViewer(BaseModel):
@@ -143,7 +142,6 @@ def _page_context(app: Any, user: dict, template: str | None) -> AgentBuilderPag
     from connectors.llm.routing import routing_enabled
     from app.chat.approval_level import enabled as approval_levels_enabled
     from src.chat_channels.config import channels_enabled
-    from app.switches import switch_value
 
     knowledge = knowledge_sources_for(user)
     chat_enabled = chat_is_available(app)
@@ -169,7 +167,6 @@ def _page_context(app: Any, user: dict, template: str | None) -> AgentBuilderPag
             agent_panel=agent_panel_nav_enabled(),
             chat_channels=channels_enabled(),
             approval_levels=approval_levels_enabled(),
-            personal_agent_link=bool(switch_value("personal_agent_builder_link")),
         ),
         wallet=WalletSpending.model_validate(w) if (w := wallet_spending(user["id"])) else None,
         daily_limit=DailySpendLimit.model_validate(d)
