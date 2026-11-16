@@ -47,13 +47,9 @@ export function SpaceFolderCard({
               <img src={sheet.cover} alt="" loading="lazy" decoding="async" />
             ) : (
               <>
-                {index === 0 && (
-                  <span className="space-folder-card__sheet-title">
-                    {sheet.title || 'Untitled artifact'}
-                  </span>
-                )}
+                <span className="page-sheet__heading" />
                 <span className="page-sheet__lines">
-                  {sheetLines(sheet.key, index === 0 ? 4 : 6).map((width, line) => (
+                  {sheetLines(sheet.key, 6).map((width, line) => (
                     <span key={line} className="page-sheet__line" style={{ width: `${width}%` }} />
                   ))}
                 </span>

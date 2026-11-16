@@ -3,15 +3,14 @@ import { describe, expect, it } from 'vitest'
 import { SpaceFolderCard } from './SpaceFolderCard'
 
 describe('SpaceFolderCard', () => {
-  it('titles only the front sheet and draws at most three', () => {
+  it('draws at most three unnamed sheets', () => {
     const { container } = render(
       <SpaceFolderCard seed="s" titles={['Travel rules', 'Expense policy', 'Budget', 'Extra']}>
         <span>Team policies</span>
       </SpaceFolderCard>,
     )
     expect(container.querySelectorAll('.space-folder-card__sheet')).toHaveLength(3)
-    expect(container.textContent).toContain('Travel rules')
-    expect(container.textContent).not.toContain('Expense policy')
+    expect(container.textContent).not.toContain('Travel rules')
     expect(container.textContent).toContain('Team policies')
   })
 

@@ -179,7 +179,6 @@ function DocSheet({
       aria-hidden
       inert
       data-preview={state}
-      title={row.title || 'Untitled artifact'}
       summary={row.head_summary}
       seed={row.id}
       layout={row.head_source_type === 'html' ? 'page' : 'text'}

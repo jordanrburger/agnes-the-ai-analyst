@@ -25,7 +25,7 @@ export function SpaceStack({ covers, ratio = '16 / 10' }: SpaceStackProps) {
         <span className="space-folder__papers">
           {shown.map((cover, index) => (
             <span key={cover.id} className="space-folder__paper page-sheet" data-slot={index}>
-              <span className="page-sheet__title">{cover.title || 'Untitled artifact'}</span>
+              <span className="page-sheet__heading" />
               <span className="page-sheet__lines">
                 {sheetLines(cover.id, 3).map((width, line) => (
                   <span key={line} className="page-sheet__line" style={{ width: `${width}%` }} />

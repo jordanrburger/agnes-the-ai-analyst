@@ -61,10 +61,6 @@
   transform-origin: 50% 100%;
 }
 
-.space-folder__paper .page-sheet__title {
-  font-size: clamp(8px, 2.8cqi, 12px);
-}
-
 .space-folder__paper[data-slot='0'] {
   z-index: 3;
   transform: translateY(1cqi);

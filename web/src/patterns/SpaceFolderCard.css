@@ -12,7 +12,7 @@
   --folder-tab-top: var(--folder-back);
   position: relative;
   isolation: isolate;
-  clip-path: inset(-40px -8px 0 -8px round 0 0 var(--folder-radius) var(--folder-radius));
+  clip-path: inset(-40px -24px 0 -24px round 0 0 var(--folder-radius) var(--folder-radius));
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -104,25 +104,17 @@
   object-position: top center;
 }
 
-.space-folder-card__sheet-title {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  color: var(--ds-text-primary);
-  font-size: var(--fs-12-5, 12.5px);
-  font-weight: var(--fw-600, 600);
-  line-height: 1.25;
-  letter-spacing: -0.01em;
-  overflow-wrap: anywhere;
-}
-
 .space-folder-card__sheet .page-sheet__lines {
   gap: 6px;
 }
 
 .space-folder-card__sheet .page-sheet__line {
   height: 4px;
+}
+
+.space-folder-card__sheet .page-sheet__heading {
+  height: 7px;
+  margin-bottom: 4px;
 }
 
 .space-folder-card__sheet[data-slot='0'] {
@@ -244,11 +236,11 @@
 }
 
 :is(.index-card:hover, .index-card:focus-within) .space-folder-card__sheet[data-slot='1'] {
-  transform: translateX(-44%) translateY(-6px) rotate(-8deg);
+  transform: translateX(-36%) translateY(-6px) rotate(-6deg);
 }
 
 :is(.index-card:hover, .index-card:focus-within) .space-folder-card__sheet[data-slot='2'] {
-  transform: translateX(44%) translateY(-6px) rotate(7deg);
+  transform: translateX(36%) translateY(-6px) rotate(5deg);
 }
 
 :is(.index-card:hover, .index-card:focus-within)
@@ -281,6 +273,7 @@
 }
 
 :root .artifact-cards.index-cards > .index-card.index-card--folder:is(:hover, :focus-within) {
+  position: relative;
   z-index: 2;
 }
 

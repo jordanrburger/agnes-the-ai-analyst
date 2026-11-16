@@ -13,8 +13,9 @@ import {
   Shield,
   Users,
   FolderIcon,
+  TagIcon,
 } from '@keboola/design/icons'
-import { useState, type MouseEvent, type ReactNode } from 'react'
+import { Fragment, useState, type MouseEvent, type ReactNode } from 'react'
 import {
   formatExact,
   formatTimestamp,
@@ -1065,7 +1066,6 @@ export function spaceContents(row: ArtifactRowData): string | null {
 
 function SpaceCard({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
   const flags = seen(ctx, 'marks') ? rowFlags(row, ctx.me, undefined, ctx.unpublished) : []
-  const tags = chipGroups(row, ctx).flatMap((group) => group.chips)
   const contents = spaceContents(row)
   return (
     <SpaceFolderCard
@@ -1097,13 +1097,78 @@ function SpaceCard({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
       />
       {contents && <span className="space-folder-card__contents">{contents}</span>}
       <CardMeta parts={cardParts(row, ctx)} />
-      {flags.length + tags.length > 0 && (
-        <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
-          {flags}
-          {tags}
+      {flags.length > 0 && (
+        <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">{flags}</span>
+      )}
+      <CardTags row={row} ctx={ctx} />
+    </SpaceFolderCard>
+  )
+}
+
+function CardTags({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
+  const first = (tags: readonly string[], active: readonly string[] = []) => [
+    ...tags.filter((t) => active.includes(t)),
+    ...tags.filter((t) => !active.includes(t)),
+  ]
+  const all = [
+    ...(seen(ctx, 'topics') ? first(row.all_topics ?? [], ctx.activeTopics) : []).map((tag) => ({
+      tag,
+      mine: false,
+      active: (ctx.activeTopics ?? []).includes(tag),
+    })),
+    ...(seen(ctx, 'tags') ? first(row.my_tags ?? [], ctx.activeTags) : []).map((tag) => ({
+      tag,
+      mine: true,
+      active: (ctx.activeTags ?? []).includes(tag),
+    })),
+  ]
+  if (all.length === 0) return null
+  const shown = all.slice(0, 3)
+  const rest = all.slice(3)
+  return (
+    <span className="card-tags">
+      <TagIcon aria-hidden size={13} className="card-tags__icon" />
+      <span className="card-tags__list">
+        {shown.map((item, i) => (
+          <Fragment key={`${item.mine ? 'mine' : 'public'}:${item.tag}`}>
+            {i > 0 && ', '}
+            {!item.mine && ctx.onTopic ? (
+              <button
+                type="button"
+                className="card-tags__tag"
+                data-active={item.active ? '' : undefined}
+                data-row-activate-ignore
+                aria-pressed={item.active}
+                aria-label={
+                  item.active ? `Remove tag filter ${item.tag}` : `Filter by tag ${item.tag}`
+                }
+                title={item.active ? `Remove tag filter ${item.tag}` : `Filter by tag ${item.tag}`}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  ctx.onTopic?.(item.tag)
+                }}
+              >
+                {item.tag}
+              </button>
+            ) : (
+              <span
+                className="card-tags__tag"
+                data-active={item.active ? '' : undefined}
+                title={item.mine ? `${item.tag}: my label, only you see it` : undefined}
+              >
+                {item.mine && <Lock aria-hidden size={11} className="card-tags__lock" />}
+                {item.tag}
+              </span>
+            )}
+          </Fragment>
+        ))}
+      </span>
+      {rest.length > 0 && (
+        <span className="card-tags__more" title={rest.map((item) => item.tag).join(', ')}>
+          +{rest.length}
         </span>
       )}
-    </SpaceFolderCard>
+    </span>
   )
 }
 
@@ -1118,7 +1183,6 @@ function CoverCard({
 }) {
   const parts = cardParts(row, ctx)
   const flags = seen(ctx, 'marks') ? rowFlags(row, ctx.me, undefined, ctx.unpublished) : []
-  const tags = chipGroups(row, ctx).flatMap((group) => group.chips)
   return (
     <div className="artifact-card" data-selecting={ctx.checked.size > 0 ? '' : undefined}>
       <GridPreview row={row} ctx={ctx} preview={preview} />
@@ -1140,12 +1204,10 @@ function CoverCard({
             />
           </span>
         )}
-        {flags.length + tags.length > 0 && (
-          <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
-            {flags}
-            {tags}
-          </span>
+        {flags.length > 0 && (
+          <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">{flags}</span>
         )}
+        <CardTags row={row} ctx={ctx} />
       </div>
     </div>
   )

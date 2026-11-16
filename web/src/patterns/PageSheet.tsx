@@ -12,9 +12,10 @@ export function sheetLines(seed: string, count = 5): number[] {
   })
 }
 
-function PageSheetLines({ seed }: { seed: string }) {
+function PageSheetLines({ seed, heading = false }: { seed: string; heading?: boolean }) {
   return (
     <span className="page-sheet__lines">
+      {heading && <span className="page-sheet__heading" />}
       {sheetLines(seed).map((width, line) => (
         <span key={line} className="page-sheet__line" style={{ width: `${width}%` }} />
       ))}
@@ -36,7 +37,7 @@ function PageSketch() {
 }
 
 export type PageSheetProps = Omit<ComponentProps<'div'>, 'title'> & {
-  title: string
+  title?: string
   summary?: string | null
   seed: string
   layout?: 'text' | 'page'
@@ -60,9 +61,10 @@ export function PageSheet({
       <span className="page-sheet-ground__glow" />
       <span ref={sheetRef} className="page-sheet page-sheet--single">
         <span className="page-sheet__face">
-          <span className="page-sheet__title">{title}</span>
+          {title && <span className="page-sheet__title">{title}</span>}
           {text && <span className="page-sheet__summary">{text}</span>}
-          {!text && (layout === 'page' ? <PageSketch /> : <PageSheetLines seed={seed} />)}
+          {!text &&
+            (layout === 'page' ? <PageSketch /> : <PageSheetLines seed={seed} heading={!title} />)}
         </span>
         {children}
       </span>

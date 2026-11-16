@@ -6,6 +6,13 @@
   sheet outline. Spaces also use a folder icon in lists and pickers instead of the
   layers icon, which already means saved views.
 
+- **Card sheets no longer repeat the name.** An artifact card's sheet shows the
+  summary, or an abstract page when there is none, since the name is right below;
+  sheets inside a space folder are unnamed and the folder lists what it holds.
+- **Calmer tags on grid cards.** Tags on cards are one quiet line with a tag icon
+  instead of badges; topics still filter when clicked and your private labels
+  show a lock.
+
 ### Fixed
 - **List pages keep their bottom margin.** The last row of cards on Artifacts and
   other list pages no longer sits flush against the bottom of the page; the page
