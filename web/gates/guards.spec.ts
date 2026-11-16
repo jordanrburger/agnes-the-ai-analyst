@@ -115,7 +115,3 @@ test('gates: a re-keyed a11y baseline is told apart from a real regression', () 
     'a rule that stopped firing is a real change too, and must not be waved through as a re-key',
   ).toBe(false)
 })
-
-test('TEMP retry probe: fails once, passes on the CI retry', async ({}, testInfo) => {
-  expect(testInfo.retry).toBeGreaterThan(0)
-})
