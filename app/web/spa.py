@@ -91,6 +91,7 @@ from app.instance_config import (
 )
 from app.library_page import data_apps_nav_enabled
 from app.observability.metrics import PAGE_TEMPLATE_SCOPE_KEY
+from app.version import APP_VERSION
 from app.web.admin_nav import resolve_section_tabs
 from app.web.chrome_state import agent_panel_nav_enabled, computers_nav_enabled
 from app.web.csrf import get_or_mint_web_csrf, set_web_csrf_cookie
@@ -2207,6 +2208,7 @@ def build_bootstrap(
         "route": route.path,
         "routes": [_route_entry(r, siblings or {}) for r in listed_routes(routes, route, raw_user, request)],
         "flags": client_flags(request, raw_user),
+        "version": APP_VERSION,
     }
     from app.chat.config import foundation_mcp_enabled
     from app.chat.copilot_background_runs import enabled as background_runs_enabled

@@ -432,6 +432,48 @@ const dropOpenAssistant = (items: readonly TranscriptItem[]): TranscriptItem[] =
       !(i.kind === 'message' && i.message.role === 'assistant' && i.message.streaming === true),
   )
 
+const waitingIn = (turnIds: ReadonlySet<string>) => (m: ChatMessage) =>
+  m.waiting === true && m.turnId !== undefined && turnIds.has(m.turnId)
+
+const takeWaiting = (items: readonly TranscriptItem[], turnIds: ReadonlySet<string>) =>
+  mapMessages(items, waitingIn(turnIds), (m) => ({ ...m, waiting: false }))
+
+const withoutText = (m: ChatMessage): ChatMessage | null => {
+  const parts = m.parts.filter((part) => part.type !== 'text')
+  return parts.length > 0 ? { ...m, parts } : null
+}
+
+const restartsFor = (turnIds: ReadonlySet<string>) => (m: ChatMessage) =>
+  m.role === 'assistant' &&
+  m.streaming === true &&
+  !(m.turnId !== undefined && turnIds.has(m.turnId))
+
+const restartOpenAnswer = (items: readonly TranscriptItem[], turnIds: ReadonlySet<string>) =>
+  mapMessages(items, restartsFor(turnIds), withoutText)
+
+const openAnswerLast = (
+  items: readonly TranscriptItem[],
+  turnIds: ReadonlySet<string>,
+): TranscriptItem[] => {
+  const index = items
+    .map((item) => item.kind === 'message' && restartsFor(turnIds)(item.message))
+    .lastIndexOf(true)
+  const open = items[index]
+  if (index === -1 || index === items.length - 1 || !open) return [...items]
+  return [...items.slice(0, index), ...items.slice(index + 1), open]
+}
+
+const onFollowUpTaken = (state: TranscriptState, turnIds: readonly string[]): TranscriptState => {
+  const taken = new Set(turnIds)
+  const items = openAnswerLast(takeWaiting(restartOpenAnswer(state.items, taken), taken), taken)
+  const changed =
+    items.length !== state.items.length || items.some((item, i) => item !== state.items[i])
+  return changed ? { ...state, items } : state
+}
+
+const hasOpenDecision = (state: TranscriptState) =>
+  Object.values(state.decisions).some((c) => c.decision === null)
+
 const closeOpenAssistant = (items: readonly TranscriptItem[]): TranscriptItem[] =>
   mapMessages(
     items,
@@ -1025,7 +1067,10 @@ const onFrame = (
             }
           : settled
       const closed = cancelOpenDecisions(advanced)
-      return endTurn(closed, closeOpenAssistant(closed.items))
+      const items = frame.turn_id
+        ? takeWaiting(closed.items, new Set([frame.turn_id]))
+        : closed.items
+      return endTurn(closed, closeOpenAssistant(items))
     }
     case 'approval_request':
       return addDecision(state, approvalCard(frame), frame, now)
@@ -1113,6 +1158,8 @@ const onFrame = (
     }
     case 'turn_merged':
       return { ...state, activity: null, items: dropOpenAssistant(state.items) }
+    case 'follow_up_taken':
+      return onFollowUpTaken(state, frame.turn_ids)
     case 'cancelled':
       return endTurn(
         cancelOpenDecisions(state),
@@ -1707,6 +1754,7 @@ export const transcriptReducer = (
             clientMsgId: action.clientMsgId,
             createdAt: action.at,
             status: 'sending',
+            ...(state.turnInFlight && !hasOpenDecision(state) ? { waiting: true } : {}),
             ...(action.artifacts && action.artifacts.length > 0
               ? { attachedArtifacts: action.artifacts }
               : {}),

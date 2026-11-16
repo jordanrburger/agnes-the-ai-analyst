@@ -25,6 +25,10 @@ Answer the second with a click or the keys 1 to 4; S skips it and keeps the
 default, "before any write, send or delete". The agent saves your answers to its
 settings and asks about data or a schedule only when the job needs them.
 
+When you already said what the agent is for and what it should check with you
+before acting, it asks nothing: its conversation opens with its greeting, one
+sentence on what its job is and what it works with.
+
 ## Changing an agent in chat
 
 Ask in chat to change an agent you own: "call yourself Deal Desk", "be more

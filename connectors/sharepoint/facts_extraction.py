@@ -141,6 +141,7 @@ from connectors.sharepoint.facts_counts import count_pending_documents, facts_do
 from connectors.sharepoint.facts_ledger import is_up_to_date
 from connectors.sharepoint.facts_exclusions import collection_ids_for, included_files
 from connectors.sharepoint.facts_model import model as _model
+from connectors.sharepoint.facts_transport import default_transport, pass_resolves_to_batch
 from connectors.sharepoint import facts_coverage as coverage, facts_second_pass as second_pass
 from connectors.sharepoint import facts_empty_reply as empty_reply, facts_table_parts as table_parts
 from connectors.sharepoint.facts_ontology import drop_off_ontology, ontology_vocabulary, render_ontology, vocabulary_for
@@ -309,16 +310,6 @@ DEFAULT_BATCH_CLAIMS = 1_000
 DEFAULT_CONCURRENCY = 3
 MIN_CONCURRENCY = 1
 MAX_CONCURRENCY = 64
-
-#: ``extraction.facts.transport``. The synchronous Messages API is bound by
-#: the model account's tokens-per-minute limit — measured on a live
-#: instance at ~13k input + ~4.3k output tokens/document, 285 documents/min
-#: needs ~1.2M output tokens/min, well above what most accounts allow. The
-#: Batches API has no per-minute ceiling and is half the price; the cost is
-#: latency (usually under an hour, up to 24h per batch) rather than rate
-#: limiting, which is the right trade for a bulk pass over an existing
-#: corpus and the wrong one for "extract this one document now".
-DEFAULT_TRANSPORT = "sync"
 
 #: ``extraction.facts.provider`` — which LLM provider this stage's client is
 #: built against. ``inherit`` (the default) follows the instance's own
@@ -957,7 +948,8 @@ def _transport_mode() -> str:
     """
     from app.instance_config import get_value
 
-    raw = get_value("extraction", "facts", "transport", default=DEFAULT_TRANSPORT)
+    fallback = default_transport()
+    raw = get_value("extraction", "facts", "transport", default=fallback)
     value = str(raw or "").strip().lower()
     if value in ("sync", "batch"):
         return value
@@ -965,9 +957,9 @@ def _transport_mode() -> str:
         logger.warning(
             "facts extraction: extraction.facts.transport=%r is neither sync nor batch — using %s",
             raw,
-            DEFAULT_TRANSPORT,
+            fallback,
         )
-    return DEFAULT_TRANSPORT
+    return fallback
 
 
 def _retry_transport_mode() -> str:
@@ -6110,7 +6102,11 @@ def enqueue_facts_extraction_passes(
     )
     limit = resolve_document_limit(extras.get("max_documents"))
     count = plan_facts_partition_count(resolved_pending if limit is None else min(resolved_pending, limit))
-    if named or extras.get("reread") or (count > 1 and unpartitioned_pass_in_flight(connection_id)):
+    if (
+        named
+        or extras.get("reread")
+        or (count > 1 and (unpartitioned_pass_in_flight(connection_id) or pass_resolves_to_batch(connection_id)))
+    ):
         count = 1
 
     from app.worker.registry import job_max_attempts
