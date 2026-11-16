@@ -8919,16 +8919,20 @@ only.
   whose owner was deactivated fails its next write; progress (old to new numbers and
   ids) is recorded in the same transaction as the write it describes, so a resumed
   worker continues where the last committed write stopped (unfinished reservations are
-  removed but their numbers and blob keys are never reused, so a resumed import can leave gaps and
-  a cleanup can never delete an object a live row points at; the deletion outbox also skips any
+  removed; a main version takes its source number again but under a fresh blob key prefix,
+  `artifacts/{id}/v{n}/{random}/`, and a Page revision takes a new number, so blob keys are
+  never reused and a cleanup can never delete an object a live row points at; the deletion outbox also skips any
   object a live row references; cleanup after a failed upload runs under the same fence, so a worker
   that lost its lease deletes nothing).
 - **Exact bytes.** Each version is built from the saved HTML, its original `source_type`
   and its source bytes, never re-rendered, and goes through `ArtifactsService._write_version`
   with a private `ImportContext` that only the worker creates (it is not a field of any
   request model, settings payload or CLI flag). The stored sha256 must equal the manifest's.
-  Versions are renumbered `1..N` in original order; `base_version`, comment and decision
-  version numbers and the head are remapped. A reference to a version the source had
+  Versions keep their source numbers, gaps included, so `/v/<n>` links and references
+  stay valid; the version counter moves past the highest one, and an archive version
+  number above 999999 is refused as `422 archive_invalid`. Page revisions get new
+  numbers per Page in original order, and their comment and decision references and Page
+  heads are remapped. A reference to a version the source had
   deleted is listed in the report (`dropped_references`); a comment that pointed at one is
   stored against version 0. Replay ignores `require_head` and the daily version counter
   (the import budget is `max_live_versions`), and emits no follows, notifications,

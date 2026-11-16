@@ -224,7 +224,7 @@ def _make_source(c, tok) -> dict:
     }
 
 
-def test_round_trip_keeps_bytes_history_head_statuses_and_original_names(
+def test_round_trip_keeps_bytes_version_numbers_head_statuses_and_original_names(
     state_backend, seeded_app_both, monkeypatch, fake_store
 ):
     _pg(state_backend)
@@ -245,29 +245,30 @@ def test_round_trip_keeps_bytes_history_head_statuses_and_original_names(
     assert status["import_state"] == "complete" and status["report"]["counts"]["versions"] == 3
     assert c.get(f"/api/artifacts/{new}", headers=importer).status_code == 200
     art = _sql("SELECT * FROM artifacts WHERE id = :id", id=new)[0]
-    assert (art["head_mode"], art["head_version"], art["status"], art["comments_open"]) == ("pinned", 2, "final", False)
+    assert (art["head_mode"], art["head_version"], art["status"], art["comments_open"]) == ("pinned", 3, "final", False)
     assert art["reader_menu_hidden"] == ["copy_link"] and art["title"] == "Plan" and art["owner_user_id"] == "admin1"
     assert art["live_cursors"] is False
 
     old = {r["number"]: r for r in _sql("SELECT * FROM artifact_versions WHERE artifact_id = :id", id=source["id"])}
     now = {r["number"]: r for r in _sql("SELECT * FROM artifact_versions WHERE artifact_id = :id", id=new)}
-    assert sorted(old) == [1, 3, 4] and sorted(now) == [1, 2, 3]
-    for before, after in {1: 1, 3: 2, 4: 3}.items():
+    assert sorted(old) == sorted(now) == [1, 3, 4]
+    for before, after in {1: 1, 3: 3, 4: 4}.items():
         assert now[after]["html_sha256"] == old[before]["html_sha256"]
         assert fake_store.objects[now[after]["html_key"]] == fake_store.objects[old[before]["html_key"]]
         assert now[after]["source_type"] == old[before]["source_type"]
         assert now[after]["state"] == "live" and now[after]["author_user_id"] == "admin1"
         assert now[after]["imported_author_name"] == "Analyst" and now[after]["imported_original_id"] == str(before)
-    assert (now[1]["base_version"], now[2]["base_version"], now[3]["base_version"]) == (None, 1, 2)
-    assert now[2]["note"] == "branch" and now[2]["summary"] == "Third take."
+    assert (now[1]["base_version"], now[3]["base_version"], now[4]["base_version"]) == (None, 1, 3)
+    assert now[3]["note"] == "branch" and now[3]["summary"] == "Third take."
+    assert _one("SELECT next_version FROM artifacts WHERE id = :id", id=new) == 5
 
     threads = {
         r["imported_original_id"]: r
         for r in _sql("SELECT * FROM artifact_comment_threads WHERE artifact_id = :id", id=new)
     }
     ids = source["threads"]
-    assert (threads[ids["open"]]["status"], threads[ids["open"]]["version_number"]) == ("open", 2)
-    assert (threads[ids["addressed"]]["status"], threads[ids["addressed"]]["addressed_in_version"]) == ("addressed", 3)
+    assert (threads[ids["open"]]["status"], threads[ids["open"]]["version_number"]) == ("open", 3)
+    assert (threads[ids["addressed"]]["status"], threads[ids["addressed"]]["addressed_in_version"]) == ("addressed", 4)
     assert (threads[ids["dismissed"]]["status"], threads[ids["dismissed"]]["status_note"]) == (
         "dismissed",
         "not needed",
@@ -285,7 +286,7 @@ def test_round_trip_keeps_bytes_history_head_statuses_and_original_names(
         r["imported_original_id"]: r for r in _sql("SELECT * FROM artifact_decisions WHERE artifact_id = :id", id=new)
     }
     first, second = decisions[source["decisions"]["first"]], decisions[source["decisions"]["second"]]
-    assert second["supersedes_id"] == first["id"] and first["version_number"] == 2
+    assert second["supersedes_id"] == first["id"] and first["version_number"] == 3
     assert first["source_thread_ids"] == [threads[ids["open"]]["id"]]
     assert first["decided_by_name"] == "CEO" and first["recorded_by"] == "admin1"
     assert first["imported_recorder_name"] == "Analyst"
@@ -851,7 +852,7 @@ def _accept_without_upload(archive: bytes, owner: str = "analyst1") -> str:
         spool.discard()
 
 
-def test_a_resumed_import_never_reuses_a_number_and_keeps_every_live_blob(
+def test_a_resumed_import_keeps_the_source_number_under_a_fresh_key_and_every_live_blob(
     state_backend, seeded_app_both, monkeypatch, fake_store
 ):
     _pg(state_backend)
@@ -883,7 +884,7 @@ def test_a_resumed_import_never_reuses_a_number_and_keeps_every_live_blob(
 
     assert _run(new)["status"] == "complete"
     live = _sql("SELECT number, html_key, html_sha256 FROM artifact_versions WHERE artifact_id = :id", id=new)
-    assert live and crashed not in {r["number"] for r in live}
+    assert [r["number"] for r in live] == [crashed] and stale_key not in {r["html_key"] for r in live}
     drain_blob_deletions(repo=svc.repo, store=fake_store, limit=1000)
     for row in live:
         assert hashlib.sha256(fake_store.objects[row["html_key"]]).hexdigest() == row["html_sha256"]
@@ -1568,9 +1569,9 @@ def test_the_current_scope_imports_only_the_displayed_revisions(state_backend, s
     assert response.status_code == 200, response.text
     new = _import_now(c, tok, response.content)
     art = _sql("SELECT * FROM artifacts WHERE id = :id", id=new)[0]
-    assert (art["head_mode"], art["head_version"]) == ("pinned", 1)
+    assert (art["head_mode"], art["head_version"]) == ("pinned", 3)
     versions = _sql("SELECT * FROM artifact_versions WHERE artifact_id = :id", id=new)
-    assert [(v["number"], v["imported_original_id"]) for v in versions] == [(1, "3")]
+    assert [(v["number"], v["imported_original_id"]) for v in versions] == [(3, "3")]
     assert versions[0]["base_version"] is None
     pages = _sql("SELECT * FROM artifact_pages WHERE artifact_id = :id AND kind = 'page'", id=new)
     assert [p["title"] for p in pages] == ["Appendix"] and pages[0]["head_version"] == 1
@@ -1585,7 +1586,7 @@ def test_the_current_scope_imports_only_the_displayed_revisions(state_backend, s
         r["body"]: r["version_number"]
         for r in _sql("SELECT body, version_number FROM artifact_comment_threads WHERE artifact_id = :id", id=new)
     }
-    assert kept["Open remark"] == 1 and kept["Fixed remark"] == 0 and kept["Odd remark"] == 0
+    assert kept["Open remark"] == 3 and kept["Fixed remark"] == 0 and kept["Odd remark"] == 0
 
 
 

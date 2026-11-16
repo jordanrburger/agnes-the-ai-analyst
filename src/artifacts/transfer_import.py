@@ -68,6 +68,7 @@ MAX_REPORT_ITEMS = 100
 MAX_QUERY_REPORT_ITEMS = 2000
 REPORT_MAX_BYTES = 256 * 1024
 HISTORY_CEILING = 9999
+MAX_VERSION_NUMBER = 999999
 MAX_UNSUPPORTED_SHOWN = 50
 UPLOAD_CHUNK = 1 << 20
 STATUSES = ("draft", "final", "trashed")
@@ -434,6 +435,10 @@ def validate_importable(svc: Any, manifest: Manifest) -> None:
         )
     for revision in home_revisions:
         where = f"revisions[home:v{revision.number}]"
+        if revision.number > MAX_VERSION_NUMBER:
+            raise ArchiveInvalid(
+                f"a version number above {MAX_VERSION_NUMBER} cannot be kept", reason="unstorable", member=where
+            )
         _guard(where, Svc._check_title, revision.title)
         _guard(where, Svc._check_note, revision.note)
         _guard(where, normalize_summary, revision.summary)

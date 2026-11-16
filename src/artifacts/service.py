@@ -1041,6 +1041,9 @@ class ArtifactsService:
 
         actor_key = self._actor_key(actor)
         with self.repo.engine.begin() as conn:  # transaction A
+            from src.artifacts.composed_publish import enforce_look
+
+            enforce_look(conn, artifact_id, look)
             used = self.repo.bump_counter(conn, "versions", f"{artifact_id}:{actor_key}", _utc_day())
             if used > self.limits["max_versions_per_day"]:
                 # Raising rolls the bump back, so the counter rests AT the cap
@@ -1227,8 +1230,8 @@ class ArtifactsService:
         ctx.take_version()
         with self.repo.engine.begin() as conn:
             ctx.fence(conn)
-            number = self.repo.allocate_version_number(conn, artifact_id)
-            prefix = f"artifacts/{artifact_id}/v{number}"
+            number = self.repo.claim_version_number(conn, artifact_id, int(imported.original_number))
+            prefix = f"artifacts/{artifact_id}/v{number}/{uuid4().hex}"
             html_key = f"{prefix}/index.html"
             source_key = f"{prefix}/{source_name}" if source_name else None
             queries_key = f"{prefix}/queries.json" if queries else None
@@ -1288,7 +1291,7 @@ class ArtifactsService:
         if imported.cover is not None:
             cover_sha256 = imported.cover.sha256
         else:
-            cover_key, cover_sha256 = self._store_version_cover(artifact_id, number, document.html)
+            cover_key, cover_sha256 = self._store_version_cover(artifact_id, number, document.html, prefix=prefix)
         try:
             with self.repo.engine.begin() as conn:
                 ctx.fence(conn)
@@ -1439,7 +1442,13 @@ class ArtifactsService:
             log.warning("artifacts: could not enqueue the first certified query check", exc_info=True)
 
     def _store_version_cover(
-        self, artifact_id: str, number: int, html: str, snapshot: covers.NormalizedCover | None = None
+        self,
+        artifact_id: str,
+        number: int,
+        html: str,
+        snapshot: covers.NormalizedCover | None = None,
+        *,
+        prefix: str | None = None,
     ) -> tuple[str | None, str | None]:
         cover = None
         try:
@@ -1449,7 +1458,7 @@ class ArtifactsService:
         cover = cover or snapshot
         if cover is None:
             return None, None
-        key = f"artifacts/{artifact_id}/v{number}/cover.{cover.ext}"
+        key = f"{prefix or f'artifacts/{artifact_id}/v{number}'}/cover.{cover.ext}"
         try:
             self.store.put_bytes(key, cover.data, _md5(cover.data))
         except Exception:
