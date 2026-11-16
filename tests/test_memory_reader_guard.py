@@ -77,6 +77,7 @@ WRITES = {
     "personal_routing_lock",
     "try_personal_routing_lock",
     "pin",
+    "question_lock",
     "record",
     "record_agent_decline",
     "record_agent_signals",

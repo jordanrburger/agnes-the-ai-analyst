@@ -657,6 +657,8 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/artifacts/{artifact_id}/pages/{page_id}/outline": ("artifact page outline", "artifact_page_outline"),
     "/api/artifacts/{artifact_id}/edits": ("artifact edit", "artifact_edit"),
     "/api/artifacts/{artifact_id}/versions/{number}/outline": ("artifact outline", "artifact_outline"),
+    "/api/artifacts/{artifact_id}/versions/{number}/parts/{part}": ("artifact part", "artifact_part_read"),
+    "/api/artifacts/{artifact_id}/look-lock": ("artifact lock", "artifact_lock"),
     "/api/artifacts/{artifact_id}/pages/{page_id}/convert-media": (
         "artifact page convert-media",
         "artifact_page_convert_media",
@@ -944,8 +946,9 @@ _BASELINE_PATH = Path(__file__).resolve().parent / "api_triple_surface_grandfath
 _CHAT_CONNECTION_REASON = (
     "a card in a person's chat: the agent reads and shows it through the `connections_list` and "
     "`connection_offer` MCP tools, and the person's own click in the browser connects, attaches or asks an "
-    "admin; a terminal holds no chat to return to, so there is no CLI verb (`agnes mcp connect` already signs "
-    "a person in from the CLI)"
+    "admin. From a terminal the person lists, attaches, detaches and asks with `agnes agent connection "
+    "list|attach|detach|request-access` (`?agent=`, `agent_surface_parity`); no MCP tool attaches or asks, so a "
+    "model never widens an agent's connections"
 )
 _ADOPTION_REASON = (
     "admin-only Adoption dashboard — web UI only, no CLI/MCP analogue "
@@ -1293,7 +1296,12 @@ _AGENT_SETTINGS_CHANGES_REASON = (
     "changes an agent's settings from a chat session: the change needs that session's credential and, to apply at "
     "once, the owner's verified live turn, which a terminal never holds; the same call is the `agent_settings_update` "
     "and `agent_settings_undo` MCP tools, the owner's browser decides a proposal or undoes a change on the chat card, "
-    "and a person changes an agent from the CLI with `agnes agent update` (`PUT /api/v1/agents/{agent_id}`)"
+    "the CLI lists, shows, confirms, declines and undoes them with `agnes agent settings-change` "
+    "(`agent_surface_parity`), and a person changes an agent from the CLI with `agnes agent update`. No MCP tool "
+    "confirms a proposal: a model never approves its own widening. The history reads (the list and one change) "
+    "are the owner's audit trail, on the web and in `agnes agent settings-change list|show`, and have no MCP tool "
+    "on purpose: a connector model reads an agent's current setup with `agent_settings_get` and the outcome of its "
+    "own change from `agent_settings_update`, so it needs no replay of what earlier changes did"
 )
 
 _AGENT_SCHEDULE_PROPOSALS_REASON = (
@@ -3088,6 +3096,22 @@ _EXEMPT: dict[str, str] = {
         "caller's own choice of which artifact comments email them - profile "
         "page only; a personal notification setting, never an agent's choice"
     ),
+    "/api/me/preferences/question-offers": (
+        "caller's own choice of whether Agnes offers them open knowledge questions in chat - Settings, Memory "
+        "only; a personal setting, never an agent's choice"
+    ),
+    "/api/chat/{chat_id}/question-offer": (
+        "the line under a finished web chat answer that offers an open knowledge question - web chat only by "
+        "design: it must never run in agent, API or scheduled conversations, so it has no CLI or MCP surface"
+    ),
+    "/api/question-offers/{ask_id}/answer": (
+        "answers an open knowledge question offered under a web chat answer - web chat only; admins answer "
+        "questions through /api/memory/open-questions, which the CLI and MCP already reach"
+    ),
+    "/api/question-offers/{ask_id}/not-me": (
+        "declines an open knowledge question offered under a web chat answer - web chat only, a person's own "
+        "choice, never an agent's"
+    ),
     "/api/me/preferences/google-chat-notifications": (
         "caller's own choice of whether Agnes sends them Google Chat direct "
         "messages - profile page only; a personal notification setting, never "
@@ -3754,8 +3778,8 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/chat-connections/{source_id}/agent": _CHAT_CONNECTION_REASON,
     "/api/v1/connection-access-requests": _CHAT_CONNECTION_REASON,
     "/api/admin/connection-access-requests/{request_id}": (
-        "an admin decides a connection access request inline in the Inbox; the decision adds the person to a "
-        "group, which `agnes admin` already does directly, and an agent never decides access for a person"
+        "an admin decides a connection access request inline in the Inbox or with `agnes admin connection-access "
+        "decide`; an agent never decides access for a person, so there is no MCP tool"
     ),
     "/api/v1/agents/{agent_id}/topics": _AGENT_TOPIC_REASON,
     "/api/v1/agent-threads/{session_id}": _AGENT_TOPIC_REASON,

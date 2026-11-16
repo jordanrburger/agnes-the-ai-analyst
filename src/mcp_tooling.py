@@ -557,7 +557,10 @@ def protect_graph_content(payload: dict) -> dict:
     for field in ("rows", "groups"):
         if isinstance(payload.get(field), list):
             protected[field] = [
-                {**entry, **{key: _fence_strings(entry[key]) for key in ("aliases", "group") if entry.get(key)}}
+                {
+                    **entry,
+                    **{key: _fence_strings(entry[key]) for key in ("aliases", "group", "attributes") if entry.get(key)},
+                }
                 for entry in payload[field]
             ]
     if isinstance(payload.get("facets"), dict):
@@ -634,6 +637,10 @@ def compact_aggregate_result(
                 )
         return wire_size(finish(candidate)) <= effective
 
+    while not fits() and len(rows) > 1:
+        rows.pop()
+    while not fits() and len(groups) > 1:
+        groups.pop()
     while not fits() and rows:
         rows.pop()
     while not fits() and groups:
@@ -1209,6 +1216,8 @@ TITLE_OVERRIDES: dict[str, str] = {
     "artifact_page_convert_media": "Update Inline Media Of An Artifact Page",
     "artifact_edit": "Update An Artifact With Edit Operations",
     "artifact_outline": "Read The Editable Text Of An Artifact Version",
+    "artifact_part_read": "Read One Part Of A Composed Artifact Version",
+    "artifact_lock": "Update The Look Lock Of A Composed Artifact",
     "artifact_page_reserve_ids": "Get Reserved Ids For New Artifact Pages",
     "workflow_activate": "Activate A Workflow",
     "workflow_restore": "Restore A Workflow Version",

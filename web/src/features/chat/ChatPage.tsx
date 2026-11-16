@@ -61,7 +61,7 @@ import { useVoiceFrames } from './useVoiceFrames'
 import { useVoiceRefresh } from './useVoiceRefresh'
 import { VoiceCallBar } from './VoiceCallBar'
 import { callTarget } from './voiceAgent'
-import { openAgentRunDetails, useAgentPage } from './useAgentPage'
+import { openAgentRunDetails, PERSONAL_AGENT_SETTINGS_HREF, useAgentPage } from './useAgentPage'
 import { useTopicFirstShowRun } from './useTopicFirstShowRun'
 import {
   shownSession,
@@ -90,6 +90,12 @@ import { scheduleProposalsApi } from '../schedule-proposals/api'
 import { settingsChangesApi } from '../settings-changes/api'
 import { conversationalAgentsApi } from '../conversational-agents/api'
 import { chatConnectionsApi } from '../chat-connections/api'
+import { canAddConnection } from '../chat-connections/access'
+import { ConnectionPickerDialog } from '../chat-connections/ConnectionPickerDialog'
+import {
+  useParentConnectionPick,
+  usePickedConnections,
+} from '../chat-connections/useConnectionEntry'
 import {
   dataAppTitle,
   httpHref,
@@ -152,6 +158,8 @@ import { useRailSync } from './useRailSync'
 import { useNotifyNudge } from './useNotifyNudge'
 import { useWelcomeTour } from './useWelcomeTour'
 import { NotifyOfferCard } from './NotifyOfferCard'
+import { QuestionOfferCard } from './QuestionOfferCard'
+import { useQuestionOffer } from './useQuestionOffer'
 import { GapResolverCard } from './GapResolverCard'
 import { GAP_INTRO, gapCandidates, gapDone } from './gapResolver'
 import type { StackCandidate } from './addCommand'
@@ -161,7 +169,12 @@ import { landingApi } from './landingApi'
 import { useViewportRest } from './useViewportRest'
 import { AutoNoted } from './AutoNoted'
 import { flushDeletes } from './userNotes'
-import { FILE_ACTION_MESSAGE, statusLine, withLiveWork } from '../agent-conversation/model'
+import {
+  FILE_ACTION_MESSAGE,
+  statusLine,
+  waitingOnHandoff,
+  withLiveWork,
+} from '../agent-conversation/model'
 import { isRecipient, rowStatus } from '../agents-list/model'
 import { StatusMark } from '../../patterns'
 import { ConversationHistory } from './ConversationHistory'
@@ -196,9 +209,11 @@ export interface ChatPageProps {
   voice: Bootstrap['voice']
   agentPanel: boolean
   agentFirstPrompts?: boolean
+  agentChatSetup?: boolean
   handoffChains?: boolean
   quickChoices?: boolean
   approvalAskAgain?: boolean
+  questionOffers?: boolean
   onCreated: (chatId: string) => void
   onOpen: (chatId: string) => void
   onClearLink: () => void
@@ -314,9 +329,11 @@ export const ChatPage = ({
   voice,
   agentPanel,
   agentFirstPrompts = false,
+  agentChatSetup = false,
   handoffChains = false,
   quickChoices = false,
   approvalAskAgain = false,
+  questionOffers = false,
   onCreated,
   onOpen,
   onClearLink,
@@ -738,7 +755,12 @@ export const ChatPage = ({
     headerAgent && !isTopic
       ? statusLine(headerAgent, parentPanel.schedules, new Date(), false)
       : null
-  const pageLoud = headerAgent && !isRecipient(headerAgent) ? rowStatus(headerAgent) : null
+  const pageLoud =
+    headerAgent &&
+    !isRecipient(headerAgent) &&
+    !waitingOnHandoff(headerAgent, parentPanel.schedules)
+      ? rowStatus(headerAgent)
+      : null
   const pageStatus = pageLine ? (
     <>
       {pageLoud ? <StatusMark tone={pageLoud.tone} bare /> : null}
@@ -747,6 +769,9 @@ export const ChatPage = ({
     </>
   ) : null
   const readOnly = session.state.readOnly || topicClosed || earlier
+  const canConnect = agentChatSetup && panelInParent && canAddConnection(pageAgent) && !readOnly
+  const picked = usePickedConnections(agentChatSetup, chatId, session.state)
+  useParentConnectionPick(pageAgent?.id ?? null, canConnect, () => setTool('connection'))
 
   const lastAssistant = useRef<string | null>(null)
   const assistantIds = session.state.items.flatMap((item) =>
@@ -978,6 +1003,7 @@ export const ChatPage = ({
         item.kind === 'notice' ||
         (item.kind === 'message' && (item.message.role === 'user' || chatId !== null)),
     ) ||
+    picked.count > 0 ||
     !!session.topNotice ||
     session.state.turnInFlight ||
     runCards.views.length > 0
@@ -1112,6 +1138,14 @@ export const ChatPage = ({
     chatId,
     turnInFlight: session.state.turnInFlight,
     client: lifecycle,
+  })
+  const questionOffer = useQuestionOffer({
+    enabled: questionOffers && !readOnly,
+    chatId,
+    turnInFlight: session.state.turnInFlight,
+    waiting: Object.values(session.state.decisions).some((card) => card.decision === null),
+    items: session.state.items,
+    client,
   })
   useWelcomeTour({
     eligible:
@@ -1304,15 +1338,8 @@ export const ChatPage = ({
               },
             ]
           : []),
-        ...(personal
-          ? [
-              panelInParent
-                ? {
-                    label: 'Agent settings',
-                    onSelect: () => window.parent.location.assign('/me/personal-agent'),
-                  }
-                : { label: 'Agent settings', href: '/me/personal-agent' },
-            ]
+        ...(personal && !panelInParent
+          ? [{ label: 'Agent settings', href: PERSONAL_AGENT_SETTINGS_HREF }]
           : []),
         ...(panelInParent
           ? parentPanel.menu.map((item, i) => (i === 0 ? { ...item, separator: true } : item))
@@ -1398,6 +1425,7 @@ export const ChatPage = ({
       slash={slash}
       mediaUpload={mediaUpload}
       canArtifacts={canArtifacts.data === true}
+      canConnect={canConnect}
       dragActive={drop.isDragActive}
       idlePlaceholder={
         topicClosed
@@ -1432,6 +1460,16 @@ export const ChatPage = ({
       }
     />
   )
+  const connectionPicker =
+    tool === 'connection' && canConnect ? (
+      <ConnectionPickerDialog
+        client={chatConnectionsClient}
+        agentName={agent.label}
+        session={session.ensureChat}
+        onPicked={picked.add}
+        onClose={() => setTool(null)}
+      />
+    ) : null
 
   const artifactDock = discuss.dockAvailable
     ? {
@@ -1446,6 +1484,7 @@ export const ChatPage = ({
       style={{ height: viewport.height }}
       className="tw:flex tw:min-h-0 tw:flex-col tw:overflow-hidden"
     >
+      {connectionPicker}
       {chatId && parentPublishing && (
         <PublishFileDialog
           api={api}
@@ -1833,7 +1872,7 @@ export const ChatPage = ({
         ) : (
           <Transcript
             chatKey={chatId}
-            state={session.state}
+            state={picked.state}
             waitingLabel={startingComputer ? STARTING_COMPUTER_LABEL : null}
             identity={{
               seed: agent.seed,
@@ -1891,6 +1930,16 @@ export const ChatPage = ({
               candidates={gap.candidates}
               seed={agent.seed}
               onAdd={(picks) => addFromGap(gap.question, gap.asked, picks)}
+            />
+          </div>
+        )}
+        {!showLanding && chatId && questionOffer && (
+          <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
+            <QuestionOfferCard
+              offer={questionOffer}
+              chatId={chatId}
+              seed={agent.seed}
+              client={client}
             />
           </div>
         )}

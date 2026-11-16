@@ -76,8 +76,19 @@ export function healthFacts(data: Pipeline, days: number): StripFact[] {
         },
       ]
     : []
+  const offers = data.question_offers
+  const questionOffers: StripFact[] = offers
+    ? [
+        {
+          label: `Questions offered in chat, last ${days} days`,
+          value: `${offers.answered} answered of ${offers.asked}`,
+          hint: `Open questions offered under a chat answer to someone who may know. ${offers.not_me} said "not me", ${offers.unanswered} left it unanswered.`,
+        },
+      ]
+    : []
   return [
     ...outsideGroups,
+    ...questionOffers,
     {
       label: `Signals stored, last ${days} days`,
       value: signalsTotal(data),

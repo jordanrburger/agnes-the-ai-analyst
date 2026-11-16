@@ -232,6 +232,48 @@ class AgentSettingsChangesPgRepository:
             )
         return _decode(row, datetime.now(UTC))
 
+    def list_for_owner(
+        self,
+        owner_user_id: str,
+        *,
+        agent_id: str | None = None,
+        status: str | None = None,
+        after_id: str | None = None,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        now = datetime.now(UTC)
+        where = ["owner_user_id = :owner"]
+        params: dict[str, Any] = {"owner": owner_user_id, "now": now, "n": int(limit)}
+        if agent_id:
+            where.append("agent_id = :agent")
+            params["agent"] = agent_id
+        if status == "pending":
+            where.append("status = 'pending' AND (expires_at IS NULL OR expires_at > :now)")
+        elif status == "expired":
+            where.append("status = 'pending' AND expires_at <= :now")
+        elif status:
+            where.append("status = :status")
+            params["status"] = status
+        if after_id:
+            where.append(
+                "(created_at, id) < (SELECT created_at, id FROM agent_settings_changes WHERE id = :after "
+                "AND owner_user_id = :owner)"
+            )
+            params["after"] = after_id
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        f"SELECT {_COLUMNS} FROM agent_settings_changes WHERE {' AND '.join(where)} "
+                        "ORDER BY created_at DESC, id DESC LIMIT :n"
+                    ),
+                    params,
+                )
+                .mappings()
+                .all()
+            )
+        return [row for row in (_decode(row, now) for row in rows) if row is not None]
+
     def transition(
         self,
         change_id: str,

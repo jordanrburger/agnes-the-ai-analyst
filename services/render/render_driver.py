@@ -14,6 +14,9 @@ MAX_ITEMS = 50
 MAX_TEXT = 500
 MAX_FULL_PAGE_HEIGHT = 8000
 SETTLE_MS = 500
+_BLOCK_SERVICE_WORKERS = (
+    "try { if (navigator.serviceWorker) { navigator.serviceWorker.register = async () => undefined; } } catch (e) {}"
+)
 _SECRET_PARAMS = frozenset({"g", "c", "t", "token", "access_token", "code", "key", "sig", "signature"})
 _ARGS = [
     "--no-sandbox",
@@ -77,11 +80,11 @@ def render_one(browser, target: dict, spec: dict, deadline: float) -> dict:
     context = browser.new_context(
         viewport={"width": int(target["width"]), "height": int(target["height"])},
         color_scheme=spec.get("color_scheme") or "light",
-        service_workers="block",
         accept_downloads=False,
         java_script_enabled=True,
     )
     try:
+        context.add_init_script(script=_BLOCK_SERVICE_WORKERS)
         page = context.new_page()
 
         def on_console(msg) -> None:

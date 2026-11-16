@@ -764,6 +764,14 @@ class MemorySignalsPgRepository:
                     found[row.thread_id] = (row.conversation_end, _json_list(row.knowledge_signals))
         return found
 
+    def captured_at_end(
+        self, *, source: str, thread_id: str, prompt_version: int, conversation_end: datetime, reader: MemoryReader
+    ) -> bool:
+        reader.require_organisation()
+        with self._engine.connect() as conn:
+            state = self._capture_state(conn, source, thread_id, prompt_version)
+        return state is not None and state.status == CAPTURE_COMPLETE and state.conversation_end == conversation_end
+
     def pending_captures_due(self, *, source: str, prompt_version: int, limit: int, reader: MemoryReader) -> list[dict[str, Any]]:
         reader.require_organisation()
         captures = self._captures

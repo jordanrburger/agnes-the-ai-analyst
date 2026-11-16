@@ -548,6 +548,9 @@ SWEEP: dict[str, SweptFlag] = {
     "memory_check_fair_scoring": SweptFlag(
         ("corporate_memory_v2", "check_fair_scoring"), inert_while_off=("corporate_memory_v2",)
     ),
+    "memory_keep_unchanged_capture": SweptFlag(
+        ("corporate_memory_v2", "keep_unchanged_capture"), inert_while_off=("corporate_memory_v2",)
+    ),
     "memory_decision_effects": SweptFlag(("features", "memory_decision_effects")),
     "memory_defined_term_guard": SweptFlag(
         ("features", "memory_defined_term_guard"), inert_while_off=("corporate_memory_v2",)
@@ -566,6 +569,9 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "memory_curator_routing": SweptFlag(
         ("corporate_memory_v2", "curator_routing"), inert_while_off=("corporate_memory_v2",)
+    ),
+    "memory_question_offers": SweptFlag(
+        ("corporate_memory_v2", "question_offers"), inert_while_off=("corporate_memory_v2",)
     ),
     "memory_proposal_merge": SweptFlag(
         ("corporate_memory_v2", "proposal_merge"), inert_while_off=("corporate_memory_v2",)

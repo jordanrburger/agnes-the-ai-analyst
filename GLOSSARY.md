@@ -59,6 +59,10 @@ _Avoid_: Contradiction, conflict (unqualified)
 A count, sum, average, median, minimum or maximum computed only over what the caller can read, with the number of facts it left out and why. Exact over that caller's view, not the company's true number. Shown as `graph_aggregate` and `agnes graph aggregate`.
 _Avoid_: Aggregate query, total (unqualified), true number
 
+**Second Hop**:
+In an Exact Answer, one more relationship type followed from one end of the first relationship, such as projects for a client and then that client's industry. The node it reaches is the far end. A subject with no second hop the caller can read is counted as `no_via`, which doesn't mean it has none.
+_Avoid_: Join, path, multi-hop (an Exact Answer follows at most one)
+
 **Period**:
 The value of an Attribute on a Claim that says which time the Claim's other values are for, such as a fiscal year, named by the caller of an Exact Answer and matched exactly. It isn't the document date.
 _Avoid_: As-of date, document date
@@ -431,8 +435,28 @@ What Agnes answers for every Artifact edit, computed by the server: the version 
 _Avoid_: summary, confirmation, "design check"
 
 **Outline** (of an Artifact version):
-The list of editable text spans of one version of an HTML Artifact, each with its text as a reader sees it and an id that a Text edit can use instead of the text; any reader may list it. Not the section outline of a Markdown Page.
+The list of editable text spans of one version of an HTML Artifact, each with its text as a reader sees it and an id that a Text edit can use instead of the text; any reader may list it. For a Composed artifact it lists the blocks with their ids, the Static datasets and the Parts with their fingerprints. Not the section outline of a Markdown Page.
 _Avoid_: table of contents, structure
+
+**Composed artifact**:
+An HTML Artifact whose versions are published as Parts (design, behaviour, content and data) that Agnes compiles into the page readers get, so words, numbers and look can change separately. Its reading Markdown is derived by Agnes, never written by the author.
+_Avoid_: template, layered artifact, structured artifact
+
+**Part** (of a composed artifact):
+One of the four pieces of a Composed artifact version: the design (CSS, optionally on a pinned design system), the behaviour (the page script), the content (tagged text with block ids) or one Static dataset. Each is stored by its fingerprint and shared by the versions that use the same bytes.
+_Avoid_: layer, component, section
+
+**Manifest** (of a composed version):
+The record of which Parts make up one Composed artifact version, with their fingerprints, the design system it pins, the compiler and the fingerprint of the compiled page.
+_Avoid_: bundle (a design system's file), index
+
+**Lock the look**:
+The owner's setting on a Composed artifact that refuses every new version whose design or behaviour Part differs from the locked ones, on every publish path, until the owner unlocks it. It does not freeze how the page looks: text and data can still change it.
+_Avoid_: freeze, final (a final artifact refuses every change)
+
+**Static dataset**:
+A named JSON table stored as a Part of a Composed artifact version and embedded in its page, which charts and the page script read with `Agnes.dataset(name)`. Every reader of the artifact can read it, like its text. Not live data: it changes only with a new version.
+_Avoid_: query, live data, snapshot
 
 **Revision properties**:
 A small flat map of an author's own fields attached to one revision of an Artifact home page or Page, such as a kind, a language or tags. They are replaced as a whole with each revision and describe it; they grant no access and do not change lifecycle, approval or search. Not the Attributes of a Knowledge Graph Entity.
@@ -687,7 +711,7 @@ A person's saved place where changes to the Artifacts they watch go: their agent
 _Avoid_: Channel (on its own), delivery target
 
 **Personal agent**:
-The one agent profile bound to each person. It watches their own Artifact events and tells them in Agnes only when a change matters to them; where the instance gives everyone a Chief of Staff, it is that Chief of Staff. It is provisioned when they first follow something (or, with the Chief of Staff, when they sign in) and can never be shared. An admin may offer it to members of some groups only. Not the person's default agent, and not a Watch, which only delivers.
+The one agent profile bound to each person. It watches their own Artifact events and tells them in Agnes only when a change matters to them; where the instance gives everyone a Chief of Staff, it is that Chief of Staff. It is provisioned when they first follow something (or, with the Chief of Staff, when they sign in) and can never be shared or deleted by them. An admin may offer it to members of some groups only. Not the person's default agent, and not a Watch, which only delivers.
 _Avoid_: Assistant, bot, notifier
 
 **Chief of Staff**:

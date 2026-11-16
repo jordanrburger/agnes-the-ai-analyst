@@ -312,7 +312,7 @@ def test_reconcile_keeps_every_design_system_bundle_past_a_listing_page(repos, s
 
     out = reconcile(repo=repos, store=store, grace_seconds=900, design_systems_repo=_ds(repos))
 
-    assert out == {"unknown_deleted": 0, "skipped_unknown_age": 0, "missing": [], "missing_assets": []}
+    assert out == {"unknown_deleted": 0, "skipped_unknown_age": 0, "missing": [], "missing_assets": [], "parts_deleted": 0}
     assert all(key in store.objects for key in keys)
 
 
@@ -538,7 +538,7 @@ def test_reconcile_keeps_referenced_and_reserved_keys(repos, store):
 
     out = reconcile(repo=repos, store=store, grace_seconds=900, design_systems_repo=_ds(repos))
 
-    assert out == {"unknown_deleted": 0, "skipped_unknown_age": 0, "missing": [], "missing_assets": []}
+    assert out == {"unknown_deleted": 0, "skipped_unknown_age": 0, "missing": [], "missing_assets": [], "parts_deleted": 0}
     assert live_key in store.objects
     assert reserved_key in store.objects
 
@@ -558,7 +558,7 @@ def test_reconcile_keeps_design_system_bundle_keys(repos, store):
 
     out = reconcile(repo=repos, store=store, grace_seconds=900, design_systems_repo=_ds(repos))
 
-    assert out == {"unknown_deleted": 0, "skipped_unknown_age": 0, "missing": [], "missing_assets": []}
+    assert out == {"unknown_deleted": 0, "skipped_unknown_age": 0, "missing": [], "missing_assets": [], "parts_deleted": 0}
     assert bundle_key in store.objects
 
 
@@ -571,7 +571,7 @@ def test_reconcile_skips_pending_outbox_keys(repos, store):
 
     out = reconcile(repo=repos, store=store, grace_seconds=900, design_systems_repo=_ds(repos))
 
-    assert out == {"unknown_deleted": 0, "skipped_unknown_age": 0, "missing": [], "missing_assets": []}
+    assert out == {"unknown_deleted": 0, "skipped_unknown_age": 0, "missing": [], "missing_assets": [], "parts_deleted": 0}
     assert "artifacts/p1/v1/index.html" in store.objects
 
 

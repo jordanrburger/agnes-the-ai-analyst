@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from src.corporate_memory.scope import MemoryReader
-from src.corporate_memory.usage import ANALYST_SOURCE
+from src.corporate_memory.usage import ANALYST_SOURCE, CHAT_SOURCE
 
 import logging
 import time
@@ -394,13 +394,26 @@ def capture_signals(
     if repo is None:
         return CaptureStatus.OFF
     owner = _personal_owner_or_none(record, arrived_at)
-    agent = _capturing_agent_or_none(record, arrived_at)
+    keep = not recapture and _keeps_unchanged_capture(repo, record, prompt_version)
+    if keep and owner is None:
+        logger.info(
+            "memory-signals: %s/%s is captured at v%d for this end; keeping its signals",
+            record.source,
+            record.thread_id,
+            prompt_version,
+        )
+        return CaptureStatus.STALE
+    agent = None if keep else _capturing_agent_or_none(record, arrived_at)
     dispatch = _dispatch(record, refs, extractor, deadline, owner, agent)
     if dispatch.skipped or dispatch.failed:
         return _record_incomplete(
             repo, record, refs, prompt_version, skipped=dispatch.skipped, failed=dispatch.failed
         )
     row_model = extractor_model(extractor) or model
+    if keep:
+        if owner is not None:
+            _store_personal(repo, record, dispatch.personal, owner, prompt_version, row_model)
+        return CaptureStatus.STALE
     try:
         with analyst_mark_held(record) as private:
             if private:
@@ -440,6 +453,23 @@ def capture_signals(
     if stored and owner is not None:
         _store_personal(repo, record, dispatch.personal, owner, prompt_version, row_model)
     return CaptureStatus.STORED if stored else CaptureStatus.STALE
+
+
+def _keeps_unchanged_capture(repo: Any, record: ConversationRecord, prompt_version: int) -> bool:
+    config = get_memory_config()
+    if not (config and config.get("keep_unchanged_capture")) or record.conversation_end is None:
+        return False
+    if record.source != CHAT_SOURCE:
+        return False
+    return bool(
+        repo.captured_at_end(
+            source=record.source,
+            thread_id=record.thread_id,
+            prompt_version=prompt_version,
+            conversation_end=record.conversation_end,
+            reader=MemoryReader.organisation(),
+        )
+    )
 
 
 def _transient(exc: BaseException | None) -> bool:

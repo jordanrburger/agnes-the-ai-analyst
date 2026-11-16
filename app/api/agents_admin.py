@@ -40,6 +40,7 @@ from app.agent_avatar import ACCESSORIES, GLASS_COLORS, GLASS_SHAPES, ROLES, pur
 from app.agent_looks import AgentAvatarLook, avatars_enabled, look_for_agent, looks_for_agents, looks_payload_for_user
 from app.agent_templates import BUILTIN_PREFIX
 from app.agents_model import (
+    REASON_PERSONAL_AGENT_UNDELETABLE,
     build_agent_card,
     is_admin_manageable_system_agent,
     may_manage_agent,
@@ -622,7 +623,7 @@ def _serialize(
     else:
         out["voice_enabled"] = _voice_enabled(str(out.get("id") or ""))
     if personal_ids is None:
-        personal_ids = _chief_of_staff_ids([out])
+        personal_ids = _personal_agent_ids([out])
     out["personal_agent"] = str(out.get("id") or "") in personal_ids
     modes_by_agent = sign_in_modes if sign_in_modes is not None else _sign_in_modes_by_agent([out["id"]])
     out["sign_in_modes"] = modes_by_agent.get(out["id"], {})
@@ -976,11 +977,10 @@ def _personal_modes(rows: list[dict[str, Any]]) -> dict[str, str]:
     return personal_modes(owners)
 
 
-def _chief_of_staff_ids(rows: list[dict[str, Any]]) -> set[str]:
-    from src.chief_of_staff.provisioning import enabled
+def _personal_agent_ids(rows: list[dict[str, Any]]) -> set[str]:
     from src.personal_agent.provisioning import personal_agent_ids
 
-    if not rows or not enabled():
+    if not rows:
         return set()
     return personal_agent_ids([str(r["id"]) for r in rows])
 
@@ -1624,7 +1624,7 @@ def _agent_rows_in_request(user: dict, runnable: bool, index_only: bool = False)
         )
     )
     personal_modes = _personal_modes(rows)
-    personal_ids = _chief_of_staff_ids(rows)
+    personal_ids = _personal_agent_ids(rows)
     _lap("rows_sharepoint_personal")
     data = [
         _serialize(
@@ -1703,7 +1703,7 @@ class AgentIndexRow(BaseModel):
     voice_enabled: bool = False
     personal_agent: bool = Field(
         default=False,
-        description="The agent is its owner's Chief of Staff: the one personal agent bound to them.",
+        description="The agent is its owner's personal agent: the one agent bound to them, never shared.",
     )
     updated_at: str | None = None
     counts: AgentIndexCounts
@@ -2012,6 +2012,9 @@ class ReachItem(BaseModel):
     )
     fix_href: str | None = Field(default=None, description="Where the caller fixes `state`.")
     logo: str | None = Field(default=None, description="Connections only: the service's logo, when one ships.")
+    display_name: str | None = Field(
+        default=None, description="Connections only: the name people know the service by, e.g. `Slack`."
+    )
     acts_as_owner: bool | None = Field(
         default=None, description="Connections only: runs with the owner's login, not the caller's."
     )
@@ -2726,6 +2729,14 @@ def refuse_undeletable(row: dict[str, Any]) -> None:
 
     if is_chief_of_staff(row):
         raise _err(409, UNDELETABLE_CODE, "your Chief of Staff is your personal agent and cannot be deleted")
+    from src.personal_agent.provisioning import is_personal_agent
+
+    if is_personal_agent(str(row.get("id") or "")):
+        raise _err(
+            409,
+            REASON_PERSONAL_AGENT_UNDELETABLE,
+            "your personal agent cannot be deleted; pause it in Agent settings instead",
+        )
 
 
 def delete_agent_profile(
