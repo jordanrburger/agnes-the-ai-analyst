@@ -6,8 +6,8 @@
 - **Grid cards show where things live and keep the rest one step away.** A card
   shows the space it sits in above its name (new **Spaces** Display option, on by
   default), then who, when and status. Everything else you turn on in Display
-  (created, opens, access, tags, labels, other spaces) opens from "N more" on
-  hover, focus or tap. Marks sit on the cover. Every card stays the same size
+  (created, opens, access, tags, labels, other spaces) appears inside the card's
+  cover on hover or focus, or from "N more" on tap. Marks sit on the cover. Every card stays the same size
   whatever is shown, and Summary is no longer a grid option because the cover
   already shows it.
 - **Covers without an image or summary show a document glyph** instead of grey

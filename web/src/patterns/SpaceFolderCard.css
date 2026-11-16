@@ -204,11 +204,12 @@
 
 .space-folder-card__overlay {
   position: absolute;
-  top: calc(62.5cqi - 40px);
-  right: 10px;
-  left: 10px;
+  top: var(--folder-tab);
+  right: 0;
+  left: 0;
   z-index: 3;
-  display: flex;
+  height: calc(62.5cqi - var(--folder-tab));
+  pointer-events: none;
 }
 
 .space-folder-card__select {
@@ -327,6 +328,6 @@
   }
 
   .space-folder-card__overlay {
-    top: calc(min(62.5cqi, 150px) - 40px);
+    height: calc(min(62.5cqi, 150px) - var(--folder-tab));
   }
 }

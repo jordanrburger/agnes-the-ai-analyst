@@ -1,5 +1,5 @@
 import { AppLink } from '../../patterns/AppLink'
-import { Badge, Button, Checkbox, DropdownMenu, Popover, Toggle, Tooltip } from '@keboola/design'
+import { Badge, Button, Checkbox, DropdownMenu, Toggle, Tooltip } from '@keboola/design'
 import { PersonAvatar } from '../../patterns/PersonAvatar'
 import {
   Activity,
@@ -14,7 +14,7 @@ import {
   Users,
   FolderIcon,
 } from '@keboola/design/icons'
-import { Fragment, useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import { Fragment, useState, type MouseEvent, type ReactNode } from 'react'
 import {
   formatExact,
   formatTimestamp,
@@ -903,7 +903,7 @@ function GridPreview({
   return (
     <div className="artifact-card__media">
       <PreviewLink row={row} ctx={ctx} preview={preview} />
-      {where && <span className="artifact-card__where">{where}</span>}
+      {where}
       <span className="artifact-card__select card-control card-control--select">
         <SelectCell row={row} ctx={ctx} />
       </span>
@@ -1069,7 +1069,7 @@ function peekRows(row: ArtifactRowData, ctx: RowContext): PeekRow[] {
             key: 'spaces',
             label: 'Also in',
             value: (
-              <span className="card-peek__links">
+              <span className="card-details__links">
                 {others.map((space, index) => (
                   <Fragment key={space.id}>
                     {index > 0 && ', '}
@@ -1111,114 +1111,96 @@ function peekRows(row: ArtifactRowData, ctx: RowContext): PeekRow[] {
   ]
 }
 
-function CardPeek({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
-  const [open, setOpen] = useState(false)
-  const hover = useRef<{ viaHover: boolean; timer?: ReturnType<typeof setTimeout> }>({
-    viaHover: false,
-  })
-  const trigger = useRef<HTMLButtonElement>(null)
-  const latest = useRef({ open })
-  latest.current.open = open
-  useEffect(() => {
-    const card = trigger.current?.closest('.index-card')
-    if (!card) return
-    const state = hover.current
-    const onEnter = (event: Event) => {
-      if ((event as PointerEvent).pointerType !== 'mouse') return
-      clearTimeout(state.timer)
-      if (latest.current.open) return
-      state.timer = setTimeout(() => {
-        state.viaHover = true
-        setOpen(true)
-      }, 400)
-    }
-    const onLeave = (event: Event) => {
-      if ((event as PointerEvent).pointerType !== 'mouse') return
-      clearTimeout(state.timer)
-      if (latest.current.open && state.viaHover) state.timer = setTimeout(() => setOpen(false), 150)
-    }
-    card.addEventListener('pointerenter', onEnter)
-    card.addEventListener('pointerleave', onLeave)
-    return () => {
-      card.removeEventListener('pointerenter', onEnter)
-      card.removeEventListener('pointerleave', onLeave)
-      clearTimeout(state.timer)
-    }
-  }, [])
-  const rows = peekRows(row, ctx)
-  if (rows.length === 0) return null
-  const name = row.title || 'Untitled artifact'
-  const wait = (ms: number, next: boolean) => {
-    clearTimeout(hover.current.timer)
-    hover.current.timer = setTimeout(() => {
-      hover.current.viaHover = next
-      setOpen(next)
-    }, ms)
-  }
-  const enter = (event: { pointerType: string }) => {
-    if (event.pointerType !== 'mouse') return
-    if (open) clearTimeout(hover.current.timer)
-    else wait(250, true)
-  }
-  const leave = (event: { pointerType: string }) => {
-    if (event.pointerType !== 'mouse') return
-    if (open && hover.current.viaHover) wait(150, false)
-    else clearTimeout(hover.current.timer)
-  }
-  const stop = (event: { stopPropagation: () => void }) => event.stopPropagation()
+function DetailsToggle({
+  count,
+  open,
+  controls,
+  name,
+  onToggle,
+}: {
+  count: number
+  open: boolean
+  controls: string
+  name: string
+  onToggle: () => void
+}) {
   return (
-    <Popover
-      open={open}
-      onOpenChange={(next) => {
-        clearTimeout(hover.current.timer)
-        hover.current.viaHover = false
-        setOpen(next)
+    <button
+      type="button"
+      className="card-details__toggle"
+      data-row-activate-ignore
+      aria-expanded={open}
+      aria-controls={controls}
+      aria-label={open ? `Hide details of ${name}` : `${count} more details about ${name}`}
+      onClick={(event) => {
+        event.stopPropagation()
+        onToggle()
       }}
     >
-      <Popover.Trigger asChild>
-        <button
-          type="button"
-          className="card-peek__trigger"
-          data-row-activate-ignore
-          ref={trigger}
-          aria-label={`${rows.length} more details about ${name}`}
-          onClick={(event) => {
-            event.stopPropagation()
-            if (open && hover.current.viaHover) {
-              event.preventDefault()
-              hover.current.viaHover = false
-            }
-          }}
-        >
-          {`${rows.length} more`}
-        </button>
-      </Popover.Trigger>
-      <Popover.Content
-        align="start"
-        sideOffset={8}
-        collisionPadding={16}
-        aria-label={`Details of ${name}`}
-        className="card-peek"
-        data-row-activate-ignore
-        onOpenAutoFocus={(event: Event) => {
-          if (hover.current.viaHover) event.preventDefault()
-        }}
-        onPointerEnter={enter}
-        onPointerLeave={leave}
-        onClick={stop}
-        onKeyDown={stop}
-      >
-        <dl className="card-peek__list">
-          {rows.map((item) => (
-            <Fragment key={item.key}>
-              <dt>{item.label}</dt>
-              <dd>{item.value}</dd>
-            </Fragment>
-          ))}
-        </dl>
-      </Popover.Content>
-    </Popover>
+      {`${count} more`}
+    </button>
   )
+}
+
+function CardDetails({
+  id,
+  row,
+  ctx,
+  open,
+}: {
+  id: string
+  row: ArtifactRowData
+  ctx: RowContext
+  open: boolean
+}) {
+  const flags = seen(ctx, 'marks') ? rowFlags(row, ctx.me, undefined, ctx.unpublished) : []
+  const rows = peekRows(row, ctx)
+  if (flags.length === 0 && rows.length === 0) return null
+  return (
+    <span className="card-layer">
+      {flags.length > 0 && <span className="card-overlay">{flags}</span>}
+      {rows.length > 0 && (
+        <span
+          id={id}
+          className="card-details"
+          data-open={open ? '' : undefined}
+          data-row-activate-ignore
+          role="group"
+          aria-label={`Details of ${row.title || 'Untitled artifact'}`}
+          onClick={(event) => event.stopPropagation()}
+        >
+          <dl className="card-details__list">
+            {rows.map((item) => (
+              <Fragment key={item.key}>
+                <dt>{item.label}</dt>
+                <dd>{item.value}</dd>
+              </Fragment>
+            ))}
+          </dl>
+        </span>
+      )}
+    </span>
+  )
+}
+
+function useCardDetails(row: ArtifactRowData, ctx: RowContext) {
+  const [open, setOpen] = useState(false)
+  const id = `card-details-${row.id}`
+  const count = peekRows(row, ctx).length
+  const name = row.title || 'Untitled artifact'
+  return {
+    layer: <CardDetails id={id} row={row} ctx={ctx} open={open} />,
+    toggle:
+      count > 0 ? (
+        <DetailsToggle
+          count={count}
+          open={open}
+          controls={id}
+          name={name}
+          onToggle={() => setOpen((value) => !value)}
+        />
+      ) : undefined,
+  }
 }
 
 function SpacePath({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
@@ -1290,12 +1272,6 @@ function CardMeta({
   )
 }
 
-function CardOverlay({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
-  const flags = seen(ctx, 'marks') ? rowFlags(row, ctx.me, undefined, ctx.unpublished) : []
-  if (flags.length === 0) return null
-  return <span className="card-overlay">{flags}</span>
-}
-
 function folderLabel(row: ArtifactRowData): string {
   const count = row.space_member_count ?? 0
   if (count === 0) return 'Empty'
@@ -1308,13 +1284,14 @@ function SearchSnippet({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) 
 }
 
 function SpaceCard({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
+  const details = useCardDetails(row, ctx)
   return (
     <SpaceFolderCard
       seed={row.id}
       titles={row.space_preview ?? []}
       cover={coverImageUrl(row)}
       label={folderLabel(row)}
-      overlay={<CardOverlay row={row} ctx={ctx} />}
+      overlay={details.layer}
       selecting={ctx.checked.size > 0}
       checked={ctx.checked.has(row.id)}
       select={<SelectCell row={row} ctx={ctx} />}
@@ -1334,10 +1311,7 @@ function SpaceCard({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
           showFlags={false}
         />
         <SpacePath row={row} ctx={ctx} />
-        <CardMeta
-          parts={cardParts(row, ctx)}
-          after={peekRows(row, ctx).length > 0 ? <CardPeek row={row} ctx={ctx} /> : undefined}
-        />
+        <CardMeta parts={cardParts(row, ctx)} after={details.toggle} />
       </span>
       <SearchSnippet row={row} ctx={ctx} />
       {(row.space_preview ?? []).length > 0 && (
@@ -1429,6 +1403,7 @@ function CoverCard({
   preview: ReactNode
 }) {
   const parts = cardParts(row, ctx)
+  const details = useCardDetails(row, ctx)
   return (
     <div
       className="artifact-card"
@@ -1444,19 +1419,11 @@ function CoverCard({
             showFlags={false}
           />
           <SpacePath row={row} ctx={ctx} />
-          <CardMeta
-            parts={parts}
-            after={peekRows(row, ctx).length > 0 ? <CardPeek row={row} ctx={ctx} /> : undefined}
-          />
+          <CardMeta parts={parts} after={details.toggle} />
         </span>
         <SearchSnippet row={row} ctx={ctx} />
       </div>
-      <GridPreview
-        row={row}
-        ctx={ctx}
-        preview={preview}
-        where={<CardOverlay row={row} ctx={ctx} />}
-      />
+      <GridPreview row={row} ctx={ctx} preview={preview} where={details.layer} />
     </div>
   )
 }
