@@ -54,6 +54,12 @@ def display_name(source: dict[str, Any]) -> str:
     return source_display_name(source, source_catalog_entry(source))
 
 
+def logo(source: dict[str, Any]) -> str | None:
+    from app.services.connection_popularity import source_logo
+
+    return source_logo(source)
+
+
 def is_admin(user: dict[str, Any]) -> bool:
     from app.api.mcp_policy import caller_authority
 
@@ -132,6 +138,7 @@ def connection_offers(context: ChatContext) -> list[dict[str, Any]]:
             {
                 "source_id": source["id"],
                 "name": display_name(source),
+                "logo": logo(source),
                 "state": state,
                 "sign_in": auth_kind if auth_kind in ("oauth", "secret") else "none",
                 "attached": reachable and (attached is None or source["id"] in attached),
@@ -173,7 +180,13 @@ def card(context: ChatContext, offer: dict[str, Any] | None, service: str) -> di
             "admin": is_admin(context.user),
             "href": REGISTER_HREF,
         }
-    common = {**base, "source_id": offer["source_id"], "name": offer["name"], "owner": context.owns_agent}
+    common = {
+        **base,
+        "source_id": offer["source_id"],
+        "name": offer["name"],
+        "logo": offer.get("logo"),
+        "owner": context.owns_agent,
+    }
     if offer["state"] == SIGN_IN_NEEDED:
         return {
             **common,

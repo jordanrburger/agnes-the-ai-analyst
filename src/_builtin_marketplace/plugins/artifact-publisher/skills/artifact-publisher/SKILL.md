@@ -25,6 +25,7 @@ tell the user Artifacts is not turned on for this instance; do not retry.
 | `references/design-systems.md` | before you write a NEW artifact (to offer the instance's design systems), when the user names a brand or design system, or when the artifact already carries one |
 | `references/components.md` | the document shows live KPIs, tables, charts or data provenance (`<agnes-kpi>` and friends); `references/report-example.md` is a complete worked report |
 | `references/knowledge-spaces.md` | choosing a Home Page, HTML/Markdown Page or independently shared Artifact; bounded reading, page revisions, section edits, images, video, audio and files, revision properties, links between Pages and publishing Pages that link to each other, page backlinks, space membership and agent content editing grants |
+| `references/composed.md` | you publish or edit a composed artifact (parts, block and data operations, take, the look lock) |
 | `references/tools.md` | you need the exact MCP tool, CLI command or REST route for an operation, the full settings list, or the whole-artifact ZIP export and import |
 | `references/reader-host.md` | you read an artifact over HTTP (export, raw, source, meta), handle a password, or call the reader host directly |
 | `references/notifications.md` | readership, change webhooks, or watching an artifact for changes |
@@ -463,6 +464,16 @@ artifact_edit(
   `text_changes`, and its `notice` (how the page looks was not checked).
   Never say the design was kept or verified. When `pinned_head` is set,
   readers still see that version; say so.
+
+**Composed artifacts.** When the instance has artifact edits on, publish a
+new HTML artifact whose words, numbers or look will change later as parts
+(design CSS, page script, tagged content, named datasets) with
+`artifact_create(parts=...)`, and change it with block, data and part
+operations on `artifact_edit`; `artifact_outline` then lists blocks and
+datasets. Datasets are visible to every reader. Quote the receipt's
+`design_unchanged`, `behaviour_unchanged`, `structure_unchanged` and
+`data_changed`, nothing more; a `look_locked` refusal means the owner locked
+the design and script. Read `references/composed.md` first.
 
 **Update recipe:**
 

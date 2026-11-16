@@ -9423,6 +9423,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/{artifact_id}/look-lock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["set_look_lock_api_artifacts__artifact_id__look_lock_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/{artifact_id}/opened": {
         parameters: {
             query?: never;
@@ -10103,6 +10119,22 @@ export interface paths {
             cookie?: never;
         };
         get: operations["version_outline_api_artifacts__artifact_id__versions__number__outline_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/versions/{number}/parts/{part}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["read_part_api_artifacts__artifact_id__versions__number__parts__part__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -26855,6 +26887,10 @@ export interface components {
             rows: components["schemas"]["AdoptionUserToolRow"][];
             window: "24h" | "7d" | "30d";
         };
+        AgainstBase: {
+            behaviour_unchanged: boolean;
+            design_unchanged: boolean;
+        };
         AgentApprovalLevel: {
             agent_id: string;
             effective: "ask" | "except_critical" | "everything";
@@ -27946,6 +27982,9 @@ export interface components {
             keywords?: string[] | null;
             markdown?: string | null;
             markdown_source?: string | null;
+            parts?: {
+                [key: string]: unknown;
+            } | null;
             password?: string | null;
             properties?: {
                 [key: string]: unknown;
@@ -27971,6 +28010,9 @@ export interface components {
             chat_suggested_questions?: string[] | null;
             comments_open?: boolean | null;
             comments_visible?: boolean | null;
+            composed?: {
+                [key: string]: unknown;
+            } | null;
             content_kind: "document" | "sheet";
             content_system_ref?: string | null;
             created_at?: string | null;
@@ -29260,6 +29302,9 @@ export interface components {
             code_review_reviewer?: string | null;
             code_review_run?: string | null;
             code_review_state?: string | null;
+            composed?: {
+                [key: string]: unknown;
+            } | null;
             content_system_digest?: string | null;
             content_system_ref?: string | null;
             design_system_ref?: string | null;
@@ -31550,6 +31595,40 @@ export interface components {
             id: string;
             type: "open_question" | "decision_request" | "memory_item" | "memory_proposal" | "artifact_decision" | "conversation" | "url";
         };
+        ComposedEditParts: {
+            behaviour: components["schemas"]["PartChange"];
+            content: components["schemas"]["PartChange"];
+            data: {
+                [key: string]: components["schemas"]["PartChange"];
+            };
+            design: components["schemas"]["PartChange"];
+            html: components["schemas"]["PartHashes"];
+        };
+        ComposedOutline: {
+            artifact_id: string;
+            data: components["schemas"]["ComposedOutlineBlock"][];
+            datasets: components["schemas"]["OutlineDataset"][];
+            design_system?: string | null;
+            has_more: boolean;
+            html_sha256?: string | null;
+            kind: "composed";
+            look_lock: components["schemas"]["LookLock"];
+            manifest_sha256: string;
+            next_cursor?: string | null;
+            parts: components["schemas"]["OutlinePart"][];
+            total_blocks: number;
+            version: number;
+        };
+        ComposedOutlineBlock: {
+            chars: number;
+            dataset?: string | null;
+            depth: number;
+            id: string;
+            parent?: string | null;
+            tag: string;
+            text: string;
+            truncated: boolean;
+        };
         ComposerMemory: {
             agent_id: string | null;
             auto_noted: components["schemas"]["AutoNotedMemory"][];
@@ -31672,6 +31751,7 @@ export interface components {
             attach: boolean;
             href?: string | null;
             kind: "connect" | "attach" | "ready" | "not_in_agent" | "request_access" | "requested" | "not_registered";
+            logo?: string | null;
             name: string;
             owner: boolean;
             redirect: boolean;
@@ -31687,6 +31767,7 @@ export interface components {
         };
         ConnectionOffer: {
             attached: boolean;
+            logo?: string | null;
             name: string;
             sign_in: "oauth" | "secret" | "none";
             source_id: string;
@@ -34259,14 +34340,24 @@ export interface components {
             html: components["schemas"]["PartHashes"];
         };
         EditReceipt: {
+            against_base?: components["schemas"]["AgainstBase"] | null;
             base_version?: number | null;
+            behaviour_unchanged?: boolean | null;
+            data_changed?: string[] | null;
+            design_unchanged?: boolean | null;
             from_version?: number | null;
+            kind?: "composed" | null;
             markup_unchanged: boolean;
             notice: string;
-            parts: components["schemas"]["EditParts"];
+            parts: components["schemas"]["EditParts"] | components["schemas"]["ComposedEditParts"];
             pinned_head?: number | null;
+            structure_unchanged?: boolean | null;
+            taken?: {
+                [key: string]: number;
+            } | null;
             text_changes: number;
             version: number;
+            warnings?: string[] | null;
         };
         EditRequest: {
             base_version: number;
@@ -34276,6 +34367,9 @@ export interface components {
             ops: {
                 [key: string]: unknown;
             }[];
+            take?: {
+                [key: string]: number;
+            } | null;
         };
         EditResult: {
             artifact_id: string;
@@ -37846,6 +37940,17 @@ export interface components {
             local_only_paths: string[];
             removed_from_head: string[];
         };
+        LockRequest: {
+            locked: boolean;
+        };
+        LockResult: {
+            artifact_id: string;
+            behaviour_sha256?: string | null;
+            design_sha256?: string | null;
+            locked: boolean;
+            locked_at?: string | null;
+            version?: number | null;
+        };
         LockWaits: {
             longest_ms: number;
             minutes: number;
@@ -37910,6 +38015,13 @@ export interface components {
             connected: boolean;
             logins: number;
             seen_seconds_ago?: number | null;
+        };
+        LookLock: {
+            behaviour_sha256?: string | null;
+            design_sha256?: string | null;
+            locked: boolean;
+            locked_at?: string | null;
+            version?: number | null;
         };
         MCPCatalogEntryResponse: {
             auth_type: string;
@@ -40475,6 +40587,20 @@ export interface components {
             replaceable: boolean;
             type: string;
         };
+        OutlineDataset: {
+            bytes: number;
+            name: string;
+            rows?: number | null;
+            schema: {
+                [key: string]: unknown;
+            };
+            sha256: string;
+        };
+        OutlinePart: {
+            bytes: number;
+            part: "design" | "behaviour" | "content";
+            sha256: string;
+        };
         OutlineSpan: {
             chars: number;
             id: string;
@@ -40926,9 +41052,26 @@ export interface components {
             id: string;
             name: string;
         };
+        PartChange: {
+            after_sha256?: string | null;
+            before_sha256?: string | null;
+            changed: boolean;
+        };
         PartHashes: {
             after_sha256?: string | null;
             before_sha256?: string | null;
+        };
+        PartRead: {
+            artifact_id: string;
+            media_type: string;
+            name?: string | null;
+            next_offset?: number | null;
+            offset: number;
+            part: "design" | "behaviour" | "content" | "data" | "manifest";
+            sha256: string;
+            text: string;
+            total_chars: number;
+            version: number;
         };
         PassthroughInstructionsDTO: {
             instructions: string;
@@ -41891,6 +42034,7 @@ export interface components {
         ReachItem: {
             acts_as_owner?: boolean | null;
             acts_as_sentence?: string | null;
+            display_name?: string | null;
             fix_href?: string | null;
             href?: string | null;
             id?: string | null;
@@ -45100,6 +45244,7 @@ export interface components {
             can_change_data?: boolean | null;
             catalog_slug?: string | null;
             detail?: string | null;
+            display_name?: string | null;
             group_has?: boolean | null;
             has_icon: boolean;
             href?: string | null;
@@ -48142,6 +48287,9 @@ export interface components {
             markdown?: string | null;
             markdown_source?: string | null;
             note?: string | null;
+            parts?: {
+                [key: string]: unknown;
+            } | null;
             properties?: {
                 [key: string]: unknown;
             } | null;
@@ -81442,6 +81590,53 @@ export interface operations {
             };
         };
     };
+    set_look_lock_api_artifacts__artifact_id__look_lock_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LockRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LockResult"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     artifact_opened_api_artifacts__artifact_id__opened_post: {
         parameters: {
             query?: never;
@@ -83817,7 +84012,56 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["VersionOutline"];
+                    "application/json": components["schemas"]["VersionOutline"] | components["schemas"]["ComposedOutline"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_part_api_artifacts__artifact_id__versions__number__parts__part__get: {
+        parameters: {
+            query?: {
+                name?: string | null;
+                offset?: number;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                number: number;
+                part: "design" | "behaviour" | "content" | "data" | "manifest";
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PartRead"];
                 };
             };
             401: {
