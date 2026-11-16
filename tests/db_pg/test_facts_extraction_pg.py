@@ -2455,6 +2455,18 @@ def test_enqueue_facts_extraction_passes_fans_out_by_pending_backlog(pg_env, mon
         assert job["payload_json"]["partition"]["count"] == 4
 
 
+def test_enqueue_facts_extraction_passes_runs_one_pass_when_the_transport_is_batch(pg_env, monkeypatch):
+    from connectors.sharepoint.facts_extraction import enqueue_facts_extraction_passes
+
+    monkeypatch.setattr("connectors.sharepoint.facts_extraction._transport_mode", lambda: "batch")
+    _seed_four_documents()
+
+    jobs = enqueue_facts_extraction_passes(CONNECTION_ID, pending=8001)
+
+    assert len(jobs) == 1
+    assert "partition" not in jobs[0]["payload_json"]
+
+
 def test_enqueue_facts_extraction_passes_second_call_is_a_no_op(pg_env, monkeypatch):
     from connectors.sharepoint.facts_extraction import enqueue_facts_extraction_passes
     from src.repositories import jobs_repo
@@ -2574,7 +2586,9 @@ def _seed_two_documents_one_in_a_data_room() -> None:
     _seed_collection()
     _seed_connection()
     _seed_ontology()
-    _seed_document(file_id="cf_own", doc_id="doc_own", text="The Northwind rollout began in March.", path="Acme/Notes/a.md")
+    _seed_document(
+        file_id="cf_own", doc_id="doc_own", text="The Northwind rollout began in March.", path="Acme/Notes/a.md"
+    )
     _seed_document(
         file_id="cf_room", doc_id="doc_room", text="Customer list: Contoso renewed in May.", path="Acme/Data Room/b.md"
     )
@@ -2905,7 +2919,10 @@ def test_claims_are_dated_from_the_path_first_and_the_source_modified_time_secon
     _seed_connection()
     _seed_ontology()
     _seed_document(
-        file_id="cf_dated", doc_id="doc_dated", text="The Northwind rollout began in March.", path="Acme/202605_Rollout/a.md"
+        file_id="cf_dated",
+        doc_id="doc_dated",
+        text="The Northwind rollout began in March.",
+        path="Acme/202605_Rollout/a.md",
     )
     _seed_document(file_id="cf_plain", doc_id="doc_plain", text="Contoso renewed in May.", path="Acme/Notes/b.md")
     with pg_env.begin() as conn:

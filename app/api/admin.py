@@ -10170,7 +10170,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
                 "transport": {
                     "kind": "string",
-                    "default": "batch",
+                    "default": "sync",
                     "hint": (
                         "Instance default for which API carries the extraction calls: 'sync' "
                         "(immediate, bound by the model account's per-minute token limit) or "

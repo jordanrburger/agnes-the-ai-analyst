@@ -707,7 +707,7 @@ def test_run_knobs_are_known_fields_with_the_stages_own_defaults(seeded_app, mon
     assert facts["stream_every"] == {**facts["stream_every"], "kind": "int", "default": 0}
     assert facts["run_timeout_s"]["default"] == DEFAULT_STANDALONE_TIMEOUT_S
     assert facts["concurrency_passes"] == {**facts["concurrency_passes"], "kind": "int", "default": 4}
-    assert facts["transport"]["default"] == "batch"
+    assert facts["transport"]["default"] == "sync"
     assert facts["retry_mode"]["default"] == "on_gate_fail"
     assert facts["provider"] == {**facts["provider"], "kind": "string", "default": "inherit"}
     assert facts["vertex_region"] == {**facts["vertex_region"], "kind": "string", "default": ""}

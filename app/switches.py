@@ -3356,6 +3356,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="extraction_facts_batch_default",
+        purpose="rollout",
+        introduced="2026-11-16",
+        issue=7540,
+        config_keys=("extraction", "facts", "batch_by_default"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Fact extraction uses the Anthropic Batches API when extraction.facts.transport is not set, "
+            "at half the price per document and with latency of up to 24 hours per batch, and a pass "
+            "that resolves to batch runs as one pass instead of being split into partitions. A "
+            "transport saved on the instance or on a connection still wins, and an instance whose "
+            "provider is Vertex AI still runs sync. Off: extraction uses the synchronous API."
+        ),
+    ),
+    Switch(
         name="extraction_facts_empty_reply_guard",
         purpose="rollout",
         introduced="2026-11-13",

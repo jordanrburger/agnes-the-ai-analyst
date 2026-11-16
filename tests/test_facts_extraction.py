@@ -1493,11 +1493,18 @@ def _config(monkeypatch, mapping: dict):
 @pytest.mark.parametrize(
     "config, expected",
     [
-        pytest.param({}, "batch", id="defaults_to_batch"),
-        pytest.param({("extraction", "facts", "transport"): "batch"}, "batch", id="reads_batch"),
-        pytest.param({("extraction", "facts", "transport"): "sync"}, "sync", id="reads_sync"),
+        pytest.param({}, "sync", id="defaults_to_sync"),
         pytest.param(
-            {("extraction", "facts", "transport"): "carrier-pigeon"}, "batch", id="falls_back_to_batch_on_garbage"
+            {("extraction", "facts", "batch_by_default"): True}, "batch", id="defaults_to_batch_when_switched_on"
+        ),
+        pytest.param(
+            {("extraction", "facts", "batch_by_default"): True, ("extraction", "facts", "transport"): "sync"},
+            "sync",
+            id="a_saved_transport_wins",
+        ),
+        pytest.param({("extraction", "facts", "transport"): "batch"}, "batch", id="reads_batch"),
+        pytest.param(
+            {("extraction", "facts", "transport"): "carrier-pigeon"}, "sync", id="falls_back_to_sync_on_garbage"
         ),
     ],
 )
@@ -1564,7 +1571,9 @@ def test_a_changed_document_date_re_plans_an_unchanged_document():
     assert is_up_to_date(entry, sha256="s1", model="m1", fingerprint="f1", document_date="2026-06-01")
     assert is_up_to_date(same, sha256="s1", model="m1", fingerprint="f1", document_date="2026-05-01")
     assert not is_up_to_date(same, sha256="s1", model="m1", fingerprint="f1", document_date="2026-06-01")
-    assert not is_up_to_date(dict(entry, document_date=None), sha256="s1", model="m1", fingerprint="f1", document_date="2026-06-01")
+    assert not is_up_to_date(
+        dict(entry, document_date=None), sha256="s1", model="m1", fingerprint="f1", document_date="2026-06-01"
+    )
 
 
 def test_an_unchanged_document_is_up_to_date():
@@ -3127,16 +3136,24 @@ def test_an_entry_with_neither_falls_back_to_what_the_work_item_measured():
 
 def _price_list(rows: int) -> str:
     body = "\n".join(f"| SKU-{i:03d} | Widget {i} | {i}.50 EUR |" for i in range(rows))
-    return "Price list, valid from May.\n\n| SKU | Item | Price |\n| --- | --- | --- |\n" + body + "\n\nPrices exclude VAT."
+    return (
+        "Price list, valid from May.\n\n| SKU | Item | Price |\n| --- | --- | --- |\n"
+        + body
+        + "\n\nPrices exclude VAT."
+    )
 
 
 def _row_facts_reply(user_message: str) -> str:
-    facts = [{"id": "concept:price-list", "type": "concept", "attrs": {}, "evidence": [{"quote": "SKU | Item | Price"}]}]
+    facts = [
+        {"id": "concept:price-list", "type": "concept", "attrs": {}, "evidence": [{"quote": "SKU | Item | Price"}]}
+    ]
     for line in user_message.splitlines():
         if line.startswith("| SKU-"):
             sku = line.split("|")[1].strip()
             quote = line.strip("| ").strip()
-            facts.append({"id": f"product:{sku.lower()}", "type": "product", "attrs": {}, "evidence": [{"quote": quote}]})
+            facts.append(
+                {"id": f"product:{sku.lower()}", "type": "product", "attrs": {}, "evidence": [{"quote": quote}]}
+            )
     return _stream(*facts)
 
 
