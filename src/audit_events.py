@@ -4273,6 +4273,11 @@ CATALOG: dict[str, AuditEvent] = {
         "artifact.version.submit", "mutation", "An Editor published a new version of an artifact."
     ),
     "artifact.version.delete": AuditEvent("artifact.version.delete", "mutation", "A version was deleted."),
+    "artifact.look_lock.set": AuditEvent(
+        "artifact.look_lock.set",
+        "mutation",
+        "The owner locked or unlocked the design and behaviour parts of a composed artifact.",
+    ),
     "artifact.head.pin": AuditEvent(
         "artifact.head.pin",
         "mutation",

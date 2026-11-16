@@ -156,7 +156,24 @@ def _fail(resp, *, ref: str | None = None) -> None:
     raise typer.Exit(1)
 
 
-def _content_body(html: Path | None, markdown: Path | None, markdown_source: Path | None) -> dict:
+def _parts_body(parts: Path) -> dict:
+    try:
+        value = json.loads(parts.read_bytes().decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise typer.BadParameter("The parts file is not a JSON object") from exc
+    if not isinstance(value, dict):
+        raise typer.BadParameter("The parts file is not a JSON object")
+    return {"parts": value}
+
+
+def _content_body(
+    html: Path | None, markdown: Path | None, markdown_source: Path | None, parts: Path | None = None
+) -> dict:
+    if parts is not None:
+        if html is not None or markdown is not None or markdown_source is not None:
+            typer.echo("Send --parts alone, without --html, --markdown or --markdown-source.", err=True)
+            raise typer.Exit(2)
+        return _parts_body(parts)
     if (html is None) == (markdown is None):
         typer.echo("Send exactly one of --html or --markdown.", err=True)
         raise typer.Exit(2)
@@ -366,16 +383,23 @@ def create(
     cover: Path | None = typer.Option(
         None, "--cover", exists=True, dir_okay=False, help="Cover image (PNG, JPEG, WebP or GIF) for link previews"
     ),
+    parts: Path | None = typer.Option(
+        None,
+        "--parts",
+        exists=True,
+        dir_okay=False,
+        help="parts.json for a composed version: {design, behaviour, content, data}; instead of --html/--markdown",
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Publish a new document. Prints the reader url on success."""
     if design_system is not None and no_design_system:
         typer.echo("Error: use either --design-system or --no-design-system, not both", err=True)
         raise typer.Exit(2)
-    if starter is not None and html is None and markdown is None:
+    if starter is not None and html is None and markdown is None and parts is None:
         body: dict[str, Any] = {}
     else:
-        body = _content_body(html, markdown, markdown_source)
+        body = _content_body(html, markdown, markdown_source, parts)
     if starter is not None:
         body["starter"] = starter
     if no_design_system:
@@ -475,8 +499,9 @@ def _submit_version(
     writing_style: str | None = None,
     clear_writing_style: bool = False,
     as_json: bool,
+    parts: Path | None = None,
 ) -> None:
-    body = _content_body(html, markdown, markdown_source)
+    body = _content_body(html, markdown, markdown_source, parts)
     body["base_version"] = base_version
     body["require_head"] = bool(require_head)
     if title is not None:
@@ -600,6 +625,13 @@ def update(
         dir_okay=False,
         help="JSON object of properties for this revision. Left out keeps the base revision's; {} clears them.",
     ),
+    parts: Path | None = typer.Option(
+        None,
+        "--parts",
+        exists=True,
+        dir_okay=False,
+        help="parts.json for a composed version: {design, behaviour, content, data}; instead of --html/--markdown",
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Publish a new version of an artifact (Editors only).
@@ -628,6 +660,7 @@ def update(
         writing_style=writing_style,
         clear_writing_style=clear_writing_style,
         as_json=as_json,
+        parts=parts,
     )
 
 
@@ -655,6 +688,12 @@ def edit(
         None, help="Reuse the same key to retry safely; a fresh one is generated and printed when left out."
     ),
     note: str | None = typer.Option(None, "--note"),
+    take_design: int | None = typer.Option(
+        None, "--take-design", min=1, help="Composed versions: take the design part from this version"
+    ),
+    take_behaviour: int | None = typer.Option(
+        None, "--take-behaviour", min=1, help="Composed versions: take the behaviour part from this version"
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Change chosen text on an HTML artifact; markup, styles and scripts stay.
@@ -668,9 +707,15 @@ def edit(
 
     A Markdown companion is patched the same way, or nothing is published. The answer is a server
     receipt; how the page looks is not checked.
+
+    A composed version also takes block, data and part operations from --ops-file, and --take-design or
+    --take-behaviour copies those parts from another version.
     """
     import uuid
 
+    take = {
+        role: number for role, number in (("design", take_design), ("behaviour", take_behaviour)) if number is not None
+    }
     if ops_file is not None:
         if old or new or span or span_new:
             raise typer.BadParameter("Use --ops-file or --old/--new and --span/--span-new, not both")
@@ -681,7 +726,7 @@ def edit(
         if not isinstance(ops, list):
             raise typer.BadParameter("The operations file is not a JSON list")
     else:
-        if len(old or []) != len(new or []) or len(span or []) != len(span_new or []) or not (old or span):
+        if len(old or []) != len(new or []) or len(span or []) != len(span_new or []) or not (old or span or take):
             raise typer.BadParameter("Give each --old a matching --new and each --span a matching --span-new")
         ops = [{"op": "replace_text", "old": before, "new": after} for before, after in zip(old or [], new or [])]
         ops += [{"op": "replace_text", "span": ident, "new": after} for ident, after in zip(span or [], span_new or [])]
@@ -694,6 +739,7 @@ def edit(
         "idempotency_key": key,
         **({"from_version": from_version} if from_version is not None else {}),
         **({"note": note} if note is not None else {}),
+        **({"take": take} if take else {}),
     }
     resp = api_post(f"/api/artifacts/{quote(artifact_id, safe='')}/edits", json=body)
     if resp.status_code >= 400:
@@ -720,7 +766,16 @@ def edit(
         f"(base {receipt['base_version']}): {receipt['text_changes']} text change(s)."
     )
     typer.echo(f"page sha256 {parts['html']['before_sha256']} -> {parts['html']['after_sha256']}")
-    typer.echo(f"Markdown companion: {parts['companion']['state']}")
+    if receipt.get("kind") == "composed":
+        for role in ("design", "behaviour", "content"):
+            typer.echo(f"{role}: {'changed' if parts[role]['changed'] else 'unchanged'} {parts[role]['after_sha256']}")
+        for name, entry in sorted((parts.get("data") or {}).items()):
+            typer.echo(f"dataset {_safe(name)}: {'changed' if entry['changed'] else 'unchanged'}")
+        typer.echo(f"structure unchanged: {'yes' if receipt.get('structure_unchanged') else 'no'}")
+        for warning in receipt.get("warnings") or []:
+            typer.echo(f"warning: {_safe(warning)}", err=True)
+    else:
+        typer.echo(f"Markdown companion: {parts['companion']['state']}")
     typer.echo(f"markup unchanged: {'yes' if receipt['markup_unchanged'] else 'no'}")
     typer.echo(receipt["notice"])
     typer.echo("source: server")
@@ -750,12 +805,80 @@ def outline(
     if as_json:
         typer.echo(json.dumps({**body, "source": "server"}, indent=2, default=str))
         return
+    if body.get("kind") == "composed":
+        for block in body["blocks"]:
+            indent = "  " * int(block["depth"])
+            suffix = " ..." if block["truncated"] else ""
+            typer.echo(f"{indent}{block['id']}  <{block['tag']}>  {_safe(block['text'])}{suffix}")
+        for dataset in body["datasets"]:
+            rows = f", {dataset['rows']} rows" if dataset.get("rows") is not None else ""
+            typer.echo(f"dataset {_safe(dataset['name'])}: {dataset['bytes']} bytes{rows}")
+        for part in body["parts"]:
+            typer.echo(f"{part['part']}: {part['sha256']} ({part['bytes']} bytes)")
+        typer.echo(f"look locked: {'yes' if body['look_lock']['locked'] else 'no'}")
+        typer.echo("source: server")
+        return
     for item in body["spans"]:
         suffix = " ..." if item["truncated"] else ""
         typer.echo(f"{item['id']}  {_safe(item['text'])}{suffix}")
     if body.get("next_offset") is not None:
         typer.echo(f"Continue with --offset {body['next_offset']}")
     typer.echo(f"{body['total_spans']} span(s) in version {body['version']}")
+    typer.echo("source: server")
+
+
+@artifact_app.command("part", rich_help_panel=_SECTION_FIND)
+def part_read(
+    artifact_id: str = _ARTIFACT_REF,
+    version: int = typer.Option(..., "--version", min=1, help="The composed version to read"),
+    part: str = typer.Option(..., "--part", help="design | behaviour | content | data | manifest"),
+    name: str | None = typer.Option(None, "--name", help="The dataset name, with --part data"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Print one part of a composed artifact version.
+
+    Content prints as tagged HTML, behaviour as script, design, data and manifest as JSON. Every reader of the
+    artifact can read its datasets. Server-only: it reads the artifact's stored version.
+    """
+    resp = api_get(
+        f"/api/artifacts/{quote(artifact_id, safe='')}/versions/{version}/parts/{quote(part, safe='')}",
+        params={"name": name} if name is not None else None,
+    )
+    if resp.status_code >= 400:
+        _fail(resp, ref=artifact_id)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps({**body, "source": "server"}, indent=2, default=str))
+        return
+    value = body["value"]
+    typer.echo(value if isinstance(value, str) else json.dumps(value, indent=2, ensure_ascii=False))
+    typer.echo(f"sha256 {body['sha256']}", err=True)
+    typer.echo("source: server", err=True)
+
+
+@artifact_app.command("lock", rich_help_panel=_SECTION_PUBLISH)
+def look_lock(
+    artifact_id: str = _ARTIFACT_REF,
+    unlock: bool = typer.Option(False, "--unlock", help="Remove the lock"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Lock the look of a composed artifact (owner only); --unlock removes the lock.
+
+    While locked, every publish that would change the design or behaviour part is refused; text and data edits
+    keep working. The lock covers those two parts, not how the page looks.
+    """
+    resp = api_put(f"/api/artifacts/{quote(artifact_id, safe='')}/look-lock", json={"locked": not unlock})
+    if resp.status_code >= 400:
+        _fail(resp, ref=artifact_id)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps({**body, "source": "server"}, indent=2, default=str))
+        return
+    if body["locked"]:
+        typer.echo(f"Look locked at version {body['version']}: design {body['design_sha256']}")
+        typer.echo(f"behaviour {body['behaviour_sha256']}")
+    else:
+        typer.echo("Look unlocked.")
     typer.echo("source: server")
 
 

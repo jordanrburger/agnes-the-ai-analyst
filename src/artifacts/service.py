@@ -958,6 +958,7 @@ class ArtifactsService:
         summary_source: str | None = None,
         section_hint: Any = None,
         properties: dict[str, Any] | None = None,
+        look: tuple[str, str] | None = None,
     ) -> dict:
         """The two-phase publish, used by both :meth:`create` and
         :meth:`submit_version`. See the module docstring for the ordering.
@@ -1114,6 +1115,10 @@ class ArtifactsService:
             self.repo.engine.begin() as conn,
         ):
             locked = self.repo.get_in(conn, artifact_id, for_update=True)
+            if locked is not None:
+                from src.artifacts.composed_publish import enforce_look
+
+                enforce_look(conn, artifact_id, look)
             if queries is not None and queries.fetches and locked is not None:
                 from src.artifacts.mcp_fetch_admission import require_viewer_mode
 
@@ -1828,6 +1833,7 @@ class ArtifactsService:
         revision_title: str | None = None,
         properties: Any = None,
         inherit_design: bool = False,
+        look: tuple[str, str] | None = None,
     ) -> dict:
         """Publish a new ``live`` version — Editors only (the owner, the
         ``manage`` level, an admin). Everyone else contributes a comment.
@@ -1969,6 +1975,7 @@ class ArtifactsService:
             in_version_txn=in_version_txn,
             section_hint=section_hint,
             properties=checked["properties"],
+            look=look,
         )
         self.notify_changed(artifact_id, "version")
         usage_telemetry.emit(
@@ -3168,7 +3175,7 @@ class ArtifactsService:
 
         offer_ids = ownership_offers.pending_ids(artifact_id)
         derived = self._derived_cover_keys(artifact_id)
-        listed_assets = self._listed_asset_keys(artifact_id)
+        listed_assets = [*self._listed_asset_keys(artifact_id), *self._listed_part_keys(artifact_id)]
         with self.repo.engine.begin() as conn:
             if self._locked(conn, artifact_id)["status"] != "trashed":
                 raise InvalidState("only a trashed artifact can be purged", hint="trash it first, then purge")
@@ -3192,6 +3199,15 @@ class ArtifactsService:
             return list(self.store.list_keys(asset_prefix(artifact_id)))
         except Exception:
             log.exception("artifacts: could not list asset blobs of %s; their rows still queue them", artifact_id)
+            return []
+
+    def _listed_part_keys(self, artifact_id: str) -> list[str]:
+        from src.artifacts.composed_publish import parts_prefix
+
+        try:
+            return list(self.store.list_keys(parts_prefix(artifact_id)))
+        except Exception:
+            log.exception("artifacts: could not list composed parts of %s; the parts sweep collects them", artifact_id)
             return []
 
     def _derived_cover_keys(self, artifact_id: str) -> list[str]:
