@@ -65,7 +65,12 @@ export const PlusMenu = ({
       <DropdownMenu.Trigger asChild>
         <PromptInput.MenuTrigger open={open} disabled={disabled} />
       </DropdownMenu.Trigger>
-      <DropdownMenu.Content align="start" side="top">
+      <DropdownMenu.Content
+        align="start"
+        side="top"
+        collisionPadding={16}
+        className="tw:w-80 tw:max-w-[calc(100vw-2rem)]"
+      >
         {entries(brand, artifacts, mediaHint, homeLabel).map((entry) => (
           <DropdownMenu.Item
             key={entry.action}
