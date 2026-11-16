@@ -128,3 +128,61 @@ class MemoryQuestionAsksPgRepository:
             "expired": found.get("expired", 0),
             "open": found.get("open", 0),
         }
+
+    def outcome_counts_since(self, since: datetime, *, channel: str) -> dict[str, int]:
+        t = self._table
+        stmt = (
+            sa.select(t.c.outcome, sa.func.count())
+            .where(t.c.asked_at >= since, t.c.channel == channel)
+            .group_by(t.c.outcome)
+        )
+        with self._engine.connect() as conn:
+            found = {k: int(n) for k, n in conn.execute(stmt)}
+        counts = {outcome: found.get(outcome, 0) for outcome in ASK_OUTCOMES}
+        return {"asked": sum(found.values()), **counts, "unanswered": found.get(None, 0) + counts["expired"]}
+
+    def expire_before(self, cutoff: datetime, *, channel: str) -> list[dict[str, Any]]:
+        t = self._table
+        stmt = (
+            sa.update(t)
+            .where(t.c.channel == channel, t.c.outcome.is_(None), t.c.asked_at < cutoff)
+            .values(outcome="expired", outcome_at=sa.func.now())
+            .returning(*t.c)
+        )
+        with self._engine.begin() as conn:
+            return [dict(r._mapping) for r in conn.execute(stmt)]
+
+    def open_question_keys(self, *, channel: str) -> list[str]:
+        t = self._table
+        stmt = sa.select(t.c.question_key).where(t.c.channel == channel, t.c.outcome.is_(None)).distinct()
+        with self._engine.connect() as conn:
+            return [str(k) for k in conn.execute(stmt).scalars()]
+
+    def open_for_keys(self, keys: list[str], *, channel: str) -> list[dict[str, Any]]:
+        if not keys:
+            return []
+        t = self._table
+        stmt = sa.select(t).where(t.c.channel == channel, t.c.outcome.is_(None), t.c.question_key.in_(keys))
+        with self._engine.connect() as conn:
+            return [dict(r._mapping) for r in conn.execute(stmt)]
+
+    def open_for_user(self, user_id: str, *, channel: str) -> list[dict[str, Any]]:
+        t = self._table
+        stmt = (
+            sa.select(t)
+            .where(t.c.user_id == user_id, t.c.channel == channel, t.c.outcome.is_(None))
+            .order_by(t.c.asked_at.desc(), t.c.id)
+        )
+        with self._engine.connect() as conn:
+            return [dict(r._mapping) for r in conn.execute(stmt)]
+
+    def curator_passes(self, *, channel: str) -> dict[str, set[str]]:
+        t = self._table
+        stmt = sa.select(t.c.question_key, t.c.user_id).where(
+            t.c.channel == channel, t.c.outcome == "not_me", t.c.routed_as == "curator"
+        )
+        found: dict[str, set[str]] = {}
+        with self._engine.connect() as conn:
+            for key, user_id in conn.execute(stmt):
+                found.setdefault(str(key), set()).add(str(user_id))
+        return found

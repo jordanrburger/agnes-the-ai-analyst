@@ -2356,6 +2356,34 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="memory_question_routing",
+        purpose="rollout",
+        issue=3258,
+        introduced="2026-11-16",
+        config_keys=("corporate_memory_v2", "question_routing"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Asks the person most likely to know an Open Knowledge Question's answer, once a day: the owner of a "
+            "metric the question names, then people who taught or corrected the assistant on the question's "
+            "Conversation Topic, then the curators of its domain, then admins. The person gets an inbox item "
+            "with Answer, Not me and Dismiss, and the question's look-alikes to mark as the same question "
+            "(merged before the answer, so one answer closes them all) or different. At most three asks per "
+            "person in seven days across inbox and chat, most-asked and oldest questions first, and never a "
+            "question the sensitivity screen holds back; Not me passes the question to the next person, and an "
+            "ask nobody settles expires after seven days. Asks go to the inbox only. A suggested domain that "
+            "clears the confidence bar reaches its curators without an admin confirming it, until one of them "
+            "says Not me; the admins' rolled-up open-questions notice leaves out asked questions. An answer becomes "
+            "a taught signal and goes through proposal, check and approval. Loop health counts asked, "
+            "answered, not-me, dismissed and expired. Needs `corporate_memory_v2` on. Postgres-only. Makes no "
+            "LLM calls. Off: nobody is asked and suggested domains wait for an admin as before."
+        ),
+    ),
+    Switch(
         name="memory_curator_routing",
         purpose="rollout",
         issue=3258,

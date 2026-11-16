@@ -1,0 +1,205 @@
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+import sqlalchemy as sa
+
+from src.corporate_memory.question_routing import (
+    ADMIN,
+    CURATOR,
+    METRIC_OWNER,
+    TEACHER,
+    candidates,
+    metric_owners_for,
+    metric_ref,
+)
+
+pytestmark = pytest.mark.pg
+
+NRR = "Does net revenue retention include churned accounts?"
+NRR_ALIKE = "Does net revenue retention include churned accounts from the old plan?"
+
+
+def test_candidates_follow_the_order_and_skip_askers():
+    found = candidates(
+        metric_owners=["owner"],
+        teachers=["teacher", "owner"],
+        curators=["curator", "asker"],
+        admins=["admin", "curator"],
+        askers=["asker"],
+    )
+    assert [(c.user_id, c.reason) for c in found] == [
+        ("owner", METRIC_OWNER),
+        ("teacher", TEACHER),
+        ("curator", CURATOR),
+        ("admin", ADMIN),
+    ]
+
+
+def test_metric_owner_is_found_by_the_metric_name_in_the_question():
+    metrics = [
+        metric_ref("m1", "owner", ["net_revenue_retention", "Net Revenue Retention"]),
+        metric_ref("m2", "other", ["revenue"]),
+    ]
+    assert metric_owners_for([NRR], metrics) == ["owner", "other"]
+    assert metric_owners_for(["Is net revenue retained after churn?"], metrics) == ["other"]
+    assert metric_owners_for(["What is the fiscal year?"], metrics) == []
+
+
+def test_a_curators_not_me_drops_an_unconfirmed_suggested_domain():
+    from src.corporate_memory.open_questions import OpenQuestion, QuestionWording
+    from src.corporate_memory.question_inbox import RoutingContext
+
+    def question(**kwargs):
+        base = dict(
+            question_id="q1",
+            question_key="k1",
+            subject=NRR,
+            status="open",
+            reopened=False,
+            signals=1,
+            distinct_users=1,
+            conversations=1,
+            first_seen_at=None,
+            last_seen_at=None,
+            suggested_domain_id="finance",
+            suggested_domain_confident=True,
+        )
+        return OpenQuestion(**{**base, **kwargs})
+
+    context = RoutingContext(
+        metrics=[],
+        teachers_by_topic={},
+        curators_by_domain={"finance": ["curator"]},
+        admins=["admin"],
+        groups=[],
+        curator_passes={"k1": {"curator"}},
+    )
+    unconfirmed = question()
+    unconfirmed.wordings = [QuestionWording("q1", "k1", NRR, "open", 1, 1, 1, None, False)]
+    assert context.domain_for(unconfirmed) is None
+    assert [c.user_id for c in context.candidates(unconfirmed)] == ["admin"]
+    confirmed = question(domain_id="finance")
+    confirmed.wordings = unconfirmed.wordings
+    assert context.domain_for(confirmed) == "finance"
+    context.curator_passes = {}
+    assert context.domain_for(unconfirmed) == "finance"
+
+
+@pytest.fixture
+def ask_world(pg_engine_with_schema, monkeypatch, tmp_path):
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_with_schema.url))
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    from src import db_pg
+
+    db_pg.dispose()
+    db_pg.get_engine()
+    from src.corporate_memory import open_questions, question_inbox
+    from src.repositories import users_repo
+
+    for user_id in ("asker", "owner", "curator", "admin"):
+        users_repo().create(id=user_id, email=f"{user_id}@example.com", name=user_id)
+    monkeypatch.setattr(open_questions, "_enqueue", lambda: True)
+    monkeypatch.setattr(question_inbox, "asks_on", lambda: True)
+    monkeypatch.setattr(question_inbox, "_metrics", lambda: [metric_ref("m1", "owner", ["net revenue retention"])])
+    monkeypatch.setattr(question_inbox, "_curators_by_domain", lambda: {})
+    monkeypatch.setattr("app.notifications.admin_recipients", lambda: [{"id": "admin"}, {"id": "curator"}])
+    return pg_engine_with_schema
+
+
+def _signal(subject: str, user: str, thread: str) -> None:
+    from src.repositories import memory_signals_repo
+    from src.session_analysis.record import SIGNALS_PROMPT_VERSION
+
+    memory_signals_repo().replace_for_conversation(
+        source="chat",
+        thread_id=thread,
+        conversation_end=datetime(2026, 11, 1, tzinfo=UTC),
+        prompt_version=SIGNALS_PROMPT_VERSION,
+        rows=[
+            {
+                "signal_ordinal": 0,
+                "user_id": user,
+                "signal_kind": "knowledge_missing",
+                "subject": subject,
+                "statement": "",
+                "evidence_quote": subject,
+                "evidence_turn_ids": [1],
+                "audience_hint": "org-wide",
+                "entities": [],
+                "pii_findings": [],
+                "model": "m",
+            }
+        ],
+    )
+
+
+def _open_asks(engine) -> list[tuple[str, str, str | None]]:
+    with engine.connect() as conn:
+        rows = conn.execute(
+            sa.text(
+                "SELECT user_id, subject, routed_as FROM memory_question_asks WHERE outcome IS NULL ORDER BY user_id"
+            )
+        ).all()
+    return [tuple(row) for row in rows]
+
+
+def test_ask_goes_to_the_metric_owner_then_on_after_not_me(ask_world):
+    from src.corporate_memory import question_inbox
+    from src.repositories import memory_question_asks_repo
+
+    _signal(NRR, "asker", "c1")
+    assert question_inbox.run_asks()["asked"] == 1
+    assert _open_asks(ask_world) == [("owner", NRR, METRIC_OWNER)]
+    with ask_world.connect() as conn:
+        kinds = conn.execute(sa.text("SELECT kind FROM notifications WHERE user_id = 'owner'")).scalars().all()
+    assert kinds == ["memory_question_ask"]
+
+    ask = memory_question_asks_repo().open_for_user("owner", channel="inbox")[0]
+    question_inbox.not_me(ask["id"], user_id="owner")
+    assert _open_asks(ask_world) == [("admin", NRR, ADMIN)]
+    assert question_inbox.run_asks()["asked"] == 0
+
+
+def test_answer_merges_the_ticked_lookalikes_and_closes_them_all(ask_world):
+    from src.corporate_memory import question_inbox
+    from src.corporate_memory.open_questions import list_open_questions
+    from src.repositories import memory_question_asks_repo
+
+    _signal(NRR, "asker", "c1")
+    _signal(NRR_ALIKE, "asker", "c2")
+    question_inbox.run_asks()
+    ask = next(a for a in memory_question_asks_repo().open_for_user("owner", channel="inbox") if a["subject"] == NRR)
+    _, question = question_inbox.ask_detail(ask["id"], user_id="owner")
+    assert question is not None
+    lookalikes = [question_id for question_id, _ in question.suggested]
+    assert len(lookalikes) == 1
+
+    settled = question_inbox.answer(
+        ask["id"], user_id="owner", text="Yes, churned accounts count as lost revenue.", merge_question_ids=lookalikes
+    )
+    assert settled["outcome"] == "answered" and settled["answer_signal_id"]
+    assert list_open_questions(include_decided=False, limit=50) == []
+    assert _open_asks(ask_world) == []
+
+
+def test_nobody_gets_a_fourth_ask_in_a_week(ask_world):
+    from src.corporate_memory import question_inbox
+
+    for index in range(4):
+        _signal(f"Does net revenue retention include region {index} accounts?", "asker", f"c{index}")
+    question_inbox.run_asks()
+    by_user: dict[str, int] = {}
+    for user_id, _, _ in _open_asks(ask_world):
+        by_user[user_id] = by_user.get(user_id, 0) + 1
+    assert by_user["owner"] == 3 and sum(by_user.values()) == 4
+
+
+def test_an_unsettled_ask_expires_after_a_week(ask_world):
+    from src.corporate_memory import question_inbox
+
+    _signal(NRR, "asker", "c1")
+    question_inbox.run_asks()
+    assert question_inbox.expire(datetime.now(UTC) + timedelta(days=8)) == 1
+    assert question_inbox.health(since=datetime.now(UTC) - timedelta(days=1))["expired"] == 1

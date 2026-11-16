@@ -21,7 +21,7 @@ from src.corporate_memory.open_questions import (
     dismiss_open_question,
     get_open_question,
     list_domain_questions,
-    list_open_questions,
+    open_question_page,
     merge_open_questions,
     reopen_open_question,
     set_open_question_domain,
@@ -120,6 +120,14 @@ class OpenQuestionOut(BaseModel):
         description="True when no admin set `domain` and it was suggested from the source gaps found in the same "
         "conversations or from the wording of the domain and its knowledge. Only while curator routing is on.",
     )
+    domain_confident: bool = Field(
+        False,
+        description="True when the suggested domain clears the confidence bar: it comes from source gaps in the same "
+        "conversations whose domain a person set, or the wording covers at least "
+        "`corporate_memory_v2.question_domain_coverage` of a domain's words and scores `question_domain_margin` "
+        "times the runner-up. While question routing is on (`memory_question_routing`), such a domain reaches its "
+        "curators without an admin confirming it, until one of them says Not me to the question.",
+    )
     is_question: bool = Field(
         True,
         description="False when every wording states that something is missing rather than asks. Such entries are "
@@ -134,6 +142,10 @@ class OpenQuestionOut(BaseModel):
 
 class OpenQuestionListResponse(BaseModel):
     questions: list[OpenQuestionOut]
+    total: int | None = Field(
+        None,
+        description="How many groups match before `limit` is applied. Set on `GET /api/memory/open-questions`.",
+    )
 
 
 class OpenQuestionAnswerIn(BaseModel):
@@ -253,6 +265,7 @@ def _out(
             for question_id, subject in question.suggested
         ],
         domain_suggested=question.domain_id is None and question.suggested_domain_id is not None,
+        domain_confident=question.domain_id is None and question.suggested_domain_confident,
         is_question=question.is_question,
         linked_gaps=[OpenQuestionGapOut(gap_id=gap_id, title=title) for gap_id, title in question.linked_gaps],
     )
@@ -297,16 +310,17 @@ def list_memory_open_questions(
     `suggested_merges` names every other open group in the same cluster of alike wordings; a group with no domain
     set gets a suggested one (`domain_suggested`); `is_question` is false for an entry that states something is
     missing rather than asks; and `linked_gaps` names the open source gaps that would answer it. Pass
-    `include_decided=true` to list answered, dismissed and decided groups too. A decided group names the company decision that answered it (`decision_id`, `decision_title`).
+    `include_decided=true` to list answered, dismissed and decided groups too. `total` counts every matching group
+    before `limit`, so a caller can tell a full page from the whole list. A decided group names the company decision that answered it (`decision_id`, `decision_title`).
     Admin only.
     """
     try:
-        questions = list_open_questions(include_decided=include_decided, limit=limit)
+        questions, total = open_question_page(include_decided=include_decided, limit=limit)
     except OpenQuestionError as exc:
         raise _error(exc) from exc
     titles = _decision_titles(questions)
     domains = _domains(questions)
-    return OpenQuestionListResponse(questions=[_out(q, titles, domains) for q in questions])
+    return OpenQuestionListResponse(questions=[_out(q, titles, domains) for q in questions], total=total)
 
 
 @router.post("/{question_id}/answer", response_model=OpenQuestionOut)
@@ -560,7 +574,8 @@ def list_curated_open_questions(
     transcripts sees every question that has a domain, any other caller only the domains their curation grants name
     (curators already read their domains' conversation evidence). Same rows as `GET /api/memory/open-questions` without the conversations they came from (`samples` is
     empty) and without merge suggestions; answering, dismissing and every other change stay admin-only. A question
-    with no domain set by an admin is not listed (a suggested domain does not count), and while curator routing is
+    with no domain set by an admin is not listed (a suggested domain does not count unless question asks are on and
+    it clears the confidence bar, `domain_confident`), and while curator routing is
     on an entry that is not a question is left out. Needs curator review tools on (`404 not_found` otherwise) and a curation grant
     (`403 not_a_curator`).
     """

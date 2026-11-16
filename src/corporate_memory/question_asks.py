@@ -15,6 +15,7 @@ from src.corporate_memory.open_questions import (
     OpenQuestion,
     OpenQuestionError,
     answer_open_question,
+    dismiss_open_question,
     open_groups,
 )
 from src.corporate_memory.retrieval import Embedder, lexical_score
@@ -36,6 +37,7 @@ CANDIDATE_LIMIT = 200
 ANSWER_MAX = 2000
 OUTCOME_ANSWERED = "answered"
 OUTCOME_NOT_ME = "not_me"
+OUTCOME_DISMISSED = "dismissed"
 
 
 @dataclass(frozen=True)
@@ -285,6 +287,15 @@ def answer_ask(ask_id: str, *, user_id: str, answer: str) -> Offer:
 def decline_ask(ask_id: str, *, user_id: str) -> Offer:
     _own_open_ask(ask_id, user_id)
     settled = memory_question_asks_repo().settle(ask_id, user_id=user_id, outcome=OUTCOME_NOT_ME)
+    if settled is None:
+        raise OpenQuestionError("ask_settled", 409)
+    return _offer(settled)
+
+
+def dismiss_ask(ask_id: str, *, user_id: str, note: str | None = None) -> Offer:
+    row = _own_open_ask(ask_id, user_id)
+    dismiss_open_question(str(row["question_id"]), actor_id=user_id, note=note)
+    settled = memory_question_asks_repo().settle(ask_id, user_id=user_id, outcome=OUTCOME_DISMISSED)
     if settled is None:
         raise OpenQuestionError("ask_settled", 409)
     return _offer(settled)

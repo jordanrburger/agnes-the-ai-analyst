@@ -1039,6 +1039,25 @@ class MemorySignalsPgRepository:
             ).all()
         return {"by_kind": {k: int(n) for k, n in kinds}, "by_origin": {o: int(n) for o, n in origins}}
 
+    def teachers_by_topic(self, *, reader: MemoryReader) -> dict[str, list[str]]:
+        from src.repositories.session_taxonomy_pg import not_private_sql
+
+        reader.require_organisation()
+        stmt = sa.text(
+            "SELECT p.topic_id, ms.user_id, count(*) AS n, max(ms.created_at) AS latest FROM memory_signals ms "
+            "JOIN session_conversation_paths p ON p.source = ms.source AND p.thread_id = ms.thread_id "
+            "WHERE ms.signal_kind IN ('user_taught', 'user_corrected') AND ms.withdrawn_at IS NULL "
+            "AND ms.owner_user_id IS NULL AND ms.user_id IS NOT NULL AND p.topic_id IS NOT NULL "
+            "AND ms.origin NOT IN ('personal_capture', 'personal_decline', 'agent_capture', 'agent_decline') "
+            f"AND {not_private_sql('ms')} "
+            "GROUP BY p.topic_id, ms.user_id ORDER BY p.topic_id, n DESC, latest DESC, ms.user_id"
+        )
+        found: dict[str, list[str]] = {}
+        with self._engine.connect() as conn:
+            for row in conn.execute(stmt).mappings():
+                found.setdefault(str(row["topic_id"]), []).append(str(row["user_id"]))
+        return found
+
     def external_counts(self, *, source: str, reader: MemoryReader) -> dict[str, int]:
         reader.require_organisation()
         table = self._table

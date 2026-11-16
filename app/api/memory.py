@@ -301,8 +301,21 @@ class QuestionOffersOut(BaseModel):
     unanswered: int = Field(description="Of those, neither answered nor declined.")
 
 
+class QuestionAsksHealthOut(BaseModel):
+    asked: int = Field(0, description="Inbox asks made in the last 7 days.")
+    answered: int = Field(0, description="Of those, answered.")
+    not_me: int = Field(0, description="Of those, passed on with Not me.")
+    dismissed: int = Field(0, description="Of those, dismissed.")
+    expired: int = Field(0, description="Of those, left unsettled for 7 days.")
+
+
 class PipelineOut(BaseModel):
     days: int
+    question_asks: QuestionAsksHealthOut | None = Field(
+        default=None,
+        description="Asks to the person most likely to know an open question, over the last 7 days whatever `days` "
+        "is. Null while `memory_question_routing` is off.",
+    )
     authors_outside_listed_groups: int = Field(
         default=0,
         description="Open proposals from authors in none of the groups that keep their own knowledge: they can reach "

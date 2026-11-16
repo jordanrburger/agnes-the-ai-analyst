@@ -143,6 +143,7 @@ class OpenQuestion:
     threads: list[str] = field(default_factory=list)
     suggested: list[tuple[str, str]] = field(default_factory=list)
     suggested_domain_id: str | None = None
+    suggested_domain_confident: bool = False
     is_question: bool = True
     linked_gaps: list[tuple[str, str]] = field(default_factory=list)
     asker_ids: frozenset[str] = frozenset()
@@ -440,8 +441,15 @@ def _route(groups: list[OpenQuestion], gaps: list[GapRef] | None, profiles: list
         found = linked(group.threads, [routing_wording(text) for text in texts], gaps)
         group.linked_gaps = [(gap.gap_id, gap.title) for gap in found]
         if group.domain_id is None:
-            shared = [gap.domain_ids for gap in found if gap.threads & set(group.threads)]
-            group.suggested_domain_id = domain_from_neighbours(shared) or domain_from_wording(texts, profiles)
+            sharing = [gap for gap in found if gap.threads & set(group.threads)]
+            neighbour = domain_from_neighbours([gap.domain_ids for gap in sharing])
+            group.suggested_domain_id = neighbour or domain_from_wording(texts, profiles)
+            confident = domain_from_neighbours([gap.domain_ids for gap in sharing if gap.person_set])
+            if confident is None:
+                confident = domain_from_wording(texts, profiles, confident=True)
+            group.suggested_domain_confident = (
+                group.suggested_domain_id is not None and confident == group.suggested_domain_id
+            )
     groups.sort(
         key=lambda g: (
             -g.distinct_users,
@@ -481,29 +489,47 @@ def _attach_suggestions(groups: list[OpenQuestion], *, clustered: bool = False) 
         eligible[question_id].suggested = [(other, eligible[other].subject) for other in others]
 
 
-def list_open_questions(*, include_decided: bool, limit: int) -> list[OpenQuestion]:
+def open_question_page(*, include_decided: bool, limit: int) -> tuple[list[OpenQuestion], int]:
     groups = [g for g in _all_groups(suggestions=True) if include_decided or g.status == QUESTION_OPEN]
-    return groups[:limit]
+    return groups[:limit], len(groups)
+
+
+def list_open_questions(*, include_decided: bool, limit: int) -> list[OpenQuestion]:
+    return open_question_page(include_decided=include_decided, limit=limit)[0]
+
+
+def curated_domain_id(question: OpenQuestion, dropped: set[str]) -> str | None:
+    if question.domain_id:
+        return question.domain_id
+    if question.suggested_domain_confident and question.question_id not in dropped:
+        return question.suggested_domain_id
+    return None
 
 
 def list_domain_questions(domain_ids: set[str] | None, *, limit: int) -> list[OpenQuestion]:
-    groups = [
-        g
-        for g in _all_groups()
-        if g.status == QUESTION_OPEN
-        and g.is_question
-        and g.domain_id
-        and (domain_ids is None or g.domain_id in domain_ids)
-    ]
-    return groups[:limit]
+    from src.corporate_memory.question_routing import asks_on
+
+    candidates = [g for g in _all_groups() if g.status == QUESTION_OPEN and g.is_question]
+    if asks_on():
+        from src.corporate_memory.question_inbox import dropped_suggestions
+
+        dropped = dropped_suggestions(candidates)
+        routed = [(g, curated_domain_id(g, dropped)) for g in candidates]
+    else:
+        routed = [(g, g.domain_id) for g in candidates]
+    return [g for g, domain in routed if domain and (domain_ids is None or domain in domain_ids)][:limit]
 
 
 def open_groups() -> list[OpenQuestion]:
     return [g for g in _all_groups() if g.status == QUESTION_OPEN]
 
 
-def count_open_questions() -> int:
-    return sum(1 for g in _all_groups() if g.status == QUESTION_OPEN and g.is_question)
+def count_open_questions(*, skip_keys: set[str] | None = None) -> int:
+    return sum(
+        1
+        for g in _all_groups()
+        if g.status == QUESTION_OPEN and g.is_question and not (skip_keys and skip_keys & set(g.member_keys))
+    )
 
 
 def _find(question_id: str, *, suggestions: bool = False) -> OpenQuestion:
@@ -515,6 +541,10 @@ def _find(question_id: str, *, suggestions: bool = False) -> OpenQuestion:
 
 def find_open_question(question_id: str) -> OpenQuestion:
     return _find(question_id)
+
+
+def suggested_for(question_id: str) -> OpenQuestion:
+    return _find(question_id, suggestions=True)
 
 
 def group_for_key(question_key: str) -> OpenQuestion | None:

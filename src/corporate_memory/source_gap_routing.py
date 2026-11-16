@@ -30,6 +30,7 @@ GAP_STATUSES: dict[str, tuple[str, ...]] = {
     "dismissed": (STATUS_REJECTED,),
 }
 PROMOTED = "promoted"
+PERSON_SET_KEY = "domain_set_by_person"
 
 
 class SourceGapError(Exception):
@@ -85,6 +86,7 @@ class RoutedGap:
             or ((self.domain_id,) if self.domain_id else ()),
             threads=self.threads,
             wordings=gap_wordings(self.title, self.statement),
+            person_set=(self.row.get("payload") or {}).get(PERSON_SET_KEY) is True,
         )
 
 
@@ -224,7 +226,9 @@ def set_source_gap_domain(gap_id: str, *, domain_id: str | None) -> RoutedGap:
     if domain_id is not None and memory_domains_repo().get(domain_id) is None:
         raise SourceGapError("unknown_domain", 422)
     _open_gap(gap_id)
-    improvement_proposals_repo().set_payload_value(gap_id, "domain_ids", [domain_id] if domain_id else [])
+    repo = improvement_proposals_repo()
+    repo.set_payload_value(gap_id, "domain_ids", [domain_id] if domain_id else [])
+    repo.set_payload_value(gap_id, PERSON_SET_KEY, domain_id is not None)
     return find_source_gap(gap_id)
 
 
@@ -239,6 +243,7 @@ def confirm_suggested_gap_domains(gap_ids: list[str]) -> int:
     confirmed = 0
     for gap in gaps:
         if gap.domain_suggested and gap.domain_id and repo.set_payload_value(gap.gap_id, "domain_ids", [gap.domain_id]):
+            repo.set_payload_value(gap.gap_id, PERSON_SET_KEY, True)
             confirmed += 1
     return confirmed
 
