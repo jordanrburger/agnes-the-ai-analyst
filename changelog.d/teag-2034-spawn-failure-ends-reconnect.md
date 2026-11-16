@@ -1,2 +1,5 @@
 ### Fixed
-- Web chat: when the assistant's sandbox cannot start (for example the host is out of memory), the chat connection now closes with a dedicated code instead of failing inside the server, and the page stops retrying after a few attempts and says the assistant could not start and to try again in a moment. Before, it reconnected every few seconds for as long as the page stayed open.
+- **A chat that cannot start says so instead of reconnecting forever.** When the chat sandbox
+  could not start (for example because the host was out of memory), the page reconnected every
+  few seconds for as long as it stayed open and only showed "thinking". It now stops after a few
+  attempts and says the conversation could not start and to try again in a moment.

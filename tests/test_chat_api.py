@@ -1547,7 +1547,10 @@ def test_ws_stream_closes_4513_when_the_sandbox_cannot_start(fake_provider_clien
 
     monkeypatch.setattr(mgr, "attach", _spawn_fails)
 
-    with pytest.raises(WebSocketDisconnect) as excinfo, fake_provider_client.websocket_connect(ticket_resp["ws_url"]) as ws:
+    with (
+        pytest.raises(WebSocketDisconnect) as excinfo,
+        fake_provider_client.websocket_connect(ticket_resp["ws_url"]) as ws,
+    ):
         ws.receive_json()
     assert excinfo.value.code == 4513
     assert excinfo.value.reason == "sandbox_start_failed"

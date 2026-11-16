@@ -50,7 +50,7 @@ export const RECONNECT_FAILED_COPY =
   'Could not get back to this conversation. Your saved messages are still available — reload the page to reconnect.'
 
 export const START_FAILED_COPY =
-  'The assistant could not start. Nothing is wrong on your side, so try again in a moment.'
+  'This conversation could not start right now. Nothing is wrong on your side — try again in a moment or reload the page.'
 
 export const QUIESCE_COPY: Readonly<Record<string, string>> = {
   chat_turn_quiescing: 'Finishing the interrupted answer…',
