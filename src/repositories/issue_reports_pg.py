@@ -1859,7 +1859,14 @@ class IssueReportsPgRepository:
                     actor_name=connector_name,
                 )
             else:
-                end_hold(conn, issue_id, outcome=OUTCOME_ESCALATED, route=True, states=("answering",))
+                end_hold(
+                    conn,
+                    issue_id,
+                    outcome=OUTCOME_ESCALATED,
+                    route=True,
+                    states=("answering",),
+                    actor_name=connector_name,
+                )
         return {"comment_id": comment_id, "verdict": verdict, "replayed": False}
 
     def ask_for_person(self, issue_id: str) -> bool:

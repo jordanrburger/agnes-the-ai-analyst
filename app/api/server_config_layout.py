@@ -420,7 +420,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "control": "text",
         "help": "The Vertex model id the chat CLI uses for background work such as reading a web page it fetched, "
-        "for example claude-haiku-4-5@20251001. Leave blank to keep the CLI's own default, which "
+        "for example claude-haiku-5-5. Leave blank to keep the CLI's own default, which "
         "answers 404 in a project that has not enabled it. An agent pinned to another model also needs "
         "this model listed in chat.agent_api_utility_models, or the broker refuses the call. Applies to "
         "the next chat session.",
@@ -1771,6 +1771,16 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "bytes",
         "help": "How much filtered-result data one report may keep cached at a time. 0 means no cap.",
+    },
+    "artifacts.limits.max_viewer_cache_bytes_per_reader": {
+        "label": "Per-reader result cache per report",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "bytes",
+        "help": "How much per-reader result data one reader of a report may keep cached, earlier results "
+        "kept for inspection included. A result that does not fit is refused with an error on its panel. "
+        "A value below the largest live-data result counts as that size. 0 means no cap.",
     },
     "artifacts.reports.recommended_design_system": {
         "label": "Recommended report design system",
@@ -3840,7 +3850,16 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Lets a cloud agent reach MCP through an identity-aware edge proxy, such as "
         "Cloudflare Access, which signs each request with the person's identity. The agent then "
-        "works as that person with only the read-only tools allowed below. Off by default.",
+        "works as that person with the tools allowed below. Off by default.",
+    },
+    "features.mcp_edge_full_tools": {
+        "label": "Same tools as any MCP connection",
+        "area": "integrations",
+        "group": "Edge identity",
+        "tier": "advanced",
+        "help": "The agent gets every tool the person's own account may use, including tools that change "
+        "things and, for admins, admin tools, narrowed only by the tools listed below. Off: only read-only "
+        "tools on the list, and never admin tools.",
     },
     "mcp_edge_identity.header": {
         "label": "Assertion header",
@@ -3908,8 +3927,9 @@ FIELDS: dict[str, _Field] = {
         "group": "Edge identity",
         "tier": "advanced",
         "control": "chips",
-        "help": "Tool names the agent may list and call. Only read-only tools on this list are "
-        "served; an empty list serves none.",
+        "help": "Tools the agent may list and call. With “Same tools as any MCP connection” on, every tool "
+        "on the list is served and an empty list allows every tool the person may use. Off, only read-only "
+        "tools on the list are served and an empty list serves none.",
     },
     "instance.theme": {
         "label": "Colours",
@@ -4989,6 +5009,16 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Every approval card in chat says in one plain sentence what the agent wants to do, for every tool "
         "and sandbox command; the raw call stays under Details. Off by default.",
+        "control": "toggle",
+    },
+    "features.approval_ask_again": {
+        "label": "Try again on expired approvals",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "An approval card nobody answered in time stays in the chat as expired, with a Try again button "
+        "that asks the agent to request it again. The agent no longer writes its own note about the timeout in "
+        "web chat. Off by default.",
         "control": "toggle",
     },
     "features.semantic_drafter_access": {
@@ -6360,6 +6390,16 @@ FIELDS: dict[str, _Field] = {
         "published Sheets stay readable.",
         "control": "toggle",
     },
+    "features.artifact_content_and_design_separation": {
+        "label": "Edit operations for HTML artifacts",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Editors and agents with a content grant change chosen text in any version of an HTML artifact and "
+        "publish it as the new version, with a receipt; markup, styles and scripts stay byte for byte. Off: edits are "
+        "refused and published versions stay as they are.",
+        "control": "toggle",
+    },
     "features.data_app_query_cost": {
         "label": "Track query cost per data app",
         "area": "server",
@@ -6967,6 +7007,73 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "GiB",
         "help": "Disk each computer gets.",
+    },
+    "render.max_concurrent": {
+        "label": "Renders at once",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Headless-browser renders that run at the same time; the rest wait in the queue.",
+    },
+    "render.max_queued": {
+        "label": "Renders waiting",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Renders that may wait for a free slot; more are refused until one finishes.",
+    },
+    "render.max_per_caller": {
+        "label": "Renders per caller",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Renders one person or agent may have waiting or running at once.",
+    },
+    "render.timeout_seconds": {
+        "label": "Render time limit",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "Longest a single render may take, browser start included.",
+    },
+    "render.retention_minutes": {
+        "label": "Keep render results",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "minutes",
+        "help": "How long screenshots and findings stay available to the person or agent that asked.",
+    },
+    "render.browser_memory_mb": {
+        "label": "Render browser memory",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "MiB",
+        "help": "Memory one render's browser may use.",
+    },
+    "render.browser_cpus": {
+        "label": "Render browser CPUs",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "CPUs one render's browser may use.",
+    },
+    "render.browser_pids": {
+        "label": "Render browser processes",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Processes one render's browser may start.",
+    },
+    "render.browser_tmp_mb": {
+        "label": "Render browser temporary space",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "MiB",
+        "help": "Temporary disk space one render's browser gets, in memory.",
     },
     "computers.max_running": {
         "label": "Computers running at once",
@@ -7930,7 +8037,7 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     (("knowledge.retrieval.",), {"key": "features.knowledge_search_relevance_floor", "values": [True]}),
     (("search.",), {"key": "features.better_search", "values": [True]}),
     (("wallet.",), {"key": "wallet.enabled", "values": [True]}),
-    (("mcp_edge_identity.",), {"key": "features.mcp_edge_identity", "values": [True]}),
+    (("mcp_edge_identity.", "features.mcp_edge_full_tools"), {"key": "features.mcp_edge_identity", "values": [True]}),
     (("instance.activity_leaderboard_teams",), {"key": "instance.activity_leaderboard", "values": [True]}),
     (("features.activity_skills",), {"key": "instance.activity_leaderboard", "values": [True]}),
     (("session_telemetry.quiet_after_hours",), {"key": "features.quiet_telemetry", "values": [True]}),

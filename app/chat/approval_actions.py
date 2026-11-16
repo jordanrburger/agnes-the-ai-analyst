@@ -1843,6 +1843,71 @@ def _convert_media(ctx: _Ctx) -> None:
     )
 
 
+def _artifact_render(ctx: _Ctx) -> None:
+    url = _str(ctx.get("url"))
+    if ctx.has("artifact_id"):
+        _resolve(ctx)
+        ctx.strong("open in a headless browser")
+        ctx.text(" ")
+        ctx.target()
+        version = _int(ctx.get("version"))
+        ctx.fact("Version", str(version) if version is not None else "newest")
+        if url:
+            ctx.refuse("give an artifact or a web address, not both")
+    else:
+        ctx.strong("open a web address in a headless browser")
+        if url:
+            ctx.text(" ")
+            ctx.quoted(url)
+        else:
+            ctx.refuse("give an artifact or a web address")
+        version = _int(ctx.get("version"))
+        if version is not None:
+            ctx.fact("Version", str(version))
+            ctx.refuse("a version needs an artifact, not a web address")
+    viewports = ctx.get("viewports")
+    shapes = [str(v) for v in viewports if isinstance(v, str)] if isinstance(viewports, list) else []
+    ctx.fact("Screen sizes", ", ".join(shapes[:3]) if shapes else "desktop, phone")
+    wait = _int(ctx.get("wait_ms"))
+    ctx.fact("Longest wait", f"{wait} ms" if wait is not None else None)
+    ctx.fact("Colour scheme", _str(ctx.get("color_scheme")))
+    ctx.fact("Whole page", "yes" if ctx.get("full_page") is True else None)
+    ctx.note(
+        "Agnes loads the page in a browser on the server and returns screenshots and load errors to this "
+        "conversation. An artifact opens with your read access; a web address opens without any Agnes sign-in, "
+        "only where agent sandboxes may connect."
+    )
+
+
+def _artifact_edit(ctx: _Ctx) -> None:
+    _resolve(ctx)
+    ctx.strong("change text on the page")
+    ctx.text(" of ")
+    ctx.target()
+    ops = ctx.get("ops")
+    items = [item for item in ops if isinstance(item, dict)] if isinstance(ops, list) else []
+    if items:
+        ctx.fact("Changes", str(len(items)))
+        for position, item in enumerate(items, start=1):
+            if item.get("op") != "replace_text":
+                ctx.fact(f"Change {position}", _raw(f"unsupported operation {_raw(item.get('op'))}"))
+                continue
+            target = item.get("old") if item.get("old") is not None else f"text span {_raw(item.get('span'))}"
+            ctx.fact(f"Change {position}", _raw(f"{_raw(target)} -> {_raw(item.get('new'))}"))
+    else:
+        ctx.refuse("supply the changes to make")
+    ctx.get("idempotency_key")
+    base = _int(ctx.get("base_version"))
+    ctx.fact("Based on version", str(base) if base is not None else None)
+    source = _int(ctx.get("from_version"))
+    ctx.fact("Edits the page of version", str(source) if source is not None else None)
+    ctx.fact("Version note", _str(ctx.get("note")))
+    ctx.note(
+        "Only the matched text changes; markup, styles and scripts keep their exact bytes. "
+        "How the page looks is not checked. A stale base version is refused."
+    )
+
+
 def _page_trash(ctx: _Ctx) -> None:
     _page_target(ctx, "move a page to the trash")
     ctx.note(
@@ -1965,6 +2030,8 @@ ACTIONS: dict[str, tuple[str, Callable[[_Ctx], None]]] = {
     "artifact_page_publish": ("Publish a page version", _page_publish),
     "artifact_page_section_replace": ("Replace a page section", _section_replace),
     "artifact_page_convert_media": ("Convert inline media of a page", _convert_media),
+    "artifact_edit": ("Change text on an HTML artifact", _artifact_edit),
+    "artifact_render": ("Render a page in a browser", _artifact_render),
     "artifact_sheet_create": ("Create a Sheet", _sheet_create),
     "artifact_sheet_write": ("Write cells in a Sheet", _sheet_write),
     "artifact_sheet_publish": ("Publish a Sheet version", _sheet_publish),

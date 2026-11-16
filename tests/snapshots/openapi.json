@@ -35178,6 +35178,10 @@
             "title": "Agent Conversations",
             "type": "boolean"
           },
+          "approval_ask_again": {
+            "title": "Approval Ask Again",
+            "type": "boolean"
+          },
           "artifacts": {
             "$ref": "#/components/schemas/ArtifactsPageData"
           },
@@ -35221,7 +35225,8 @@
           "voice",
           "stream_block_sealing",
           "merge_follow_ups",
-          "quick_choices"
+          "quick_choices",
+          "approval_ask_again"
         ],
         "title": "ChatPageData",
         "type": "object"
@@ -38959,6 +38964,45 @@
           "version"
         ],
         "title": "CompanionBinding",
+        "type": "object"
+      },
+      "CompanionHashes": {
+        "properties": {
+          "after_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "After Sha256"
+          },
+          "before_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Before Sha256"
+          },
+          "state": {
+            "enum": [
+              "none",
+              "patched"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "CompanionHashes",
         "type": "object"
       },
       "CompanyDecisionBundleEntry": {
@@ -44096,6 +44140,24 @@
           "key"
         ],
         "title": "ConversationalAgentRequest",
+        "type": "object"
+      },
+      "ConversationalAgentUndoOut": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "undone": {
+            "title": "Undone",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "agent_id",
+          "undone"
+        ],
+        "title": "ConversationalAgentUndoOut",
         "type": "object"
       },
       "CookieIn": {
@@ -57990,6 +58052,185 @@
           "kind"
         ],
         "title": "EditOperation",
+        "type": "object"
+      },
+      "EditParts": {
+        "properties": {
+          "companion": {
+            "$ref": "#/components/schemas/CompanionHashes"
+          },
+          "html": {
+            "$ref": "#/components/schemas/PartHashes"
+          }
+        },
+        "required": [
+          "html",
+          "companion"
+        ],
+        "title": "EditParts",
+        "type": "object"
+      },
+      "EditReceipt": {
+        "properties": {
+          "base_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Version"
+          },
+          "from_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Version"
+          },
+          "markup_unchanged": {
+            "title": "Markup Unchanged",
+            "type": "boolean"
+          },
+          "notice": {
+            "title": "Notice",
+            "type": "string"
+          },
+          "parts": {
+            "$ref": "#/components/schemas/EditParts"
+          },
+          "pinned_head": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pinned Head"
+          },
+          "text_changes": {
+            "title": "Text Changes",
+            "type": "integer"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "parts",
+          "markup_unchanged",
+          "text_changes",
+          "notice"
+        ],
+        "title": "EditReceipt",
+        "type": "object"
+      },
+      "EditRequest": {
+        "properties": {
+          "base_version": {
+            "minimum": 1.0,
+            "title": "Base Version",
+            "type": "integer"
+          },
+          "from_version": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Version"
+          },
+          "idempotency_key": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "ops": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Ops",
+            "type": "array"
+          }
+        },
+        "required": [
+          "base_version",
+          "ops",
+          "idempotency_key"
+        ],
+        "title": "EditRequest",
+        "type": "object"
+      },
+      "EditResult": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "head_pinned": {
+            "title": "Head Pinned",
+            "type": "boolean"
+          },
+          "head_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Head Version"
+          },
+          "published_version": {
+            "title": "Published Version",
+            "type": "integer"
+          },
+          "receipt": {
+            "$ref": "#/components/schemas/EditReceipt"
+          },
+          "replayed": {
+            "title": "Replayed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "published_version",
+          "head_pinned",
+          "replayed",
+          "receipt"
+        ],
+        "title": "EditResult",
         "type": "object"
       },
       "EditorAssistant": {
@@ -75941,7 +76182,8 @@
               {
                 "enum": [
                   "agnes",
-                  "support_tracker"
+                  "support_tracker",
+                  "issue_connector"
                 ],
                 "type": "string"
               },
@@ -75949,7 +76191,7 @@
                 "type": "null"
               }
             ],
-            "description": "Where `actor` comes from: an Agnes user, or a name the support tracker sent (who declined).",
+            "description": "Where `actor` comes from: an Agnes user, a name the support tracker sent (who declined), or the Issue Connector that answered or passed the report on.",
             "title": "Actor Source"
           },
           "confidence": {
@@ -91815,6 +92057,17 @@
             ],
             "title": "Approval"
           },
+          "approval_action": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approval Action"
+          },
           "args": {
             "additionalProperties": {
               "$ref": "#/components/schemas/JsonValue"
@@ -99138,6 +99391,34 @@
         "title": "OutlineBlock",
         "type": "object"
       },
+      "OutlineSpan": {
+        "properties": {
+          "chars": {
+            "title": "Chars",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "text",
+          "chars",
+          "truncated"
+        ],
+        "title": "OutlineSpan",
+        "type": "object"
+      },
       "OverviewDelivery": {
         "properties": {
           "auto_people": {
@@ -102113,6 +102394,34 @@
           "name"
         ],
         "title": "PanelChannel",
+        "type": "object"
+      },
+      "PartHashes": {
+        "properties": {
+          "after_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "After Sha256"
+          },
+          "before_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Before Sha256"
+          }
+        },
+        "title": "PartHashes",
         "type": "object"
       },
       "PassthroughInstructionsDTO": {
@@ -111394,6 +111703,34 @@
         "title": "RenameSessionBody",
         "type": "object"
       },
+      "RenderConfigOut": {
+        "properties": {
+          "color_scheme": {
+            "default": "light",
+            "title": "Color Scheme",
+            "type": "string"
+          },
+          "full_page": {
+            "default": false,
+            "title": "Full Page",
+            "type": "boolean"
+          },
+          "viewports": {
+            "items": {
+              "$ref": "#/components/schemas/RenderViewportShapeOut"
+            },
+            "title": "Viewports",
+            "type": "array"
+          },
+          "wait_ms": {
+            "default": 0,
+            "title": "Wait Ms",
+            "type": "integer"
+          }
+        },
+        "title": "RenderConfigOut",
+        "type": "object"
+      },
       "RenderDryRun": {
         "properties": {
           "connectors": {
@@ -111439,6 +111776,458 @@
           "errors"
         ],
         "title": "RenderDryRun",
+        "type": "object"
+      },
+      "RenderFailedRequestOut": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "title": "RenderFailedRequestOut",
+        "type": "object"
+      },
+      "RenderJobCreate": {
+        "properties": {
+          "artifact_id": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Id"
+          },
+          "color_scheme": {
+            "anyOf": [
+              {
+                "enum": [
+                  "light",
+                  "dark"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color Scheme"
+          },
+          "full_page": {
+            "default": false,
+            "title": "Full Page",
+            "type": "boolean"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          },
+          "viewports": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 3,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Viewports"
+          },
+          "wait_ms": {
+            "anyOf": [
+              {
+                "maximum": 30000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wait Ms"
+          }
+        },
+        "title": "RenderJobCreate",
+        "type": "object"
+      },
+      "RenderJobOut": {
+        "properties": {
+          "config": {
+            "$ref": "#/components/schemas/RenderConfigOut"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "notice": {
+            "title": "Notice",
+            "type": "string"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "enum": [
+                  "rendered",
+                  "errors_found"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "done",
+              "failed",
+              "cancelled"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "target": {
+            "$ref": "#/components/schemas/RenderTargetOut"
+          },
+          "viewports": {
+            "items": {
+              "$ref": "#/components/schemas/RenderViewportOut"
+            },
+            "title": "Viewports",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "target",
+          "config",
+          "notice"
+        ],
+        "title": "RenderJobOut",
+        "type": "object"
+      },
+      "RenderScreenshotOut": {
+        "properties": {
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "sha256",
+          "bytes"
+        ],
+        "title": "RenderScreenshotOut",
+        "type": "object"
+      },
+      "RenderTargetOut": {
+        "properties": {
+          "artifact_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Id"
+          },
+          "kind": {
+            "enum": [
+              "url",
+              "artifact"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          },
+          "version_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version Sha256"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "RenderTargetOut",
+        "type": "object"
+      },
+      "RenderViewportOut": {
+        "properties": {
+          "console_errors": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Console Errors",
+            "type": "array"
+          },
+          "failed_requests": {
+            "items": {
+              "$ref": "#/components/schemas/RenderFailedRequestOut"
+            },
+            "title": "Failed Requests",
+            "type": "array"
+          },
+          "final_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Final Url"
+          },
+          "height": {
+            "default": 0,
+            "title": "Height",
+            "type": "integer"
+          },
+          "horizontal_overflow": {
+            "default": false,
+            "title": "Horizontal Overflow",
+            "type": "boolean"
+          },
+          "http_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Http Status"
+          },
+          "label": {
+            "default": "",
+            "title": "Label",
+            "type": "string"
+          },
+          "page_errors": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Page Errors",
+            "type": "array"
+          },
+          "ready": {
+            "default": false,
+            "title": "Ready",
+            "type": "boolean"
+          },
+          "screenshot": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RenderScreenshotOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "skipped": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skipped"
+          },
+          "text_chars": {
+            "default": 0,
+            "title": "Text Chars",
+            "type": "integer"
+          },
+          "timed_out": {
+            "default": false,
+            "title": "Timed Out",
+            "type": "boolean"
+          },
+          "width": {
+            "default": 0,
+            "title": "Width",
+            "type": "integer"
+          }
+        },
+        "title": "RenderViewportOut",
+        "type": "object"
+      },
+      "RenderViewportShapeOut": {
+        "properties": {
+          "height": {
+            "title": "Height",
+            "type": "integer"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "width": {
+            "title": "Width",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "label",
+          "width",
+          "height"
+        ],
+        "title": "RenderViewportShapeOut",
         "type": "object"
       },
       "ReplyCreate": {
@@ -112896,7 +113685,8 @@
               {
                 "enum": [
                   "agnes",
-                  "support_tracker"
+                  "support_tracker",
+                  "issue_connector"
                 ],
                 "type": "string"
               },
@@ -112904,7 +113694,7 @@
                 "type": "null"
               }
             ],
-            "description": "Where `actor` comes from: an Agnes user, or a name the support tracker sent (who declined).",
+            "description": "Where `actor` comes from: an Agnes user, a name the support tracker sent (who declined), or the Issue Connector that answered or passed the report on.",
             "title": "Actor Source"
           },
           "confidence": {
@@ -124104,6 +124894,17 @@
               }
             ]
           },
+          "last_skip_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Skip At"
+          },
           "max_concurrent": {
             "anyOf": [
               {
@@ -124140,6 +124941,17 @@
               }
             ],
             "title": "Oldest Waiting At"
+          },
+          "skipped_unchanged_7d": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skipped Unchanged 7D"
           },
           "waiting_count": {
             "anyOf": [
@@ -149321,6 +150133,64 @@
         "title": "VersionCreate",
         "type": "object"
       },
+      "VersionOutline": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/OutlineSpan"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "html_sha256": {
+            "title": "Html Sha256",
+            "type": "string"
+          },
+          "kind": {
+            "const": "html",
+            "title": "Kind",
+            "type": "string"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "total_spans": {
+            "title": "Total Spans",
+            "type": "integer"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "version",
+          "kind",
+          "html_sha256",
+          "total_spans",
+          "data",
+          "has_more"
+        ],
+        "title": "VersionOutline",
+        "type": "object"
+      },
       "VersionRestore": {
         "properties": {
           "base_version": {
@@ -156831,7 +157701,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.45.0"
+    "version": "2026.47.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -207449,6 +208319,18 @@
             }
           },
           {
+            "description": "false: each snapshot without its rows (refresh time, row count, verification only).",
+            "in": "query",
+            "name": "rows",
+            "required": false,
+            "schema": {
+              "default": true,
+              "description": "false: each snapshot without its rows (refresh time, row count, verification only).",
+              "title": "Rows",
+              "type": "boolean"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -208577,6 +209459,81 @@
           }
         },
         "summary": "Diff Versions",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/edits": {
+      "post": {
+        "description": "Apply edit operations to one version of an HTML artifact and publish the result as the new version.\n\nEditor access or an agent content grant. `ops` holds the operations; today the only one is\n`{\"op\": \"replace_text\", \"old\": ..., \"new\": ...}` or `{\"op\": \"replace_text\", \"span\": ..., \"new\": ...}` with a\nspan id from `GET .../versions/{n}/outline`. `old` is text exactly as a reader sees it and must match once\ninside one text node; text in scripts, styles, comments, attributes, the page title, form fields, templates\nand SVG is never changed, and every byte outside the matched text stays as it was. `from_version` (default\n`base_version`) is the version whose page is edited; `base_version` must be the newest version\n(`409 base_not_head`). A Markdown companion is patched the same way or the edit is refused with\n`409 companion_conflict`. Every success answers with a server receipt: the hashes of the page and the\ncompanion before and after, whether markup stayed byte for byte, the number of text changes and, when the\nhead is pinned elsewhere, the version readers still see. Retrying with the same `idempotency_key` returns\nthe first receipt; the same key with a different request answers `409 idempotency_conflict`. An unknown\noperation answers `422 unsupported_op` listing the supported ones. Answers\n`404 artifact_content_and_design_separation_disabled` while the switch is off.",
+        "operationId": "create_edit_api_artifacts__artifact_id__edits_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Edit",
         "tags": [
           "artifacts"
         ]
@@ -213175,6 +214132,109 @@
           }
         },
         "summary": "Suggest Decisions",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/versions/{number}/outline": {
+      "get": {
+        "description": "The editable text spans of one version of an HTML artifact, paged.\n\nAny reader. The spans are in `data`, paged with `limit` and the opaque `next_cursor` while `has_more` is true\n(`400 invalid_cursor` for a cursor this outline did not issue). Each span is the text of one text node as a reader sees it (trimmed, at most 300 characters\nshown, `truncated` when longer) with an opaque `id` that `POST .../edits` accepts as\n`{\"op\": \"replace_text\", \"span\": id, \"new\": ...}`. Span ids belong to this version's exact page and are\nrefused for any other. Text in scripts, styles, comments, attributes, the page title, form fields,\ntemplates and SVG is not listed. A Markdown version answers `409 not_an_html_version`. Answers\n`404 artifact_content_and_design_separation_disabled` while the switch is off.",
+        "operationId": "version_outline_api_artifacts__artifact_id__versions__number__outline_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "title": "Number",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionOutline"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Version Outline",
         "tags": [
           "artifacts"
         ]
@@ -250403,6 +251463,207 @@
         ]
       }
     },
+    "/api/render-jobs": {
+      "post": {
+        "description": "Queue one render of a URL or an artifact version.\n\nGive exactly one of ``url`` or ``artifact_id`` (``version`` defaults to the\nnewest live version). ``viewports`` are ``desktop``, ``tablet``, ``phone``\nor ``WIDTHxHEIGHT``, at most three. Poll ``GET /api/render-jobs/{id}``.",
+        "operationId": "create_render_job_api_render_jobs_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenderJobCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RenderJobOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Render Job",
+        "tags": [
+          "render"
+        ]
+      }
+    },
+    "/api/render-jobs/{job_id}": {
+      "get": {
+        "description": "One render job of the caller: status, findings per viewport, screenshot links.",
+        "operationId": "get_render_job_api_render_jobs__job_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RenderJobOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Render Job",
+        "tags": [
+          "render"
+        ]
+      }
+    },
+    "/api/render-jobs/{job_id}/screenshots/{idx}": {
+      "get": {
+        "description": "The PNG screenshot of one viewport of the caller's render job.",
+        "operationId": "get_render_screenshot_api_render_jobs__job_id__screenshots__idx__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "idx",
+            "required": true,
+            "schema": {
+              "title": "Idx",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/png": {}
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Render Screenshot",
+        "tags": [
+          "render"
+        ]
+      }
+    },
     "/api/scripts": {
       "get": {
         "description": "List deployed scripts. Admin-only.",
@@ -275729,6 +276990,136 @@
           }
         },
         "summary": "Create From Conversation",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/api/v1/conversational-agents/{agent_id}/undo": {
+      "post": {
+        "description": "Undo the creation of an agent made in chat, from the owner's browser, where the created-agent card offers it. The agent is deleted as `DELETE /api/v1/agents/{agent_id}` deletes it. It works for 24 hours after a creation made in chat by any of the owner's agents (`409 creation_not_undoable` otherwise), and only while nobody has written to the new agent in any conversation, it sits in no channel, it has no computer and it has not run (`409 agent_in_use`). Anyone but the owner gets `404 agent_not_found`.",
+        "operationId": "undo_agent_creation_api_v1_conversational_agents__agent_id__undo_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationalAgentUndoOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Undo Agent Creation",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/api/v1/conversational-agents/{agent_id}/undo-in-chat": {
+      "post": {
+        "description": "Undo the creation of an agent from the owner's live chat, when the person takes it back in this turn: the agent is deleted as `DELETE /api/v1/agents/{agent_id}` deletes it. It works for 24 hours after the agent of this chat made it (`409 creation_not_undoable` for any other agent), and only while nobody has written to the new agent in any conversation, it sits in no channel, it has no computer and it has not run (`409 agent_in_use`). `403 not_your_agent` from a chat with an agent someone else owns; `403 human_turn_required` from a scheduled, triggered or delegated run; `404 agent_not_found` for an agent the person does not own.",
+        "operationId": "undo_agent_creation_in_chat_api_v1_conversational_agents__agent_id__undo_in_chat_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationalAgentUndoOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Undo Agent Creation In Chat",
         "tags": [
           "agents"
         ]

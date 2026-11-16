@@ -61,6 +61,7 @@ EXCLUDED_FROM_SWEEP = {
     "stack_auto_membership": "the RBAC decision table depends on it",
     "keboola_token_header": "an auth surface, not toggled on a shared instance",
     "mcp_edge_identity": "an auth surface, not toggled on a shared instance",
+    "mcp_edge_full_tools": "widens the mcp_edge_identity auth surface, which is not toggled on a shared instance",
     "microsoft_group_sync": "an auth surface, not toggled on a shared instance",
     "sso_group_sync": "an auth surface, not toggled on a shared instance",
     "google_group_source": "an auth surface, not toggled on a shared instance",
@@ -398,6 +399,20 @@ SWEEP: dict[str, SweptFlag] = {
         ),
         surface_needs_on=("artifacts",),
     ),
+    "artifact_content_and_design_separation": SweptFlag(
+        ("features", "artifact_content_and_design_separation"),
+        (
+            StatusProbe(
+                "analyst_a",
+                "/api/artifacts/{slug_prefix}none/edits",
+                (404,),
+                (404,),
+                off_code="artifact_content_and_design_separation_disabled",
+                method="POST",
+            ),
+        ),
+        surface_needs_on=("artifacts",),
+    ),
     "artifacts_apps_merged": SweptFlag(("features", "artifacts_apps_merged_enabled")),
     "autonomous_agent": SweptFlag(
         ("features", "autonomous_agent_enabled"),
@@ -488,6 +503,7 @@ SWEEP: dict[str, SweptFlag] = {
     "agent_chat_setup": SweptFlag(("features", "agent_chat_setup")),
     "chat_artifact_sharing": SweptFlag(("features", "chat_artifact_sharing")),
     "plain_approval_cards": SweptFlag(("features", "plain_approval_cards")),
+    "approval_ask_again": SweptFlag(("features", "approval_ask_again")),
     "approval_levels": SweptFlag(
         ("features", "approval_levels"),
         (StatusProbe("admin", "/api/me/preferences/approval-level", (404,), (200,)),),

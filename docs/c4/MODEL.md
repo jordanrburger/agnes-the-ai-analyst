@@ -278,6 +278,7 @@ REST routers, server-rendered pages and the MCP servers. Every router is mounted
   - ← `gateway` role: gateway — In-process calls into shared api code: broker policy, artifacts, repositories [in-process]
   - ← `scheduler` Scheduler — Calls run-\* and other endpoints on offset cadences [HTTP + bearer]
   - ← `stateApplier` DB backend state applier — Stops and recreates the app container around a backend switch [Docker socket]
+  - ← `renderEgressProxy` Render egress proxy — Artifact version pages and assets on the reader host, opened with a render grant [HTTPS]
   - ← `appsRunner` apps-runner — Reports data-app container lifecycle events for the audit log [HTTP]
   - ← `sandbox` Chat sandbox — Docker provider: Agnes API and MCP calls over the internal network; model calls through the broker [HTTP]
   - ← `dataApp` Hosted data app — Agnes API with a scoped token [HTTP]
@@ -1267,6 +1268,19 @@ Versioned HTML or Markdown Pages inherit their parent artifact's permissions; di
   - ← `cliPublish` Publishing commands — Pages, Space membership and explicit owner-managed agent content editing grants [HTTPS]
   - ← `spaArtifacts` Artifacts pages — Page reading, editing and history, plus independently shared Space membership [HTTPS]
 
+##### Render service — `apiRender`
+
+*Component · FastAPI, Python*
+
+/api/render-jobs and the artifact_render MCP tool, behind artifact_content_and_design_separation: queues a render of a URL or one artifact version at up to three viewports in Postgres (render_jobs, render_evidence), claims queued jobs under an advisory lock up to render.max_concurrent and runs each on a thread through the apps-runner (a busy runner puts the job back in the queue), then stores per-viewport findings and PNG screenshots bound to the target, version hash, viewport and config. A URL follows the instance's sandbox egress policy and carries no credentials; an artifact version opens through single-use render grants that the reader host checks again against the caller's current access, for an agent or shared session its re-resolved authority intersected with its queued-time scope. Results are readable by the same caller only and deleted after render.retention_minutes. Postgres-only.
+
+- Uses:
+  - → `appsRunner` apps-runner — Builds the render image and runs one render job [HTTP]
+  - → `appState` App state — Render jobs, findings and screenshots [SQL]
+  - → `coordination` Coordination backend — Stores single-use render grants [in-process or Redis]
+- Used by:
+  - ← `apiArtifactsReader` Artifacts reader host — Redeems a render grant and holds a render-bound asset token only while the job runs [in-process]
+
 ##### Artifacts API — `apiArtifacts`
 
 *Component · FastAPI*
@@ -1334,6 +1348,7 @@ Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, 
 The artifacts.host side, reached only through ArtifactsHostMiddleware: renders /p/{share_id} (and the web editor's /w/{id}/preview of one saved revision, behind a single-use code) under a sandboxed CSP with reader comments, live data and refresh, diffs, exports and design-system assets, plus reader authorization, chrome pages and the reader runtime. Author content may reach no network but its own reader host (with the embeds switch on, a page without live data or form responses may also frame two Google Sheets and Docs paths), and reader authorization never reads the main-origin cookie. With the embeds switch on, a marked YouTube, Vimeo, Loom or Figma link plays outside the sandbox through GET /\_embed/play, a public, credential-free wrapper of one validated provider player that holds no author content. With Access analytics on, a public-link load also carries the engagement script, whose purpose-only token lets the document report the time and scroll of that one load to POST /p/{share_id}/engagement. With the live cursors switch on, a signed-in reader's document carries a presence script whose purpose-only token buys a signed one-shot ticket for a WebSocket room per document version; rooms live in the memory of one process (the gateway in a role-split deployment), and access and the reader's choice are re-read every 20 seconds. Only the trusted choice page, outside the sandbox, or the artifact viewer on the main origin, under the person's own browser session, can make a reader visible. Collection indexes use current independently authorized members; contextual links preserve a bounded, independently authorized breadcrumb trail in an optional header. Independently versioned HTML or Markdown Pages share artifact access and have their own reader routes, without inheriting parent live-data capabilities. A reader-toggleable sidebar consumes bounded navigation metadata that is intentionally visible to authored scripts, while document bodies, live results and credentials remain outside the snapshot and retain independent gates. A separate first-party React map uses the shared diagram renderer and authorized branch continuations, without the main management shell. Stored assets are delivered through short-lived signed addresses bound to one revision and re-authorized on every request, with single byte-range support. A Sheet version's xlsx workbook downloads through /p/{share_id}/sheet.xlsx under the same checks as the raw download. With the artifact guests switch on, a person invited by email to one artifact signs in on chrome pages outside the sandbox with an emailed one-time code or link and gets a separate host-only guest session that never becomes a member identity and is re-checked against the invitation, the guest switches and the artifact on every request.
 
 - Uses:
+  - → `apiRender` Render service — Redeems a render grant and holds a render-bound asset token only while the job runs [in-process]
   - → `apiArtifactsService` Artifacts service — Audience, secrets and the design kit; renders a working-copy preview with the one Markdown render function that publishing uses, including the pinned design system's colours and bundled fonts [in-process]
   - → `apiArtifactsLiveData` Artifacts live data — Serves live data and queues a refresh [in-process]
   - → `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Reads current curation and bounded hierarchy snapshots using reader-host authority; locked member metadata never grants body or descendant access [in-process]
@@ -1350,7 +1365,7 @@ The artifacts.host side, reached only through ArtifactsHostMiddleware: renders /
 
 *Component · Python*
 
-ArtifactsService, the single place artifact state changes (publish and build, versions, diff, Markdown export, comment anchors, decisions, links, reader-host secrets, read access for Ask Agnes) for the REST API, the reader host, the CLI and the MCP tools; plus design-system bundle validation and atomic HTML or Markdown Page publication with an agent-readable companion. A rule enforced in a router instead of here drifts across those four surfaces.
+ArtifactsService, the single place artifact state changes (publish and build, versions, diff, Markdown export, comment anchors, decisions, links, reader-host secrets, read access for Ask Agnes) for the REST API, the reader host, the CLI and the MCP tools; plus design-system bundle validation and atomic HTML or Markdown Page publication with an agent-readable companion; and, behind artifact_content_and_design_separation, artifact edits of an HTML home page: edit operations (today replace_text) applied to any live version and published as the new version, which change only chosen text spans, patch the companion the same way or refuse, answer with a server-made edit receipt and record it once per idempotency key in artifact_text_edits, plus a reader-level outline of a version's editable text spans. A rule enforced in a router instead of here drifts across those four surfaces.
 
 - Uses:
   - → `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Checks explicit content editing grants and publishes additional page versions [in-process]
@@ -3246,6 +3261,8 @@ The only container with the Docker socket mounted (host-side tooling such as the
 
 - Uses:
   - → `sandbox` Chat sandbox — Creates, pauses, resumes and removes the container; relays stdin, the frame stream and file copies [Docker socket]
+  - → `renderBrowser` Render browser — Creates the job network, runs one browser container per render from its own image, removes it, and reconciles leftovers every minute [Docker socket]
+  - → `renderEgressProxy` Render egress proxy — Creates the job's egress proxy with its allowlist and removes it with the job [Docker socket]
   - → `sandboxMetadataGuard` Sandbox metadata guard — Creates it in the sandbox's network namespace for every sandbox start, waits for its verdict and removes it [Docker socket]
   - → `sandbox` Chat sandbox — Reverse-proxies the kai-agent engine's envd file and command calls to local kai sandboxes [HTTPS]
   - → `api` role: api — Reports data-app container lifecycle events for the audit log [HTTP]
@@ -3258,6 +3275,7 @@ The only container with the Docker socket mounted (host-side tooling such as the
   - ← `worker` role: worker — Starts, polls, stops and removes App job containers [HTTP]
   - ← `kaiAgent` kai-agent engine — E2B-compatible sandbox gateway when sandboxes run locally [HTTP]
   - ← `nativeRuntimeHost` Native runtime host operations — Recreates the pinned runner as part of the selected host topology [Docker socket]
+  - ← `apiRender` Render service — Builds the render image and runs one render job [HTTP]
   - ← `apiDataApps` Hosted data apps — Up, stop, resume, status and logs; starts an App job run by hand [HTTP]
   - ← `apiInstanceAdmin` Instance admin and operations — Support bundle probes the sidecar [HTTP]
   - ← `gwProvider` Sandbox providers — up, pause, resume, rm and stdin; NDJSON frame stream; file read and write [HTTP + bearer]
@@ -3280,6 +3298,29 @@ A second instance of the egress-proxy image on the data-apps network: any public
 
 - Used by:
   - ← `dataApp` Hosted data app — Every other outbound connection [CONNECT]
+
+### Render browser — `renderBrowser`
+
+*Container · Docker, Chromium*
+
+One disposable container per render job from the Agnes image, which carries Chromium and Playwright, so nothing is built or pulled at render time. Sits alone on an internal network created for the job, with a read-only root, no capabilities, no mounts, CPU, memory, PID and tmpfs limits from render.browser\_\* and a hard lifetime; every navigation, redirect and subresource goes through the job's render egress proxy. Prints screenshots and load findings and exits.
+
+- Uses:
+  - → `renderEgressProxy` Render egress proxy — Every navigation, redirect and subresource [HTTP proxy, CONNECT]
+- Used by:
+  - ← `appsRunner` apps-runner — Creates the job network, runs one browser container per render from its own image, removes it, and reconciles leftovers every minute [Docker socket]
+
+### Render egress proxy — `renderEgressProxy`
+
+*Container · Python*
+
+One disposable instance of the egress-proxy code (the apps-runner's own image) per render job, on the job's internal network and Docker's default bridge. A URL job gets the instance's sandbox egress allowlist with private, loopback and metadata addresses refused; an artifact job gets the reader host and the reader origin's port only. Metadata endpoints are always refused. Killed after the job's timeout plus a minute at the latest.
+
+- Uses:
+  - → `api` role: api — Artifact version pages and assets on the reader host, opened with a render grant [HTTPS]
+- Used by:
+  - ← `appsRunner` apps-runner — Creates the job's egress proxy with its allowlist and removes it with the job [Docker socket]
+  - ← `renderBrowser` Render browser — Every navigation, redirect and subresource [HTTP proxy, CONNECT]
 
 ### computers-runner — `computersRunner`
 
@@ -3433,6 +3474,7 @@ Leases, pub/sub, streams, TTL keys and counters behind one contract. A default i
   - ← `apiStandingInstructions` Standing instructions — Capture context of the executing turn [in-process or Redis]
   - ← `apiBroker` Secret broker — Per-turn usage counters and the monthly budget cache [in-process or Redis]
   - ← `apiArtifacts` Artifacts API — One-time reader embed and editor preview codes and per-user rate windows [in-process or Redis]
+  - ← `apiRender` Render service — Stores single-use render grants [in-process or Redis]
   - ← `apiArtifactsReader` Artifacts reader host — Reader-session end markers, view-as epochs and the spending of embed, preview and live-cursor ticket codes [in-process or Redis]
   - ← `apiArtifactsLiveData` Artifacts live data — Viewer-mode per-reader cache, the single-flight lease of a fetch run and its progress [in-process or Redis]
   - ← `apiStore` Store guardrails — Review-in-flight marker [in-process or Redis]
@@ -3467,7 +3509,7 @@ Leases, pub/sub, streams, TTL keys and counters behind one contract. A default i
 
 *Container · PostgreSQL | DuckDB*
 
-Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, agents, tokens, artifacts and audit_log. Postgres is required for any role split; the DuckDB backend is frozen.
+Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, agents, tokens, artifacts (with receipts of text edits and media conversions) and audit_log. Postgres is required for any role split; the DuckDB backend is frozen.
 
 - Used by:
   - ← `cli` agnes CLI — Break-glass, metric import and repair commands open app state directly on the server host [SQL]
@@ -3521,6 +3563,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiWorkflows` Workflows API — Workflow definitions, activations, runs, approvals and receipts [SQL]
   - ← `apiSearchModelClient` Search model client — Reads the search model API key from the vault on every call [SQL]
   - ← `apiArtifacts` Artifacts API — Artifacts tables, and the editor assistant's per-day spend reservations [SQL]
+  - ← `apiRender` Render service — Render jobs, findings and screenshots [SQL]
   - ← `apiArtifactsReader` Artifacts reader host — Artifacts, comments, shares, reader sessions, the asset references of each revision, a public-link reader's visit reports, a reader's live-cursor choice, guest invitations and sign-in challenges, and the guest sign-in key in the vault [SQL]
   - ← `apiArtifactsService` Artifacts service — Artifacts, versions, threads, decisions and links [SQL]
   - ← `apiArtifactsSharing` Artifacts sharing — Grants, access requests, watch channels, watches and guest invitations [SQL]

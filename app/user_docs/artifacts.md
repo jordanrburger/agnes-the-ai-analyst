@@ -1165,6 +1165,97 @@ the better way to reach them.
 `--html` needs the Space reader, which your administrator turns on. Without it
 the command answers `404`.
 
+### Changing only the text of an HTML artifact
+
+When your administrator has turned on artifact edits, an Editor, or an agent the owner allowed to edit the
+artifact's content, can change chosen text in a version of an HTML artifact without republishing the page.
+Only the text you name changes; markup, styles and scripts stay as they are. How the page looks is not
+checked, so open the new version and look at it: longer words can wrap or overflow, and a script that reads
+the text can behave differently.
+
+```bash
+agnes artifact edit <id> --base-version 12 --old "Q3 revenue" --new "Q4 revenue"
+```
+
+Repeat `--old` and `--new` to change several places at once, or put the operations in a JSON file and pass
+`--ops-file`. Your assistant does the same with its edit tool.
+
+To see what can be changed, list the text of a version with `agnes artifact outline <id> --version 12`.
+Each line starts with a span id you can pass instead of the text: `--span <id> --span-new "Q4 revenue"`.
+Anyone who can read the artifact can list it.
+
+- `--base-version` is the newest version; it makes sure nobody published in the meantime.
+- `--from-version` picks the version whose page you edit. Leave it out to edit the newest one. To bring back
+  the look of an older version with today's numbers, name that version: `--base-version 31
+  --from-version 30` publishes version 32 built from version 30's page.
+- Write the text exactly as a reader sees it, with the same capital letters, spaces and punctuation:
+  `Tom & Jerry`, not the `Tom &amp; Jerry` of the page source.
+- It must appear exactly once. When it appears more often you are shown the places, so you can add some
+  of the words around it.
+- It must sit inside one element. Text split by formatting, such as a bold word in the middle, has to be
+  changed piece by piece.
+- Text inside scripts, styles, comments, the page title, form fields, charts drawn as SVG and attributes
+  such as alt text cannot be changed this way.
+- A page with a Markdown companion gets the same change in its companion. When the companion cannot take
+  exactly the same change in its plain text, nothing is published, so the two never disagree.
+- The answer is a receipt from {{ brand }}: the version it published, which version it started from,
+  fingerprints of the page before and after, whether the markup stayed exactly the same, and how many
+  texts changed. When readers are pinned to an older version, it tells you they still see that one.
+- The new version gets its own security review, like any other version.
+- If the answer was lost, repeat the command with the same idempotency key. You get the first receipt
+  instead of a second version.
+
+## Seeing a page in a browser
+
+This is available when your administrator has turned on content and design separation for artifacts.
+
+### What a render is
+
+A **render** opens one artifact version, or one web address, in a headless
+browser on the Agnes server and gives back:
+
+- a screenshot (PNG) for each screen size you asked for: `desktop`
+  (1280×800), `tablet` (768×1024), `phone` (390×844) or your own `WIDTHxHEIGHT`,
+  up to three;
+- the errors the page logged to its console and the scripts that failed;
+- requests that failed or answered with an error;
+- whether the page finished loading or ran out of time, the address it ended
+  on, and whether it is wider than the screen.
+
+An artifact render is tied to the exact version and its content hash, so you
+know which version the screenshots show.
+
+A render helps you find defects. It does not prove a page looks right: one
+browser at a few sizes can miss layouts, interactions and slow content.
+
+### Asking for one
+
+- **Agents** use the `artifact_render` tool and see the screenshots directly.
+  An agent that built or changed an artifact should render it, look at the
+  screenshots and quote the findings before it says the work is done.
+- **From the command line**: `agnes render <artifact id or link> --viewport
+  desktop --viewport phone`, or `agnes render https://example.com --url`. The
+  screenshots are saved to the current folder (`--out` to choose another).
+
+### Who can see what
+
+- An artifact version opens with **your own** read access. When an agent
+  asks, it opens with the agent's access, never more than the person it works
+  for. If you lose access while a render runs, the page does not open.
+- A web address opens with **no Agnes sign-in at all**, and only where your
+  instance lets agent sandboxes reach: addresses inside your network and
+  cloud metadata services are always refused. When sandbox internet access is
+  off, only artifacts can be rendered.
+- Results and screenshots are visible only to the person or agent that asked,
+  and they are deleted after a while (an hour by default).
+
+### When a render does not run
+
+A render that could not run says so with `status: failed` and a reason, for
+example `timeout` or `runner_unavailable`; a request while too many renders
+wait is refused with `render_queue_full`. That says nothing about the page
+itself. A failed render is not retried by itself; ask again.
+
 ## Decisions
 
 Comments say what people think; **decisions** record what was decided. Open

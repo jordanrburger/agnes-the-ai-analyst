@@ -32,7 +32,7 @@ export const APPROVAL_RECORD: Readonly<Record<ApprovalDecision, string>> = {
   allow: 'You allowed',
   allow_session: 'You allowed for this chat',
   deny: 'You declined',
-  timeout: 'No answer in time',
+  timeout: 'Expired',
   cancelled: 'Not answered',
   unattended: 'Nobody could answer',
 }
@@ -45,6 +45,12 @@ export const STEP_APPROVAL: Readonly<Record<ApprovalDecision | 'waiting', string
   timeout: 'approval timed out',
   unattended: 'denied — nobody could answer',
   cancelled: 'not answered',
+}
+
+export const REFUSED_STEP: Readonly<Partial<Record<ApprovalDecision | 'waiting', string>>> = {
+  timeout: 'Waited for your OK; not done',
+  deny: 'You said no; not done',
+  unattended: 'Needed an OK nobody could give here; not done',
 }
 
 const isRecord = (value: JsonValue | undefined): value is Record<string, JsonValue> =>

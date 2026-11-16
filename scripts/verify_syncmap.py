@@ -1208,6 +1208,58 @@ def check_markitdown_imports(added: dict[str, list[tuple[int, str]]], sources: d
     return findings
 
 
+LATEST_MODELS_PATH = "connectors/llm/factory.py"
+LATEST_MODELS_NAME = "CURRENT_CLAUDE_MODELS"
+_MODEL_ID_PREFIXES = (*_ENV_READ_PREFIXES, "cli/")
+_MODEL_ID_EXEMPT = frozenset({"src/llm_pricing.py", "connectors/llm/routing.py"})
+_CLAUDE_MODEL_ID_RE = re.compile(r"claude-(?:opus|sonnet|haiku|fable|mythos|\d)[0-9a-z@._-]*")
+
+
+def latest_models(source: str) -> tuple[str, ...]:
+    tree = _parse(source)
+    if tree is None:
+        return ()
+    for node in tree.body:
+        if (
+            isinstance(node, ast.AnnAssign)
+            and isinstance(node.target, ast.Name)
+            and node.target.id == LATEST_MODELS_NAME
+            and isinstance(node.value, ast.Tuple)
+        ):
+            return tuple(
+                el.value for el in node.value.elts if isinstance(el, ast.Constant) and isinstance(el.value, str)
+            )
+    return ()
+
+
+def check_stale_model_ids(added: dict[str, list[tuple[int, str]]], latest: tuple[str, ...]) -> list[Finding]:
+    if not latest:
+        return []
+    findings: list[Finding] = []
+    for path, lines in added.items():
+        if not path.endswith(".py") or not path.startswith(_MODEL_ID_PREFIXES) or path in _MODEL_ID_EXEMPT:
+            continue
+        for lineno, text in lines:
+            for match in _CLAUDE_MODEL_ID_RE.finditer(text):
+                model_id = match.group(0)
+                if model_id.startswith(latest):
+                    continue
+                findings.append(
+                    Finding(
+                        file=path,
+                        line=lineno,
+                        severity=BLOCKING,
+                        rule="Claude model ids in code are the latest models",
+                        message=(
+                            f"`{model_id}` is not one of the latest models ({', '.join(latest)}). Everything runs on "
+                            f"the latest models; a default or an example names one of them."
+                        ),
+                        mirror=LATEST_MODELS_PATH,
+                    )
+                )
+    return findings
+
+
 CLI_PACKAGE_PREFIX = "cli/"
 TYPER_CHOICE_EXAMPLE = "cli/commands/data_apps.py"
 
@@ -1778,6 +1830,7 @@ def collect_findings(base: str, *, agent_rules_only: bool = False) -> list[Findi
         *check_new_env_reads(added, _env_name_exists_at(base), sources),
         *check_async_route_blocking_repo(added, sources),
         *check_markitdown_imports(added, sources),
+        *check_stale_model_ids(added, latest_models(_read_or_empty(REPO_ROOT / LATEST_MODELS_PATH))),
         *check_cli_click_imports(added, sources),
     ]
     if agent_rules_only:

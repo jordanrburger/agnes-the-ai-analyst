@@ -8,6 +8,7 @@ from typing import Any
 
 from src.issue_responders import active_rubric, live_targets, reply_items_on, responds_to
 from src.issue_triage import (
+    CONNECTOR_MOVES,
     DEFAULT_RESPONDER_NAME,
     MOVE_FAILED,
     MOVE_REASSIGN,
@@ -255,7 +256,8 @@ def _actor(move: Mapping[str, Any], emails: Mapping[str, str]) -> dict[str, str 
         email = emails.get(str(move["actor_id"]))
         return {"actor": email, "actor_source": "agnes" if email else None}
     if move.get("actor_name"):
-        return {"actor": move["actor_name"], "actor_source": "support_tracker"}
+        source = "issue_connector" if move["move"] in CONNECTOR_MOVES else "support_tracker"
+        return {"actor": move["actor_name"], "actor_source": source}
     return {"actor": None, "actor_source": None}
 
 

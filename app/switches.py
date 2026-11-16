@@ -598,6 +598,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="approval_ask_again",
+        purpose="rollout",
+        issue=6968,
+        introduced="2026-11-09",
+        config_keys=("features", "approval_ask_again"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "An approval card nobody answered in time stays in the web chat as timed out, says what was not "
+            "done and offers Try again, which sends a message asking the agent to request it again (a fresh "
+            "card; nothing runs without it). It is rebuilt from history after a reload. The agent ends such a "
+            "web turn without writing anything, keeps one short sentence on Slack and Teams, and retries only "
+            'when the person asks. Off: the card shows only "Expired" and is gone after a reload, '
+            "and the agent explains the timeout itself."
+        ),
+    ),
+    Switch(
         name="semantic_drafter_access",
         purpose="rollout",
         issue=6583,
@@ -633,8 +654,29 @@ SWITCHES: tuple[Switch, ...] = (
             "The streamable MCP endpoint trusts a signed identity assertion from an identity-aware edge proxy "
             "(for example Cloudflare Access): a request carrying an assertion for the configured "
             "mcp_edge_identity audience runs as the matching active user, through a short-lived token of the "
-            "edge client, which sees only allowlisted read-only tools; every call is audited. Off: the "
+            "edge client, which sees only allowlisted read-only tools (every tool the account may use, "
+            "narrowed by the allowlist, with mcp_edge_full_tools on); every call is audited. Off: the "
             "assertion header is ignored and the endpoint accepts only its own OAuth tokens and PATs."
+        ),
+    ),
+    Switch(
+        name="mcp_edge_full_tools",
+        purpose="rollout",
+        issue=7572,
+        introduced="2026-11-16",
+        config_keys=("features", "mcp_edge_full_tools"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "An agent that reaches MCP through the edge identity (mcp_edge_identity) gets the same tools as "
+            "any other MCP connection of that account: tools that change things, and admin tools when the "
+            "account is an admin. mcp_edge_identity.tool_allowlist is then the only narrowing: a set list "
+            "serves exactly the listed tools, an empty one every tool the account may use. Off: only "
+            "allowlisted read-only tools are served and admin tools stay closed."
         ),
     ),
     Switch(
@@ -3397,10 +3439,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         introduced="2026-11-16",
         issue=7540,
+        default_on_since="2026-11-16",
         config_keys=("extraction", "facts", "batch_by_default"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -4806,6 +4849,31 @@ SWITCHES: tuple[Switch, ...] = (
             "draft write (apply, import, publish, reset, rebase) answer 404 artifact_sheets_disabled and no draft is "
             "started; an existing draft stays readable and downloadable by its editors, and published Sheets and "
             "their downloads are unaffected."
+        ),
+    ),
+    Switch(
+        name="artifact_content_and_design_separation",
+        purpose="rollout",
+        issue=2982,
+        introduced="2026-11-16",
+        config_keys=("features", "artifact_content_and_design_separation"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Artifact edits: an Editor or an agent with a content grant applies edit operations (today replace_text) "
+            "to any version of an HTML artifact, including an older one, and Agnes publishes the result as the new "
+            "version with a receipt; only the chosen text changes, markup, styles and scripts keep their exact bytes, "
+            "and a companion source.md is patched the same way or the edit is refused. Readers can list a "
+            "version's editable text spans. Off: the edit and outline routes answer 404 "
+            "artifact_content_and_design_separation_disabled, the MCP tools are hidden, and published versions are "
+            "unaffected. Also gates the render service: an agent or person renders an artifact version or a URL in a "
+            "headless browser and gets screenshots and load errors (POST /api/render-jobs, MCP artifact_render, "
+            "CLI agnes render). Off: new renders answer 404 render_disabled, queued ones are cancelled, running ones "
+            "finish, and finished results stay readable to their caller until they expire."
         ),
     ),
     Switch(

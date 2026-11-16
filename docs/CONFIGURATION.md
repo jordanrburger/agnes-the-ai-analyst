@@ -412,7 +412,7 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Vertex GCP project for chat (required when `chat.llm.provider: vertex`; pinned server-side by the broker) | — | `chat.llm.vertex.project_id` | unset | `load_chat_config()` |
 | Vertex region for chat (`global` or a specific region; required when `chat.llm.provider: vertex`) | — | `chat.llm.vertex.region` | unset | `load_chat_config()` |
 | Chat LLM gateway address (required when `chat.llm.provider: gateway`): the Anthropic-compatible base URL before `/v1/messages`, its host on `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`; its key is the vault row `chat/llm_gateway/api_key` (`agnes admin ai-key set --chat-gateway`), never part of the configuration. Read on every call | — | `chat.llm.gateway.base_url` | unset | `app/chat/llm_gateway.py::resolve()` |
-| Vertex model for the chat CLI's background work (reading a web page it fetched and the like), e.g. `claude-haiku-4-5@20251001`; blank keeps the CLI's default `claude-sonnet-4-5@20250929`, which answers 404 in a project that has not enabled it. Read when a chat session starts; editable in `/admin/server-config` | — | `chat.vertex_background_model` | blank | `vertex_background_model()` |
+| Vertex model for the chat CLI's background work (reading a web page it fetched and the like), e.g. `claude-haiku-5-5`; blank keeps the CLI's default `claude-sonnet-4-5@20250929`, which answers 404 in a project that has not enabled it. Read when a chat session starts; editable in `/admin/server-config` | — | `chat.vertex_background_model` | blank | `vertex_background_model()` |
 | Allowed login email domains | — | `auth.allowed_domain` | `[]` | `get_allowed_domains()` |
 | Full auth block | — | `auth` | `{}` | `get_auth_config()` |
 | SSRF allowlist — hostnames exempt from the private/reserved-network guard on **all** admin URLs routed through the shared validator (marketplace + initial-workspace clone URLs, Keboola `stack_url`, server-config URL fields), not just clone URLs; use for an internal git host on a private network (e.g. on-prem GitHub Enterprise). List or comma-string. Empty = guard fail-closed. | `AGNES_SSRF_ALLOWED_HOSTS` | `security.ssrf_allowed_hosts` | `""` (fail-closed) | `get_ssrf_allowed_hosts()` |
@@ -728,6 +728,30 @@ key is read on each call, so an admin changes it without a restart, on
 | `computers.idle_stop_minutes` | `60` | Minutes without activity before a running machine is stopped. |
 | `computers.terminate_idle_days` | `0` | Days stopped before a machine is deleted; `0` never deletes. |
 | `computers.runner_url` | `http://computers-runner:8791` | Address of the computers runner sidecar. |
+
+### Render service
+
+Headless-browser renders of artifact versions and URLs (`POST /api/render-jobs`,
+MCP `artifact_render`, CLI `agnes render`), behind the
+`artifact_content_and_design_separation` switch. Every key is read on each
+call, on `/admin/server-config` (Integrations → Artifacts) or in
+`instance.yaml`; reader: `app.render.settings.settings()`. Renders run in the
+apps-runner sidecar (compose profile `apps`), from the Agnes image itself,
+which carries Chromium; URL renders follow `chat.docker_egress_mode` and
+`chat.docker_egress_allow_hosts`. See
+[`architecture.md` → Render service](architecture.md#render-service).
+
+| `instance.yaml` key | Default | Meaning |
+|---|---|---|
+| `render.max_concurrent` | `2` | Renders running at once (1 to 16); the rest wait in the queue. |
+| `render.max_queued` | `10` | Renders that may wait (1 to 200); one more answers `429 render_queue_full`. |
+| `render.max_per_caller` | `2` | Renders one caller may have queued or running (`429 render_caller_busy`). |
+| `render.timeout_seconds` | `60` | Hard limit for one render, browser start included (10 to 110). |
+| `render.retention_minutes` | `60` | How long results and screenshots stay readable to their caller. |
+| `render.browser_memory_mb` | `1024` | Memory limit of one browser container, in MiB (256 to 8192). |
+| `render.browser_cpus` | `1.0` | CPUs of one browser container (0.25 to 8). |
+| `render.browser_pids` | `512` | Process limit of one browser container (64 to 4096). |
+| `render.browser_tmp_mb` | `256` | In-memory temporary space of one browser container, in MiB (64 to 4096). |
 
 ### AI model routing
 
@@ -1437,7 +1461,7 @@ When the `mcp_edge_identity` switch is on (see [`feature-flags.md`](feature-flag
 | Issuer | `mcp_edge_identity.issuer` | empty (feature inert) | same |
 | Audience | `mcp_edge_identity.audience` | empty (feature inert) | same |
 | Allowed email domains | `mcp_edge_identity.allowed_email_domains` | none (feature inert) | same |
-| Tool allowlist | `mcp_edge_identity.tool_allowlist` | none (no tool served) | same |
+| Tool allowlist | `mcp_edge_identity.tool_allowlist` | none (no tool served; every tool the account may use with `features.mcp_edge_full_tools` on) | same |
 
 ### Chat message length
 

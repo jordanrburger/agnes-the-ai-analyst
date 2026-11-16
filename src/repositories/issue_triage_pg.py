@@ -277,7 +277,13 @@ def _request_answer(conn: Connection, issue_id: str, hold: Mapping[str, Any]) ->
 
 
 def end_hold(
-    conn: Connection, issue_id: str, *, outcome: str, route: bool, states: tuple[str, ...] = ACTIVE_STATES
+    conn: Connection,
+    issue_id: str,
+    *,
+    outcome: str,
+    route: bool,
+    states: tuple[str, ...] = ACTIVE_STATES,
+    actor_name: str | None = None,
 ) -> bool:
     found = conn.execute(
         sa.text("SELECT 1 FROM issue_answer_holds WHERE issue_id = :id AND state = ANY(:states)"),
@@ -310,6 +316,7 @@ def end_hold(
             reason=f"{reason}; {REASON_REPORTER_ALONE}",
             actor_id=None,
             move=MOVE_ANSWER_ROUTED,
+            actor_name=actor_name,
         )
     else:
         move_id = insert_move(
@@ -322,6 +329,7 @@ def end_hold(
             confidence=None,
             reason=reason,
             actor_id=None,
+            actor_name=actor_name,
         )
         if route:
             conn.execute(
@@ -1110,6 +1118,7 @@ def set_responder(
     actor_id: str | None,
     move: str,
     related_issue_id: str | None = None,
+    actor_name: str | None = None,
 ) -> tuple[int, str]:
     version = int(current["version"]) + 1
     conn.execute(
@@ -1139,6 +1148,7 @@ def set_responder(
         confidence=confidence,
         reason=reason,
         actor_id=actor_id,
+        actor_name=actor_name,
         related_issue_id=related_issue_id,
     )
     return version, move_id

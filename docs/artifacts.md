@@ -939,6 +939,20 @@ off, while the (immutable) bundle keeps saying what it said.
   never stored — only cached, per viewer, in the coordination backend, keyed
   by `(artifact, viewer, queries-hash)` and TTL'd to the refresh cadence —
   because a bucket object is one bug away from becoming every reader's data.
+  The per-viewer entry holds each query's metadata and result id; the rows
+  live once, in that result's record, so a read of one query fetches that
+  query's rows and no other's. Everything one reader of one artifact keeps
+  there, earlier results kept for inspection included, is capped by
+  `artifacts.limits.max_viewer_cache_bytes_per_reader`, never less than
+  `max_result_bytes`, so one result the instance allows always fits: a
+  refresh first lets go of the oldest results no current entry points at,
+  and a result that still does not fit is not written. Only that query is
+  refused, the queries later in the manifest first; its panel shows the
+  reason, with the previous rows when they are still held. An instance that
+  raises `max_result_bytes` or `max_rows_per_query` raises this cap with
+  them. When the coordination backend does
+  not answer, a viewer data read or refresh answers
+  `503 viewer_data_unavailable`.
 
 **Cadence and failure.** The artifact's `refresh_min_interval_s` (floored
 at `artifacts.limits.min_refresh_interval_s`, defaulting to
@@ -1196,8 +1210,9 @@ format (`src/semantic/certified_query.py::normalize_parameters`: name, type,
   logic the SQL cannot express.
 
 **Viewer evidence.** Every successful `viewer` query is kept as one result
-record in that reader's cache entry, the same record the data response is cut
-from, so rows are stored once. The record has a random `result_id` (also
+record under its own `result_id`, the same record the data response is cut
+from; the reader's cache entry names it and carries no rows, so rows are
+stored once. The record has a random `result_id` (also
 returned in the data response and the snapshot), the bounded rows under the
 usual `max_rows_per_query` and `max_result_bytes` limits, the evidence a
 `shared` run builds for a metric or certified entry (compiled SQL and
@@ -1219,8 +1234,9 @@ BigQuery grant. `POST /api/query` and the internal-table path return the same
 their evidence; a shared result stored before this field existed has none,
 which means unknown, not unscoped.
 
-Each record is also kept under its own `result_id` for the whole retention
-(bounded by the per-query result cap and the cache TTL), so an earlier id stays
+Each record is kept under its own `result_id` for the whole retention
+(bounded by the per-query result cap, the per-reader byte cap and the cache
+TTL), so an earlier id stays
 inspectable after a newer refresh replaces the current cache slot.
 `LiveDataService.get_viewer_result(artifact, result_id, user, rendered_version=...)`
 re-authorizes every read: the reader and credential-type binding, the manifest,
@@ -1253,6 +1269,7 @@ instance limit lifts every query that names no limit of its own:
 | queries all readers' refreshes run at once in one server process (`viewer_query_concurrency_total`, 1 to 64) | 8 |
 | filtered runs per data identity per hour, all artifacts (`max_filtered_runs_per_identity_per_hour`) | 300 |
 | filtered results one artifact may keep cached (`max_filtered_cache_bytes_per_artifact`) | 32 MiB |
+| per-reader results one reader of one artifact may keep cached, earlier results included (`max_viewer_cache_bytes_per_reader`, never below `max_result_bytes`, 0 disables) | 32 MiB |
 | floor under the author-set cadence (`min_refresh_interval_s`) | 60s |
 | cadence when the artifact sets none (`default_refresh_interval_s`) | 3600s |
 
@@ -7106,6 +7123,68 @@ uploaded assets stored under their lease. `base_version` must be the newest revi
 after a lost response returns the original answer. Earlier revisions keep their inline media; comment anchors resolve as
 they do for any new revision, with no promise beyond that.
 
+Artifact edits (`src/artifacts/artifact_edit.py`, the HTML engine in `src/artifacts/text_edit.py`, scanner in
+`src/artifacts/text_scan.py`, switch `artifact_content_and_design_separation`) change chosen text in a version of an HTML
+artifact without regenerating the page: `POST /api/artifacts/{id}/edits`, CLI `agnes artifact edit`, MCP
+`artifact_edit`. They exist because a full rewrite by an agent changes markup, styles and scripts along with the words,
+so a page whose design a person approved drifts every time its text is corrected. The caller sends `ops` (today only
+`replace_text`, by `old` text or by a `span` id) against `base_version`, the newest version, and optionally
+`from_version`, the version whose page is edited; an older version is edited directly and published as the new head,
+so bringing back an older design with corrected text needs no restore step. Agnes publishes one new version through
+`submit_version` (with `inherit_design`, metadata from the newest version) or nothing. Further operations are added to
+the same request; an unknown `op` is `422 unsupported_op` naming the supported ones.
+
+- **Outline.** `GET /api/artifacts/{id}/versions/{n}/outline` (CLI `agnes artifact outline`, MCP `artifact_outline`,
+  any reader, paged in the standard `data`/`has_more`/`next_cursor` envelope) lists the editable text spans of a
+  version: the trimmed decoded text of each text node the scanner
+  accepts, with an opaque id derived from the page's hash and the node's position, so an id is refused on any other
+  version (`409 span_not_found`).
+- **Receipt.** Every success, and every replay, answers with a server receipt: the published version, `from_version`,
+  `base_version`, the hashes of the page and the companion before and after, `markup_unchanged` (the markup outside the
+  text nodes compared after the re-scan), the number of text changes and the version readers still see when the head
+  is pinned. Agents report the receipt and claim nothing beyond it. It is stored with the idempotency receipt.
+
+- **Who.** `ArtifactContentAccess.require_edit` (Editors, admins and agents with an explicit content grant and their
+  own read access, plus any reader for the outline), checked before planning and again inside the publish transaction with the artifact row locked,
+  where the caller's level and an agent's read authority are resolved again instead of reusing the request's;
+  final and trashed artifacts, Sheets, workflows and Markdown versions are refused. Pages other than the home page are
+  not supported yet.
+- **Matching.** The scanner shares `_parse_tag` and the comment rules with `media_scan` and walks the document once.
+  Only ordinary text nodes are eligible: text in scripts of any type, styles, comments, `title`, `textarea`,
+  `template`, `noscript`, SVG and MathML, and every attribute value is skipped. Each node is decoded with a map from
+  decoded characters to source spans, so `A &amp; B` matches `A & B`, `&nbsp;` stays distinct from a space and a match
+  that starts or ends inside a reference decoding to several characters is refused. Matching is exact: case,
+  whitespace and Unicode form as stored, and never across a tag or comment. Each `old` must occur exactly once,
+  counting overlapping occurrences; otherwise the caller gets `text_not_found` with a reason or `text_ambiguous` with up
+  to five bounded candidates.
+- **Splice.** All replacements are resolved against the same document, overlaps are refused, `new` is escaped
+  once (`&`, `<`, `>`) and the spans are replaced in one splice, so every other character keeps its exact bytes. The
+  publish transaction compares the stored `html_sha256` with the spliced document before it commits.
+- **Verification.** The edited document is scanned again: its text nodes must read exactly as expected and every
+  byte outside them must be unchanged, so a `new` that would extend a neighbouring character reference (`&#65`
+  followed by a digit, `&not` followed by `in;`) is refused with `409 neighbouring_text_changed`. Numeric references
+  decode as the HTML tokenizer decodes them, and tag names compare ASCII-only.
+- **Companion.** A version with `source.md` gets the same change: each changed text must occur exactly once in the text
+  of the companion as the Markdown renderer reads it (`make_markdown(sized_images=True, math=True)`), not counting text
+  inside inline HTML elements such as `<script>` or `<span>`, and the companion parsed after the
+  change must have the same structure (tokens, attributes, link references) with only that text changed. `new`
+  is escaped for Markdown, more strictly when the plain escaping would change the structure. Anything else is
+  `409 companion_conflict` and nothing is published, because `agent_text()` prefers the companion and a stale one would
+  tell the next agent the old text.
+- **Retries.** The idempotency key is hashed with the actor, the agent and the artifact; each attempt reserves its
+  version under its own publish token (`txt:<key hash>:<nonce>`), so a failed attempt cleans up only the reservation
+  it made. The receipt in `artifact_text_edits` (Postgres only, unique per artifact and key hash) stores a digest of
+  the request (including `from_version`) and the edit receipt, and is written in the version's finalize transaction;
+  a second attempt that reaches it loses and replays the first. The same key and request returns the first result even after newer versions; a different
+  request with the same key is `409 idempotency_conflict`; a reservation still in flight is `409 publish_in_progress`.
+  A finalization that fails before it commits (a receipt the database refuses, an unexpected database error) removes
+  its reservation and blobs, so a retry is not blocked until the expiry job runs; the reserved row is deleted only
+  while it is still reserved, so a commit whose outcome was uncertain is never undone.
+- **What it promises.** Only the selected text changed; markup, styles and scripts are unchanged. It does not promise
+  that the page looks or behaves the same: longer text can wrap or overflow, and a script that reads the text can act
+  differently. The new version therefore gets its own security review, and the receipt says how the page looks has
+  not been checked.
+
 `GET|HEAD /p/{share}/assets/{sha256}` on the reader host serves one asset. The reader document, a historical
 revision, the review frame, the compare embed and a subpage rewrite each marker of a revision that has refs to
 `/p/{share}/assets/{sha256}?t=<token>`; a document with no refs is streamed untouched, and one with refs gets a literal byte substitution as it streams: each
@@ -7614,7 +7693,7 @@ agnes artifact trash <id>
 agnes artifact restore <id>
 agnes artifact purge <id> --yes
 
-agnes artifact data <id> [--refresh]
+agnes artifact data <id> [--refresh] [--json]           # --json: every snapshot's rows too
 agnes artifact data-settings <id> [--mode none|shared|viewer] [--identity <user-id>] \
     [--cadence N] [--remote/--no-remote]
 agnes artifact create ... --queries q.json [--mode none|shared|viewer] [--identity <user-id>] \
@@ -8794,7 +8873,7 @@ only.
 
 All limits live under `artifacts.limits.*` (and
 `artifacts.design_systems.*`) in `instance.yaml` (the `artifacts:`
-section). Ten of them are also editable in `/admin/server-config` (or
+section). Eleven of them are also editable in `/admin/server-config` (or
 `agnes admin config apply`) and are read on every call, so a save applies
 without a restart: `form_response_max_bytes` (1024 to 204800),
 `max_rows_per_query` (1 to 50000, the code ceiling on a query's own
@@ -8802,14 +8881,16 @@ without a restart: `form_response_max_bytes` (1024 to 204800),
 `viewer_results_per_query` (1 to 50),
 `viewer_query_concurrency_per_reader` (1 to 16),
 `viewer_query_concurrency_total` (1 to 64; see
-[Parallel per-reader refresh](#live-data)), `max_refreshes_per_day` and the
-three `max_filtered_*` caps (0 disables; every filtered run also counts
-against `max_refreshes_per_day`). `max_result_bytes` stops at 32 MiB because every read
-parses a result whole in server memory (about four to five times its
-size) and a per-reader result is also held in the coordination cache,
-once for the latest run and once per retained result. 32 MiB fits
-50,000 rows of about 50 typical columns, and it equals the default
-`max_filtered_cache_bytes_per_artifact`, so a result of the largest size
+[Parallel per-reader refresh](#live-data)), `max_refreshes_per_day`,
+`max_viewer_cache_bytes_per_reader` and the three `max_filtered_*` caps (0
+disables; every filtered run also counts against `max_refreshes_per_day`).
+`max_result_bytes` stops at 32 MiB because every read parses a result whole
+in server memory (about four to five times its size) and a per-reader result
+is also held in the coordination cache, once per retained result, within
+`max_viewer_cache_bytes_per_reader`. 32 MiB fits 50,000 rows of about 50
+typical columns, and it equals the defaults of
+`max_filtered_cache_bytes_per_artifact` and `max_viewer_cache_bytes_per_reader`,
+so a result of the largest size
 can still be cached as a filtered run. The rest, including everything in
 the table below except the form response cap, are set in
 `instance.yaml` only:

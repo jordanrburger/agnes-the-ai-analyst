@@ -418,6 +418,52 @@ That exception gives no settings or sharing authority; see
 `references/knowledge-spaces.md`. Otherwise post a document comment (it may
 carry the complete suggested text) — see `artifact-collaboration`.
 
+**Changing only text on an HTML artifact (artifact edit).** When the
+person asks to correct words, numbers or names on an HTML artifact and not
+its look, use `artifact_edit` (CLI `agnes artifact edit`) instead of the
+update recipe below. It is available only while the instance has artifact
+edits turned on (the tool is listed). First list the editable text of the
+version you will edit with `artifact_outline(id, version=N)` (CLI
+`agnes artifact outline ID --version N`): the spans are in `data`, each with
+an `id` and the text exactly as a reader sees it; while `has_more` is true,
+pass `next_cursor` as `cursor` for the next page. Send the newest version as
+`base_version`, and the version whose page you edit as `from_version`
+(left out, the newest):
+
+```python
+artifact_edit(
+    id, base_version=7,
+    ops=[
+        {"op": "replace_text", "span": "s14_3f2a9c0d1b7e", "new": "Q3 revenue: $4.3M"},
+        {"op": "replace_text", "old": "EMEA grew 4%", "new": "EMEA grew 6%"},
+    ],
+    idempotency_key="fix-q3-revenue",
+)
+```
+
+- Prefer span ids from the outline; with `old`, the text must match once
+  inside one element's text. On `text_ambiguous` add surrounding words from
+  the listed candidates; on `text_not_found` read its `reason`
+  (`source_form`: send the text decoded, `&` rather than `&amp;`;
+  `crosses_markup`: split it per element; `not_editable_here`: the text is in
+  a script, style, attribute, title or SVG and cannot be changed this way).
+  `span_not_found` means the span id belongs to another version: read the
+  outline of `from_version` again.
+- When the person wants an older version's look with corrected text (for
+  example "take version 30 and change the numbers"), edit it directly:
+  `artifact_edit(id, base_version=<newest>, from_version=30, ops=[...])`
+  publishes a new version built from version 30's page. No restore step.
+- On any refusal (`companion_conflict`, `document_not_editable`,
+  `text_not_found` you cannot resolve, `unsupported_op`) stop and tell the
+  person what was refused. Never fall back to rewriting the whole page with
+  `artifact_update` on your own: that is what changes the design, so it
+  needs the person's explicit agreement.
+- Report the server's `receipt` and claim nothing beyond it: the version
+  published and the version it was built from, `markup_unchanged`,
+  `text_changes`, and its `notice` (how the page looks was not checked).
+  Never say the design was kept or verified. When `pinned_head` is set,
+  readers still see that version; say so.
+
 **Update recipe:**
 
 1. Read `artifact_get(id)`: `status` (stop if `final`), `head_version`,
@@ -628,6 +674,23 @@ name people only if the user asked for it.
 
 The full settings list and every other operation: `references/tools.md`.
 
+## Look at what you built
+
+When `artifact_render` is available, look at the result before you say the
+artifact is done: render the version you just published (`artifact_render`
+with `artifact_id` and `version`, default viewports desktop and phone), open
+the screenshots and read the findings.
+
+- Quote the render result in your report: the version it checked, the
+  viewports, `outcome` (`rendered` or `errors_found`) and every console error,
+  uncaught exception, failed request, timeout or horizontal overflow it lists.
+  Fix what you can, publish again and render the new version; a render of an
+  older version says nothing about the new one.
+- `status: failed` means the render did not run (the `error` says why); say
+  so instead of claiming the page was checked.
+- A screenshot does not guarantee quality. It is one browser at a few sizes:
+  say what you saw, never that the page "looks right" everywhere.
+
 ## Rules you never break
 
 - Read before you write: bounded `artifact_knowledge`, its map and `omitted`,
@@ -643,6 +706,8 @@ The full settings list and every other operation: `references/tools.md`.
   wording; `artifact_decision_suggest` returns drafts and saves nothing.
 - Never publish secrets or credentials; a public link is readable by anyone
   who gets it.
+- Never call an artifact done because a render succeeded; describe what the
+  screenshots and findings show, and say when no render ran.
 
 ## When a call fails
 
@@ -670,6 +735,6 @@ Lead with the link the user needs (`url`, or `review_url` for reviewers),
 then the version number the link serves and who can open it, in which role
 (visibility, audience, groups and people). Mention anything held back — a
 pinned older version, live data waiting for its security check, a missing
-reader host. For an index homepage, report its current curation revision and
+reader host. Quote the render result for the version you report (or say no render ran). For an index homepage, report its current curation revision and
 mode separately from authored document versions; raw/source/export and named
 version reads preserve authored history. Leave internals out unless asked.

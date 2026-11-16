@@ -88,6 +88,7 @@ import { StarterQuestions } from './StarterQuestions'
 import { artifactsApi } from './artifactsApi'
 import { scheduleProposalsApi } from '../schedule-proposals/api'
 import { settingsChangesApi } from '../settings-changes/api'
+import { conversationalAgentsApi } from '../conversational-agents/api'
 import { chatConnectionsApi } from '../chat-connections/api'
 import {
   dataAppTitle,
@@ -197,6 +198,7 @@ export interface ChatPageProps {
   agentFirstPrompts?: boolean
   handoffChains?: boolean
   quickChoices?: boolean
+  approvalAskAgain?: boolean
   onCreated: (chatId: string) => void
   onOpen: (chatId: string) => void
   onClearLink: () => void
@@ -314,6 +316,7 @@ export const ChatPage = ({
   agentFirstPrompts = false,
   handoffChains = false,
   quickChoices = false,
+  approvalAskAgain = false,
   onCreated,
   onOpen,
   onClearLink,
@@ -353,6 +356,7 @@ export const ChatPage = ({
   const artifactsClient = useMemo(() => artifactsApi(api), [api])
   const scheduleProposalsClient = useMemo(() => scheduleProposalsApi(api), [api])
   const settingsChangesClient = useMemo(() => settingsChangesApi(api), [api])
+  const conversationalAgentsClient = useMemo(() => conversationalAgentsApi(api), [api])
   const chatConnectionsClient = useMemo(() => chatConnectionsApi(api), [api])
   const opened = useRef<string | null>(chatId)
   const createdHere = useRef<string | null>(null)
@@ -893,6 +897,11 @@ export const ChatPage = ({
 
   const suggest = {
     disabled: readOnly || paused,
+    disabledReason: readOnly
+      ? 'This conversation is read-only'
+      : paused
+        ? 'This agent is paused'
+        : undefined,
     onPick: (text: string, turnId: string | null) => {
       touched.current += 1
       seedRef.current = { text, turnId }
@@ -1322,6 +1331,7 @@ export const ChatPage = ({
     client,
     memory: userMemory?.on === true,
     quickChoices,
+    askAgain: approvalAskAgain,
     focusComposer: () => textareaRef.current?.focus(),
     onApproval: session.decide,
     onAnswer: session.answer,
@@ -1854,6 +1864,7 @@ export const ChatPage = ({
             artifactCards={{ artifacts: artifactsClient, origin: readerOrigin }}
             scheduleProposals={scheduleProposalsClient}
             settingsChanges={settingsChangesClient}
+            conversationalAgents={conversationalAgentsClient}
             chatConnections={chatConnectionsClient}
             fileChips={
               chatId ? { chatId, saves, onPreview: openPreview, delivered: files.delivered } : null
