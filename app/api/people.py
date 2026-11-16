@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from app.api.people_gate import acting_user_id, require_people, sees_private_agents
 from app.api.people_models import (
     JobDescriptionIn,
+    DirectoryRoute,
     JobDescriptionOut,
     PeopleSearchResponse,
     ReportingLines,
@@ -17,6 +18,7 @@ from app.auth.agent_management import require_person_credential
 from app.auth.dependencies import get_current_user
 from app.cursor import decode_offset, offset_envelope
 from src.audit_helpers import log_safe
+from src.people import route as people_route
 from src.people import search as people_search
 from src.people import tree as people_tree
 from src.people.text import split_path
@@ -87,6 +89,18 @@ def get_units(
     """The company's units as a tree, from the imported directory: each unit's path, how many people sit in it or below it, and how many ready agents sit in it or below it (an agent sits in its own unit, else its parent agent's, else its owner's). The agent count covers only the ready agents you may run (an admin whose admin rights are active sees all) and names none, so it matches what the search lists. An agent-led unit (`kind: agent_led`, with `unit_id`, its `lead` agent and the `accountable` person, the lead's owner) sits under its lead's unit; `lead` is null when the lead is an agent you may not see (another person's draft or an agent not shared with you), so only its owner, the people it is shared with and admins learn its name; its members are the agents under its lead, so its `member_count` is always 0 and its agents count toward the units above it. Members of the groups named in `people.hidden_groups` are not counted. It grants nothing. While the People section is switched off it answers `409 people_disabled`."""
     caller = _caller(user)
     return people_search.unit_tree(str(caller.get("id") or ""), admin=sees_private_agents(user))
+
+
+@router.get("/route", response_model=DirectoryRoute)
+def get_route(
+    topic: str = Query(
+        min_length=1, max_length=200, description="What you need handled, in a few words: an area, a task, a question."
+    ),
+    user: Any = Depends(get_current_user),
+    _gate: None = Depends(require_people),
+) -> dict:
+    """Who handles something: the Responsibilities of people and agents are matched against `topic` the way the People search ranks them. `answers_for` is the best matching active person with `why` (the Responsibility line) and `source` (their own Job Description and when it was saved); `can_do_now` is a ready agent you may run whose Responsibility matched, else a ready agent of that person you may run, with the person accountable for it; `backup` is the backup of that agent, else the person's backup from their agents, with `after_hours`, the working hours without an answer after which a question to the owner goes to the backup (`people.handover_after_hours`, default 4); `escalation` is up to three active people up the manager line, members of `people.hidden_groups` left out; `sources` says where each fact comes from. When no Responsibility matched, `answers_for` is null and `near` lists people whose title or unit matched, so the answer can say it does not know. It describes the organization and grants nothing; an agent session sees the agents its person may run only through the person's own sign-in, so `can_do_now` is null for it. While the People section is switched off it answers `409 people_disabled`."""
+    return people_route.route(topic.strip(), _caller(user), agents_visible=isinstance(user, dict))
 
 
 @router.get("/reporting-lines", response_model=ReportingLines)

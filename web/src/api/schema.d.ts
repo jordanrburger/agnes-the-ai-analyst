@@ -23082,6 +23082,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/directory/route": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Route
+         * @description Who handles something: the Responsibilities of people and agents are matched against `topic` the way the People search ranks them. `answers_for` is the best matching active person with `why` (the Responsibility line) and `source` (their own Job Description and when it was saved); `can_do_now` is a ready agent you may run whose Responsibility matched, else a ready agent of that person you may run, with the person accountable for it; `backup` is the backup of that agent, else the person's backup from their agents, with `after_hours`, the working hours without an answer after which a question to the owner goes to the backup (`people.handover_after_hours`, default 4); `escalation` is up to three active people up the manager line, members of `people.hidden_groups` left out; `sources` says where each fact comes from. When no Responsibility matched, `answers_for` is null and `near` lists people whose title or unit matched, so the answer can say it does not know. It describes the organization and grants nothing; an agent session sees the agents its person may run only through the person's own sign-in, so `can_do_now` is null for it. While the People section is switched off it answers `409 people_disabled`.
+         */
+        get: operations["get_route_api_directory_route_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/directory/sources/{name}/webhook": {
         parameters: {
             query?: never;
@@ -33161,7 +33181,7 @@ export interface paths {
         put?: never;
         /**
          * Answer Agent Question
-         * @description Answer a question an agent asked you. Only the person the question was addressed to can answer, with their own sign-in or personal access token; an agent's or sandbox's credential is refused and any other person gets `404 question_not_found`. The question's state decides: an open question takes the answer (`accepted`) and its task continues; an expired one keeps the answer and shows it to the owner without reopening the task (`late`); an answered one ignores a second answer (`ignored`, `reason: already_answered`). The answer is shared with the agent's owner.
+         * @description Answer a question an agent asked you. Only the person the question was addressed to, or a person it was handed over to when it stayed unanswered (the agent's backup, then the owner's manager line), can answer, with their own sign-in or personal access token; an agent's or sandbox's credential is refused and any other person gets `404 question_not_found`. The first answer counts and is recorded with who gave it. The question's state decides: an open question takes the answer (`accepted`) and its task continues; an expired one keeps the answer and shows it to the owner without reopening the task (`late`); an answered one ignores a second answer (`ignored`, `reason: already_answered`). The answer is shared with the agent's owner.
          */
         post: operations["answer_agent_question_api_v1_agent_questions__question_id__answer_post"];
         delete?: never;
@@ -45016,6 +45036,11 @@ export interface components {
             question_id: string;
             /** State */
             state: string;
+            /**
+             * Why
+             * @description Why this reader got the question when it was handed over to them: their backup or manager role and who did not answer.
+             */
+            why?: string | null;
         };
         /** AgentReachResponse */
         AgentReachResponse: {
@@ -61170,6 +61195,11 @@ export interface components {
              * @description Their Capabilities you may see; on your own card also the proposed ones.
              */
             capabilities?: components["schemas"]["CapabilityOut"][];
+            /**
+             * Colleagues
+             * @description The people with the same manager, not the person: at most 20, active accounts only, members of `people.hidden_groups` left out.
+             */
+            colleagues?: components["schemas"]["PersonColleagueOut"][];
             /** Email */
             email: string;
             /** Escalation */
@@ -61385,6 +61415,33 @@ export interface components {
             unit_path?: string[] | null;
             /** Updated At */
             updated_at?: string | null;
+        };
+        /** DirectoryRoute */
+        DirectoryRoute: {
+            /** @description Who answers for the topic; null when no Responsibility matched. */
+            answers_for?: components["schemas"]["RouteAnswersFor"] | null;
+            backup?: components["schemas"]["RouteBackup"] | null;
+            /** @description An agent you may run that can take it now; null when none fits. */
+            can_do_now?: components["schemas"]["RouteCanDoNow"] | null;
+            /**
+             * Escalation
+             * @description Up to three active people up the manager line, hidden people left out.
+             */
+            escalation?: components["schemas"]["app__api__people_models__PersonRefOut"][];
+            /**
+             * Near
+             * @description With no matching Responsibility: people whose title or unit matched, so the answer can say it does not know.
+             */
+            near?: components["schemas"]["RouteNear"][];
+            /**
+             * Sources
+             * @description Where each fact comes from, by the key it answers.
+             */
+            sources?: {
+                [key: string]: string;
+            };
+            /** Topic */
+            topic: string;
         };
         /**
          * DirectoryRowIn
@@ -78446,6 +78503,17 @@ export interface components {
             /** Unit Path */
             unit_path?: string[] | null;
         };
+        /** PersonColleagueOut */
+        PersonColleagueOut: {
+            /** Email */
+            email: string;
+            /** Name */
+            name?: string | null;
+            /** Title */
+            title?: string | null;
+            /** User Id */
+            user_id?: string | null;
+        };
         /** PersonOut */
         PersonOut: {
             /** Email */
@@ -82616,6 +82684,34 @@ export interface components {
             /** Secret */
             secret?: string | null;
         };
+        /** RouteAnswersFor */
+        RouteAnswersFor: {
+            person: components["schemas"]["app__api__people_models__PersonRefOut"];
+            source: components["schemas"]["RouteSource"];
+            /** Title */
+            title?: string | null;
+            /**
+             * Why
+             * @description The Responsibility that matched, as `Responsibility: <line>`.
+             */
+            why: string;
+        };
+        /** RouteBackup */
+        RouteBackup: {
+            /**
+             * After Hours
+             * @description Working hours without an answer before a question goes to this person.
+             */
+            after_hours: number;
+            person: components["schemas"]["app__api__people_models__PersonRefOut"];
+        };
+        /** RouteCanDoNow */
+        RouteCanDoNow: {
+            /** @description The person accountable for that agent. */
+            accountable: components["schemas"]["app__api__people_models__PersonRefOut"];
+            /** @description A ready agent you may run. */
+            agent: components["schemas"]["AgentRefOut"];
+        };
         /** RouteCompareBody */
         RouteCompareBody: {
             /**
@@ -82710,6 +82806,28 @@ export interface components {
             job_id: string | null;
             /** Started */
             started: boolean;
+        };
+        /** RouteNear */
+        RouteNear: {
+            person: components["schemas"]["app__api__people_models__PersonRefOut"];
+            /** Title */
+            title?: string | null;
+            /** Unit */
+            unit?: string | null;
+        };
+        /** RouteSource */
+        RouteSource: {
+            /**
+             * By
+             * @description Who wrote the line: the person themselves, in their Job Description.
+             * @constant
+             */
+            by: "self";
+            /**
+             * Updated At
+             * @description When their Job Description was last saved.
+             */
+            updated_at?: string | null;
         };
         /**
          * RubricBody
@@ -91008,6 +91126,10 @@ export interface components {
             asked_of?: string | null;
             /** Expires At */
             expires_at: string;
+            /** Handed To */
+            handed_to?: {
+                [key: string]: string | null;
+            }[] | null;
             /** Note */
             note?: string | null;
             /** Question */
@@ -147224,6 +147346,54 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReportingLines"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_route_api_directory_route_get: {
+        parameters: {
+            query: {
+                /** @description What you need handled, in a few words: an area, a task, a question. */
+                topic: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryRoute"];
                 };
             };
             /** @description Not authenticated */

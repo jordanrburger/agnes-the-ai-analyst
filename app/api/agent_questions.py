@@ -106,7 +106,7 @@ def answer_agent_question(
     body: AnswerBody,
     user: dict = Depends(require_human_credential),
 ) -> dict:
-    """Answer a question an agent asked you. Only the person the question was addressed to can answer, with their own sign-in or personal access token; an agent's or sandbox's credential is refused and any other person gets `404 question_not_found`. The question's state decides: an open question takes the answer (`accepted`) and its task continues; an expired one keeps the answer and shows it to the owner without reopening the task (`late`); an answered one ignores a second answer (`ignored`, `reason: already_answered`). The answer is shared with the agent's owner."""
+    """Answer a question an agent asked you. Only the person the question was addressed to, or a person it was handed over to when it stayed unanswered (the agent's backup, then the owner's manager line), can answer, with their own sign-in or personal access token; an agent's or sandbox's credential is refused and any other person gets `404 question_not_found`. The first answer counts and is recorded with who gave it. The question's state decides: an open question takes the answer (`accepted`) and its task continues; an expired one keeps the answer and shows it to the owner without reopening the task (`late`); an answered one ignores a second answer (`ignored`, `reason: already_answered`). The answer is shared with the agent's owner."""
     try:
         return questions.answer_question(question_id, user["id"], body.text)
     except TaskRefusal as exc:

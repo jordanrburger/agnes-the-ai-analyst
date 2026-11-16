@@ -18,6 +18,10 @@ class PersonRefOut(BaseModel):
     name: str | None = None
 
 
+class PersonColleagueOut(PersonRefOut):
+    title: str | None = None
+
+
 class AgentRefOut(BaseModel):
     id: str
     name: str
@@ -366,6 +370,55 @@ class CapabilityEvidenceAsk(BaseModel):
 
 class CapabilityEvidenceDecision(BaseModel):
     capability_id: str | None = None
+
+
+class RouteSource(BaseModel):
+    by: Literal["self"] = Field(description="Who wrote the line: the person themselves, in their Job Description.")
+    updated_at: datetime | None = Field(default=None, description="When their Job Description was last saved.")
+
+
+class RouteAnswersFor(BaseModel):
+    person: PersonRefOut
+    title: str | None = None
+    why: str = Field(description="The Responsibility that matched, as `Responsibility: <line>`.")
+    source: RouteSource
+
+
+class RouteCanDoNow(BaseModel):
+    agent: AgentRefOut = Field(description="A ready agent you may run.")
+    accountable: PersonRefOut = Field(description="The person accountable for that agent.")
+
+
+class RouteBackup(BaseModel):
+    person: PersonRefOut
+    after_hours: int = Field(description="Working hours without an answer before a question goes to this person.")
+
+
+class RouteNear(BaseModel):
+    person: PersonRefOut
+    title: str | None = None
+    unit: str | None = None
+
+
+class DirectoryRoute(BaseModel):
+    topic: str
+    answers_for: RouteAnswersFor | None = Field(
+        default=None, description="Who answers for the topic; null when no Responsibility matched."
+    )
+    can_do_now: RouteCanDoNow | None = Field(
+        default=None, description="An agent you may run that can take it now; null when none fits."
+    )
+    backup: RouteBackup | None = None
+    escalation: list[PersonRefOut] = Field(
+        default_factory=list, description="Up to three active people up the manager line, hidden people left out."
+    )
+    sources: dict[str, str] = Field(
+        default_factory=dict, description="Where each fact comes from, by the key it answers."
+    )
+    near: list[RouteNear] = Field(
+        default_factory=list,
+        description="With no matching Responsibility: people whose title or unit matched, so the answer can say it does not know.",
+    )
 
 
 UnitNode.model_rebuild()

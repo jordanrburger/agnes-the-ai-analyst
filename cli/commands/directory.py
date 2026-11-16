@@ -89,6 +89,8 @@ def person(
         typer.echo(f"  reports to: {_card(body['manager'])}")
     for report in body.get("reports") or []:
         typer.echo(f"  direct report: {_card(report)}")
+    for colleague in body.get("colleagues") or []:
+        typer.echo(f"  same manager: {_card(colleague)}")
     _source()
 
 
@@ -222,6 +224,49 @@ def units(
         typer.echo(json.dumps(body, indent=2))
         return
     _tree(body.get("units") or [], 0)
+    _source()
+
+
+def _who(ref: dict | None) -> str:
+    return str((ref or {}).get("name") or (ref or {}).get("email") or "")
+
+
+@directory_app.command("route")
+def route(
+    topic: str = typer.Argument(..., help="What needs handling, in a few words"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """Show who handles a topic: who answers for it and why, an agent you may run for it, the backup and the line above.
+
+    The topic is matched against Responsibilities the way `agnes directory search` ranks them. When nothing
+    matches, the answer says so and lists people whose title or unit matched. The output ends with `source: server`.
+    """
+    resp = api_get("/api/directory/route", params={"topic": topic})
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    answers = body.get("answers_for")
+    if answers is None:
+        typer.echo(f"Nobody has a Responsibility matching {topic!r}.")
+        for near in body.get("near") or []:
+            typer.echo(f"  near: {_who(near['person'])}" + (f" · {near['title']}" if near.get("title") else ""))
+    else:
+        typer.echo(
+            f"Answers for it: {_who(answers['person'])}" + (f" · {answers['title']}" if answers.get("title") else "")
+        )
+        typer.echo(f"  {answers['why']}")
+    doing = body.get("can_do_now")
+    if doing:
+        typer.echo(f"Can do it now: agent {doing['agent']['name']} (accountable: {_who(doing['accountable'])})")
+    backup = body.get("backup")
+    if backup:
+        typer.echo(f"Backup: {_who(backup['person'])} after {backup['after_hours']} working hours without an answer")
+    line = body.get("escalation") or []
+    if line:
+        typer.echo("Escalation: " + " > ".join(_who(p) for p in line))
     _source()
 
 

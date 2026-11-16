@@ -5253,6 +5253,7 @@ CATALOG: dict[str, AuditEvent] = {
     "directory.reporting_lines_read": AuditEvent(
         "directory.reporting_lines_read", "read", "Someone read a part of the reporting lines tree."
     ),
+    "directory.route_read": AuditEvent("directory.route_read", "read", "Someone asked who handles a topic."),
     "directory.job_description_read": AuditEvent(
         "directory.job_description_read", "read", "Someone read their own Job Description."
     ),

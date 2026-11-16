@@ -1524,3 +1524,56 @@ class TestReportingLinesHighlights:
         assert "agent:ag_t" in nodes
         assert nodes["agent:ag_t"]["highlight_match"] is False
         assert body["highlight_total"] == 1
+
+
+class TestRouteAndColleagues:
+    def _write_stripe(self, client, headers):
+        r = client.put(
+            "/api/directory/me/job-description",
+            json={"text": "I close the books.", "responsibilities": [{"text": "Stripe reconciliation"}]},
+            headers=headers,
+        )
+        assert r.status_code == 200, r.text
+
+    def test_the_route_names_who_answers_the_agent_to_use_the_backup_and_the_line_above(
+        self, tmp_path, monkeypatch, pg_engine
+    ):
+        from src.repositories import agent_questions_repo, agents_repo
+
+        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+        _seed_directory(client, admin_token)
+        analyst = _auth(create_access_token("analyst1", "analyst@test.com"))
+        petra = _auth(create_access_token("petra1", "petra@test.com"))
+        self._write_stripe(client, analyst)
+        agents_repo().create(id="ag_stripe", owner_user_id="analyst1", name="Ledger", slug="ledger", status="ready")
+        agent_questions_repo().set_backup("ag_stripe", "petra1", added_by_user_id="analyst1", now=datetime.now(UTC))
+
+        theirs = client.get("/api/directory/route", params={"topic": "stripe"}, headers=petra).json()
+        assert theirs["answers_for"]["person"]["email"] == "analyst@test.com"
+        assert theirs["answers_for"]["why"] == "Responsibility: Stripe reconciliation"
+        assert theirs["answers_for"]["source"]["by"] == "self"
+        assert theirs["can_do_now"] is None
+        assert [p["email"] for p in theirs["escalation"]] == ["admin@test.com"]
+        assert theirs["backup"]["person"]["email"] == "petra@test.com"
+
+        own = client.get("/api/directory/route", params={"topic": "stripe"}, headers=analyst).json()
+        assert own["can_do_now"]["agent"]["id"] == "ag_stripe"
+        assert own["backup"]["person"]["email"] == "petra@test.com" and own["backup"]["after_hours"] == 4
+
+        unknown = client.get("/api/directory/route", params={"topic": "treasurer"}, headers=analyst).json()
+        assert unknown["answers_for"] is None
+        assert [n["person"]["email"] for n in unknown["near"]] == ["petra@test.com"]
+
+        _set_switches(tmp_path, people=False)
+        off = client.get("/api/directory/route", params={"topic": "stripe"}, headers=analyst)
+        assert (off.status_code, off.json()["detail"]["error"]) == (409, "people_disabled")
+
+    def test_a_card_lists_the_colleagues_with_the_same_manager(self, tmp_path, monkeypatch, pg_engine):
+        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+        _seed_directory(client, admin_token)
+        petra = _auth(create_access_token("petra1", "petra@test.com"))
+        card = client.get("/api/directory/person", headers=petra).json()
+        assert [c["email"] for c in card["colleagues"]] == ["analyst@test.com"]
+        assert card["colleagues"][0]["title"] == "Controller"
+        boss = client.get("/api/directory/person", params={"email": "admin@test.com"}, headers=petra).json()
+        assert boss["colleagues"] == []

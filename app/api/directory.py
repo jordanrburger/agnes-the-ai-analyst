@@ -12,6 +12,7 @@ from app.api.people_gate import acting_user_id, require_people, sees_private_age
 from app.api.people_models import (
     AgentRefOut,
     AlsoOwnsItem,
+    PersonColleagueOut,
     CapabilityOut,
     EscalationStepOut,
     PersonAgent,
@@ -25,7 +26,7 @@ from app.api.people_models import (
 from app.auth.dependencies import get_current_user
 from src.audit_helpers import log_safe
 from src.directory import resolve
-from src.people.cards import enrich
+from src.people.cards import colleagues_of, enrich
 from src.people.hidden import hidden_people, is_hidden
 from src.people.switch import people_enabled
 from src.repositories import RequiresPostgresBackend, directory_repo, use_pg
@@ -86,6 +87,10 @@ class DirectoryPerson(DirectoryPersonCard):
     )
     backup: PersonRefOut | None = Field(default=None, description="The backup of most of their agents.")
     escalation: list[EscalationStepOut] = Field(default_factory=list)
+    colleagues: list[PersonColleagueOut] = Field(
+        default_factory=list,
+        description="The people with the same manager, not the person: at most 20, active accounts only, members of `people.hidden_groups` left out.",
+    )
     also_owns: list[AlsoOwnsItem] = Field(default_factory=list)
     ask_agent: AgentRefOut | None = Field(
         default=None, description="A ready agent of theirs you may run through a group grant."
@@ -110,6 +115,7 @@ PEOPLE_ONLY_PERSON_FIELDS = frozenset(
         "helped_count",
         "backup",
         "escalation",
+        "colleagues",
         "also_owns",
         "ask_agent",
         "is_self",
@@ -206,6 +212,8 @@ def get_directory_person(
         found["reports"] = [r for r in found.get("reports") or [] if not is_hidden(r, hidden)]
         if isinstance(user, dict):
             found = enrich(found, user, admin=sees_private_agents(user))
+        else:
+            found["colleagues"] = colleagues_of(found, hidden)
     log_safe(
         user_id=(user or {}).get("id") if isinstance(user, dict) else None,
         action="directory.person_read",
