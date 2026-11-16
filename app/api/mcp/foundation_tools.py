@@ -6839,7 +6839,8 @@ def register_foundation_tools(
             # The repository's message IS the hint (command-ux.md) — surface
             # it as the tool error instead of the driver's QueryCanceled text.
             raise ValueError(str(exc)) from None
-        log_safe(
+        await asyncio.to_thread(
+            log_safe,
             user_id=identity_for_audit(scope.principal)[0],
             action="graph.search",
             params={"type": type, "result_count": len(result.get("subjects", [])), "limit": limit},
