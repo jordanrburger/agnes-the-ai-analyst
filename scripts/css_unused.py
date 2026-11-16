@@ -17,8 +17,7 @@ CONSUMER_ROOTS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("web/pages", (".json",)),
     ("web", (".html",)),
     ("app", (".py", ".html", ".md", ".json", ".txt")),
-    ("app/web/static/js", (".js", ".mjs")),
-    ("app/web/static/artifacts", (".js", ".mjs", ".html")),
+    ("app/web/static", (".js", ".mjs", ".html")),
     ("src", (".py", ".html")),
     ("services", (".py", ".html")),
     ("cli", (".py", ".html", ".md")),
@@ -30,9 +29,10 @@ TOKEN_READER_ROOTS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("web/src", (".css",)),
 )
 _NOT_CONSUMER = re.compile(
-    r"(\.test\.|\.spec\.|\.stories\.|/__tests__/|/node_modules/|/web/gates/|/static/spa/|/app/brand_assets/)"
+    r"(\.test\.|\.spec\.|\.stories\.|/__tests__/|/node_modules/|/web/gates/|/static/spa/|/static/vendor/|/app/brand_assets/)"
 )
 _PREFIX_MIN = 3
+TOKEN_VOCABULARY = frozenset({"color-scales.css", "color-roles.css"})
 
 _COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
 _CLASS_IN_SELECTOR = re.compile(r"\.(-?[A-Za-z_][\w-]*)")
@@ -172,7 +172,8 @@ def unused_classes(sheets: list[Path]) -> list[str]:
 def unused_tokens(sheets: list[Path]) -> list[str]:
     defined: set[str] = set()
     for sheet in sheets:
-        defined |= defined_tokens(sheet.read_text(encoding="utf-8"))
+        if sheet.name not in TOKEN_VOCABULARY:
+            defined |= defined_tokens(sheet.read_text(encoding="utf-8"))
     words = _words(_files(TOKEN_READER_ROOTS, set()), strip_token_defs=True)
     prefixes = tuple(p for p in _prefixes(words) if p.startswith("--ds-") and len(p) > len("--ds-"))
     return sorted(tok for tok in defined if not _named(tok, words, prefixes))
