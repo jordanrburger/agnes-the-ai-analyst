@@ -468,7 +468,7 @@ class LiveDataService:
                 "last_error": _TIME_BOUND_TEXT,
                 "verification": verified_metrics.evaluate(query, mode="shared", row=row, has_object=False, now=now),
             }
-        if include_rows:
+        if include_rows or query is not None and (query.metric is not None or query.certified is not None):
             payload = self._read_object(row.get("object_key"))
             readable = isinstance((payload or {}).get("rows"), list)
             has_object = readable and (
