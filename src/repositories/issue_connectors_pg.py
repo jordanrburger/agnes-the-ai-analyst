@@ -9,6 +9,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import IntegrityError
 
+from src.issue_answer_hold import OUTCOME_REPORTER_RESOLVED
 from src.repositories.issue_triage_pg import ANSWER_HELD_SQL, AUTOMATED_COMMENT_SQL
 
 _SETTABLE = frozenset(
@@ -436,11 +437,12 @@ class IssueConnectorsPgRepository:
                     "CASE WHEN r.status = 'resolved' THEN (SELECT NULLIF(x.name, '') FROM users x "
                     "WHERE x.id = r.resolved_by OR x.email = r.resolved_by LIMIT 1) END AS resolver_name, "
                     "CASE WHEN h.state = 'resolved' AND r.resolved_at <= h.ended_at THEN h.outcome END "
-                    "AS hold_resolved_outcome FROM issue_reports r "
+                    "AS hold_resolved_outcome, rc.author_kind AS reply_kind, rc.name AS reply_name "
+                    "FROM issue_reports r "
                     "LEFT JOIN users u ON u.id = r.created_by LEFT JOIN issue_triage t ON t.issue_id = r.id "
-                    "LEFT JOIN issue_answer_holds h ON h.issue_id = r.id WHERE r.id = ANY(:ids)"
+                    f"LEFT JOIN issue_answer_holds h ON h.issue_id = r.id {_RESOLVING_REPLY} WHERE r.id = ANY(:ids)"
                 ),
-                {"ids": list(issue_ids)},
+                {"ids": list(issue_ids), "reply_resolved": OUTCOME_REPORTER_RESOLVED},
             ).mappings()
             return {row["id"]: dict(row) for row in rows}
 
@@ -717,6 +719,13 @@ _POSTER_NAME = (
     "JOIN issue_connector_people p ON p.connector_id = pl.connector_id "
     "AND p.external_user_id = pl.reporter_external_user_id "
     "WHERE pl.issue_id = r.id AND pl.role = 'origin' LIMIT 1)"
+)
+_RESOLVING_REPLY = (
+    "LEFT JOIN LATERAL (SELECT c.author_kind, COALESCE(NULLIF(c.author_display_name, ''), "
+    "(SELECT NULLIF(a.name, '') FROM users a WHERE a.id = c.author_id), c.author_email) AS name "
+    "FROM issue_comments c WHERE h.state = 'resolved' AND h.outcome = :reply_resolved AND r.status = 'resolved' "
+    "AND c.issue_id = r.id AND c.author_kind IN ('reporter', 'participant') "
+    "AND c.created_at BETWEEN r.resolved_at AND h.ended_at ORDER BY c.created_at LIMIT 1) rc ON TRUE"
 )
 _REPORTER_NAME = f"COALESCE({_POSTER_NAME}, NULLIF(u.name, ''), r.created_by_email)"
 _EVENT_MOVE = "LEFT JOIN issue_responder_moves m ON e.kind = 'responder.changed' AND m.id = e.data ->> 'move_id'"

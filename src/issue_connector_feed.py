@@ -108,7 +108,11 @@ def _resolver(report: Mapping[str, Any], responders: Responders) -> dict[str, An
         return None
     outcome = report["hold_resolved_outcome"]
     if outcome is not None:
-        return {"name": report["reporter_name"], "kind": "reporter"} if outcome == OUTCOME_REPORTER_RESOLVED else None
+        if outcome != OUTCOME_REPORTER_RESOLVED:
+            return None
+        if report["reply_kind"] is None:
+            return {"name": report["reporter_name"], "kind": "reporter"}
+        return {"name": report["reply_name"], "kind": report["reply_kind"]}
     if report["resolved_by"]:
         return {"name": report["resolver_name"] or report["resolved_by"], "kind": "staff"}
     if report["external_resolved_by"]:

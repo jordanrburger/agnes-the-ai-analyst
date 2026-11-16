@@ -504,6 +504,27 @@ def test_a_connector_verdict_on_a_reply_decides_a_solved_hold(env, verdict):
         assert [e["type"] for e in fake.poll()].count("responder.changed") == 1
 
 
+def test_a_participants_thanks_names_the_participant_as_the_resolver(env):
+    fake, client = env["fake"], env["client"]
+    from app.auth.jwt import create_access_token
+    from src.repositories import users_repo
+
+    env["flags"]["issue_participants"] = True
+    users_repo().create(id="part1", email="part@test.com", name="Pat")
+    issue_id = fake.file(ANA, "Export fails").report_id
+    _solved(env, issue_id)
+    fake.poll()
+    path = f"/api/issues/{issue_id}"
+    added = client.post(f"{path}/participants", json={"email": "part@test.com"}, headers=env["admin"])
+    assert added.status_code in (200, 201), added.text
+    thanked = client.post(
+        f"{path}/comments", json={"body": "Thanks!"}, headers=auth(create_access_token("part1", "part@test.com"))
+    )
+    assert thanked.status_code == 201 and thanked.json()["author_kind"] == "participant", thanked.text
+    [status] = [e for e in fake.poll() if e["type"] == "status.changed"]
+    assert status["data"]["by"] == {"name": "Pat", "kind": "participant"}
+
+
 def test_a_verdict_is_refused_from_a_responder_and_without_a_waiting_hold(env):
     client, admin, fake = env["client"], env["admin"], env["fake"]
     path = f"/api/admin/issue-connectors/{env['connector']['id']}"
