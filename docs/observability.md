@@ -1351,7 +1351,10 @@ sample identically — see the table below.
 | `agnes_coordination_up` | Gauge | — | **Per-replica.** 1 if that replica's `coordination().ping()` succeeded at scrape time, else 0. | Don't sum — a fleet-wide health view wants `min()` (any replica down flags the fleet) or per-`replica` alerting, not a total. |
 | `agnes_coordination_backend_info` | Info | `backend` (`memory`\|`redis`) | Per-replica (identical across a healthy fleet) | Informational only — join against other series by label, don't aggregate. |
 | `agnes_readiness` | Gauge | — | **Per-replica.** Same value that replica's own `/readyz` reports. | `min()` for fleet-wide readiness (any not-ready replica should surface), or alert per-`replica`. |
-| `agnes_metrics_collector_errors_total` | Counter | `collector` | Per-replica | `sum() by (collector)` — additive; nonzero means a scrape-time collector (`jobs_queued`, `coordination`, `coordination_backend`, `readiness`) swallowed an exception instead of reporting — investigate, don't ignore. |
+| `agnes_sharepoint_content_stale_seconds` | Gauge | `connection_id` only, no `role`/`replica` | **Global.** Sampled at scrape time from `sp_drives` (`_SharePointSyncCollector` in `app/observability/metrics.py`): seconds since the least recently synced managed drive of the connection committed a content round (`content_synced_at`, else the walk's `delta_synced_at`). Present only while `sharepoint.enabled` is on and the read model is `document`. The 5-minute `sp-freshness-dispatch` polls every managed drive, so a healthy drive stays under about 10 minutes even when nothing changes; hours mean the content delta is not finishing. Shipped to Datadog as `agnes.sharepoint.content_stale_seconds`. | `max() by (connection_id)` |
+| `agnes_sharepoint_acl_stale_seconds` | Gauge | `connection_id` only | **Global.** Same, for the permission stream (`acl_read_at`): how long revoked access may not be applied. Present while `sharepoint.enabled` is on. Shipped as `agnes.sharepoint.acl_stale_seconds`. | `max() by (connection_id)` |
+| `agnes_sharepoint_crawl_stalled` | Gauge | `connection_id` only | **Global.** 1 when a running crawl of the connection, or one of its shards, is `stalled` by the same rule the admin UI uses (no checkpoint for `extraction.stall_after_s`, default 900 s), else 0. Absent while no crawl runs. A crawl that keeps its job lease but makes no progress shows here, because only progress writes `checkpoint_at`. Shipped as `agnes.sharepoint.crawl_stalled`. | `max() by (connection_id)` |
+| `agnes_metrics_collector_errors_total` | Counter | `collector` | Per-replica | `sum() by (collector)` — additive; nonzero means a scrape-time collector (`jobs_queued`, `coordination`, `coordination_backend`, `readiness`, `sharepoint_sync`) swallowed an exception instead of reporting — investigate, don't ignore. |
 | `agnes_chat_first_token_seconds` | Histogram | `engine` (`kai`\|`runner`), `surface` (`web`, `slack_dm`, `slack_thread`, `teams_dm`, `api`, else `other`), `turn` (`first`\|`subsequent`) | Per-replica, observed by the process that owns the chat session. Carries `role` but no `replica` label, like the other histograms, to keep the series count bounded. | `sum() by (...)` — additive. Seconds from the turn being opened (`ChatManager._open_turn`) to the first `token` frame of the answer, once per turn, measured at the frame's arrival from the engine, before it is broadcast. `turn="first"` is the first turn opened on a live session (the sandbox is already spawned by then, so its creation is not included; on the kai-agent engine the engine's own cold start is); a turn queued behind another starts its clock when it starts executing, not when it was sent. Buckets 0.5 s to 120 s, 1–5 s apart up to 30 s. Every turn that produces a token also logs its value once, at that token, rounded to the millisecond, as a JSON line with `event: chat_turn_start_latency` carrying `first_token_seconds`, `model_start_seconds` (null when the engine emits no thinking frame), `engine`, `surface`, `turn`, `session_id` and `turn_id`. |
 | `agnes_chat_model_start_seconds` | Histogram | same as above | Per-replica; `role` only, no `replica` label. | `sum() by (...)` — additive. Seconds from the turn being opened to the arrival of the first `activity` frame of kind `thinking`, once per turn. Only the kai-agent engine emits activity frames, so the series is absent for `engine="runner"`; the gap between this and `agnes_chat_first_token_seconds` is the model's own time to first token. |
 
@@ -1388,13 +1391,17 @@ Terraform change or VM recreate; without an agent the label is inert. The
 agent reaches the container over the compose `default` network
 (`%%host_agnes_default%%`, i.e. a compose project named `agnes`, as on every
 module VM under `/opt/agnes`), so no host port is needed behind Caddy. It keeps
-two groups of series, each its own check instance in the label:
+these series, in two check instances in the label:
 
 - the chat start-latency histograms, as `agnes.chat.first_token_seconds` and
   `agnes.chat.model_start_seconds` distributions plus their `.sum` and `.count`:
   `sum / count` is the exact mean, while percentiles are only as accurate as
   the bucket a value falls in, because the agent places each bucket's samples
   at about the bucket's lower bound;
+- the SharePoint sync gauges `agnes.sharepoint.content_stale_seconds`,
+  `agnes.sharepoint.acl_stale_seconds` and `agnes.sharepoint.crawl_stalled`,
+  tagged `connection_id`, in the same check instance as the chat histograms:
+  a few series per SharePoint connection, none on an instance without one;
 - the HTTP request series, as `agnes.http.request.duration.sum` and
   `agnes.http.request.duration.count` (tags `method`, `path_template`,
   `process_role`) and `agnes.http.requests.count` (the same plus `status`, 5xx
