@@ -263,6 +263,17 @@ def _line_node(node: dict, focus_id: str | None) -> str:
     return marker + " · ".join(parts)
 
 
+_LENSES = ("my_unit", "leads", "agents", "needs_fixing")
+
+
+def _error_code(resp) -> str | None:
+    try:
+        detail = resp.json().get("detail")
+    except (ValueError, AttributeError):
+        return None
+    return detail.get("error") if isinstance(detail, dict) else None
+
+
 _FIX_REASONS = {
     "manager_not_listed": "manager not in the directory",
     "manager_cycle": "manager loop",
@@ -301,6 +312,9 @@ def reporting_lines(
     tree; the output says how many have an account but are not in it. A branch whose people are not shown
     says how many sit below it; open it with --root and its email.
     """
+    if highlight and highlight not in _LENSES:
+        typer.echo("Error: --highlight takes my_unit, leads, agents or needs_fixing.", err=True)
+        raise typer.Exit(2)
     params: dict = {"depth": depth}
     if focus:
         params["focus"] = focus
@@ -319,7 +333,7 @@ def reporting_lines(
     if reveal_offset:
         params["reveal_offset"] = reveal_offset
     resp = api_get("/api/directory/reporting-lines", params=params)
-    if resp.status_code == 422 and root and focus:
+    if _error_code(resp) == "reporting_lines_focus_outside_root" and root and focus:
         typer.echo(
             f"{focus} is not under {root} in the reporting lines; leave out --root to open their line from the top.",
             err=True,

@@ -10,7 +10,7 @@ from src.people.hidden import hidden_people
 from src.people.place import accountability_for
 from src.directory.units import placed_unit, unit_branches
 from src.people import snapshot
-from src.people.search import _in_scope, _is_active, _visible_agents, accounts_by_email, agent_status
+from src.people.search import _in_scope, _visible_agents, accounts_preferring_active, agent_status
 from src.people.status import DEACTIVATED, NOT_REPORTED, not_reported_by_email, status_fields
 from src.people.text import fold
 from src.repositories import directory_repo, users_repo
@@ -76,8 +76,7 @@ class _Graph:
             return
         emails = [n[len(PERSON) :] for n in missing]
         rows = [u for u in users_repo().list_by_emails_ci(emails) if is_person(u)]
-        accounts = accounts_by_email([u for u in rows if _is_active(u)])
-        known = {**accounts_by_email(rows), **accounts}
+        known = accounts_preferring_active(rows)
         stale = not_reported_by_email(emails)
         photo_possible = _photo_possible(emails)
         for nid, email in zip(missing, emails, strict=True):
@@ -323,12 +322,13 @@ def _placed_paths(graph: _Graph, caller_email: str | None) -> tuple[dict[str, di
     return placed, scopes
 
 
-def _fix_reasons(graph: _Graph) -> dict[str, str]:
-    people = [nid for nid in graph.ids if nid.startswith(PERSON)]
+def _fix_reasons(graph: _Graph, within: set[str] | None) -> dict[str, str]:
+    people = [nid for nid in graph.ids if nid.startswith(PERSON) and (within is None or nid in within)]
     emails = [nid[len(PERSON) :] for nid in people]
-    rows = [u for u in users_repo().list_by_emails_ci(emails) if is_person(u)]
-    accounts = accounts_by_email(rows)
+    everyone = snapshot.load_many({"users": users_repo().list_all})["users"]
+    accounts = accounts_preferring_active([u for u in everyone if is_person(u)])
     stale = not_reported_by_email(emails)
+    managers = {normalize_email(manager) for manager, _name in graph.edges.values() if manager}
     found: dict[str, str] = {}
     for nid, email in zip(people, emails, strict=True):
         candidates: set[str] = set()
@@ -338,7 +338,7 @@ def _fix_reasons(graph: _Graph) -> dict[str, str]:
                 candidates.add(why)
             elif why == "manager_cycle":
                 candidates.add(why)
-            elif why == "no_manager" and not graph.children.get(nid):
+            elif why == "no_manager" and email not in managers:
                 candidates.add(why)
         status = status_fields(accounts.get(email), stale.get(email))["status"]
         if status in (DEACTIVATED, NOT_REPORTED):
@@ -348,6 +348,8 @@ def _fix_reasons(graph: _Graph) -> dict[str, str]:
                 found[nid] = reason
                 break
     for nid in graph.agents:
+        if within is not None and nid not in within:
+            continue
         if graph.parent.get(nid) is None and graph.reason.get(nid) == "accountable_not_listed":
             found[nid] = "accountable_not_listed"
     return found
@@ -358,6 +360,7 @@ def _highlight(
     highlight: str | None,
     unit: list[str] | None,
     caller_email: str | None,
+    within: set[str] | None = None,
 ) -> tuple[set[str], dict[str, str]]:
     reasons: dict[str, str] = {}
     if highlight is None and not unit:
@@ -380,7 +383,7 @@ def _highlight(
     elif highlight == "my_unit":
         matches = {nid for nid in graph.ids if nid.startswith(PERSON) and _in_scope(placed[nid], scopes)}
     elif highlight == "needs_fixing":
-        reasons = _fix_reasons(graph)
+        reasons = _fix_reasons(graph, within)
         matches = set(reasons)
     else:
         matches = {nid for nid in graph.ids if nid.startswith(PERSON)}
@@ -390,27 +393,35 @@ def _highlight(
     return matches, reasons
 
 
-def _count_below(graph: _Graph, starts: list[str], matches: set[str]) -> dict[str, int]:
+def _walk(graph: _Graph, starts: list[str]) -> list[str]:
     walk: list[str] = []
     stack = list(starts)
     while stack:
         nid = stack.pop()
         walk.append(nid)
         stack.extend(graph.children[nid])
+    return walk
+
+
+def _count_below(graph: _Graph, starts: list[str], matches: set[str]) -> dict[str, int]:
+    walk = _walk(graph, starts)
     below: dict[str, int] = {}
     for nid in reversed(walk):
         below[nid] = sum((1 if child in matches else 0) + below[child] for child in graph.children[nid])
     return below
 
 
-def _in_tree_order(graph: _Graph, starts: list[str], matches: set[str]) -> list[str]:
+def _in_tree_order(graph: _Graph, starts: list[str], matches: set[str], *, drawn: bool) -> list[str]:
+    if drawn:
+        graph.ensure(_walk(graph, starts))
     ordered: list[str] = []
     stack = list(reversed(starts))
     while stack:
         nid = stack.pop()
         if nid in matches:
             ordered.append(nid)
-        stack.extend(reversed(graph.children[nid]))
+        kids = graph.children[nid]
+        stack.extend(reversed(_sorted(graph, kids) if drawn else kids))
     return ordered
 
 
@@ -469,7 +480,8 @@ def reporting_lines(
         raise TreeNodeNotFound("root", root)
     if focus and (focus_id is None or focus_id not in graph.ids):
         raise TreeNodeNotFound("focus", focus)
-    matches, reasons = _highlight(graph, highlight, unit, normalize_email(user.get("email")) or None)
+    within = set(_walk(graph, [root_id])) if root_id else None
+    matches, reasons = _highlight(graph, highlight, unit, normalize_email(user.get("email")) or None, within)
     included: set[str] = set()
     if root_id:
         _measure(graph, [root_id], len(_chain(graph, root_id)) - 1)
@@ -511,7 +523,8 @@ def reporting_lines(
         expand(focus_id, 1)
     revealed = 0
     if reveal and matches:
-        for match in _in_tree_order(graph, scope, matches)[reveal_offset : reveal_offset + REVEAL_PAGE]:
+        drawn = highlight_total > REVEAL_PAGE
+        for match in _in_tree_order(graph, scope, matches, drawn=drawn)[reveal_offset : reveal_offset + REVEAL_PAGE]:
             chain = _chain(graph, match)
             if root_id:
                 chain = chain[chain.index(root_id) :]

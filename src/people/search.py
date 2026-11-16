@@ -43,6 +43,10 @@ def accounts_by_email(people: list[dict[str, Any]]) -> dict[str, dict[str, Any]]
     return found
 
 
+def accounts_preferring_active(people: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    return {**accounts_by_email(people), **accounts_by_email([u for u in people if _is_active(u)])}
+
+
 def agent_status(agent: dict[str, Any]) -> str:
     return "ready" if agent.get("status") == "ready" else "draft"
 

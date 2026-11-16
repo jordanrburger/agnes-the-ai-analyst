@@ -110,6 +110,21 @@ def test_a_person_who_is_not_active_carries_a_label_in_every_view_and_json_keeps
     assert raw["status"] == "not_reported" and raw["not_reported_by"] == "Okta"
 
 
+def test_reporting_lines_names_a_bad_lens_instead_of_blaming_the_root(monkeypatch):
+    invalid = Reply(422, {"detail": [{"loc": ["query", "highlight"], "msg": "Input should be 'my_unit'"}]})
+    out = _run(
+        monkeypatch,
+        "api_get",
+        invalid,
+        ["reporting-lines", "--highlight", "lead", "--root", "a@x.com", "--focus", "b@x.com"],
+    ).output
+    assert "not under" not in out
+    assert "my_unit, leads, agents or needs_fixing" in out
+    outside = Reply(422, {"detail": {"error": "reporting_lines_focus_outside_root", "message": "x"}})
+    out = _run(monkeypatch, "api_get", outside, ["reporting-lines", "--root", "a@x.com", "--focus", "b@x.com"]).output
+    assert "b@x.com is not under a@x.com" in out
+
+
 def test_reporting_lines_passes_the_lens_and_marks_matches(monkeypatch):
     body = {
         "nodes": [

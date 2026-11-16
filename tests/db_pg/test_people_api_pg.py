@@ -1448,6 +1448,56 @@ class TestReportingLinesHighlights:
         assert "person:petra@test.com" in nodes
         assert body["highlight_revealed"] == 1
 
+    def test_needs_fixing_ignores_agents_and_hidden_reports_and_prefers_the_active_account(
+        self, tmp_path, monkeypatch, pg_engine
+    ):
+        from datetime import UTC, datetime
+
+        from src.repositories import agents_repo, user_group_members_repo, user_groups_repo, users_repo
+
+        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+        _seed_directory(client, admin_token)
+        users = users_repo()
+        users.create(id="lone1", email="lone@test.com", name="Lone")
+        users.create(id="hid1", email="hid@test.com", name="Hid")
+        users.create(id="dupold", email="Dup@test.com", name="Dup")
+        users.update("dupold", active=False, deactivated_at=datetime.now(UTC))
+        users.create(id="dupnew", email="dup@test.com", name="Dup")
+        agents_repo().create(id="ag_lone", owner_user_id="lone1", name="L", slug="l", status="ready")
+        more = [
+            {"email": "lone@test.com"},
+            {"email": "boss@test.com"},
+            {"email": "hid@test.com", "manager_email": "boss@test.com"},
+            {"email": "dup@test.com", "manager_email": "admin@test.com"},
+        ]
+        assert _import(client, admin_token, more, source="it").status_code == 200
+        guests = user_groups_repo().create(name="Guests", description="External guests", created_by="test")
+        user_group_members_repo().add_member("hid1", guests["id"], source="admin", added_by="test")
+        _set_switches(tmp_path, sections={"people": {"hidden_groups": ["Guests"]}})
+
+        body, nodes = self._lines(client, admin_token, depth=1, highlight="needs_fixing", include_agents="true")
+        reasons = {i: n["fix_reason"] for i, n in nodes.items() if n["highlight_match"]}
+        assert reasons == {"person:lone@test.com": "no_manager"}
+        assert body["highlight_total"] == 1
+
+    def test_reveal_opens_matches_in_the_order_the_chart_draws_them(self, tmp_path, monkeypatch, pg_engine):
+        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+        _seed_directory(client, admin_token)
+        more = [
+            {"email": "amy@test.com", "name": "Zoe Amy", "manager_email": "admin@test.com"},
+            {"email": "zed@test.com", "name": "Aaron Zed", "manager_email": "admin@test.com"},
+            {"email": "ar@test.com", "manager_email": "amy@test.com"},
+            {"email": "zr@test.com", "manager_email": "zed@test.com"},
+        ]
+        assert _import(client, admin_token, more, source="it").status_code == 200
+        monkeypatch.setattr("src.people.tree.REVEAL_PAGE", 1)
+        analyst = create_access_token("analyst1", "analyst@test.com")
+
+        body, nodes = self._lines(client, analyst, depth=0, highlight="leads", reveal="true", reveal_offset=1)
+        assert "person:zed@test.com" in nodes
+        assert "person:amy@test.com" not in nodes
+        assert body["highlight_revealed"] == 1
+
     def test_unit_lenses_match_the_list_for_ambiguous_units_and_count_only_people(
         self, tmp_path, monkeypatch, pg_engine
     ):
