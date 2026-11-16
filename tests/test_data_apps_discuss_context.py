@@ -26,7 +26,7 @@ class _Repo:
     def __init__(self, row):
         self.row = row
 
-    def get_by_slug(self, slug):
+    def get_by_slug(self, slug, include_trashed=False):
         return self.row if slug == self.row.get("slug") else None
 
 

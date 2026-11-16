@@ -59,6 +59,7 @@ from src.db_pg import Base
 
 ARTIFACT_VISIBILITIES: tuple[str, ...] = ("instance", "public")
 ARTIFACT_AUDIENCES: tuple[str, ...] = ("everyone", "shared")
+ARTIFACT_CONTENT_KINDS: tuple[str, ...] = ("document", "sheet")
 ARTIFACT_STATUSES: tuple[str, ...] = ("draft", "final", "trashed")
 HEAD_MODES: tuple[str, ...] = ("latest", "pinned")
 VERSION_STATES: tuple[str, ...] = ("reserved", "live")
@@ -181,9 +182,11 @@ class Artifact(Base):
     # Validated by ``ArtifactsService.update_settings``, offered as one-click
     # chips on the Ask page and in a Discuss conversation.
     chat_suggested_questions: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
+    live_cursors: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     cover_key: Mapped[str | None] = mapped_column(Text, nullable=True)
     cover_sha256: Mapped[str | None] = mapped_column(String, nullable=True)
     cover_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    content_kind: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'document'"))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
@@ -234,6 +237,7 @@ class Artifact(Base):
             postgresql_where=text("import_digest IS NOT NULL AND (import_state IS NULL OR import_state = 'importing')"),
         ),
         CheckConstraint("presentation IN ('off', 'available', 'start')", name="ck_artifacts_presentation"),
+        CheckConstraint("content_kind IN ('document', 'sheet')", name="ck_artifacts_content_kind"),
         CheckConstraint(
             "expiry_reminder_days IS NULL OR (expiry_reminder_days >= 0 AND expiry_reminder_days <= 365)",
             name="ck_artifacts_expiry_reminder_days",
@@ -257,6 +261,8 @@ class ArtifactVersion(Base):
     source_key: Mapped[str | None] = mapped_column(Text, nullable=True)
     html_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
     source_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    workbook_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    workbook_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
     html_sha256: Mapped[str | None] = mapped_column(String, nullable=True)
     design_system_ref: Mapped[str | None] = mapped_column(String, nullable=True)
     design_system_ref_state: Mapped[str | None] = mapped_column(String, nullable=True)
@@ -417,6 +423,9 @@ class ArtifactCommentThread(Base):
     body: Mapped[str] = mapped_column(Text, nullable=False)
     origin: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'comment'"))
     author_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    author_guest_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("artifact_guests.id", ondelete="SET NULL"), nullable=True
+    )
     status: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'open'"))
     addressed_in_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
     status_note: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -446,6 +455,7 @@ class ArtifactCommentThread(Base):
         CheckConstraint(
             "(status = 'addressed') = (addressed_in_version IS NOT NULL)", name="ck_pub_comment_threads_addressed"
         ),
+        CheckConstraint("author_user_id IS NULL OR author_guest_id IS NULL", name="ck_pub_comment_threads_one_author"),
     )
 
 
@@ -458,6 +468,9 @@ class ArtifactCommentReply(Base):
     )
     body: Mapped[str] = mapped_column(Text, nullable=False)
     author_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    author_guest_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("artifact_guests.id", ondelete="SET NULL"), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
@@ -466,7 +479,10 @@ class ArtifactCommentReply(Base):
     imported_created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     imported_original_id: Mapped[str | None] = mapped_column(Text, nullable=True)
 
-    __table_args__ = (Index("ix_pub_comment_replies_thread", "thread_id"),)
+    __table_args__ = (
+        Index("ix_pub_comment_replies_thread", "thread_id"),
+        CheckConstraint("author_user_id IS NULL OR author_guest_id IS NULL", name="ck_pub_comment_replies_one_author"),
+    )
 
 
 class ArtifactCommentMention(Base):
@@ -658,6 +674,9 @@ class ArtifactRead(Base):
     #: index over it is what makes the per-window dedup hold under concurrent
     #: serves; NULL on rows written before it existed.
     window_bucket: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    guest_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("artifact_guests.id", ondelete="CASCADE"), nullable=True
+    )
 
     __table_args__ = (
         Index("ix_artifact_reads_pub_read_at", "artifact_id", text("read_at DESC")),
@@ -665,10 +684,12 @@ class ArtifactRead(Base):
             "ux_artifact_reads_window",
             "artifact_id",
             text("COALESCE(user_id, '')"),
+            text("COALESCE(guest_id, '')"),
             "anonymous",
             "window_bucket",
             unique=True,
         ),
+        CheckConstraint("user_id IS NULL OR guest_id IS NULL", name="ck_artifact_reads_one_reader"),
     )
 
 
@@ -1510,7 +1531,10 @@ class ArtifactAssetRef(Base):
             name="fk_artifact_asset_refs_asset",
             ondelete="CASCADE",
         ),
-        CheckConstraint("holder_kind IN ('revision', 'working_copy')", name="ck_artifact_asset_refs_holder"),
+        CheckConstraint(
+            "holder_kind IN ('revision', 'working_copy', 'comment_thread', 'comment_reply')",
+            name="ck_artifact_asset_refs_holder",
+        ),
     )
     artifact_id: Mapped[str] = mapped_column(Text, primary_key=True)
     sha256: Mapped[str] = mapped_column(Text, primary_key=True)
@@ -1654,6 +1678,50 @@ class ArtifactAgentContentGrant(Base):
     agent_id: Mapped[str] = mapped_column(String, ForeignKey("agents.id", ondelete="CASCADE"), primary_key=True)
     granted_by: Mapped[str] = mapped_column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+
+
+class ArtifactAccessEnd(Base):
+    __tablename__ = "artifact_access_ends"
+    __table_args__ = (
+        CheckConstraint(
+            "target_kind IN ('public_link', 'everyone', 'group', 'user')", name="ck_artifact_access_ends_kind"
+        ),
+        CheckConstraint(
+            "(target_kind IN ('public_link', 'everyone')) = (target_id = '')", name="ck_artifact_access_ends_target"
+        ),
+        CheckConstraint(
+            "ends_at > '-infinity'::timestamptz AND ends_at < 'infinity'::timestamptz",
+            name="ck_artifact_access_ends_finite",
+        ),
+        Index("ix_artifact_access_ends_ends_at", "ends_at"),
+    )
+    artifact_id: Mapped[str] = mapped_column(String, ForeignKey("artifacts.id", ondelete="CASCADE"), primary_key=True)
+    target_kind: Mapped[str] = mapped_column(String, primary_key=True)
+    target_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    schedule_id: Mapped[str] = mapped_column(PG_UUID(as_uuid=False), nullable=False)
+    set_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    set_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    ended_recorded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reminded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class ArtifactRecentOpen(Base):
+    __tablename__ = "artifact_recent_opens"
+    __table_args__ = (
+        CheckConstraint("char_length(title_seen) <= 300", name="ck_artifact_recent_opens_title_len"),
+        Index("ix_artifact_recent_opens_user_time", "user_id", "last_opened_at", "artifact_id"),
+        Index("ix_artifact_recent_opens_time", "last_opened_at"),
+        Index("ix_artifact_recent_opens_artifact", "artifact_id"),
+    )
+    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    artifact_id: Mapped[str] = mapped_column(String, ForeignKey("artifacts.id", ondelete="CASCADE"), primary_key=True)
+    last_opened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    title_seen: Mapped[str] = mapped_column(Text, nullable=False)
+    opened_share_id: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 for _table, _statements in (

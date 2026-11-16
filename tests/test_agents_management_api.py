@@ -287,6 +287,33 @@ def test_put_updates_whitelisted_fields(mgmt_client):
     assert body["model"] == "claude-x"
 
 
+def test_put_assigns_and_unassigns_the_agents_computer(mgmt_client, selected_agent_id, monkeypatch):
+    from src.computers import service
+    from tests.test_computers_service import FakeClient, FakeRepo
+
+    repo = FakeRepo()
+    monkeypatch.setattr("src.computers.config.switch_value", lambda name: name == "computers")
+    monkeypatch.setattr("src.repositories.computers_repo", lambda: repo)
+    monkeypatch.setattr(service, "computers_repo", lambda: repo)
+    monkeypatch.setattr(service, "write_audit", lambda **kw: None)
+    mine = repo.create("owner1", "Shared", "container", "agnes-computer/1", 2, 4096, 20, False)
+    theirs = repo.create("other1", "Theirs", "container", "agnes-computer/1", 2, 4096, 20, False)
+    url = f"/api/v1/agents/{selected_agent_id}"
+    refused = mgmt_client.put(url, json={"computer": theirs["id"]})
+    assert refused.status_code == 403 and refused.json()["detail"]["code"] == "scope_item_not_accessible"
+    assigned = mgmt_client.put(url, json={"computer": mine["id"]})
+    assert assigned.status_code == 200, assigned.text
+    assert assigned.json()["computer"] == mine["id"]
+    assert repo.assignment(selected_agent_id)["computer_id"] == mine["id"]
+    cleared = mgmt_client.put(url, json={"computer": ""})
+    assert cleared.status_code == 200 and cleared.json()["computer"] is None
+    assert repo.assignment(selected_agent_id) is None
+    monkeypatch.setattr(service, "runner_client", FakeClient)
+    renamed = mgmt_client.put(url, json={"name": "Invoice Watch", "computer": "own"})
+    assert renamed.status_code == 200, renamed.text
+    assert repo.get(renamed.json()["computer"])["name"] == "Invoice Watch"
+
+
 # ---------------------------------------------------------------------------
 # PUT — mode-value validation
 # ---------------------------------------------------------------------------
@@ -728,6 +755,22 @@ def test_admin_can_get_foreign_agent(mgmt_env):
     assert card["management"]["delete"]["reason"] == "not_owner"
 
 
+def test_admin_with_paused_elevation_reads_a_foreign_agent_like_anyone_else(mgmt_env):
+    from app.auth.elevation import ELEVATION_COOKIE, PAUSED
+
+    client = mgmt_env["client"]
+    created = client.post(
+        "/api/v1/agents", json={"name": "Mine", "slug": "paused-admin"}, headers=_auth(mgmt_env["owner"]["token"])
+    ).json()
+    path = f"/api/v1/agents/{created['id']}"
+    admin = _auth(mgmt_env["admin"]["token"])
+    stranger = client.get(path, headers=_auth(mgmt_env["other"]["token"]))
+    paused = client.get(path, headers={**admin, "Cookie": f"{ELEVATION_COOKIE}={PAUSED}"})
+    assert stranger.status_code == 404
+    assert (paused.status_code, paused.json()) == (stranger.status_code, stranger.json())
+    assert client.get(path, headers=admin).status_code == 200
+
+
 def test_admin_cannot_post_tokens_for_foreign_agent(mgmt_env):
     from src.repositories import agents_repo
 
@@ -1036,6 +1079,13 @@ def test_a_connector_edits_content_but_not_spending(mgmt_env, selected_agent_id,
     assert foreign.status_code == 404
     row = agents_repo().get_by_id(selected_agent_id)
     assert (row["tone"], row["token_budget_monthly"]) == ("Friendly", None)
+    agents_repo().update(selected_agent_id, tables_mode="all")
+    owned_before = len(agents_repo().list_for_user(mgmt_env["owner"]["id"]))
+    for stack_token in (token, _user_pat(mgmt_env, "stack")):
+        wide_copy = mgmt_env["client"].post(f"{url}/duplicate", headers=_auth(stack_token))
+        assert wide_copy.status_code == 403, wide_copy.text
+        assert wide_copy.json()["detail"]["fields"] == ["tables_mode"]
+    assert len(agents_repo().list_for_user(mgmt_env["owner"]["id"])) == owned_before
 
 
 def test_an_agent_gets_no_plugin_its_creator_cannot_use(mgmt_env, selected_agent_id, chat_setup_on):

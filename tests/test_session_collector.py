@@ -1,6 +1,5 @@
 """Tests for session_collector.collector."""
 
-from pathlib import Path
 
 import pytest
 

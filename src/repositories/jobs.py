@@ -247,6 +247,9 @@ class JobsRepository:
                 ).fetchone()
                 existing_row = self._row_to_dict(existing)
                 if existing_row is not None:
+                    if existing_row["status"] == "queued" and existing_row["priority"] < priority:
+                        self.conn.execute("UPDATE jobs SET priority = ? WHERE id = ?", [priority, existing_row["id"]])
+                        existing_row["priority"] = priority
                     existing_row["deduped"] = True
                     return existing_row
 
@@ -627,6 +630,21 @@ class JobsRepository:
                 [run_after, None if payload is None else json.dumps(payload), job_id, lease_token],
             ).fetchall()
             return bool(mutated)
+
+    def prune_finished(self, *, before: datetime, limit: int, keep_kinds: Sequence[str]) -> int:
+        with _JOBS_LOCK:
+            return len(
+                self.conn.execute(
+                    """DELETE FROM jobs WHERE id IN (
+                           SELECT id FROM jobs
+                           WHERE status IN ('done', 'failed') AND finished_at < ?
+                             AND NOT list_contains(?::VARCHAR[], kind)
+                           LIMIT ?
+                       )
+                       RETURNING id""",
+                    [before, list(keep_kinds), limit],
+                ).fetchall()
+            )
 
     def cancel(self, job_id: str, *, error: str = "cancelled_by_admin") -> bool:
         """Force-finalize a ``queued``/``running`` job to ``'failed'`` —

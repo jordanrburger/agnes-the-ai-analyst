@@ -12,6 +12,7 @@ import {
   COUNT_COLUMNS,
   counts,
   JUDGEMENT_COLUMNS,
+  REVIEWER_JUDGEMENT_COLUMNS,
   signalCounts,
   slice,
   STAGE_COLUMNS,
@@ -218,7 +219,7 @@ function HealthRoute() {
             title="Reviewer judgement"
             query={slice(pipeline, (d) => d.judgement)}
             body={{
-              columns: JUDGEMENT_COLUMNS,
+              columns: data?.honest_numbers ? REVIEWER_JUDGEMENT_COLUMNS : JUDGEMENT_COLUMNS,
               rowKey: (row) => row.signal_kind,
               messages: {
                 loading: 'Loading reviewer judgement',

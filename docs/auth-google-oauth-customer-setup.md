@@ -132,3 +132,10 @@ Then walk all three refusals, because they fail in different places:
   RBAC is admin-assigned at `/admin/access`. Do not set
   `AGNES_GOOGLE_GROUP_PREFIX` unless the prefix gate is meant — it turns
   group membership into a login condition.
+  The keyless path works only on Google Cloud. An instance elsewhere can use
+  the admin-managed Google source with a service-account JSON key held in the
+  vault (rollout switch `google_group_source`, off by default; see
+  [`auth-group-sources.md`](auth-group-sources.md#google-workspace)). The
+  customer's Workspace admin then creates the key and the same delegation
+  entry (scope `admin.directory.group.readonly`) instead of granting the
+  VM's service account.

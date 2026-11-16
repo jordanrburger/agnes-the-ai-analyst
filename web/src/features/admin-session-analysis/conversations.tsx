@@ -420,13 +420,19 @@ function conversationColumns(search: SaSearch): Column<FacetRow>[] {
   ]
 }
 
-export function useConversations(client: SessionAnalysisApi, search: SaSearch, hierarchy: boolean) {
+export function useConversations(
+  client: SessionAnalysisApi,
+  search: SaSearch,
+  hierarchy: boolean,
+  enabled = true,
+) {
   const key = JSON.stringify([filterKey(search), hierarchy])
   const offset = search.thread ? 0 : pageOffset(search, PAGE_SIZE)
   const query = useQuery({
     queryKey: ['admin-session-analysis', 'facets', key, offset],
     queryFn: () => client.facets(conversationQuery(search, offset, PAGE_SIZE, hierarchy)),
     placeholderData: keepPreviousData,
+    enabled,
   })
   return { query, page: search.page ?? 1, hierarchy }
 }

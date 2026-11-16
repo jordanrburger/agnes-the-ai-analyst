@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import { useState } from 'react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
@@ -55,8 +55,11 @@ describe('ResourcePicker', () => {
     const user = userEvent.setup()
     const { onSubmit } = picker()
     await user.click(screen.getByRole('checkbox', { name: /Orders/ }))
+    await user.type(screen.getByRole('searchbox'), 'SQL')
     await user.click(screen.getByRole('checkbox', { name: /SQL helper/ }))
-    expect(screen.getByRole('group', { name: 'Chosen' })).toHaveTextContent('OrdersSQL helper')
+    const nav = within(screen.getByRole('navigation', { name: 'Kind' }))
+    await user.click(nav.getByRole('button', { name: /Selected/ }))
+    expect(screen.getAllByRole('checkbox')).toHaveLength(2)
     await user.click(screen.getByRole('button', { name: 'Grant 2' }))
     expect(onSubmit).toHaveBeenCalledWith([
       expect.objectContaining({ id: 'orders' }),
@@ -66,14 +69,16 @@ describe('ResourcePicker', () => {
 
   it('refuses an unavailable item and names why', () => {
     picker({ unavailable: (item) => (item.id === 'leads' ? 'Already granted' : null) })
-    expect(screen.getByRole('checkbox', { name: /Leads/ })).toBeDisabled()
+    expect(screen.queryByRole('checkbox', { name: /Leads/ })).not.toBeInTheDocument()
+    expect(screen.getByText(/Already granted/)).toBeInTheDocument()
   })
 
   it('searches a server-only kind once two letters are typed and keeps the dialog on a failed save', async () => {
     const user = userEvent.setup()
     const onSubmit = vi.fn().mockRejectedValue(new Error('Grant refused'))
     picker({ onSubmit })
-    await user.click(screen.getByRole('radio', { name: /Files/ }))
+    await user.click(screen.getByRole('combobox', { name: 'Kind' }))
+    await user.click(await screen.findByRole('option', { name: /Files/ }))
     await user.type(screen.getByRole('searchbox'), 'plan')
     await user.click(await screen.findByRole('checkbox', { name: /Plan\.pdf/ }))
     await user.click(screen.getByRole('button', { name: 'Grant 1' }))

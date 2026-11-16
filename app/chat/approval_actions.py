@@ -38,6 +38,8 @@ import re
 from collections.abc import Callable
 from typing import Any
 
+from pydantic import TypeAdapter, ValidationError
+
 logger = logging.getLogger(__name__)
 
 #: Header copy for an action card, replacing the engine's "This tool is not
@@ -115,6 +117,24 @@ def _yes_no(value: Any) -> str | None:
     if isinstance(value, bool):
         return "Yes" if value else "No"
     return None
+
+
+def _as_bool(value: Any) -> bool | None:
+    if value is None:
+        return None
+    try:
+        return TypeAdapter(bool).validate_python(value)
+    except ValidationError:
+        return None
+
+
+def _as_int(value: Any) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return TypeAdapter(int).validate_python(value)
+    except ValidationError:
+        return None
 
 
 def _list(value: Any) -> list[str]:
@@ -341,10 +361,15 @@ def _group_label(ctx: _Ctx, ref: Any) -> str | None:
         try:
             from app.auth.access import is_user_admin
             from app.services.library_sharing import share_targets
+            from src.group_refs import AmbiguousGroup, match_group
 
-            for t in share_targets(uid, is_admin=is_user_admin(uid)):
-                if t.id == ref or (t.name or "").lower() == ref.lower():
-                    return _bounded(t.name or ref)
+            targets = {t.id: t for t in share_targets(uid, is_admin=is_user_admin(uid))}
+            try:
+                match = match_group(ref, [t.as_dict() for t in targets.values()])
+            except AmbiguousGroup:
+                return _bounded(ref)
+            if match in targets:
+                return _bounded(targets[match].name or ref)
         except Exception:
             logger.debug("action approval preview: group lookup failed", exc_info=True)
     return _bounded(ref)
@@ -383,6 +408,12 @@ def _version_suffix(ctx: _Ctx, name: str) -> None:
 # "Also sets" fallback skips exactly those.
 
 
+def _access_end(value: Any) -> str | None:
+    if value is None or (isinstance(value, str) and value.strip().lower() == "none"):
+        return "No end date"
+    return _str(value)
+
+
 def _share(ctx: _Ctx) -> None:
     _resolve(ctx)
     raw_group = ctx.get("group_id")
@@ -392,24 +423,41 @@ def _share(ctx: _Ctx) -> None:
         everyone = True
     people = _list(ctx.get("users"))
     level = ctx.get("level")
-    role = "Reader" if level is None else _pick(_ROLE, level)
-    ctx.strong("share")
-    ctx.text(" ")
-    ctx.target()
+    end_only = level is None and ctx.has("ends_at")
+    role = None if end_only else "Reader" if level is None else _pick(_ROLE, level)
     who = []
     if group:
         who.append("everyone signed in" if everyone else group)
     if people:
         who.append(people[0] if len(people) == 1 else f"{len(people)} people")
-    if who:
-        ctx.text(" with " + " and ".join(who))
-    if role:
-        ctx.text(f" as {role}")
+    if end_only:
+        ctx.strong("set when access")
+        ctx.text(" to ")
+        ctx.target()
+        ctx.text(" ends")
+        if who:
+            ctx.text(" for " + " and ".join(who))
+    else:
+        ctx.strong("share")
+        ctx.text(" ")
+        ctx.target()
+        if who:
+            ctx.text(" with " + " and ".join(who))
+        if role:
+            ctx.text(f" as {role}")
     ctx.fact("Group", "Everyone signed in" if everyone else group)
     ctx.fact("People", _names(people) if people else None)
-    ctx.fact("Role", _pick(_ROLE_MEANING, role) if role else _raw(level))
-    if everyone:
+    if not end_only:
+        ctx.fact("Role", _pick(_ROLE_MEANING, role) if role else _raw(level))
+    elif people or (group and not everyone):
+        ctx.note("People or groups named who cannot open it yet get Reader access.")
+    if ctx.has("ends_at"):
+        ends_at = ctx.get("ends_at")
+        ctx.fact("Access ends", _access_end(ends_at) or _raw(ends_at))
+    if everyone and not end_only:
         ctx.warn("Everyone signed in will be able to open it.")
+    elif everyone and _access_end(ctx.args.get("ends_at")) == "No end date":
+        ctx.warn("Everyone signed in keeps access with no end date.")
     if not group and not people:
         ctx.refuse("it names nobody to share with")
 
@@ -525,6 +573,7 @@ _READER_MENU = {
     "present": "Present",
     "versions": "Versions",
     "markdown": "Markdown export",
+    "xlsx": "xlsx download",
     "chat": "Chat",
     "copy_for_ai": "Copy for AI",
     "about": "About",
@@ -565,12 +614,15 @@ _SETTINGS: list[tuple[str, str, Callable[[Any], str | None]]] = [
         ),
     ),
     ("readership_enabled", "Record who opens it", _on_off),
+    ("live_cursors", "Live cursors", _on_off),
     (
         "presentation",
         "Presentation mode",
         lambda v: _pick({"off": "Off", "available": "Available", "start": "Opens straight into presentation"}, v),
     ),
     ("expires_at", "Valid until", lambda v: "No date" if v == "none" else _str(v)),
+    ("everyone_ends_at", "Access for Everyone ends", _access_end),
+    ("public_link_ends_at", "Public link works until", _access_end),
     (
         "expiry_reminder_days",
         "Expiry reminder",
@@ -618,29 +670,37 @@ _DATA_MODE = {
 }
 
 
+_DATA_SETTING_NAMES = (
+    "data_mode",
+    "data_identity_user_id",
+    "refresh_min_interval_s",
+    "remote_allowed",
+    "public_snapshot_allowed",
+)
+
+
 def _data_settings(ctx: _Ctx) -> None:
     _resolve(ctx)
-    names = (
-        "data_mode",
-        "data_identity_user_id",
-        "refresh_min_interval_s",
-        "remote_allowed",
-        "public_snapshot_allowed",
-    )
-    changing = any(ctx.has(n) for n in names)
+    changing = any(ctx.has(n) for n in _DATA_SETTING_NAMES)
     ctx.strong("change the live-data settings" if changing else "read the live-data settings")
     ctx.text(" of ")
     ctx.target()
-    mode = ctx.get("data_mode")
+    _data_settings_facts(ctx, ctx.get, "Live data")
+
+
+def _data_settings_facts(ctx: _Ctx, get: Callable[[str], Any], mode_label: str) -> None:
+    mode = get("data_mode")
     if mode is not None:
-        ctx.fact("Live data", _pick(_DATA_MODE, mode) or _raw(mode))
-    ctx.fact("Queries run as", _user_label(ctx, ctx.get("data_identity_user_id")))
-    interval = _int(ctx.get("refresh_min_interval_s"))
+        ctx.fact(mode_label, _pick(_DATA_MODE, mode) or _raw(mode))
+    ctx.fact("Queries run as", _user_label(ctx, get("data_identity_user_id")))
+    interval = _as_int(get("refresh_min_interval_s"))
     if interval is not None:
         ctx.fact("Minimum time between refreshes", _duration(interval))
-    ctx.fact("May query tables that aren't stored on this server", _yes_no(ctx.get("remote_allowed")))
-    ctx.fact("People on the public link see the data", _yes_no(ctx.get("public_snapshot_allowed")))
-    if ctx.args.get("public_snapshot_allowed") is True:
+    remote = _as_bool(get("remote_allowed"))
+    ctx.fact("May query tables that aren't stored on this server", None if remote is None else _yes_no(remote))
+    public = _as_bool(get("public_snapshot_allowed"))
+    ctx.fact("People on the public link see the data", None if public is None else _yes_no(public))
+    if public is True:
         ctx.warn("People who open the public link without signing in will see this data.")
 
 
@@ -862,10 +922,32 @@ def _access_request(ctx: _Ctx, request_id: Any) -> tuple[dict | None, dict | Non
         return None, None, None
 
 
+_REQUEST_ROLES = {
+    "reader": ("Reader", "They can open and read it; nobody else's access changes."),
+    "commenter": ("Commenter", "They can read and comment on it; nobody else's access changes."),
+    "editor": (
+        "Editor",
+        "They can publish new versions and change its settings; nobody else's access changes.",
+    ),
+}
+
+
+def _quick_share_enabled() -> bool:
+    try:
+        from src.artifacts.access_requests import quick_share_enabled
+
+        return quick_share_enabled()
+    except Exception:
+        logger.debug("action approval preview: quick share switch lookup failed", exc_info=True)
+        return False
+
+
 def _access_request_decide(ctx: _Ctx) -> None:
     from app.chat import approval_preview as ap
 
     decision = ctx.get("decision")
+    role_arg = ctx.get("role")
+    role, role_note = _REQUEST_ROLES.get(role_arg if isinstance(role_arg, str) else "", _REQUEST_ROLES["reader"])
     row, artifact, requester = _access_request(ctx, ctx.get("request_id"))
     if artifact:
         ctx.artifact, ctx.readable = artifact, True
@@ -876,7 +958,7 @@ def _access_request_decide(ctx: _Ctx) -> None:
         name, email = requester.get("name"), requester.get("email")
         who = f"{name} ({email})" if name and email else (name or email)
     if decision == "approve":
-        ctx.strong("give " + (str(who) if who else "the person who asked") + " Reader access")
+        ctx.strong("give " + (str(who) if who else "the person who asked") + f" {role} access")
         ctx.text(" to ")
     elif decision == "decline":
         ctx.strong("decline " + (f"the request from {who}" if who else "a request"))
@@ -887,10 +969,111 @@ def _access_request_decide(ctx: _Ctx) -> None:
     ctx.target()
     if row:
         ctx.fact("Their message", _str(row.get("message")))
+    if decision == "approve" and role != "Reader" and not _quick_share_enabled():
+        ctx.refuse(f"Only Reader can be given when answering a request here, so {role} will be refused.")
+    if decision != "approve" and isinstance(role_arg, str) and role_arg:
+        ctx.fact("Role", f"{role}, not given: only an approval gives a role")
     if decision == "approve":
-        ctx.note("They can open and read it; nobody else's access changes.")
+        ctx.note(role_note)
     elif decision == "decline":
         ctx.note("They are told the request was declined, without your name.")
+
+
+def _transfer_offer_row(ctx: _Ctx, transfer_id: Any, party: str) -> dict | None:
+    if not isinstance(transfer_id, str) or not transfer_id.strip() or not _user_id(ctx.user):
+        return None
+    try:
+        from src.artifacts import ownership_offers
+
+        row = ownership_offers._transfers().get(transfer_id.strip())
+        if not row or str(row[party]) != _user_id(ctx.user):
+            return None
+        return ownership_offers.present(row, ctx.user)
+    except Exception:
+        logger.debug("action approval preview: ownership offer lookup failed", exc_info=True)
+        return None
+
+
+def _person_label(person: dict | None) -> str | None:
+    if not person:
+        return None
+    name, email = person.get("name"), person.get("email")
+    label = f"{name} ({email})" if name and email else (name or email)
+    return _str(label)
+
+
+def _offer_target_label(value: Any) -> str | None:
+    raw = _str(value)
+    if not raw:
+        return None
+    try:
+        from src.repositories import users_repo
+
+        users = users_repo()
+        person = users.get_by_email_ci(raw) if "@" in raw else users.get_by_id(raw)
+        label = _person_label(person)
+        return label or raw
+    except Exception:
+        return raw
+
+
+def _transfer_offer(ctx: _Ctx) -> None:
+    _resolve(ctx)
+    ctx.strong("offer ownership")
+    ctx.text(" of ")
+    ctx.target()
+    ctx.text(" to ")
+    ctx.strong(_offer_target_label(ctx.get("to")) or "someone")
+    ctx.fact("Message", _str(ctx.get("message")))
+    ctx.note(
+        "Nothing changes until they accept, and you can cancel until then. You stay an Editor. "
+        "They are sent the title, your name and this message by email and chat."
+    )
+
+
+def _transfer_title(ctx: _Ctx, offer: dict | None) -> None:
+    title = _str((offer or {}).get("artifact_title"))
+    if title:
+        ctx.quoted(title)
+    else:
+        ctx.text("an artifact")
+
+
+def _transfer_accept(ctx: _Ctx) -> None:
+    offer = _transfer_offer_row(ctx, ctx.get("transfer_id"), "to_user_id")
+    ctx.strong("accept ownership")
+    ctx.text(" of ")
+    _transfer_title(ctx, offer)
+    sender = _person_label((offer or {}).get("from_user"))
+    if sender:
+        ctx.text(" from ")
+        ctx.strong(sender)
+    ctx.fact("Their message", _str((offer or {}).get("message")))
+    ctx.note("You become the owner of it as it is now. The previous owner becomes an Editor and is told.")
+
+
+def _transfer_decline(ctx: _Ctx) -> None:
+    offer = _transfer_offer_row(ctx, ctx.get("transfer_id"), "to_user_id")
+    ctx.strong("decline ownership")
+    ctx.text(" of ")
+    _transfer_title(ctx, offer)
+    sender = _person_label((offer or {}).get("from_user"))
+    if sender:
+        ctx.text(" from ")
+        ctx.strong(sender)
+    ctx.note("The owner is told and stays the owner.")
+
+
+def _transfer_cancel(ctx: _Ctx) -> None:
+    offer = _transfer_offer_row(ctx, ctx.get("transfer_id"), "from_user_id")
+    ctx.strong("withdraw the offer")
+    ctx.text(" of ")
+    _transfer_title(ctx, offer)
+    receiver = _person_label((offer or {}).get("to_user"))
+    if receiver:
+        ctx.text(" to ")
+        ctx.strong(receiver)
+    ctx.note("You stay the owner.")
 
 
 def _code_review(ctx: _Ctx) -> None:
@@ -966,6 +1149,29 @@ def _follow_remove(ctx: _Ctx) -> None:
     ctx.strong("stop following")
     ctx.text(" ")
     ctx.target()
+
+
+def _recent_remove(ctx: _Ctx) -> None:
+    ctx.get("artifact_id")
+    ctx.strong("remove one artifact from your Recently opened history")
+
+
+def _recent_clear(ctx: _Ctx) -> None:
+    ctx.strong("clear your whole Recently opened history")
+    ctx.warn("This cannot be undone.")
+
+
+def _recent_settings(ctx: _Ctx) -> None:
+    days = ctx.get("retention_days")
+    reset = ctx.get("reset")
+    if reset is True:
+        ctx.strong("keep your Recently opened history for the instance's limit")
+    elif isinstance(days, int) and not isinstance(days, bool):
+        ctx.strong("change how long your Recently opened history is kept")
+        ctx.fact("Keep for", f"{days} days")
+        ctx.note("Entries older than that are deleted at once.")
+    else:
+        ctx.strong("read how long your Recently opened history is kept")
 
 
 def _rule_set(ctx: _Ctx) -> None:
@@ -1208,6 +1414,17 @@ def _create(ctx: _Ctx) -> None:
             f"{len(queries)} quer" + ("y" if len(queries) == 1 else "ies") + (f" ({_names(names)})" if names else ""),
         )
         _live_queries(ctx, queries)
+    settings = ctx.get("data_settings")
+    if isinstance(settings, str):
+        try:
+            settings = json.loads(settings)
+        except ValueError:
+            settings = None
+    if isinstance(settings, dict) and settings:
+        _data_settings_facts(ctx, settings.get, "Live data runs")
+        for key in sorted(set(settings) - set(_DATA_SETTING_NAMES), key=str):
+            ctx.fact(f"Not a live-data setting: {key}", _raw(settings[key]))
+            ctx.refuse(f"{key} is not a live-data setting, so the create will be refused")
     declared = ctx.get("actions")
     if isinstance(declared, list) and declared:
         for position, action in enumerate(declared[:8], start=1):
@@ -1255,6 +1472,30 @@ def _admin_transfer(ctx: _Ctx) -> None:
     ctx.target()
     ctx.strong(" to a new owner")
     ctx.fact("New owner", _user_label(ctx, ctx.get("new_owner_user_id")))
+
+
+def _admin_reassign(ctx: _Ctx) -> None:
+    source = _user_label(ctx, ctx.get("from_user_id"))
+    target = _user_label(ctx, ctx.get("new_owner_user_id"))
+    ids = ctx.get("artifact_ids")
+    cursor = ctx.get("after")
+    ctx.strong("reassign artifacts")
+    ctx.text(" from ")
+    ctx.text(source or "a person")
+    ctx.text(" to ")
+    ctx.text(target or "a new owner")
+    ctx.fact("From", source)
+    ctx.fact("New owner", target)
+    if isinstance(ids, list) and ids:
+        ctx.fact("Artifacts", f"{len(ids)} named artifact{'s' if len(ids) != 1 else ''}")
+    else:
+        ctx.fact("Artifacts", "The next batch of up to 100 that the person still owns")
+    if isinstance(cursor, str) and cursor.strip():
+        ctx.fact("Continues after", _bounded(cursor.strip()))
+    ctx.warn(
+        "Sharing is kept, but live-data settings, workflows, reminders and agent grants the previous owner set up "
+        "may stop working or need setup again."
+    )
 
 
 def _admin_code_review(ctx: _Ctx) -> None:
@@ -1513,6 +1754,7 @@ def _page_create(ctx: _Ctx) -> None:
     parent = ctx.get("parent_page_id")
     if parent is not None:
         ctx.fact("Parent page", "Top level" if parent == "home" else _str(parent))
+    ctx.fact("Reserved page id", _str(ctx.get("page_id")))
 
 
 def _page_publish(ctx: _Ctx) -> None:
@@ -1542,6 +1784,51 @@ def _section_replace(ctx: _Ctx) -> None:
     ctx.fact("Version note", _str(ctx.get("note")))
     _page_metadata(ctx)
     ctx.note("Everything outside the section is kept as it is. A section that changed since it was read is refused.")
+
+
+def _sheet_create(ctx: _Ctx) -> None:
+    title = _str(ctx.get("title"))
+    ctx.strong("create a Sheet")
+    if title:
+        ctx.text(" ")
+        ctx.quoted(title)
+    ctx.fact("Starts from", "an uploaded xlsx workbook" if ctx.get("xlsx_base64") else "an empty workbook")
+    ctx.note("The new Sheet is private: only its creator can open it until it is shared.")
+
+
+def _sheet_write(ctx: _Ctx) -> None:
+    _resolve(ctx)
+    ctx.strong("write cells in the Sheet")
+    ctx.text(" ")
+    ctx.target()
+    cells = ctx.get("cells")
+    if isinstance(cells, list) and cells:
+        ctx.fact("Cells", str(len(cells)))
+        for position, item in enumerate(cells[:5], start=1):
+            if isinstance(item, dict):
+                sheet = item.get("sheet")
+                where = f"{sheet}!" if isinstance(sheet, str) and sheet else ""
+                ctx.fact(f"Cell {position}", _raw(f"{where}{item.get('cell')} = {item.get('input')}"))
+    else:
+        ctx.refuse("supply the cells to write")
+    base = _int(ctx.get("base_revision"))
+    ctx.fact("Based on revision", str(base) if base is not None else "the current one")
+    generation = _int(ctx.get("generation"))
+    ctx.fact("Draft generation", str(generation) if generation is not None else None)
+    ctx.fact("Retry key", _str(ctx.get("idempotency_key")))
+    ctx.note("Every editor of the Sheet sees the change at once; readers only after it is published.")
+
+
+def _sheet_publish(ctx: _Ctx) -> None:
+    _resolve(ctx)
+    ctx.strong("publish a new version of the Sheet")
+    ctx.text(" ")
+    ctx.target()
+    revision = _int(ctx.get("revision"))
+    ctx.fact("Draft revision", str(revision) if revision is not None else "the current one")
+    generation = _int(ctx.get("generation"))
+    ctx.fact("Draft generation", str(generation) if generation is not None else None)
+    ctx.note("Everyone who can open the Sheet sees the new version, unless another version is pinned.")
 
 
 def _convert_media(ctx: _Ctx) -> None:
@@ -1638,6 +1925,8 @@ def _space_member_add(ctx: _Ctx) -> None:
         "Position",
         str(position) if position is not None else "Append a new member; preserve an existing member's position",
     )
+    label = ctx.get("group_label")
+    ctx.fact("Group", str(label) if isinstance(label, str) and label.strip() else "Keep the current group")
     ctx.note("Membership does not grant access to the member artifact. Its sharing stays independent.")
 
 
@@ -1676,6 +1965,9 @@ ACTIONS: dict[str, tuple[str, Callable[[_Ctx], None]]] = {
     "artifact_page_publish": ("Publish a page version", _page_publish),
     "artifact_page_section_replace": ("Replace a page section", _section_replace),
     "artifact_page_convert_media": ("Convert inline media of a page", _convert_media),
+    "artifact_sheet_create": ("Create a Sheet", _sheet_create),
+    "artifact_sheet_write": ("Write cells in a Sheet", _sheet_write),
+    "artifact_sheet_publish": ("Publish a Sheet version", _sheet_publish),
     "artifact_page_trash": ("Move a page to the trash", _page_trash),
     "artifact_page_restore": ("Restore a page", _page_restore),
     "artifact_page_move": ("Move a page in the tree", _page_move),
@@ -1712,10 +2004,17 @@ ACTIONS: dict[str, tuple[str, Callable[[_Ctx], None]]] = {
     "artifact_decision_delete": ("Delete a decision", _decision_delete),
     "artifact_decision_suggest": ("Draft decisions", _decision_suggest),
     "artifact_access_request_decide": ("Answer a request for access", _access_request_decide),
+    "artifact_transfer_offer": ("Offer an artifact to another person", _transfer_offer),
+    "artifact_transfer_accept": ("Accept an artifact offered to you", _transfer_accept),
+    "artifact_transfer_decline": ("Decline an artifact offered to you", _transfer_decline),
+    "artifact_transfer_cancel": ("Withdraw an ownership offer", _transfer_cancel),
     "artifact_code_review": ("Check live-data code for risks", _code_review),
     "artifact_follow_add": ("Follow an artifact", _follow_add),
     "personal_agent_settings_update": ("Change your personal agent settings", _personal_agent_settings_update),
     "artifact_follow_remove": ("Stop following an artifact", _follow_remove),
+    "artifact_recent_remove": ("Remove from Recently opened", _recent_remove),
+    "artifact_recent_clear": ("Clear Recently opened", _recent_clear),
+    "artifact_recent_settings": ("Change how long Recently opened is kept", _recent_settings),
     "personal_agent_rule_set": ("Propose a rule for your personal agent", _rule_set),
     "personal_agent_rule_remove": ("Propose removing a rule from your personal agent", _rule_remove),
     "personal_agent_report_missed": ("Report a missed change to your personal agent", _missed_report),
@@ -1731,6 +2030,7 @@ ACTIONS: dict[str, tuple[str, Callable[[_Ctx], None]]] = {
     "artifact_webhook_test_url": ("Send a test update", _webhook_test_url),
     "artifact_create": ("Publish a new artifact", _create),
     "admin_artifacts_transfer": ("Transfer an artifact", _admin_transfer),
+    "admin_artifacts_reassign": ("Reassign a person's artifacts", _admin_reassign),
     "admin_artifacts_code_review": ("Approve live data that failed its check", _admin_code_review),
     "admin_artifacts_audience": ("Choose who a service account shows data to", _admin_audience),
     "admin_artifacts_gc": ("Clean up artifacts", _admin_gc),

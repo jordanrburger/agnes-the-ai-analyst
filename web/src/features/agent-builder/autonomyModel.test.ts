@@ -6,12 +6,14 @@ import {
   approvedEntries,
   blankTriggerForm,
   boundariesSummary,
+  boundaryRows,
   dailyValue,
   execFormFrom,
   execRequest,
   focusedTool,
   loadFailure,
   mutationError,
+  parseAgentFacts,
   partialSaveToast,
   triggerRequest,
   type ApprovalItem,
@@ -104,6 +106,29 @@ describe('boundaries', () => {
     expect(dailyValue(limits, now)).not.toContain('$4.00')
     expect(dailyValue({ ...limits, as_of: '2026-10-29T08:00:00Z' }, now)).toContain('$4.00')
     expect(boundariesSummary({ tokenBudgetMonthly: 1000 }, null, now)).toContain('1,000')
+  })
+})
+
+describe('monthly token cap', () => {
+  it('keeps a stored 0 as a cap and treats only a missing value as no cap', () => {
+    expect(parseAgentFacts({ token_budget_monthly: null }).tokenBudgetMonthly).toBeNull()
+    expect(parseAgentFacts({}).tokenBudgetMonthly).toBeNull()
+    expect(parseAgentFacts({ token_budget_monthly: 0 }).tokenBudgetMonthly).toBe(0)
+    expect(parseAgentFacts({ token_budget_monthly: 1000 }).tokenBudgetMonthly).toBe(1000)
+  })
+
+  it('tells a cap of 0 apart from no cap, also when a daily limit is set', () => {
+    const now = Date.parse('2026-10-29T12:00:00Z')
+    const daily = { daily_cap_usd: 5, spent_today_usd: 1, as_of: '2026-10-29T08:00:00Z' }
+    const monthly = (value: number | null) =>
+      boundaryRows({ model: '', tokenBudgetMonthly: value }, null, now).find(
+        (row) => row.label === 'Monthly tokens',
+      )?.value
+    expect(monthly(0)).not.toBe(monthly(null))
+    expect(monthly(0)).toMatch(/blocked/)
+    expect(boundariesSummary({ tokenBudgetMonthly: 0 }, null, now)).toMatch(/blocked/)
+    expect(boundariesSummary({ tokenBudgetMonthly: 0 }, daily, now)).toMatch(/blocked/)
+    expect(boundariesSummary({ tokenBudgetMonthly: null }, null, now)).not.toMatch(/blocked/)
   })
 })
 

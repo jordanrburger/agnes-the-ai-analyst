@@ -36,6 +36,7 @@ export type RailRow =
   | 'inbox'
   | 'chats'
   | 'agents'
+  | 'computers'
   | 'artifacts'
   | 'apps'
   | 'decisions'
@@ -115,6 +116,7 @@ export function activeRows(nav: Nav, place: RailPlace): Set<RailRow> {
     ['inbox', path === '/inbox'],
     ['chats', path.startsWith('/chats')],
     ['agents', under(path, '/agents')],
+    ['computers', under(path, '/computers')],
     ['artifacts', path.startsWith('/artifacts') || (apps && appsInArtifacts)],
     ['apps', apps],
     ['decisions', under(path, '/decisions') && !knowledge],

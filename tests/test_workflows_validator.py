@@ -496,6 +496,22 @@ def test_an_interval_schedule_has_a_ceiling_of_one_year(schedule, valid):
     assert validate_definition(raw).valid is valid
 
 
+@pytest.mark.parametrize(
+    ("schedule", "budget", "codes"),
+    [
+        ("after 1m", {"minutes": 10}, []),
+        ("after 2h", {"minutes": 10}, []),
+        ("after 0m", {"minutes": 10}, ["invalid_schedule"]),
+        ("after 5m", {"usd": 1}, ["time_limit_required"]),
+    ],
+)
+def test_a_delay_schedule_starts_at_one_minute_and_needs_a_time_limit(schedule, budget, codes):
+    raw = _base()
+    raw["trigger"] = {"schedule": schedule}
+    raw["budget"] = budget
+    assert [i.code for i in validate_definition(raw).errors] == codes
+
+
 def test_one_unusable_schedule_does_not_stop_the_others_from_starting(monkeypatch):
     from datetime import UTC, datetime, timedelta
 

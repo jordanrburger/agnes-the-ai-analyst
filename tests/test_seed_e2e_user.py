@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import sys
 
 import pytest
 
@@ -84,7 +83,6 @@ def test_seed_is_idempotent(e2e_seed_env, seed_module):
     """Running seed twice does not duplicate the user or fail."""
     from src.db import SYSTEM_ADMIN_GROUP, get_system_db
     from src.repositories.user_group_members import UserGroupMembersRepository
-    from src.repositories.users import UserRepository
 
     seed_module.seed()
     seed_module.seed()  # must not raise, must not duplicate

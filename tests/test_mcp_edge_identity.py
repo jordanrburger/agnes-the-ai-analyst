@@ -156,6 +156,7 @@ def test_invalid_assertions_are_401(seeded_app_fresh, edge_on, signing_key):
     refusals = _refusal_rows()
     assert sorted(result for result, _ in refusals) == ["invalid_assertion", "issuer_mismatch", "missing_email"]
     assert all("edge_subject" not in params and params["provider"] == "mcp_edge_identity" for _, params in refusals)
+    assert all("edge_email" not in params for _, params in refusals)
 
 
 def test_unknown_inactive_and_foreign_domain_are_403(seeded_app_fresh, edge_on, signing_key):
@@ -175,6 +176,11 @@ def test_unknown_inactive_and_foreign_domain_are_403(seeded_app_fresh, edge_on, 
     refusals = _refusal_rows()
     assert sorted(result for result, _ in refusals) == ["account_inactive", "email_domain_not_allowed", "no_account"]
     assert {params["edge_subject"] for _, params in refusals} == {"edge-subject-1"}
+    assert {result: params["edge_email"] for result, params in refusals} == {
+        "no_account": "nobody@test.com",
+        "account_inactive": "gone@test.com",
+        "email_domain_not_allowed": "analyst@other.example",
+    }
     client_ips = {result: params.get("edge_client_ip") for result, params in refusals}
     assert client_ips == {"no_account": "203.0.113.9", "account_inactive": None, "email_domain_not_allowed": None}
 

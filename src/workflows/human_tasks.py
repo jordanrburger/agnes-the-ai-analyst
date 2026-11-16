@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 
+from src.job_priority import PERSON_STARTED
 from src.workflows.actions.common import digest_of
 from src.workflows.approvals import approval_ttl, person_user_id
 from src.workflows.engine.evaluate import output_problems, reject_unstorable
@@ -40,9 +41,9 @@ def _now() -> datetime:
 
 
 def _switch_on() -> bool:
-    from app.instance_config import get_agent_workflows_enabled
+    from app.instance_config import get_agent_workflows_works
 
-    return get_agent_workflows_enabled()
+    return get_agent_workflows_works()
 
 
 def task_text(ctx: StepContext) -> str | None:
@@ -272,7 +273,7 @@ def wake_run(root_run_id: str) -> None:
     try:
         from src.workflows.engine.jobs import kick_run
 
-        kick_run(root_run_id)
+        kick_run(root_run_id, priority=PERSON_STARTED)
     except Exception:
         logger.warning("the run %s could not be woken after a task was answered", root_run_id, exc_info=True)
 

@@ -42,15 +42,6 @@ class ConnectionSpec:
     #: What to store with ``agnes admin connection secret`` afterwards — the
     #: "not done yet" half of creating a connection.
     secret_help: str = ""
-    #: Whether this type's credential lives in the CONNECTION's own vault
-    #: slot (``PUT .../{id}/secret``). False for a type authenticated
-    #: instance-wide instead: ``bigquery`` reads ADC and then the
-    #: ``BIGQUERY_SERVICE_ACCOUNT_JSON`` datasource secret, and nothing under
-    #: ``connectors/bigquery/`` ever reads a connection slot — so a secret
-    #: written there is dead storage that badges as SET and authenticates
-    #: nothing. The admin API does not type-restrict ``kind="storage"``, so
-    #: this is what lets a client refuse the write instead of reporting a
-    #: false success (Devin Review on #2438's PR).
     uses_connection_secret: bool = True
     #: Whether this type's settings resolver only ever consults the DEFAULT
     #: row. True for exactly the three that resolve with a bare
@@ -161,6 +152,31 @@ def _validate_sharepoint(config: Dict[str, Any]) -> Dict[str, Any]:
     return {**config, "tenant_id": tenant_id, "client_id": client_id, "auth_method": auth_method}
 
 
+def _whole_days(config: Dict[str, Any], key: str, default: int, upper: int) -> int:
+    value = config.get(key)
+    if value is None or value == "":
+        return default
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        raise ValueError(f"{key} must be a whole number of days between 1 and {upper}")
+    try:
+        number = float(value)
+    except ValueError as exc:
+        raise ValueError(f"{key} must be a whole number of days between 1 and {upper}") from exc
+    if not number.is_integer() or not 1 <= number <= upper:
+        raise ValueError(f"{key} must be a whole number of days between 1 and {upper}")
+    return int(number)
+
+
+def _validate_claude_enterprise(config: Dict[str, Any]) -> Dict[str, Any]:
+    if "base_url" in config:
+        raise ValueError(
+            "claude_enterprise connections always use https://api.anthropic.com; config.base_url is not accepted"
+        )
+    backfill_days = _whole_days(config, "backfill_days", 30, 365)
+    refresh_days = _whole_days(config, "refresh_days", 2, 31)
+    return {**config, "backfill_days": backfill_days, "refresh_days": refresh_days}
+
+
 _SPECS: Dict[str, ConnectionSpec] = {
     "keboola": ConnectionSpec(
         "keboola",
@@ -214,6 +230,17 @@ _SPECS: Dict[str, ConnectionSpec] = {
         secret_help="agnes admin connection secret <id> --from-file cert.pem  "
         "(the certificate AND its private key in one PEM), or the Entra client secret "
         "for auth_method=client_secret",
+    ),
+    "claude_enterprise": ConnectionSpec(
+        "claude_enterprise",
+        _validate_claude_enterprise,
+        optional=("backfill_days", "refresh_days"),
+        hints={
+            "backfill_days": "how many days back the first run pulls, 1-365, defaults to 30",
+            "refresh_days": "trailing days re-pulled on every run because figures are revised, 1-31, defaults to 2",
+        },
+        secret_help="agnes admin connection secret <id>  (the Analytics API key with scope read:analytics, "
+        "created by the Claude Enterprise primary owner)",
     ),
 }
 

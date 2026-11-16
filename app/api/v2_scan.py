@@ -39,9 +39,8 @@ from src.access_policy import (
     policy_fingerprint,
     row_scope_payload,
 )
-from src.access_policy_udf import register_policy_udfs
 from src.audit_helpers import client_kind_from_user, identity_for_audit
-from src.db import _open_duckdb
+from src.db import _open_duckdb, get_analytics_db_readonly
 from src.identifier_validation import validate_identifier
 from src.rbac import can_access_table
 from src.repositories import (
@@ -191,8 +190,8 @@ def _assert_scan_policy_supported(row: dict, table_id: str, user) -> None:
         return
     try:
         relation = policied_relation(table_id, user)
-    except PolicyIdentityUnresolvable:
-        raise HTTPException(status_code=403, detail={"reason": "policy_identity_unresolvable"})
+    except PolicyIdentityUnresolvable as identity_exc:
+        raise HTTPException(status_code=403, detail=identity_exc.detail())
     except PolicyError as exc:
         raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
     if not relation.policied:
@@ -227,8 +226,8 @@ def _policied_remote_relation(row: dict, table_id: str, user, *, use_bq: bool):
         return None
     try:
         relation = policied_relation(table_id, user)
-    except PolicyIdentityUnresolvable:
-        raise HTTPException(status_code=403, detail={"reason": "policy_identity_unresolvable"})
+    except PolicyIdentityUnresolvable as identity_exc:
+        raise HTTPException(status_code=403, detail=identity_exc.detail())
     except PolicyError as exc:
         raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
     return relation if relation.policied else None
@@ -852,12 +851,9 @@ def scan_estimate_endpoint(
                 detail={"error": "validator_rejected", "kind": exc.kind, "details": exc.detail or {}},
             )
         if isinstance(exc, PermissionError):
-            from src.rbac import table_not_in_stack_message
+            from src.rbac import deny_table
 
-            raise HTTPException(
-                status_code=403,
-                detail=table_not_in_stack_message(str(exc) or "<unknown>", user, conn),
-            )
+            raise deny_table(user, str(exc) or "<unknown>", surface="snapshot.estimate", conn=conn)
         if isinstance(exc, FileNotFoundError):
             raise HTTPException(status_code=404, detail=f"table {exc!s} not found")
         if isinstance(exc, ValueError):
@@ -1090,8 +1086,8 @@ def run_scan(
             # pre-existing code.
             try:
                 relation = policied_relation(req.table_id, user)
-            except PolicyIdentityUnresolvable:
-                raise HTTPException(status_code=403, detail={"reason": "policy_identity_unresolvable"})
+            except PolicyIdentityUnresolvable as identity_exc:
+                raise HTTPException(status_code=403, detail=identity_exc.detail())
             except PolicyError as exc:
                 raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
             # #2147: an empty/never-synced `policy_mapping` dependency
@@ -1106,17 +1102,10 @@ def run_scan(
             if relation.policied and job_info is not None:
                 job_info["policied_table_ids"] = [relation.table_id]
 
-            local = _open_duckdb(":memory:")
+            local = get_analytics_db_readonly() if relation.policied else _open_duckdb(":memory:")
             try:
                 projection = ", ".join(quote_ident(c) for c in req.select) if req.select else "*"
                 if relation.policied:
-                    # `agnes_hmac` (the `pseudonymize_keyed` mask) is registered
-                    # by Agnes on the connection a policy body runs on. This
-                    # throwaway :memory: DB is one of them -- it is NOT
-                    # `get_analytics_db_readonly()`, whose registration covers
-                    # /api/query -- so without this the mask would 500 here (fail
-                    # closed, but broken) on a table it serves correctly elsewhere.
-                    register_policy_udfs(local)
                     # The parquet path is server-resolved, never user
                     # input, so it is safe to splice as an escaped literal
                     # — it must NOT be a `?` placeholder: the policy binds
@@ -1198,8 +1187,8 @@ def run_scan(
                 # label semantics are worked out for that execution path.
                 try:
                     bq_relation = policied_relation(req.table_id, user)
-                except PolicyIdentityUnresolvable:
-                    raise HTTPException(status_code=403, detail={"reason": "policy_identity_unresolvable"})
+                except PolicyIdentityUnresolvable as identity_exc:
+                    raise HTTPException(status_code=403, detail=identity_exc.detail())
                 except PolicyError as exc:
                     raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
                 if bq_relation.policied:
@@ -1371,7 +1360,7 @@ def scan_endpoint(
         # render (§16), and three surfaces disagreeing is how a refusal gets
         # mistaken for an outage.
         if isinstance(exc, PolicyIdentityUnresolvable):
-            status_code, detail = 403, {"reason": "policy_identity_unresolvable"}
+            status_code, detail = 403, exc.detail()
         else:
             status_code, detail = 500, {"reason": "policy_error", "table": exc.table_id}
         try:
@@ -1437,12 +1426,9 @@ def scan_endpoint(
         if isinstance(exc, FileNotFoundError):
             raise HTTPException(status_code=404, detail="table not found")
         if isinstance(exc, PermissionError):
-            from src.rbac import table_not_in_stack_message
+            from src.rbac import deny_table
 
-            raise HTTPException(
-                status_code=403,
-                detail=table_not_in_stack_message(str(exc) or "<unknown>", user, conn),
-            )
+            raise deny_table(user, str(exc) or "<unknown>", surface="snapshot.create", conn=conn)
         if isinstance(exc, ValueError):
             raise HTTPException(status_code=400, detail=str(exc))
         raise HTTPException(

@@ -107,11 +107,12 @@ class DataAppsPgRepository:
             )
         return dict(row) if row else None
 
-    def get_by_slug(self, slug: str) -> dict[str, Any] | None:
+    def get_by_slug(self, slug: str, *, include_trashed: bool = False) -> dict[str, Any] | None:
+        trashed = "" if include_trashed else " AND trashed_at IS NULL"
         with self._engine.connect() as conn:
             row = (
                 conn.execute(
-                    sa.text("SELECT * FROM data_apps WHERE slug = :slug"),
+                    sa.text(f"SELECT * FROM data_apps WHERE slug = :slug{trashed}"),
                     {"slug": slug},
                 )
                 .mappings()
@@ -126,10 +127,16 @@ class DataAppsPgRepository:
         state: str | None = None,
         include_drafts: bool = True,
         ids: builtins.list[str] | None = None,
+        include_trashed: bool = False,
+        trashed_only: bool = False,
         limit: int = 1000,
     ) -> builtins.list[dict[str, Any]]:
         clauses: list[str] = []
         params: dict[str, Any] = {"limit": limit}
+        if trashed_only:
+            clauses.append("trashed_at IS NOT NULL")
+        elif not include_trashed:
+            clauses.append("trashed_at IS NULL")
         if ids is not None:
             clauses.append("id = ANY(:ids)")
             params["ids"] = builtins.list(ids)
@@ -243,6 +250,17 @@ class DataAppsPgRepository:
                 {"state": state, "detail": detail, "id": app_id},
             )
 
+    def clear_error(self, app_id: str, detail: str) -> bool:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE data_apps SET state = 'running', state_detail = '', updated_at = now() "
+                    "WHERE id = :id AND state = 'error' AND state_detail = :detail"
+                ),
+                {"detail": detail, "id": app_id},
+            )
+            return bool(result.rowcount)
+
     def record_deploy(self, app_id: str, sha: str) -> None:
         with self._engine.begin() as conn:
             conn.execute(
@@ -275,6 +293,28 @@ class DataAppsPgRepository:
                 .all()
             )
         return [dict(r) for r in rows]
+
+    def trash(self, app_id: str, trashed_by: str) -> bool:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE data_apps SET trashed_at = now(), trashed_by = :by, updated_at = now() "
+                    "WHERE id = :id AND trashed_at IS NULL"
+                ),
+                {"id": app_id, "by": trashed_by},
+            )
+            return (result.rowcount or 0) > 0
+
+    def restore(self, app_id: str) -> bool:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE data_apps SET trashed_at = NULL, trashed_by = NULL, updated_at = now() "
+                    "WHERE id = :id AND trashed_at IS NOT NULL"
+                ),
+                {"id": app_id},
+            )
+            return (result.rowcount or 0) > 0
 
     def delete(self, app_id: str) -> bool:
         with self._engine.begin() as conn:
@@ -398,10 +438,13 @@ class DataAppsPgRepository:
         *,
         source_ref_prefix: str | None = None,
         include_hidden: bool = False,
+        include_trashed: bool = False,
         limit: int = 1000,
     ) -> builtins.list[dict[str, Any]]:
         clauses = ["repo_mode = 'linked'"]
         params: dict[str, Any] = {"limit": limit}
+        if not include_trashed:
+            clauses.append("trashed_at IS NULL")
         if not include_hidden:
             clauses.append("state = 'linked'")
         if source_ref_prefix is not None:
@@ -429,7 +472,8 @@ class DataAppsPgRepository:
                 conn.execute(
                     sa.text(
                         "SELECT source_ref FROM data_apps WHERE repo_mode = 'linked' "
-                        "AND state = 'linked' AND managed = true AND source_ref LIKE :prefix"
+                        "AND state = 'linked' AND managed = true AND trashed_at IS NULL "
+                        "AND source_ref LIKE :prefix"
                     ),
                     {"prefix": source_ref_prefix + "%"},
                 )
@@ -505,18 +549,42 @@ class DataAppsPgRepository:
             return (result.rowcount or 0) > 0
 
     def set_data_identity(self, slug: str, value: str) -> bool:
-        """Set ``data_identity`` (``'owner'`` | ``'viewer'``) on a row —
+        """Set ``data_identity`` (``'owner'`` | ``'viewer'`` | ``'service_account:<id>'``) on a row —
         Postgres-only column (revision 0113); the DuckDB sibling raises
         ``RequiresPostgresBackend``. Returns False if the slug does not
         exist. ``ValueError`` on any other value: the column has no CHECK
         constraint, so this is where the vocabulary is enforced."""
-        from src.data_apps.identity import DATA_IDENTITIES
+        from src.data_apps.identity import is_data_identity
 
-        if value not in DATA_IDENTITIES:
-            raise ValueError(f"data_identity must be one of {sorted(DATA_IDENTITIES)}, got {value!r}")
+        if not is_data_identity(value):
+            raise ValueError(f"data_identity must be owner, viewer or service_account:<id>, got {value!r}")
         with self._engine.begin() as conn:
             result = conn.execute(
                 sa.text("UPDATE data_apps SET data_identity = :v, updated_at = now() WHERE slug = :slug"),
+                {"v": value, "slug": slug},
+            )
+            return (result.rowcount or 0) > 0
+
+    def list_for_service_account(self, account_id: str) -> builtins.list[dict[str, Any]]:
+        from src.data_apps.identity import service_account_identity
+
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text("SELECT * FROM data_apps WHERE data_identity = :v ORDER BY name, slug"),
+                    {"v": service_account_identity(account_id)},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
+    def set_criticality(self, slug: str, value: int) -> bool:
+        if value not in (1, 2, 3):
+            raise ValueError(f"criticality must be 1, 2 or 3, got {value!r}")
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text("UPDATE data_apps SET criticality = :v, updated_at = now() WHERE slug = :slug"),
                 {"v": value, "slug": slug},
             )
             return (result.rowcount or 0) > 0

@@ -1,5 +1,5 @@
 import { chatColumn, useLookNext } from '../../patterns'
-import { Badge, Button, ModeChip, PromptInput } from '@keboola/design'
+import { Badge, Button, ModeChip, PROMPT_INPUT_CONTAINER, PromptInput } from '@keboola/design'
 import { useState, type ReactNode, type RefObject } from 'react'
 import type { ApiClient } from '../../api/client'
 import { composerShellClass } from '../../patterns/Composer'
@@ -54,6 +54,7 @@ export interface ComposerProps {
   dragActive: boolean
   idlePlaceholder?: string | null
   call?: ReactNode
+  model?: ReactNode
   dialog: UploadAction | null
   onDialogChange: (action: UploadAction | null) => void
   sendWhileAnswering?: boolean
@@ -106,6 +107,7 @@ export const Composer = ({
   dragActive,
   idlePlaceholder,
   call,
+  model,
   dialog,
   onDialogChange,
   sendWhileAnswering = false,
@@ -121,7 +123,7 @@ export const Composer = ({
   return (
     <div
       style={chatColumn}
-      className={`chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-4${dragActive ? ' tw:rounded-xl tw:ring-2 tw:ring-primary' : ''}`}
+      className={`chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-4 ${PROMPT_INPUT_CONTAINER}${dragActive ? ' tw:rounded-xl tw:ring-2 tw:ring-primary' : ''}`}
       onFocus={() => {
         slash.want()
         mentions.want()
@@ -195,6 +197,7 @@ export const Composer = ({
                 ))}
             </div>
           }
+          suffix={model}
           attachments={
             attachments.count > 0 || hasContext ? (
               <div className="tw:flex tw:flex-col tw:gap-1">

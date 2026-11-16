@@ -49,7 +49,7 @@ import json
 import logging
 import math
 import threading
-from typing import Callable, Optional
+from typing import Callable, Optional, cast
 
 import redis as redis_lib
 
@@ -108,6 +108,14 @@ class RedisCoordinationBackend(CoordinationBackend):
             return self._client.get(key)
         except _REDIS_ERRORS as exc:
             raise CoordinationUnavailable(f"redis kv_get failed: {exc}") from exc
+
+    def kv_get_many(self, keys: list[str]) -> list[Optional[str]]:
+        if not keys:
+            return []
+        try:
+            return cast(list[Optional[str]], self._client.mget(keys))
+        except _REDIS_ERRORS as exc:
+            raise CoordinationUnavailable(f"redis kv_get_many failed: {exc}") from exc
 
     def kv_delete(self, key: str) -> Optional[str]:
         try:

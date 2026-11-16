@@ -29,6 +29,16 @@ describe('ProseInline', () => {
     expect(container.querySelector('[onerror]')).toBeNull()
   })
 
+  it('draws a same-origin image only when sameOriginImages is set, never an off-origin one', () => {
+    const source = '![orb](/static/img/agnes-orb.png)\n\n![tracker](https://evil.example/leak.png)'
+    const plain = render(<ProseInline source={source} />)
+    expect(plain.container.querySelector('img')).toBeNull()
+    plain.unmount()
+    const { container } = render(<ProseInline source={source} sameOriginImages />)
+    const images = [...container.querySelectorAll('img')]
+    expect(images.map((image) => image.getAttribute('src'))).toEqual(['/static/img/agnes-orb.png'])
+  })
+
   it('does not turn raw HTML into elements', () => {
     const { container } = render(
       <ProseInline source={'<script>window.pwned = 1</script><b onclick="x()">raw</b> text'} />,

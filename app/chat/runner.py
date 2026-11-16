@@ -31,6 +31,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -71,7 +72,8 @@ _fake_pending_tickets: dict | None = None
 # Directory the agnes CLI wheel is staged in by ChatManager at spawn
 # (sandbox_staging.stage_agnes_wheel keeps the wheel's PEP 427 filename).
 # Module-level so tests can point it at a temp dir.
-_SANDBOX_WHEEL_DIR = "/tmp/agnes-cli"
+_BOOT_DIR = os.environ.get("AGNES_BOOT_DIR", "/tmp")
+_SANDBOX_WHEEL_DIR = f"{_BOOT_DIR}/agnes-cli"
 # ``.ready`` sentinel the manager writes after staging the wheel. The runner
 # process starts BEFORE that upload completes (provider.spawn launches it),
 # so we wait for the sentinel before installing — otherwise we'd glob an empty
@@ -97,7 +99,7 @@ _WORKSPACE_WAIT_SECONDS = 180
 # app/chat/sandbox_staging.SANDBOX_CONTEXT_RESTORE (this file runs
 # standalone inside the sandbox, so the path is duplicated by design, like
 # _SANDBOX_WHEEL_DIR above). Module-level so tests can point it elsewhere.
-_CONTEXT_RESTORE_PATH = "/tmp/agnes-context.md"
+_CONTEXT_RESTORE_PATH = f"{_BOOT_DIR}/agnes-context.md"
 
 
 #: The ``next_actions`` trailer contract, on the one prompt surface an admin
@@ -260,6 +262,8 @@ _READ_ONLY_AGNES_MCP_TOOLS = frozenset(
         "collection_get",
         "collections_list",
         "collections_search",
+        "data_app_alerts",
+        "data_app_alerts_deliveries",
         "data_app_collaborators",
         "data_app_deployment_get",
         "data_app_deployments_list",
@@ -271,6 +275,8 @@ _READ_ONLY_AGNES_MCP_TOOLS = frozenset(
         "data_app_secrets_list",
         "data_app_share_get",
         "data_app_tables_list",
+        "data_app_jobs_list",
+        "data_app_job_runs",
         "data_app_usage",
         "data_apps_list",
         "describe",
@@ -314,6 +320,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "agent_task_list",
         "agent_schedules",
         "agent_schedule_list",
+        "agent_computer",
         "agent_session_file_download",
         "agent_session_files",
         "agent_tools",
@@ -324,9 +331,11 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "agnes_data_app_credentials",
         "agnes_data_app_refresh",
         "artifact_access_requests",
+        "artifact_transfers",
         "artifact_agent_content_grants",
         "artifact_utm_link",
         "artifact_visits",
+        "artifact_guests",
         "artifact_space_curation",
         "artifact_space_index",
         "artifact_space_map",
@@ -341,6 +350,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "artifact_events",
         "artifact_facets",
         "artifact_follow_list",
+        "artifact_recent",
         "assigned_issues_list",
         "shared_issues_list",
         "personal_agent_digests",
@@ -358,8 +368,10 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "artifact_page_list",
         "artifact_page_outline",
         "artifact_page_read",
+        "artifact_page_reserve_ids",
         "artifact_page_section_read",
         "artifact_page_versions",
+        "artifact_sheet_read",
         "artifact_query",
         "artifact_read",
         "artifact_reads",
@@ -384,6 +396,8 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "content_system_check",
         "content_system_get",
         "content_system_list",
+        "data_app_alerts",
+        "data_app_alerts_deliveries",
         "data_app_collaborators",
         "data_app_deployment_get",
         "data_app_deployments_list",
@@ -395,6 +409,8 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "data_app_secrets_list",
         "data_app_share_get",
         "data_app_tables_list",
+        "data_app_jobs_list",
+        "data_app_job_runs",
         "data_app_usage",
         "data_apps_list",
         "decision_get",
@@ -429,6 +445,14 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "marketplace_search",
         "metric_get",
         "metrics_list",
+        "monitoring_brief",
+        "monitoring_evaluation",
+        "monitoring_findings",
+        "monitoring_selection",
+        "monitoring_set_get",
+        "monitoring_sets",
+        "my_share_reads",
+        "my_shares",
         "notifications_list",
         "past_conversations_search",
         "knowledge_repository_links",
@@ -508,6 +532,7 @@ def _reserved_mcp_server_names() -> frozenset[str]:
             _FOUNDATION_MCP_SERVER_NAME,
             "agnes-delegation",
             _WALLET_MCP_SERVER_NAME,
+            _BROWSER_MCP_SERVER_NAME,
         }
     )
 
@@ -564,6 +589,265 @@ def _guard_reserved_mcp_servers(workdir: Path) -> None:
         )
 
 
+_BROWSER_MCP_SERVER_NAME = "browser"
+_BROWSER_ENV = "AGNES_COMPUTER_BROWSER"
+_BROWSER_ORIGINS_ENV = "AGNES_COMPUTER_ALLOWED_SITES"
+_BROWSER_DISPLAY = ":99"
+_BROWSER_PROFILE = ".agnes-browser"
+_LOGINS_ENV = "AGNES_COMPUTER_LOGINS"
+_TEACH_ENV = "AGNES_COMPUTER_TEACH"
+_SCREENS_ENV = "AGNES_COMPUTER_SCREENS"
+_PROFILE_ENV = "AGNES_COMPUTER_PROFILE"
+_AGENT_ID_ENV = "AGNES_COMPUTER_AGENT_ID"
+_SCREEN_AGENT_URL = "http://127.0.0.1:8900/screens"
+_SCREEN_AGENT_TIMEOUT_SECONDS = 20
+_PROFILE_KEY_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_LOGINS_EXTENSION_SOURCE = "/usr/local/lib/agnes-vault-extension"
+_LOGINS_EXTENSION_DIR = ".agnes-vault-extension"
+_LOGINS_BROWSER_CONFIG = ".agnes-browser-config.json"
+_BROWSER_EXECUTABLE_GLOBS = ("chromium-*/chrome-linux64/chrome", "chromium-*/chrome-linux/chrome")
+_BROWSER_MCP_COMMANDS = ("playwright-mcp", "mcp-server-playwright")
+_READ_ONLY_BROWSER_MCP_TOOLS = frozenset(
+    {
+        "browser_navigate",
+        "browser_navigate_back",
+        "browser_snapshot",
+        "browser_take_screenshot",
+        "browser_tabs",
+        "browser_wait_for",
+        "browser_console_messages",
+        "browser_network_requests",
+        "browser_resize",
+        "browser_hover",
+        "browser_close",
+    }
+)
+
+
+_BROWSER_HELD_MESSAGE = (
+    "Your owner has taken control of the computer's screen. Do not use the browser now: end your turn and "
+    "wait; you will get a message when they hand it back."
+)
+
+
+async def _browser_held() -> bool:
+    if _screens_active():
+        return False
+    computer_id = os.environ.get("AGNES_COMPUTER_ID", "").strip()
+    server = os.environ.get("AGNES_SERVER", "").strip()
+    if not computer_id or not server:
+        return False
+    import httpx
+    from urllib.parse import quote
+
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(5.0)) as client:
+            resp = await client.get(f"{server}/api/v1/computers/{quote(computer_id, safe='')}/hold")
+    except httpx.HTTPError as exc:
+        print(f"computer browser: hold check failed: {type(exc).__name__}", file=sys.stderr, flush=True)
+        return False
+    if resp.status_code != 200:
+        return False
+    try:
+        return bool(resp.json().get("held"))
+    except ValueError:
+        return False
+
+
+def _browser_active() -> bool:
+    return os.environ.get(_BROWSER_ENV, "").strip() == "1"
+
+
+def _logins_active() -> bool:
+    return os.environ.get(_LOGINS_ENV, "").strip() == "1"
+
+
+def _teach_active() -> bool:
+    return os.environ.get(_TEACH_ENV, "").strip() == "1"
+
+
+def _screens_active() -> bool:
+    return os.environ.get(_SCREENS_ENV, "").strip() == "1"
+
+
+def _profile_key() -> str:
+    key = os.environ.get(_PROFILE_ENV, "").strip()
+    return key if _PROFILE_KEY_RE.match(key) else "default"
+
+
+def _screen_request(method: str, url: str, body: dict | None = None) -> dict | None:
+    import urllib.error
+    import urllib.request
+
+    data = json.dumps(body).encode() if body is not None else None
+    request = urllib.request.Request(url, data=data, method=method, headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=_SCREEN_AGENT_TIMEOUT_SECONDS) as response:
+            return json.loads(response.read() or b"{}")
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        print(f"computer screens: the screen service failed: {type(exc).__name__}", file=sys.stderr, flush=True)
+        return None
+
+
+_screen_state: dict[str, str] = {}
+
+
+def _allocate_screen() -> str | None:
+    if _screen_state.get("display"):
+        return _screen_state["display"]
+    key = _profile_key()
+    owner = os.environ.get("AGNES_SESSION_ID", "").strip() or f"pid{os.getpid()}"
+    answer = _screen_request(
+        "POST",
+        _SCREEN_AGENT_URL,
+        {
+            "key": key,
+            "owner": owner,
+            "pid": os.getpid(),
+            "agent_id": os.environ.get(_AGENT_ID_ENV, "").strip() or None,
+            "session_id": os.environ.get("AGNES_SESSION_ID", "").strip() or None,
+        },
+    )
+    if not answer or not answer.get("display"):
+        return None
+    _screen_state["display"] = str(answer["display"])
+    import atexit
+    from urllib.parse import quote
+
+    atexit.register(
+        _screen_request, "DELETE", f"{_SCREEN_AGENT_URL}/{quote(key, safe='')}?owner={quote(owner, safe='')}"
+    )
+    return _screen_state["display"]
+
+
+def _extension_server() -> str:
+    return (os.environ.get("AGNES_REAL_SERVER") or os.environ.get("AGNES_SERVER") or "").strip()
+
+
+def _server_origin(url: str) -> str:
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(url)
+    return f"{parts.scheme}://{parts.netloc}" if parts.scheme and parts.netloc else ""
+
+
+def _vault_extension_config(home: str) -> str | None:
+    import shutil
+
+    computer_id = os.environ.get("AGNES_COMPUTER_ID", "").strip()
+    token = os.environ.get("AGNES_COMPUTER_LOGIN_TOKEN", "").strip()
+    server = _extension_server()
+    source = Path(_LOGINS_EXTENSION_SOURCE)
+    if not (computer_id and token and server) or not (source / "manifest.json").is_file():
+        print("computer logins: the filler extension or its credential is missing", file=sys.stderr, flush=True)
+        return None
+    screens = _screens_active()
+    suffix = f"-{_profile_key()}" if screens else ""
+    target = Path(home) / f"{_LOGINS_EXTENSION_DIR}{suffix}"
+    shutil.copytree(source, target, dirs_exist_ok=True)
+    config = target / "config.json"
+    settings = {
+        "agnesUrl": server,
+        "computerId": computer_id,
+        "token": token,
+        "logins": _logins_active(),
+        "teach": _teach_active() and not screens,
+    }
+    if screens:
+        settings.update({"store": True, "role": "agent", "profile": _profile_key()})
+    config.write_text(json.dumps(settings))
+    config.chmod(0o600)
+    browser_config = Path(home) / f"{_LOGINS_BROWSER_CONFIG}{suffix}"
+    browser_config.write_text(
+        json.dumps(
+            {
+                "browser": {
+                    "launchOptions": {
+                        "args": [f"--disable-extensions-except={target}", f"--load-extension={target}"],
+                        "ignoreDefaultArgs": ["--disable-extensions"],
+                    }
+                }
+            }
+        )
+    )
+    return str(browser_config)
+
+
+def _browser_executable() -> str | None:
+    root = Path(os.environ.get("PLAYWRIGHT_BROWSERS_PATH", "/ms-playwright"))
+    for pattern in _BROWSER_EXECUTABLE_GLOBS:
+        found = sorted(root.glob(pattern))
+        if found:
+            return str(found[-1])
+    return None
+
+
+def _browser_mcp_command() -> str | None:
+    path = os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin")
+    for name in _BROWSER_MCP_COMMANDS:
+        found = shutil.which(name, path=path)
+        if found:
+            return found
+    return None
+
+
+def _browser_mcp_server() -> dict | None:
+    if not _browser_active() or _action_mode_active():
+        return None
+    command = _browser_mcp_command()
+    if command is None:
+        print("computer browser: the Playwright MCP is not installed", file=sys.stderr, flush=True)
+        return None
+    executable = _browser_executable()
+    if executable is None:
+        print("computer browser: no Chromium under PLAYWRIGHT_BROWSERS_PATH", file=sys.stderr, flush=True)
+        return None
+    home = os.environ.get("HOME", "/home/agent")
+    profile = Path(home) / _BROWSER_PROFILE
+    display = os.environ.get("DISPLAY", _BROWSER_DISPLAY)
+    if _screens_active():
+        allocated = _allocate_screen()
+        if allocated is None:
+            print("computer screens: no screen for this agent's browser", file=sys.stderr, flush=True)
+            return None
+        display = allocated
+        profile = profile / _profile_key()
+    args = [
+        "--browser",
+        "chromium",
+        "--executable-path",
+        executable,
+        "--user-data-dir",
+        str(profile),
+        "--output-dir",
+        str(Path.cwd() / ".browser"),
+    ]
+    browser_config = None
+    if _logins_active() or _teach_active() or _screens_active():
+        browser_config = _vault_extension_config(home)
+    sites = os.environ.get(_BROWSER_ORIGINS_ENV, "").strip()
+    extension_origin = _server_origin(_extension_server()) if browser_config is not None else ""
+    if sites and extension_origin:
+        sites = f"{sites};{extension_origin}"
+    if sites:
+        args += ["--allowed-origins", sites]
+    if browser_config is not None:
+        args += ["--config", browser_config]
+    proxy = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy") or ""
+    if proxy.strip():
+        args += ["--proxy-server", proxy.strip()]
+        bypass = os.environ.get("NO_PROXY") or os.environ.get("no_proxy") or ""
+        if bypass.strip():
+            args += ["--proxy-bypass", bypass.strip()]
+    env = {
+        "DISPLAY": display,
+        "HOME": home,
+        "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
+        "PLAYWRIGHT_BROWSERS_PATH": os.environ.get("PLAYWRIGHT_BROWSERS_PATH", "/ms-playwright"),
+    }
+    return {"type": "stdio", "command": command, "args": args, "env": env}
+
+
 def _mcp_tool_is_read_only(tool_name: str) -> bool:
     """True only for an Agnes MCP tool KNOWN to be read-only.
 
@@ -582,6 +866,8 @@ def _mcp_tool_is_read_only(tool_name: str) -> bool:
     server, tool = parts[1], parts[2]
     if server == _FOUNDATION_MCP_SERVER_NAME:
         return tool in _READ_ONLY_FOUNDATION_MCP_TOOLS
+    if server == _BROWSER_MCP_SERVER_NAME and _browser_active():
+        return tool in _READ_ONLY_BROWSER_MCP_TOOLS
     return server == _AGNES_MCP_SERVER_NAME and tool in _READ_ONLY_AGNES_MCP_TOOLS
 
 
@@ -624,6 +910,7 @@ _POSTING_TOOLS = frozenset(
     for server in (_AGNES_MCP_SERVER_NAME, _FOUNDATION_MCP_SERVER_NAME)
     for tool in (
         "post_to_conversation",
+        "computer_request_person",
         "task_continue",
         "agent_task_list",
         "ask_contact",
@@ -1652,6 +1939,8 @@ class ApprovalGate:
         the confirmation its own contract asks for.
         """
         action_mode = _action_mode_active()
+        if tool_name.startswith(f"mcp__{_BROWSER_MCP_SERVER_NAME}__") and _browser_active() and await _browser_held():
+            return _hook_output("deny", _BROWSER_HELD_MESSAGE)
         if (
             _mcp_tool_is_read_only(tool_name)
             or (not action_mode and _mandate_authorized_tool(tool_name))
@@ -2425,6 +2714,9 @@ def _agnes_mcp_servers() -> dict:
     foundation_url = server.replace("/agnes-api", "/agnes-foundation")
     if foundation_url != server and os.environ.get("AGNES_FOUNDATION_MCP", "").strip() != "0":
         servers[_FOUNDATION_MCP_SERVER_NAME] = {"type": "http", "url": foundation_url}
+    browser = _browser_mcp_server()
+    if browser is not None:
+        servers[_BROWSER_MCP_SERVER_NAME] = browser
     return servers
 
 
@@ -4794,12 +5086,39 @@ async def _consume_turn(
     cache_read_tokens = 0
     cache_creation_tokens = 0
     model = ""
-    # Per-turn tool-call budget: count tool_call emissions; on
-    # overflow emit a confirmation_required frame and break the loop
-    # so the agent pauses until the next user_msg (which counts as
-    # confirmation). Safety net against runaway tool chains.
     tool_calls_this_turn = 0
     budget_hit = False
+    stream_abandoned = False
+    answered = False
+    import claude_agent_sdk
+
+    dead_client_errors = tuple(
+        cls
+        for cls in (
+            getattr(claude_agent_sdk, "CLIConnectionError", None),
+            getattr(claude_agent_sdk, "ProcessError", None),
+        )
+        if isinstance(cls, type)
+    )
+
+    def _settle_answer() -> None:
+        usage = {
+            "tokens_in": tokens_in,
+            "tokens_out": tokens_out,
+            "cache_read_tokens": cache_read_tokens,
+            "cache_creation_tokens": cache_creation_tokens,
+        }
+        settled = merge.settle_usage(usage) if merge is not None else usage
+        answer = {
+            "type": "assistant_message",
+            "content": "\n\n".join(t for t in collected_text if t.strip()) or "".join(streamed_pieces),
+            "model": model,
+        }
+        if settled is not None:
+            _emit({**answer, **settled})
+        elif merge is not None:
+            merge.suppressed = answer
+
     # Text streamed via StreamEvent deltas this turn. Non-empty ⇒ the
     # completed TextBlock repeats text the user has already seen, so its
     # whole-block token frame is suppressed (it still feeds collected_text
@@ -4896,6 +5215,7 @@ async def _consume_turn(
                 merge.answered = True
             if facts is not None:
                 facts.stream_abandoned = True
+            stream_abandoned = True
             _emit(
                 {
                     "type": "error",
@@ -4948,7 +5268,11 @@ async def _consume_turn(
                     pending.cancel()
                     pending = None
             break
-        if budget_hit:
+        except Exception as exc:
+            pending = None
+            if not budget_hit or isinstance(exc, dead_client_errors):
+                raise
+            print(f"turn ended with exception after the tool-call budget interrupt: {exc}", file=sys.stderr, flush=True)
             break
         if StreamEvent is not None and isinstance(msg, StreamEvent):
             # Token-level delta straight off the model stream. Only
@@ -4967,16 +5291,13 @@ async def _consume_turn(
                         _emit({"type": "token", "text": block.text})
                     collected_text.append(block.text)
                 elif isinstance(block, ToolUseBlock):
-                    if tool_calls_this_turn >= tool_calls_per_turn:
-                        _emit(
-                            {
-                                "type": "confirmation_required",
-                                "reason": "tool_call_budget",
-                                "budget": tool_calls_per_turn,
-                            }
-                        )
+                    if budget_hit:
+                        continue
+                    top_level = getattr(msg, "parent_tool_use_id", None) is None
+                    if top_level and tool_calls_this_turn >= tool_calls_per_turn:
                         budget_hit = True
-                        break
+                        await client.interrupt()
+                        continue
                     # ``tool_use_id`` is the per-call pairing key —
                     # echoed back verbatim by ``ToolResultBlock`` so
                     # the frontend can pair a tool_call with its
@@ -4999,7 +5320,8 @@ async def _consume_turn(
                             "emitted_at": time.monotonic(),
                         }
                     )
-                    tool_calls_this_turn += 1
+                    if top_level:
+                        tool_calls_this_turn += 1
                 elif isinstance(block, ToolResultBlock):
                     _emit_tool_result(block)
             model = msg.model
@@ -5061,22 +5383,19 @@ async def _consume_turn(
             # boundaries into mid-word runs ("…znovu:Z MCP pull…" in the
             # persisted history). Deltas keep "" — they are sub-block
             # fragments of one segment.
-            usage = {
-                "tokens_in": tokens_in,
-                "tokens_out": tokens_out,
-                "cache_read_tokens": cache_read_tokens,
-                "cache_creation_tokens": cache_creation_tokens,
+            _settle_answer()
+            answered = True
+    if budget_hit and not stream_abandoned:
+        has_text = any(t.strip() for t in collected_text) or bool("".join(streamed_pieces))
+        if not answered and (has_text or (merge is not None and merge.waiting)):
+            _settle_answer()
+        _emit(
+            {
+                "type": "confirmation_required",
+                "reason": "tool_call_budget",
+                "budget": tool_calls_per_turn,
             }
-            settled = merge.settle_usage(usage) if merge is not None else usage
-            answer = {
-                "type": "assistant_message",
-                "content": "\n\n".join(t for t in collected_text if t.strip()) or "".join(streamed_pieces),
-                "model": model,
-            }
-            if settled is not None:
-                _emit({**answer, **settled})
-            elif merge is not None:
-                merge.suppressed = answer
+        )
 
 
 async def _start_relay() -> int:

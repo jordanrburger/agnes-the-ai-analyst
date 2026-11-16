@@ -7,6 +7,7 @@ import {
   editBlocker,
   isEdited,
   loadBaseline,
+  memberAccessUnsaved,
   saveEdit,
 } from '../../features/mcp-source-builder/edit'
 import { SourceForm } from '../../features/mcp-source-builder/SourceForm'
@@ -52,7 +53,7 @@ function EditMcpSourceRoute() {
     if (!loaded) return
     setSaving(true)
     setMessage(null)
-    saveEdit(client, loaded, { draft, secret: builder.secret, tools, groupIds })
+    saveEdit(client, loaded, input)
       .then((url) => {
         window.location.href = url
       })
@@ -63,9 +64,9 @@ function EditMcpSourceRoute() {
   }
 
   const blocker = loaded ? editBlocker(loaded, draft) : null
-  const edited = loaded
-    ? isEdited(loaded, { draft, secret: builder.secret, tools, groupIds })
-    : false
+  const input = { draft, secret: builder.secret, tools, groupIds }
+  const edited = loaded ? isEdited(loaded, input) : false
+  const accessUnsaved = loaded ? memberAccessUnsaved(loaded, input) : false
   const name = loaded?.name
 
   return (
@@ -81,7 +82,9 @@ function EditMcpSourceRoute() {
             verb="Save changes"
             saving={saving}
             busy={!loaded || builder.checking}
-            disabledReason={blocker ?? (loaded && !edited ? 'Nothing to save yet.' : undefined)}
+            disabledReason={
+              blocker ?? (loaded && !edited && !accessUnsaved ? 'Nothing to save yet.' : undefined)
+            }
             onSave={save}
           />
         ),
@@ -119,6 +122,7 @@ function EditMcpSourceRoute() {
               groupIds={groupIds}
               onGroupIdsChange={builder.setGroupIds}
               partialGroupIds={loaded?.partialGroupIds}
+              accessUnsaved={accessUnsaved}
               pending={saving}
             />
           </div>

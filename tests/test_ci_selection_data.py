@@ -75,6 +75,22 @@ def test_flakiness_scores_reruns_and_unrelated_failures_but_not_failures_a_chang
             {"run_id": "2", "file_path": "src/other.py"},
         ],
     )
+
+    def ran(run_id: str, test_file: str, job: str = "test-shard") -> dict[str, str]:
+        return {"run_id": run_id, "run_attempt": "1", "job": job, "shard": "1", "test_file": test_file}
+
+    write_table(
+        tmp_path,
+        "test_files_run",
+        [
+            ran("1", "tests/test_a.py"),
+            ran("1", "tests/test_b.py"),
+            ran("2", "tests/test_a.py"),
+            ran("2", "tests/test_b.py"),
+            ran("2", "tests/test_pg.py", "test-pg"),
+            ran("3", "tests/test_x.py"),
+        ],
+    )
     report_path = tmp_path / "report.json"
     flakiness_score.main(
         [
@@ -97,7 +113,8 @@ def test_flakiness_scores_reruns_and_unrelated_failures_but_not_failures_a_chang
     assert report["retired"] == ["tests/test_a.py::test_deleted"]
     assert "tests/test_a.py::test_deleted" not in report["flaky_test_ids"]
     runs = {item["test_id"]: item["runs"] for item in report["top"]}
-    assert runs["tests/test_pg.py::test_other_job"] == 1 < runs["tests/test_a.py::test_rerun"]
+    assert runs["tests/test_pg.py::test_other_job"] == 1
+    assert runs["tests/test_a.py::test_rerun"] == runs["tests/test_b.py::test_unrelated"] == 2
     flagged = [test_id for test_id in flagged if test_id != "tests/test_pg.py::test_other_job"]
     assert flagged == ["tests/test_a.py::test_rerun", "tests/test_b.py::test_unrelated"]
     assert [entry["test"] for entry in report["suggested_quarantine"]] == [item["test_id"] for item in report["top"]]
@@ -236,6 +253,21 @@ def test_a_run_counts_the_failures_of_its_latest_complete_attempt_and_keeps_a_cu
     assert collected == {"1": {"t/test_y.py::still_failing"}, "2": {"t/test_w.py::missing_shard_run"}}
 
 
+def test_a_run_counts_for_a_test_only_when_the_job_that_saw_it_ran_its_file() -> None:
+    def attempt(number: str) -> flakiness_score.Attempt:
+        return flakiness_score.Attempt("1", number, "merge_group", "a" * 40, "", "01", {("sel", "1"), ("full", "1")})
+
+    files_run = {
+        ("1", "1", "sel", "1"): {"tests/test_b.py"},
+        ("1", "1", "full", "1"): {"tests/test_a.py", "tests/test_b.py"},
+    }
+    index = flakiness_score.RunIndex([attempt("1")], files_run)
+    assert index.runs_with_jobs({"sel"}, "tests/test_a.py") == 0
+    assert index.runs_with_jobs({"sel", "full"}, "tests/test_a.py") == 1
+    assert index.runs_with_jobs({"sel"}, "tests/test_b.py") == 1
+    assert flakiness_score.RunIndex([attempt("1")]).runs_with_jobs({"sel"}, "tests/test_a.py") == 1
+
+
 @pytest.mark.parametrize(
     "url",
     [
@@ -285,6 +317,52 @@ def test_side_by_side_scores_each_selector_on_the_runs_both_could_evaluate() -> 
     assert section["overall"]["runs_with_missed_tests"] == 2
     assert section["evaluation_errors"] == 0
     assert shadow_recall.coverage_complete(section)
+
+
+def test_misses_are_counted_once_per_pull_request_and_classified_only_from_evidence() -> None:
+    index = flakiness_score.RunIndex([])
+    span = timedelta(hours=24)
+    queued = shadow_recall.Run("1", "merge_group", "a" * 40, "b" * 40, "2026-11-09T10:00:00+00:00", set(), "7018")
+    main_line = shadow_recall.Run("9", "push", "c" * 40, "d" * 40, "2026-11-09T12:00:00+00:00", {"t/test_t.py::bomb"})
+
+    def classify(test: str, run: shadow_recall.Run, complete: set[str]) -> dict:
+        series = [(shadow_recall.recorded_moment(main_line.recorded_at), "9", main_line.failing)]
+        return shadow_recall.classify_miss(test, run, {}, {}, index, {}, series, complete, span)
+
+    assert classify("t/test_t.py::bomb", main_line, {"9"})["class"] == "real_gap"
+    assert classify("t/test_t.py::bomb", queued, {"1"})["class"] == "time_bomb"
+    assert classify("t/test_t.py::real", queued, {"1"})["class"] == "real_gap"
+    assert classify("t/test_t.py::real", queued, set())["class"] == "unknown"
+
+    def row(run_id: str, pr: str, classes: dict) -> dict:
+        return {
+            "run_id": run_id,
+            "pr_number": pr,
+            "failing": set(classes),
+            "classification": classes,
+            "selected_set": set(),
+            "share": 0.1,
+            "scope": "coverage",
+        }
+
+    real = {"class": "real_gap", "evidence": "e"}
+    noise = {"class": "flaky", "evidence": "e"}
+    rows = [
+        row("1", "7018", {"t/test_t.py::a": real}),
+        row("2", "7018", {"t/test_t.py::a": real}),
+        row("3", "6980", {"t/test_t.py::b": noise}),
+    ]
+    grouped = shadow_recall.miss_prs(rows, 5)
+    assert [(item["pr"], item["class"], item["run_ids"]) for item in grouped] == [
+        ("7018", "real_gap", ["1", "2"]),
+        ("6980", "flaky", ["3"]),
+    ]
+    mixed = [row("4", "7020", {"t/test_a.py::f": noise, "t/test_z.py::g": real})]
+    assert shadow_recall.miss_prs(mixed, 5)[0]["missed"][0]["test"] == "t/test_z.py::g"
+    summary = shadow_recall.summarize(rows)
+    assert summary["runs_with_missed_tests"] == 3
+    assert summary["prs_with_missed_tests"] == 2
+    assert summary["pr_miss_classes"]["real_gap"] == 1
 
 
 def test_a_coverage_replay_that_errors_on_a_defect_run_makes_the_comparison_unusable_and_not_green(

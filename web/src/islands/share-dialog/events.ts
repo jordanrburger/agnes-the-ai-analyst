@@ -11,6 +11,9 @@ export interface OpenDetail {
   approvalRequired?: boolean
   draft?: boolean
   isAdmin?: boolean
+  linkUrl?: string
+  publicLinks?: boolean
+  instanceName?: string
 }
 
 export function asOpenDetail(detail: unknown): OpenDetail | null {
@@ -27,5 +30,8 @@ export function asOpenDetail(detail: unknown): OpenDetail | null {
     approvalRequired: d.approvalRequired === true,
     draft: d.draft === true,
     isAdmin: d.isAdmin === true,
+    linkUrl: str(d.linkUrl),
+    publicLinks: d.publicLinks === true,
+    instanceName: str(d.instanceName),
   }
 }

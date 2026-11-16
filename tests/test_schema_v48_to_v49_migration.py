@@ -13,7 +13,6 @@ because the humanize backfill has no clean SQL equivalent.
 """
 
 import duckdb
-import pytest
 
 from src.db import (
     SCHEMA_VERSION,

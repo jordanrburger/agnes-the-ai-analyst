@@ -45,6 +45,7 @@ export interface ActivityRow {
   correlation_id?: string | null
   trail?: string | null
   source?: string | null
+  group_labels?: Record<string, string>
 }
 
 export interface ActivityPage {

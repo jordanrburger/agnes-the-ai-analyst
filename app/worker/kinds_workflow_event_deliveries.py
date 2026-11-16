@@ -43,10 +43,10 @@ def run_workflow_event_deliveries(payload: dict, *, repo: Any = None, post: Post
         if not use_pg():
             return {"status": "skipped", "reason": "requires_postgres_backend"}
         repo = workflow_event_webhooks_repo()
-    from app.instance_config import get_agent_workflows_enabled
+    from app.instance_config import get_agent_workflows_works
 
     discarded = repo.discard_stale()
-    if not get_agent_workflows_enabled():
+    if not get_agent_workflows_works():
         return {"status": "disabled", "discarded": discarded}
     from app.chat.webhook_delivery import webhook_max_failures
 
@@ -55,7 +55,7 @@ def run_workflow_event_deliveries(payload: dict, *, repo: Any = None, post: Post
     max_failures = webhook_max_failures()
     deadline = time.monotonic() + WALL_SECONDS
     for _ in range(BATCH_SIZE):
-        if time.monotonic() >= deadline or not get_agent_workflows_enabled():
+        if time.monotonic() >= deadline or not get_agent_workflows_works():
             break
         token = uuid.uuid4().hex
         event = repo.claim_next(CLAIM_LEASE_S, token)

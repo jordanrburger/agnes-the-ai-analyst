@@ -454,3 +454,20 @@ def test_teag_902_numeric_settings_reject_atomically_and_preserve_boundaries(see
         assert not set(reset["memory"]) & set(stored.get("memory", {}))
     finally:
         ic._instance_config = None
+
+
+def test_computers_section_offers_every_key_the_settings_read_with_their_defaults(seeded_app, monkeypatch):
+    import dataclasses
+
+    from src.computers import config
+
+    c = seeded_app["client"]
+    body = c.get("/api/admin/server-config", headers=_auth(seeded_app["admin_token"])).json()
+    assert "computers" in body["editable_sections"]
+    fields = body["known_fields"]["computers"]
+    read = {f.name for f in dataclasses.fields(config.ComputerSettings)} - {"image_pinned"}
+    assert set(fields) == read
+    monkeypatch.setattr("app.instance_config.get_value", lambda *keys, default=None: default)
+    applied = dataclasses.asdict(config.settings())
+    for key in read - {"image"}:
+        assert fields[key]["default"] == applied[key], key

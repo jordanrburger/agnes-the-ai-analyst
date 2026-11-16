@@ -1,3 +1,4 @@
+import { SectionTitle } from './RecordTitle'
 import { SearchInput, Skeleton } from '@keboola/design'
 import type { ReactNode } from 'react'
 import { useFacetMenu } from './FacetFilter'
@@ -172,7 +173,7 @@ export function IndexSection<T>({
     >
       {shared || headless ? null : (
         <div className="apg-sechead">
-          <h2 className="apg-sechead__title">{title}</h2>
+          <SectionTitle className="apg-sechead__title">{title}</SectionTitle>
           {meta && !loading && <span className="apg-sechead__count">{meta}</span>}
           {actions && <span className="apg-sechead__end">{actions}</span>}
         </div>

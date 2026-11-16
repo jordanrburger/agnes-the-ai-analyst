@@ -20,6 +20,8 @@ all of them route through.
 
 from __future__ import annotations
 
+from src.rbac import table_denial
+
 
 def _auth(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
@@ -97,6 +99,24 @@ class TestTableNotInStackMessage:
         assert pkg_id in denial("addable_data")
         assert pkg_id in denial("main.addable_data")
         assert other_pkg_id not in denial("other_data")
+
+        analyst = {"id": "analyst1"}
+        addable = table_denial("addable_data", analyst)
+        assert (addable.reason, addable.addable_packages) == ("package_addable", 1)
+        ungranted = table_denial("other_data", analyst)
+        assert (ungranted.reason, ungranted.table_id) == ("package_not_granted", "other_data")
+        assert table_denial("typed_by_a_person", analyst).reason == "unregistered"
+
+        from app.auth.session_principal import SessionPrincipal
+
+        scoped = SessionPrincipal(
+            session_id="chat_scoped",
+            participant_user_ids=["analyst1"],
+            participant_emails=["analyst@example.com"],
+            intersection={},
+        )
+        outside = table_denial("other_data", scoped)
+        assert (outside.reason, outside.addable_packages) == ("outside_scope", 0)
 
 
 class TestEffectiveAccessStackHint:

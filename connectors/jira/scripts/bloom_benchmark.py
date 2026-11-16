@@ -31,7 +31,6 @@ import duckdb
 import pandas as pd
 
 from connectors.jira.transform import (
-    PARQUET_WRITE_OPTIONS,
     apply_schema,
     issues_schema,
     write_hive_parquet,

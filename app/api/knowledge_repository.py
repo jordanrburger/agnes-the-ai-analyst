@@ -42,7 +42,7 @@ _DISABLED = {
 
 
 class RepositoryStatus(BaseModel):
-    """Your own Personal Knowledge Repository: where to clone it, its size and its Local-Only Paths."""
+    """Your own Personal Knowledge Repository: where to clone it, its size and its Local-Only Paths. `pending_server_commits` counts the commits Agnes made on top of your latest push (a removed Local-Only Path, a stopped share); pull before you write when it is not zero."""
 
     exists: bool
     can_create: bool
@@ -53,6 +53,7 @@ class RepositoryStatus(BaseModel):
     last_push_at: datetime | None = None
     local_only_paths: list[str] = []
     always_local_paths: list[str] = list(kr_paths.ALWAYS_LOCAL_PATHS)
+    pending_server_commits: int = 0
 
 
 class LocalOnlyPathsRequest(BaseModel):
@@ -152,7 +153,18 @@ def _status(request: Request, user_id: str, row: dict | None) -> RepositoryStatu
         size_bytes=row["size_bytes"],
         last_push_at=row["last_push_at"],
         local_only_paths=row["local_only_paths"],
+        pending_server_commits=_pending_server_commits(user_id),
     )
+
+
+def _pending_server_commits(user_id: str) -> int:
+    from src.knowledge_repository import owner_shares
+
+    try:
+        return owner_shares.pending_server_commits(user_id)
+    except Exception:
+        logger.exception("could not count the server commits on top of the latest push")
+        return 0
 
 
 def _audit(user_id: str, action: str, params: dict, resource_user_id: str | None = None) -> None:

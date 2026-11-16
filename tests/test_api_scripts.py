@@ -1,6 +1,5 @@
 """Tests for scripts and settings API endpoints."""
 
-import os
 import pytest
 from fastapi.testclient import TestClient
 
@@ -64,7 +63,7 @@ class TestScriptsAPI:
             "name": "hello", "source": "print('hello world')",
         }, headers=headers)
         assert resp.status_code == 201
-        script_id = resp.json()["id"]
+        resp.json()["id"]
 
         resp = c.get("/api/scripts", headers=headers)
         assert resp.json()["count"] == 1

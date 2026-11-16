@@ -255,6 +255,10 @@ def schedule_to_utc(schedule: str, zone: ZoneInfo, now: datetime) -> str:
     return _convert_schedule(schedule, zone, ZoneInfo("UTC"), now)
 
 
+def schedule_to_local_exact(schedule: str, zone: ZoneInfo, now: datetime) -> str:
+    return _convert_schedule(schedule, ZoneInfo("UTC"), zone, now)
+
+
 def schedule_to_local(schedule: str, zone: ZoneInfo, now: datetime) -> str:
     try:
         return _convert_schedule(schedule, ZoneInfo("UTC"), zone, now)
@@ -266,6 +270,7 @@ __all__ = [
     "ScheduleNotConvertible",
     "parse_until",
     "schedule_to_local",
+    "schedule_to_local_exact",
     "schedule_to_utc",
     "user_timezone",
     "wait_max_days",

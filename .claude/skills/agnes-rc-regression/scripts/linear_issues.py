@@ -585,8 +585,8 @@ def apply(args, rows: list[dict]) -> None:
         print(f"{pending['finding']}: attachment completed on {pending['issue']}")
     for row in rows:
         if row["action"] == "create":
-            argv = ["issue", "create", "--team", meta["team"], "-t", row["title"], "--description-file", row["body"]]
-            argv += ["-a", "@me", "-p", row["priority"], "--project", meta["project"], "--cycle", str(meta["cycle"])]
+            argv = ["issue", "create", "--team", meta["team"], "--no-use-default-template", "-t", row["title"], "--description-file", row["body"]]
+            argv += ["-p", row["priority"], "--project", meta["project"], "--cycle", str(meta["cycle"])]
             argv += ["--parent", meta["parent"], "--no-input", "-y"]
             for label in row["labels"]:
                 argv += ["-l", label]

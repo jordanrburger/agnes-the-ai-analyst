@@ -76,7 +76,7 @@ def plain_error(message: str | None, code: str | None = None) -> dict[str, str] 
         known = next((v for k, v in _KNOWN_ERRORS.items() if k in raw), None)
     if known is not None:
         return {"text": known[0], "cause": known[1], "raw": raw}
-    engine = bool(re.match(r"engine\b", raw, re.I))
+    engine = bool(re.match(r"(?:the )?(?:chat )?engine\b", raw, re.I))
     explained = _MACHINE_LEAD.match(raw)
     if explained and not _looks_machine(explained.group(2)):
         return {

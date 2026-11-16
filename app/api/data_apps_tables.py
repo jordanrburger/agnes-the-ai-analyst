@@ -53,6 +53,7 @@ from app.auth.session_principal import PRINCIPAL_TYPES
 from app.utils import get_data_dir
 from src.audit_helpers import log_safe
 from src.data_apps import files_service, tables, tables_service, tables_store
+from src.data_apps.identity import service_account_of
 from src.repositories import data_app_tables_repo, data_apps_repo, users_repo
 
 logger = logging.getLogger(__name__)
@@ -120,6 +121,10 @@ def _via_for(request: Request) -> str:
     return "service_token" if scope.startswith(DATA_APP_SERVICE_SCOPE_PREFIX) else "pat"
 
 
+def _is_bound_app_token(request: Request, user: Any, row: dict) -> bool:
+    return _via_for(request) == "service_token" and service_account_of(row) == user.get("id")
+
+
 def _authorize(request: Request, user: Any, row: dict, slug: str, *, allow_viewer: bool) -> tuple[str, str | None, str]:
     """Resolve the caller against ``row`` and return ``(via, submitted_by, actor_id)``.
 
@@ -151,7 +156,8 @@ def _authorize(request: Request, user: Any, row: dict, slug: str, *, allow_viewe
         return "viewer_token", submitted_by, viewer_user_id
 
     _pin_service_scope(request, slug)
-    _require_app_editor(user, row)
+    if not _is_bound_app_token(request, user, row):
+        _require_app_editor(user, row)
     _reject_linked(row)
     return _via_for(request), None, user["id"]
 
@@ -167,7 +173,7 @@ def _rows_error_status(code: str) -> int:
 @router.get("/{slug}/tables")
 async def list_data_app_tables(slug: str, request: Request, user: Any = Depends(get_current_user)):
     _feature_gate()
-    row = _get_row_or_404(slug)
+    row = _get_row_or_404(slug, user=user, allow_trashed=True)
     _authorize(request, user, row, slug, allow_viewer=False)
     tables_out = await run_in_threadpool(tables_service.list_tables, row["id"])
     return {"tables": tables_out}
@@ -176,7 +182,7 @@ async def list_data_app_tables(slug: str, request: Request, user: Any = Depends(
 @router.get("/{slug}/tables/{table}")
 async def get_data_app_table(slug: str, table: str, request: Request, user: Any = Depends(get_current_user)):
     _feature_gate()
-    row = _get_row_or_404(slug)
+    row = _get_row_or_404(slug, user=user, allow_trashed=True)
     _authorize(request, user, row, slug, allow_viewer=False)
     decl = await run_in_threadpool(tables_service.get_table, row["id"], table)
     if decl is None:
@@ -193,7 +199,7 @@ async def declare_data_app_table(
     user: Any = Depends(get_current_user),
 ):
     _feature_gate()
-    row = _get_row_or_404(slug)
+    row = _get_row_or_404(slug, user=user)
     _via, _submitted_by, actor_id = _authorize(request, user, row, slug, allow_viewer=False)
     limits = tables_service.TableLimits.from_config(_effective_config())
     declaration = {
@@ -238,7 +244,7 @@ async def append_data_app_table_rows(
     user: Any = Depends(get_current_user),
 ):
     _feature_gate()
-    row = _get_row_or_404(slug)
+    row = _get_row_or_404(slug, user=user)
     via, submitted_by, actor_id = _authorize(request, user, row, slug, allow_viewer=True)
 
     limits = tables_service.TableLimits.from_config(_effective_config())
@@ -307,7 +313,16 @@ async def delete_data_app_table(slug: str, table: str, request: Request, user: A
         # DELETE never accepts a viewer principal, pinned or otherwise.
         raise HTTPException(status_code=403, detail="forbidden")
 
-    app_row = data_apps_repo().get_by_slug(slug)
+    app_row = data_apps_repo().get_by_slug(slug, include_trashed=True)
+    if app_row is not None and app_row.get("trashed_at") is not None:
+        from app.auth.elevation import admin_reach
+
+        if user["id"] != app_row["owner_user_id"] and not admin_reach(user):
+            raise HTTPException(status_code=404, detail="data_app_not_found")
+        raise HTTPException(
+            status_code=409,
+            detail={"error": "data_app_trashed", "message": "The app is in trash. Restore it first."},
+        )
     if app_row is not None and app_row.get("state") != "linked_hidden":
         _pin_service_scope(request, slug)
         _require_app_editor(user, app_row)
