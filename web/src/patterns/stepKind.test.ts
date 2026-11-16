@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { stepKind } from './stepKind'
+import { knownStepKind, stepKind } from './stepKind'
 
 describe('stepKind', () => {
   it.each([
@@ -17,6 +17,18 @@ describe('stepKind', () => {
     ['delegate_to_agent', '', 'agents'],
     ['Skill', '', 'skills'],
     ['mcp__agnes__wallet_paid_fetch', '', 'wallet'],
+    ['mcp__agnes__knowledge_digest_get', '', 'knowledge'],
+    ['mcp__agnes__library_list', '', 'knowledge'],
+    ['mcp__agnes__certified_queries_list', '', 'definitions'],
+    ['mcp__agnes__design_system_get', '', 'artifacts'],
+    ['mcp__agnes__personal_agent_status', '', 'agents'],
+    ['mcp__agnes__store_publish_markdown', '', 'skills'],
+    ['mcp__agnes__skill_read', '', 'skills'],
+    ['mcp__agnes__stack_subscribe', '', 'data'],
+    ['mcp__agnes__apify_search_actors', '', 'web'],
+    ['mcp__agnes__apply_semantic_model', '', 'definitions'],
+    ['mcp__agnes__documentation_search', '', 'knowledge'],
+    ['mcp__agnes__my_secret_test', '', 'connection'],
     ['WebFetch', '', 'web'],
     ['TodoWrite', '', 'plan'],
   ])('%s is %s', (tool, command, kind) => {
@@ -31,6 +43,12 @@ describe('stepKind', () => {
   it('reads a chained command as code even when it starts with agnes query', () => {
     expect(stepKind('Bash', 'agnes query "SELECT 1" && rm -rf out')).toBe('code')
     expect(stepKind('Bash', 'agnes query "SELECT a || b FROM t"')).toBe('data')
+  })
+
+  it('knows when it only guessed', () => {
+    expect(knownStepKind('whoami')).toBeUndefined()
+    expect(knownStepKind('my_secret_test')).toBe('connection')
+    expect(knownStepKind('mcp__linear__get_issue')).toBe('connection')
   })
 
   it('falls back to a connected tool', () => {

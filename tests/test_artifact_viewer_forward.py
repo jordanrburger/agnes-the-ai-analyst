@@ -5,6 +5,7 @@ from urllib.parse import parse_qsl, urlsplit, urlunsplit
 import pytest
 from fastapi.testclient import TestClient
 
+from app.artifacts import viewer_links
 from tests.artifacts import reader_fixtures as _fx
 from tests.test_artifact_access_request_redirects import _reader_session
 from tests.test_artifacts_handoff import (
@@ -120,12 +121,13 @@ def test_switch_off_keeps_the_reader(hosts, viewer_switch):
     assert reader.get(f"/p/{SHARE}", headers=TAB, follow_redirects=False).status_code == 200
 
 
-def test_password_protected_keeps_the_reader(hosts, viewer_switch, reader_state):
+def test_password_protected_link_opens_the_viewer_for_its_owner(hosts, viewer_switch, reader_state):
     reader = _signed_in_reader(hosts, viewer_switch)
     reader_state["artifact"]["visibility"] = "public"
     reader_state["artifact"]["password_hash"] = "set"
     response = reader.get(f"/p/{SHARE}", headers=TAB, follow_redirects=False)
-    assert response.headers.get("location", "").startswith(MAIN_URL) is False
+    assert response.status_code == 302
+    assert response.headers["location"] == f"{MAIN_URL}/artifacts/{ID}"
 
 
 def _public_reader(hosts, reader_state, member: bool) -> TestClient:
@@ -154,11 +156,16 @@ def test_anonymous_frame_without_fetch_metadata_is_not_probed(hosts, reader_stat
     assert response.status_code == 200
 
 
-def test_signed_in_reader_of_a_public_link_without_a_grant_stays_on_the_reader(hosts, viewer_switch, reader_state):
+def test_signed_in_reader_of_a_public_link_without_a_grant_gets_the_guest_reader(hosts, viewer_switch, reader_state):
     reader = _signed_in_reader(hosts, viewer_switch)
     reader_state["artifact"]["visibility"] = "public"
     _revoke()
-    assert reader.get(f"/p/{SHARE}", headers=TAB, follow_redirects=False).status_code == 200
+    response = reader.get(f"/p/{SHARE}", headers=TAB, follow_redirects=False)
+    assert response.status_code == 200
+    assert 'class="gr"' in response.text
+    assert f'href="/p/{SHARE}/review">Open comments</a>' in response.text
+    assert ">Sign in</a>" not in response.text
+    assert "artifacts-access" not in response.text
 
 
 def test_hidden_version_on_review_is_not_forwarded(hosts, viewer_switch):
@@ -262,24 +269,42 @@ CROSS_SITE = {**TAB, "Sec-Fetch-Site": "cross-site"}
 
 
 def _sets_stay(response) -> bool:
-    return any(cookie.startswith(f"{STAY_COOKIE}=1;") for cookie in response.headers.get_list("set-cookie"))
+    return any(cookie.startswith(f"{STAY_COOKIE}=") for cookie in response.headers.get_list("set-cookie"))
 
 
-def test_staying_on_the_reader_lasts_the_browser_session(hosts, viewer_switch):
+def test_staying_on_the_reader_lasts_half_an_hour(hosts, viewer_switch):
     reader = _signed_in_reader(hosts, viewer_switch)
     hop = reader.get(f"/p/{SHARE}?reader=1", headers=TAB, follow_redirects=False)
     [cookie] = hop.headers.get_list("set-cookie")
-    assert cookie.startswith(f"{STAY_COOKIE}=1;")
-    assert "max-age" not in cookie.lower() and "expires" not in cookie.lower()
+    assert cookie.startswith(f"{STAY_COOKIE}=")
+    assert "max-age=1800" in cookie.lower()
 
 
-@pytest.mark.parametrize("suffix", ["", "/v/1", "/review", "/versions?format=html"])
-def test_staying_keeps_every_reader_page_and_renews_the_choice(hosts, viewer_switch, suffix):
+@pytest.mark.parametrize("path", ["", "/v/1", "/review", "/versions?format=html"])
+def test_staying_keeps_the_chosen_page_and_renews_the_choice(hosts, viewer_switch, path):
+    reader = _signed_in_reader(hosts, viewer_switch)
+    joiner = "&" if "?" in path else "?"
+    reader.get(f"/p/{SHARE}{path}{joiner}reader=1", headers=TAB, follow_redirects=False)
+    response = reader.get(f"/p/{SHARE}{path}", headers=CROSS_SITE, follow_redirects=False)
+    assert response.status_code == 200
+    [cookie] = [c for c in response.headers.get_list("set-cookie") if c.startswith(f"{STAY_COOKIE}=")]
+    assert "max-age=1800" in cookie.lower()
+
+
+def test_staying_on_the_artifact_link_does_not_keep_its_review(hosts, viewer_switch):
     reader = _signed_in_reader(hosts, viewer_switch)
     reader.get(f"/p/{SHARE}?reader=1", headers=TAB, follow_redirects=False)
-    response = reader.get(f"/p/{SHARE}{suffix}", headers=CROSS_SITE, follow_redirects=False)
-    assert response.status_code == 200
-    assert _sets_stay(response)
+    response = reader.get(f"/p/{SHARE}/review", headers=CROSS_SITE, follow_redirects=False)
+    assert response.status_code == 302
+
+
+@pytest.mark.parametrize("chosen", ["/review", "/v/1", "/pages/research"])
+def test_staying_on_one_reader_page_still_opens_the_artifact_link_in_the_viewer(hosts, viewer_switch, chosen):
+    reader = _signed_in_reader(hosts, viewer_switch)
+    reader.get(f"/p/{SHARE}{chosen}?reader=1", headers=TAB, follow_redirects=False)
+    response = reader.get(f"/p/{SHARE}", headers=CROSS_SITE, follow_redirects=False)
+    assert response.status_code == 302
+    assert response.headers["location"] == f"{MAIN_URL}/artifacts/{ID}"
 
 
 def test_staying_on_one_artifact_does_not_keep_another(hosts, viewer_switch):
@@ -451,3 +476,63 @@ def test_a_space_head_follows_on_its_forward_whatever_its_home(hosts, viewer_swi
     response = reader.get(f"/p/{SHARE}", headers=NAVIGATION, follow_redirects=False)
     assert _target(response)[0] == f"{MAIN_URL}/artifacts/{ID}"
     assert follows
+
+
+SAME_ORIGIN = {**TAB, "Sec-Fetch-Site": "same-origin"}
+
+
+def test_moving_inside_the_reader_right_after_unlocking_lands_in_the_viewer(hosts, viewer_switch):
+    reader = _signed_in_reader(hosts, viewer_switch)
+    reader.cookies.set("__Host-pub_unlocked", viewer_links.stay_mark(SHARE))
+    response = reader.get(f"/p/{SHARE}", headers=SAME_ORIGIN, follow_redirects=False)
+    assert response.status_code == 302
+    assert response.headers["location"] == f"{MAIN_URL}/artifacts/{ID}"
+    assert any(c.startswith("__Host-pub_unlocked=") for c in response.headers.get_list("set-cookie"))
+
+
+def test_unlocking_another_artifact_does_not_move_this_one_out_of_the_reader(hosts, viewer_switch):
+    reader = _signed_in_reader(hosts, viewer_switch)
+    reader.cookies.set("__Host-pub_unlocked", viewer_links.stay_mark("otherShare"))
+    assert reader.get(f"/p/{SHARE}", headers=SAME_ORIGIN, follow_redirects=False).status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("reader", "main", "same"),
+    [
+        ("hub.agnes.example.com", "agnes.example.com", True),
+        ("artifacts.example.com", "app.example.com", True),
+        ("agnes.example.com", "agnes.example.com", True),
+        ("artifacts.localhost", "127.0.0.1", False),
+        ("reader.example.net", "app.example.com", False),
+        ("a.localhost", "b.localhost", False),
+        ("hub.team.example.com", "app.example.com", True),
+        ("app.example.com", "hub.team.example.com", True),
+        ("example.com", "artifacts.example.com", True),
+    ],
+)
+def test_same_site_matches_what_a_browser_sends_lax_cookies_to(reader, main, same):
+    assert viewer_links.same_site(reader, main) is same
+
+
+def _frame_unlocks(reader_host: str, level: str) -> bool:
+    from types import SimpleNamespace
+
+    from app.api.artifacts_reader import _viewer_frame_unlocks
+
+    request = SimpleNamespace(url=SimpleNamespace(hostname=reader_host))
+    ctx = SimpleNamespace(artifact={"visibility": "public", "password_hash": "set"}, level=level)
+    return _viewer_frame_unlocks(request, ctx, "https://app.example.com")
+
+
+def test_a_locked_link_stays_on_the_reader_when_the_viewer_frame_cannot_carry_the_unlock():
+    assert _frame_unlocks("artifacts.example.com", "read") is True
+    assert _frame_unlocks("reader.example.net", "read") is False
+    assert _frame_unlocks("reader.example.net", "manage") is True
+
+
+def test_an_anonymous_browser_right_after_unlocking_is_checked_on_the_main_origin(hosts, reader_state):
+    reader = _public_reader(hosts, reader_state, member=False)
+    reader.cookies.set("__Host-pub_unlocked", viewer_links.stay_mark(SHARE))
+    response = reader.get(f"/p/{SHARE}", headers=SAME_ORIGIN, follow_redirects=False)
+    assert response.status_code == 302
+    assert response.headers["location"] == f"{MAIN_URL}/artifacts/open?share={SHARE}"

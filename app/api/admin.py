@@ -1392,7 +1392,7 @@ def _validate_ai_vertex_model_regions(sections: dict[str, dict[str, Any]]) -> No
         if not isinstance(model, str) or not base_model_id(model).startswith("claude-"):
             raise HTTPException(
                 status_code=422,
-                detail=f"ai.vertex.model_regions key {model!r} must be a Claude model id, e.g. claude-sonnet-4-6",
+                detail=f"ai.vertex.model_regions key {model!r} must be a Claude model id, e.g. claude-sonnet-5-5",
             )
         if not isinstance(region, str) or not is_valid_vertex_region(region):
             raise HTTPException(
@@ -2244,6 +2244,8 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
     for key in ("max_input_bytes", "max_output_bytes", "max_pending_per_user"):
         rules[("chat", "pdf_conversion", key)] = (int, 1, None)
     rules[("chat", "pdf_conversion", "timeout_s")] = (int, 1, PDF_CONVERSION_MAX_TIMEOUT_S)
+    for key in ("max_file_bytes", "max_total_bytes", "max_entries"):
+        rules[("chat", "marketplace_delivery", key)] = (int, 1, None)
     rules[("extraction", "scan_ocr", "max_pages")] = (int, 1, SCAN_OCR_MAX_PAGES_CEILING)
     rules[("extraction", "scan_ocr", "concurrency")] = (int, 1, SCAN_OCR_MAX_CONCURRENCY)
     rules[("extraction", "scan_ocr", "triage", "preview_pages")] = (int, 1, None)
@@ -2525,6 +2527,7 @@ _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
         "max_filtered_runs_per_hour",
         "max_filtered_runs_per_identity_per_hour",
         "max_filtered_cache_bytes_per_artifact",
+        "max_viewer_cache_bytes_per_reader",
         "viewer_results_per_query",
         "max_rows_per_query",
         "max_result_bytes",
@@ -2919,6 +2922,7 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
             "max_filtered_runs_per_hour",
             "max_filtered_runs_per_identity_per_hour",
             "max_filtered_cache_bytes_per_artifact",
+            "max_viewer_cache_bytes_per_reader",
         ):
             value = limits.get(field)
             if value is not None and (isinstance(value, bool) or not isinstance(value, int) or value < 0):
@@ -5006,7 +5010,8 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "store is reached; its key pair is a separate vault secret) and "
         "artifacts.limits.form_response_max_bytes (form answer size cap), the three "
         "artifacts.limits.max_filtered_* caps on reader-filtered runs, "
-        "artifacts.limits.viewer_results_per_query, artifacts.limits.max_rows_per_query "
+        "artifacts.limits.viewer_results_per_query, artifacts.limits.max_viewer_cache_bytes_per_reader, "
+        "artifacts.limits.max_rows_per_query "
         "and artifacts.limits.max_result_bytes (live-data query caps) and "
         "artifacts.limits.max_working_copies_per_user and artifacts.limits.max_working_copy_bytes "
         "(web editor working-copy caps) and artifacts.limits.max_transfer_bytes and artifacts.limits.max_transfer_manifest_bytes (the size caps of an artifact ZIP export) and artifacts.limits.max_concurrent_imports (how many artifact ZIP imports run at once) and "
@@ -5085,6 +5090,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("limits", "max_filtered_runs_per_hour"),
         ("limits", "max_filtered_runs_per_identity_per_hour"),
         ("limits", "max_filtered_cache_bytes_per_artifact"),
+        ("limits", "max_viewer_cache_bytes_per_reader"),
         ("limits", "viewer_results_per_query"),
         ("limits", "max_rows_per_query"),
         ("limits", "max_result_bytes"),
@@ -5370,6 +5376,8 @@ _KEY_EFFECT: dict[tuple[str, ...], str] = {
     ("chat", "sidecar_progress_ttl_hours"): "live",
     ("chat", "replay_stream_ttl_hours"): "live",
     ("chat", "tool_search_always_load"): "live",
+    ("chat", "marketplace_delivery"): "live",
+    ("chat", "pdf_conversion"): "live",
     ("chat", "llm", "gateway", "base_url"): "live",
     ("auth", "sso", "group_sync_enabled"): "live",
     ("auth", "max_rescope_ancestors"): "live",
@@ -5746,7 +5754,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": "",
             "hint": (
                 "Chat on Vertex AI only: the Vertex model id the chat CLI uses for its background work "
-                "(reading a web page it fetched and the like), for example claude-haiku-4-5@20251001. Blank keeps the "
+                "(reading a web page it fetched and the like), for example claude-haiku-5-5. Blank keeps the "
                 "CLI's own default, which is claude-sonnet-4-5@20250929 and answers 404 in a project "
                 "that has not enabled it. The model must be enabled in the project; an agent with a "
                 "pinned model must also list it in chat.agent_api_utility_models. Read when a chat "
@@ -6015,6 +6023,30 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Hours (at least 1) a chat's reconnect buffer is kept after its last message. "
                 "A client that reconnects later reloads the conversation instead."
             ),
+        },
+        "marketplace_delivery": {
+            "kind": "object",
+            "hint": (
+                "Limits on the plugin files copied into a native chat session when it starts. "
+                "A session whose plugins exceed a limit fails to start. Read per call; a save applies without a restart."
+            ),
+            "fields": {
+                "max_file_bytes": {
+                    "kind": "int",
+                    "default": 16 * 1024 * 1024,
+                    "hint": "Largest single plugin file, in bytes.",
+                },
+                "max_total_bytes": {
+                    "kind": "int",
+                    "default": 128 * 1024 * 1024,
+                    "hint": "Largest total size, in bytes, of all plugin files copied into one session.",
+                },
+                "max_entries": {
+                    "kind": "int",
+                    "default": 10000,
+                    "hint": "Most files and folders copied into one session.",
+                },
+            },
         },
         "pdf_conversion": {
             "kind": "object",
@@ -8514,6 +8546,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "filtered runs wait. 0 disables the cap. Read per call."
                     ),
                 },
+                "max_viewer_cache_bytes_per_reader": {
+                    "kind": "int",
+                    "default": 33554432,
+                    "hint": (
+                        "Bytes of per-reader results one reader of one artifact may hold in the cache, retained "
+                        "earlier results included; a result that does not fit is refused. Never below "
+                        "max_result_bytes, so one allowed result always fits. 0 disables the cap. Read per call."
+                    ),
+                },
                 "action_approval_ttl_seconds": {
                     "kind": "int",
                     "default": 300,
@@ -10142,13 +10183,22 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
                 "transport": {
                     "kind": "string",
-                    "default": "sync",
+                    "default": "batch",
                     "hint": (
                         "Instance default for which API carries the extraction calls: 'sync' "
                         "(immediate, bound by the model account's per-minute token limit) or "
                         "'batch' (Anthropic Batches API: no per-minute ceiling, half the price, "
                         "hours of latency — the right choice for a bulk pass over a large "
                         "corpus). A connection can override it on its source card."
+                    ),
+                },
+                "batch_by_default": {
+                    "kind": "bool",
+                    "default": True,
+                    "hint": (
+                        "Use the Anthropic Batches API for extraction when no transport is saved: half the "
+                        "price per document, with up to 24 hours of latency per batch. A saved transport on "
+                        "the instance or a connection still wins, and a pass on Vertex AI stays on sync."
                     ),
                 },
                 "retry_mode": {
@@ -10645,9 +10695,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "chat_merge_follow_ups_enabled", False),
             "hint": (
-                "Answer follow-up messages together: a web chat message sent while the agent is answering stops "
-                "that answer at the next safe point, and the agent answers the earlier and the new messages "
-                "in one reply. OFF: every message gets its own answer, one after another."
+                "Answer follow-up messages together: a web chat message sent while the agent is answering, "
+                "agents' conversations included, shows as Waiting until the agent takes it at the next safe "
+                "point, and the agent answers the earlier and the new messages in one reply. OFF: every "
+                "message gets its own answer, one after another."
             ),
         },
         "autonomous_agent_enabled": {
@@ -11185,6 +11236,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "cache warmup) confirms with a short success message. OFF: no message, as before."
             ),
         },
+        "new_version_notice": {
+            "kind": "bool",
+            "default": _flag_default("features", "new_version_notice", False),
+            "hint": (
+                "A browser tab left open across an upgrade says a new version is live and offers "
+                "Reload. OFF: the tab keeps the version it loaded until the person reloads it."
+            ),
+        },
         "product_events_unfinished_turns": {
             "kind": "bool",
             "default": _flag_default("features", "product_events_unfinished_turns", False),
@@ -11301,6 +11360,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "OFF by default. Takes effect on the next approval card."
             ),
         },
+        "agent_surface_parity": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_surface_parity", False),
+            "hint": (
+                "Manage agents from the CLI and Claude too: handoffs, approval level, settings changes and "
+                "connection access requests. OFF by default. Takes effect on the next request."
+            ),
+        },
         "quick_choices": {
             "kind": "bool",
             "default": _flag_default("features", "quick_choices", False),
@@ -11315,6 +11382,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Plain-language approval cards: every approval card says in one sentence what the agent wants to do, "
                 "for every tool. OFF by default. Takes effect on the next approval card."
+            ),
+        },
+        "approval_ask_again": {
+            "kind": "bool",
+            "default": _flag_default("features", "approval_ask_again", False),
+            "hint": (
+                "Try again on expired approvals: an expired approval card stays in the chat with a Try again "
+                "button. OFF by default. Takes effect on the next chat session and page load."
             ),
         },
         "semantic_drafter_access": {
@@ -11706,6 +11781,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Sheets: spreadsheet artifacts with formulas, edited by everyone who may edit the artifact on one "
                 "shared draft and published as a read-only page with an xlsx download. OFF by default; off, creating "
                 "and changing Sheets answers 404 while published Sheets stay readable. Takes effect on the next request."
+            ),
+        },
+        "artifact_content_and_design_separation": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifact_content_and_design_separation", False),
+            "hint": (
+                "Artifact edits: Editors and agents with a content grant change chosen text in any version of an HTML "
+                "artifact and publish it as the new version; markup, styles and scripts stay as they are. OFF by "
+                "default; off, edits and outlines answer 404 and the MCP tools are hidden. Takes effect on the next "
+                "request."
             ),
         },
         "session_projection_incremental": {

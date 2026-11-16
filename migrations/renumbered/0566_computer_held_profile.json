@@ -1,6 +1,8 @@
 {
   "apply": [
-    "0566_monitored_indicators"
+    "0566_monitored_indicators",
+    "0567_artifact_text_edits",
+    "0568_artifact_edit_details"
   ],
-  "stamp": "0567_computer_held_profile"
+  "stamp": "0569_computer_held_profile"
 }

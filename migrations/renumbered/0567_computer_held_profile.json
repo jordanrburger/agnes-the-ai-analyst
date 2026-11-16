@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0567_artifact_text_edits",
+    "0568_artifact_edit_details"
+  ],
+  "stamp": "0569_computer_held_profile"
+}

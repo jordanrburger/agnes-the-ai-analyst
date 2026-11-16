@@ -713,13 +713,10 @@ describe('artifact viewer reading', () => {
     expect(screen.getByText(/The content may be out of date/)).toBeInTheDocument()
   })
 
-  it('sends a reader of a password-protected link to unlock it on its own page', async () => {
+  it('loads a password-protected link in the viewer and lets the frame ask for the password', async () => {
     mount('read', { has_password: true, visibility: 'public' })
-    expect(await screen.findByRole('link', { name: /Open to unlock/ })).toHaveAttribute(
-      'href',
-      'https://artifacts.example.com/p/a1?reader=1',
-    )
-    expect(document.querySelector('iframe')).toBeNull()
+    await readingFrame()
+    expect(screen.queryByRole('link', { name: /Open to unlock/ })).toBeNull()
     cleanup()
     mount('manage', { has_password: true, visibility: 'public' })
     await readingFrame()

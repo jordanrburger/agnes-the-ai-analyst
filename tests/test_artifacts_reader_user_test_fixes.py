@@ -209,7 +209,7 @@ def test_sign_out_is_a_confirmed_post_and_ends_only_the_reader_session(reader, r
         headers={**HTML, "Origin": BASE_URL},
     )
     assert done.status_code == 200
-    assert "You are signed out here" in done.text
+    assert "You’re signed out of shared links" in done.text
     assert f'href="/p/{SHARE}"' in done.text
     assert VIEWER_COOKIE not in client.cookies
 

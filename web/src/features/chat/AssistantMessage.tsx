@@ -43,6 +43,8 @@ import type { ChatMessage, DecisionCard } from './model'
 import { nextActionsOf } from './nextActions'
 import { messageText, segmentsOf } from './segments'
 import { StepRun } from './StepRun'
+import { TimedOutApprovalCard } from './TimedOutApprovalCard'
+import { ASK_AGAIN_WAITS, timedOutFromHistory, timedOutTitle } from './timedOutApproval'
 import { stripTrailerFences } from './trailerFences'
 
 const COLLAPSE_AFTER_PX = 2500
@@ -60,6 +62,7 @@ export interface ArtifactCards {
 
 export interface Suggest {
   disabled: boolean
+  disabledReason?: string
   onPick: (text: string, turnId: string | null) => void
   onSend?: (text: string) => void
   onSendAction?: (text: string, turnId: string | null) => void
@@ -122,6 +125,9 @@ export const AssistantMessage = ({
       segments.slice(index + 1).some((later) => later.kind === 'text'),
   )
   const shows = answerShows(message, segments, decisions, paneErrored)
+  const askAgain = decisionHandlers.askAgain === true
+  const timedOut =
+    askAgain && !live ? timedOutFromHistory(message.parts, decisions, decisionHandlers.brand) : []
   const actions = suggest ? nextActionsOf(messageText(message.parts)) : []
   const chipFiles =
     fileChips && !live ? chipFilesOf(message.files, fileChips.delivered[message.id]) : []
@@ -205,6 +211,16 @@ export const AssistantMessage = ({
           {segments.map((segment, index) => {
             if (segment.kind === 'decision') {
               const card = decisions[segment.requestId]
+              if (askAgain && card?.kind === 'approval' && card.decision === 'timeout')
+                return (
+                  <TimedOutApprovalCard
+                    key={segment.key}
+                    title={timedOutTitle(card, decisionHandlers.brand)}
+                    onSend={suggest?.onSend}
+                    disabled={suggest?.disabled || live}
+                    disabledReason={suggest?.disabled ? suggest.disabledReason : ASK_AGAIN_WAITS}
+                  />
+                )
               return card && card.decision !== null ? (
                 <DecisionView key={segment.key} card={card} handlers={decisionHandlers} />
               ) : null
@@ -238,6 +254,15 @@ export const AssistantMessage = ({
               </div>
             )
           })}
+          {timedOut.map((approval) => (
+            <TimedOutApprovalCard
+              key={approval.key}
+              title={approval.title}
+              onSend={suggest?.onSend}
+              disabled={suggest?.disabled}
+              disabledReason={suggest?.disabledReason}
+            />
+          ))}
           {artifactCards &&
             steps.flatMap((part) => {
               const artifact = artifactResultOf(part, artifactCards.origin)

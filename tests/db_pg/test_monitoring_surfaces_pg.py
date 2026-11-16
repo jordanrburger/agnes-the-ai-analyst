@@ -50,10 +50,24 @@ def test_personal_set_management_selection_and_stale_revision(world):
     assert queued["latest_evaluation"]["id"] == pending["id"]
     assert queued["latest_evaluation"]["status"] == "queued"
     repo.claim_evaluation(pending["id"], "attempt")
+    repo.update_evaluation_context(pending["id"], "attempt", {"observed_at": pending["created_at"].isoformat()})
     repo.fail_evaluation(pending["id"], "attempt", "model_unavailable")
     terminal = client.get(f"{BASE}/sets/{row['id']}", headers=owner).json()
     assert terminal["evaluation"] is None
     assert terminal["latest_evaluation"]["status"] == "failed"
+    failed = client.get(f"{BASE}/evaluations/{pending['id']}", headers=owner)
+    assert failed.status_code == 200, failed.text
+    failed_view = failed.json()
+    assert (
+        failed_view["status"],
+        failed_view["error_code"],
+        failed_view["result"],
+        failed_view["outdated"],
+    ) == ("failed", "model_unavailable", None, False)
+    assert client.get(f"{BASE}/evaluations/{pending['id']}", headers=reader).status_code == 404
+    failed_brief = client.get(f"{BASE}/brief", headers=owner).json()
+    assert failed_brief["data"][0]["latest_evaluation"]["id"] == pending["id"]
+    assert failed_brief["data"][0]["latest_evaluation"]["result"] is None
     settings = {"name": "Renamed", "revision": row["config_revision"]}
     assert client.put(f"{BASE}/sets/{row['id']}", json=settings, headers=owner).status_code == 200
     assert client.put(f"{BASE}/sets/{row['id']}", json=settings, headers=owner).status_code == 409

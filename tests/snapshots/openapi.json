@@ -5080,11 +5080,6 @@
             "title": "Sync Cycle Minutes",
             "type": "integer"
           },
-          "table_connection_edit_enabled": {
-            "default": false,
-            "title": "Table Connection Edit Enabled",
-            "type": "boolean"
-          },
           "table_retirement_enabled": {
             "default": false,
             "title": "Table Retirement Enabled",
@@ -35194,6 +35189,10 @@
             "title": "Agent Conversations",
             "type": "boolean"
           },
+          "approval_ask_again": {
+            "title": "Approval Ask Again",
+            "type": "boolean"
+          },
           "artifacts": {
             "$ref": "#/components/schemas/ArtifactsPageData"
           },
@@ -35237,7 +35236,8 @@
           "voice",
           "stream_block_sealing",
           "merge_follow_ups",
-          "quick_choices"
+          "quick_choices",
+          "approval_ask_again"
         ],
         "title": "ChatPageData",
         "type": "object"
@@ -38975,6 +38975,45 @@
           "version"
         ],
         "title": "CompanionBinding",
+        "type": "object"
+      },
+      "CompanionHashes": {
+        "properties": {
+          "after_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "After Sha256"
+          },
+          "before_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Before Sha256"
+          },
+          "state": {
+            "enum": [
+              "none",
+              "patched"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "CompanionHashes",
         "type": "object"
       },
       "CompanyDecisionBundleEntry": {
@@ -44023,6 +44062,18 @@
               }
             ],
             "title": "Description"
+          },
+          "greeting": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Greeting"
           },
           "instructions": {
             "anyOf": [
@@ -49181,7 +49232,7 @@
             "type": "integer"
           },
           "triggered_by": {
-            "description": "`schedule`, or the id of the person who started the run by hand.",
+            "description": "Server-recorded origin: `schedule`, a person's id, `workflow:<run_id>`, or `workflow:instance:<owner_id>:<run_id>` for a live instance workflow.",
             "title": "Triggered By",
             "type": "string"
           },
@@ -49288,7 +49339,7 @@
             "type": "integer"
           },
           "triggered_by": {
-            "description": "`schedule`, or the id of the person who started the run by hand.",
+            "description": "Server-recorded origin: `schedule`, a person's id, `workflow:<run_id>`, or `workflow:instance:<owner_id>:<run_id>` for a live instance workflow.",
             "title": "Triggered By",
             "type": "string"
           },
@@ -58005,6 +58056,185 @@
           "kind"
         ],
         "title": "EditOperation",
+        "type": "object"
+      },
+      "EditParts": {
+        "properties": {
+          "companion": {
+            "$ref": "#/components/schemas/CompanionHashes"
+          },
+          "html": {
+            "$ref": "#/components/schemas/PartHashes"
+          }
+        },
+        "required": [
+          "html",
+          "companion"
+        ],
+        "title": "EditParts",
+        "type": "object"
+      },
+      "EditReceipt": {
+        "properties": {
+          "base_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Version"
+          },
+          "from_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Version"
+          },
+          "markup_unchanged": {
+            "title": "Markup Unchanged",
+            "type": "boolean"
+          },
+          "notice": {
+            "title": "Notice",
+            "type": "string"
+          },
+          "parts": {
+            "$ref": "#/components/schemas/EditParts"
+          },
+          "pinned_head": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pinned Head"
+          },
+          "text_changes": {
+            "title": "Text Changes",
+            "type": "integer"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "parts",
+          "markup_unchanged",
+          "text_changes",
+          "notice"
+        ],
+        "title": "EditReceipt",
+        "type": "object"
+      },
+      "EditRequest": {
+        "properties": {
+          "base_version": {
+            "minimum": 1.0,
+            "title": "Base Version",
+            "type": "integer"
+          },
+          "from_version": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Version"
+          },
+          "idempotency_key": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "ops": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Ops",
+            "type": "array"
+          }
+        },
+        "required": [
+          "base_version",
+          "ops",
+          "idempotency_key"
+        ],
+        "title": "EditRequest",
+        "type": "object"
+      },
+      "EditResult": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "head_pinned": {
+            "title": "Head Pinned",
+            "type": "boolean"
+          },
+          "head_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Head Version"
+          },
+          "published_version": {
+            "title": "Published Version",
+            "type": "integer"
+          },
+          "receipt": {
+            "$ref": "#/components/schemas/EditReceipt"
+          },
+          "replayed": {
+            "title": "Replayed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "published_version",
+          "head_pinned",
+          "replayed",
+          "receipt"
+        ],
+        "title": "EditResult",
         "type": "object"
       },
       "EditorAssistant": {
@@ -74680,6 +74910,17 @@
             ],
             "title": "Resolved By"
           },
+          "responder": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IssueResponderRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The responder that holds the report, while issue triage and responder queues are on; null for a report not yet triaged, and for a caller who is neither its responder nor an admin."
+          },
           "screenshot_expected": {
             "title": "Screenshot Expected",
             "type": "boolean"
@@ -75848,7 +76089,8 @@
               {
                 "enum": [
                   "agnes",
-                  "support_tracker"
+                  "support_tracker",
+                  "issue_connector"
                 ],
                 "type": "string"
               },
@@ -75856,7 +76098,7 @@
                 "type": "null"
               }
             ],
-            "description": "Where `actor` comes from: an Agnes user, or a name the support tracker sent (who declined).",
+            "description": "Where `actor` comes from: an Agnes user, a name the support tracker sent (who declined), or the Issue Connector that answered or passed the report on.",
             "title": "Actor Source"
           },
           "confidence": {
@@ -76252,6 +76494,17 @@
               }
             ],
             "title": "Resolved By"
+          },
+          "responder": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IssueResponderRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The responder that holds the report, while issue triage and responder queues are on; null for a report not yet triaged, and for a caller who is neither its responder nor an admin."
           },
           "screenshot_expected": {
             "title": "Screenshot Expected",
@@ -91711,6 +91964,17 @@
             ],
             "title": "Approval"
           },
+          "approval_action": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approval Action"
+          },
           "args": {
             "additionalProperties": {
               "$ref": "#/components/schemas/JsonValue"
@@ -99034,6 +99298,34 @@
         "title": "OutlineBlock",
         "type": "object"
       },
+      "OutlineSpan": {
+        "properties": {
+          "chars": {
+            "title": "Chars",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "text",
+          "chars",
+          "truncated"
+        ],
+        "title": "OutlineSpan",
+        "type": "object"
+      },
       "OverviewDelivery": {
         "properties": {
           "auto_people": {
@@ -102009,6 +102301,34 @@
           "name"
         ],
         "title": "PanelChannel",
+        "type": "object"
+      },
+      "PartHashes": {
+        "properties": {
+          "after_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "After Sha256"
+          },
+          "before_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Before Sha256"
+          }
+        },
+        "title": "PartHashes",
         "type": "object"
       },
       "PassthroughInstructionsDTO": {
@@ -112792,7 +113112,8 @@
               {
                 "enum": [
                   "agnes",
-                  "support_tracker"
+                  "support_tracker",
+                  "issue_connector"
                 ],
                 "type": "string"
               },
@@ -112800,7 +113121,7 @@
                 "type": "null"
               }
             ],
-            "description": "Where `actor` comes from: an Agnes user, or a name the support tracker sent (who declined).",
+            "description": "Where `actor` comes from: an Agnes user, a name the support tracker sent (who declined), or the Issue Connector that answered or passed the report on.",
             "title": "Actor Source"
           },
           "confidence": {
@@ -123727,6 +124048,12 @@
             "maxLength": 100,
             "title": "Key",
             "type": "string"
+          },
+          "run_failure": {
+            "default": false,
+            "description": "This problem describes this run failing. For a child job of an instance workflow, the workflow reports its terminal failure once and this report closes no earlier problems. Other problems and jobs keep their own reports.",
+            "title": "Run Failure",
+            "type": "boolean"
           },
           "title": {
             "description": "One line shown to admins.",
@@ -149211,6 +149538,64 @@
         "title": "VersionCreate",
         "type": "object"
       },
+      "VersionOutline": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/OutlineSpan"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "html_sha256": {
+            "title": "Html Sha256",
+            "type": "string"
+          },
+          "kind": {
+            "const": "html",
+            "title": "Kind",
+            "type": "string"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "total_spans": {
+            "title": "Total Spans",
+            "type": "integer"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "version",
+          "kind",
+          "html_sha256",
+          "total_spans",
+          "data",
+          "has_more"
+        ],
+        "title": "VersionOutline",
+        "type": "object"
+      },
       "VersionRestore": {
         "properties": {
           "base_version": {
@@ -156721,7 +157106,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.6.0"
+    "version": "2026.46.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -207339,6 +207724,18 @@
             }
           },
           {
+            "description": "false: each snapshot without its rows (refresh time, row count, verification only).",
+            "in": "query",
+            "name": "rows",
+            "required": false,
+            "schema": {
+              "default": true,
+              "description": "false: each snapshot without its rows (refresh time, row count, verification only).",
+              "title": "Rows",
+              "type": "boolean"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -208467,6 +208864,81 @@
           }
         },
         "summary": "Diff Versions",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/edits": {
+      "post": {
+        "description": "Apply edit operations to one version of an HTML artifact and publish the result as the new version.\n\nEditor access or an agent content grant. `ops` holds the operations; today the only one is\n`{\"op\": \"replace_text\", \"old\": ..., \"new\": ...}` or `{\"op\": \"replace_text\", \"span\": ..., \"new\": ...}` with a\nspan id from `GET .../versions/{n}/outline`. `old` is text exactly as a reader sees it and must match once\ninside one text node; text in scripts, styles, comments, attributes, the page title, form fields, templates\nand SVG is never changed, and every byte outside the matched text stays as it was. `from_version` (default\n`base_version`) is the version whose page is edited; `base_version` must be the newest version\n(`409 base_not_head`). A Markdown companion is patched the same way or the edit is refused with\n`409 companion_conflict`. Every success answers with a server receipt: the hashes of the page and the\ncompanion before and after, whether markup stayed byte for byte, the number of text changes and, when the\nhead is pinned elsewhere, the version readers still see. Retrying with the same `idempotency_key` returns\nthe first receipt; the same key with a different request answers `409 idempotency_conflict`. An unknown\noperation answers `422 unsupported_op` listing the supported ones. Answers\n`404 artifact_content_and_design_separation_disabled` while the switch is off.",
+        "operationId": "create_edit_api_artifacts__artifact_id__edits_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Edit",
         "tags": [
           "artifacts"
         ]
@@ -213065,6 +213537,109 @@
           }
         },
         "summary": "Suggest Decisions",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/versions/{number}/outline": {
+      "get": {
+        "description": "The editable text spans of one version of an HTML artifact, paged.\n\nAny reader. The spans are in `data`, paged with `limit` and the opaque `next_cursor` while `has_more` is true\n(`400 invalid_cursor` for a cursor this outline did not issue). Each span is the text of one text node as a reader sees it (trimmed, at most 300 characters\nshown, `truncated` when longer) with an opaque `id` that `POST .../edits` accepts as\n`{\"op\": \"replace_text\", \"span\": id, \"new\": ...}`. Span ids belong to this version's exact page and are\nrefused for any other. Text in scripts, styles, comments, attributes, the page title, form fields,\ntemplates and SVG is not listed. A Markdown version answers `409 not_an_html_version`. Answers\n`404 artifact_content_and_design_separation_disabled` while the switch is off.",
+        "operationId": "version_outline_api_artifacts__artifact_id__versions__number__outline_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "title": "Number",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionOutline"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Version Outline",
         "tags": [
           "artifacts"
         ]
@@ -242274,7 +242849,7 @@
     },
     "/api/me/preferences/approval-level": {
       "get": {
-        "description": "Your default approval level for every agent you use. `ask` until you choose otherwise.",
+        "description": "Your default approval level for every agent you use. `ask` until you choose otherwise. With `agent_surface_parity` on, also readable with the CLI login token and your Claude connector; never from an agent run.",
         "operationId": "get_approval_level_api_me_preferences_approval_level_get",
         "parameters": [
           {
@@ -242328,7 +242903,7 @@
         ]
       },
       "put": {
-        "description": "Choose your default approval level. Only you, signed in, can change it: never an agent or a token.",
+        "description": "Choose your default approval level. Only you, signed in, can change it: never an agent or a token. With `agent_surface_parity` on, also with your own full-surface personal token (`agnes agent approval-level set`); never with the CLI login token, a Claude connector or an agent run.",
         "operationId": "set_approval_level_api_me_preferences_approval_level_put",
         "parameters": [
           {
@@ -242394,7 +242969,7 @@
     },
     "/api/me/preferences/approval-level/agents/{agent_id}": {
       "get": {
-        "description": "Your approval level for one agent you own or that is shared with you.",
+        "description": "Your approval level for one agent you own or that is shared with you. With `agent_surface_parity` on, also readable with the CLI login token and your Claude connector.",
         "operationId": "get_agent_approval_level_api_me_preferences_approval_level_agents__agent_id__get",
         "parameters": [
           {
@@ -242457,7 +243032,7 @@
         ]
       },
       "put": {
-        "description": "Set your approval level for one agent, or null to use your default. It applies to you only, also on an agent shared with you.",
+        "description": "Set your approval level for one agent, or null to use your default. It applies to you only, also on an agent shared with you. With `agent_surface_parity` on, also with your own full-surface personal token; never with the CLI login token, a Claude connector or an agent run.",
         "operationId": "set_agent_approval_level_api_me_preferences_approval_level_agents__agent_id__put",
         "parameters": [
           {
@@ -258881,7 +259456,7 @@
     },
     "/api/v1/agent-handoff-chains": {
       "get": {
-        "description": "Your chains of handed-off work, newest first, narrowed to those started in one conversation (`session_id`) or those one agent took part in (`agent_id`): which agents passed the work on (`agents`, in order, with `openable` false for an agent you cannot open), each step and where the chain stands. Needs `agent_handoff_chains`.",
+        "description": "Your chains of handed-off work, newest first (`limit`, default 20), narrowed to those started in one conversation (`session_id`) or those one agent took part in (`agent_id`): which agents passed the work on (`agents`, in order, with `openable` false for an agent you cannot open), each step and where the chain stands. With `agent_surface_parity` on, the person may also use the CLI token or their Claude connector; an agent run never can. Needs `agent_handoff_chains`.",
         "operationId": "list_chains_api_v1_agent_handoff_chains_get",
         "parameters": [
           {
@@ -258918,6 +259493,18 @@
                 }
               ],
               "title": "Agent Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
             }
           },
           {
@@ -258973,7 +259560,7 @@
     },
     "/api/v1/agent-handoff-chains/{chain_id}": {
       "get": {
-        "description": "One chain of handed-off work: the agents in order, each step and where it stands. Only the person the chain works for; anyone else gets `404 handoff_chain_not_found`. Needs `agent_handoff_chains`.",
+        "description": "One chain of handed-off work: the agents in order, each step and where it stands. Only the person the chain works for; anyone else gets `404 handoff_chain_not_found`. With `agent_surface_parity` on, the person may also use the CLI token or their Claude connector; an agent run never can. Needs `agent_handoff_chains`.",
         "operationId": "get_chain_api_v1_agent_handoff_chains__chain_id__get",
         "parameters": [
           {
@@ -259038,7 +259625,7 @@
     },
     "/api/v1/agent-handoff-chains/{chain_id}/stop": {
       "post": {
-        "description": "Stop a whole chain of handed-off work: every agent still working on it or waiting in it stops, handoffs waiting for your permission are dropped, and a note says what was stopped. Only the person the chain works for; anyone else gets `404 handoff_chain_not_found`. Needs `agent_handoff_chains`.",
+        "description": "Stop a whole chain of handed-off work: every agent still working on it or waiting in it stops, handoffs waiting for your permission are dropped, and a note says what was stopped. Only the person the chain works for; anyone else gets `404 handoff_chain_not_found`. With `agent_surface_parity` on, the person may also use the CLI token or their Claude connector; an agent run never can. Needs `agent_handoff_chains`.",
         "operationId": "stop_chain_api_v1_agent_handoff_chains__chain_id__stop_post",
         "parameters": [
           {
@@ -259235,7 +259822,7 @@
     },
     "/api/v1/agent-handoffs/{handoff_id}/allow": {
       "post": {
-        "description": "Allow, once, an agent to hand work to another agent you use; this handoff starts now and later ones between the same two agents start without asking. Only the person the handoff works for, with their own sign-in; anyone else gets `404 handoff_not_found`. A handoff already decided answers `changed: false`. `409 handoff_agent_unavailable` when you can no longer use the receiving agent. Needs `agent_handoff_chains`.",
+        "description": "Allow, once, an agent to hand work to another agent you use; this handoff starts now and later ones between the same two agents start without asking. Only the person the handoff works for, with their own sign-in; anyone else gets `404 handoff_not_found`. A handoff already decided answers `changed: false`. `409 handoff_agent_unavailable` when you can no longer use the receiving agent. Needs a web session or a full-surface personal token (`agnes agent handoff allow`); a Claude connector, a CLI login token and an agent run cannot allow. Needs `agent_handoff_chains`.",
         "operationId": "allow_handoff_api_v1_agent_handoffs__handoff_id__allow_post",
         "parameters": [
           {
@@ -259300,7 +259887,7 @@
     },
     "/api/v1/agent-handoffs/{handoff_id}/deny": {
       "post": {
-        "description": "Refuse a handoff that waits for your permission; nothing is handed over, and an agent task waiting for it continues without it. Only the person the handoff works for; anyone else gets `404 handoff_not_found`. Needs `agent_handoff_chains`.",
+        "description": "Refuse a handoff that waits for your permission; nothing is handed over, and an agent task waiting for it continues without it. Only the person the handoff works for; anyone else gets `404 handoff_not_found`. With `agent_surface_parity` on, the person may also use the CLI token or their Claude connector; an agent run never can. Needs `agent_handoff_chains`.",
         "operationId": "deny_handoff_api_v1_agent_handoffs__handoff_id__deny_post",
         "parameters": [
           {
@@ -275538,7 +276125,7 @@
     },
     "/api/v1/conversational-agents": {
       "post": {
-        "description": "Create a ready, selected-scope agent for the original human in their live chat (web, Slack or Teams).\n\nThe server verifies the current human message and refuses unattended, delegated and shared sessions.\n`name` and `instructions` are optional. A request that states the agent's purpose (`instructions`,\n`description` or `role`) without a `name` answers `422 name_from_purpose_required`: the caller names\nthe agent from that purpose. With neither, the agent gets a generated name, the same on retry.\n`key` identifies this creation within that human message; an identical retry returns the same agent\nand main conversation. Changed terms under the same key return `409 idempotency_conflict`.\nRequested resources must be available to both the human and the current agent session.\nNo owner, scope modes, model policy, credentials, approvals or unattended permissions are accepted.",
+        "description": "Create a ready, selected-scope agent for the original human in their live chat (web, Slack or Teams).\n\nThe server verifies the current human message and refuses unattended, delegated and shared sessions.\n`name` and `instructions` are optional. A request that states the agent's purpose (`instructions`,\n`description` or `role`) without a `name` answers `422 name_from_purpose_required`: the caller names\nthe agent from that purpose. With neither, the agent gets a generated name, the same on retry.\n`key` identifies this creation within that human message; an identical retry returns the same agent\nand main conversation. Changed terms under the same key return `409 idempotency_conflict`.\nRequested resources must be available to both the human and the current agent session.\n`greeting` is the sentence the new agent opens its conversation with. When `instructions` already\nsay what to check before acting (their last line), the conversation opens with the greeting alone and\nasks no setup questions; when only that check is open, the greeting leads the one question.\nNo owner, scope modes, model policy, credentials, approvals or unattended permissions are accepted.",
         "operationId": "create_from_conversation_api_v1_conversational_agents_post",
         "parameters": [
           {

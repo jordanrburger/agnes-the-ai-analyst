@@ -598,7 +598,7 @@ def test_a_viewer_refresh_runs_as_the_viewer_and_is_never_stored(svc, repos, liv
     # Cached for that viewer alone, for two cadences: the entry must outlive
     # the moment the next refresh becomes due, or a failure then would have
     # no last-good rows to carry forward.
-    key = next(iter(cache.values))
+    key = next(k for k in cache.values if k.startswith("artdata:"))
     assert key.startswith(f"artdata:{pub['id']}:u2:")
     assert cache.ttls[key] == 7200
 
@@ -641,6 +641,24 @@ def test_a_slower_older_viewer_refresh_does_not_overwrite_a_newer_one(svc, repos
     assert out["refreshed"] is False
     assert out["results"]["revenue"]["rows"] == [[42]]
     assert json.loads(cache.values[key]) == newer, "the older run must not write over the newer one"
+
+
+def test_a_single_query_read_does_not_fetch_the_other_queries_rows(svc, repos, live, runner, cache, monkeypatch):
+    pub = _artifact(svc, repos, mode="viewer")
+    runner.results["SELECT 1 AS n FROM orders"] = FakeResult(rows=[["revenue-row"]])
+    runner.results["SELECT 2 AS n FROM orders"] = FakeResult(rows=[["regions-row"]])
+    live.refresh_viewer(pub, viewer=VIEWER)
+    fetched: list[str] = []
+    original = cache.kv_get
+
+    def recording(key: str) -> str | None:
+        value = original(key)
+        fetched.append(value or "")
+        return value
+
+    monkeypatch.setattr(cache, "kv_get", recording)
+    assert live.snapshot(pub, "revenue", viewer=VIEWER)["rows"] == [["revenue-row"]]
+    assert fetched and not any("regions-row" in value for value in fetched)
 
 
 def test_one_viewers_cache_is_not_another_viewers(svc, repos, live, cache):
@@ -1097,6 +1115,12 @@ def test_an_older_result_id_is_withheld_after_a_manifest_or_settings_change(svc,
     repos["pub"].set_data_settings(pub["id"], data_mode="viewer")
     current = repos["pub"].get(pub["id"])
     assert released.get_viewer_result(current, result_id, VIEWER)["state"] == "withheld"
+
+
+def _cached_rows(cache, name: str) -> list:
+    catalog = json.loads(next(v for k, v in cache.values.items() if k.startswith("artdata:")))
+    record = cache.values.get(f"artvr-r:{catalog['results'][name].get('result_id')}")
+    return json.loads(record)["rows"] if record else []
 
 
 def _age_viewer_cache(cache, *, seconds: int) -> None:
@@ -1601,8 +1625,7 @@ def test_typed_values_are_cached_and_returned_json_safe_by_a_viewer_refresh(svc,
     # Strict encoding: what the reader route hands to JSONResponse must
     # encode with no ``default=`` fallback and no NaN.
     json.dumps(out, allow_nan=False)
-    cached = json.loads(next(iter(cache.values.values())))
-    assert cached["results"]["revenue"]["rows"] == [_TYPED_ROW]
+    assert _cached_rows(cache, "revenue") == [_TYPED_ROW]
 
 
 # -- a snapshot answers for the authority that produced it (review #3) ----
@@ -1783,8 +1806,7 @@ def test_a_viewer_authorization_failure_evicts_the_cached_rows(svc, repos, live,
     revenue = out["results"]["revenue"]
     assert revenue["rows"] == [] and revenue["refreshed_at"] is None
     assert "not in your stack" in revenue["error"]
-    cached = json.loads(next(iter(cache.values.values())))
-    assert cached["results"]["revenue"]["rows"] == []
+    assert _cached_rows(cache, "revenue") == []
     assert live.snapshot(pub, "revenue", viewer=VIEWER)["rows"] == []
 
 
@@ -1863,8 +1885,7 @@ def test_an_older_viewer_run_cannot_overwrite_a_newer_one_between_check_and_writ
     older.join(10)
     newer.join(10)
 
-    final = json.loads(next(iter(cache.values.values())))
-    assert final["results"]["revenue"]["rows"] == [["newer"]]
+    assert _cached_rows(cache, "revenue") == [["newer"]]
 
 
 # -- usage telemetry (spec 2026-09-26 §2): one data_refresh event per completed run --
