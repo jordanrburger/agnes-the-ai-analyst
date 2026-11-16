@@ -448,6 +448,13 @@ def validate_importable(svc: Any, manifest: Manifest) -> None:
             raise ArchiveInvalid("a Sheet cannot be imported from an archive", reason="unsupported", member=where)
         if revision.source_type not in SOURCE_TYPES:
             raise ArchiveInvalid("unknown source type", reason="unstorable", member=where)
+    highest = max(revision.number for revision in home_revisions)
+    if art.next_version is not None and not highest < art.next_version <= MAX_VERSION_NUMBER + 1:
+        raise ArchiveInvalid(
+            f"the next version number must be above {highest} and at most {MAX_VERSION_NUMBER + 1}",
+            reason="inconsistent_manifest",
+            member="artifact.next_version",
+        )
     per_page: dict[str, int] = {}
     for revision in manifest.page_revisions():
         where = f"revisions[{revision.page_id}:v{revision.number}]"
@@ -1097,6 +1104,11 @@ class _Replay:
                     version.title,
                 )
             self.vmap[version.number] = int(written["number"])
+        source_next = self.manifest.artifact.next_version
+        if keep_numbers and source_next is not None:
+            with self.repo.engine.begin() as conn:
+                self.ctx.fence(conn)
+                self.repo.claim_version_number(conn, self.artifact_id, source_next - 1)
 
     def import_pages(self) -> list[transfer.PageEntry]:
         return sorted((p for p in self.manifest.pages if p.id != HOME_PAGE_ID), key=lambda p: (p.position, p.id))

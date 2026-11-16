@@ -943,6 +943,30 @@ def test_an_import_resumed_from_a_renumbered_start_keeps_renumbering_without_a_c
     assert _one("SELECT version_number FROM artifact_comment_threads WHERE artifact_id = :id", id=new) == 3
 
 
+def test_a_deleted_last_version_stays_a_gap_in_a_history_and_a_current_scope_import(
+    state_backend, seeded_app_both, monkeypatch, fake_store
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid = c.post("/api/artifacts", json={"markdown": "# One"}, headers=tok).json()["id"]
+    for number in (2, 3, 4):
+        body = {"markdown": f"# V{number}", "base_version": number - 1}
+        assert c.post(f"/api/artifacts/{aid}/versions", json=body, headers=tok).status_code == 201
+    assert c.put(f"/api/artifacts/{aid}/head", json={"mode": "pinned", "number": 2}, headers=tok).status_code == 200
+    assert c.delete(f"/api/artifacts/{aid}/versions/4", headers=tok).status_code == 204
+    history = _export(c, tok, aid)
+    current = c.get(f"/api/artifacts/{aid}/archive", params={"scope": "current"}, headers=tok).content
+
+    for archive, kept in ((history, [1, 2, 3]), (current, [2])):
+        new = _import_now(c, tok, archive)
+        numbers = [r["number"] for r in _sql("SELECT number FROM artifact_versions WHERE artifact_id = :id", id=new)]
+        assert sorted(numbers) == kept
+        body = {"markdown": "# Next", "base_version": 2, "require_head": False}
+        assert c.post(f"/api/artifacts/{new}/versions", json=body, headers=tok).status_code == 201
+        assert _one("SELECT max(number) FROM artifact_versions WHERE artifact_id = :id", id=new) == 5
+
+
 def test_the_deletion_outbox_never_removes_an_object_a_live_row_references(
     state_backend, seeded_app_both, monkeypatch, fake_store
 ):

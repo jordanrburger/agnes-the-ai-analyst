@@ -8715,7 +8715,9 @@ binary archive.
   `source` (base URL, artifact id, Agnes version), `required_capabilities` (a reader
   refuses any it does not know; none today), `link_rewrite`, `complete` and
   `omissions`. `artifact` holds the settings, system references and cover (access
-  settings are informational and never restored). `pages[]` holds the archive page
+  settings are informational and never restored), and `next_version` when the source's
+  next version number is above the highest exported version plus one (a deleted last
+  version, or a `current` export); it then requires the `next_version` capability. `pages[]` holds the archive page
   id, title, position, `trashed`, `displayed_revision`, `latest_revision`, the
   projection file and, for `home`, `head_mode`. `revisions[]` holds the page id, original
   number (gaps preserved), `base_revision`, source type, title, note, summary,
@@ -8929,8 +8931,11 @@ only.
   with a private `ImportContext` that only the worker creates (it is not a field of any
   request model, settings payload or CLI flag). The stored sha256 must equal the manifest's.
   Versions keep their source numbers, gaps included, so `/v/<n>` links and references
-  stay valid; the version counter moves past the highest one, and an archive version
-  number above 999999 is refused as `422 archive_invalid`. An import whose recorded progress
+  stay valid; the version counter moves past the highest one and past the archive's
+  `next_version`, so a deleted last version stays a gap too (an older archive without it
+  continues after the highest imported version). An archive version number above 999999, or
+  a `next_version` not above the highest version or above 1000000, is refused as
+  `422 archive_invalid`. An import whose recorded progress
   already maps a version to another number (one started by an older release) keeps
   numbering its remaining versions in order, so a resume never collides. Page revisions get new
   numbers per Page in original order, and their comment and decision references and Page
