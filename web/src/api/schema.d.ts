@@ -32136,6 +32136,7 @@ export interface components {
         ConversationalAgentRequest: {
             connections?: string[];
             description?: string | null;
+            greeting?: string | null;
             instructions?: string | null;
             key: string;
             knowledge?: string[];
