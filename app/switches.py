@@ -2252,7 +2252,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="memory_group_checks",
         purpose="rollout",
-        issue=7600,
+        issue=7596,
         introduced="2026-11-16",
         config_keys=("features", "memory_group_checks"),
         env_var="",
