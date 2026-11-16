@@ -36311,6 +36311,7 @@ export interface components {
             corpora: components["schemas"]["CorpusImpactOut"][];
             days: number;
             honest_numbers: boolean;
+            interactive_only: boolean;
             items_delivered: number;
             items_reached: number;
             proposals_applied: number;

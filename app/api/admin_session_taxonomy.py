@@ -214,7 +214,9 @@ def _with_health(nodes: list[dict[str, Any]], days: int) -> list[dict[str, Any]]
 def _impact(since: datetime, until: datetime) -> dict[str, dict[str, Any]] | None:
     if get_memory_config() is None:
         return None
-    return node_impact(since=since, until=until)
+    from app.switches import switch_value
+
+    return node_impact(since=since, until=until, interactive_only=bool(switch_value("memory_impact_interactive_only")))
 
 
 def _with_trend(nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:

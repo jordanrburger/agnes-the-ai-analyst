@@ -22,13 +22,12 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Engine
 
-from src.agent_runs import UNATTENDED_TRIGGER_KINDS
 from src.models.agents import Agent
 from src.models.rbac import User
 from src.models.session_facets import SessionFacet
 from src.models.session_taxonomy import SessionTaxonomyNode
 from src.models.session_topics import SessionTopic, SessionTopicAssignment
-from src.repositories.session_taxonomy_pg import CURRENT_SIGNAL_SQL, not_private_sql
+from src.repositories.session_taxonomy_pg import CURRENT_SIGNAL_SQL, not_private_sql, started_by_sql
 from src.session_analysis.record import MULTI_TURN_MIN_TURNS
 
 _DELETE_CHUNK = 1000
@@ -86,19 +85,6 @@ _ORPHANED_ANALYST_THREADS = sa.text(
 
 def _not_private() -> Any:
     return sa.text(not_private_sql(SessionFacet.__tablename__))
-
-
-def started_by_sql(facet: str) -> str:
-    unattended = ", ".join(f"'{kind}'" for kind in sorted(UNATTENDED_TRIGGER_KINDS))
-    return (
-        f"CASE WHEN {facet}.source <> 'chat' THEN 'person' ELSE coalesce("
-        "(SELECT CASE WHEN bool_or(r.trigger_kind IN ('chat', 'manual')) THEN 'person' "
-        f"WHEN bool_or(r.trigger_kind IN ({unattended})) THEN 'automated' "
-        "WHEN bool_or(r.trigger_kind = 'api') THEN 'api' END "
-        f"FROM agent_runs r WHERE r.session_id = {facet}.thread_id), "
-        f"(SELECT 'automated' FROM chat_sessions s WHERE s.id = {facet}.thread_id "
-        "AND s.delegated_from IS NOT NULL), 'person') END"
-    )
 
 
 def _started_by() -> Any:

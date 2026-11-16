@@ -2403,6 +2403,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="memory_impact_interactive_only",
+        purpose="rollout",
+        issue=3258,
+        introduced="2026-11-16",
+        config_keys=("corporate_memory_v2", "impact_interactive_only"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Health & impact and Conversation Taxonomy node impact count only conversations a person started that "
+            "ran at least one turn, on both sides of the comparison of conversations an item reached with those "
+            "it didn't. Scheduled, delegated, workflow and API runs and notification feeds are left out: they reach "
+            "different items, or none, and succeed at different rates for reasons that have nothing to do with "
+            "memory. Needs `corporate_memory_v2` on. Off: every conversation is counted, as before. Read on every "
+            "page load."
+        ),
+    ),
+    Switch(
         name="semantic_annotations",
         purpose="rollout",
         introduced="2026-10-09",

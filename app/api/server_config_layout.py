@@ -7884,6 +7884,16 @@ FIELDS: dict[str, _Field] = {
         "reviewer's.",
         "control": "toggle",
     },
+    "corporate_memory_v2.impact_interactive_only": {
+        "label": "Compare only conversations people started",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "On Health & impact and the Conversation Taxonomy, count only conversations a person started that "
+        "ran at least one turn, so scheduled, delegated and API runs and notification feeds don't skew the "
+        "comparison of conversations an item reached with those it didn't.",
+        "control": "toggle",
+    },
     "features.memory_decision_effects": {
         "label": "Show what memory decisions do",
         "area": "knowledge",

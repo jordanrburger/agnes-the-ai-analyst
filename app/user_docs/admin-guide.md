@@ -1526,6 +1526,10 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   must also hold inside its Topics, weighted by the conversations an item reached, so a place isn't flagged
   only because items reach its harder Topics more often. This is not a measure of effect,
   since who an item reaches isn't random, but it is where to look for an item that is wrong or out of date.
+  With **Compare only conversations people started** on, both sides count only conversations a person
+  started that ran at least one turn. Scheduled, delegated and API runs and notification feeds are left
+  out, because they reach different items, or none, and succeed at different rates for reasons unrelated
+  to memory. The note under "Is it helping" says so.
   The reviewer table and the Approved number count what a person decided apart from what was approved or
   closed automatically. Memory domains are shared with groups on
   [Access](/admin/access) and created, renamed, deleted and restored with
