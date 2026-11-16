@@ -79,8 +79,8 @@ Cost: this is the expensive stage, so it is off by default
 (``facts_usage``, into the run report and ``extraction_runs.usage``).
 
 Two transports share everything above except step 3's actual model call.
-``extraction.facts.transport: sync`` (default) is the flow just described.
-``transport: batch`` submits pending documents through the Anthropic
+``extraction.facts.transport: sync`` is the flow just described.
+``transport: batch`` (default) submits pending documents through the Anthropic
 Batches API instead — no per-minute rate ceiling and half the price, at
 the cost of latency (usually under an hour, up to 24h per batch): the
 right trade for a bulk pass over hundreds of thousands of documents, the
@@ -318,7 +318,7 @@ MAX_CONCURRENCY = 64
 #: latency (usually under an hour, up to 24h per batch) rather than rate
 #: limiting, which is the right trade for a bulk pass over an existing
 #: corpus and the wrong one for "extract this one document now".
-DEFAULT_TRANSPORT = "sync"
+DEFAULT_TRANSPORT = "batch"
 
 #: ``extraction.facts.provider`` — which LLM provider this stage's client is
 #: built against. ``inherit`` (the default) follows the instance's own
@@ -947,9 +947,9 @@ def resolve_concurrency() -> Tuple[int, str]:
 
 
 def _transport_mode() -> str:
-    """``extraction.facts.transport``: ``sync`` (default) or ``batch``.
+    """``extraction.facts.transport``: ``batch`` (default) or ``sync``.
 
-    An unrecognized value falls back to ``sync`` rather than raising — the
+    An unrecognized value falls back to ``batch`` rather than raising — the
     same "loudly named, quietly corrected" posture :func:`resolve_
     concurrency` takes for an out-of-range value, since a typo in an
     optional cost-shape knob must never turn into a run that refuses to

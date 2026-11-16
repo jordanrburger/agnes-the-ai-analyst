@@ -1493,10 +1493,11 @@ def _config(monkeypatch, mapping: dict):
 @pytest.mark.parametrize(
     "config, expected",
     [
-        pytest.param({}, "sync", id="defaults_to_sync"),
+        pytest.param({}, "batch", id="defaults_to_batch"),
         pytest.param({("extraction", "facts", "transport"): "batch"}, "batch", id="reads_batch"),
+        pytest.param({("extraction", "facts", "transport"): "sync"}, "sync", id="reads_sync"),
         pytest.param(
-            {("extraction", "facts", "transport"): "carrier-pigeon"}, "sync", id="falls_back_to_sync_on_garbage"
+            {("extraction", "facts", "transport"): "carrier-pigeon"}, "batch", id="falls_back_to_batch_on_garbage"
         ),
     ],
 )

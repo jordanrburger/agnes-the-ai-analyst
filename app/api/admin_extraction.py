@@ -3383,7 +3383,7 @@ def _facts_transport_row(connection: Optional[Dict[str, Any]]) -> Dict[str, Any]
     return _config_row(
         "Facts transport",
         ("extraction", "facts", "transport"),
-        default="sync",
+        default="batch",
         value=transport,
         note=(
             f"resolved via {source} — the Anthropic Batches API has no Vertex equivalent, so a pass "
