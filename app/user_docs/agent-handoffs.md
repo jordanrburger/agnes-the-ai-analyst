@@ -30,6 +30,7 @@ Where your admin turned on agent chains, your agent can also hand work to an age
 - **Stop stops everything.** **Stop** on that line stops every agent still working in the chain, and the conversation says what was stopped.
 - **No loops.** An agent cannot hand work back to an agent already in the chain, and a chain has a limited number of agents.
 - **Details are in the agent panel.** Open the agent panel and choose **Handoffs** to see each step: who handed what to whom, when, and how it ended.
+- **From a terminal or Claude.** Where your admin turned this on, `agnes agent handoff chains` lists your chains with every step, `agnes agent handoff stop <chain>` stops one, and `agnes agent handoff allow <step>` or `deny <step>` answers a pair that waits for you. Allowing from the terminal needs your own full-surface personal token. In Claude, ask to see or stop your chains, or to refuse a waiting handoff; allowing is done on the card or in the terminal, never by Claude.
 
 Asking a question of one of your own agents works the same way: the answer is the result of the handoff. A question to someone else's agent goes through an Agent Channel instead; see [When your agent asks someone else's agent](/documentation/agent-exchanges).
 

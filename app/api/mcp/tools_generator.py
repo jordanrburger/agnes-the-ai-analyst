@@ -678,6 +678,17 @@ def _person_agent_hidden_tool_names(
     return session_hidden | (PERSON_AGENT_TOOL_NAMES - {"agent_duplicate"})
 
 
+def _person_parity_hidden_tool_names(caller_is_person_fn: Callable[[], bool] | None) -> set[str]:
+    from app.api.mcp.foundation_tools import PERSON_PARITY_TOOL_NAMES
+
+    try:
+        if caller_is_person_fn is not None and caller_is_person_fn():
+            return set()
+    except Exception:
+        logger.exception("person parity tools/list filtering failed; hiding the person-only agent tools")
+    return set(PERSON_PARITY_TOOL_NAMES)
+
+
 def _agent_computer_hidden_tool_names(caller_is_person_fn: Callable[[], bool] | None) -> set[str]:
     from app.api.mcp.foundation_tools import AGENT_COMPUTER_TOOL_NAMES
 
@@ -775,6 +786,7 @@ def _foundation_hidden(
     hidden |= _delegation_hidden_tool_names(caller_in_artifact_chat_fn)
     hidden |= _graph_hidden_tool_names(caller_graph_disabled_fn)
     hidden |= _person_agent_hidden_tool_names(caller_has_interactive_session_fn, caller_is_person_fn)
+    hidden |= _person_parity_hidden_tool_names(caller_is_person_fn)
     hidden |= _agent_computer_hidden_tool_names(caller_is_person_fn)
     return hidden
 

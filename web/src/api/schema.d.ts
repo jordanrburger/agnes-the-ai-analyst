@@ -112221,6 +112221,7 @@ export interface operations {
             query?: {
                 session_id?: string | null;
                 agent_id?: string | null;
+                limit?: number;
             };
             header?: {
                 authorization?: string | null;
