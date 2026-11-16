@@ -276,7 +276,7 @@
 
 :root .artifact-cards.index-cards > .index-card.index-card--folder {
   overflow: visible;
-  border: 0;
+  border: 1px solid transparent;
   border-radius: var(--folder-radius, 16px);
   background: transparent;
 }

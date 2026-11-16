@@ -14,7 +14,7 @@ import {
   Users,
   FolderIcon,
 } from '@keboola/design/icons'
-import { Fragment, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import { Fragment, useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import {
   formatExact,
   formatTimestamp,
@@ -1116,6 +1116,35 @@ function CardPeek({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
   const hover = useRef<{ viaHover: boolean; timer?: ReturnType<typeof setTimeout> }>({
     viaHover: false,
   })
+  const trigger = useRef<HTMLButtonElement>(null)
+  const latest = useRef({ open })
+  latest.current.open = open
+  useEffect(() => {
+    const card = trigger.current?.closest('.index-card')
+    if (!card) return
+    const state = hover.current
+    const onEnter = (event: Event) => {
+      if ((event as PointerEvent).pointerType !== 'mouse') return
+      clearTimeout(state.timer)
+      if (latest.current.open) return
+      state.timer = setTimeout(() => {
+        state.viaHover = true
+        setOpen(true)
+      }, 400)
+    }
+    const onLeave = (event: Event) => {
+      if ((event as PointerEvent).pointerType !== 'mouse') return
+      clearTimeout(state.timer)
+      if (latest.current.open && state.viaHover) state.timer = setTimeout(() => setOpen(false), 150)
+    }
+    card.addEventListener('pointerenter', onEnter)
+    card.addEventListener('pointerleave', onLeave)
+    return () => {
+      card.removeEventListener('pointerenter', onEnter)
+      card.removeEventListener('pointerleave', onLeave)
+      clearTimeout(state.timer)
+    }
+  }, [])
   const rows = peekRows(row, ctx)
   if (rows.length === 0) return null
   const name = row.title || 'Untitled artifact'
@@ -1151,9 +1180,8 @@ function CardPeek({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
           type="button"
           className="card-peek__trigger"
           data-row-activate-ignore
+          ref={trigger}
           aria-label={`${rows.length} more details about ${name}`}
-          onPointerEnter={enter}
-          onPointerLeave={leave}
           onClick={(event) => {
             event.stopPropagation()
             if (open && hover.current.viaHover) {
@@ -1412,7 +1440,7 @@ function CoverCard({
           <TitleLine
             row={row}
             ctx={ctx}
-            lead={<KindMark row={row} size={18} />}
+            lead={<span className="tw:sr-only">{`${kindOf(row)}:`}</span>}
             showFlags={false}
           />
           <SpacePath row={row} ctx={ctx} />
