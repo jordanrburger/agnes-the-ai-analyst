@@ -509,3 +509,19 @@ def test_a_receipt_committed_between_the_two_replay_reads_is_replayed(state_back
     assert (again["replayed"], again["receipt"]) == (True, first["receipt"])
     assert _live(aid) == 2 and _receipts(aid) == 1
 
+
+def test_paging_an_outline_charges_the_export_allowance_once_per_version(state_backend, seeded_app_both, monkeypatch):
+    c, tok = _env(state_backend, seeded_app_both, monkeypatch)
+    aid = _create(c, tok)
+
+    pages = [
+        c.get(f"/api/artifacts/{aid}/versions/1/outline", params={"offset": n, "limit": 1}, headers=tok)
+        for n in range(2)
+    ]
+
+    assert [page.status_code for page in pages] == [200, 200]
+    assert [span["text"] for page in pages for span in page.json()["spans"]] == ["Q3 revenue", "EMEA total: 4.1M"]
+    charged = _one(
+        "SELECT coalesce(sum(value), 0) FROM artifact_counters WHERE scope = 'exports' AND key LIKE :k", k=f"{aid}:%"
+    )
+    assert charged == 1

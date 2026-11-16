@@ -238,9 +238,7 @@ class ArtifactEditor:
             raise _not_html()
         document, _ = self._load(row)
         result = text_edit.outline(document, offset, limit)
-        self.artifacts.charge_export(
-            artifact_id, self.artifacts._actor_key(actor), once_per=f"outline:{version}:{offset}:{limit}"
-        )
+        self.artifacts.charge_export(artifact_id, self.artifacts._actor_key(actor), once_per=f"v{version}:outline")
         return {"artifact_id": artifact_id, "version": version, "kind": "html", **result}
 
     def _answer(self, artifact_id: str, record: dict, *, replayed: bool) -> dict:
