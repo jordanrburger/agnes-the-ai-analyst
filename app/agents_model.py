@@ -20,6 +20,7 @@ from app.auth_context import CREDENTIAL_SESSION, AuthContext
 # "this credential cannot use a mutating route regardless of ownership" — so
 # one literal, not two that could drift on a rename.
 from app.library_model import REASON_INTERACTIVE_SESSION_REQUIRED
+from src.chief_of_staff.provisioning import enabled as chief_of_staff_enabled
 
 logger = logging.getLogger(__name__)
 
@@ -278,6 +279,7 @@ def build_agent_card(row: dict[str, Any], auth: AuthContext, shared: dict[str, A
     # for the admin-manageable system-agent carve-out (Task 8 review,
     # Important 4).
     owns = may_manage_agent(row, uid=auth.account_id, is_admin=auth.admin_elevated)
+    chief_of_staff = bool(row.get("personal_agent")) and chief_of_staff_enabled()
     return {
         "status": "ready" if (row.get("status") or "") == "ready" else "draft",
         "role": row.get("role") or "",
@@ -292,7 +294,7 @@ def build_agent_card(row: dict[str, Any], auth: AuthContext, shared: dict[str, A
                 interactive=interactive,
             ),
             "delete": _control(
-                allowed=owns and not row.get("is_default") and not row.get("personal_agent"),
+                allowed=owns and not row.get("is_default") and not chief_of_staff,
                 reason=(
                     REASON_DEFAULT_AGENT_UNDELETABLE
                     if row.get("is_default")

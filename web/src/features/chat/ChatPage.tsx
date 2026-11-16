@@ -61,7 +61,7 @@ import { useVoiceFrames } from './useVoiceFrames'
 import { useVoiceRefresh } from './useVoiceRefresh'
 import { VoiceCallBar } from './VoiceCallBar'
 import { callTarget } from './voiceAgent'
-import { openAgentRunDetails, useAgentPage } from './useAgentPage'
+import { openAgentRunDetails, PERSONAL_AGENT_SETTINGS_HREF, useAgentPage } from './useAgentPage'
 import { useTopicFirstShowRun } from './useTopicFirstShowRun'
 import {
   shownSession,
@@ -1314,15 +1314,8 @@ export const ChatPage = ({
               },
             ]
           : []),
-        ...(personal
-          ? [
-              panelInParent
-                ? {
-                    label: 'Agent settings',
-                    onSelect: () => window.parent.location.assign('/me/personal-agent'),
-                  }
-                : { label: 'Agent settings', href: '/me/personal-agent' },
-            ]
+        ...(personal && !panelInParent
+          ? [{ label: 'Agent settings', href: PERSONAL_AGENT_SETTINGS_HREF }]
           : []),
         ...(panelInParent
           ? parentPanel.menu.map((item, i) => (i === 0 ? { ...item, separator: true } : item))

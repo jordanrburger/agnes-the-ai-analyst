@@ -622,7 +622,7 @@ def _serialize(
     else:
         out["voice_enabled"] = _voice_enabled(str(out.get("id") or ""))
     if personal_ids is None:
-        personal_ids = _chief_of_staff_ids([out])
+        personal_ids = _personal_agent_ids([out])
     out["personal_agent"] = str(out.get("id") or "") in personal_ids
     modes_by_agent = sign_in_modes if sign_in_modes is not None else _sign_in_modes_by_agent([out["id"]])
     out["sign_in_modes"] = modes_by_agent.get(out["id"], {})
@@ -976,11 +976,10 @@ def _personal_modes(rows: list[dict[str, Any]]) -> dict[str, str]:
     return personal_modes(owners)
 
 
-def _chief_of_staff_ids(rows: list[dict[str, Any]]) -> set[str]:
-    from src.chief_of_staff.provisioning import enabled
+def _personal_agent_ids(rows: list[dict[str, Any]]) -> set[str]:
     from src.personal_agent.provisioning import personal_agent_ids
 
-    if not rows or not enabled():
+    if not rows:
         return set()
     return personal_agent_ids([str(r["id"]) for r in rows])
 
@@ -1624,7 +1623,7 @@ def _agent_rows_in_request(user: dict, runnable: bool, index_only: bool = False)
         )
     )
     personal_modes = _personal_modes(rows)
-    personal_ids = _chief_of_staff_ids(rows)
+    personal_ids = _personal_agent_ids(rows)
     _lap("rows_sharepoint_personal")
     data = [
         _serialize(
@@ -1703,7 +1702,7 @@ class AgentIndexRow(BaseModel):
     voice_enabled: bool = False
     personal_agent: bool = Field(
         default=False,
-        description="The agent is its owner's Chief of Staff: the one personal agent bound to them.",
+        description="The agent is its owner's personal agent: the one agent bound to them, never shared.",
     )
     updated_at: str | None = None
     counts: AgentIndexCounts
