@@ -21,6 +21,7 @@ def upgrade() -> None:
         sa.Column("chat_id", sa.String(), nullable=True),
         sa.Column("turn_id", sa.String(), nullable=True),
         sa.Column("match", sa.String(), nullable=True),
+        sa.Column("routed_as", sa.String(), nullable=True),
         sa.Column("asked_at", sa.DateTime(timezone=True), server_default=sa.text("CURRENT_TIMESTAMP"), nullable=False),
         sa.Column("outcome", sa.String(), nullable=True),
         sa.Column("outcome_at", sa.DateTime(timezone=True), nullable=True),
@@ -31,6 +32,10 @@ def upgrade() -> None:
             name="ck_memory_question_asks_outcome",
         ),
         sa.CheckConstraint("(outcome IS NULL) = (outcome_at IS NULL)", name="ck_memory_question_asks_outcome_at"),
+        sa.CheckConstraint(
+            "routed_as IS NULL OR routed_as IN ('metric_owner', 'teacher', 'curator', 'admin')",
+            name="ck_memory_question_asks_routed_as",
+        ),
         sa.ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id"),
     )
