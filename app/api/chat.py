@@ -3231,9 +3231,9 @@ def _ticket_role(request: Request, chat_id: str, user: dict) -> Literal["owner",
     return "participant" if is_participant else "owner"
 
 
-def _issue_session_ticket(request: Request, chat_id: str, user: Any) -> str:
-    ticket = _issue_ticket_for(request, chat_id, user)
-    log_safe(user_id=user["id"], action="chat.session.ticket", resource=f"session:{chat_id}")
+def _issue_session_ticket(chat_id: str, user_email: str, user_id: str, by_person: bool, by_agent: bool) -> str:
+    ticket = _issue_ticket(chat_id, user_email, by_person=by_person, by_agent=by_agent)
+    log_safe(user_id=user_id, action="chat.session.ticket", resource=f"session:{chat_id}")
     return ticket
 
 
@@ -3285,7 +3285,14 @@ async def reissue_ticket(
         if revoked_mgr is not None:
             await revoked_mgr.evict_main_conversation_sinks(chat_id)
         raise HTTPException(404)
-    ticket = await asyncio.to_thread(_issue_session_ticket, request, chat_id, user)
+    ticket = await asyncio.to_thread(
+        _issue_session_ticket,
+        chat_id,
+        user["email"],
+        user["id"],
+        is_person_credential(request, user),
+        is_agent_credential(request, user),
+    )
     status, turns = await asyncio.to_thread(_ticket_turn_state, request, chat_id, turn_ids)
     ws_path = "join" if role == "participant" else "stream"
     return {
