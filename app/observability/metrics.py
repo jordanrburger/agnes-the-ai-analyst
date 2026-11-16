@@ -208,6 +208,7 @@ _QUEUED_SCAN_LIMIT = 500
 #: longer/emptier — collapse those to `"other"` rather than let an unbounded
 #: string become a label value.
 _MAX_REASON_LEN = 64
+_MAX_SHAREPOINT_CONNECTION_LABELS = 20
 
 metrics_collector_errors_total = Counter(
     "agnes_metrics_collector_errors_total",
@@ -735,9 +736,18 @@ def _crawl_stalled_by_connection(runs: list[dict[str, Any]]) -> dict[str, float]
     return stalled
 
 
+def _bounded_connections(values: dict[str, float]) -> dict[str, float]:
+    ranked = sorted(values.items(), key=lambda item: (-item[1], item[0]))
+    bounded = dict(ranked[:_MAX_SHAREPOINT_CONNECTION_LABELS])
+    rest = [value for _, value in ranked[_MAX_SHAREPOINT_CONNECTION_LABELS:]]
+    if rest:
+        bounded["other"] = max(rest)
+    return bounded
+
+
 def _connection_gauge(name: str, documentation: str, values: dict[str, float]) -> GaugeMetricFamily:
     family = GaugeMetricFamily(name, documentation, labels=["connection_id"])
-    for cid, value in sorted(values.items()):
+    for cid, value in sorted(_bounded_connections(values).items()):
         family.add_metric([cid], value)
     return family
 
