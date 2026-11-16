@@ -37,6 +37,7 @@ from typing import Any, Optional
 import duckdb
 from fastapi import Depends, HTTPException, Request, status
 
+from app.auth.admin_gate import is_admin_capped_subject
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.session_principal import PRINCIPAL_TYPES, Principal
 from app.resource_types import ResourceType
@@ -152,15 +153,11 @@ def _user_group_ids(user_id: str, conn: Optional[duckdb.DuckDBPyConnection] = No
     else:
         from src.request_memo import memoized
 
-        groups = set(
-            memoized(("group_ids", user_id), lambda: set(user_group_members_repo().list_groups_for_user(user_id)))
-        )
+        groups = memoized(("group_ids", user_id), lambda: set(user_group_members_repo().list_groups_for_user(user_id)))
     return groups - _capped_out_groups(user_id, conn)
 
 
 def _capped_out_groups(user_id: str, conn: Optional[duckdb.DuckDBPyConnection] = None) -> set[str]:
-    from app.auth.admin_gate import is_admin_capped_subject
-
     if not is_admin_capped_subject(user_id):
         return set()
     names = (SYSTEM_ADMIN_GROUP, SYSTEM_SUPER_ADMIN_GROUP)
