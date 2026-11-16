@@ -785,6 +785,38 @@ class TestDeploy:
         # look at a process that is in fact healthy. Carry its own words.
         assert r.json()["detail"] == "runner_error: boom"
 
+    def test_full_host_frees_a_paused_chat_sandbox_and_retries(
+        self, client_as_user, monkeypatch, seeded_repo_with_commit
+    ):
+        import app.api.data_apps as data_apps_api
+        import app.chat.manager as chat_manager
+
+        calls = []
+
+        class _FullOnceRunner:
+            def up(self, slug, spec, config_json):
+                calls.append(slug)
+                if len(calls) == 1:
+                    raise RunnerError(503, "host_memory_capacity_exceeded")
+                return {"status": "started"}
+
+            def status(self, slug):
+                return {"container": "running", "ready": True}
+
+        reclaims = []
+        monkeypatch.setattr(data_apps_api, "_runner", lambda: _FullOnceRunner())
+        monkeypatch.setattr(chat_manager, "reclaim_paused_sandbox_from_thread", lambda: reclaims.append(1) or True)
+        r = client_as_user.post("/api/data-apps/sapp/deploy", json={})
+        assert r.status_code in (200, 202), r.text
+        assert calls == ["sapp", "sapp"] and reclaims == [1]
+
+        calls.clear()
+        monkeypatch.setattr(chat_manager, "reclaim_paused_sandbox_from_thread", lambda: False)
+        r = client_as_user.post("/api/data-apps/sapp/deploy", json={})
+        assert r.status_code == 502
+        assert r.json()["detail"] == "runner_error: host_memory_capacity_exceeded"
+        assert calls == ["sapp"]
+
     def test_runner_error_surfaces_the_runner_detail_verbatim(
         self, client_as_user, monkeypatch, seeded_repo_with_commit
     ):
