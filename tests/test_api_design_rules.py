@@ -309,8 +309,6 @@ _CREATOR_POST_ALLOWLIST = frozenset(
         # resource id a client would GET back) since before this rule
         # existed. GET on the same path lists the caller's own uploads.
         "/api/chat/uploads",
-        # Open question offer (TEAG-2090): one offer per conversation, so a repeat POST returns the same offer
-        # or none; the body is the conversation's offer envelope, never a new resource id.
         "/api/chat/{chat_id}/question-offer",
         "/api/admin/semantic-coverage/drafter-access",
         # Config upserts — update existing config, not create a new resource
