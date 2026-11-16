@@ -93,8 +93,10 @@ the older resolver keeps them as unknown entries, and after a later move off
 `side_car` the Postgres one would leave a service with no image. When
 `postgres_mem_limit` is set, `shared_buffers`, `maintenance_work_mem` and
 `shm_size` are sized from `min(RAM, postgres_mem_limit)` instead of total RAM
-(`effective_cache_size` and `work_mem` stay on total RAM), so the limit never
-sits below the memory the side-car tunes itself to use. With `""` the sizing is
+(`effective_cache_size` and `work_mem` stay on total RAM), so the fixed
+allocations fit inside the limit. `work_mem` is per sort or hash operation, so
+many concurrent heavy queries can still go past a tight limit; leave headroom
+above `shared_buffers` + `shm_size` for them. With `""` the sizing is
 unchanged.
 
 The derivation is startup-script logic — see `agnes_auto_app_mem_limit_gb` /
