@@ -185,3 +185,61 @@ describe('views on the chart', () => {
     expect(chart.nodes.get('person:boss')?.note).not.toMatch(/below/)
   })
 })
+
+describe('the Operations and Coverage lenses', () => {
+  const lens = mergeLines([
+    {
+      answer: {
+        nodes: [
+          line('person:busy', null, 0, {
+            operations_count: 12,
+            highlight_match: true,
+          } as Partial<LinesNode>),
+          line('person:calm', null, 0, {
+            operations_count: 1,
+            highlight_match: true,
+          } as Partial<LinesNode>),
+          line('person:solo', null, 0, {
+            coverage_reason: 'only_holder',
+            coverage_detail: 'Payouts',
+            highlight_match: true,
+          } as Partial<LinesNode>),
+          line('agent:bare', null, 0, {
+            coverage_reason: 'agent_no_backup',
+            highlight_match: true,
+          } as Partial<LinesNode>),
+        ],
+        root_ids: [],
+        roots_total: 4,
+        highlight_total: 4,
+        highlight_revealed: 0,
+        focus_id: null,
+        total: 4,
+        outside_directory_count: 0,
+        directory_empty: false,
+        viewer_outside_directory: false,
+      },
+      at: 1,
+    },
+  ])
+  const shut = () => false
+
+  it('tints a person by how many questions they got and says the count', () => {
+    const chart = toChartTree(lens, undefined, shut, { group: 'operations' })
+    expect(chart.nodes.get('person:busy')).toMatchObject({
+      heat: 3,
+      note: '12 questions this week',
+    })
+    expect(chart.nodes.get('person:calm')).toMatchObject({ heat: 1, note: '1 question this week' })
+  })
+
+  it('names the gap on the card', () => {
+    const chart = toChartTree(lens, undefined, shut, { group: 'coverage' })
+    expect(chart.nodes.get('person:solo')).toMatchObject({
+      note: 'Only person holding Payouts',
+      noteTone: 'warning',
+    })
+    expect(chart.nodes.get('agent:bare')?.note).toBe('No backup for this agent')
+    expect(chart.nodes.get('person:solo')?.heat).toBeUndefined()
+  })
+})

@@ -375,6 +375,7 @@ function Branch({
         data-lead={id === props.start || undefined}
         data-you={node.current || undefined}
         data-muted={(node.muted && id !== props.selected) || undefined}
+        data-heat={node.heat}
         data-selected={id === props.selected || undefined}
       >
         <Card node={node} density="detailed" />

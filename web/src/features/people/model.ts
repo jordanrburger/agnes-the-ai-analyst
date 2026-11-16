@@ -126,15 +126,22 @@ export interface PeopleSearchRow extends PersonStatusFields {
   agent: PeopleAgentFacts | null
   capabilities?: CapabilityOut[]
   matched_capability?: number | null
+  operations_count?: number | null
+  coverage_reason?: CoverageReason | null
+  coverage_detail?: string | null
 }
 
-export type PeopleView = 'everyone' | 'my_unit' | 'leads' | 'agents'
+export type CoverageReason = 'agent_no_backup' | 'owner_deactivated' | 'no_backup' | 'only_holder'
+
+export type PeopleView = 'everyone' | 'my_unit' | 'leads' | 'agents' | 'operations' | 'coverage'
 
 export interface PeopleViewCounts {
   everyone: number
   my_unit: number | null
   leads: number
   agents: number
+  operations?: number | null
+  coverage?: number | null
 }
 
 export interface PeopleSearchResponse {
@@ -373,7 +380,7 @@ export function unitPathOf(text: string): string[] {
     .filter((part) => part !== '')
 }
 
-export function personName(person: Pick<PersonRef, 'name' | 'email'>): string {
+export function personName(person: { email: string; name?: string | null }): string {
   return person.name?.trim() || person.email
 }
 

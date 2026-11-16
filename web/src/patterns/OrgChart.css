@@ -426,6 +426,23 @@
   opacity: var(--oc-muted-opacity, 0.45);
 }
 
+.org-chart__node[data-heat] > :first-child {
+  --oc-heat-tint: color-mix(in srgb, var(--ds-accent) var(--oc-heat, 10%), transparent);
+  background-image: linear-gradient(var(--oc-heat-tint), var(--oc-heat-tint));
+}
+
+.org-chart__node[data-heat='1'] {
+  --oc-heat: 8%;
+}
+
+.org-chart__node[data-heat='2'] {
+  --oc-heat: 16%;
+}
+
+.org-chart__node[data-heat='3'] {
+  --oc-heat: 26%;
+}
+
 .org-chart__node[data-selected] > :first-child {
   outline: 2px solid var(--ds-accent);
   outline-offset: 2px;

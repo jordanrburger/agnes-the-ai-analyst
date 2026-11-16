@@ -137,3 +137,34 @@ describe('OrgChart lens', () => {
     expect(lit?.hasAttribute('data-muted')).toBe(false)
   })
 })
+
+describe('OrgChart heat', () => {
+  it('tints a card by its heat and leaves the others plain', () => {
+    const nodes: OrgChartNode[] = [{ ...card('ana', 'Ana', 1), heat: 3 }, card('ben', 'Ben', 0)]
+    render(
+      <OrgChart
+        label="Lines"
+        tree={{
+          nodes: new Map(nodes.map((node) => [node.id, node])),
+          children: new Map([['ana', ['ben']]]),
+          roots: ['ana'],
+        }}
+        isOpen={() => true}
+        onToggle={() => undefined}
+        onLoadMore={() => undefined}
+        loading={new Set()}
+        failed={new Map()}
+        retryLabel="Press Enter to try again."
+        path={new Set()}
+        active="ana"
+        resetKey="k"
+      />,
+    )
+    expect(
+      document.querySelector('[data-chart-id="ana"]')?.closest('.org-chart__node'),
+    ).toHaveAttribute('data-heat', '3')
+    expect(
+      document.querySelector('[data-chart-id="ben"]')?.closest('.org-chart__node'),
+    ).not.toHaveAttribute('data-heat')
+  })
+})
