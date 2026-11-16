@@ -1545,7 +1545,12 @@ class TestRouteAndColleagues:
         analyst = _auth(create_access_token("analyst1", "analyst@test.com"))
         petra = _auth(create_access_token("petra1", "petra@test.com"))
         self._write_stripe(client, analyst)
-        agents_repo().create(id="ag_stripe", owner_user_id="analyst1", name="Ledger", slug="ledger", status="ready")
+        agents_repo().create(
+            id="ag_docker", owner_user_id="analyst1", name="Docker Helper", slug="docker", status="ready"
+        )
+        agents_repo().create(
+            id="ag_stripe", owner_user_id="analyst1", name="Stripe Ledger", slug="ledger", status="ready"
+        )
         agent_questions_repo().set_backup("ag_stripe", "petra1", added_by_user_id="analyst1", now=datetime.now(UTC))
 
         theirs = client.get("/api/directory/route", params={"topic": "stripe"}, headers=petra).json()

@@ -7,7 +7,7 @@ from src.people import cards, place
 from src.people import search as people_search
 from src.people.hidden import hidden_people, is_hidden
 from src.people.status import ACTIVE
-from src.people.text import terms
+from src.people.text import fold, terms
 from src.repositories import agent_questions_repo, agents_repo, directory_repo, job_descriptions_repo, users_repo
 from src.user_identity import normalize_email
 
@@ -56,12 +56,22 @@ def manager_line(email: str, hidden: dict[str, str]) -> list[dict[str, Any]]:
     return line
 
 
-def _ready_runnable(owner_id: str, caller_id: str) -> dict[str, Any] | None:
+def _topic_hits(agent: dict[str, Any], wanted: list[str]) -> int:
+    folded = fold(" ".join(str(agent.get(field) or "") for field in ("name", "role", "description")))
+    return sum(1 for term in wanted if term in folded)
+
+
+def _ready_runnable(owner_id: str, caller_id: str, topic: str) -> dict[str, Any] | None:
     visible = place.visible_agent_ids(caller_id)
-    for agent in sorted(cards._owned(owner_id), key=cards._created):
-        if people_search.agent_status(agent) == "ready" and agent["id"] in visible:
-            return agent
-    return None
+    ready = [
+        agent
+        for agent in sorted(cards._owned(owner_id), key=cards._created)
+        if people_search.agent_status(agent) == "ready" and agent["id"] in visible
+    ]
+    if not ready:
+        return None
+    wanted = terms(topic)
+    return max(ready, key=lambda agent: _topic_hits(agent, wanted))
 
 
 def _backup_of_agent(agent_id: str, hidden: dict[str, str]) -> dict[str, Any] | None:
@@ -132,7 +142,7 @@ def route(topic: str, caller: dict[str, Any], *, agents_visible: bool = True) ->
         accountable = _ref(owner.get("email"), owner.get("user_id"), owner.get("name"))
         sources["can_do_now"] = "agent_responsibility"
     elif owner_id and agents_visible:
-        agent = _ready_runnable(owner_id, caller_id)
+        agent = _ready_runnable(owner_id, caller_id, topic)
         if agent is not None:
             accountable = answer["answers_for"]["person"]
             sources["can_do_now"] = "owner_agent"
