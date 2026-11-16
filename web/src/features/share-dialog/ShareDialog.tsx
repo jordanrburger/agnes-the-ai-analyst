@@ -1,5 +1,5 @@
 import { Alert, AlertModal, Badge, Button, Combobox, Modal, Select } from '@keboola/design'
-import { Calendar, Lock, Search, User, Users, XIcon } from '@keboola/design/icons'
+import { Lock, Search, User, Users, XIcon } from '@keboola/design/icons'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   useCallback,
@@ -14,7 +14,7 @@ import type { ApiClient } from '../../api/client'
 import { agentsListApi } from '../agents-list/api'
 import { toast } from '../../patterns/toast'
 import { dialogOpener, useDiscardGuard } from '../../patterns/DialogShell'
-import { IconButton, Note } from '../../patterns'
+import { IconButton, Note, OverflowMenu, PersonAvatar } from '../../patterns'
 import {
   addGroup,
   addPerson,
@@ -131,9 +131,23 @@ export interface ShareDialogProps {
   lead?: ReactNode | ((controls: LeadControls) => ReactNode)
   draftNote?: string
   findPeople?: (term: string) => Promise<PersonMatch[]>
+  owner?: ShareOwner
 }
 
-type Pick = { kind: 'group'; group: ShareGroup } | { kind: 'person'; person: PersonMatch }
+type SharePick =
+  | { kind: 'group'; group: ShareGroup }
+  | { kind: 'person'; person: PersonMatch; has: boolean }
+  | { kind: 'hint'; text: string }
+
+interface PickGroup {
+  label: string
+  items: SharePick[]
+}
+
+export interface ShareOwner {
+  name: string
+  you: boolean
+}
 
 const MIN_PERSON_QUERY = 2
 
@@ -149,6 +163,7 @@ export function ShareDialog({
   lead,
   draftNote,
   findPeople,
+  owner,
 }: ShareDialogProps) {
   const queryClient = useQueryClient()
   const type = request.resourceType
@@ -205,7 +220,12 @@ export function ShareDialog({
   const [query, setQuery] = useState('')
   const [dating, setDating] = useState<string | null>(null)
   const [personProblem, setPersonProblem] = useState<string | null>(null)
-  const term = query.trim()
+  const typed = query.trim()
+  const [term, setTerm] = useState('')
+  useEffect(() => {
+    const timer = window.setTimeout(() => setTerm(typed), 250)
+    return () => window.clearTimeout(timer)
+  }, [typed])
   const personMatches = useQuery({
     queryKey: ['artifact-detail', 'people-search', term],
     queryFn: () => (findPeople ? findPeople(term) : Promise.resolve([])),
@@ -256,7 +276,7 @@ export function ShareDialog({
   useDiscardGuard({ open: true, dirty: unsaved })
   const footerText = summary?.dirty
     ? extraDirty
-      ? `${summary.text} Link and comment changes save too.`
+      ? `${summary.text} Link changes save too.`
       : summary.text
     : extraDirty
       ? 'Changes not saved yet.'
@@ -285,26 +305,35 @@ export function ShareDialog({
     ) : (
       g.name
     )
-  const picks: Pick[] = findPeople
+  const groupPicks: SharePick[] = options.map((group) => ({ kind: 'group', group }))
+  const personPicks: SharePick[] =
+    typed.length < MIN_PERSON_QUERY
+      ? [{ kind: 'hint', text: 'Keep typing a name or email to find people' }]
+      : personMatches.isFetching || term !== typed
+        ? [{ kind: 'hint', text: 'Searching people…' }]
+        : personMatches.isError
+          ? [
+              {
+                kind: 'hint',
+                text: personMatches.error.message.includes('429')
+                  ? 'Too many searches, try again in a minute.'
+                  : "Couldn't search people. Try again.",
+              },
+            ]
+          : (personMatches.data ?? []).map((person) => ({
+              kind: 'person',
+              person,
+              has: (model?.people ?? []).some((p) => p.id === person.user_id),
+            }))
+  const pickGroups: PickGroup[] = findPeople
     ? [
-        ...options.map((group): Pick => ({ kind: 'group', group })),
-        ...(term.length >= MIN_PERSON_QUERY ? (personMatches.data ?? []) : [])
-          .filter((m) => !(model?.people ?? []).some((p) => p.id === m.user_id))
-          .map((person): Pick => ({ kind: 'person', person })),
-      ]
+        { label: 'Groups', items: groupPicks },
+        { label: 'People', items: personPicks },
+      ].filter((g) => g.items.length > 0)
     : []
-  const searchTooFast = personMatches.error?.message.includes('429')
-  const pickEmpty = !term
-    ? 'Type a name or email to find a person.'
-    : term.length < MIN_PERSON_QUERY
-      ? 'Type at least 2 characters to find a person.'
-      : searchTooFast
-        ? 'Too many searches, try again in a minute.'
-        : `No person or group matches “${term}”.${
-            request.isAdmin ? '' : " You can share with groups you're in."
-          }`
-  const addPick = (pick: Pick | null) => {
-    if (!pick || !model) return
+  const pickEmpty = `No one matches “${typed}”. Try their email.`
+  const addPick = (pick: SharePick | null) => {
+    if (!pick || !model || pick.kind === 'hint') return
     if (pick.kind === 'group') {
       setModel((m) => (m ? addGroup(m, pick.group.id) : m))
     } else {
@@ -612,41 +641,37 @@ export function ShareDialog({
                     >
                       Add people or groups
                     </label>
-                    <Combobox<Pick>
+                    <Combobox<SharePick, PickGroup>
                       key={pickerKey}
                       id="share-dialog-search"
                       prefix={<Search aria-hidden size={16} />}
                       placeholder="Name, email or group"
-                      items={picks}
+                      items={pickGroups}
+                      groupToLabel={(g) => g.label}
+                      itemToDisabled={(p) => p.kind === 'hint' || (p.kind === 'person' && p.has)}
                       value={null}
                       allowClear={false}
                       filter={null}
-                      itemToStringLabel={(p) =>
-                        p.kind === 'group'
-                          ? p.group.is_everyone
-                            ? 'Everyone'
-                            : p.group.name
-                          : `${p.person.name || p.person.email} <${p.person.email}>`
-                      }
-                      isItemEqualToValue={(a, b) =>
-                        a.kind === b.kind &&
-                        (a.kind === 'group'
-                          ? a.group.id === (b as typeof a).group.id
-                          : a.person.user_id === (b as typeof a).person.user_id)
-                      }
+                      itemToStringLabel={pickText}
+                      isItemEqualToValue={(a, b) => pickKey(a) === pickKey(b)}
                       itemToIcon={(p) =>
                         p.kind === 'group' ? (
                           <Users aria-hidden size={14} />
-                        ) : (
+                        ) : p.kind === 'person' ? (
                           <User aria-hidden size={14} />
-                        )
+                        ) : null
                       }
                       itemToLabel={(p) =>
                         p.kind === 'group' ? (
                           groupLabel(p.group)
+                        ) : p.kind === 'hint' ? (
+                          <span style={{ color: C.textMuted }}>{p.text}</span>
                         ) : (
                           <span className="tw:flex tw:flex-col">
-                            <span>{p.person.name || p.person.email}</span>
+                            <span>
+                              {p.person.name || p.person.email}
+                              {p.has ? ' · Has access' : ''}
+                            </span>
                             {p.person.name && (
                               <span className="tw:text-xs" style={{ color: C.textMuted }}>
                                 {p.person.email}
@@ -739,11 +764,28 @@ export function ShareDialog({
                   ref={listRef}
                   className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-1 tw:p-0"
                 >
-                  {rows.length === 0 && hasExtra && !(findPeople && model.people.length > 0) && (
-                    <li className="tw:py-1 tw:text-sm" style={{ color: C.textMuted }}>
-                      {findPeople ? 'No one added yet.' : 'Not shared with any group yet.'}
+                  {findPeople && owner && (
+                    <li
+                      className="tw:grid tw:items-center tw:gap-x-3 tw:py-2.5"
+                      style={{ gridTemplateColumns: '32px minmax(0, 1fr) auto' }}
+                    >
+                      <PersonAvatar user={{ name: owner.name }} size={32} aria-hidden />
+                      <span className="tw:truncate tw:text-sm tw:font-semibold" title={owner.name}>
+                        {owner.name}
+                        {owner.you ? ' (you)' : ''}
+                      </span>
+                      <span className="tw:pr-2 tw:text-sm" style={{ color: C.textSecondary }}>
+                        Owner
+                      </span>
                     </li>
                   )}
+                  {rows.length === 0 &&
+                    hasExtra &&
+                    !(findPeople && (owner || model.people.length > 0)) && (
+                      <li className="tw:py-1 tw:text-sm" style={{ color: C.textMuted }}>
+                        {findPeople ? 'No one added yet.' : 'Not shared with any group yet.'}
+                      </li>
+                    )}
                   {rows.length === 0 &&
                     !hasExtra &&
                     !(model.editPeople && model.people.length > 0) && (
@@ -777,14 +819,15 @@ export function ShareDialog({
                         focusAfter.current = null
                         setModel((m) => (m ? { ...m, levels: { ...m.levels, [r.id]: level } } : m))
                       }}
-                      onAddEnd={
-                        findPeople &&
-                        datable(r) &&
-                        !model.groupEnds[endKey(model, r.id)] &&
-                        dating !== r.id
-                          ? () => setDating(r.id)
+                      menu={Boolean(findPeople)}
+                      endLabel={
+                        findPeople && datable(r) && dating !== r.id
+                          ? model.groupEnds[endKey(model, r.id)]
+                            ? 'Change end date…'
+                            : 'Add end date…'
                           : undefined
                       }
+                      onEnd={() => setDating(r.id)}
                       end={
                         datable(r) &&
                         (!findPeople || model.groupEnds[endKey(model, r.id)] || dating === r.id) ? (
@@ -806,7 +849,14 @@ export function ShareDialog({
                     />
                   ))}
                 </ul>
-                {findPeople && <PeopleRows editor={editor} />}
+                {findPeople && (
+                  <PeopleRows
+                    editor={editor}
+                    dating={dating}
+                    onDating={setDating}
+                    isNew={(personId) => !model.peopleAtOpen.some((p) => p.id === personId)}
+                  />
+                )}
                 {typeof extra === 'function' ? extra(editor) : extra}
               </div>
             )}
@@ -917,14 +967,18 @@ function ShareRow({
   levelOptions,
   onAct,
   onLevel,
-  onAddEnd,
+  menu = false,
+  endLabel,
+  onEnd,
   end,
 }: {
   row: Row
   levelOptions: readonly (readonly [string, string])[]
   onAct: (a: Act) => void
   onLevel: (level: string) => void
-  onAddEnd?: () => void
+  menu?: boolean
+  endLabel?: string
+  onEnd?: () => void
   end?: ReactNode
 }) {
   const tile = TILE[r.tone]
@@ -932,7 +986,7 @@ function ShareRow({
   return (
     <li
       data-group-id={r.id}
-      className="share-row tw:grid tw:items-start tw:gap-x-3 tw:py-2.5"
+      className={`share-row tw:grid tw:gap-x-3 tw:py-2.5 ${menu ? 'tw:items-center' : 'tw:items-start'}`}
       style={{ gridTemplateColumns: '32px minmax(0, 1fr) auto', rowGap: 6 }}
     >
       <span
@@ -979,28 +1033,28 @@ function ShareRow({
         )}
       </span>
       <span className="tw:flex tw:min-h-8 tw:items-center tw:gap-1">
-        {onAddEnd && (
-          <span className="share-row__remove">
-            <IconButton
-              label={`Add an access end date for ${r.name}`}
-              variant="invisible"
-              size="icon-sm"
-              onClick={onAddEnd}
-            >
-              <Calendar aria-hidden size={16} />
-            </IconButton>
-          </span>
-        )}
         {r.level && (
           <Select
-            aria-label={`Access for ${r.name}`}
+            aria-label={menu ? `Role for ${r.name}` : `Access for ${r.name}`}
             items={levelOptions.map(([value, label]) => ({ value, label }))}
             value={r.level}
             onValueChange={(v) => v && onLevel(v)}
           />
         )}
+        {menu && (endLabel || r.actions.some((a) => a.label === 'Remove')) && (
+          <OverflowMenu
+            label={`More for ${r.name}`}
+            variant="invisible"
+            items={[
+              ...(endLabel && onEnd ? [{ label: endLabel, onSelect: onEnd }] : []),
+              ...r.actions
+                .filter((a) => a.label === 'Remove')
+                .map((a) => ({ label: 'Remove', danger: true, onSelect: () => onAct(a.act) })),
+            ]}
+          />
+        )}
         {r.actions.map((a) =>
-          a.label === 'Remove' ? (
+          menu && a.label === 'Remove' ? null : a.label === 'Remove' ? (
             <span key={a.act} className="share-row__remove">
               <IconButton
                 label={`Remove ${r.name}`}
@@ -1048,4 +1102,18 @@ function ShareRow({
       )}
     </li>
   )
+}
+
+function pickKey(p: SharePick): string {
+  return p.kind === 'group'
+    ? `g:${p.group.id}`
+    : p.kind === 'person'
+      ? `p:${p.person.user_id}`
+      : `h:${p.text}`
+}
+
+function pickText(p: SharePick): string {
+  if (p.kind === 'group') return p.group.is_everyone ? 'Everyone' : p.group.name
+  if (p.kind === 'person') return `${p.person.name || p.person.email} <${p.person.email}>`
+  return p.text
 }

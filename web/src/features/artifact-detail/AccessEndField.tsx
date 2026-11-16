@@ -55,6 +55,18 @@ export function AccessEndField({
   const controlled = openProp !== undefined
   const open = controlled ? openProp : ownOpen
   const setOpen = (next: boolean) => (controlled ? onOpenChange?.(next) : setOwnOpen(next))
+  const [seenOpen, setSeenOpen] = useState(open)
+  const [before, setBefore] = useState<string | null>(endsAt ?? null)
+  const [givingAgain, setGivingAgain] = useState(false)
+  if (open !== seenOpen) {
+    setSeenOpen(open)
+    if (open && !givingAgain) setBefore(endsAt ?? null)
+    if (givingAgain) setGivingAgain(false)
+  }
+  const cancel = () => {
+    if ((endsAt ?? null) !== before) onChange(before)
+    setOpen(false)
+  }
   if (!open && !problem && endsAt && hasEnded(endsAt))
     return (
       <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
@@ -68,6 +80,8 @@ export function AccessEndField({
           disabledReason={disabled ? disabledReason : clearBlocked ? latestReason : undefined}
           aria-label={`Give access again to ${target}`}
           onClick={() => {
+            setBefore(endsAt ?? null)
+            setGivingAgain(true)
             onChange(null)
             setOpen(true)
           }}
@@ -133,8 +147,8 @@ export function AccessEndField({
           endMonth={closed ? today : last}
           disabledDays={[{ before: today }, { after: last }]}
         />
-        {controlled && !endsAt && (
-          <Button variant="invisible" size="small" onClick={() => setOpen(false)}>
+        {controlled && (
+          <Button variant="invisible" size="small" onClick={cancel}>
             Cancel
           </Button>
         )}

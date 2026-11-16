@@ -131,6 +131,11 @@ async function addFinance() {
   await userEvent.click(await screen.findByRole('option', { name: 'Finance' }))
 }
 
+async function rowMenu(dialog: ReturnType<typeof within>, name: string, item: string) {
+  await userEvent.click(await dialog.findByRole('button', { name: `More for ${name}` }))
+  await userEvent.click(await screen.findByRole('menuitem', { name: item }))
+}
+
 async function chooseAccess(dialog: ReturnType<typeof within>, name: RegExp) {
   await userEvent.click(await dialog.findByRole('combobox', { name: 'General access' }))
   await userEvent.click(await screen.findByRole('option', { name }))
@@ -178,7 +183,7 @@ describe('artifact sharing panels', () => {
     mountArtifact()
     await userEvent.click(screen.getByRole('button', { name: 'Share' }))
     const dialog = within(await screen.findByRole('dialog'))
-    await userEvent.click(await dialog.findByRole('button', { name: 'Remove Ann' }))
+    await rowMenu(dialog, 'Ann', 'Remove')
     expect(dialog.queryByRole('checkbox', { name: /comment/ })).toBeNull()
     await chooseAccess(dialog, /^Everyone$/)
     await userEvent.click(await dialog.findByRole('combobox', { name: 'Add people or groups' }))
@@ -212,7 +217,7 @@ describe('artifact sharing panels', () => {
     mountArtifact()
     await userEvent.click(screen.getByRole('button', { name: 'Share' }))
     const dialog = within(await screen.findByRole('dialog'))
-    await userEvent.click(await dialog.findByRole('button', { name: 'Remove Ann' }))
+    await rowMenu(dialog, 'Ann', 'Remove')
     await chooseAccess(dialog, /^Public link$/)
     await userEvent.click(dialog.getByRole('checkbox', { name: /Require a password/ }))
     await userEvent.type(dialog.getByLabelText('Password'), 'short')
@@ -227,7 +232,7 @@ describe('artifact sharing panels', () => {
     mountArtifact()
     await userEvent.click(screen.getByRole('button', { name: 'Share' }))
     const dialog = within(await screen.findByRole('dialog'))
-    await userEvent.click(await dialog.findByRole('button', { name: 'Remove Ann' }))
+    await rowMenu(dialog, 'Ann', 'Remove')
     await chooseAccess(dialog, /^Everyone$/)
     await userEvent.click(dialog.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(calls).toHaveLength(1))
@@ -277,7 +282,7 @@ describe('artifact sharing panels', () => {
     expect(
       await dialog.findByRole('combobox', { name: 'Add people or groups' }),
     ).toBeInTheDocument()
-    await userEvent.click(dialog.getByRole('button', { name: 'Remove Ann' }))
+    await rowMenu(dialog, 'Ann', 'Remove')
     await userEvent.click(dialog.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(calls).toHaveLength(1))
     expect(calls[0]?.body).toEqual({ confirm_broad_share: false, users: [] })
@@ -362,7 +367,7 @@ describe('artifact sharing panels', () => {
     await dialog.findByText('Ann')
     expect(dialog.queryByRole('button', { name: /Add end date/ })).toBeNull()
     expect(dialog.queryByLabelText('Access ends for Ann')).toBeNull()
-    await userEvent.click(dialog.getByRole('button', { name: 'Add an access end date for Ann' }))
+    await rowMenu(dialog, 'Ann', 'Add end date…')
     expect(dialog.getByLabelText('Access ends for Ann')).toBeInTheDocument()
     await userEvent.click(dialog.getByRole('button', { name: 'Cancel' }))
     expect(dialog.queryByLabelText('Access ends for Ann')).toBeNull()

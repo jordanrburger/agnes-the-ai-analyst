@@ -239,7 +239,7 @@ export function ShareRequests({
                     aria-label={`Share with ${name}`}
                     onClick={() => answer(request, 'approve')}
                   >
-                    Share
+                    {quickShare ? 'Share' : 'Share as Reader'}
                   </Button>
                 </div>
               }

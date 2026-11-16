@@ -140,4 +140,53 @@ describe('AccessEndField', () => {
     expect(summary.dirty).toBe(true)
     expect(summary.text).toBe('Saving changes 1 access end date.')
   })
+
+  describe('opened from a row menu', () => {
+    function Controlled({ start }: { start: string | null }) {
+      const [endsAt, setEndsAt] = useState<string | null>(start)
+      const [open, setOpen] = useState(false)
+      return (
+        <>
+          <button type="button" onClick={() => setOpen(true)}>
+            Open the date
+          </button>
+          <span data-testid="value">{endsAt ?? 'none'}</span>
+          <AccessEndField
+            target="Ann"
+            endsAt={endsAt}
+            open={open}
+            onOpenChange={setOpen}
+            onChange={setEndsAt}
+          />
+        </>
+      )
+    }
+
+    it('shows nothing until asked, and Cancel closes it again', async () => {
+      render(<Controlled start={null} />)
+      expect(screen.queryByText('Add end date')).toBeNull()
+      expect(screen.queryByLabelText('Access ends for Ann')).toBeNull()
+      await userEvent.click(screen.getByRole('button', { name: 'Open the date' }))
+      await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+      expect(screen.queryByLabelText('Access ends for Ann')).toBeNull()
+    })
+
+    it('offers Cancel on a set date and keeps the date', async () => {
+      render(<Controlled start={END} />)
+      await userEvent.click(
+        screen.getByRole('button', { name: /^Change the access end date for Ann/ }),
+      )
+      await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+      expect(screen.getByTestId('value')).toHaveTextContent(END)
+    })
+
+    it('puts an ended date back when Give access again is cancelled', async () => {
+      const ended = '2020-01-01T00:00:00+00:00'
+      render(<Controlled start={ended} />)
+      await userEvent.click(screen.getByRole('button', { name: 'Give access again to Ann' }))
+      expect(screen.getByTestId('value')).toHaveTextContent('none')
+      await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+      expect(screen.getByTestId('value')).toHaveTextContent(ended)
+    })
+  })
 })

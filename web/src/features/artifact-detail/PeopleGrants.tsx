@@ -1,9 +1,7 @@
-import { Select } from '@keboola/design'
-import { Calendar, XIcon } from '@keboola/design/icons'
-import { useState } from 'react'
+import { Badge, Select } from '@keboola/design'
 import {
-  IconButton,
   LongList,
+  OverflowMenu,
   PersonAvatar,
   QUICK_FILTER_THRESHOLD,
   StateView,
@@ -15,10 +13,14 @@ import { AccessEndField, endedAccess } from './AccessEndField'
 
 export interface PeopleRowsProps {
   editor: PeopleEditor
+  dating: string | null
+  onDating: (key: string | null) => void
+  isNew: (personId: string) => boolean
 }
 
-export function PeopleRows({ editor }: PeopleRowsProps) {
-  const [dating, setDating] = useState<string | null>(null)
+const key = (personId: string) => `person:${personId}`
+
+export function PeopleRows({ editor, dating, onDating, isNew }: PeopleRowsProps) {
   if (editor.people.length === 0) return null
   return (
     <LongList
@@ -33,7 +35,7 @@ export function PeopleRows({ editor }: PeopleRowsProps) {
         ) : (
           visible.map((person) => {
             const ended = endedAccess(person.endsAt)
-            const showEnd = Boolean(person.endsAt) || dating === person.id
+            const showEnd = Boolean(person.endsAt) || dating === key(person.id)
             return (
               <div
                 key={person.id}
@@ -53,6 +55,13 @@ export function PeopleRows({ editor }: PeopleRowsProps) {
                   >
                     {person.name}
                   </span>
+                  {isNew(person.id) && (
+                    <span>
+                      <Badge variant="pill" color="blue-inverse">
+                        New
+                      </Badge>
+                    </span>
+                  )}
                   {person.email && person.name !== person.email && (
                     <span
                       className="tw:truncate tw:text-xs tw:text-muted-foreground"
@@ -63,18 +72,6 @@ export function PeopleRows({ editor }: PeopleRowsProps) {
                   )}
                 </span>
                 <span className="tw:flex tw:shrink-0 tw:items-center tw:gap-1">
-                  {!ended && !showEnd && (
-                    <span className="share-row__remove">
-                      <IconButton
-                        label={`Add an access end date for ${person.name}`}
-                        variant="invisible"
-                        size="icon-sm"
-                        onClick={() => setDating(person.id)}
-                      >
-                        <Calendar aria-hidden size={16} />
-                      </IconButton>
-                    </span>
-                  )}
                   {!ended && (
                     <Select
                       aria-label={`Role for ${person.name}`}
@@ -83,24 +80,29 @@ export function PeopleRows({ editor }: PeopleRowsProps) {
                       onValueChange={(level) => level && editor.setLevel(person.id, level)}
                     />
                   )}
-                  <span className="share-row__remove">
-                    <IconButton
-                      label={`Remove ${person.name}`}
-                      variant="invisible"
-                      size="icon-sm"
-                      onClick={() => editor.remove(person.id)}
-                    >
-                      <XIcon aria-hidden size={16} />
-                    </IconButton>
-                  </span>
+                  <OverflowMenu
+                    label={`More for ${person.name}`}
+                    variant="invisible"
+                    items={[
+                      ...(!ended && dating !== key(person.id)
+                        ? [
+                            {
+                              label: person.endsAt ? 'Change end date…' : 'Add end date…',
+                              onSelect: () => onDating(key(person.id)),
+                            },
+                          ]
+                        : []),
+                      { label: 'Remove', danger: true, onSelect: () => editor.remove(person.id) },
+                    ]}
+                  />
                 </span>
                 {showEnd && (
                   <div style={{ gridColumn: '2 / -1' }}>
                     <AccessEndField
                       target={person.name}
                       endsAt={person.endsAt ?? null}
-                      open={dating === person.id}
-                      onOpenChange={(open) => setDating(open ? person.id : null)}
+                      open={dating === key(person.id)}
+                      onOpenChange={(open) => onDating(open ? key(person.id) : null)}
                       onChange={(endsAt) => editor.setEnds(person.id, endsAt)}
                     />
                   </div>

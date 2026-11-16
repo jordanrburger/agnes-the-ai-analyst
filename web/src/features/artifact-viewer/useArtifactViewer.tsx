@@ -1644,6 +1644,11 @@ export function useArtifactViewer(
           }}
           extraDirty={shareExtraDirty}
           findPeople={detailClient.searchPeople}
+          owner={
+            data.viewer?.owner_name
+              ? { name: data.viewer.owner_name, you: data.viewer.level === 'owner' }
+              : undefined
+          }
           lead={
             at(data.viewer?.level, 'manage')
               ? (controls) => (
