@@ -53,7 +53,7 @@ matches a bigger or smaller `machine_type`. Re-derived on EVERY boot
 | `app_mem_limit` | `clamp(RAM / 8, 4 GiB, 32 GiB)` |
 | `scheduler_mem_limit` | fixed `2 GiB` |
 | `extraction_worker_mem_limit` | `RAM × 0.6`, capped so app + worker + an 8 GiB headroom (Postgres + host) never exceeds the VM's actual RAM, floored at 4 GiB |
-| Postgres `shared_buffers` | `25% of RAM`, capped at `32 GiB` |
+| Postgres `shared_buffers` | `25% of RAM` (or of `postgres_mem_limit` when lower), capped at `32 GiB` |
 | Postgres `effective_cache_size` | `60% of RAM` |
 | Postgres `work_mem` | `clamp(RAM / 512, 16 MiB, 256 MiB)` |
 | Postgres `maintenance_work_mem` | `min(RAM / 16, 4 GiB)` |
@@ -90,8 +90,12 @@ these overlays ignores both fields and the startup script logs a warning.
 Before rolling a VM that already runs with them back to such an image without
 replacing it, remove both overlays from `COMPOSE_FILE` in `/opt/agnes/.env`:
 the older resolver keeps them as unknown entries, and after a later move off
-`side_car` the Postgres one would leave a service with no image. Keep the
-Postgres limit above `shared_buffers` plus `shm_size` from the table above.
+`side_car` the Postgres one would leave a service with no image. When
+`postgres_mem_limit` is set, `shared_buffers`, `maintenance_work_mem` and
+`shm_size` are sized from `min(RAM, postgres_mem_limit)` instead of total RAM
+(`effective_cache_size` and `work_mem` stay on total RAM), so the limit never
+sits below the memory the side-car tunes itself to use. With `""` the sizing is
+unchanged.
 
 The derivation is startup-script logic — see `agnes_auto_app_mem_limit_gb` /
 `agnes_pg_shared_buffers_mb` / etc. in `infra/modules/customer-instance/

@@ -1,0 +1,2 @@
+### Fixed
+- **A Postgres memory limit below the VM's RAM no longer risks an OOM kill.** The customer-instance startup script now sizes `shared_buffers`, `maintenance_work_mem` and `shm_size` from the smaller of the VM's RAM and `postgres_mem_limit` (for example 3 GiB `shared_buffers` under a `12g` limit instead of 16 GiB on a 64 GiB VM). `effective_cache_size` and `work_mem` still follow total RAM, and an empty limit changes nothing. See `docs/DEPLOYMENT.md` (Sizing from the VM).
