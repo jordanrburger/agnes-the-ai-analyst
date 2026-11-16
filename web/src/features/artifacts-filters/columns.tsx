@@ -1058,16 +1058,22 @@ function CardMeta({ parts }: { parts: { key: string; node: ReactNode }[] }) {
   )
 }
 
+export function spaceContents(row: ArtifactRowData): string | null {
+  const names = row.space_preview ?? []
+  return names.length > 0 ? names.join(', ') : null
+}
+
 function SpaceCard({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
   const flags = seen(ctx, 'marks') ? rowFlags(row, ctx.me, undefined, ctx.unpublished) : []
   const tags = chipGroups(row, ctx).flatMap((group) => group.chips)
-  const facts = spaceFacts(row)
+  const contents = spaceContents(row)
   return (
     <SpaceFolderCard
       seed={row.id}
       titles={row.space_preview ?? []}
       cover={coverImageUrl(row)}
       selecting={ctx.checked.size > 0}
+      checked={ctx.checked.has(row.id)}
       select={<SelectCell row={row} ctx={ctx} />}
       actions={
         <>
@@ -1077,8 +1083,19 @@ function SpaceCard({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
       }
       pocket={(sheets) => <PreviewLink row={row} ctx={ctx} preview={sheets} />}
     >
-      <TitleLine row={row} ctx={ctx} showFlags={false} />
-      {facts && <span className="space-folder-card__facts">{facts}</span>}
+      <TitleLine
+        row={row}
+        ctx={ctx}
+        lead={<span className="tw:sr-only">Space:</span>}
+        showFlags={false}
+      />
+      <SummaryLine
+        row={row}
+        summary={seen(ctx, 'summary')}
+        search={ctx.searchMode === true}
+        compact
+      />
+      {contents && <span className="space-folder-card__contents">{contents}</span>}
       <CardMeta parts={cardParts(row, ctx)} />
       {flags.length + tags.length > 0 && (
         <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">

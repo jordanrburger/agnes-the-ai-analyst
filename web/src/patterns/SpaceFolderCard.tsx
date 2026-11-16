@@ -9,6 +9,7 @@ export interface SpaceFolderCardProps {
   select?: ReactNode
   actions?: ReactNode
   selecting?: boolean
+  checked?: boolean
   pocket?: (sheets: ReactNode) => ReactNode
   children: ReactNode
 }
@@ -22,6 +23,7 @@ export function SpaceFolderCard({
   select,
   actions,
   selecting = false,
+  checked = false,
   pocket,
   children,
 }: SpaceFolderCardProps) {
@@ -63,18 +65,22 @@ export function SpaceFolderCard({
     </span>
   )
   return (
-    <div className="space-folder-card" data-selecting={selecting ? '' : undefined}>
+    <div
+      className="space-folder-card"
+      data-selecting={selecting ? '' : undefined}
+      data-checked={checked ? '' : undefined}
+    >
       <span className="space-folder-card__back" aria-hidden="true" />
       <div className="space-folder-card__pocket" aria-hidden="true">
         {pocket ? pocket(drawn) : drawn}
       </div>
+      <div className="space-folder-card__front">{children}</div>
       {select && <span className="space-folder-card__select">{select}</span>}
       {actions && (
         <span className="space-folder-card__actions" data-row-actions>
           {actions}
         </span>
       )}
-      <div className="space-folder-card__front">{children}</div>
     </div>
   )
 }
