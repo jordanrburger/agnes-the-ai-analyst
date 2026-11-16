@@ -1,2 +1,0 @@
-### Fixed
-- **A publish refused for size now points to a setting an admin can change.** `artifacts.limits.max_html_bytes` (the largest built page or Markdown source of one version) is editable in Server config (1 MiB to 100 MiB), every refusal that names it says to ask an admin, the editor refusal names whichever of it and the working copy limit is smaller, and lowering it no longer blocks exporting versions already stored.
