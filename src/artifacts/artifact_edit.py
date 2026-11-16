@@ -4,6 +4,7 @@ import dataclasses
 import hashlib
 import json
 import logging
+import uuid
 from typing import Any
 
 import sqlalchemy as sa
@@ -33,7 +34,7 @@ class EditDisabled(NotFound):
 
 
 class ReceiptReplay(InvalidState):
-    CODE = "idempotency_conflict"
+    CODE = "publish_in_progress"
 
 
 def enabled() -> bool:
@@ -126,18 +127,17 @@ def request_digest(ops: list[dict[str, str]], base_version: int, from_version: i
     return hashlib.sha256(material.encode("utf-8")).hexdigest()
 
 
-def publish_token(actor_key: str, agent_id: str | None, artifact_id: str, idempotency_key: str) -> str:
+def key_digest(actor_key: str, agent_id: str | None, artifact_id: str, idempotency_key: str) -> str:
     material = json.dumps([actor_key, agent_id or "", artifact_id, "edit", idempotency_key])
-    return PREFIX + hashlib.sha256(material.encode("utf-8")).hexdigest()
+    return hashlib.sha256(material.encode("utf-8")).hexdigest()
+
+
+def publish_token(key_sha256: str) -> str:
+    return f"{PREFIX}{key_sha256}:{uuid.uuid4().hex}"
 
 
 def _replacements(ops: list[dict[str, str]]) -> list[Replacement]:
     return [Replacement(new=op["new"], old=op.get("old"), span=op.get("span")) for op in ops]
-
-
-def _duplicate_reservation(exc: sa.exc.IntegrityError) -> bool:
-    diag = getattr(exc.orig, "diag", None)
-    return getattr(diag, "constraint_name", None) == "uq_artifact_versions_publish_token"
 
 
 def fresh_actor(actor: Any) -> Any:
@@ -267,8 +267,8 @@ class ArtifactEditor:
             },
         }
 
-    def _replay(self, artifact_id: str, token: str, digest: str) -> dict | None:
-        record = _repo().get(artifact_id, token)
+    def _replay(self, artifact_id: str, key: str, digest: str) -> dict | None:
+        record = _repo().get_by_key(artifact_id, key)
         if record is not None:
             if record["request_sha256"] != digest:
                 raise ArtifactError(
@@ -278,22 +278,31 @@ class ArtifactEditor:
                     hint="use a fresh idempotency_key for a new edit",
                 )
             return self._answer(artifact_id, record, replayed=True)
-        existing = self.artifacts.repo.find_version_by_publish_token(token)
-        if existing is None:
-            return None
-        if existing["state"] != "live":
+        with self.artifacts.repo.engine.connect() as conn:
+            states = {
+                row[0]
+                for row in conn.execute(
+                    sa.text(
+                        "SELECT state FROM artifact_versions WHERE artifact_id = :id AND publish_token LIKE :prefix"
+                    ),
+                    {"id": artifact_id, "prefix": f"{PREFIX}{key}:%"},
+                )
+            }
+        if "reserved" in states:
             raise ArtifactError(
                 "publish_in_progress",
                 409,
                 "This edit is still being published",
                 hint="retry with the same idempotency_key in a moment",
             )
-        raise ArtifactError(
-            "edit_receipt_missing",
-            409,
-            "This idempotency_key already published a version without an edit receipt",
-            hint="use a fresh idempotency_key",
-        )
+        if states:
+            raise ArtifactError(
+                "edit_receipt_missing",
+                409,
+                "This idempotency_key already published a version without an edit receipt",
+                hint="use a fresh idempotency_key",
+            )
+        return None
 
     def edit(
         self,
@@ -307,27 +316,20 @@ class ArtifactEditor:
         note: Any = None,
     ) -> dict:
         require_enabled()
-        clean, key, clean_note, base, source = validate(ops, idempotency_key, note, base_version, from_version)
+        clean, raw_key, clean_note, base, source = validate(ops, idempotency_key, note, base_version, from_version)
         artifact = self._target(actor, artifact_id)
         digest = request_digest(clean, base, source, clean_note)
-        token = publish_token(self.artifacts._actor_key(actor), self.artifacts._agent_id(actor), artifact_id, key)
-        replayed = self._replay(artifact_id, token, digest)
+        key = key_digest(self.artifacts._actor_key(actor), self.artifacts._agent_id(actor), artifact_id, raw_key)
+        replayed = self._replay(artifact_id, key, digest)
         if replayed is not None:
             return replayed
+        token = publish_token(key)
         try:
-            return self._edit_once(actor, artifact, base, source, clean, clean_note, token, digest)
+            return self._edit_once(actor, artifact, base, source, clean, clean_note, key, token, digest)
         except ArtifactError as exc:
             if exc.code not in {"base_not_head", "publish_in_progress"}:
                 raise
-            replayed = self._replay(artifact_id, token, digest)
-            if replayed is None:
-                raise
-            return replayed
-        except sa.exc.IntegrityError as exc:
-            if not _duplicate_reservation(exc):
-                self._settle(token)
-                raise
-            replayed = self._replay(artifact_id, token, digest)
+            replayed = self._replay(artifact_id, key, digest)
             if replayed is None:
                 raise
             return replayed
@@ -347,13 +349,13 @@ class ArtifactEditor:
             return
         if not removed:
             return
-        for key in (row.get("html_key"), row.get("source_key")):
-            if not key:
+        for name in (row.get("html_key"), row.get("source_key")):
+            if not name:
                 continue
             try:
-                self.artifacts.store.delete_object(key)
+                self.artifacts.store.delete_object(name)
             except Exception:
-                log.exception("artifacts: cleanup of %s failed; reconcile will collect it", key)
+                log.exception("artifacts: cleanup of %s failed; reconcile will collect it", name)
 
     def _newest(self, artifact_id: str) -> tuple[int | None, int | None]:
         with self.artifacts.repo.engine.connect() as conn:
@@ -374,6 +376,7 @@ class ArtifactEditor:
         from_version: int,
         ops: list[dict[str, str]],
         note: str | None,
+        key: str,
         token: str,
         digest: str,
     ) -> dict:
@@ -424,7 +427,7 @@ class ArtifactEditor:
             },
             "markup_unchanged": planned.markup_unchanged,
         }
-        written = self._publish(actor, artifact_id, base_row, int(live), planned, note, token, digest, details)
+        written = self._publish(actor, artifact_id, base_row, int(live), planned, note, key, token, digest, details)
         record = _repo().get(artifact_id, token)
         if record is None or int(record["revision"]) != int(written["number"]):
             raise StorageFailed("The edit receipt was not recorded")
@@ -438,6 +441,7 @@ class ArtifactEditor:
         live: int,
         planned: Planned,
         note: str | None,
+        key: str,
         token: str,
         digest: str,
         details: dict[str, Any],
@@ -470,6 +474,7 @@ class ArtifactEditor:
                     conn,
                     published_id,
                     token,
+                    key_sha256=key,
                     request_sha256=digest,
                     revision=number,
                     replacements=count,

@@ -22,7 +22,17 @@ def upgrade() -> None:
             nullable=False,
         ),
     )
+    op.add_column("artifact_text_edits", sa.Column("key_sha256", sa.Text(), nullable=True))
+    op.create_index(
+        "uq_artifact_text_edits_key",
+        "artifact_text_edits",
+        ["artifact_id", "key_sha256"],
+        unique=True,
+        postgresql_where=sa.text("key_sha256 IS NOT NULL"),
+    )
 
 
 def downgrade() -> None:
+    op.drop_index("uq_artifact_text_edits_key", table_name="artifact_text_edits")
+    op.drop_column("artifact_text_edits", "key_sha256")
     op.drop_column("artifact_text_edits", "details")

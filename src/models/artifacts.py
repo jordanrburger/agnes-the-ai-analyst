@@ -1608,6 +1608,13 @@ class ArtifactTextEdit(Base):
     __tablename__ = "artifact_text_edits"
     __table_args__ = (
         CheckConstraint("companion IN ('none', 'patched')", name="ck_artifact_text_edits_companion"),
+        Index(
+            "uq_artifact_text_edits_key",
+            "artifact_id",
+            "key_sha256",
+            unique=True,
+            postgresql_where=text("key_sha256 IS NOT NULL"),
+        ),
         ForeignKeyConstraint(
             ["artifact_id"], ["artifacts.id"], name="fk_artifact_text_edits_artifact", ondelete="CASCADE"
         ),
@@ -1619,6 +1626,7 @@ class ArtifactTextEdit(Base):
     replacements: Mapped[int] = mapped_column(Integer, nullable=False)
     companion: Mapped[str] = mapped_column(Text, nullable=False)
     details: Mapped[Any] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    key_sha256: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
 
 

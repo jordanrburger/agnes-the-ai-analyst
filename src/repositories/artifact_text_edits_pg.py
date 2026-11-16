@@ -13,7 +13,9 @@ class ReceiptConflict(Exception):
         self.existing = existing
 
 
-_COLUMNS = "artifact_id, publish_token, request_sha256, revision, replacements, companion, details, created_at"
+_COLUMNS = (
+    "artifact_id, publish_token, key_sha256, request_sha256, revision, replacements, companion, details, created_at"
+)
 
 
 class ArtifactTextEditsPgRepository:
@@ -26,6 +28,7 @@ class ArtifactTextEditsPgRepository:
         artifact_id: str,
         publish_token: str,
         *,
+        key_sha256: str,
         request_sha256: str,
         revision: int,
         replacements: int,
@@ -34,14 +37,14 @@ class ArtifactTextEditsPgRepository:
     ) -> None:
         inserted = conn.execute(
             sa.text(
-                "INSERT INTO artifact_text_edits (artifact_id, publish_token, request_sha256, revision, replacements, "
-                "companion, details) VALUES (:artifact, :token, :digest, :revision, :replacements, :companion, "
-                "CAST(:details AS jsonb)) "
-                "ON CONFLICT DO NOTHING RETURNING publish_token"
+                "INSERT INTO artifact_text_edits (artifact_id, publish_token, key_sha256, request_sha256, revision, "
+                "replacements, companion, details) VALUES (:artifact, :token, :key, :digest, :revision, "
+                ":replacements, :companion, CAST(:details AS jsonb)) ON CONFLICT DO NOTHING RETURNING publish_token"
             ),
             {
                 "artifact": artifact_id,
                 "token": publish_token,
+                "key": key_sha256,
                 "digest": request_sha256,
                 "revision": revision,
                 "replacements": replacements,
@@ -49,26 +52,38 @@ class ArtifactTextEditsPgRepository:
                 "details": json.dumps(details, sort_keys=True),
             },
         ).first()
-        if inserted is not None:
-            return
-        existing = self._get(conn, artifact_id, publish_token)
-        if existing is None or existing["request_sha256"] != request_sha256 or existing["revision"] != revision:
-            raise ReceiptConflict(existing)
+        if inserted is None:
+            raise ReceiptConflict(self._by_key(conn, artifact_id, key_sha256))
 
     @staticmethod
-    def _get(conn: Connection, artifact_id: str, publish_token: str) -> dict[str, Any] | None:
+    def _by_key(conn: Connection, artifact_id: str, key_sha256: str) -> dict[str, Any] | None:
         row = (
             conn.execute(
                 sa.text(
-                    f"SELECT {_COLUMNS} FROM artifact_text_edits WHERE artifact_id = :artifact AND publish_token = :token"
+                    f"SELECT {_COLUMNS} FROM artifact_text_edits WHERE artifact_id = :artifact AND key_sha256 = :key"
                 ),
-                {"artifact": artifact_id, "token": publish_token},
+                {"artifact": artifact_id, "key": key_sha256},
             )
             .mappings()
             .first()
         )
         return dict(row) if row else None
 
+    def get_by_key(self, artifact_id: str, key_sha256: str) -> dict[str, Any] | None:
+        with self.engine.connect() as conn:
+            return self._by_key(conn, artifact_id, key_sha256)
+
     def get(self, artifact_id: str, publish_token: str) -> dict[str, Any] | None:
         with self.engine.connect() as conn:
-            return self._get(conn, artifact_id, publish_token)
+            row = (
+                conn.execute(
+                    sa.text(
+                        f"SELECT {_COLUMNS} FROM artifact_text_edits "
+                        "WHERE artifact_id = :artifact AND publish_token = :token"
+                    ),
+                    {"artifact": artifact_id, "token": publish_token},
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None

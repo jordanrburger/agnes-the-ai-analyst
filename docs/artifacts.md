@@ -7147,15 +7147,17 @@ the same request; an unknown `op` is `422 unsupported_op` naming the supported o
   followed by a digit, `&not` followed by `in;`) is refused with `409 neighbouring_text_changed`. Numeric references
   decode as the HTML tokenizer decodes them, and tag names compare ASCII-only.
 - **Companion.** A version with `source.md` gets the same change: each changed text must occur exactly once in the text
-  of the companion as the Markdown renderer reads it (`make_markdown(math=True)`), and the companion parsed after the
+  of the companion as the Markdown renderer reads it (`make_markdown(sized_images=True, math=True)`), not counting text
+  inside inline HTML elements such as `<script>` or `<span>`, and the companion parsed after the
   change must have the same structure (tokens, attributes, link references) with only that text changed. `new`
   is escaped for Markdown, more strictly when the plain escaping would change the structure. Anything else is
   `409 companion_conflict` and nothing is published, because `agent_text()` prefers the companion and a stale one would
   tell the next agent the old text.
-- **Retries.** The publish token `txt:` is a hash of the actor, the agent, the artifact and the idempotency key; the
-  receipt in `artifact_text_edits` (Postgres only) stores a digest of the request (including `from_version`) and the
-  edit receipt, and is written in the version's
-  finalize transaction. The same key and request returns the first result even after newer versions; a different
+- **Retries.** The idempotency key is hashed with the actor, the agent and the artifact; each attempt reserves its
+  version under its own publish token (`txt:<key hash>:<nonce>`), so a failed attempt cleans up only the reservation
+  it made. The receipt in `artifact_text_edits` (Postgres only, unique per artifact and key hash) stores a digest of
+  the request (including `from_version`) and the edit receipt, and is written in the version's finalize transaction;
+  a second attempt that reaches it loses and replays the first. The same key and request returns the first result even after newer versions; a different
   request with the same key is `409 idempotency_conflict`; a reservation still in flight is `409 publish_in_progress`.
   A finalization that fails before it commits (a receipt the database refuses, an unexpected database error) removes
   its reservation and blobs, so a retry is not blocked until the expiry job runs; the reserved row is deleted only

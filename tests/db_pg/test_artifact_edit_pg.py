@@ -440,3 +440,50 @@ def test_a_version_published_between_planning_and_commit_is_refused_as_base_not_
 
     assert (refused.value.code, refused.value.status) == ("base_not_head", 409)
     assert _live(aid) == 2 and _receipts(aid) == 0
+
+
+def test_a_request_that_fails_before_reserving_leaves_another_requests_reservation_alone(
+    state_backend, seeded_app_both, monkeypatch, store
+):
+    c, tok = _env(state_backend, seeded_app_both, monkeypatch)
+    aid = _create(c, tok)
+    loading, reserved, failed = threading.Event(), threading.Event(), threading.Event()
+    armed = {"load": True}
+    real_get, real_put = store.get_bytes, store.put_bytes
+
+    def slow_load(key):
+        if armed["load"] and key.endswith("/v1/index.html"):
+            armed["load"] = False
+            loading.set()
+            assert reserved.wait(30)
+            raise OSError("object store read failed")
+        return real_get(key)
+
+    def held_upload(key, data, md5):
+        if key.endswith("/v2/index.html"):
+            reserved.set()
+            assert failed.wait(30)
+        return real_put(key, data, md5)
+
+    monkeypatch.setattr(store, "get_bytes", slow_load)
+    monkeypatch.setattr(store, "put_bytes", held_upload)
+    outcomes: dict = {}
+
+    def run(name: str) -> None:
+        try:
+            outcomes[name] = _edit(aid)
+        except Exception as exc:  # noqa: BLE001
+            outcomes[name] = exc
+
+    first = threading.Thread(target=run, args=("a",))
+    first.start()
+    assert loading.wait(30)
+    second = threading.Thread(target=run, args=("b",))
+    second.start()
+    first.join(30)
+    failed.set()
+    second.join(30)
+
+    assert isinstance(outcomes["a"], OSError)
+    assert outcomes["b"]["published_version"] == 2, outcomes
+    assert _live(aid) == 2 and _receipts(aid) == 1
