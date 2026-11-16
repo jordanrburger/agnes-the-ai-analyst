@@ -381,7 +381,9 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   ships a large data file needs higher limits: raise **Largest plugin file in
   a chat** and **Largest plugin content in a chat** (`chat.marketplace_delivery`
   in [Instance settings](/admin/server-config)). Both size limits must fit the
-  plugin. A save applies to the next chat that starts, without a restart.
+  plugin. A stack with more files and folders needs a higher **Most plugin
+  files in a chat**. A save applies to the next chat that starts, without a
+  restart.
 - [MCP sources](/admin/mcp-sources): offer external MCP servers and their
   tools to people. **+ Connect an MCP server** opens a builder: describe the
   server in the conversation on the left and it fills in the configuration on
