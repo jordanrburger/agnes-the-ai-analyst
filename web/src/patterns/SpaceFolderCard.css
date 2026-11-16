@@ -12,7 +12,7 @@
   --folder-tab-top: var(--folder-back);
   position: relative;
   isolation: isolate;
-  clip-path: inset(-160px -160px 0 -160px round 0 0 var(--folder-radius) var(--folder-radius));
+  clip-path: inset(-40px -8px 0 -8px round 0 0 var(--folder-radius) var(--folder-radius));
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -240,31 +240,31 @@
 }
 
 :is(.index-card:hover, .index-card:focus-within) .space-folder-card__sheet[data-slot='0'] {
-  transform: translateY(-26px) scale(1.02);
+  transform: translateY(-16px);
 }
 
 :is(.index-card:hover, .index-card:focus-within) .space-folder-card__sheet[data-slot='1'] {
-  transform: translateX(-64%) translateY(-14px) rotate(-12deg);
+  transform: translateX(-44%) translateY(-6px) rotate(-8deg);
 }
 
 :is(.index-card:hover, .index-card:focus-within) .space-folder-card__sheet[data-slot='2'] {
-  transform: translateX(64%) translateY(-14px) rotate(11deg);
+  transform: translateX(44%) translateY(-6px) rotate(7deg);
 }
 
 :is(.index-card:hover, .index-card:focus-within)
   .space-folder-card__sheets[data-count='2']
   .space-folder-card__sheet[data-slot='0'] {
-  transform: translateX(36%) translateY(-22px) rotate(7deg);
+  transform: translateX(26%) translateY(-14px) rotate(5deg);
 }
 
 :is(.index-card:hover, .index-card:focus-within)
   .space-folder-card__sheets[data-count='2']
   .space-folder-card__sheet[data-slot='1'] {
-  transform: translateX(-38%) translateY(-16px) rotate(-9deg);
+  transform: translateX(-28%) translateY(-8px) rotate(-6deg);
 }
 
 :is(.index-card:hover, .index-card:focus-within) .space-folder-card__ghost {
-  transform: translateY(-14px);
+  transform: translateY(-8px);
 }
 
 :root .artifact-cards.index-cards > .index-card.index-card--folder {
