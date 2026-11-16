@@ -5,6 +5,7 @@ import {
   ChipEditor,
   Combobox,
   FileUpload,
+  MultiCombobox,
   PasswordInput,
   RadioGroup,
   SearchInput,
@@ -15,7 +16,15 @@ import {
   type FileUploadRejection,
 } from '@keboola/design'
 import { useRouter } from '@tanstack/react-router'
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react'
 import { ConfirmAction } from './ConfirmAction'
 import { StateView } from './StateView'
 import { DialogShell } from './DialogShell'
@@ -70,6 +79,7 @@ export interface SettingOption {
   value: string
   label: string
   description?: string
+  group?: string
   swatch?: string
   unavailable?: string
 }
@@ -115,6 +125,7 @@ export interface SettingItem {
   implicitValue?: SettingValue
   example?: string
   warning?: string
+  emptyLabel?: string
 }
 
 export interface SettingsChange {
@@ -162,7 +173,7 @@ export function shownValue(item: SettingItem, value: SettingValue, reset = false
     return value ? 'new key' : item.secretSet ? 'stored' : 'not set'
   }
   if (item.control === 'duration' && !value) return 'forever'
-  if (item.control === 'chips' && isEmptyValue(asList(value))) return 'any domain'
+  if (item.control === 'chips' && isEmptyValue(asList(value))) return item.emptyLabel ?? 'none'
   if (item.control === 'checks' || item.control === 'chips') {
     return asList(value)
       .map((v) => item.options?.find((o) => o.value === v)?.label ?? v)
@@ -439,7 +450,73 @@ function ChecksControl({ item, id, value, disabled, onChange }: ControlProps) {
   )
 }
 
-function ChipsControl({ item, id, value, disabled, onChange }: ControlProps) {
+interface OptionGroup {
+  label: string
+  items: string[]
+}
+
+function optionGroups(options: readonly SettingOption[]): (string | OptionGroup)[] {
+  if (!options.some((o) => o.group)) return options.map((o) => o.value)
+  const groups = new Map<string, string[]>()
+  for (const o of options) {
+    const label = o.group ?? 'Other'
+    groups.set(label, [...(groups.get(label) ?? []), o.value])
+  }
+  return [...groups].map(([label, items]) => ({ label, items }))
+}
+
+function OptionChipsControl({ item, id, value, disabled, onChange }: ControlProps) {
+  const options = item.options
+  const byValue = useMemo(() => new Map((options ?? []).map((o) => [o.value, o])), [options])
+  const items = useMemo(() => optionGroups(options ?? []), [options])
+  const list = asList(value)
+  const label = (v: string) => byValue.get(v)?.label ?? v
+  return (
+    <MultiCombobox<string, OptionGroup>
+      id={id}
+      aria-label={item.label}
+      items={items}
+      value={list}
+      disabled={disabled}
+      placeholder={list.length ? 'Add another' : 'Search, then pick'}
+      allowClear
+      allowCreate
+      selectableGroups
+      collapsibleGroups
+      createSeparator={/[,\s]+/}
+      canCreate={(query: string) => !byValue.has(query.trim())}
+      queryToCreateValue={(query: string) => query.trim()}
+      queryToCreateLabel={(query: string) => `Add “${query}”`}
+      filter={(v: string, query: string) => {
+        const o = byValue.get(v)
+        return matchesAllTerms(o ? [o.label, o.description ?? '', o.value] : v, query)
+      }}
+      itemToStringLabel={label}
+      itemToChipLabel={label}
+      itemToLabel={(v: string) => {
+        const o = byValue.get(v)
+        return o?.description ? (
+          <span className="tw:flex tw:flex-col">
+            <span>{o.label}</span>
+            <span className="tw:text-xs tw:text-muted-foreground">{o.description}</span>
+          </span>
+        ) : (
+          label(v)
+        )
+      }}
+      onValueChange={(next: string[]) =>
+        onChange({ value: item.kind === 'list' ? next : next.join(', ') })
+      }
+    />
+  )
+}
+
+function ChipsControl(props: ControlProps) {
+  if (props.item.options?.length) return <OptionChipsControl {...props} />
+  return <FreeChipsControl {...props} />
+}
+
+function FreeChipsControl({ item, id, value, disabled, onChange }: ControlProps) {
   const list = asList(value)
   const [error, setError] = useState<string | null>(null)
   const write = (next: string[]) =>

@@ -28,6 +28,7 @@ export const WORKSPACE_ITEMS: SettingItem[] = [
     effect: 'restart',
     accepts: { test: (v) => /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(v), example: 'acme.com' },
     warning: 'Anyone with a Google account can sign in.',
+    emptyLabel: 'any domain',
   },
   {
     ...base,
@@ -197,6 +198,48 @@ const MODEL_CHOICES = [
     value: 'retired-model',
     label: 'retired-model',
     unavailable: 'No provider serves this model now.',
+  },
+]
+
+export const TOOL_ITEMS: SettingItem[] = [
+  {
+    ...base,
+    key: 'access.agent_tools',
+    area: 'access',
+    group: 'Agents',
+    control: 'chips',
+    label: 'Tools the agent may use',
+    help: 'Search by name or by what a tool does. A group name picks every tool in it.',
+    kind: 'list',
+    options: [
+      {
+        value: 'catalog',
+        label: 'catalog',
+        description: 'List all tables available to you.',
+        group: 'Tools that only read',
+      },
+      {
+        value: 'query',
+        label: 'query',
+        description: 'Run a SQL query against your data.',
+        group: 'Tools that only read',
+      },
+      {
+        value: 'artifact_update',
+        label: 'artifact_update',
+        description: 'Publish a new version of an artifact.',
+        group: 'Tools that change things',
+      },
+      {
+        value: 'admin_jobs_list',
+        label: 'admin_jobs_list',
+        description: 'List jobs on the job queue.',
+        group: 'Admin tools',
+      },
+    ],
+    value: ['catalog'],
+    defaultValue: [],
+    emptyLabel: 'none',
   },
 ]
 

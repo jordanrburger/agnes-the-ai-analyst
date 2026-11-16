@@ -25,11 +25,15 @@ import {
   ALIAS_OPTIONS,
   CARD_COPY,
   DOMAIN,
+  EDGE_FULL_TOOLS,
+  EMPTY_LABELS,
   EXAMPLES,
   GROUP_LISTS,
   OPTION_LABELS,
   OWN_WORK_MODEL,
   SHOWS_IN,
+  TOOL_LISTS,
+  TOOL_NOT_SERVED,
   UPLOADS,
 } from './copy'
 
@@ -89,7 +93,7 @@ function savedAs(s: ApiSetting, known: readonly string[]): (value: string) => st
 
 function unknownValues(s: ApiSetting, known: readonly string[]): string[] {
   if (typeof s.value === 'string') return s.value && !known.includes(s.value) ? [s.value] : []
-  if (!GROUP_LISTS[s.key] || !Array.isArray(s.value)) return []
+  if ((!GROUP_LISTS[s.key] && !TOOL_LISTS.includes(s.key)) || !Array.isArray(s.value)) return []
   const same = savedAs(s, known)
   return s.value.filter(
     (value): value is string => typeof value === 'string' && !known.includes(same(value)),
@@ -107,9 +111,19 @@ function optionsOf(s: ApiSetting) {
   values.push(...unknown)
   return values.map((value) => {
     if (unknown.includes(value))
-      return { value, label: `${value} (not recognised)`, description: undefined }
-    const [label, description] = labels[value] ?? []
-    return { value, label: label || optionLabel(value), description: description || undefined }
+      return {
+        value,
+        label: `${value} (not recognised)`,
+        description: undefined,
+        group: TOOL_LISTS.includes(s.key) ? TOOL_NOT_SERVED : undefined,
+      }
+    const [label, description, group] = labels[value] ?? []
+    return {
+      value,
+      label: label || optionLabel(value),
+      description: description || undefined,
+      group: group || undefined,
+    }
   })
 }
 
@@ -153,6 +167,7 @@ export function toItems(data: SettingsResponse): SettingItem[] {
       resetValue: (s.reset_value ?? null) as SettingValue,
       resetFrom: s.reset_source,
       technical: s.lock_reason && s.lock_reason.length > SHORT_LOCK ? s.lock_reason : undefined,
+      emptyLabel: EMPTY_LABELS[s.key],
     }
     if (item.control === 'chips' && s.key === 'auth.allowed_domain') item.accepts = DOMAIN
     if (GROUP_LISTS[s.key]) {
@@ -167,6 +182,11 @@ export function toItems(data: SettingsResponse): SettingItem[] {
     return placeChatSetting(item)
   })
   const byKey = new Map(items.map((i) => [i.key, i]))
+  const fullTools = byKey.get(EDGE_FULL_TOOLS)?.value === true
+  for (const key of TOOL_LISTS) {
+    const item = byKey.get(key)
+    if (item) item.emptyLabel = fullTools ? 'every tool the person may use' : 'none'
+  }
   for (const s of data.settings) {
     const rule = s.only_when
     const switchItem = rule ? byKey.get(rule.key) : undefined
