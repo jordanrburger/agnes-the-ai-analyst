@@ -16,6 +16,8 @@ MEMBER_COOKIE = "pub_member"
 MEMBER_COOKIE_MAX_AGE = 180 * 24 * 3600
 STAY_COOKIE_PREFIX = "pub_stay_"
 STAY_COOKIE_MAX_AGE = 30 * 60
+UNLOCKED_COOKIE = "pub_unlocked"
+UNLOCKED_COOKIE_MAX_AGE = 60
 
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 _ANCHOR_RE = re.compile(

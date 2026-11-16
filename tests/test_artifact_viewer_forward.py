@@ -5,6 +5,7 @@ from urllib.parse import parse_qsl, urlsplit, urlunsplit
 import pytest
 from fastapi.testclient import TestClient
 
+from app.artifacts import viewer_links
 from tests.artifacts import reader_fixtures as _fx
 from tests.test_artifact_access_request_redirects import _reader_session
 from tests.test_artifacts_handoff import (
@@ -120,12 +121,13 @@ def test_switch_off_keeps_the_reader(hosts, viewer_switch):
     assert reader.get(f"/p/{SHARE}", headers=TAB, follow_redirects=False).status_code == 200
 
 
-def test_password_protected_keeps_the_reader(hosts, viewer_switch, reader_state):
+def test_password_protected_link_opens_the_viewer_for_its_owner(hosts, viewer_switch, reader_state):
     reader = _signed_in_reader(hosts, viewer_switch)
     reader_state["artifact"]["visibility"] = "public"
     reader_state["artifact"]["password_hash"] = "set"
     response = reader.get(f"/p/{SHARE}", headers=TAB, follow_redirects=False)
-    assert response.headers.get("location", "").startswith(MAIN_URL) is False
+    assert response.status_code == 302
+    assert response.headers["location"] == f"{MAIN_URL}/artifacts/{ID}"
 
 
 def _public_reader(hosts, reader_state, member: bool) -> TestClient:
@@ -154,11 +156,16 @@ def test_anonymous_frame_without_fetch_metadata_is_not_probed(hosts, reader_stat
     assert response.status_code == 200
 
 
-def test_signed_in_reader_of_a_public_link_without_a_grant_stays_on_the_reader(hosts, viewer_switch, reader_state):
+def test_signed_in_reader_of_a_public_link_without_a_grant_gets_the_guest_reader(hosts, viewer_switch, reader_state):
     reader = _signed_in_reader(hosts, viewer_switch)
     reader_state["artifact"]["visibility"] = "public"
     _revoke()
-    assert reader.get(f"/p/{SHARE}", headers=TAB, follow_redirects=False).status_code == 200
+    response = reader.get(f"/p/{SHARE}", headers=TAB, follow_redirects=False)
+    assert response.status_code == 200
+    assert 'class="gr"' in response.text
+    assert "Comments are for people it’s shared with" in response.text
+    assert ">Sign in</a>" not in response.text
+    assert "artifacts-access" not in response.text
 
 
 def test_hidden_version_on_review_is_not_forwarded(hosts, viewer_switch):
@@ -469,3 +476,21 @@ def test_a_space_head_follows_on_its_forward_whatever_its_home(hosts, viewer_swi
     response = reader.get(f"/p/{SHARE}", headers=NAVIGATION, follow_redirects=False)
     assert _target(response)[0] == f"{MAIN_URL}/artifacts/{ID}"
     assert follows
+
+
+SAME_ORIGIN = {**TAB, "Sec-Fetch-Site": "same-origin"}
+
+
+def test_moving_inside_the_reader_right_after_unlocking_lands_in_the_viewer(hosts, viewer_switch):
+    reader = _signed_in_reader(hosts, viewer_switch)
+    reader.cookies.set("__Host-pub_unlocked", viewer_links.stay_mark(SHARE))
+    response = reader.get(f"/p/{SHARE}", headers=SAME_ORIGIN, follow_redirects=False)
+    assert response.status_code == 302
+    assert response.headers["location"] == f"{MAIN_URL}/artifacts/{ID}"
+    assert any(c.startswith("__Host-pub_unlocked=") for c in response.headers.get_list("set-cookie"))
+
+
+def test_unlocking_another_artifact_does_not_move_this_one_out_of_the_reader(hosts, viewer_switch):
+    reader = _signed_in_reader(hosts, viewer_switch)
+    reader.cookies.set("__Host-pub_unlocked", viewer_links.stay_mark("otherShare"))
+    assert reader.get(f"/p/{SHARE}", headers=SAME_ORIGIN, follow_redirects=False).status_code == 200

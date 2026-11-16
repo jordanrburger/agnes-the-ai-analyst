@@ -172,8 +172,9 @@ def test_html_fetcher_gets_a_sign_in_page(reader_client, instance_only):
     assert "<details" in text and "For AI assistants" in text
     assert "<!-- For AI assistants:" in _head_of(text)
     assert '<link rel="help" href="/llms.txt"' in text
-    # One script, the reader host's own, and nothing inline.
-    assert text.count("<script") == 1
+    # The reader host's own scripts (the gate and the app theme), nothing inline.
+    assert text.count("<script") == 2
+    assert '<script src="/_static/guest-theme.js"></script>' in text
     assert f'<script src="/_static/gate.js" data-share="{SHARE}" data-sign-in="{MAIN_URL}/artifacts/handoff' in text
     # The button works: the nonce the handoff checks is set by this response.
     assert reader_client.cookies.get("__Host-pub_hs")

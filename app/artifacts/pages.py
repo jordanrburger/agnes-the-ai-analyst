@@ -382,6 +382,67 @@ def _page(title: str, extra_css: str, body: str, *, head_prefix: str = "") -> st
     )
 
 
+class _ThemeConfig:
+    @staticmethod
+    def theme_overrides() -> dict[str, str]:
+        from app.instance_config import get_theme_css_overrides
+
+        return get_theme_css_overrides()
+
+    @staticmethod
+    def look_next_accent() -> dict[str, str] | None:
+        from app.instance_config import get_look_next_accent
+
+        return get_look_next_accent()
+
+
+def theme_head() -> str:
+    from app.web.shell_templates import templates
+
+    return templates.env.get_template("_theme.html").render(config=_ThemeConfig)
+
+
+def _app_head(title: str, *, theme: str, look_next: bool, theme_head_html: str, head_prefix: str = "") -> str:
+    look_attrs = ' data-look="next" data-palette="next"' if look_next else ""
+    look_sheet = '<link rel="stylesheet" href="/_static/look-next.css">\n' if look_next else ""
+    return (
+        "<!DOCTYPE html>\n"
+        f'<html lang="en" data-theme="{html.escape(theme, quote=True)}"{look_attrs}>\n<head>\n'
+        f"{head_prefix}"
+        '<meta charset="utf-8">\n'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
+        f"<title>{html.escape(title)}</title>\n"
+        '<script src="/_static/guest-theme.js"></script>\n'
+        '<link rel="stylesheet" href="/_static/style-custom.css">\n'
+        '<link rel="stylesheet" href="/_static/design-tokens.css">\n'
+        f"{look_sheet}"
+        '<link rel="stylesheet" href="/_static/color-scales.css">\n'
+        '<link rel="stylesheet" href="/_static/color-roles.css">\n'
+        f"{theme_head_html}"
+        '<link rel="stylesheet" href="/_static/guest-reader.css">\n'
+    )
+
+
+def _gate_page(title: str, extra_css: str, body: str, *, head_prefix: str = "") -> str:
+    from app.instance_config import get_instance_theme
+    from app.web.look import look_mode
+
+    head = _app_head(
+        title,
+        theme=get_instance_theme(),
+        look_next=look_mode() == "on",
+        theme_head_html=theme_head(),
+        head_prefix=head_prefix,
+    )
+    style = f"<style>{extra_css}</style>\n" if extra_css else ""
+    return (
+        f"{head}{favicon_link()}{style}"
+        '</head>\n<body class="gr-gate-body">\n'
+        f'<main class="gr-gate">{_guest_brand_mark()}\n{body}\n</main>\n'
+        "</body>\n</html>\n"
+    )
+
+
 def _badge(text: str, kind: str = "") -> str:
     suffix = f" badge--{kind}" if kind else ""
     return f'<span class="badge{suffix}">{html.escape(str(text))}</span>'
@@ -642,9 +703,9 @@ def sign_in_page(share_id: str, *, sign_in_url: str, instructions: str) -> str:
     (an assistant's page fetcher, a link unfurler) the page is what is read:
     a Sign-in button into the same handoff URL, and the instructions.
     """
-    return _page(
+    return _gate_page(
         "Sign in required",
-        _CONTROLS_CSS + _UNLOCK_CSS + _AI_SECTION_CSS,
+        _AI_SECTION_CSS,
         f"""<div class="gate">
 <div class="rule">signed-in members only</div>
 <div class="card">
@@ -667,8 +728,8 @@ _ERROR_COPY: dict[int, tuple[str, str, str]] = {
         "not found",
         "Nothing to read here",
         (
-            "This link does not open an artifact for you. It may have been deleted or moved "
-            "to the trash, or it is not shared with the account you are signed in with."
+            "This link doesn’t open anything for you. It may have been deleted or moved "
+            "to the trash, or it isn’t shared with you."
         ),
     ),
     403: (
@@ -677,6 +738,17 @@ _ERROR_COPY: dict[int, tuple[str, str, str]] = {
         "You can read this artifact, but not do what was just asked of it.",
     ),
 }
+
+
+def _home_button() -> str:
+    from app.artifacts.headers import main_origin
+
+    origin = main_origin()
+    return (
+        f'<a class="btn btn-primary btn-wide" href="{html.escape(origin + "/", quote=True)}">Go to Agnes</a>'
+        if origin
+        else ""
+    )
 
 
 def error_page(status_code: int, message: str = "", *, signed_in: bool = False) -> str:
@@ -695,19 +767,20 @@ def error_page(status_code: int, message: str = "", *, signed_in: bool = False) 
     detail = f'<p class="hint">{html.escape(message)}</p>' if message and status_code != 404 else ""
     sign_out = (
         '<p class="hint">Reading as a different person than you expected? '
-        '<a href="/_signout">Sign out of this reader host</a> and open the link again.</p>'
+        '<a href="/_signout">Sign out of shared links</a> and open the link again.</p>'
         if signed_in
         else ""
     )
-    return _page(
+    return _gate_page(
         heading,
-        _CONTROLS_CSS + _UNLOCK_CSS,
+        "",
         f"""<div class="gate">
 <div class="rule">{html.escape(rule)}</div>
 <div class="card">
 <h1>{html.escape(heading)}</h1>
 <p>{html.escape(text)}</p>
 {detail}
+{_home_button()}
 {sign_out}
 </div>
 </div>""",
@@ -725,31 +798,29 @@ def sign_out_page(*, csrf_token: str, next_path: str, signed_in: bool, done: boo
     back = (
         f'<a class="btn btn-wide" href="{html.escape(next_path, quote=True)}">Back to the document</a>'
         if next_path
-        else ""
+        else _home_button()
     )
     if done or not signed_in:
-        return _page(
+        return _gate_page(
             "Signed out",
-            _CONTROLS_CSS + _UNLOCK_CSS,
+            "",
             f"""<div class="gate">
 <div class="rule">reader host</div>
 <div class="card">
-<h1>You are signed out here</h1>
-<p>This browser holds no reader session on this host. A public link now reads as an
-anonymous visitor; a link shared with members asks you to sign in again.</p>
+<h1>You’re signed out of shared links</h1>
+<p>You’re still signed in to Agnes. Shared links ask you to sign in again when you open them.</p>
 {back}
 </div>
 </div>""",
         )
-    return _page(
-        "Sign out of the reader host",
-        _CONTROLS_CSS + _UNLOCK_CSS,
+    return _gate_page(
+        "Sign out of shared links",
+        "",
         f"""<div class="gate">
 <div class="rule">reader host</div>
 <div class="card">
-<h1>Sign out of the reader host?</h1>
-<p>This ends your reader session on this host only. Your Agnes session on the main
-site is not affected.</p>
+<h1>Sign out of shared links?</h1>
+<p>You’ll stay signed in to Agnes. Shared links ask you to sign in again when you open them.</p>
 <form method="post" action="/_signout">
 <input type="hidden" name="csrf_token" value="{html.escape(csrf_token, quote=True)}">
 <input type="hidden" name="next" value="{html.escape(next_path, quote=True)}">
@@ -1455,9 +1526,9 @@ def presence_choice_page(share_id: str, *, csrf_token: str, current: str, done: 
 <input type="hidden" name="visibility" value="hidden">
 <button type="submit" class="btn btn-wide">Hide my cursor</button>
 </form>"""
-    return _page(
+    return _gate_page(
         title,
-        _CONTROLS_CSS + _UNLOCK_CSS,
+        "",
         f"""<div class="gate">
 <div class="rule">reader host</div>
 <div class="card">
@@ -1468,24 +1539,14 @@ def presence_choice_page(share_id: str, *, csrf_token: str, current: str, done: 
     )
 
 
-_GUEST_CSS = """
-input[type=email], input[type=text] { width: 100%; padding: .6rem .7rem;
-  font-family: var(--font-mono); font-size: .9rem; color: var(--ink);
-  background: var(--paper); border: 1px solid var(--line); border-radius: 8px; }
-.code-input { letter-spacing: .3em; text-align: center; font-size: 1.1rem; }
-.who { font-family: var(--font-mono); font-size: .9rem; color: var(--ink);
-  overflow-wrap: anywhere; margin: 0 0 1rem; }
-"""
-
-
 def _guest_path(share_id: str, tail: str = "") -> str:
     return "/p/" + quote(share_id, safe="") + "/guest" + tail
 
 
 def _guest_gate(title: str, rule: str, body: str, *, state: str) -> str:
-    return _page(
+    return _gate_page(
         title,
-        _CONTROLS_CSS + _UNLOCK_CSS + _GUEST_CSS,
+        "",
         f"""<div class="gate">
 <div class="rule">{html.escape(rule)}</div>
 <div class="card" data-guest-state="{html.escape(state, quote=True)}">
@@ -1697,9 +1758,9 @@ def unlock_page(
     safe_action = html.escape(action, quote=True)
     error_html = f'<p class="err">{html.escape(error)}</p>' if error else ""
     note = agent_note(base_url, share_id) if base_url else ""
-    return _page(
+    return _gate_page(
         "Password required",
-        _CONTROLS_CSS + _UNLOCK_CSS + _AGENT_NOTE_CSS + _AI_SECTION_CSS,
+        _AGENT_NOTE_CSS + _AI_SECTION_CSS,
         f"""<div class="gate">
 <div class="rule">locked artifact</div>
 <div class="card">
@@ -1714,8 +1775,7 @@ def unlock_page(
 <button type="submit" class="btn btn-primary btn-wide">Unlock</button>
 {error_html}
 </form>
-<p class="hint">Machines send the password in the
-<code>X-Artifact-Password</code> header instead.</p>
+<p class="hint">Don’t have it? Ask the person who shared this link.</p>
 {_gate_script(share_id)}
 </div>
 {_ai_section(instructions)}
@@ -2654,6 +2714,7 @@ def guest_reader_page(
     head_prefix: str = "",
     embeds: bool = False,
     guest: GuestIdentity | None = None,
+    signed_in: bool = False,
 ) -> str:
     shown = f"{title} › {page_title}" if page_title else title
     label, tone = _GUEST_STATUS.get(status, (status.replace("_", " ").capitalize(), "draft"))
@@ -2734,6 +2795,12 @@ def guest_reader_page(
         f"<p>Only people who can open this document in {html.escape(instance_name)} see its comments.</p>"
         f'<a class="gr-btn gr-primary" href="{sign_in}">Sign in</a>'
     )
+    if signed_in:
+        panel_body = (
+            '<p class="gr-panel-title">Comments are for people it’s shared with</p>'
+            f"<p>You’re reading it through its link. Ask {html.escape(owner_name)} to share it with you "
+            "to see and add comments.</p>"
+        )
     panel = (
         '<aside class="gr-panel" id="gr-panel" aria-label="Comments" hidden>'
         '<div class="gr-panel-head"><strong>Comments</strong>'
@@ -2741,6 +2808,8 @@ def guest_reader_page(
         f'<div class="gr-panel-body">{panel_body}</div></aside>'
     )
     sign_in_button = f'<a class="gr-btn gr-primary" href="{sign_in}">Sign in</a>'
+    if signed_in:
+        sign_in_button = ""
     if guest is not None:
         disclosure = f"Signed in as {guest.label}. Your reads of this document are recorded under this name."
         sign_in_button = (
@@ -2773,24 +2842,9 @@ def guest_reader_page(
 </div>
 <script src="/_static/when.js"></script>
 <script src="/_static/guest-reader.js"></script>{_GUEST_EMBED_PLAYER if embeds else ""}"""
-    look_attrs = ' data-look="next" data-palette="next"' if look_next else ""
-    look_sheet = '<link rel="stylesheet" href="/_static/look-next.css">\n' if look_next else ""
     return (
-        "<!DOCTYPE html>\n"
-        f'<html lang="en" data-theme="{html.escape(theme, quote=True)}"{look_attrs}>\n<head>\n'
-        f"{head_prefix}"
-        '<meta charset="utf-8">\n'
-        '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
-        f"<title>{html.escape(shown)}</title>\n"
-        '<script src="/_static/guest-theme.js"></script>\n'
-        '<link rel="stylesheet" href="/_static/style-custom.css">\n'
-        '<link rel="stylesheet" href="/_static/design-tokens.css">\n'
-        f"{look_sheet}"
-        '<link rel="stylesheet" href="/_static/color-scales.css">\n'
-        '<link rel="stylesheet" href="/_static/color-roles.css">\n'
-        f"{theme_head}"
-        '<link rel="stylesheet" href="/_static/guest-reader.css">\n'
-        "</head>\n<body>\n"
+        _app_head(shown, theme=theme, look_next=look_next, theme_head_html=theme_head, head_prefix=head_prefix)
+        + "</head>\n<body>\n"
         f"{body}\n"
         "</body>\n</html>\n"
     )

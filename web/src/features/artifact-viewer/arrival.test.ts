@@ -5,7 +5,6 @@ import {
   hasArrival,
   readArrival,
   reviewHref,
-  stayOnReader,
   utmTags,
   withVersion,
   withoutArrival,
@@ -78,23 +77,12 @@ describe('arrivalVersion', () => {
   })
 })
 
-describe('stayOnReader', () => {
-  it('adds the flag that keeps a person on the reader host', () => {
-    expect(stayOnReader('https://r.example.com/p/s1')).toBe('https://r.example.com/p/s1?reader=1')
-    expect(stayOnReader('https://r.example.com/p/s1/review?v=2#x')).toBe(
-      'https://r.example.com/p/s1/review?v=2&reader=1#x',
-    )
-  })
-})
-
 describe('reviewHref', () => {
-  it('opens the review page on the reader instead of bouncing back to the viewer', () => {
+  it('links the review address so a member lands in the viewer', () => {
     expect(reviewHref('https://r.example.com/p/s1/review', 2)).toBe(
-      'https://r.example.com/p/s1/review?v=2&reader=1',
+      'https://r.example.com/p/s1/review?v=2',
     )
-    expect(reviewHref('https://r.example.com/p/s1/review')).toBe(
-      'https://r.example.com/p/s1/review?reader=1',
-    )
+    expect(reviewHref('https://r.example.com/p/s1/review')).toBe('https://r.example.com/p/s1/review')
   })
 })
 

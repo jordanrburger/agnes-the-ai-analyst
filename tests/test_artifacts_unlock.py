@@ -145,6 +145,26 @@ def test_unlock_requires_the_csrf_token(locked_client):
     assert response.json()["error"] == "csrf_failed"
 
 
+def test_unlock_marks_the_next_open_for_the_viewer_for_one_minute(locked_client):
+    response = _unlock(locked_client)
+    marker = [c for c in response.headers.get_list("set-cookie") if c.startswith("__Host-pub_unlocked=")]
+    assert len(marker) == 1
+    assert "max-age=60" in marker[0].lower() and "httponly" in marker[0].lower()
+
+
+def test_a_stale_form_in_a_browser_asks_for_the_password_again(locked_client):
+    locked_client.get(f"/p/{SHARE}", headers=_browser())
+    response = locked_client.post(
+        f"/p/{SHARE}/unlock",
+        data={"password": SECRET},
+        headers={"Origin": BASE_URL, **_browser()},
+        follow_redirects=False,
+    )
+    assert response.status_code == 401
+    assert "That took too long. Enter the password again." in response.text
+    assert unlock_cookie_name(SHARE) not in response.cookies
+
+
 def test_a_password_change_invalidates_every_cookie_already_issued(locked_client, locked):
     """Epoch invalidation, the whole point of putting the epoch in the token:
     no per-cookie bookkeeping, no revocation list."""

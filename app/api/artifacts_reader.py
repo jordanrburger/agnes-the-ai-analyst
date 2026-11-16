@@ -2745,13 +2745,15 @@ def _viewer_forward(request: Request, ctx: ReaderContext, place: viewer_links.Pl
         return stay
     if ctx.guest is not None:
         return None
-    if _staying(request, ctx.share_id) or viewer_links.moving_inside_reader(request):
+    unlocked = request.cookies.get(cookie_name(request, viewer_links.UNLOCKED_COOKIE)) == viewer_links.stay_mark(
+        ctx.share_id
+    )
+    if _staying(request, ctx.share_id) or (viewer_links.moving_inside_reader(request) and not unlocked):
         return None
     from app.instance_config import get_artifact_viewer_enabled
-    from src.artifacts.secrets import password_active
 
     origin = main_origin()
-    if not origin or ctx.read_only or password_active(ctx.artifact) or not get_artifact_viewer_enabled():
+    if not origin or ctx.read_only or not get_artifact_viewer_enabled():
         return None
     place = replace(
         place,
@@ -2772,6 +2774,8 @@ def _viewer_forward(request: Request, ctx: ReaderContext, place: viewer_links.Pl
     response = RedirectResponse(target, status_code=302)
     apply_chrome_headers(response)
     response.headers["cache-control"] = "no-store"
+    if unlocked:
+        delete_reader_cookie(response, request, viewer_links.UNLOCKED_COOKIE)
     return response
 
 
@@ -2837,26 +2841,6 @@ def _guest_contents(ctx: ReaderContext, page_id: str | None) -> list[dict]:
     return items
 
 
-class _GuestThemeConfig:
-    @staticmethod
-    def theme_overrides() -> dict[str, str]:
-        from app.instance_config import get_theme_css_overrides
-
-        return get_theme_css_overrides()
-
-    @staticmethod
-    def look_next_accent() -> dict[str, str] | None:
-        from app.instance_config import get_look_next_accent
-
-        return get_look_next_accent()
-
-
-def _guest_theme_head() -> str:
-    from app.web.shell_templates import templates
-
-    return templates.env.get_template("_theme.html").render(config=_GuestThemeConfig)
-
-
 def _guest_reader(
     request: Request,
     ctx: ReaderContext,
@@ -2865,12 +2849,11 @@ def _guest_reader(
     page_id: str | None = None,
     page_version: int | None = None,
 ) -> Response | None:
-    if (
-        ctx.user is not None
-        or ctx.read_only
-        or viewer_links.printing_once(request)
-        or not viewer_links.opened_in_tab(request, strict=True)
-    ):
+    if ctx.read_only or viewer_links.printing_once(request) or not viewer_links.opened_in_tab(request, strict=True):
+        return None
+    from app.artifacts.access import effective_level
+
+    if ctx.user is not None and effective_level(ctx.user, ctx.artifact) is not None:
         return None
     from app.instance_config import (
         artifacts_config,
@@ -2945,10 +2928,11 @@ def _guest_reader(
         copy_url=_host_origin() + copy_path,
         theme=get_instance_theme(),
         look_next=look_mode() == "on",
-        theme_head=_guest_theme_head(),
+        theme_head=pages.theme_head(),
         head_prefix=(_preview_snippet(ctx) + _ai_snippet(ctx, number)).decode("utf-8"),
         embeds=embed_support.embeds_enabled(),
         guest=guest_identity,
+        signed_in=ctx.user is not None,
     )
     response = HTMLResponse(page)
     apply_chrome_headers(response)
@@ -5828,6 +5812,8 @@ def unlock(
 
     response: Response
     if not csrf_ok(request, csrf_token or request.headers.get("x-csrf-token", "")):
+        if "text/html" in (request.headers.get("accept") or "").lower():
+            raise PasswordChallenge(share_id=share_id, error="That took too long. Enter the password again.")
         response = JSONResponse({"error": "csrf_failed"}, status_code=403)
         apply_chrome_headers(response)
         return response
@@ -5867,6 +5853,15 @@ def unlock(
         unlock_cookie_name(share_id),
         mint_unlock_cookie(share_id, epoch),
         max_age=DEFAULT_COOKIE_TTL_SECONDS,
+        httponly=True,
+        samesite="lax",
+    )
+    set_reader_cookie(
+        response,
+        request,
+        viewer_links.UNLOCKED_COOKIE,
+        viewer_links.stay_mark(share_id),
+        max_age=viewer_links.UNLOCKED_COOKIE_MAX_AGE,
         httponly=True,
         samesite="lax",
     )
