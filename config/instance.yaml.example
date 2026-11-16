@@ -2116,19 +2116,6 @@ extraction:
     # extraction/facts-config or `agnes admin sharepoint facts-config
     # --vertex-region`.
     vertex_region: ""
-    # Which API carries each document's extraction call. `sync` (default)
-    # is the synchronous Messages API, bound by the model account's
-    # tokens-per-minute limit — measured on a live instance at ~13k input +
-    # ~4.3k output tokens/document, a 285 documents/min pace needs ~1.2M
-    # output tokens/min, above what most accounts allow. `batch` uses the
-    # Anthropic Batches API instead: no per-minute ceiling and 50% the
-    # price, at the cost of latency (usually under an hour, up to 24h per
-    # batch) — the right trade for a bulk pass over an existing corpus, the
-    # wrong one for "extract this one document now". A batch-mode pass is
-    # resumable: a batch still in flight when the run's deadline expires
-    # stays recorded in the per-connection state file, and the NEXT pass
-    # collects it before submitting anything new.
-    transport: sync
     # Documents per Batches-API submission. Hard-capped at the API's own
     # per-batch ceilings (100,000 requests, 256 MB payload) regardless of
     # this value.

@@ -1493,10 +1493,8 @@ def _config(monkeypatch, mapping: dict):
 @pytest.mark.parametrize(
     "config, expected",
     [
-        pytest.param({}, "sync", id="defaults_to_sync"),
-        pytest.param(
-            {("extraction", "facts", "batch_by_default"): True}, "batch", id="defaults_to_batch_when_switched_on"
-        ),
+        pytest.param({}, "batch", id="defaults_to_batch"),
+        pytest.param({("extraction", "facts", "batch_by_default"): False}, "sync", id="defaults_to_sync_when_off"),
         pytest.param(
             {("extraction", "facts", "batch_by_default"): True, ("extraction", "facts", "transport"): "sync"},
             "sync",
@@ -1504,7 +1502,7 @@ def _config(monkeypatch, mapping: dict):
         ),
         pytest.param({("extraction", "facts", "transport"): "batch"}, "batch", id="reads_batch"),
         pytest.param(
-            {("extraction", "facts", "transport"): "carrier-pigeon"}, "sync", id="falls_back_to_sync_on_garbage"
+            {("extraction", "facts", "transport"): "carrier-pigeon"}, "batch", id="falls_back_to_batch_on_garbage"
         ),
     ],
 )

@@ -2440,7 +2440,9 @@ def test_enqueue_facts_extraction_passes_fans_out_by_pending_backlog(pg_env, mon
     _seed_four_documents()
     monkeypatch.setattr(
         "app.instance_config.get_value",
-        lambda *path, default=None: {"concurrency_passes": 4, "max_documents_per_pass": 0}.get(path[-1], default),
+        lambda *path, default=None: {"concurrency_passes": 4, "max_documents_per_pass": 0, "transport": "sync"}.get(
+            path[-1], default
+        ),
     )
 
     jobs = enqueue_facts_extraction_passes(CONNECTION_ID, pending=8001)  # ceil(8001/2000) = 5, capped at 4
@@ -2479,6 +2481,7 @@ def test_enqueue_facts_extraction_passes_second_call_is_a_no_op(pg_env, monkeypa
     from connectors.sharepoint.facts_extraction import enqueue_facts_extraction_passes
     from src.repositories import jobs_repo
 
+    monkeypatch.setattr("connectors.sharepoint.facts_extraction._transport_mode", lambda: "sync")
     _seed_four_documents()
     first = enqueue_facts_extraction_passes(CONNECTION_ID, pending=5000)
     second = enqueue_facts_extraction_passes(CONNECTION_ID, pending=5000)
