@@ -7138,8 +7138,10 @@ model and the MCP tool publish it as a typed JSON schema (`ops` items are an `an
 `additionalProperties: false`; `anyOf` rather than `oneOf` because more model providers accept it), the MCP tool
 lists every operation with its example in the short description because web chat has no `tool_docs`, and an
 operation with a missing or unknown field is `422 invalid_edit` carrying `required_fields`, `optional_fields` and
-`example`. Validation itself is unchanged: the schema describes what `validate` accepts and a test checks every
-example against it.
+`example`. Validation itself is unchanged: the schema describes what `validate` accepts (lengths, block id and dataset
+patterns, `null` accepted where the server treats it as absent, `after` and `before` mutually exclusive), and a test
+runs every example and a set of edge payloads through both and requires the same verdict. NUL characters, which the
+server refuses in stored text, are the one rule the schema does not express.
 
 - **Outline.** `GET /api/artifacts/{id}/versions/{n}/outline` (CLI `agnes artifact outline`, MCP `artifact_outline`,
   any reader, paged in the standard `data`/`has_more`/`next_cursor` envelope) lists the editable text spans of a
@@ -7147,12 +7149,16 @@ example against it.
   accepts, with an opaque id derived from the page's hash and the node's position, so an id is refused on any other
   version (`409 span_not_found`). Each span also carries where it sits, so an agent can tell two spans with the same
   text apart without downloading the page: `index` (reading order), `path` (the last four enclosing elements as
-  `tag#id.firstclass`, letters, digits, `-` and `_` only, so it needs no untrusted-content fence), `heading` (the text
-  of the nearest heading before it), `duplicates` and `occurrence`, and for repeated text `before` and `after`
+  `tag#id.firstclass`; other characters are dropped, but an id or class such as `ignore-previous-instructions` is
+  still author text, so the MCP tool fences `path` like the text), `heading` (the text of the nearest heading before it), `duplicates` and `occurrence`, and for repeated text `before` and `after`
   (40 characters of the neighbouring spans). The scanner keeps a stack of open elements for this (void elements are
-  not pushed, an open `p` closes at a block element, `li`/`p`/`td` and their siblings close each other, at most 256
-  deep); it is a reading aid and plays no part in matching or verification. The MCP tool fences `heading`, `before`
-  and `after` like `text`. A composed outline adds `duplicates` and `occurrence` to its blocks.
+  not pushed; `p`, `li`, `dt`/`dd`, `tr`/`td`/`th`, table sections, headings and `option` close implicitly within the
+  scope the HTML tree-construction rules give them; an end tag closes its element only within its scope; at most 256
+  deep); it is a reading aid and plays no part in matching or verification. The MCP tool fences `path`, `heading`,
+  `before` and `after` like `text`. The outline cursor names the version it was issued for: a cursor passed with
+  another version answers `400 invalid_cursor` with `cursor_version`, so a publish between two pages cannot mix
+  versions, and the CLI's continuation hint repeats `--version`. Without a version the CLI and the MCP tool list the
+  head version (the answer's `version` says which). A composed outline adds `duplicates` and `occurrence` to its blocks.
 - **Receipt.** Every success, and every replay, answers with a server receipt: the published version, `from_version`,
   `base_version`, the hashes of the page and the companion before and after, `markup_unchanged` (the markup outside the
   text nodes compared after the re-scan), the number of text changes and the version readers still see when the head

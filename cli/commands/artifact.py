@@ -851,7 +851,9 @@ def outline(
             typer.echo(f"{part['part']}: {part['sha256']} ({part['bytes']} bytes)")
         typer.echo(f"look locked: {'yes' if body['look_lock']['locked'] else 'no'}")
         if body.get("has_more"):
-            typer.echo(f"More results: repeat with --cursor {shlex.quote(str(body.get('next_cursor')))}")
+            typer.echo(
+                f"More results: repeat with --version {version} --cursor {shlex.quote(str(body.get('next_cursor')))}"
+            )
         typer.echo("source: server")
         return
     for item in body["data"]:
@@ -859,7 +861,9 @@ def outline(
         typer.echo(f"{item['id']}  {_safe(item['text'])}{suffix}")
         typer.echo(f"    {_span_place(item)}")
     if body.get("has_more"):
-        typer.echo(f"More results: repeat with --cursor {shlex.quote(str(body.get('next_cursor')))}")
+        typer.echo(
+            f"More results: repeat with --version {version} --cursor {shlex.quote(str(body.get('next_cursor')))}"
+        )
     typer.echo(f"{body['total_spans']} span(s) in version {body['version']}")
     typer.echo("source: server")
 

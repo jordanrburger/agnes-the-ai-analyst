@@ -17,12 +17,25 @@ _VOID = frozenset(
     {"area", "base", "br", "col", "embed", "hr", "img", "input", "keygen", "link", "meta", "param", "source"}
     | {"track", "wbr"}
 )
-_SIBLINGS = frozenset({"p", "li", "dt", "dd", "tr", "td", "th"})
 _HEADINGS = frozenset({"h1", "h2", "h3", "h4", "h5", "h6"})
 _CLOSES_P = _HEADINGS | frozenset(
-    {"address", "article", "aside", "blockquote", "details", "div", "dl", "fieldset", "figure", "footer", "form"}
-    | {"header", "hr", "main", "menu", "nav", "ol", "pre", "section", "table", "ul"}
+    {"address", "article", "aside", "blockquote", "center", "details", "dialog", "dir", "div", "dl", "dd", "dt"}
+    | {"fieldset", "figcaption", "figure", "footer", "form", "header", "hgroup", "hr", "li", "listing", "main"}
+    | {"menu", "nav", "ol", "p", "pre", "search", "section", "summary", "table", "ul", "xmp"}
 )
+_SCOPE = frozenset({"applet", "caption", "html", "table", "td", "th", "marquee", "object", "template"})
+_BUTTON_SCOPE = _SCOPE | {"button"}
+_LIST_SCOPE = _SCOPE | {"ol", "ul"}
+_TABLE_SCOPE = frozenset({"html", "table", "template"})
+_SPECIAL = _SCOPE | frozenset(
+    {"address", "article", "aside", "blockquote", "body", "button", "center", "dd", "details", "dialog", "dir"}
+    | {"div", "dl"}
+    | {"dt", "fieldset", "figcaption", "figure", "footer", "form", "header", "hgroup", "li", "listing", "main"}
+    | {"menu", "nav", "ol", "p", "pre", "search", "section", "summary", "tbody", "tfoot", "thead", "tr", "ul"}
+    | _HEADINGS
+)
+_ITEM_STOP = _SPECIAL - {"address", "div", "p"}
+_TABLE_SECTIONS = frozenset({"tbody", "thead", "tfoot"})
 _LABEL_PART = re.compile(r"[^A-Za-z0-9_-]+")
 _LABEL_CHARS = 32
 MAX_OPEN_ELEMENTS = 256
@@ -196,24 +209,72 @@ def _label(name: str, attributes: list[tuple[str, str | None, int, int]]) -> str
     return label
 
 
+def _find(elements: list[tuple[str, str, int]], names: frozenset[str], stop: frozenset[str]) -> int | None:
+    for position in range(len(elements) - 1, -1, -1):
+        name = elements[position][0]
+        if name in names:
+            return position
+        if name in stop:
+            return None
+    return None
+
+
+def _pop_to(elements: list[tuple[str, str, int]], names: frozenset[str], stop: frozenset[str]) -> None:
+    position = _find(elements, names, stop)
+    if position is not None:
+        del elements[position:]
+
+
+def _implied_closes(elements: list[tuple[str, str, int]], name: str) -> None:
+    if name in _CLOSES_P:
+        _pop_to(elements, frozenset({"p"}), _BUTTON_SCOPE)
+    if name in _HEADINGS and elements and elements[-1][0] in _HEADINGS:
+        elements.pop()
+    if name == "li":
+        _pop_to(elements, frozenset({"li"}), _ITEM_STOP - {"li"})
+    elif name in ("dt", "dd"):
+        _pop_to(elements, frozenset({"dt", "dd"}), _ITEM_STOP - {"dt", "dd"})
+    elif name in ("td", "th"):
+        _pop_to(elements, frozenset({"td", "th"}), _TABLE_SCOPE | {"tr"})
+    elif name == "tr":
+        _pop_to(elements, frozenset({"tr"}), _TABLE_SCOPE | _TABLE_SECTIONS)
+        _pop_to(elements, frozenset({"td", "th"}), _TABLE_SCOPE | _TABLE_SECTIONS)
+    elif name in _TABLE_SECTIONS:
+        position = _find(elements, frozenset({"table"}), frozenset({"html", "template"}))
+        if position is not None:
+            del elements[position + 1 :]
+    elif name == "option" and elements and elements[-1][0] == "option":
+        elements.pop()
+    elif name == "optgroup":
+        if elements and elements[-1][0] == "option":
+            elements.pop()
+        if elements and elements[-1][0] == "optgroup":
+            elements.pop()
+
+
 def _open(
     elements: list[tuple[str, str, int]], name: str, attributes: list[tuple[str, str | None, int, int]], at: int
 ) -> None:
-    if elements and elements[-1][0] == "p" and name in _CLOSES_P:
-        elements.pop()
+    _implied_closes(elements, name)
     if name in _VOID:
         return
-    if name in _SIBLINGS and elements and elements[-1][0] == name:
-        elements.pop()
     if len(elements) < MAX_OPEN_ELEMENTS:
         elements.append((name, _label(name, attributes), at))
 
 
 def _close(elements: list[tuple[str, str, int]], name: str) -> None:
-    for position in range(len(elements) - 1, -1, -1):
-        if elements[position][0] == name:
-            del elements[position:]
-            return
+    if name == "p":
+        _pop_to(elements, frozenset({"p"}), _BUTTON_SCOPE)
+    elif name == "li":
+        _pop_to(elements, frozenset({"li"}), _LIST_SCOPE)
+    elif name in ("dt", "dd", *_HEADINGS):
+        _pop_to(elements, frozenset({name}) if name in ("dt", "dd") else _HEADINGS, _SCOPE)
+    elif name in ("td", "th", "tr", *_TABLE_SECTIONS, "table"):
+        _pop_to(elements, frozenset({name}), _TABLE_SCOPE - {name})
+    elif name in _SPECIAL:
+        _pop_to(elements, frozenset({name}), _SCOPE - {name})
+    else:
+        _pop_to(elements, frozenset({name}), _SPECIAL)
 
 
 def scan_text(text: str) -> TextScan:

@@ -4,6 +4,11 @@ import json
 from typing import Any
 
 MAX_OPS = 50
+MAX_TEXT_CHARS = 10_000
+MAX_SPAN_CHARS = 64
+MAX_BLOCK_ID_CHARS = 64
+MAX_HTML_CHARS = 200_000
+MAX_POINTER_CHARS = 1_000
 EITHER = ("old", "span")
 FIELDS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
     "replace_text": (frozenset({"new"}), frozenset(EITHER)),
@@ -28,34 +33,78 @@ EXAMPLES: dict[str, dict[str, Any]] = {
     "patch_part": {"op": "patch_part", "part": "design", "old": "gap:1rem", "new": "gap:2rem"},
 }
 SPAN_EXAMPLE = {"op": "replace_text", "span": "s14_3f2a9c0d1b7e", "new": "Q3 revenue: $4.3M"}
-_BLOCK_ID = {"type": "string", "description": "A block id from artifact_outline, such as b3"}
+_END = r"(?![\s\S])"
+_BLOCK_ID = {
+    "type": "string",
+    "pattern": rf"^[A-Za-z][A-Za-z0-9_-]{{0,{MAX_BLOCK_ID_CHARS - 1}}}{_END}",
+    "description": "A block id from artifact_outline, such as b3",
+}
+_DATASET = {"type": "string", "pattern": rf"^[a-z][a-z0-9_-]{{0,63}}{_END}", "description": "A dataset name"}
+_PLACE = {"anyOf": [_BLOCK_ID, {"type": "null"}]}
+_NULL = {"type": "null"}
 _PROPERTIES: dict[str, dict[str, dict[str, Any]]] = {
     "replace_text": {
-        "old": {"type": "string", "description": "The text exactly as a reader sees it; it must occur once"},
-        "span": {"type": "string", "description": "A span id from artifact_outline of from_version"},
-        "new": {"type": "string", "description": "Plain text that replaces it"},
+        "old": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": MAX_TEXT_CHARS,
+            "description": "The text exactly as a reader sees it; it must occur once",
+        },
+        "span": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": MAX_SPAN_CHARS,
+            "description": "A span id from artifact_outline of from_version",
+        },
+        "new": {"type": "string", "maxLength": MAX_TEXT_CHARS, "description": "Plain text that replaces it"},
     },
-    "set_text": {"block_id": _BLOCK_ID, "text": {"type": "string", "description": "The block's new plain text"}},
+    "set_text": {
+        "block_id": _BLOCK_ID,
+        "text": {"type": "string", "maxLength": MAX_TEXT_CHARS, "description": "The block's new plain text"},
+    },
     "insert_block": {
-        "html": {"type": "string", "description": "The new block or blocks as tagged HTML"},
-        "after": _BLOCK_ID,
-        "before": _BLOCK_ID,
+        "html": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": MAX_HTML_CHARS,
+            "description": "The new block or blocks as tagged HTML",
+        },
+        "after": _PLACE,
+        "before": _PLACE,
     },
     "delete_block": {"block_id": _BLOCK_ID},
-    "set_block": {"block_id": _BLOCK_ID, "html": {"type": "string", "description": "The replacement block as HTML"}},
+    "set_block": {
+        "block_id": _BLOCK_ID,
+        "html": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": MAX_HTML_CHARS,
+            "description": "The replacement block as HTML",
+        },
+    },
     "set_data": {
-        "dataset": {"type": "string", "description": "A dataset name from artifact_outline"},
-        "json_pointer": {"type": "string", "description": "A JSON pointer such as /1/weeks; /- appends to a list"},
+        "dataset": _DATASET,
+        "json_pointer": {
+            "type": "string",
+            "maxLength": MAX_POINTER_CHARS,
+            "pattern": rf"^(?:/|{_END})",
+            "description": "A JSON pointer such as /1/weeks; empty replaces the dataset; /- appends to a list",
+        },
         "value": {"description": "Any JSON value"},
     },
     "put_data": {
-        "dataset": {"type": "string", "description": "A dataset name"},
+        "dataset": _DATASET,
         "json": {"description": "The whole dataset as JSON; null removes it"},
     },
     "patch_part": {
         "part": {"type": "string", "enum": ["design", "behaviour"]},
-        "old": {"type": "string", "description": "CSS or script text that occurs once in the part"},
-        "new": {"type": "string", "description": "The text that replaces it"},
+        "old": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": MAX_HTML_CHARS,
+            "description": "CSS or script text that occurs once in the part",
+        },
+        "new": {"type": "string", "maxLength": MAX_HTML_CHARS, "description": "The text that replaces it"},
     },
 }
 _SUMMARIES = {
@@ -97,13 +146,14 @@ def error_extra(index: int, op: str) -> dict[str, Any]:
 
 
 def _branch(op: str, required: list[str], example_op: dict[str, Any]) -> dict[str, Any]:
-    properties = {"op": {"const": op}}
+    properties: dict[str, Any] = {"op": {"const": op}}
     if op == "replace_text":
         chosen = "old" if "old" in example_op else "span"
-        properties.update({chosen: _PROPERTIES[op][chosen], "new": _PROPERTIES[op]["new"]})
+        other = "span" if chosen == "old" else "old"
+        properties.update({chosen: _PROPERTIES[op][chosen], other: _NULL, "new": _PROPERTIES[op]["new"]})
     else:
         properties.update(_PROPERTIES[op])
-    return {
+    branch: dict[str, Any] = {
         "type": "object",
         "title": op,
         "description": _SUMMARIES[op],
@@ -112,6 +162,12 @@ def _branch(op: str, required: list[str], example_op: dict[str, Any]) -> dict[st
         "additionalProperties": False,
         "examples": [example_op],
     }
+    if op == "insert_block":
+        branch["not"] = {
+            "required": ["after", "before"],
+            "properties": {"after": {"type": "string"}, "before": {"type": "string"}},
+        }
+    return branch
 
 
 def ops_schema() -> dict[str, Any]:

@@ -58611,14 +58611,20 @@
                   "properties": {
                     "new": {
                       "description": "Plain text that replaces it",
+                      "maxLength": 10000,
                       "type": "string"
                     },
                     "old": {
                       "description": "The text exactly as a reader sees it; it must occur once",
+                      "maxLength": 10000,
+                      "minLength": 1,
                       "type": "string"
                     },
                     "op": {
                       "const": "replace_text"
+                    },
+                    "span": {
+                      "type": "null"
                     }
                   },
                   "required": [
@@ -58642,13 +58648,19 @@
                   "properties": {
                     "new": {
                       "description": "Plain text that replaces it",
+                      "maxLength": 10000,
                       "type": "string"
+                    },
+                    "old": {
+                      "type": "null"
                     },
                     "op": {
                       "const": "replace_text"
                     },
                     "span": {
                       "description": "A span id from artifact_outline of from_version",
+                      "maxLength": 64,
+                      "minLength": 1,
                       "type": "string"
                     }
                   },
@@ -58673,6 +58685,7 @@
                   "properties": {
                     "block_id": {
                       "description": "A block id from artifact_outline, such as b3",
+                      "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}(?![\\s\\S])",
                       "type": "string"
                     },
                     "op": {
@@ -58680,6 +58693,7 @@
                     },
                     "text": {
                       "description": "The block's new plain text",
+                      "maxLength": 10000,
                       "type": "string"
                     }
                   },
@@ -58701,17 +58715,49 @@
                       "op": "insert_block"
                     }
                   ],
+                  "not": {
+                    "properties": {
+                      "after": {
+                        "type": "string"
+                      },
+                      "before": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "after",
+                      "before"
+                    ]
+                  },
                   "properties": {
                     "after": {
-                      "description": "A block id from artifact_outline, such as b3",
-                      "type": "string"
+                      "anyOf": [
+                        {
+                          "description": "A block id from artifact_outline, such as b3",
+                          "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}(?![\\s\\S])",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     },
                     "before": {
-                      "description": "A block id from artifact_outline, such as b3",
-                      "type": "string"
+                      "anyOf": [
+                        {
+                          "description": "A block id from artifact_outline, such as b3",
+                          "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}(?![\\s\\S])",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     },
                     "html": {
                       "description": "The new block or blocks as tagged HTML",
+                      "maxLength": 200000,
+                      "minLength": 1,
                       "type": "string"
                     },
                     "op": {
@@ -58737,6 +58783,7 @@
                   "properties": {
                     "block_id": {
                       "description": "A block id from artifact_outline, such as b3",
+                      "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}(?![\\s\\S])",
                       "type": "string"
                     },
                     "op": {
@@ -58763,10 +58810,13 @@
                   "properties": {
                     "block_id": {
                       "description": "A block id from artifact_outline, such as b3",
+                      "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}(?![\\s\\S])",
                       "type": "string"
                     },
                     "html": {
                       "description": "The replacement block as HTML",
+                      "maxLength": 200000,
+                      "minLength": 1,
                       "type": "string"
                     },
                     "op": {
@@ -58794,11 +58844,14 @@
                   ],
                   "properties": {
                     "dataset": {
-                      "description": "A dataset name from artifact_outline",
+                      "description": "A dataset name",
+                      "pattern": "^[a-z][a-z0-9_-]{0,63}(?![\\s\\S])",
                       "type": "string"
                     },
                     "json_pointer": {
-                      "description": "A JSON pointer such as /1/weeks; /- appends to a list",
+                      "description": "A JSON pointer such as /1/weeks; empty replaces the dataset; /- appends to a list",
+                      "maxLength": 1000,
+                      "pattern": "^(?:/|(?![\\s\\S]))",
                       "type": "string"
                     },
                     "op": {
@@ -58835,6 +58888,7 @@
                   "properties": {
                     "dataset": {
                       "description": "A dataset name",
+                      "pattern": "^[a-z][a-z0-9_-]{0,63}(?![\\s\\S])",
                       "type": "string"
                     },
                     "json": {
@@ -58866,10 +58920,13 @@
                   "properties": {
                     "new": {
                       "description": "The text that replaces it",
+                      "maxLength": 200000,
                       "type": "string"
                     },
                     "old": {
                       "description": "CSS or script text that occurs once in the part",
+                      "maxLength": 200000,
+                      "minLength": 1,
                       "type": "string"
                     },
                     "op": {

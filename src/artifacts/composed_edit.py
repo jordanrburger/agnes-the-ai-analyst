@@ -7,14 +7,19 @@ from typing import Any
 from src.artifacts import composed as model
 from src.artifacts import composed_content as grammar
 from src.artifacts.composed_publish import Built, ComposedArtifacts, Loaded, receipt_parts
-from src.artifacts.edit_ops import FIELDS, accepted, error_extra, example
+from src.artifacts.edit_ops import (
+    FIELDS,
+    MAX_BLOCK_ID_CHARS,
+    MAX_HTML_CHARS,
+    MAX_POINTER_CHARS,
+    accepted,
+    error_extra,
+    example,
+)
 from src.artifacts.errors import ArtifactError
 
 OPS = ("set_text", "insert_block", "delete_block", "set_block", "set_data", "put_data", "patch_part")
 TAKE_ROLES = ("design", "behaviour")
-MAX_BLOCK_ID_CHARS = 64
-MAX_HTML_CHARS = 200_000
-MAX_POINTER_CHARS = 1_000
 NOTICE = (
     "The receipt compares part hashes: only the parts marked changed differ from the source version. "
     "How the page looks has not been checked."

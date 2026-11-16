@@ -19,27 +19,65 @@ tell the user Artifacts is not turned on for this instance; do not retry.
 ## Edit an existing artifact (change words or numbers)
 
 When the person wants a sentence, a number, a name or a link label changed
-in an artifact that already exists, and the look must stay, and
-`artifact_edit` is listed:
+in an artifact that already exists, and not its look, use `artifact_edit`
+(CLI `agnes artifact edit`) instead of the update recipe in **Versions**. It
+is available only while the instance has artifact edits turned on (the tool
+is listed).
 
-1. `artifact_outline(id, version=N)` (CLI `agnes artifact outline ID`, the
-   head version by default). Each span has an `id`, its `text`, a `path`
-   (such as `body > div.card > p`), the nearest `heading`, and for repeated
-   text `duplicates`, `occurrence`, `before` and `after`: use them to pick
-   the right one of two identical spans ("the one below the box").
-2. `artifact_edit(id, base_version=<newest>, ops=[{"op": "replace_text",
-   "span": "<id>", "new": "..."}], idempotency_key="...")` (CLI `agnes
-   artifact edit ID --base-version N --span ID --span-new TEXT`). Each item
-   of `ops` is exactly one of the operations in the tool's schema; a
-   refusal names the fields that operation takes and gives one valid
-   example.
-3. Quote the receipt's `summary` verbatim; do not paraphrase it.
-4. `artifact_render(artifact_id=id, version=<published_version>)` (CLI
+1. `artifact_outline(id)` (CLI `agnes artifact outline ID`) lists the head
+   version; pass `version=N` for another one, and the answer's `version` is
+   the one listed. Each span has an `id`, its `text`, a `path` (such as
+   `body > div.card > p`), the nearest `heading`, and for repeated text
+   `duplicates`, `occurrence`, `before` and `after`: use them to pick the
+   right one of two identical spans ("the one below the box"). While
+   `has_more` is true, pass `next_cursor` as `cursor` with the same
+   `version`.
+2. `artifact_edit` with the newest version as `base_version` and the
+   version whose page you edit as `from_version` (left out, the newest).
+   Each item of `ops` is exactly one of the operations in the tool's
+   schema; a refusal names the fields that operation takes and gives one
+   valid example:
+
+```python
+artifact_edit(
+    id, base_version=7,
+    ops=[
+        {"op": "replace_text", "span": "s14_3f2a9c0d1b7e", "new": "Q3 revenue: $4.3M"},
+        {"op": "replace_text", "old": "EMEA grew 4%", "new": "EMEA grew 6%"},
+    ],
+    idempotency_key="fix-q3-revenue",
+)
+```
+
+   CLI: `agnes artifact edit ID --base-version N --span ID --span-new TEXT`.
+3. Quote the receipt's `summary` verbatim; do not paraphrase it and claim
+   nothing beyond the receipt. Never say the design was kept or verified.
+   When `pinned_head` is set, readers still see that version; say so.
+4. When `artifact_render` is listed, render the published version
+   (`artifact_render(artifact_id=id, version=<published_version>)`, CLI
    `agnes render ID --version N`) and look at the screenshots.
 5. Report the render `outcome` and every error it lists, verbatim. When no
    render ran, say the look was not checked.
 
-Details, refusals and older versions: **Versions** below.
+- Prefer span ids from the outline; with `old`, the text must match once
+  inside one element's text. On `text_ambiguous` add surrounding words from
+  the listed candidates; on `text_not_found` read its `reason`
+  (`source_form`: send the text decoded, `&` rather than `&amp;`;
+  `crosses_markup`: split it per element; `not_editable_here`: the text is in
+  a script, style, attribute, title or SVG and cannot be changed this way).
+  `span_not_found` means the span id belongs to another version: read the
+  outline of `from_version` again.
+- When the person wants an older version's look with corrected text (for
+  example "take version 30 and change the numbers"), edit it directly:
+  `artifact_edit(id, base_version=<newest>, from_version=30, ops=[...])`
+  publishes a new version built from version 30's page. No restore step.
+- On any refusal (`companion_conflict`, `document_not_editable`,
+  `text_not_found` you cannot resolve, `unsupported_op`) stop and tell the
+  person what was refused. Never fall back to rewriting the whole page with
+  `artifact_update` on your own: that is what changes the design, so it
+  needs the person's explicit agreement.
+
+Composed artifacts take more operations: **Versions**, `references/composed.md`.
 
 ## What to read, and when
 
@@ -444,53 +482,8 @@ That exception gives no settings or sharing authority; see
 `references/knowledge-spaces.md`. Otherwise post a document comment (it may
 carry the complete suggested text) — see `artifact-collaboration`.
 
-**Changing only text on an HTML artifact (artifact edit).** When the
-person asks to correct words, numbers or names on an HTML artifact and not
-its look, use `artifact_edit` (CLI `agnes artifact edit`) instead of the
-update recipe below. It is available only while the instance has artifact
-edits turned on (the tool is listed). First list the editable text of the
-version you will edit with `artifact_outline(id, version=N)` (CLI
-`agnes artifact outline ID --version N`): the spans are in `data`, each with
-an `id` and the text exactly as a reader sees it; while `has_more` is true,
-pass `next_cursor` as `cursor` for the next page. Send the newest version as
-`base_version`, and the version whose page you edit as `from_version`
-(left out, the newest):
-
-```python
-artifact_edit(
-    id, base_version=7,
-    ops=[
-        {"op": "replace_text", "span": "s14_3f2a9c0d1b7e", "new": "Q3 revenue: $4.3M"},
-        {"op": "replace_text", "old": "EMEA grew 4%", "new": "EMEA grew 6%"},
-    ],
-    idempotency_key="fix-q3-revenue",
-)
-```
-
-- Prefer span ids from the outline; with `old`, the text must match once
-  inside one element's text. On `text_ambiguous` add surrounding words from
-  the listed candidates; on `text_not_found` read its `reason`
-  (`source_form`: send the text decoded, `&` rather than `&amp;`;
-  `crosses_markup`: split it per element; `not_editable_here`: the text is in
-  a script, style, attribute, title or SVG and cannot be changed this way).
-  `span_not_found` means the span id belongs to another version: read the
-  outline of `from_version` again.
-- When the person wants an older version's look with corrected text (for
-  example "take version 30 and change the numbers"), edit it directly:
-  `artifact_edit(id, base_version=<newest>, from_version=30, ops=[...])`
-  publishes a new version built from version 30's page. No restore step.
-- On any refusal (`companion_conflict`, `document_not_editable`,
-  `text_not_found` you cannot resolve, `unsupported_op`) stop and tell the
-  person what was refused. Never fall back to rewriting the whole page with
-  `artifact_update` on your own: that is what changes the design, so it
-  needs the person's explicit agreement.
-- Report the server's `receipt` and claim nothing beyond it: quote its
-  `summary` verbatim (the version published and the version it was built
-  from, the text changes, whether markup stayed and, when `pinned_head` is
-  set, the version readers still see). Its `notice` says how the page looks
-  was not checked and names the render step: run it (`artifact_render`, CLI
-  `agnes render ID --version N`) and quote the outcome. Never say the
-  design was kept or verified.
+**Changing only text on an HTML artifact (artifact edit):** see **Edit an
+existing artifact** at the top of this file.
 
 **Composed artifacts.** When the instance has artifact edits on, publish a
 new HTML artifact whose words, numbers or look will change later as parts

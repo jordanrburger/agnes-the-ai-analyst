@@ -34371,8 +34371,10 @@ export interface components {
                 new: string;
                 old: string;
                 op: "replace_text";
+                span?: null;
             } | {
                 new: string;
+                old?: null;
                 op: "replace_text";
                 span: string;
             } | {
@@ -34380,8 +34382,8 @@ export interface components {
                 op: "set_text";
                 text: string;
             } | {
-                after?: string;
-                before?: string;
+                after?: string | null;
+                before?: string | null;
                 html: string;
                 op: "insert_block";
             } | {

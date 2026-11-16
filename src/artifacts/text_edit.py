@@ -209,13 +209,40 @@ def _span(document: str, scan: TextScan, index: int, span: str) -> _Match:
     return _Match(index, node, lead, start, stop)
 
 
-def outline(document: str, cursor: str | None, limit: int) -> dict[str, Any]:
-    from app.cursor import decode_cursor, encode_cursor
+def outline_cursor(offset: int, version: int | None) -> str:
+    from app.cursor import encode_cursor, encode_key_cursor
 
+    return encode_cursor(offset) if version is None else encode_key_cursor([f"v{version}", str(offset)])
+
+
+def outline_offset(cursor: str | None, version: int | None) -> int:
+    from app.cursor import decode_cursor, decode_key_cursor
+
+    unknown = ArtifactError("invalid_cursor", 400, "the cursor is not one this outline issued")
     try:
-        offset = decode_cursor(cursor)
+        if version is None:
+            return decode_cursor(cursor)
+        key = decode_key_cursor(cursor, parts=2)
     except ValueError as exc:
-        raise ArtifactError("invalid_cursor", 400, "the cursor is not one this outline issued") from exc
+        raise unknown from exc
+    if key is None:
+        return 0
+    issued, offset = key
+    if not (issued[:1] == "v" and issued[1:].isdigit() and offset.isdigit()):
+        raise unknown
+    if int(issued[1:]) != version:
+        raise ArtifactError(
+            "invalid_cursor",
+            400,
+            f"the cursor belongs to the outline of v{int(issued[1:])}, not v{version}",
+            hint=f"repeat with version {int(issued[1:])}, or list v{version} again without a cursor",
+            extra={"cursor_version": int(issued[1:])},
+        )
+    return int(offset)
+
+
+def outline(document: str, cursor: str | None, limit: int, *, version: int | None = None) -> dict[str, Any]:
+    offset = outline_offset(cursor, version)
     scan = _scan(document)
     digest = hashlib.sha256(document.encode("utf-8")).hexdigest()
     listed: list[tuple[TextNode, str]] = []
@@ -262,7 +289,7 @@ def outline(document: str, cursor: str | None, limit: int) -> dict[str, Any]:
         "total_spans": total,
         "data": spans,
         "has_more": more,
-        "next_cursor": encode_cursor(after) if more else None,
+        "next_cursor": outline_cursor(after, version) if more else None,
     }
 
 

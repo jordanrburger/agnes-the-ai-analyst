@@ -10,16 +10,22 @@ from typing import Any
 import sqlalchemy as sa
 
 from src.artifacts import text_edit
-from src.artifacts.edit_ops import MAX_OPS, SUPPORTED_OPS, accepted, error_extra, example
+from src.artifacts.edit_ops import (
+    MAX_OPS,
+    MAX_SPAN_CHARS,
+    MAX_TEXT_CHARS,
+    SUPPORTED_OPS,
+    accepted,
+    error_extra,
+    example,
+)
 from src.artifacts.errors import ArtifactError, BaseNotHead, Finalized, InvalidState, NotFound, StorageFailed
 from src.artifacts.text_edit import Planned, Replacement
 from src.artifacts.text_scan import SEPARATOR
 
 SWITCH = "artifact_content_and_design_separation"
 PREFIX = "txt:"
-MAX_TEXT_CHARS = 10_000
 MAX_KEY_CHARS = 200
-MAX_SPAN_CHARS = 64
 MAX_OUTLINE_LIMIT = 500
 NOTICE = (
     "Only the selected text changed; markup, styles and scripts are unchanged. How the page looks has not been checked."
@@ -309,7 +315,7 @@ class ArtifactEditor:
             self.artifacts.charge_export(artifact_id, self.artifacts._actor_key(actor), once_per=f"v{version}:outline")
             return composed.outline(artifact_id, version, loaded, row.get("html_sha256"), cursor, limit)
         document, _ = self._load(row)
-        result = text_edit.outline(document, cursor, limit)
+        result = text_edit.outline(document, cursor, limit, version=version)
         self.artifacts.charge_export(artifact_id, self.artifacts._actor_key(actor), once_per=f"v{version}:outline")
         return {"artifact_id": artifact_id, "version": version, "kind": "html", **result}
 
