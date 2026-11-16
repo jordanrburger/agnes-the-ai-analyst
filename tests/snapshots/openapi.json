@@ -140976,6 +140976,138 @@
         "title": "TestRunStart",
         "type": "object"
       },
+      "TextEditRequest": {
+        "properties": {
+          "base_version": {
+            "minimum": 1.0,
+            "title": "Base Version",
+            "type": "integer"
+          },
+          "idempotency_key": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "replacements": {
+            "items": {
+              "$ref": "#/components/schemas/TextReplacement"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Replacements",
+            "type": "array"
+          }
+        },
+        "required": [
+          "base_version",
+          "replacements",
+          "idempotency_key"
+        ],
+        "title": "TextEditRequest",
+        "type": "object"
+      },
+      "TextEditResult": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "companion": {
+            "enum": [
+              "none",
+              "patched"
+            ],
+            "title": "Companion",
+            "type": "string"
+          },
+          "head_pinned": {
+            "title": "Head Pinned",
+            "type": "boolean"
+          },
+          "head_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Head Version"
+          },
+          "notice": {
+            "title": "Notice",
+            "type": "string"
+          },
+          "pinned_head": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pinned Head"
+          },
+          "published_version": {
+            "title": "Published Version",
+            "type": "integer"
+          },
+          "replacements": {
+            "title": "Replacements",
+            "type": "integer"
+          },
+          "replayed": {
+            "title": "Replayed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "published_version",
+          "replacements",
+          "companion",
+          "head_pinned",
+          "replayed",
+          "notice"
+        ],
+        "title": "TextEditResult",
+        "type": "object"
+      },
+      "TextReplacement": {
+        "properties": {
+          "new_text": {
+            "maxLength": 10000,
+            "title": "New Text",
+            "type": "string"
+          },
+          "old_text": {
+            "maxLength": 10000,
+            "minLength": 1,
+            "title": "Old Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "old_text",
+          "new_text"
+        ],
+        "title": "TextReplacement",
+        "type": "object"
+      },
       "ThemeRow": {
         "properties": {
           "cost": {
@@ -212748,6 +212880,81 @@
           }
         },
         "summary": "Set My Tags",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/text-edits": {
+      "post": {
+        "description": "Change chosen text on the home page of an HTML artifact and publish one new version.\n\nEditor access or an agent content grant. Each replacement names text exactly as the page shows it\n(`old_text`, decoded, case and whitespace exact) and must match exactly once inside one text node;\ntext in scripts, styles, comments, attributes, the page title, form fields, templates and SVG is never\nchanged. `new_text` is plain text and is escaped once. Every byte outside the matched text stays as it\nwas. A Markdown companion (`source.md`) is patched the same way or the edit is refused with\n`409 companion_conflict`. `base_version` must be the newest version (`409 base_not_head`). Retrying with\nthe same `idempotency_key` returns the first result; the same key with a different request answers\n`409 idempotency_conflict`. `pinned_head` names the version readers still see when the head is pinned.\nAnswers `404 artifact_content_and_design_separation_disabled` while the switch is off.",
+        "operationId": "create_text_edit_api_artifacts__artifact_id__text_edits_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TextEditRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TextEditResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Text Edit",
         "tags": [
           "artifacts"
         ]

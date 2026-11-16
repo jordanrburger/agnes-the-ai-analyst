@@ -631,6 +631,83 @@ def update(
     )
 
 
+@artifact_app.command("text-edit", rich_help_panel=_SECTION_PUBLISH)
+def text_edit(
+    artifact_id: str = _ARTIFACT_REF,
+    base_version: int = typer.Option(
+        ..., "--base-version", min=1, help="The newest version, which the edit is based on"
+    ),
+    old: list[str] | None = typer.Option(None, "--old", help="Text exactly as the page shows it; repeat with --new"),
+    new: list[str] | None = typer.Option(None, "--new", help="Plain text that replaces the matching --old"),
+    replacements_file: Path | None = typer.Option(
+        None,
+        "--replacements-file",
+        exists=True,
+        dir_okay=False,
+        help='JSON list of {"old_text": ..., "new_text": ...} instead of --old and --new',
+    ),
+    idempotency_key: str | None = typer.Option(
+        None, help="Reuse the same key to retry safely; a fresh one is generated and printed when left out."
+    ),
+    note: str | None = typer.Option(None, "--note"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Change chosen text on an HTML artifact without touching its design.
+
+    Each --old must match exactly once in the text of one element on the home page.
+
+    Scripts, styles, attributes and SVG are never changed; everything else keeps its exact bytes.
+
+    A Markdown companion is patched the same way, or nothing is published.
+    """
+    import uuid
+
+    if replacements_file is not None:
+        if old or new:
+            raise typer.BadParameter("Use --replacements-file or --old/--new, not both")
+        try:
+            pairs = json.loads(replacements_file.read_bytes().decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise typer.BadParameter("The replacements file is not a JSON list") from exc
+        if not isinstance(pairs, list):
+            raise typer.BadParameter("The replacements file is not a JSON list")
+    else:
+        if not old or len(old) != len(new or []):
+            raise typer.BadParameter("Give each --old a matching --new")
+        pairs = [{"old_text": before, "new_text": after} for before, after in zip(old, new or [])]
+    key = idempotency_key or uuid.uuid4().hex
+    if idempotency_key is None:
+        typer.echo(f"idempotency key: {key}", err=True)
+    body = {
+        "base_version": base_version,
+        "replacements": pairs,
+        "idempotency_key": key,
+        **({"note": note} if note is not None else {}),
+    }
+    resp = api_post(f"/api/artifacts/{quote(artifact_id, safe='')}/text-edits", json=body)
+    if resp.status_code >= 400:
+        try:
+            detail = resp.json().get("detail")
+        except Exception:  # noqa: BLE001
+            detail = None
+        if isinstance(detail, dict):
+            for candidate in detail.get("candidates") or []:
+                typer.echo(f"  candidate: {_safe(candidate)}", err=True)
+        _fail(resp, ref=artifact_id)
+    result = resp.json()
+    if as_json:
+        typer.echo(json.dumps({**result, "source": "server"}, indent=2, default=str))
+        return
+    replayed = " (replayed)" if result["replayed"] else ""
+    typer.echo(
+        f"Published version {result['published_version']}{replayed}: {result['replacements']} replacement(s), "
+        f"Markdown companion {result['companion']}."
+    )
+    typer.echo(result["notice"])
+    typer.echo("source: server")
+    pinned_head_notice(result, artifact_id, result.get("published_version"))
+
+
 @artifact_app.command("actions", rich_help_panel=_SECTION_LIVE_DATA)
 def show_actions(
     artifact_id: str = _ARTIFACT_REF,

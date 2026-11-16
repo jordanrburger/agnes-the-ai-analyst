@@ -1603,6 +1603,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "artifact_page_section_read",
     "artifact_page_section_replace",
     "artifact_page_convert_media",
+    "artifact_text_edit",
     "artifact_sheet_create",
     "artifact_sheet_read",
     "artifact_sheet_write",
@@ -2628,6 +2629,14 @@ def feature_hidden_tool_names() -> frozenset[str]:
             "artifact_page_section_replace",
             "artifact_page_convert_media",
         }
+    try:
+        from src.artifacts.text_edit import enabled as text_edit_enabled
+
+        text_edit_on = artifacts_on and text_edit_enabled()
+    except Exception:  # noqa: BLE001
+        text_edit_on = False
+    if not text_edit_on:
+        hidden.add("artifact_text_edit")
     try:
         sheets_on = artifacts_on and bool(switch_value("artifact_sheets"))
     except Exception:  # noqa: BLE001
@@ -17316,6 +17325,44 @@ def register_foundation_tools(
             },
         )
         return _artifact_page_data(body)
+
+    @tool(read_only=False, idempotent=True, title="Update Text Of An HTML Artifact")
+    async def artifact_text_edit(
+        artifact_id: str,
+        base_version: int,
+        replacements: list[dict],
+        idempotency_key: str,
+        note: str | None = None,
+    ) -> dict:
+        """Change chosen text on the home page of an HTML artifact and publish one new version, as an Editor or explicitly granted agent.
+
+        replacements is a list of {"old_text", "new_text"}. old_text is the
+        text exactly as the page shows it (case, spaces and punctuation
+        exact) and must occur exactly once inside one element's text;
+        text_ambiguous lists the candidates, text_not_found says whether the
+        text crosses markup or sits where a text edit cannot reach (scripts,
+        styles, comments, attributes, the page title, form fields, templates,
+        SVG). new_text is plain text. Everything outside the matched text
+        keeps its exact bytes; the result's notice says so and that how the
+        page looks was not checked. A Markdown companion is patched too, or
+        the edit is refused with companion_conflict and nothing is published:
+        tell the person, never fall back to a full rewrite on your own.
+        base_version must be the newest version (base_not_head otherwise).
+        pinned_head names the version readers still see when the head is
+        pinned. Retrying with the same idempotency_key returns the first
+        result. Mirrors POST /api/artifacts/{id}/text-edits.
+        """
+        resolved = await _artifact_id(artifact_id)
+        return await _artifact_call(
+            "post",
+            f"/api/artifacts/{_path_segment(resolved)}/text-edits",
+            json={
+                "base_version": base_version,
+                "replacements": replacements,
+                "idempotency_key": idempotency_key,
+                **({"note": note} if note is not None else {}),
+            },
+        )
 
     @tool(read_only=False, title="Link Related Artifact")
     async def artifact_link_add(artifact_id: str, target: str) -> dict:
