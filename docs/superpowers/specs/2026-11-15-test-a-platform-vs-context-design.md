@@ -11,7 +11,7 @@ Company Brain Blueprint §05, first question.
 |---|---|
 | Design | This document. The thresholds and arms are frozen in `tests/fixtures/eval/test_a/protocol.yaml` and `plain_arm.yaml` |
 | Harness for the pilot | Built in the same PR: the plain-Claude arm (`wide_company plain`), right values in the scorer, planted judge controls, the Test A report. Proved end to end on a stub `claude` with zero model calls |
-| Stage 1, pilot | First run on 15 Nov failed in the harness: plain Claude had only a Read tool. It cost $0.08 and decides nothing. The fixed harness checks its tools before spending; a second run needs a new OK |
+| Stage 1, pilot | Done 16 Nov, about $1.69 in all. The first run failed in the harness ($0.08); the second ran clean. Plain Claude got 5 of 10 right values for $1.09, against 6 of 10 for Test B's arm A ($23.10) and 4 of 10 for arm C ($9.00) on the same cases. Decides nothing |
 | Stage 0b, the held-out company and its data layer | Not built. Free, one harness PR, after the pilot |
 | Stage 2, the comparison | Not run. Needs its own OK, re-priced from the pilot's measured cost |
 
@@ -279,6 +279,39 @@ needs no Docker stack. Keep the laptop awake while it runs, since sleep stalls a
   becomes a cost comparison, and that is said before it runs.
 - Any planted control is misread by the real judge: fix the scorer first.
 - A plain answer reads a file outside its folder or calls a tool it shouldn't: fix the arm first.
+
+### The pilot's result, 16 November
+
+The second run, on Jordan's OK of 16 Nov, ran clean. The tool check saw exactly Glob, Grep, Read and Task. One sub-agent
+tried `Bash` and was refused, and no file outside the folder was read. All 24 planted controls were read as planted,
+and the two judges agreed on 37 of 38 answers.
+
+| Arm, same 10 cases | Right values | Medium | Wide | Confident, wrong | Spend | Per answer | Per right value | Median time | Median tool calls |
+|---|---|---|---|---|---|---|---|---|---|
+| P, plain Claude | 5 | 3 of 5 | 2 of 5 | 1 | $1.09 | $0.11 | $0.22 | 26 s | 7.5 |
+| A, Agnes without the graph (Test B) | 6 | 4 of 5 | 2 of 5 | 1 | $23.10 | $2.31 | $3.85 | | |
+| C, Agnes with the graph (Test B) | 4 | 4 of 5 | 0 of 5 | 3 | $9.00 | $0.90 | $2.25 | 62 s | 19 |
+
+Plain Claude against Agnes's arm C: −10 points, likely between −40 and +20, with Claude ahead on 2 cases, Agnes on 1,
+and 7 tied. No answer hit the $6 or 15-minute limit. Ten cases from Test B's seen set decide nothing, but they settle
+three things for stage 2:
+
+- **There is room both ways.** Plain Claude got half right, so neither arm is at a ceiling.
+- **Plain Claude is far cheaper per answer.** It spent $0.11 an answer to Agnes's $0.90 to $2.31, so "Agnes cheaper" is
+  unlikely unless stage 2's data layer changes that.
+- **Stage 2 costs a fraction of the plan.** The plain arm was priced at $3.12 an answer, and it costs about $0.11.
+
+### Stage 2 re-priced from the pilot
+
+| Size | Builds | Agnes answers | Plain answers | Scoring | Expected | Hard cap |
+|---|---|---|---|---|---|---|
+| 40 cases, as frozen | $11 (cap $15) | 90: $50 to $80 (cap $90) | 90: $10 to $15 (cap $40) | $9 (cap $12) | **$80 to $115** | **$157** |
+| 80 cases, two held-out worlds | $22 (cap $30) | 170: $95 to $150 (cap $170) | 170: $20 to $30 (cap $60) | $17 (cap $25) | **$155 to $220** | **$285** |
+
+At 80 cases a real 20-point lead is seen 90% of the time against 83%. With no real gap, "level" comes out 94% of the time
+against 73%. The pilot points towards level, which is the reading 80 cases makes firm, so 80 is recommended now that it
+costs about $100 more rather than about $270. It needs stage 0b to generate two held-out worlds, from the first two
+passing seeds from 20261115.
 
 ### Stage 0b: the held-out company and its layer, free
 
