@@ -55,7 +55,8 @@
 .space-folder-card__pocket {
   position: relative;
   z-index: 1;
-  height: calc(62.5cqi - var(--folder-tab));
+  flex: 1 1 auto;
+  min-height: calc(62.5cqi - var(--folder-tab));
 }
 
 .space-folder-card__pocket > a {
@@ -160,7 +161,7 @@
   position: relative;
   z-index: 2;
   display: flex;
-  flex: 1;
+  flex: none;
   flex-direction: column;
   gap: 6px;
   min-width: 0;
@@ -184,12 +185,11 @@
 
 .space-folder-card__badges {
   position: absolute;
-  top: var(--folder-tab);
   right: 10px;
+  bottom: 10px;
   left: 10px;
   z-index: 3;
-  height: calc(62.5cqi - var(--folder-tab));
-  pointer-events: none;
+  display: flex;
 }
 
 .space-folder-card__badges > .card-badges {
@@ -292,8 +292,7 @@
 }
 
 @media (max-width: 640px) {
-  .space-folder-card__pocket,
-  .space-folder-card__badges {
-    height: calc(min(62.5cqi, 150px) - var(--folder-tab));
+  .space-folder-card__pocket {
+    min-height: calc(min(62.5cqi, 150px) - var(--folder-tab));
   }
 }

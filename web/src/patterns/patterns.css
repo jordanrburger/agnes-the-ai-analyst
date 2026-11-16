@@ -11711,7 +11711,14 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
 .tag-pill__toggle {
   height: auto;
   padding: 0;
+  border: 0;
   border-radius: 999px;
+}
+
+.tag-pill__toggle:hover,
+.tag-pill__toggle:active {
+  background: transparent;
+  opacity: 1;
 }
 
 .tag-pill {
@@ -11742,6 +11749,11 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
 .tag-pill[data-active] {
   border-color: var(--ds-accent);
   color: var(--ds-state-selected-ink);
+}
+
+.tag-pill__toggle:focus-visible .tag-pill {
+  outline: 2px solid var(--ds-accent);
+  outline-offset: -2px;
 }
 
 .tag-pill__toggle:hover .tag-pill {

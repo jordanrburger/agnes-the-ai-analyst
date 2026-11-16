@@ -14,7 +14,9 @@
   on one line, with the full value on hover. Opens show as "12 opens" where
   the owner counts them and are left out elsewhere. Tags are rounded pills that
   never cut a word, two per card and "+N" for the rest; your own labels carry a
-  lock. Each option keeps its own slot, so cards in a row line up. Access is
+  lock. Each card's text sits together under its name and the cover takes up any
+  extra height, so cards in a row end on one line with no gaps whichever
+  options are on. Access is
   now off by default on cards; the list keeps its Access column. A new
   **Spaces** Display option (on by default) controls the space line.
 - **Inside a space,** an empty space says "Nothing in <space> yet", a search

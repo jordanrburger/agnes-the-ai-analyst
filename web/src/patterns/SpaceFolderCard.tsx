@@ -71,10 +71,10 @@ export function SpaceFolderCard({
       data-checked={checked ? '' : undefined}
     >
       <span className="space-folder-card__back" aria-hidden="true" />
-      <div className="space-folder-card__pocket" aria-hidden="true">
-        {pocket ? pocket(drawn) : drawn}
+      <div className="space-folder-card__pocket">
+        <span aria-hidden="true">{pocket ? pocket(drawn) : drawn}</span>
+        {badges && <div className="space-folder-card__badges">{badges}</div>}
       </div>
-      {badges && <div className="space-folder-card__badges">{badges}</div>}
       <div className="space-folder-card__front">{children}</div>
       {select && (
         <span className="space-folder-card__select card-control card-control--select">

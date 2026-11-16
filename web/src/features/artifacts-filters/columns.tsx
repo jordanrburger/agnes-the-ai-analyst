@@ -1176,35 +1176,32 @@ function WhereLine({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
   }
   if (!seen(ctx, 'spaces')) return null
   const spaces = (row.spaces ?? []).filter((space) => space.id !== ctx.currentSpace)
+  if (spaces.length === 0) return null
   return (
-    <span className="artifact-card__where" data-empty={spaces.length === 0 ? '' : undefined}>
-      {spaces.length > 0 && (
-        <>
-          <FolderIcon aria-hidden size={13} className="artifact-card__where-icon" />
-          <span
-            className="artifact-card__where-text"
-            title={spaces.map((space) => space.title).join(', ')}
-          >
-            {ctx.currentSpace && 'Also in '}
-            {spaces.map((space, index) => (
-              <Fragment key={space.id}>
-                {index > 0 && ', '}
-                <AppLink
-                  href={
-                    ctx.spaceHref?.(space.id) ??
-                    ctx.detailsHref({ ...row, id: space.id, app: undefined, is_space: true })
-                  }
-                  className="artifact-card__where-link"
-                  data-row-activate-ignore
-                  onClick={openSpaceClick(ctx, space.id)}
-                >
-                  {space.title}
-                </AppLink>
-              </Fragment>
-            ))}
-          </span>
-        </>
-      )}
+    <span className="artifact-card__where">
+      <FolderIcon aria-hidden size={13} className="artifact-card__where-icon" />
+      <span
+        className="artifact-card__where-text"
+        title={spaces.map((space) => space.title).join(', ')}
+      >
+        {ctx.currentSpace && 'Also in '}
+        {spaces.map((space, index) => (
+          <Fragment key={space.id}>
+            {index > 0 && ', '}
+            <AppLink
+              href={
+                ctx.spaceHref?.(space.id) ??
+                ctx.detailsHref({ ...row, id: space.id, app: undefined, is_space: true })
+              }
+              className="artifact-card__where-link"
+              data-row-activate-ignore
+              onClick={openSpaceClick(ctx, space.id)}
+            >
+              {space.title}
+            </AppLink>
+          </Fragment>
+        ))}
+      </span>
     </span>
   )
 }
