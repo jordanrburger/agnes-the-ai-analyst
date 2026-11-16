@@ -235,16 +235,13 @@ def test_a_mirror_ack_returns_the_comments_written_before_it(env):
     assert [(e["type"], e["thread_ref"], e["data"]["body"]) for e in events] == [("comment.created", "T9", "Any news")]
 
 
-def test_responder_changed_carries_the_moves_kind_and_reason(env):
+def test_responder_changed_carries_the_responder_and_the_move_but_no_reason_or_actor(env):
     from src.repositories.issue_triage_pg import insert_move
 
     issue_id = _file(env)
     cursor = _head(env)
     with _engine().begin() as conn:
-        for move, to_id, reason, actor_name in (
-            ("triage", "default", None, None),
-            ("decline", "data", "not ours", "L1"),
-        ):
+        for move, to_id in (("triage", "data"), ("reassign", "default")):
             insert_move(
                 conn,
                 issue_id,
@@ -253,16 +250,17 @@ def test_responder_changed_carries_the_moves_kind_and_reason(env):
                 to_id=to_id,
                 to_kind="group",
                 confidence=None,
-                reason=reason,
-                actor_id=None,
-                actor_name=actor_name,
+                reason="private reasoning",
+                actor_id="admin1",
+                actor_name="Admin",
             )
     events, _cursor = _read(env, cursor)
     assert [e["type"] for e in events] == ["responder.changed", "responder.changed"]
-    assert [(e["data"]["responder"]["id"], e["data"]["move"], e["data"]["reason"]) for e in events] == [
-        ("default", "triage", None),
-        ("data", "decline", "not ours"),
-    ]
+    assert events[1]["data"] == {
+        "responder": {"id": "default", "name": "Coordinators", "kind": "group"},
+        "move": "reassign",
+    }
+    assert events[0]["data"]["move"] == "triage"
 
 
 def test_a_staff_resolve_names_the_resolver(env):

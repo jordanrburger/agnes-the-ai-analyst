@@ -174,10 +174,8 @@ def test_a_held_report_whose_reporter_is_its_groups_only_member_routes_to_the_co
     assert [(m["move"], m["to_responder_id"]) for m in moves] == [("triage", "data"), ("answer_routed", "default")]
     assert moves[-1]["reason"].endswith(REASON_REPORTER_ALONE)
     assert [
-        (e["data"]["responder"]["id"], e["data"]["move"], e["data"]["reason"])
-        for e in fake.poll()
-        if e["type"] == "responder.changed"
-    ] == [("default", "answer_routed", moves[-1]["reason"])]
+        (e["data"]["responder"]["id"], e["data"]["move"]) for e in fake.poll() if e["type"] == "responder.changed"
+    ] == [("default", "answer_routed")]
     assert [k for k, _ in _events(issue_id)].count("responder.changed") == 1
     assert needs_you(issue_id) == ["coord1"]
 
@@ -251,10 +249,8 @@ def test_a_reassign_while_held_ends_the_hold_and_routes_once(env):
     assert (hold["state"], hold["outcome"]) == ("closed", "staff")
     assert needs_you(issue_id) == ["coord1"]
     assert [
-        (e["data"]["responder"]["id"], e["data"]["move"], e["data"]["reason"])
-        for e in fake.poll()
-        if e["type"] == "responder.changed"
-    ] == [("default", "reassign", "coordinators take it")]
+        (e["data"]["responder"]["id"], e["data"]["move"]) for e in fake.poll() if e["type"] == "responder.changed"
+    ] == [("default", "reassign")]
     assert _rows("SELECT 1 FROM jobs WHERE idempotency_key = :k", k=f"issue-answer-route:{issue_id}") == []
 
 

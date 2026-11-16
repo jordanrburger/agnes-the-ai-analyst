@@ -405,7 +405,7 @@ class IssueConnectorsPgRepository:
             rows = conn.execute(
                 sa.text(
                     f"SELECT e.event_id, e.position, e.issue_id, e.kind, e.data, e.occurred_at, l.thread_ref, "
-                    f"m.move, m.reason {_visible_events(':c', _EVENT_MOVE)} AND e.position > :p "
+                    f"m.move {_visible_events(':c', _EVENT_MOVE)} AND e.position > :p "
                     "ORDER BY e.position LIMIT :scan"
                 ),
                 {"c": connector_id, "p": after, "scan": scan},

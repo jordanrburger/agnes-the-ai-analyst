@@ -140,7 +140,6 @@ def _event_data(
         return {
             "responder": responders.view(data.get("to_responder_id"), data.get("to_responder_kind"), report),
             "move": candidate["move"],
-            "reason": candidate["reason"],
         }
     if kind == "thread.requested":
         return _request_data(report)
