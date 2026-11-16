@@ -262,24 +262,42 @@ CROSS_SITE = {**TAB, "Sec-Fetch-Site": "cross-site"}
 
 
 def _sets_stay(response) -> bool:
-    return any(cookie.startswith(f"{STAY_COOKIE}=1;") for cookie in response.headers.get_list("set-cookie"))
+    return any(cookie.startswith(f"{STAY_COOKIE}=") for cookie in response.headers.get_list("set-cookie"))
 
 
-def test_staying_on_the_reader_lasts_the_browser_session(hosts, viewer_switch):
+def test_staying_on_the_reader_lasts_half_an_hour(hosts, viewer_switch):
     reader = _signed_in_reader(hosts, viewer_switch)
     hop = reader.get(f"/p/{SHARE}?reader=1", headers=TAB, follow_redirects=False)
     [cookie] = hop.headers.get_list("set-cookie")
-    assert cookie.startswith(f"{STAY_COOKIE}=1;")
-    assert "max-age" not in cookie.lower() and "expires" not in cookie.lower()
+    assert cookie.startswith(f"{STAY_COOKIE}=")
+    assert "max-age=1800" in cookie.lower()
 
 
-@pytest.mark.parametrize("suffix", ["", "/v/1", "/review", "/versions?format=html"])
-def test_staying_keeps_every_reader_page_and_renews_the_choice(hosts, viewer_switch, suffix):
+@pytest.mark.parametrize("path", ["", "/v/1", "/review", "/versions?format=html"])
+def test_staying_keeps_the_chosen_page_and_renews_the_choice(hosts, viewer_switch, path):
+    reader = _signed_in_reader(hosts, viewer_switch)
+    joiner = "&" if "?" in path else "?"
+    reader.get(f"/p/{SHARE}{path}{joiner}reader=1", headers=TAB, follow_redirects=False)
+    response = reader.get(f"/p/{SHARE}{path}", headers=CROSS_SITE, follow_redirects=False)
+    assert response.status_code == 200
+    [cookie] = [c for c in response.headers.get_list("set-cookie") if c.startswith(f"{STAY_COOKIE}=")]
+    assert "max-age=1800" in cookie.lower()
+
+
+def test_staying_on_the_artifact_link_does_not_keep_its_review(hosts, viewer_switch):
     reader = _signed_in_reader(hosts, viewer_switch)
     reader.get(f"/p/{SHARE}?reader=1", headers=TAB, follow_redirects=False)
-    response = reader.get(f"/p/{SHARE}{suffix}", headers=CROSS_SITE, follow_redirects=False)
-    assert response.status_code == 200
-    assert _sets_stay(response)
+    response = reader.get(f"/p/{SHARE}/review", headers=CROSS_SITE, follow_redirects=False)
+    assert response.status_code == 302
+
+
+@pytest.mark.parametrize("chosen", ["/review", "/v/1", "/pages/research"])
+def test_staying_on_one_reader_page_still_opens_the_artifact_link_in_the_viewer(hosts, viewer_switch, chosen):
+    reader = _signed_in_reader(hosts, viewer_switch)
+    reader.get(f"/p/{SHARE}{chosen}?reader=1", headers=TAB, follow_redirects=False)
+    response = reader.get(f"/p/{SHARE}", headers=CROSS_SITE, follow_redirects=False)
+    assert response.status_code == 302
+    assert response.headers["location"] == f"{MAIN_URL}/artifacts/{ID}"
 
 
 def test_staying_on_one_artifact_does_not_keep_another(hosts, viewer_switch):

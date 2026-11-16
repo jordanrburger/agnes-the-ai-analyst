@@ -2650,11 +2650,19 @@ def _space_tail(ctx: ReaderContext, *, parent: dict | None, home: dict | None) -
 
 
 def _staying(request: Request, share_id: str) -> bool:
-    return bool(request.cookies.get(cookie_name(request, viewer_links.stay_cookie(share_id))))
+    chosen = request.cookies.get(cookie_name(request, viewer_links.stay_cookie(share_id)))
+    return chosen == viewer_links.stay_mark(viewer_links.reader_path(request))
 
 
 def _keep_stay(response: Response, request: Request, share_id: str) -> None:
-    set_reader_cookie(response, request, viewer_links.stay_cookie(share_id), "1", httponly=True)
+    set_reader_cookie(
+        response,
+        request,
+        viewer_links.stay_cookie(share_id),
+        viewer_links.stay_mark(viewer_links.reader_path(request)),
+        max_age=viewer_links.STAY_COOKIE_MAX_AGE,
+        httponly=True,
+    )
 
 
 def _keeps_stay(func):

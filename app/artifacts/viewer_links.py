@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -14,6 +15,7 @@ ANCHOR_COOKIE = "pub_anchor"
 MEMBER_COOKIE = "pub_member"
 MEMBER_COOKIE_MAX_AGE = 180 * 24 * 3600
 STAY_COOKIE_PREFIX = "pub_stay_"
+STAY_COOKIE_MAX_AGE = 30 * 60
 
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 _ANCHOR_RE = re.compile(
@@ -119,6 +121,14 @@ def stay_cookie(share_id: str) -> str:
     return STAY_COOKIE_PREFIX + share_id
 
 
+def stay_mark(path: str) -> str:
+    return hashlib.sha256(path.encode("utf-8")).hexdigest()[:24]
+
+
+def reader_path(request: Request) -> str:
+    return str(request.scope.get("agnes_artifacts_original_path") or request.url.path)
+
+
 def printing_once(request: Request) -> bool:
     return request.query_params.get(STAY) == ONCE
 
@@ -129,8 +139,7 @@ def moving_inside_reader(request: Request) -> bool:
 
 def without_stay(request: Request) -> str:
     query = [(k, v) for k, v in request.query_params.multi_items() if k != STAY]
-    path = request.scope.get("agnes_artifacts_original_path") or request.url.path
-    return path + (f"?{urlencode(query)}" if query else "")
+    return reader_path(request) + (f"?{urlencode(query)}" if query else "")
 
 
 def opened_in_tab(request: Request, *, strict: bool = False) -> bool:
