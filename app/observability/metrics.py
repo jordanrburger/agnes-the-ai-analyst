@@ -786,10 +786,10 @@ class _SharePointSyncCollector:
             _connection_gauge(
                 "agnes_sharepoint_acl_stale_seconds",
                 "Seconds since the least recently read managed drive of a SharePoint connection read its "
-                "permission changes, or since its permission walk when it never read them. Global value: use "
+                "permission changes, or since its last successful permission walk when it never read them. Global value: use "
                 "max(), never sum().",
                 _oldest_sync_age_by_connection(
-                    [{**d, "acl_read_at": d.get("acl_read_at") or d.get("walk_finished_at")} for d in drives],
+                    [{**d, "acl_read_at": d.get("acl_read_at") or d.get("delta_synced_at")} for d in drives],
                     "acl_read_at",
                     now,
                 ),
