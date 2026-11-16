@@ -7614,7 +7614,7 @@ agnes artifact trash <id>
 agnes artifact restore <id>
 agnes artifact purge <id> --yes
 
-agnes artifact data <id> [--refresh]
+agnes artifact data <id> [--refresh] [--json]           # --json: every snapshot's rows too
 agnes artifact data-settings <id> [--mode none|shared|viewer] [--identity <user-id>] \
     [--cadence N] [--remote/--no-remote]
 agnes artifact create ... --queries q.json [--mode none|shared|viewer] [--identity <user-id>] \

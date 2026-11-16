@@ -2931,12 +2931,13 @@ def purge(
 def data(
     artifact_id: str = _ARTIFACT_REF,
     refresh: bool = typer.Option(False, "--refresh", help="Enqueue a refresh first, then show the manifest"),
-    as_json: bool = typer.Option(False, "--json"),
+    as_json: bool = typer.Option(False, "--json", help="Print the full body, every snapshot's rows included"),
 ):
     """Show an artifact's live data and its current snapshots.
 
-    Show the artifact's live-data manifest and current snapshots
+    List each query's refresh time, row count and verification
     (`shared` mode only — `viewer` snapshots belong to one reader).
+    --json prints the manifest and the snapshots with their rows.
     Pass --refresh to enqueue a refresh (manager-only) first.
     """
     if refresh:
@@ -2944,7 +2945,7 @@ def data(
         if resp.status_code != 202:
             _fail(resp, ref=artifact_id)
         typer.echo(f"refresh queued: job_id={resp.json().get('job_id')}", err=True)
-    resp = api_get(f"{_BASE}/{artifact_id}/data")
+    resp = api_get(f"{_BASE}/{artifact_id}/data", params=None if as_json else {"rows": "false"})
     if resp.status_code != 200:
         _fail(resp, ref=artifact_id)
     body = resp.json()

@@ -2428,6 +2428,10 @@ def get_data(
     request: Request = None,  # type: ignore[assignment]
     ctx: Any = Depends(_require_read),
     svc: Any = Depends(_service),
+    rows: bool = Query(
+        default=True,
+        description="false: each snapshot without its rows (refresh time, row count, verification only).",
+    ),
 ) -> dict:
     """Manifest + current snapshots for scripts (CLI/MCP), main-origin —
     the reader-host counterpart lives under ``/_pub/p/{share_id}/data``.
@@ -2469,7 +2473,7 @@ def get_data(
         for entry in manifest["queries"]:
             entry["sql"] = sql_by_name.get(entry["name"])
     snapshots = {
-        entry["name"]: live.snapshot(pub, entry["name"])
+        entry["name"]: live.snapshot(pub, entry["name"], include_rows=rows)
         for entry in manifest["queries"]
         if pub.get("data_mode") == "shared"
     }
