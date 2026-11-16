@@ -1453,9 +1453,9 @@ def test_the_runs_summary_counts_executed_steps_and_cost_once_per_root(svc, pg_e
     )
     assert summary["runs"] == 3
     assert summary["steps_executed"] == 4
-    assert summary["total_usd"] == "1.875"
-    assert summary["average_usd"] == "0.625"
-    assert summary["includes_reserved"] is True and summary["has_runs"] is True
+    assert summary["total_usd"] == "0.5"
+    assert summary["average_usd"] == "0.166667"
+    assert summary["cost_final"] is False and summary["has_runs"] is True
     assert idle["id"]
 
     only_idle = console.runs_summary(

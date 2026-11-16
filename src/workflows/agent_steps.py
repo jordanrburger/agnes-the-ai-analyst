@@ -414,7 +414,7 @@ class AgentStepExecutor:
             return StepWaiting("agent_run", agent_run_id=run_id)
         result = (job.get("payload_json") or {}).get("result") or {}
         reservation = self._reservation(ctx)
-        spend = final_spend(self._run_row(run_id), Decimal(str(reservation["reserved_usd"]))) if reservation else None
+        spend = final_spend(self._run_row(run_id)) if reservation else None
         self._settle(ctx, reservation, spend)
         if status == "done":
             refusal = step_refusal(self._run_row(run_id))
@@ -506,7 +506,7 @@ def step_refusal(run: Mapping[str, Any] | None) -> str | None:
     return str(refusal.get("tool") or refusal.get("code") or "unknown tool")
 
 
-def final_spend(run: Mapping[str, Any] | None, reserved: Decimal) -> Decimal | None:
+def final_spend(run: Mapping[str, Any] | None) -> Decimal | None:
     if not run or run.get("status") not in TERMINAL_RUN_STATUSES:
         return None
     if run.get("cancel_requested_at") is not None and run.get("cancel_confirmed_at") is None:
@@ -514,22 +514,18 @@ def final_spend(run: Mapping[str, Any] | None, reserved: Decimal) -> Decimal | N
     session_id = run.get("session_id")
     if not session_id:
         return Decimal(0)
-    figures = [reserved]
-    try:
-        from app.api.broker_agent_policy import shared_session_spend_usd
+    from app.api.broker_agent_policy import shared_session_spend_usd
+    from src.repositories import llm_calls_repo
 
+    try:
         counter = shared_session_spend_usd(str(session_id))
-        if counter is not None:
-            figures.append(Decimal(str(counter)))
+        ledger = llm_calls_repo().session_cost_usd(str(session_id))
     except Exception:
-        logger.warning("workflow step: the spend counter of session %s could not be read", session_id, exc_info=True)
-    try:
-        from src.repositories import llm_calls_repo
-
-        figures.append(Decimal(str(llm_calls_repo().session_cost_usd(str(session_id)))))
-    except Exception:
-        logger.warning("workflow step: the ledger of session %s could not be read", session_id, exc_info=True)
-    return max(figures)
+        logger.warning("workflow step: the spend of session %s could not be read", session_id, exc_info=True)
+        return None
+    if counter is None:
+        return None
+    return max(Decimal(str(counter)), Decimal(str(ledger)))
 
 
 def reconcile_unknown_costs(root_run_id: str, settle: Callable[[str, Decimal], Any]) -> int:
@@ -538,7 +534,7 @@ def reconcile_unknown_costs(root_run_id: str, settle: Callable[[str, Decimal], A
     settled = 0
     for reservation in workflow_engine_repo().unknown_step_reservations(root_run_id):
         run = agent_runs_repo().get(agent_run_id_for(marker_key(root_run_id, reservation["invocation_id"])))
-        spend = final_spend(run, Decimal(str(reservation["reserved_usd"])))
+        spend = final_spend(run)
         if spend is None:
             continue
         settle(reservation["id"], spend)
@@ -562,15 +558,14 @@ def reconcile_due_reservations(
     for reservation in repo.unknown_step_reservations_due(limit):
         checked.append(reservation["id"])
         try:
-            reserved = Decimal(str(reservation["reserved_usd"]))
             key = marker_key(reservation["root_run_id"], reservation["invocation_id"])
             run = agent_runs_repo().get(agent_run_id_for(key))
             if run is None:
                 if current - reservation["created_at"] >= MISSING_RUN_GRACE:
-                    settle(reservation["id"], reserved)
+                    settle(reservation["id"], Decimal(0))
                     settled += 1
                 continue
-            spend = final_spend(run, reserved)
+            spend = final_spend(run)
             if spend is None:
                 continue
             settle(reservation["id"], spend)

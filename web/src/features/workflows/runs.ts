@@ -10,7 +10,7 @@ import { humanize } from './present'
 import type {
   NextSchedule,
   RunActivity,
-  RunBudget,
+  RunCost,
   RunConsole,
   RunInvocation,
   RunsSummary,
@@ -265,7 +265,11 @@ export function money(value: string): string {
   return formatUsd(amount, amount > 0 && amount < 1 ? 4 : 2)
 }
 
-const RESERVED_NOTE = 'includes money set aside'
+const NOT_FINAL = 'so far'
+
+function costValue(usd: string, final: boolean): string {
+  return final ? money(usd) : `${money(usd)} ${NOT_FINAL}`
+}
 
 export function summaryFacts(summary: RunsSummary): StripFact[] {
   return [
@@ -273,30 +277,25 @@ export function summaryFacts(summary: RunsSummary): StripFact[] {
     { label: 'Steps run', value: String(summary.steps_executed) },
     {
       label: 'Total cost',
-      value: summary.includes_reserved
-        ? `${money(summary.total_usd)} · ${RESERVED_NOTE}`
-        : money(summary.total_usd),
-      hint: summary.includes_reserved
-        ? 'The cost of the runs started in this period. Includes money set aside for steps that are still running or whose outcome is not known yet.'
-        : 'The cost of the runs started in this period.',
+      value: costValue(summary.total_usd, summary.cost_final),
+      hint: summary.cost_final
+        ? 'What the runs started in this period cost.'
+        : 'What the runs started in this period have cost so far. A step that is still running, or whose cost is not known yet, is added once its cost is known.',
     },
     {
       label: 'Average per run',
-      value:
-        summary.average_usd == null
-          ? '—'
-          : summary.includes_reserved
-            ? `${money(summary.average_usd)} · ${RESERVED_NOTE}`
-            : money(summary.average_usd),
+      value: summary.average_usd == null ? '—' : costValue(summary.average_usd, summary.cost_final),
     },
   ]
 }
 
-export function budgetText(budget: RunBudget | null | undefined): string | null {
-  if (!budget) return null
-  return budget.includes_reserved
-    ? `Budget accounted ${money(budget.accounted_usd)}, of which ${money(budget.reserved_usd)} is reserved and not yet final`
-    : `Budget accounted ${money(budget.accounted_usd)}`
+export function costFact(cost: RunCost | null | undefined): string | null {
+  return cost ? costValue(cost.usd, cost.final) : null
+}
+
+export function costText(cost: RunCost | null | undefined): string | null {
+  const value = costFact(cost)
+  return value ? `Cost ${value}` : null
 }
 
 export function scheduleNote(schedule: NextSchedule | null | undefined): string | null {

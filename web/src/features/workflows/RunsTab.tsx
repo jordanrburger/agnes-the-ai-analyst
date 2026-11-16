@@ -39,7 +39,7 @@ import {
   type RunFilters,
 } from './runsFilter'
 import {
-  budgetText,
+  costText,
   modeLabel,
   runElapsed,
   runRowNote,
@@ -223,7 +223,7 @@ export function RunsTab({
       tone: mark.tone,
       title: modeLabel(run),
       context: startedBy(run),
-      detail: [runRowNote(run), runElapsed(run, now), budgetText(run.budget)]
+      detail: [runRowNote(run), runElapsed(run, now), costText(run.cost)]
         .filter(Boolean)
         .join(' · '),
       when: dateTime(run.started_at ?? run.created_at),

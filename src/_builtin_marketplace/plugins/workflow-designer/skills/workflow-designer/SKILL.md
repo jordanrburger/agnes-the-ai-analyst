@@ -164,11 +164,13 @@ Ask whether to save it. Apply their changes and validate again.
 ## Size the budget
 
 Every agent step gets an explicit `budget.usd` sized to the work; a short
-write-up is typically 0.25 to 0.50 USD as a starting choice. A step is counted
-at its bound, not at what it actually spent, and a redo round counts again. The
-workflow `budget.usd` must cover one pass plus every redo round, so show the
-arithmetic to the user (for example 0.50 USD x 4 drafts = 2 USD before
-retries). Never say a cap is plenty without it.
+write-up is typically 0.25 to 0.50 USD as a starting choice. A run is charged
+what its steps really spend, but a step starts only while its whole bound still
+fits in the workflow budget on top of what the run has already spent, and a
+redo round needs it free again. Size the workflow `budget.usd` for one pass plus
+every redo round as if each step used its whole bound, and show the arithmetic
+to the user (for example 0.50 USD x 4 drafts = 2 USD before retries); say the
+run usually costs much less. Never say a cap is plenty without it.
 
 ## Save a version
 

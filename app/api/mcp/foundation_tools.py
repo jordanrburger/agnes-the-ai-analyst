@@ -19801,7 +19801,7 @@ def register_foundation_tools(
             status:      Only runs in these groups: ``running``, ``needs_you``, ``failed``, ``stopped``, ``finished``.
             mode:        ``live`` or ``test``; omitted: both.
 
-        Returns ``runs``, ``steps_executed``, ``total_usd``, ``average_usd`` (null without runs), ``includes_reserved`` and ``has_runs``.
+        Returns ``runs``, ``steps_executed``, ``total_usd`` and ``average_usd`` (what the runs cost, settled; average null without runs), ``cost_final`` (false while a step is still running or its cost is not known yet) and ``has_runs``.
         Mirrors ``GET /api/workflows/{id}/runs/summary`` and ``agnes workflow runs-summary``.
         """
         artifact_id = await _artifact_id(artifact_id)

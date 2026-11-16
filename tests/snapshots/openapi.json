@@ -115191,34 +115191,6 @@
         "title": "RuleListOut",
         "type": "object"
       },
-      "RunBudgetOut": {
-        "properties": {
-          "accounted_usd": {
-            "title": "Accounted Usd",
-            "type": "string"
-          },
-          "includes_reserved": {
-            "title": "Includes Reserved",
-            "type": "boolean"
-          },
-          "reserved_usd": {
-            "title": "Reserved Usd",
-            "type": "string"
-          },
-          "settled_usd": {
-            "title": "Settled Usd",
-            "type": "string"
-          }
-        },
-        "required": [
-          "accounted_usd",
-          "settled_usd",
-          "reserved_usd",
-          "includes_reserved"
-        ],
-        "title": "RunBudgetOut",
-        "type": "object"
-      },
       "RunCard": {
         "properties": {
           "background_updates": {
@@ -115693,8 +115665,8 @@
             "title": "Blocked Checks",
             "type": "array"
           },
-          "budget": {
-            "$ref": "#/components/schemas/RunBudgetOut"
+          "cost": {
+            "$ref": "#/components/schemas/RunCostOut"
           },
           "definition": {
             "anyOf": [
@@ -115748,7 +115720,7 @@
         "required": [
           "progress",
           "activity",
-          "budget"
+          "cost"
         ],
         "title": "RunConsoleDetailOut",
         "type": "object"
@@ -115763,16 +115735,6 @@
             "title": "Artifact Id",
             "type": "string"
           },
-          "budget": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/RunBudgetOut"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "cancel_requested_at": {
             "anyOf": [
               {
@@ -115784,6 +115746,16 @@
               }
             ],
             "title": "Cancel Requested At"
+          },
+          "cost": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunCostOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "created": {
             "anyOf": [
@@ -116001,6 +115973,26 @@
           "corpus"
         ],
         "title": "RunCorpusDetail",
+        "type": "object"
+      },
+      "RunCostOut": {
+        "properties": {
+          "final": {
+            "description": "False while a step is still running or its cost is not known yet; the amount can still grow.",
+            "title": "Final",
+            "type": "boolean"
+          },
+          "usd": {
+            "description": "What the run has cost so far: the settled cost of its steps and nested runs.",
+            "title": "Usd",
+            "type": "string"
+          }
+        },
+        "required": [
+          "usd",
+          "final"
+        ],
+        "title": "RunCostOut",
         "type": "object"
       },
       "RunDetailConsoleOut": {
@@ -117207,12 +117199,12 @@
             ],
             "title": "Average Usd"
           },
-          "has_runs": {
-            "title": "Has Runs",
+          "cost_final": {
+            "title": "Cost Final",
             "type": "boolean"
           },
-          "includes_reserved": {
-            "title": "Includes Reserved",
+          "has_runs": {
+            "title": "Has Runs",
             "type": "boolean"
           },
           "runs": {
@@ -117242,7 +117234,7 @@
           "runs",
           "steps_executed",
           "total_usd",
-          "includes_reserved",
+          "cost_final",
           "has_runs",
           "since",
           "until"

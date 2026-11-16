@@ -523,7 +523,7 @@ def _has_approval(item: Any) -> bool:
     )
 
 
-def _rework_blocks(steps: list[Any], bounds: dict[str, Any], prefix: Any, found: list[tuple[str, dict, Any]]) -> Any:
+def _rework_blocks(steps: list[Any], found: list[tuple[str, dict]]) -> None:
     for item in steps:
         if not isinstance(item, dict):
             continue
@@ -531,30 +531,24 @@ def _rework_blocks(steps: list[Any], bounds: dict[str, Any], prefix: Any, found:
             if not isinstance(body, dict):
                 continue
             if isinstance(body.get("rework"), dict):
-                found.append((name, body["rework"], prefix))
-            if "agent" in body:
-                prefix = None if prefix is None or name not in bounds else prefix + bounds[name]
+                found.append((name, body["rework"]))
             if isinstance(body.get("do"), list):
-                prefix = _rework_blocks(body["do"], bounds, prefix, found)
+                _rework_blocks(body["do"], found)
             for case in body.get("switch") or []:
                 if not isinstance(case, dict):
                     continue
                 for key in ("do", "default"):
                     if isinstance(case.get(key), list):
-                        _rework_blocks(case[key], bounds, prefix, found)
+                        _rework_blocks(case[key], found)
             for branch_name, branch in (body.get("fork") or {}).items():
                 if isinstance(branch, dict):
-                    _rework_blocks([{branch_name: branch}], bounds, prefix, found)
-    return prefix
+                    _rework_blocks([{branch_name: branch}], found)
 
 
 class _RoundScan:
-    def __init__(self, bounds: dict[str, Any]) -> None:
-        self.bounds = bounds
-        self.total: Any = 0
+    def __init__(self) -> None:
         self.first: str | None = None
         self.stopped = False
-        self.unresolved = False
 
     def walk(self, steps: list[Any]) -> None:
         for item in steps:
@@ -568,16 +562,9 @@ class _RoundScan:
                 if not isinstance(body, dict):
                     continue
                 if "agent" in body:
-                    if name not in self.bounds:
-                        self.unresolved = True
-                        self.stopped = True
-                        return
-                    self.first = self.first or name
-                    self.total += self.bounds[name]
-                    if _has_approval({name: {k: v for k, v in body.items() if k != "do"}}):
-                        self.stopped = True
-                        return
-                    continue
+                    self.first = name
+                    self.stopped = True
+                    return
                 if isinstance(body.get("do"), list):
                     self.walk(body["do"])
                     continue
@@ -594,39 +581,32 @@ def _redo_budget_checks(run: _Run, definition: dict[str, Any], snapshot: dict[st
     except (InvalidOperation, ValueError):
         return
     bounds = _agent_bounds(definition, snapshot)
-    blocks: list[tuple[str, dict, Any]] = []
-    _rework_blocks(list(definition.get("do") or []), bounds, Decimal(0), blocks)
-    for block_name, block, prefix in blocks:
-        if prefix is None:
-            continue
-        scan = _RoundScan(bounds)
+    blocks: list[tuple[str, dict]] = []
+    _rework_blocks(list(definition.get("do") or []), blocks)
+    for block_name, block in blocks:
+        scan = _RoundScan()
         scan.walk(block.get("do") or [])
-        if scan.unresolved or scan.first is None:
-            continue
         first_agent = scan.first
-        needed = prefix + scan.total + bounds[first_agent]
-        if needed > cap:
+        if first_agent is None or first_agent not in bounds:
+            continue
+        bound = bounds[first_agent]
+        if cap <= bound:
             run.red(
                 "budget_redo_unfundable",
-                f"If you send the text back, the workflow cannot afford to rewrite it: each {first_agent} sets aside "
-                f"{bounds[first_agent]} USD and the budget is {cap} USD. The check counts the steps before the "
-                f"rework block, the first round and one more run of {first_agent}; it needs at least {needed} USD "
-                f"and ignores max_repeats and retries",
+                f"If you send the text back, the workflow cannot afford to rewrite it: {first_agent} can start only "
+                f"while its whole bound of {bound} USD still fits in the budget on top of what the run has already "
+                f"spent, the first round always spends something, and the budget is {cap} USD",
                 path=f"do.{block_name}.rework",
                 subject=first_agent,
-                fix=fixes.designer_fix(
-                    _redo_budget_fix(first_agent, cap, needed, bounds[first_agent]), workflow_id=run.artifact_id
-                ),
+                fix=fixes.designer_fix(_redo_budget_fix(first_agent, cap, bound), workflow_id=run.artifact_id),
             )
 
 
-def _redo_budget_fix(step: str, cap: Any, needed: Any, bound: Any) -> str:
-    raise_cap = f"raise the workflow budget to at least {_usd(needed)} USD"
-    step_max = (cap - needed + 2 * bound) / 2
-    if step_max <= 0:
-        return raise_cap
+def _redo_budget_fix(step: str, cap: Any, bound: Any) -> str:
+    half = cap / 2
     return (
-        f"set step {step}'s budget to at most {_usd(step_max)} USD (budget: {{usd: {_usd(step_max)}}}) or {raise_cap}"
+        f"set step {step}'s budget below the workflow budget, leaving room for what the steps before the rewrite "
+        f"spend (for example budget: {{usd: {_usd(half)}}}), or raise the workflow budget above {_usd(bound)} USD"
     )
 
 
