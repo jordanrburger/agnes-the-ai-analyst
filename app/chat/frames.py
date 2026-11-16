@@ -154,6 +154,7 @@ class ToolCallFrame(_TurnStamped):
     args: dict[str, JsonValue]
     emitted_at: float | None = None
     approval: ApprovalResolution | None = None
+    approval_action: str | None = None
 
 
 class ToolResultFrame(_TurnStamped):
