@@ -109,6 +109,7 @@ def requeue_now_checkable(limit: int, *, max_evaluations: int) -> list[str]:
             max_evaluations=max_evaluations,
             reader=MemoryReader.organisation(),
             target_kinds=kinds,
+            uncounted_reasons=AUDIENCE_REASONS,
         )
         if row["status"] == STATUS_UNVERIFIED
     ]

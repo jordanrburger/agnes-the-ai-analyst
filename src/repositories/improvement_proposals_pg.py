@@ -1465,6 +1465,7 @@ class ImprovementProposalsPgRepository:
         reader: MemoryReader,
         target_kinds: Collection[str] = CHECKED_TARGET_KINDS,
         recovering: bool = False,
+        uncounted_reasons: Collection[str] = (),
     ) -> list[dict]:
         reader.require_organisation()
         proposals = self._proposals
@@ -1477,9 +1478,10 @@ class ImprovementProposalsPgRepository:
             .limit(1)
             .scalar_subquery()
         )
+        skipped = {*uncounted_reasons, *((waiting_reason,) if recovering else ())}
         counted = (
-            sa.and_(own, sa.or_(evaluations.c.reason.is_(None), evaluations.c.reason != waiting_reason))
-            if recovering
+            sa.and_(own, sa.or_(evaluations.c.reason.is_(None), evaluations.c.reason.not_in(sorted(skipped))))
+            if skipped
             else own
         )
         evaluated = sa.select(sa.func.count()).select_from(evaluations).where(counted).scalar_subquery()
