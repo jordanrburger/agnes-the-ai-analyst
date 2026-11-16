@@ -44,12 +44,22 @@ def test_text_outside_ordinary_text_nodes_is_never_matched():
         "<textarea>Target</textarea>": "not_editable_here",
         "<template><p>Target</p></template>": "not_editable_here",
         "<noscript>Target</noscript>": "not_editable_here",
+        '<select name="plan"><option>Target</option></select>': "not_editable_here",
+        "<select><optgroup label=g><option>Basic<option>Target</select>": "not_editable_here",
+        "<datalist><option>Target</option></datalist>": "not_editable_here",
+        "<button>Target</button>": "not_editable_here",
         '<img alt="Target">': "not_editable_here",
         "<p>Tar<b>get</b></p>": "crosses_markup",
     }
     for markup, reason in places.items():
         refused = _refused(f"<html><body>{markup}<p>other</p></body></html>", [("Target", "Changed")])
         assert (refused.code, refused.extra["reason"]) == ("text_not_found", reason), markup
+
+
+def test_text_after_a_closed_form_control_stays_editable():
+    document = "<select><option>Basic<option>Pro</select><p>Target</p>"
+
+    assert _plan(document, None, [("Target", "Changed")]).html == document.replace("Target", "Changed")
 
 
 def test_repeated_text_is_refused_with_context_and_overlapping_replacements_are_refused():

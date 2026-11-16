@@ -38,12 +38,9 @@ def _repo() -> Any:
 
 
 def _require_available() -> None:
-    from src.repositories import use_pg
-
     if not enabled():
         raise RenderRefused(404, "render_disabled", "rendering is off on this instance")
-    if not use_pg():
-        raise RenderRefused(503, "render_requires_postgres", "rendering needs the Postgres app-state backend")
+    _repo()
 
 
 def _readable_artifact(user: Any, ref: str) -> tuple[dict, str]:
@@ -58,6 +55,13 @@ def _readable_artifact(user: Any, ref: str) -> tuple[dict, str]:
     if artifact.get("status") == "trashed":
         raise RenderRefused(404, "artifact_not_found")
     return artifact, level
+
+
+def _newest_live(artifact_id: str) -> int:
+    from src.repositories import artifacts_repo
+
+    numbers = [int(row["number"]) for row in artifacts_repo().list_versions(artifact_id, states=("live",))]
+    return max(numbers) if numbers else 0
 
 
 def _reader_host() -> str:
@@ -89,6 +93,8 @@ def submit(
     cfg = settings()
     if bool(url) == bool(artifact_id):
         raise RenderRefused(422, "invalid_render_target", "give exactly one of url or artifact_id")
+    if url and version is not None:
+        raise RenderRefused(422, "invalid_render_target", "version applies to an artifact, not to a url")
     shapes = parse_viewports(viewports, limit=MAX_VIEWPORTS)
     scheme = (color_scheme or "light").strip().lower()
     if scheme not in ("light", "dark"):
@@ -101,7 +107,13 @@ def submit(
         "caller_key": render_principal.caller_key(user),
         "user_id": human_id(user),
         "principal": render_principal.snapshot(user),
-        "config": {"viewports": shapes, "wait_ms": wait, "color_scheme": scheme, "full_page": bool(full_page)},
+        "config": {
+            "viewports": shapes,
+            "wait_ms": wait,
+            "color_scheme": scheme,
+            "full_page": bool(full_page),
+            **({"ref": str(artifact_id)} if artifact_id else {}),
+        },
         "retention_s": cfg.retention_minutes * 60,
     }
     if url:
@@ -113,7 +125,7 @@ def submit(
 
         _reader_host()
         artifact, _level = _readable_artifact(user, str(artifact_id))
-        number = int(version) if version is not None else int(artifact.get("head_version") or 0)
+        number = int(version) if version is not None else _newest_live(str(artifact["id"]))
         row = artifacts_repo().get_version(str(artifact["id"]), number) if number > 0 else None
         if row is None or row.get("state") != "live":
             raise RenderRefused(404, "version_not_found")
@@ -199,6 +211,7 @@ def _has_findings(item: dict[str, Any]) -> bool:
         or item.get("page_errors")
         or item.get("failed_requests")
         or item.get("timed_out")
+        or item.get("horizontal_overflow")
         or not item.get("ready")
         or item.get("skipped")
         or (isinstance(status, int) and status >= 400)
@@ -252,7 +265,7 @@ def execute(job: dict[str, Any]) -> str:
                 "allow_hosts": list(plan.allow_hosts),
                 "allow_ports": list(plan.allow_ports) if plan.allow_ports is not None else None,
                 "block_private": plan.block_private,
-                "wait_ms": int(config.get("wait_ms") or DEFAULT_WAIT_MS),
+                "wait_ms": DEFAULT_WAIT_MS if config.get("wait_ms") is None else int(config["wait_ms"]),
                 "timeout_s": cfg.timeout_seconds,
                 "color_scheme": config.get("color_scheme") or "light",
                 "full_page": bool(config.get("full_page")),
@@ -298,16 +311,15 @@ def _expired(job: dict[str, Any]) -> bool:
 
 
 def job_for_caller(user: Any, job_id: str) -> dict[str, Any]:
-    from src.repositories import use_pg
-
-    if not use_pg():
-        raise RenderRefused(404, "render_not_found")
     repo = _repo()
     job = repo.get(str(job_id)) if job_id else None
     if job is None or job.get("caller_key") != render_principal.caller_key(user) or _expired(job):
         raise RenderRefused(404, "render_not_found")
     if job.get("target_kind") == "artifact":
-        _readable_artifact(user, str(job["artifact_id"]))
+        ref = str((job.get("config") or {}).get("ref") or job["artifact_id"])
+        artifact, _level = _readable_artifact(user, ref)
+        if str(artifact["id"]) != str(job["artifact_id"]):
+            raise RenderRefused(404, "artifact_not_found")
     if job.get("status") == "queued" and not enabled():
         repo.cancel_one_queued(str(job["id"]), "cancelled_switch_off")
         job = repo.get(str(job["id"])) or job

@@ -105,6 +105,24 @@ def redeem(token: str, *, share_id: str, number: int, host: str) -> RedeemedGran
     return RedeemedGrant(artifact=artifact, user=user, level=level, job_id=job_id)
 
 
+def binding_level(job_id: str, subject: str, artifact: dict) -> str | None:
+    from src.repositories import render_jobs_repo
+
+    if not job_id or not subject:
+        return None
+    try:
+        jobs = render_jobs_repo()
+        if not jobs.running_for(job_id, subject):
+            return None
+        job = jobs.get(job_id)
+        if job is None or str(job.get("user_id")) != subject:
+            return None
+        access = job_level(job, artifact)
+    except Exception:  # noqa: BLE001
+        return None
+    return access[1] if access else None
+
+
 def binding_holds(job_id: str, subject: str) -> bool:
     from src.repositories import artifacts_repo, render_jobs_repo
 

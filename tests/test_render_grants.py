@@ -186,3 +186,45 @@ def test_the_principal_snapshot_round_trips_and_current_authority_narrows_it(wor
     assert render_principal.restore(render_principal.snapshot(agent)) == agent
     assert render_principal.current(render_principal.snapshot(agent)).intersection == {"artifact": frozenset({"art_2"})}
     assert render_principal.caller_key(agent) != render_principal.caller_key(PERSON)
+
+
+def test_render_bound_media_follow_the_agent_authority_not_the_persons(world, monkeypatch):
+    from app.artifacts import asset_delivery
+
+    _mint(world, _agent({ARTIFACT["id"]}))
+    world["state"]["person_level"] = None
+    world["artifacts"].artifact.update({"share_generation": 0, "password_epoch": 0})
+    sha = "f" * 64
+    claims = {
+        "art": ARTIFACT["id"],
+        "h": sha,
+        "gen": 0,
+        "sub": "person1",
+        "bnd": {"sb": "render", "job": world["jobs"].job["id"]},
+        "pep": 0,
+        "pg": "home",
+        "rev": 1,
+    }
+
+    class _Assets:
+        def readable(self, artifact_id, digest, *, page_id, revision):
+            return True
+
+    monkeypatch.setattr(asset_delivery, "read_asset_token", lambda token, host: dict(claims))
+    monkeypatch.setattr("app.artifacts.reader_auth._artifacts_host", lambda: HOST)
+    monkeypatch.setattr("src.repositories.artifact_assets_repo", lambda: _Assets())
+
+    assert asset_delivery._by_token(None, SHARE, sha, "token") is not None
+    world["state"]["live"] = {}
+    assert asset_delivery._by_token(None, SHARE, sha, "token") is None
+
+
+def test_a_render_binding_level_needs_the_same_person_and_a_running_job(world):
+    _mint(world, _agent({ARTIFACT["id"]}))
+    job_id = world["jobs"].job["id"]
+    artifact = world["artifacts"].artifact
+
+    assert grants.binding_level(job_id, "person1", artifact) == "read"
+    assert grants.binding_level(job_id, "someone_else", artifact) is None
+    world["jobs"].job["status"] = "done"
+    assert grants.binding_level(job_id, "person1", artifact) is None

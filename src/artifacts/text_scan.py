@@ -12,6 +12,7 @@ SEPARATOR = "\x00"
 _CHARREF = re.compile(r"&(#[0-9]+;?|#[xX][0-9a-fA-F]+;?|[^\t\n\f <&#;]{1,32};?)")
 _SKIPPED = _RAW_TEXT | {"noscript"}
 _REFUSED = frozenset({"plaintext"})
+_FORM_CONTROLS = frozenset({"select", "option", "optgroup", "datalist", "button"})
 _ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
 _C1 = {number: bytes([number]).decode("cp1252", errors="ignore") for number in range(0x80, 0xA0)}
 
@@ -174,10 +175,11 @@ def scan_text(text: str) -> TextScan:
     run = 0
     foreign: list[str] = []
     template = 0
+    controls: list[str] = []
 
     def emit(stop: int) -> None:
         nonlocal offset
-        if stop <= run or foreign or template:
+        if stop <= run or foreign or template or controls:
             return
         decoded, units = _decode(text, run, stop)
         nodes.append(TextNode(len(nodes), run, stop, decoded, offset, units, [unit.decoded_start for unit in units]))
@@ -234,6 +236,8 @@ def scan_text(text: str) -> TextScan:
                 del foreign[len(foreign) - 1 - foreign[::-1].index(name) :]
             elif name == "template" and template:
                 template -= 1
+            elif name in _FORM_CONTROLS and name in controls:
+                del controls[len(controls) - 1 - controls[::-1].index(name) :]
             cursor = run = end
             continue
         if not (following.isascii() and following.isalpha()):
@@ -261,5 +265,7 @@ def scan_text(text: str) -> TextScan:
             continue
         if name == "template":
             template += 1
+        elif name in _FORM_CONTROLS and not closed:
+            controls.append(name)
     emit(len(text))
     return TextScan(nodes, SEPARATOR.join(pieces))

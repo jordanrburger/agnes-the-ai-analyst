@@ -17433,7 +17433,7 @@ def register_foundation_tools(
 
         body: dict[str, Any] = {"full_page": bool(full_page)}
         if artifact_id:
-            body["artifact_id"] = await _artifact_id(artifact_id)
+            body["artifact_id"] = _artifact_ref_as_given(artifact_id)
         if version is not None:
             body["version"] = version
         if url:

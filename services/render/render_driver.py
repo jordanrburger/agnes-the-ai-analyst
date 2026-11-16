@@ -102,7 +102,13 @@ def render_one(browser, target: dict, spec: dict, deadline: float) -> dict:
         page.on("pageerror", on_page_error)
         page.on("requestfailed", on_failed)
         page.on("response", on_response)
-        budget_ms = max(1000, min(int(spec.get("wait_ms") or 15000), int((deadline - time.monotonic()) * 1000) - 3000))
+        budget_ms = max(
+            1000,
+            min(
+                15000 if spec.get("wait_ms") is None else int(spec["wait_ms"]),
+                int((deadline - time.monotonic()) * 1000) - 3000,
+            ),
+        )
         ready, timed_out, status = False, False, None
         try:
             response = page.goto(target["url"], wait_until="load", timeout=budget_ms)
@@ -179,7 +185,14 @@ def main() -> int:
             try:
                 for target in spec["targets"]:
                     if time.monotonic() > deadline - 3:
-                        results.append({"label": target["label"], "skipped": "deadline"})
+                        results.append(
+                            {
+                                "label": target["label"],
+                                "width": target["width"],
+                                "height": target["height"],
+                                "skipped": "deadline",
+                            }
+                        )
                         continue
                     results.append(render_one(browser, target, spec, deadline))
             finally:

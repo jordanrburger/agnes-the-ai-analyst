@@ -34,9 +34,9 @@ class RenderFailedRequestOut(BaseModel):
 
 
 class RenderViewportOut(BaseModel):
-    label: str
-    width: int
-    height: int
+    label: str = ""
+    width: int = 0
+    height: int = 0
     final_url: str | None = None
     http_status: int | None = None
     ready: bool = False
