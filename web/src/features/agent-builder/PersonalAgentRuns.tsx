@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
+import { useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
 import { AppLink, Note } from '../../patterns'
@@ -65,9 +66,14 @@ const linkText = (settings: AgentSettings): string =>
     : 'Change in Agent settings'
 
 export function PersonalAgentRuns({ state }: { state: PersonalAgentState }) {
+  const [dismissed, setDismissed] = useState(false)
   if (state.kind === 'failed')
-    return (
-      <Note tone="danger" actions={[{ label: 'Try again', onClick: state.retry }]}>
+    return dismissed ? null : (
+      <Note
+        tone="danger"
+        actions={[{ label: 'Try again', onClick: state.retry }]}
+        onDismiss={() => setDismissed(true)}
+      >
         Couldn't check whether this agent also runs on its own.
       </Note>
     )
