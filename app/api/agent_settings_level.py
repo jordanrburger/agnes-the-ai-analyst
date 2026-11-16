@@ -9,6 +9,8 @@ SWITCH = "settings_follow_approval_level"
 ASK_LEVEL = "ask_level"
 ALWAYS = "always"
 CRITICAL = "critical"
+BROWSER_ONLY = "browser_only"
+BROWSER_ONLY_FIELDS = ("triggers",)
 SCHEDULE_TERMS = ("schedule", "prompt")
 
 
@@ -89,6 +91,8 @@ def critical(values: dict[str, Any], current: dict[str, Any]) -> bool:
 def waits(values: dict[str, Any], current: dict[str, Any], level: str, is_critical: bool) -> str | None:
     if always_asks(values, current):
         return ALWAYS
+    if any(key in values for key in BROWSER_ONLY_FIELDS):
+        return BROWSER_ONLY
     if level == approval_level.EVERYTHING:
         return None
     if level == approval_level.EXCEPT_CRITICAL:
@@ -99,6 +103,8 @@ def waits(values: dict[str, Any], current: dict[str, Any], level: str, is_critic
 __all__ = [
     "ALWAYS",
     "ASK_LEVEL",
+    "BROWSER_ONLY",
+    "BROWSER_ONLY_FIELDS",
     "CRITICAL",
     "SWITCH",
     "always_asks",

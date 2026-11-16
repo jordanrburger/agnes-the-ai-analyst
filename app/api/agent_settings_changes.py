@@ -88,6 +88,7 @@ WAIT_REASONS = {
     level.ALWAYS: "This change always waits for you, whatever you let the agent do without asking.",
     level.CRITICAL: "This change lets the agent do more, so it waits for you unless you let this agent do everything "
     "without asking.",
+    level.BROWSER_ONLY: "A trigger's address and secret are shown only in your browser, so this change waits for you.",
 }
 LABELS = {
     "name": "Name",
@@ -659,7 +660,9 @@ def _record(
     human: bool,
     critical: bool,
     waits: str | None = None,
+    own_setup: str | None = None,
 ) -> dict[str, Any]:
+    marks = {"waits": waits, "own_setup": own_setup}
     row = agent_settings_changes_repo().create(
         max_pending=None if applied else MAX_PENDING_PER_AGENT,
         id=str(uuid.uuid4()),
@@ -669,7 +672,7 @@ def _record(
         status="applying" if applied else "pending",
         origin="person" if human else "agent",
         critical=critical,
-        patch={"values": values, **({"waits": waits} if waits else {})},
+        patch={"values": values, **{key: mark for key, mark in marks.items() if mark}},
         before=_before(values, current),
         expires_at=None if applied else datetime.now(UTC) + PROPOSAL_TTL,
     )
@@ -738,6 +741,7 @@ def propose_change(
     current: dict[str, Any],
     human: bool = False,
     waits: str | None = None,
+    own_setup: str | None = None,
 ) -> dict[str, Any]:
     return _record(
         agent=agent,
@@ -749,6 +753,7 @@ def propose_change(
         human=human,
         critical=is_critical(values, current),
         waits=waits,
+        own_setup=own_setup,
     )
 
 
@@ -838,7 +843,9 @@ def _apply_now(
     return applied
 
 
-def own_setup_proposal(session_id: str, agent: dict[str, Any], owner_id: str, values: dict[str, Any]) -> dict | None:
+def own_setup_proposal(
+    session_id: str, agent: dict[str, Any], owner_id: str, values: dict[str, Any], intent: str = "update"
+) -> dict | None:
     from src.agent_chat_setup.switch import enabled
 
     if not enabled():
@@ -858,7 +865,14 @@ def own_setup_proposal(session_id: str, agent: dict[str, Any], owner_id: str, va
     if waits is None:
         return None
     row = propose_change(
-        agent=agent, owner_id=owner_id, session_id=session_id, values=values, current=current, human=human, waits=waits
+        agent=agent,
+        owner_id=owner_id,
+        session_id=session_id,
+        values=values,
+        current=current,
+        human=human,
+        waits=waits,
+        own_setup=intent if level.enabled() else None,
     )
     return change_view(row, agent)
 
@@ -1204,6 +1218,19 @@ def confirm_settings_change(
         return _confirm_locked(_owned_change(change_id, user_id, reap=False), user_id, ctx)
 
 
+def _keep_own_version(agent: dict[str, Any], user_id: str, intent: str | None) -> tuple[dict, dict | None] | None:
+    from app.api.agent_self_settings import keep_previous_version
+
+    return keep_previous_version(agent, user_id, intent) if intent else None
+
+
+def _drop_own_version(agent: dict[str, Any], kept: tuple[dict, dict | None] | None) -> None:
+    from app.api.agent_self_settings import forget_saved_version
+
+    if kept is not None:
+        forget_saved_version(str(agent["id"]), kept)
+
+
 def _schedules_in_browser(row: dict[str, Any], request: Request, user: dict) -> None:
     if not level.enabled() or "schedules" not in row["patch"].get("values", {}):
         return
@@ -1226,10 +1253,12 @@ def _confirm_locked(row: dict[str, Any], user_id: str, ctx: Ctx) -> dict:
     if claimed is None:
         raise _err(409, "change_not_pending")
     values = claimed["patch"].get("values", {})
+    kept = _keep_own_version(agent, user_id, claimed["patch"].get("own_setup"))
     try:
         apply_or_restore(agent, values, claimed["before"], ctx)
     except Exception:
         repo.restore_status(change_id, "pending")
+        _drop_own_version(agent, kept)
         raise
     settled = {**claimed["patch"], "values": values}
     claimed = repo.transition(change_id, "applying", "applied", user_id, patch=settled) or claimed

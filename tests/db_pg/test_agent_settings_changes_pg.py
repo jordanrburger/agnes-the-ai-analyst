@@ -503,6 +503,7 @@ def test_the_always_ask_list_covers_sharing_with_everyone_and_removing_every_lim
     assert not level.always_asks({"sharing": []}, held)
     assert not level.always_asks({"unattended_tools": []}, held)
     assert not level.always_asks({"my_approval_level": "ask"}, {**held, "my_approval_level": "everything"})
+    assert level.waits({"triggers": {}}, held, "everything", True) == level.BROWSER_ONLY
 
 
 def test_changing_a_check_that_is_set_waits_for_the_owner(settings_world):
@@ -548,3 +549,33 @@ def test_an_instant_share_from_chat_needs_the_persons_own_agent(settings_world):
     assert share_request.grant(tool, args, GRANTEE, shared.id, world.agent_id) is None
     world.flags["settings_follow_approval_level"] = False
     assert share_request.grant(tool, args, GRANTEE, shared.id, world.agent_id) == share_request.GRANT_KEY
+
+
+def test_a_confirmed_own_setup_change_keeps_the_version_my_settings_undo_restores(settings_world):
+    from src.repositories import agent_settings_versions_repo, agents_repo
+
+    world = settings_world
+    agents_repo().update(world.agent_id, tone="friendly")
+    _at_level(world, "ask")
+    proposed = _chat(world, _live_turn(world), "patch", "/api/v1/own-settings", json={"tone": "formal"})
+    assert proposed.status_code == 202, proposed.text
+    confirmed = world.client.post(f"{PATH}/{proposed.json()['id']}/confirm", headers=_auth(world.owner))
+    assert confirmed.status_code == 200, confirmed.text
+    assert _agent(world)["tone"] == "formal"
+    assert agent_settings_versions_repo().get_latest(world.agent_id)["snapshot"]["tone"] == "friendly"
+
+
+def test_own_setup_keeps_the_check_line_and_a_routine_delete_follows_the_level(settings_world):
+    from src.repositories import agent_schedules_repo
+
+    world = settings_world
+    _at_level(world, "everything")
+    _chat(world, _live_turn(world), "post", PATH, json={"patch": {"check_before": "deletes", "schedules": [SCHEDULE]}})
+    _at_level(world, "except_critical")
+    rewritten = _chat(world, _live_turn(world), "patch", "/api/v1/own-settings", json={"instructions": "Be brief."})
+    assert rewritten.status_code == 200, rewritten.text
+    assert "deleting anything" in _agent(world)["system_prompt"]
+    _at_level(world, "ask")
+    deleting = _chat(world, _live_turn(world), "delete", "/api/v1/own-schedules/Morning")
+    assert deleting.status_code == 202 and deleting.json()["status"] == "pending"
+    assert [row["name"] for row in agent_schedules_repo().list_for_agent(world.agent_id)] == ["Morning"]

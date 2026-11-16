@@ -9,6 +9,7 @@ const TOOLS = new Set([
   'my_settings_update',
   'my_settings_undo',
   'my_schedule_set',
+  'my_schedule_delete',
 ])
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>

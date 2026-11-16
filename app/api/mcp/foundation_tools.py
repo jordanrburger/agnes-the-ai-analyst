@@ -5305,7 +5305,7 @@ def register_foundation_tools(
 
     @tool(read_only=False, destructive=True, idempotent=True)
     async def my_schedule_delete(name: str) -> dict:
-        """Delete one schedule of the agent you are running as, by name. Deleting a name that does not exist is harmless. Works only inside a live session of the agent's owner. Runs without a prompt.
+        """Delete one schedule of the agent you are running as, by name. Deleting a name that does not exist is harmless. Works only inside a live session of the agent's owner. It may instead return `status: pending`, a proposal the owner confirms on a card, so do not claim it is done. Runs without a prompt.
 
         Args:
             name: The schedule's name, as `my_schedules_list` shows it.
@@ -5313,6 +5313,8 @@ def register_foundation_tools(
         Mirrors ``DELETE /api/v1/own-schedules/{name}``.
         """
         status, data = await _wallet_call("DELETE", f"/api/v1/own-schedules/{_path_segment(name)}")
+        if status == 202:
+            return data
         if status in (200, 204):
             return {"status": "deleted", "name": name}
         if status == 404:
