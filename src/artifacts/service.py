@@ -1651,6 +1651,7 @@ class ArtifactsService:
         manifest = self._validate_queries(queries, remote_allowed=bool(data_patch.get("remote_allowed")))
         sealed_actions = self._sealed_actions(self._normalize_actions(actions), manifest, actor)
 
+        supplied_id = artifact_id is not None
         artifact_id = artifact_id or ids.new_id()
         if data_patch:
             self._check_data_settings_gates(
@@ -1691,7 +1692,7 @@ class ArtifactsService:
                 actions=sealed_actions,
                 summary=summary,
                 keywords=keywords,
-                preassign_id=cover_key is not None,
+                preassign_id=supplied_id or cover_key is not None,
                 publish_token=publish_token,
                 snapshot_cover=snapshot_cover,
                 in_version_txn=in_version_txn,
