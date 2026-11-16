@@ -380,7 +380,7 @@ function TitleLine({
         }
       : { href: ctx.detailsHref(row), onClick: toggleWhileSelecting(row, ctx) }
   return (
-    <div className="tw:flex tw:min-w-0 tw:items-center tw:gap-2">
+    <div className={`tw:flex tw:min-w-0 tw:gap-2 ${wrap ? 'tw:items-start' : 'tw:items-center'}`}>
       {lead}
       <a
         {...link}
@@ -1058,23 +1058,58 @@ function cardParts(row: ArtifactRowData, ctx: RowContext): { key: string; node: 
           },
         ]
       : []),
+  ]
+}
+
+function cardFacts(
+  row: ArtifactRowData,
+  ctx: RowContext,
+): { key: string; text: string; title?: string }[] {
+  const createdAt = row.effective_created_at ?? row.created_at
+  const access = accessShort(row)
+  return [
     ...(seen(ctx, 'created')
       ? [
           {
             key: 'created',
-            node: (
-              <span>{`Created ${dateText(row.effective_created_at ?? row.created_at, undefined, true).label.toLowerCase()}`}</span>
-            ),
+            text: `Created ${formatTimestamp(createdAt, { mode: 'absolute', dateOnly: true })}`,
+            title: formatExact(createdAt) || undefined,
           },
         ]
       : []),
-    ...(seen(ctx, 'opens') && row.opens_total !== null && row.opens_total !== undefined
-      ? [{ key: 'opens', node: <span>{opensText(row).label}</span> }]
+    ...(seen(ctx, 'opens')
+      ? [
+          {
+            key: 'opens',
+            text:
+              row.opens_total === null || row.opens_total === undefined
+                ? 'Opens not shown'
+                : opensText(row).label,
+            title: opensText(row).title,
+          },
+        ]
       : []),
-    ...(seen(ctx, 'access') && row.access_label === 'only_owner'
-      ? [{ key: 'access', node: <span>{ACCESS_SHORT.only_owner}</span> }]
-      : []),
+    ...(seen(ctx, 'access') && access ? [{ key: 'access', text: access }] : []),
   ]
+}
+
+function CardFacts({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
+  const facts = cardFacts(row, ctx)
+  if (facts.length === 0) return null
+  return (
+    <span className="artifact-card__facts">
+      {facts.map((fact, i) => (
+        <span key={fact.key} className="artifact-card__fact" title={fact.title}>
+          {i > 0 && (
+            <span aria-hidden className="artifact-card__dot">
+              ·
+            </span>
+          )}
+          {fact.text}
+        </span>
+      ))}
+    </span>
+  )
 }
 
 function CardMeta({ parts }: { parts: { key: string; node: ReactNode }[] }) {
@@ -1095,7 +1130,7 @@ function CardMeta({ parts }: { parts: { key: string; node: ReactNode }[] }) {
 }
 
 function SearchSnippet({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
-  if (ctx.searchMode !== true || !row.search_snippet) return null
+  if (!row.search_snippet) return null
   return <SummaryLine row={row} summary search compact withFacts={false} />
 }
 
@@ -1110,6 +1145,7 @@ function openSpaceClick(ctx: RowContext, id: string) {
 
 function WhereLine({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
   if (row.is_space) {
+    if (!seen(ctx, 'spaces')) return null
     const count = row.space_member_count ?? 0
     return (
       <span className="artifact-card__where">
@@ -1120,15 +1156,17 @@ function WhereLine({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
       </span>
     )
   }
-  const spaces = seen(ctx, 'spaces')
-    ? (row.spaces ?? []).filter((space) => space.id !== ctx.currentSpace)
-    : []
+  if (!seen(ctx, 'spaces')) return null
+  const spaces = (row.spaces ?? []).filter((space) => space.id !== ctx.currentSpace)
   return (
     <span className="artifact-card__where">
       {spaces.length > 0 && (
         <>
           <FolderIcon aria-hidden size={13} className="artifact-card__where-icon" />
-          <span className="artifact-card__where-text">
+          <span
+            className="artifact-card__where-text"
+            title={spaces.map((space) => space.title).join(', ')}
+          >
             {ctx.currentSpace && 'Also in '}
             {spaces.map((space, index) => (
               <Fragment key={space.id}>
@@ -1187,6 +1225,7 @@ function CoverCard({
   preview: ReactNode
 }) {
   const status = seen(ctx, 'status') && !row.is_space ? cardStatus(row) : null
+  const parts = cardParts(row, ctx)
   const flags = seen(ctx, 'marks') ? rowFlags(row, ctx.me, undefined, ctx.unpublished) : []
   const tagged = seen(ctx, 'topics') || seen(ctx, 'tags')
   return (
@@ -1197,11 +1236,20 @@ function CoverCard({
     >
       <GridPreview row={row} ctx={ctx} preview={preview} />
       <div className="artifact-card__body">
-        <TitleLine row={row} ctx={ctx} lead={<KindMark row={row} size={18} />} showFlags={false} />
-        <span className="artifact-card__byline">
-          <CardMeta parts={cardParts(row, ctx)} />
-          {status && <span className="artifact-card__status">{status}</span>}
-        </span>
+        <TitleLine
+          row={row}
+          ctx={ctx}
+          lead={<KindMark row={row} size={18} />}
+          wrap
+          showFlags={false}
+        />
+        {(parts.length > 0 || status) && (
+          <span className="artifact-card__byline">
+            {parts.length > 0 && <CardMeta parts={parts} />}
+            {status && <span className="artifact-card__status">{status}</span>}
+          </span>
+        )}
+        <CardFacts row={row} ctx={ctx} />
         <WhereLine row={row} ctx={ctx} />
         <SearchSnippet row={row} ctx={ctx} />
         {tagged && <CardTags row={row} ctx={ctx} limit={3} />}

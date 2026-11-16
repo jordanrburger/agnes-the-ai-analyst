@@ -918,6 +918,43 @@ describe('ArtifactsFiltersPage', () => {
     expect(document.querySelectorAll('[data-preview="unavailable"]')).toHaveLength(1)
   })
 
+  it('shows created, opens and access on every grid card once turned on in Display', async () => {
+    lookNext()
+    window.localStorage.setItem('agnes.artifacts-filters.layout', 'grid')
+    window.localStorage.setItem(
+      'agnes.artifacts-filters.display',
+      JSON.stringify({
+        group: 'none',
+        hidden: [],
+        cardShown: ['access'],
+        shown: ['created', 'opens'],
+      }),
+    )
+    const rows = [
+      artifact('d1', 'Rough notes', 'draft', {
+        created_at: '2026-10-01T10:00:00Z',
+        opens_total: 12,
+        opens_unique: 4,
+      }),
+      artifact('f1', 'Quarterly review', 'final', {
+        created_at: '2026-10-02T10:00:00Z',
+        access_label: 'only_owner',
+      }),
+    ]
+    mount({ 'GET /api/artifacts': listHandler(rows) })
+    await screen.findByRole('link', { name: /^Rough notes/ })
+    const card = (title: string) =>
+      screen
+        .getByRole('link', { name: new RegExp(`^${title}`) })
+        .closest('.artifact-card') as HTMLElement
+    expect(within(card('Rough notes')).getByText(/^Created /)).toBeInTheDocument()
+    expect(within(card('Rough notes')).getByText('12 opens')).toBeInTheDocument()
+    expect(within(card('Rough notes')).getByText('Everyone')).toBeInTheDocument()
+    expect(within(card('Rough notes')).getByText('Draft')).toBeInTheDocument()
+    expect(within(card('Quarterly review')).getByText('Opens not shown')).toBeInTheDocument()
+    expect(within(card('Quarterly review')).getByText('Private')).toBeInTheDocument()
+  })
+
   it('lists spaces first as folders that open in place, with Quick look only on artifacts', async () => {
     lookNext()
     window.localStorage.setItem('agnes.artifacts-filters.layout', 'grid')

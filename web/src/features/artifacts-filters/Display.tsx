@@ -37,7 +37,7 @@ export const PROPERTY_LABELS: Record<Property, string> = {
 }
 
 const PROPERTY_HINTS: Partial<Record<Property, string>> = {
-  spaces: 'The space it sits in, shown above its name',
+  spaces: 'The space an artifact sits in, or how many artifacts a space holds',
   marks: 'New, live data, open comments and link warnings',
   opens: 'How often it was opened, where you can see the count',
 }
@@ -52,7 +52,7 @@ export interface DisplayPrefs {
   cardHidden?: readonly Property[]
 }
 
-export const CARD_OPT_IN: readonly Property[] = ['summary', 'topics', 'tags', 'marks']
+export const CARD_OPT_IN: readonly Property[] = ['summary', 'topics', 'tags', 'marks', 'access']
 
 export function layoutOf(prefs: DisplayPrefs): Layout {
   return prefs.layout === 'grid' ? 'grid' : 'list'

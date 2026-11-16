@@ -7,11 +7,15 @@
   spaces are listed before other artifacts, and they use a folder icon in lists,
   pickers and the viewer's Contents panel instead of the layers icon, which
   already means saved views.
-- **Every grid card says the same three things in the same places:** the name,
-  who last edited it and when (with Draft on the right, never cut off), and how
-  it relates to spaces (the space an artifact sits in, or how many artifacts a
-  space holds). A new **Spaces** Display option (on by default) controls the
-  space line. Private artifacts say "Only you".
+- **Every grid card puts each Display option in one fixed place,** so turning an
+  option on always shows it: the name (up to two lines), who last edited it and
+  when (with Draft on the right), then Created, Opens and Access on their own
+  line that wraps instead of fading out, then the space line (the space an
+  artifact sits in, or how many artifacts a space holds), search matches, tags
+  and marks. Where you can't see an artifact's open count, the card says "Opens
+  not shown". Access is now off by default on cards; the list keeps its Access
+  column. A new **Spaces** Display option (on by default) controls the space
+  line.
 - **Inside a space,** an empty space says "Nothing in <space> yet", a search
   with no results names the space, and the filter chip shows the space's name
   instead of its id while the list loads.
