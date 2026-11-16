@@ -16,6 +16,7 @@ have not made before.
 | `artifact_create` | `agnes artifact create --html F [--markdown-source F] \| --markdown F [--mode M --remote]` | `POST /api/artifacts` | any signed-in user |
 | `artifact_update` | `agnes artifact update ID --base-version N --html F ...` | `POST /api/artifacts/{id}/versions` | Editors, or permitted agent content grant plus current read |
 | `artifact_get` | `agnes artifact show ID` | `GET /api/artifacts/{id}` | readers |
+| `artifact_text_edit` | `agnes artifact text-edit ID --base-version N --old TEXT --new TEXT [--replacements-file F] [--idempotency-key KEY]` | `POST /api/artifacts/{id}/text-edits`, body `{base_version, replacements: [{old_text, new_text}], idempotency_key, note?}` | Editors, or permitted agent content grant plus current read; HTML home page only, only while text edit is turned on |
 | `artifact_list` | `agnes artifact list [QUERY]` | `GET /api/artifacts` | anyone |
 | `artifact_versions` | `agnes artifact versions ID` / `show ID --version N` | `GET /api/artifacts/{id}/versions[/{n}]` | readers |
 | `artifact_diff` | `agnes artifact diff ID A..B [--format unified\|json\|html]` | `GET /api/artifacts/{id}/diff/{a}..{b}?fmt=` | readers |

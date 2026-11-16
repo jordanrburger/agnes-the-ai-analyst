@@ -418,6 +418,10 @@ _Avoid_: Planned page (the web editor's draft page id), placeholder page, stub p
 A part of a Markdown Artifact Page that runs from a heading to the next heading of the same or a higher level, sub-sections included; the text before the first heading is the intro section. A Section has an id that stays with it across revisions, and can be read or replaced on its own, which publishes a new full revision of the Page. A Page written in HTML has no Sections.
 _Avoid_: Block, chunk, fragment
 
+**Text edit**:
+A change to chosen text on the home page of an HTML Artifact: each piece of text the page shows is named exactly and replaced with new plain text, and a new version is published in which every other character of the page, its markup, styles and scripts included, stays as it was. A Markdown companion is changed the same way or nothing is published. It does not promise the page looks the same, and it is not a design restore.
+_Avoid_: patch, find and replace, content edit, "design kept"
+
 **Revision properties**:
 A small flat map of an author's own fields attached to one revision of an Artifact home page or Page, such as a kind, a language or tags. They are replaced as a whole with each revision and describe it; they grant no access and do not change lifecycle, approval or search. Not the Attributes of a Knowledge Graph Entity.
 _Avoid_: metadata (unqualified), front matter, Attribute

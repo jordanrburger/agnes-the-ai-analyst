@@ -418,6 +418,42 @@ That exception gives no settings or sharing authority; see
 `references/knowledge-spaces.md`. Otherwise post a document comment (it may
 carry the complete suggested text) — see `artifact-collaboration`.
 
+**Changing only text on an HTML artifact (text edit).** When the person
+asks to correct words, numbers or names on an HTML artifact and not its
+look, use `artifact_text_edit` (CLI `agnes artifact text-edit`) instead of
+the update recipe below. It is available only while the instance has text
+edit turned on (the tool is listed). Read the page first
+(`artifact_read(id, representation="html")`) so `old_text` is the text
+exactly as the page shows it, and send the newest version as
+`base_version`:
+
+```python
+artifact_text_edit(
+    id, base_version=7,
+    replacements=[{"old_text": "Q3 revenue: $4.1M", "new_text": "Q3 revenue: $4.3M"}],
+    idempotency_key="fix-q3-revenue",
+)
+```
+
+- Each `old_text` must match once inside one element's text. On
+  `text_ambiguous` add surrounding words from the listed candidates; on
+  `text_not_found` read its `reason` (`crosses_markup`: split it per element;
+  `not_editable_here`: the text is in a script, style, attribute, title or
+  SVG and cannot be changed this way).
+- On any refusal (`companion_conflict`, `document_not_editable`,
+  `text_not_found` you cannot resolve) stop and tell the person what was
+  refused. Never fall back to rewriting the whole page with
+  `artifact_update` on your own: that is what changes the design, so it
+  needs the person's explicit agreement.
+- Report the result with its `notice`: only the selected text changed;
+  markup, styles and scripts are unchanged; how the page looks was not
+  checked. Never say the design was kept or verified. When `pinned_head` is
+  set, readers still see that version; say so.
+- To bring back an older design (for example version 30) and change its
+  text, first publish that version again as a new version, with the
+  person's agreement, then run the text edit on it. A text edit never
+  restores a design.
+
 **Update recipe:**
 
 1. Read `artifact_get(id)`: `status` (stop if `final`), `head_version`,

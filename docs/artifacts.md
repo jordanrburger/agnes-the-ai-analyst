@@ -7106,6 +7106,42 @@ uploaded assets stored under their lease. `base_version` must be the newest revi
 after a lost response returns the original answer. Earlier revisions keep their inline media; comment anchors resolve as
 they do for any new revision, with no promise beyond that.
 
+Text edit (`src/artifacts/text_edit.py`, scanner in `src/artifacts/text_scan.py`, switch
+`artifact_content_and_design_separation`) changes chosen text on the home page of an HTML artifact without
+regenerating the page: `POST /api/artifacts/{id}/text-edits`, CLI `agnes artifact text-edit`, MCP `artifact_text_edit`.
+It exists because a full rewrite by an agent changes markup, styles and scripts along with the words, so a page whose
+design a person approved drifts every time its text is corrected. The caller sends `[{old_text, new_text}]` against
+`base_version`; Agnes publishes one new version through `submit_version` (with `inherit_design`) or nothing.
+
+- **Who.** `ArtifactContentAccess.require_edit` (Editors, admins and agents with an explicit content grant and their
+  own read access), checked before planning and again inside the publish transaction with the artifact row locked;
+  final and trashed artifacts, Sheets, workflows and Markdown versions are refused. Pages other than the home page are
+  not supported yet.
+- **Matching.** The scanner shares `_parse_tag` and the comment rules with `media_scan` and walks the document once.
+  Only ordinary text nodes are eligible: text in scripts of any type, styles, comments, `title`, `textarea`,
+  `template`, `noscript`, SVG and MathML, and every attribute value is skipped. Each node is decoded with a map from
+  decoded characters to source spans, so `A &amp; B` matches `A & B`, `&nbsp;` stays distinct from a space and a match
+  that starts or ends inside a reference decoding to several characters is refused. Matching is exact: case,
+  whitespace and Unicode form as stored, and never across a tag or comment. Each `old_text` must occur exactly once,
+  counting overlapping occurrences; otherwise the caller gets `text_not_found` with a reason or `text_ambiguous` with up
+  to five bounded candidates.
+- **Splice.** All replacements are resolved against the same document, overlaps are refused, `new_text` is escaped
+  once (`&`, `<`, `>`) and the spans are replaced in one splice, so every other character keeps its exact bytes. The
+  publish transaction compares the stored `html_sha256` with the spliced document before it commits.
+- **Companion.** A version with `source.md` gets the same change in its prose: each `old_text` must occur once outside
+  code, link addresses, autolinks, HTML and front matter, and `new_text` is escaped for Markdown. Anything else is
+  `409 companion_conflict` and nothing is published, because `agent_text()` prefers the companion and a stale one would
+  tell the next agent the old text.
+- **Retries.** The publish token `txt:` is a hash of the actor, the agent, the artifact and the idempotency key; the
+  receipt in `artifact_text_edits` (Postgres only) stores a digest of the request and is written in the version's
+  finalize transaction. The same key and request returns the first result even after newer versions; a different
+  request with the same key is `409 idempotency_conflict`; a reservation still in flight is `409 publish_in_progress`.
+- **What it promises.** Only the selected text changed; markup, styles and scripts are unchanged. It does not promise
+  that the page looks or behaves the same: longer text can wrap or overflow, and a script that reads the text can act
+  differently. The new version therefore gets its own security review, and the result says how the page looks has
+  not been checked. Bringing back an older design is a separate, explicit step: publish that older version's page as a new version
+  first, with the person's agreement, then apply the text edit to it.
+
 `GET|HEAD /p/{share}/assets/{sha256}` on the reader host serves one asset. The reader document, a historical
 revision, the review frame, the compare embed and a subpage rewrite each marker of a revision that has refs to
 `/p/{share}/assets/{sha256}?t=<token>`; a document with no refs is streamed untouched, and one with refs gets a literal byte substitution as it streams: each
