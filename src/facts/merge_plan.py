@@ -336,6 +336,8 @@ def _clusters(
     type_by_fact: Mapping[str, str],
     attrs_by_fact: Mapping[str, Mapping[str, Any]],
     identity: Mapping[str, TypeIdentity],
+    *,
+    initials: bool = True,
 ) -> _Clusters:
     index: dict[tuple[str, str, str], set[str]] = defaultdict(set)
     rules_by_key: dict[tuple[str, str, str], str] = {}
@@ -374,7 +376,7 @@ def _clusters(
             continue
         join(list(facts), rules_by_key[(type_, kind, value)])
     for (type_, kind, value), facts in sorted(index.items()):
-        if kind != INITIAL_FORM:
+        if kind != INITIAL_FORM or not initials:
             continue
         people = {find(f) for f in index.get((type_, INITIAL_INDEX, value), ())}
         if len(people) == 1:
@@ -548,12 +550,7 @@ def _describe(
         "examples": sorted(examples)[:_SUGGESTION_EXAMPLES],
         "conflicts": len(conflicts),
         "conflict_examples": sorted(conflicts, key=lambda c: c["pair"])[:_SUGGESTION_EXAMPLES],
-        "initial_only_joins": sum(1 for members in groups if any(_initial_only(names[m]) for m in members)),
     }
-
-
-def _initial_only(natural_keys: Sequence[str]) -> bool:
-    return all(len(words) > 1 and len(words[0]) == 1 for words in (tokens(nk.partition(":")[2]) for nk in natural_keys))
 
 
 def identity_suggestions(
@@ -593,15 +590,17 @@ def identity_suggestions(
                     role = ALIAS if by_role[ALIAS] > by_role[IDENTIFIER] else IDENTIFIER
                     eligible = by_role[role] > 0
                 rank = (-by_role[role], _ROLE_ORDER.index(role), attr)
-                if not eligible:
-                    del candidates[attr]
-                elif best is None or rank < best[0]:
+                if eligible and (best is None or rank < best[0]):
                     best = (rank, attr, role, by_role, tried[role])
             if best is None:
                 break
             _, attr, role, by_role, after = best
             candidate = candidates.pop(attr)
             entry = {k: v for k, v in candidate.items() if k != "roles"}
+            if role == PERSON_NAME:
+                identities = ({type_: current}, {type_: _with_role(current, role, attr)})
+                before_plain, after_plain = (_clusters(aliases, types, attrs, i, initials=False) for i in identities)
+                entry["initial_only_joins"] = (after_plain.count - after.count) - (before_plain.count - state.count)
             accepted.append(
                 (
                     {
@@ -620,11 +619,7 @@ def identity_suggestions(
             state = after
         for suggestion, groups, before in accepted:
             others = current.identifiers - {suggestion["attr"]}
-            described = _describe(groups, before, aliases, attrs, others)
-            if suggestion["role"] != PERSON_NAME:
-                described.pop("initial_only_joins")
-            out.append({**suggestion, **described})
-    out.sort(key=lambda s: (-s["joins"], s["type"], s["attr"]))
+            out.append({**suggestion, **_describe(groups, before, aliases, attrs, others)})
     return out
 
 

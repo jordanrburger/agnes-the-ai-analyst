@@ -160,3 +160,35 @@ def test_person_shape_accepts_names_in_any_script():
         assert _person_shaped(name), name
     for name in ["AACH-5126001", "Project P-0622", "Alpine", "Grade A Merino Blend Extra Soft", "-x Smith"]:
         assert not _person_shaped(name), name
+
+
+def _suggest(nodes: dict[str, dict]) -> list[tuple[str, str, int, int | None]]:
+    from src.facts.merge_plan import identity_suggestions
+
+    facts = {f"f{i}": nk for i, nk in enumerate(sorted(nodes))}
+    found = identity_suggestions(
+        {f: [nk] for f, nk in facts.items()},
+        {f: nodes[nk] for f, nk in facts.items()},
+        {f: nk.split(":")[0] for f, nk in facts.items()},
+        {},
+    )
+    return [(s["attr"], s["role"], s["joins"], s.get("initial_only_joins")) for s in found]
+
+
+def test_a_suggestion_unlocked_by_another_follows_it_and_counts_initials_from_the_rules():
+    people = [("william", "will", "brown"), ("robert", "rob", "smith"), ("james", "jim", "white")]
+    people += [("michael", "mike", "green"), ("david", "dave", "black")]
+    nodes: dict[str, dict] = {}
+    for full, nick, last in people:
+        nodes[f"person:{full}-{last}"] = {"name": f"{full.title()} {last.title()}"}
+        nodes[f"person:{nick}-{last}"] = {"name": f"{nick.title()} {last.title()}", "former_name": f"{full} {last}"}
+        nodes[f"person:{full[0]}-{last}"] = {"name": f"{full[0].upper()}. {last.title()}"}
+    nodes["person:quinn-nakamura"] = {"name": "Quinn Nakamura"}
+    nodes["person:nakamura-quinn"] = {"name": "Nakamura, Quinn"}
+    assert _suggest(nodes) == [("former_name", "identifier", 5, None), ("name", "person_name", 6, 5)]
+
+    coded = {}
+    for i, (full, _, last) in enumerate(people):
+        coded[f"person:employee-{i}-0"] = {"name": f"{full.title()} {last.title()}"}
+        coded[f"person:employee-{i}-1"] = {"name": f"{full[0].upper()}. {last.title()}"}
+    assert _suggest(coded) == [("name", "person_name", 5, 5)]

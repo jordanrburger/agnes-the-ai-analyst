@@ -15,11 +15,12 @@ named by the value, or by a name ending in it ("Range Refresh P-0391" beside "Ra
 Refresh"), is not a repeat. It is proposed as an alias when its values join more Nodes
 through their names than as exact values. A type's `name` is proposed as a person name when
 nine in ten of its names are two to four words of letters and the person rules join more
-Nodes than the names alone. Each suggestion is counted on top of the ones before it, so an
-attribute that joins nothing new is left out. Each lists a few pairs it would join and how
+Nodes than the names alone. A type's suggestions are listed in the order they build on each
+other, each counted on top of the ones before it, so an attribute that joins nothing new is
+left out; every attribute is tried again after each one is taken. Each lists a few pairs it would join and how
 many of its joins put together Nodes holding different values of another identifier, the
-sign of a wrong one; a person name also says how many joins rest on an initial alone, which
-no identifier can check. They are not used: try one with `--identity`, then mark it in the
+sign of a wrong one; a person name also says how many of its joins would not happen without
+initials, which no identifier can check. They are not used: try one with `--identity`, then mark it in the
 ontology.
 
 `--write-keys` stores every name's keys, with the documents that name each one, so turning

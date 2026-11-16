@@ -1218,8 +1218,11 @@ apart. It also suggests Identifying Attributes, each with its role and how many
 entities it would join on this graph: an identifier such as a SKU, even when
 some entities are named only by it; an alias, such as a former name, when its
 values match other entities' names; and a person name, when a type's names look
-like people's and are written in more than one order or with initials. It lists
-only attributes that join something the ones above them do not. Each comes with
+like people's and are written in more than one order or with initials. A type's
+suggestions are listed in the order they build on each other: each counts only
+what the ones above it leave apart, and an attribute that joins nothing new is
+left out. A person name also says how many of its joins rest on initials alone.
+Each comes with
 a few example pairs it would join and how many of its joins would put together
 entities with different values of another identifier, such as two SKUs: a
 suggestion with any of those is probably wrong. Read the examples before you
