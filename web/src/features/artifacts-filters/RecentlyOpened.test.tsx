@@ -24,7 +24,7 @@ const FINANCE: RecentArtifact = {
   artifact_id: 'fin',
   accessible: true,
   title: 'Finance handbook',
-  owner_name: 'Kristina Kuzina',
+  owner_name: 'Ana Owner',
   last_opened_at: NOW,
   web_url: '/artifacts/fin',
 }
@@ -145,7 +145,7 @@ describe('Recently opened', () => {
     expect(within(list).getByText('You no longer have access')).toBeTruthy()
     expect(within(list).getByText('Shows again if someone shares it with you.')).toBeTruthy()
     expect(within(list).queryByText('Secret plan')).toBeNull()
-    expect(within(list).getByText('Kristina Kuzina')).toBeTruthy()
+    expect(within(list).getByText('Ana Owner')).toBeTruthy()
     expect(within(list).getAllByRole('button', { name: /Remove .*from history/ })).toHaveLength(3)
 
     await user.type(screen.getByRole('searchbox', { name: 'Find in history' }), 'dana')

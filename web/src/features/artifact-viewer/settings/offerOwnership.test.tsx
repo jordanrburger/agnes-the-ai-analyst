@@ -11,7 +11,7 @@ const OFFER: OwnershipOffer = {
   id: 'tr_1',
   artifact_id: 'art_7',
   artifact_title: 'Finance handbook',
-  from_user: { id: 'u_me', name: 'Kristina Kuzina', email: 'kristina@example.com' },
+  from_user: { id: 'u_me', name: 'Ana Owner', email: 'ana@example.com' },
   to_user: { id: 'u_j', name: 'Jakub Král', email: 'jakub@example.com' },
   message: '',
   status: 'pending',
@@ -32,14 +32,14 @@ describe('OfferOwnership', () => {
           id="art_7"
           me="u_me"
           ownerId="u_me"
-          ownerName="Kristina Kuzina (you)"
+          ownerName="Ana Owner (you)"
           offer={null}
           canOffer
           brand="Agnes"
         />
       </Providers>,
     )
-    expect(screen.getByText('Kristina Kuzina (you)')).toBeVisible()
+    expect(screen.getByText('Ana Owner (you)')).toBeVisible()
     await user.click(screen.getByRole('button', { name: 'Offer ownership…' }))
     expect(await screen.findByText('Nothing changes until the new owner accepts.')).toBeVisible()
     expect(screen.getByText('You stay as an Editor.')).toBeVisible()
@@ -58,7 +58,7 @@ describe('OfferOwnership', () => {
           id="art_7"
           me="u_me"
           ownerId="u_me"
-          ownerName="Kristina Kuzina (you)"
+          ownerName="Ana Owner (you)"
           offer={OFFER}
           canOffer
           brand="Agnes"
@@ -67,7 +67,7 @@ describe('OfferOwnership', () => {
     )
     expect(screen.getByText('Waiting for Jakub Král to accept')).toBeVisible()
     expect(screen.queryByRole('button', { name: 'Offer ownership…' })).toBeNull()
-    expect(screen.queryByText('Kristina Kuzina (you)')).toBeNull()
+    expect(screen.queryByText('Ana Owner (you)')).toBeNull()
     await user.click(screen.getByRole('button', { name: 'Cancel offer' }))
     await waitFor(() =>
       expect(calls.map((c) => `${c.method} ${c.path}`)).toContain(
@@ -89,7 +89,7 @@ describe('OfferOwnership', () => {
           id="art_7"
           me="u_me"
           ownerId="u_me"
-          ownerName="Kristina Kuzina (you)"
+          ownerName="Ana Owner (you)"
           offer={OFFER}
           canOffer={false}
           brand="Agnes"
@@ -119,7 +119,7 @@ describe('OfferOwnership', () => {
       </Providers>,
     )
     expect(
-      screen.getByText('Kristina Kuzina offers you ownership of Finance handbook'),
+      screen.getByText('Ana Owner offers you ownership of Finance handbook'),
     ).toBeVisible()
     expect(screen.getByRole('button', { name: 'Accept' })).toBeVisible()
     expect(screen.queryByRole('button', { name: 'Cancel offer' })).toBeNull()
@@ -142,7 +142,7 @@ describe('OfferOwnership', () => {
         />
       </Providers>,
     )
-    expect(screen.getByText('Kristina Kuzina offered ownership to Jakub Král')).toBeVisible()
+    expect(screen.getByText('Ana Owner offered ownership to Jakub Král')).toBeVisible()
     expect(screen.queryByRole('button', { name: 'Cancel offer' })).toBeNull()
   })
 
