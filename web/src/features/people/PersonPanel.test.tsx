@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, renderHook, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import { PersonPanel } from './PersonPanel'
+import { PersonPanel, usePersonAside } from './PersonPanel'
 
 const card = (email: string, name: string, title: string | null = null) => ({
   email,
@@ -87,5 +87,25 @@ describe('the person panel', () => {
     fail = true
     mount()
     expect(await screen.findByRole('button', { name: 'Try again' })).toBeTruthy()
+  })
+})
+
+describe('the person aside', () => {
+  it('stays in the page closed, so opening it does not remount the chart beside it', () => {
+    const { result } = renderHook(
+      () =>
+        usePersonAside({
+          email: undefined,
+          onClose: () => undefined,
+          onPick: () => undefined,
+          onStartChart: () => undefined,
+        }),
+      {
+        wrapper: ({ children }) => (
+          <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>
+        ),
+      },
+    )
+    expect(result.current).toMatchObject({ open: false })
   })
 })

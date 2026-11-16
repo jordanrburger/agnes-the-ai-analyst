@@ -112,23 +112,24 @@ export function usePersonAside({
   onClose: () => void
   onPick: (email: string) => void
   onStartChart: (email: string) => void
-}): IndexAside | undefined {
+}): IndexAside {
   const query = useQuery({
     queryKey: personKey(email ?? ''),
     queryFn: () => peopleApi.person(email ?? ''),
     enabled: Boolean(email),
   })
-  if (!email) return undefined
-  const person = query.data
+  const person = email ? query.data : undefined
   return {
-    open: true,
+    open: Boolean(email),
     label: 'Person',
     onClose,
-    title: person ? personName(person) : email,
+    title: person ? personName(person) : (email ?? 'Person'),
     subtitle: person
       ? [person.title, person.unit].filter(Boolean).join(' · ') || undefined
       : undefined,
-    content: <PersonPanel email={email} onPick={onPick} onStartChart={onStartChart} />,
-    focusKey: email,
+    content: email ? (
+      <PersonPanel email={email} onPick={onPick} onStartChart={onStartChart} />
+    ) : null,
+    focusKey: email ?? null,
   }
 }
