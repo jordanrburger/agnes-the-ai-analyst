@@ -48569,6 +48569,7 @@ export interface components {
             can_manage: boolean;
             deputy_view: boolean;
             instance: boolean;
+            instance_operations?: string[];
             job_grant?: {
                 [key: string]: unknown;
             } | null;

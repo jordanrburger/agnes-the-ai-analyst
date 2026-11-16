@@ -66,7 +66,12 @@ it runs as the Agnes identity, and admins operate it.
    ```
 
 `agnes workflow pause`, `resume`, `deactivate` and `revoke-job` work the same
-way. You cannot hand an instance workflow to a person, name deputies or lend
+way. On the workflow's page under **Workflows** an admin has the same
+controls: **Activate**, **Run now**, **Start test run** on the Runs tab,
+**Pause** and **Deactivate** in the header menu, and **Resume** on a paused
+workflow. Granting and revoking its job stay in the CLI. With the
+`agent_workflows_engine` switch off the page offers only Pause and Deactivate.
+You cannot hand an instance workflow to a person, name deputies or lend
 it a connection, and you cannot hand a person's workflow to Agnes: create a
 new instance workflow instead.
 

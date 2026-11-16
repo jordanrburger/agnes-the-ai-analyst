@@ -231,6 +231,13 @@ class WorkflowShow(BaseModel):
     job_grant: dict[str, Any] | None = Field(
         default=None, description="The one service app job an instance workflow may start; null when none."
     )
+    instance_operations: list[str] = Field(
+        default_factory=list,
+        description=(
+            "What the caller may do to an instance workflow as an admin (activate, deactivate, pause, resume, "
+            "start_run, test_run, save_version); with the engine switch off only the stopping ones; empty otherwise."
+        ),
+    )
 
 
 class DslOut(BaseModel):
@@ -379,8 +386,9 @@ def show_workflow(
     }
     if exposure.is_instance_workflow(shown):
         from src.workflows.job_grants import job_grant
+        from src.workflows.operators import instance_operations_for
 
-        out.update(instance=True, job_grant=job_grant(pub["id"]))
+        out.update(instance=True, job_grant=job_grant(pub["id"]), instance_operations=instance_operations_for(user))
     if level is None:
         out.update(versions=[], versions_next_before=None, version=None, deputy_view=True)
     return out

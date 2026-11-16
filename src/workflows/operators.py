@@ -53,6 +53,16 @@ class Operator:
         return self.role in ("owner", "instance_admin")
 
 
+def instance_operations_for(principal: Any) -> list[str]:
+    from src.workflows import exposure
+
+    if exposure.is_instance_admin(principal):
+        return [operation for operation in INSTANCE_ADMIN_OPERATIONS if operation != "view"]
+    if exposure.is_instance_admin(principal, stopping=True):
+        return list(STOP_OPERATIONS)
+    return []
+
+
 def resolve_operator(
     user_id: str, artifact_id: str, operation: str, now: datetime | None = None, *, principal: Any = None
 ) -> Operator:

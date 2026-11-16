@@ -72,10 +72,12 @@ export function RunsTab({
   api,
   show,
   isOwner,
+  canStartRuns,
 }: {
   api: ApiClient
   show: WorkflowShow
   isOwner: boolean
+  canStartRuns: boolean
 }) {
   const client = useMemo(() => workflowsApi(api), [api])
   const queryClient = useQueryClient()
@@ -147,7 +149,7 @@ export function RunsTab({
   const { form, formError, checking, unknown } = useStartForm(
     client,
     show,
-    isOwner && show.active_version != null,
+    canStartRuns && show.active_version != null,
   )
   const hasNoForm = formError instanceof ApiError && formError.status === 404
   const start = useMutation({
@@ -199,7 +201,7 @@ export function RunsTab({
   if (runs.isPending && !tooLong) return <StateView state="loading" message="Loading runs…" />
   if (runs.isError) return <StateView state="failed" message={workflowError(runs.error)} />
 
-  const canStart = isOwner && show.active_version != null
+  const canStart = canStartRuns && show.active_version != null
   const newest = runs.data?.rows ?? []
   const schedule = runs.data?.schedule ?? null
   const known = new Set(newest.map((run) => run.id))
