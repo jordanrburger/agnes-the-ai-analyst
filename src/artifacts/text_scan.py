@@ -175,6 +175,7 @@ def scan_text(text: str) -> TextScan:
     run = 0
     foreign: list[str] = []
     template = 0
+    template_marks: list[int] = []
     controls: list[str] = []
 
     def emit(stop: int) -> None:
@@ -236,6 +237,8 @@ def scan_text(text: str) -> TextScan:
                 del foreign[len(foreign) - 1 - foreign[::-1].index(name) :]
             elif name == "template" and template:
                 template -= 1
+                if template_marks:
+                    del controls[template_marks.pop() :]
             elif name in _FORM_CONTROLS and name in controls:
                 del controls[len(controls) - 1 - controls[::-1].index(name) :]
             cursor = run = end
@@ -265,6 +268,7 @@ def scan_text(text: str) -> TextScan:
             continue
         if name == "template":
             template += 1
+            template_marks.append(len(controls))
         elif name in _FORM_CONTROLS and not closed:
             controls.append(name)
     emit(len(text))

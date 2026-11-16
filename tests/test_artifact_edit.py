@@ -56,6 +56,13 @@ def test_text_outside_ordinary_text_nodes_is_never_matched():
         assert (refused.code, refused.extra["reason"]) == ("text_not_found", reason), markup
 
 
+def test_an_unclosed_option_inside_a_template_ends_with_the_template():
+    document = "<template><select><option>Basic</template><p>Target</p>"
+
+    assert _plan(document, None, [("Target", "Changed")]).html == document.replace("Target", "Changed")
+    assert _refused("<select><option>Basic<p>Target</p>", [("Target", "Changed")]).code == "text_not_found"
+
+
 def test_text_after_a_closed_form_control_stays_editable():
     document = "<select><option>Basic<option>Pro</select><p>Target</p>"
 
