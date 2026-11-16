@@ -28,9 +28,9 @@ export function useServerConfig(api: ApiClient) {
         () => true,
         () => false,
       )
-    const fresh = refetched
-      ? queryClient.getQueryData<SettingsResponse>(SETTINGS_QUERY_KEY)
-      : undefined
+    const state = queryClient.getQueryState<SettingsResponse>(SETTINGS_QUERY_KEY)
+    const fresh =
+      refetched && state?.fetchStatus === 'idle' && !state.isInvalidated ? state.data : undefined
     const skipped = new Set([hashKey(SETTINGS_QUERY_KEY)])
     if (!fresh || valueOf(fresh, 'features.google_group_source') !== true)
       skipped.add(hashKey(GOOGLE_GROUP_SOURCE_QUERY_KEY))
