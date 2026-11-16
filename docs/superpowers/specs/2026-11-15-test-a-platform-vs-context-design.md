@@ -1,7 +1,7 @@
 # Is the value in Agnes or only in the context? Design of Test A
 
-Status: design, frozen for review on 15 November 2026. Nothing has run on a paid key, and $0 is spent. Each paid stage
-needs Jordan's OK on its exact command, cap and count, sent through the brain coordinator.
+Status: frozen on 15 November 2026. Jordan accepted the thresholds and OKed the pilot that day, through the brain
+coordinator. Each later paid stage needs his OK on its exact command, cap and count.
 Ticket: [TEAG-2022](https://linear.app/keboola/issue/TEAG-2022/test-a-design-and-cost-is-the-value-in-agnes-or-only-in-the-context).
 Company Brain Blueprint §05, first question.
 
@@ -11,7 +11,7 @@ Company Brain Blueprint §05, first question.
 |---|---|
 | Design | This document. The thresholds and arms are frozen in `tests/fixtures/eval/test_a/protocol.yaml` and `plain_arm.yaml` |
 | Harness for the pilot | Built in the same PR: the plain-Claude arm (`wide_company plain`), right values in the scorer, planted judge controls, the Test A report. Proved end to end on a stub `claude` with zero model calls |
-| Stage 1, pilot | Not run. Needs an OK: plain arm only, 10 answers, cap $45 |
+| Stage 1, pilot | OKed on 15 Nov for one run of the command in §5: 10 answers, $45 cap for answers, $2 for scoring |
 | Stage 0b, the held-out company and its data layer | Not built. Free, one harness PR, after the pilot |
 | Stage 2, the comparison | Not run. Needs its own OK, re-priced from the pilot's measured cost |
 
@@ -299,7 +299,9 @@ commands written against the Test A lock that stage 0b commits.
 
 ## Rulings needed
 
-1. **Accept this design and its frozen thresholds:** Agnes better at 15 points with the range above zero, level when
-   the range rules out 15, cheaper at half the cost per right value.
-2. **OK the pilot:** the command above, 10 answers, $45 cap for answers and $2 for scoring, expected $25 to $35.
-3. Stage 0b and stage 2 come back separately.
+1. **Accepted, 15 Nov: the frozen thresholds.** Agnes better at 15 points with the range above zero, level when the
+   range rules out 15, cheaper at half the cost per right value.
+2. **Accepted, 15 Nov: one pilot run** of the command in §5, 10 answers, $45 cap for answers and $2 for scoring. A second
+   run, or any change to the command, cap or count, needs a new OK.
+3. Stage 0b and stage 2 come back separately. Jordan asked that the stage 2 ask also give the case count, and its cost,
+   that would see a real 20-point lead 8 times in 10.
