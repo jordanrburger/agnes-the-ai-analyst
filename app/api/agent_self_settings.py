@@ -359,6 +359,16 @@ def _proposal(
     return None if view is None else JSONResponse(status_code=202, content=view)
 
 
+def _undo_proposal(
+    session_id: str, agent: dict[str, Any], owner_id: str, snapshot: dict[str, Any]
+) -> JSONResponse | None:
+    from app.api.agent_settings_level import enabled as follows_level
+
+    if not follows_level():
+        return None
+    return _proposal(session_id, agent, owner_id, _snapshot_fields(snapshot), list(snapshot.get("schedules") or []))
+
+
 @router.get("", response_model=OwnSettingsOut)
 def get_own_settings(principal: tuple[str, str, str] = Depends(require_posting_session)):
     """The setup of the agent the calling session belongs to, for the agent itself: instructions, tone, priorities, schedules (stored UTC cadence plus `schedule_local` in the owner's time zone), connections with the account each runs with (`mode`), the owner's standing instructions and whether a `previous_version` exists for undo. Only a session of the agent's owner (`403 own_settings_owner_only`, `409 own_settings_require_agent_session`); `404 agent_self_setup_disabled` while the switch is off."""
@@ -407,9 +417,9 @@ def patch_own_settings(payload: OwnSettingsPatch, principal: tuple[str, str, str
     return {**settings_view(fresh, owner_id), "changed": changed}
 
 
-@router.post("/undo", response_model=OwnSettingsOut)
+@router.post("/undo", response_model=OwnSettingsOut, responses={202: {"model": AgentSettingsChangeOut}})
 def undo_own_settings(principal: tuple[str, str, str] = Depends(require_posting_session)):
-    """Take the last change to the agent's setup back: instructions, tone, priorities and schedules return to the kept previous version, and the state before the undo becomes the new previous version. `404 own_settings_no_previous_version` when nothing was changed yet. Only a session of the agent's owner (`403 own_settings_owner_only`, `409 own_settings_require_agent_session`, `409 own_setup_requires_live_chat` from an unattended run, `409 own_settings_conflict` when another change to its routines ran at the same moment)."""
+    """Take the last change to the agent's setup back: instructions, tone, priorities and schedules return to the kept previous version, and the state before the undo becomes the new previous version. With `settings_follow_approval_level` on, an undo the owner's approval level does not let through at once (it brings a schedule back, changes the check line, or the owner approves every change) changes nothing and answers `202` with a settings-change proposal the owner confirms. `404 own_settings_no_previous_version` when nothing was changed yet. Only a session of the agent's owner (`403 own_settings_owner_only`, `409 own_settings_require_agent_session`, `409 own_setup_requires_live_chat` from an unattended run, `409 own_settings_conflict` when another change to its routines ran at the same moment)."""
     agent, owner_id = _own_agent(principal)
     require_live_chat(principal[0])
     repo = agent_settings_versions_repo()
@@ -420,6 +430,9 @@ def undo_own_settings(principal: tuple[str, str, str] = Depends(require_posting_
         )
     now = datetime.now(UTC)
     snapshot = previous["snapshot"]
+    proposal = _undo_proposal(principal[0], agent, owner_id, snapshot)
+    if proposal is not None:
+        return proposal
     _apply_keeping_undo(
         agent, owner_id, _snapshot_fields(snapshot), list(snapshot.get("schedules") or []), now, reason="undo"
     )
@@ -496,7 +509,9 @@ def own_settings_turn_note(agent_id: str) -> str:
     note = "[Your setup changed. This replaces every earlier description of your setup.]\n" + summary + "\n"
     instructions = _own_instructions(agent_id)
     if instructions:
-        note += "[Your instructions now read as follows; they replace your earlier instructions.]\n" + instructions + "\n"
+        note += (
+            "[Your instructions now read as follows; they replace your earlier instructions.]\n" + instructions + "\n"
+        )
     else:
         note += "[You have no instructions now; your earlier instructions no longer apply.]\n"
     return note

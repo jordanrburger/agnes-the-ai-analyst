@@ -11430,6 +11430,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "once, with an Undo. OFF by default. Takes effect on the next approval card."
             ),
         },
+        "settings_follow_approval_level": {
+            "kind": "bool",
+            "default": _flag_default("features", "settings_follow_approval_level", False),
+            "hint": (
+                "Settings and schedule changes an agent makes from a person's chat follow that person's approval "
+                "level; a few always ask. OFF by default. Takes effect on the next request."
+            ),
+        },
         "approval_levels": {
             "kind": "bool",
             "default": _flag_default("features", "approval_levels", False),
