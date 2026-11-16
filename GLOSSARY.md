@@ -711,7 +711,7 @@ A person's saved place where changes to the Artifacts they watch go: their agent
 _Avoid_: Channel (on its own), delivery target
 
 **Personal agent**:
-The one agent profile bound to each person. It watches their own Artifact events and tells them in Agnes only when a change matters to them; where the instance gives everyone a Chief of Staff, it is that Chief of Staff. It is provisioned when they first follow something (or, with the Chief of Staff, when they sign in) and can never be shared. An admin may offer it to members of some groups only. Not the person's default agent, and not a Watch, which only delivers.
+The one agent profile bound to each person. It watches their own Artifact events and tells them in Agnes only when a change matters to them; where the instance gives everyone a Chief of Staff, it is that Chief of Staff. It is provisioned when they first follow something (or, with the Chief of Staff, when they sign in) and can never be shared or deleted by them. An admin may offer it to members of some groups only. Not the person's default agent, and not a Watch, which only delivers.
 _Avoid_: Assistant, bot, notifier
 
 **Chief of Staff**:

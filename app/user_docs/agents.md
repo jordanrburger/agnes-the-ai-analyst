@@ -645,7 +645,7 @@ page is not shown and `agnes artifact follow` answers that it is not available
 to you. Your follows, rules and the agent itself are kept, and it carries on
 when you are included again. It appears on
 [Agents](/agents) once you follow an artifact, belongs to you alone and cannot be
-shared. It reads the changes on the artifacts you follow, in the background,
+shared or deleted; to stop it, pause it in **Agent settings**. It reads the changes on the artifacts you follow, in the background,
 using only what you can read, and sends you a message in {{ brand }} when
 something matters to you. Most changes need no message. It never edits an
 artifact and never changes its own instructions because a comment or a

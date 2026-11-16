@@ -987,7 +987,8 @@ def delete_agent(
     """Delete an agent and revoke its access tokens.
 
     The default agent cannot be deleted — the server rejects that with
-    `default_agent_undeletable`.
+    `default_agent_undeletable` — and neither can your personal agent
+    (`chief_of_staff_undeletable` or `personal_agent_undeletable`).
 
     Needs an interactive (web) sign-in; the server refuses personal access tokens.
     """
