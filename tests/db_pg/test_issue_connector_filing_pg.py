@@ -158,7 +158,7 @@ def test_each_poster_gets_the_identity_the_table_names(env, monkeypatch):
         ({"user_id": "UR", "name": "Member", "email": "member@test.com"}, "admin", "member1", "member1"),
         ({"user_id": "UO", "name": "Other", "email": "other@test.com"}, "participant", "other1", "other1"),
         ({"user_id": "UB", "name": " Bo Outside "}, "participant", None, "Bo Outside"),
-        ({"user_id": "UM", "name": "Admin", "email": "admin@test.com"}, "participant", "admin1", None),
+        ({"user_id": "UM", "name": "Admin", "email": "admin@test.com"}, "participant", "admin1", "Admin"),
         ({"user_id": "UX", "name": "Elsewhere", "email": "x@elsewhere.org"}, "participant", None, "Elsewhere"),
     ]
     for index, (poster, _kind, _author, _shown) in enumerate(cases):
