@@ -227,8 +227,8 @@ def entity_forms(facts: Iterable[Mapping[str, Any]]) -> dict[str, frozenset[str]
     return forms
 
 
-def _entity_ids(facts: Sequence[Mapping[str, Any]], extracted: Sequence[Mapping[str, Any]]) -> dict[str, list[str]]:
-    ids = {
+def saved_ids(extracted: Iterable[Mapping[str, Any]]) -> set[str]:
+    return {
         str(entity_id)
         for row in extracted
         for entity_id in [
@@ -237,9 +237,13 @@ def _entity_ids(facts: Sequence[Mapping[str, Any]], extracted: Sequence[Mapping[
         ]
         if entity_id
     }
+
+
+def _entity_ids(facts: Sequence[Mapping[str, Any]], extracted: Sequence[Mapping[str, Any]]) -> dict[str, list[str]]:
+    ids = saved_ids(extracted)
     by_type: dict[str, list[str]] = defaultdict(list)
-    for known in ids:
-        by_type[known.split(":", 1)[0]].append(known)
+    for entity_id in ids:
+        by_type[entity_id.split(":", 1)[0]].append(entity_id)
     known = entity_forms(facts)
     return {
         entity: sorted(i for i in by_type.get(entity.split(":", 1)[0], ()) if _slug(i) in known[entity])
@@ -419,7 +423,8 @@ def case_completeness(
     cases: list[dict[str, Any]] = []
     for row in sorted(evidence, key=lambda r: str(r["case_id"])):
         needed = [str(fact_id) for fact_id in row["required_facts"]]
-        holders: dict[str, list[tuple[str, set[str]]]] = defaultdict(list)
+        holders: dict[str, Counter[str]] = defaultdict(Counter)
+        placed: dict[str, list[tuple[str, frozenset[str], str]]] = defaultdict(list)
         for fact_id in needed:
             fact = by_id[fact_id]
             for side in ("subject", "object"):
@@ -429,12 +434,17 @@ def case_completeness(
                 forms = _forms(fact, side)
                 nodes = {node(i) for item in found(fact_id) for i in _ids_for(item, forms, side)}
                 if nodes:
-                    holders[entity].append((fact_id, nodes))
-        stranded: set[str] = set()
-        for held in holders.values():
-            counts = Counter(n for _, nodes in held for n in nodes)
-            main = min(counts, key=lambda n: (-counts[n], n))
-            stranded.update(fact_id for fact_id, nodes in held if main not in nodes)
+                    holders[entity].update(nodes)
+                    placed[fact_id].append((entity, forms, side))
+        main = {entity: min(counts, key=lambda n: (-counts[n], n)) for entity, counts in holders.items()}
+        stranded = {
+            fact_id
+            for fact_id, sides in placed.items()
+            if not any(
+                all(main[entity] in {node(i) for i in _ids_for(item, forms, side)} for entity, forms, side in sides)
+                for item in found(fact_id)
+            )
+        }
         entities = {
             str(by_id[fact_id][side])
             for fact_id in needed

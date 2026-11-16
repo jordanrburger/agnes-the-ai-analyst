@@ -20,7 +20,7 @@ from scripts.bench_memory.cbb_agnes import Driver
 from scripts.bench_memory.cost import GenerationLedger
 from scripts.bench_memory.env import default_base_url
 from scripts.eval.corpus_gen import EVERYONE, load_company, load_jsonl
-from scripts.eval.extraction_score import case_completeness, score_extraction, score_markdown
+from scripts.eval.extraction_score import case_completeness, saved_ids, score_extraction, score_markdown
 from scripts.eval.lock import Lock, LockMismatch, load_lock, tree_digest, verify_lock, write_lock
 from src.corporate_memory.check_expect import normalise_text
 from src.llm_pricing import call_cost_usd
@@ -760,12 +760,12 @@ def graph_problems(
             raise ValueError("merged_away needs read_all")
         seen_all = {str(t["type"]): int(t["count"]) for t in read_all().get("types") or []}
         for name in sorted(set(total) | set(seen_all) | set(merged_away)):
-            wanted = total.get(name, 0) - merged_away.get(name, 0)
-            seen = seen_all.get(name, 0)
-            if seen > wanted or (not attached and seen != wanted):
+            left = total.get(name, 0) - merged_away.get(name, 0)
+            held = seen_all.get(name, 0)
+            if held > left or (not attached and held != left):
                 problems.append(
-                    f"the whole graph has {seen} of type {name}; the saved build says "
-                    f"{total.get(name, 0)}, less {merged_away.get(name, 0)} the resolver merged away, is {wanted}"
+                    f"the whole graph has {held} of type {name}; the saved build says "
+                    f"{total.get(name, 0)}, less {merged_away.get(name, 0)} the resolver merged away, is {left}"
                 )
         if attached:
             most = sum(total.values()) - sum(merged_away.values())
@@ -849,7 +849,16 @@ def require_built_graph(
         ) as client:
             return client.get("/api/graph/type-map", headers={"Authorization": f"Bearer {tokens[email]}"})
 
-    problems = graph_problems(build, fixture, read_type_map, askers)
+    merged_away, attached = loaded_resolution(driver, build, fixture)
+    problems = graph_problems(
+        build,
+        fixture,
+        read_type_map,
+        askers,
+        merged_away=merged_away,
+        read_all=lambda: driver.call("GET", "/api/graph/type-map"),
+        attached=attached,
+    )
     if problems:
         raise BuildRefused("the stack's graph does not match the saved build: " + "; ".join(problems))
     unscoped = unscoped_collections(driver, lock, fixture)
@@ -858,10 +867,20 @@ def require_built_graph(
             f"the eval agent {lock.raw['eval_agent']!r} is not scoped to {', '.join(unscoped)}, so it would read "
             "nothing from the graph; run load-build, and delete the graph arm agents if they predate it"
         )
-    problems = identity_problems(build, fixture, driver)
+    problems = identity_problems(build, fixture, driver, merged=merged_away is not None)
     if problems:
         raise BuildRefused("the stack's graph is not the saved build: " + "; ".join(problems))
     return build
+
+
+def loaded_resolution(driver: Driver, build: SavedBuild, fixture: Fixture) -> tuple[dict[str, int] | None, int]:
+    audience_of = {d.id: d.audience for d in fixture.documents}
+    total = sum(expected_counts(build.extracted, audience_of, None).values())
+    seen = sum(int(t["count"]) for t in driver.call("GET", "/api/graph/type-map").get("types") or [])
+    if not seen or seen >= total:
+        return None, 0
+    merged_away = resolver_merged_away(driver, None)
+    return merged_away, max(0, total - sum(merged_away.values()) - seen)
 
 
 IDENTITY_ROLES = {"true": True, "alias": "alias", "person_name": "person_name"}
@@ -987,17 +1006,19 @@ def ingest_and_verify(
     }
 
 
-def resolver_merged_away(driver: Driver, merged: int) -> dict[str, int]:
+def resolver_merged_away(driver: Driver, merged: int | None) -> dict[str, int]:
     by_type: Counter[str] = Counter()
     cursor: str | None = None
     while True:
-        params = {"limit": 200, **({"cursor": cursor} if cursor else {})}
+        params: dict[str, str | int] = {"limit": 200, **({"cursor": cursor} if cursor else {})}
         response = httpx.get(
             f"{driver.admin.base_url}/api/admin/graph/merges",
             params=params,
             headers={"Authorization": f"Bearer {driver.admin.token}"},
             timeout=60.0,
         )
+        if response.status_code == 404 and merged is None:
+            return {}
         if response.status_code == 404:
             raise BuildFailed(
                 f"the resolver merged {merged} nodes while loading, and the merge log is off; turn on "
@@ -1015,7 +1036,7 @@ def resolver_merged_away(driver: Driver, merged: int) -> dict[str, int]:
         cursor = page.get("next_cursor")
         if not page.get("has_more") or not cursor:
             break
-    if sum(by_type.values()) != merged:
+    if merged is not None and sum(by_type.values()) != merged:
         raise BuildFailed(
             f"the ingest reports {merged} resolver merges, the merge log holds {sum(by_type.values())}: {dict(by_type)}"
         )
@@ -1414,6 +1435,15 @@ def score_build(lock: Lock, *, graph_dsn: str | None = None) -> dict[str, Any]:
 
             graph = read_graph(graph_dsn)
             aliases = graph["aliases"]
+            saved = saved_ids(build.extracted)
+            unaliased = sorted(saved - set(aliases))
+            foreign = sorted(set(aliases) - saved)
+            if unaliased or foreign:
+                raise BuildRefused(
+                    f"the graph is not this build fully loaded: {len(unaliased)} of its {len(saved)} names have no "
+                    f"node {unaliased[:5]}, and {len(foreign)} of the graph's names are not in it {foreign[:5]}; "
+                    "score a fresh stack that load-build filled with this build"
+                )
             mixed = mixed_nodes(fixture.facts, aliases)
             score["graph"] = {
                 "case_completeness": case_completeness(
