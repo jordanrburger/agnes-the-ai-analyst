@@ -17,9 +17,9 @@ import {
   LIST_REFRESH_MS,
   type MirrorGap,
 } from '../../features/issues/api'
-import { issueColumns } from '../../features/issues/columns'
+import { holdsTriaged, issueColumns } from '../../features/issues/columns'
 import { IssueAdminPanel } from '../../features/issues/IssueAdminPanel'
-import { ResponderHistory } from '../../features/issues/IssueResponderPanel'
+import { useIssueResponderPanel } from '../../features/issues/IssueResponderPanel'
 import {
   IssueDetailSheetBody,
   issueDetailSubtitle,
@@ -118,6 +118,7 @@ function AdminIssuesRoute() {
   const participantsPanel = useIssueParticipantsPanel(client, detail.data, refresh, () =>
     openReport(null),
   )
+  const responderPanel = useIssueResponderPanel(client, detail.data, refresh)
 
   const resolve = useMutation({
     mutationFn: (note: string) => client.resolve(openId!, note),
@@ -204,6 +205,7 @@ function AdminIssuesRoute() {
       body={{
         columns: issueColumns(showCategory, {
           basePath: '/admin/issues',
+          showTeam: holdsTriaged(rows),
           onOpen: (r) => openReport(r.id),
         }),
         rowKey: (r: IssueQueueRow) => r.id,
@@ -233,9 +235,10 @@ function AdminIssuesRoute() {
           adminPanel={
             detail.data ? (
               <>
-                {detail.data.triage ? <ResponderHistory triage={detail.data.triage} /> : null}
+                {responderPanel}
                 <IssueAdminPanel
                   detail={detail.data}
+                  showResolve={responderPanel == null}
                   onResolve={(note) => resolve.mutate(note)}
                   resolving={resolve.isPending}
                   onUnlink={(reason) => unlink.mutate(reason)}

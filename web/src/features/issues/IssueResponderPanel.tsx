@@ -1,6 +1,11 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
+import { useMutation } from '@tanstack/react-query'
 import { Button, ButtonInline, Label, Select, Textarea, TextInput } from '@keboola/design'
 import { Note, Timestamp } from '../../patterns'
+import { pluralize } from '../../patterns/pluralize'
+import { toast } from '../../patterns/toast'
+import { humanError } from '../../api/errorMessages'
+import type { issuesApi } from './api'
 import { ResolveBox } from './IssueAdminPanel'
 import { PANEL } from './styles'
 import type { IssueDetail } from './types'
@@ -318,17 +323,6 @@ function History({ triage }: { triage: Triage }) {
   )
 }
 
-export function ResponderHistory({ triage }: { triage: Triage }) {
-  return (
-    <section className="tw:flex tw:flex-col tw:gap-3" id="iss-responder" style={PANEL}>
-      <h3 className="tw:text-sm tw:font-semibold">
-        {triage.responder ? 'With ' + triage.responder.name : 'Waiting for triage'}
-      </h3>
-      <History triage={triage} />
-    </section>
-  )
-}
-
 export function IssueResponderPanel({
   detail,
   triage,
@@ -344,9 +338,7 @@ export function IssueResponderPanel({
   return (
     <div className="tw:flex tw:flex-col tw:gap-6" key={detail.id}>
       <section className="tw:flex tw:flex-col tw:gap-3" id="iss-responder" style={PANEL}>
-        <h3 className="tw:text-sm tw:font-semibold">
-          {triage.responder ? 'With ' + triage.responder.name : 'Waiting for triage'}
-        </h3>
+        <h3 className="tw:text-sm tw:font-semibold">Triage</h3>
         {triage.withdrawal ? <WithdrawalState withdrawal={triage.withdrawal} /> : null}
         {triage.relink && triage.moves.at(-1)?.move === 'relink' ? (
           <RelinkState relink={triage.relink} />
@@ -377,5 +369,83 @@ export function IssueResponderPanel({
         awaitingReporterPending={awaitingReporterPending}
       />
     </div>
+  )
+}
+
+export function useIssueResponderPanel(
+  client: ReturnType<typeof issuesApi>,
+  detail: IssueDetail | undefined,
+  refresh: () => Promise<unknown>,
+  onReassigned?: () => void,
+): ReactNode {
+  const fail = (e: Error) => {
+    toast(humanError(e), 'error')
+    return refresh()
+  }
+  const resolve = useMutation({
+    mutationFn: ({ note, version }: { note: string; version: number }) =>
+      client.resolveAssigned(detail!.id, note, version),
+    onSuccess: (done) => {
+      toast('Resolved #' + (done.number ?? '') + '.', 'success')
+      return refresh()
+    },
+    onError: fail,
+  })
+  const awaiting = useMutation({
+    mutationFn: ({ waiting, version }: { waiting: boolean; version: number }) =>
+      client.awaitingReporterAssigned(detail!.id, waiting, version),
+    onSuccess: (done, { waiting }) => {
+      toast(
+        waiting
+          ? 'Marked #' + (done.number ?? '') + ' waiting on its reporter.'
+          : '#' + (done.number ?? '') + ' is back to open.',
+        'success',
+      )
+      return refresh()
+    },
+    onError: fail,
+  })
+  const reassign = useMutation({
+    mutationFn: ({ to, reason, version }: { to: string; reason: string; version: number }) =>
+      client.reassign(detail!.id, to, reason, version),
+    onSuccess: (done) => {
+      toast(
+        done.relinked_key
+          ? 'Sent #' + done.number + ' to support again.'
+          : 'Moved #' + done.number + ' to ' + done.responder.name + '.',
+        'success',
+      )
+      onReassigned?.()
+      return refresh()
+    },
+    onError: fail,
+  })
+  const markDuplicate = useMutation({
+    mutationFn: ({ of, reason, version }: { of: string; reason: string; version: number }) =>
+      client.markDuplicate(detail!.id, of, reason, version),
+    onSuccess: (done) => {
+      const left = done.left_out.length
+      const original = done.duplicate_of.number
+      const tail =
+        left > 0 ? ` ${pluralize(left, 'person', 'people')} could not join #${original}.` : ''
+      toast(`Marked #${done.number} a duplicate of #${original}.${tail}`, 'success')
+      return refresh()
+    },
+    onError: fail,
+  })
+  if (!detail?.triage) return null
+  return (
+    <IssueResponderPanel
+      detail={detail}
+      triage={detail.triage}
+      onReassign={(to, reason, version) => reassign.mutate({ to, reason, version })}
+      reassigning={reassign.isPending}
+      onResolve={(note, version) => resolve.mutate({ note, version })}
+      resolving={resolve.isPending}
+      onMarkDuplicate={(of, reason, version) => markDuplicate.mutate({ of, reason, version })}
+      markingDuplicate={markDuplicate.isPending}
+      onAwaitingReporter={(waiting, version) => awaiting.mutate({ waiting, version })}
+      awaitingReporterPending={awaiting.isPending}
+    />
   )
 }

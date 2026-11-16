@@ -40,7 +40,12 @@ export function statusBadge(row: IssueQueueRow, viewer: IssueViewer) {
 export interface IssueColumnsOptions {
   basePath: string
   viewer?: IssueViewer
+  showTeam?: boolean
   onOpen?: (row: IssueQueueRow) => void
+}
+
+export function holdsTriaged(rows: IssueQueueRow[] | undefined): boolean {
+  return (rows ?? []).some((r) => r.responder != null)
 }
 
 function isPlainClick(event: MouseEvent<HTMLAnchorElement>): boolean {
@@ -49,7 +54,7 @@ function isPlainClick(event: MouseEvent<HTMLAnchorElement>): boolean {
 
 export function issueColumns(
   showCategory: boolean,
-  { basePath, viewer = 'admin', onOpen }: IssueColumnsOptions,
+  { basePath, viewer = 'admin', showTeam = false, onOpen }: IssueColumnsOptions,
 ): Column<IssueQueueRow>[] {
   const columns: Column<IssueQueueRow>[] = [
     { id: 'id', header: 'ID', cell: (r) => issueRef(r) },
@@ -83,6 +88,9 @@ export function issueColumns(
   }
   if (showCategory) {
     columns.push({ id: 'category', header: 'Category', cell: (r) => r.external_category || '' })
+  }
+  if (showTeam) {
+    columns.push({ id: 'team', header: 'Team', cell: (r) => r.responder?.name ?? '' })
   }
   columns.push(
     { id: 'status', header: 'Status', cell: (r) => statusBadge(r, viewer) },

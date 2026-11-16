@@ -469,6 +469,11 @@ class IssueStaffQueueRow(IssueQueueRow):
         default=None,
         description="Who filed it through an Issue Connector when they matched no user here. Staff and admins only.",
     )
+    responder: IssueResponderRef | None = Field(
+        default=None,
+        description="The responder that holds the report, while issue triage and responder queues are on; null for a "
+        "report not yet triaged.",
+    )
 
 
 class IssueCommentUpload(BaseModel):
@@ -2208,7 +2213,11 @@ async def list_assigned_issues(
         repo.count_for_responders(scope, status=st, **hidden),
         lim,
     )
-    return {**_with_connector_names(envelope), "categorizes": support_tracker_categorizes(), "responder_queue": True}
+    return {
+        **_with_responders(_with_connector_names(envelope)),
+        "categorizes": support_tracker_categorizes(),
+        "responder_queue": True,
+    }
 
 
 @router.get("/api/issues/{issue_id}", response_model=IssueDetail)
@@ -2296,6 +2305,15 @@ def _with_connector_names(envelope: dict[str, Any]) -> dict[str, Any]:
     links = issue_connectors_repo().via_many([row["id"] for row in envelope["data"]])
     for row in envelope["data"]:
         row["via"], row["external_reporter"] = _via_fields(row, links.get(row["id"]), staff=True)
+    return envelope
+
+
+def _with_responders(envelope: dict[str, Any]) -> dict[str, Any]:
+    from app.services.issue_responders import holding_responders
+
+    held = holding_responders([row["id"] for row in envelope["data"]])
+    for row in envelope["data"]:
+        row["responder"] = held.get(row["id"])
     return envelope
 
 
@@ -2723,7 +2741,7 @@ async def list_issue_queue(
         lim,
     )
     return {
-        **_with_connector_names(envelope),
+        **_with_responders(_with_connector_names(envelope)),
         "categorizes": support_tracker_categorizes(),
         "mirror_gap": [{"name": name, "why": why} for name, why in support_mirror_gap()],
     }
