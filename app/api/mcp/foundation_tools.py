@@ -5935,13 +5935,13 @@ def register_foundation_tools(
         """
         status, data = await _wallet_call("GET", "/api/me/preferences/approval-level")
         if status != 200 or not agent_id.strip():
-            return _exchange_result(status, data)
+            return _server_origin(_exchange_result(status, data))
         agent_status, agent_data = await _wallet_call(
             "GET", f"/api/me/preferences/approval-level/agents/{_path_segment(agent_id.strip())}"
         )
         if agent_status != 200:
-            return _exchange_result(agent_status, agent_data)
-        return {**data, "agent": agent_data}
+            return _server_origin(_exchange_result(agent_status, agent_data))
+        return _server_origin({**data, "agent": agent_data})
 
     @tool(read_only=True)
     async def my_sharing_rules_get() -> dict:
