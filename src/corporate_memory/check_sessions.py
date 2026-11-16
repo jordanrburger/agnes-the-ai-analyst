@@ -7,7 +7,7 @@ from collections.abc import Iterable, Mapping
 from app.auth.system_users import MEMORY_CHECK_RUNNER_USER_EMAIL, is_check_runner
 from src.corporate_memory.delivery import AUDIENCE_ALL, DeliveryAudience, delivery_enabled, memory_items_rows_for
 from src.corporate_memory.overlay import CheckDelivery, OverlayError, build_overlay
-from src.corporate_memory.knowledge_scope import knowledge_groups_on, team_hint_scope_on
+from src.corporate_memory.knowledge_scope import group_checks_on, knowledge_groups_on, team_hint_scope_on
 from src.corporate_memory.scope import KIND_GROUP, MemoryReader, Scope
 
 logger = logging.getLogger(__name__)
@@ -19,6 +19,7 @@ BASELINE_ARM = "baseline"
 RECHECK = "recheck"
 ACTIVE = "active"
 AUDIENCE_NOT_CHECKABLE = "audience_not_checkable"
+AUDIENCE_GROUP_UNAVAILABLE = "audience_group_unavailable"
 DOMAINS_DELETED = "domains_deleted"
 NO_DOMAIN = "no_domain"
 
@@ -44,21 +45,39 @@ def live_domain_ids(domain_ids: Iterable[str]) -> frozenset[str]:
     return frozenset(d for d in wanted if domains.get(d) is not None)
 
 
-def _check_reader(subject: Mapping) -> MemoryReader | None:
-    scope = str(subject.get("scope") or AUDIENCE_ALL)
-    if scope == AUDIENCE_ALL:
-        return MemoryReader.member(())
-    if not (knowledge_groups_on() or team_hint_scope_on()):
-        return None
+def _group_id(subject: Mapping) -> str | None:
     try:
-        parsed = Scope.parse(scope)
+        parsed = Scope.parse(str(subject.get("scope") or AUDIENCE_ALL))
     except ValueError:
+        return None
+    return parsed.group_id if parsed.kind == KIND_GROUP else None
+
+
+def _members_reader(group_id: str) -> MemoryReader | None:
+    from src.repositories import user_group_members_repo, user_groups_repo
+
+    if user_groups_repo().get(group_id) is None:
+        return None
+    if not user_group_members_repo().list_active_member_ids_by_group([group_id]).get(group_id):
+        return None
+    return MemoryReader.member((group_id,))
+
+
+def _check_reader(subject: Mapping) -> MemoryReader | None:
+    if str(subject.get("scope") or AUDIENCE_ALL) == AUDIENCE_ALL:
+        return MemoryReader.member(())
+    group_id = _group_id(subject)
+    if group_id is None:
+        return None
+    if group_checks_on():
+        return _members_reader(group_id)
+    if not (knowledge_groups_on() or team_hint_scope_on()):
         return None
     from src.repositories import user_groups_repo
 
-    if parsed.kind != KIND_GROUP or user_groups_repo().get(parsed.group_id) is None:
+    if user_groups_repo().get(group_id) is None:
         return None
-    return MemoryReader.member((parsed.group_id,))
+    return MemoryReader.member((group_id,))
 
 
 def check_audience(payload: Mapping, *, domain_ids: frozenset[str]) -> DeliveryAudience | None:
@@ -74,6 +93,8 @@ def check_audience(payload: Mapping, *, domain_ids: frozenset[str]) -> DeliveryA
 
 def not_checkable_reason(subject: Mapping) -> str:
     if _check_reader(subject) is None:
+        if group_checks_on() and _group_id(subject) is not None:
+            return AUDIENCE_GROUP_UNAVAILABLE
         return AUDIENCE_NOT_CHECKABLE
     return DOMAINS_DELETED if subject.get("domain_ids") else NO_DOMAIN
 

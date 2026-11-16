@@ -38742,7 +38742,7 @@ export interface components {
             id: string;
             merged_from?: string[];
             merged_into?: string | null;
-            needs_person?: ("budget_too_small" | "checks_never_ran" | "revise_statement" | "recheck_failed" | "checks_out_of_tries") | null;
+            needs_person?: ("budget_too_small" | "checks_never_ran" | "revise_statement" | "recheck_failed" | "checks_out_of_tries" | "group_unavailable") | null;
             original_statement?: string | null;
             policy_decision: string | null;
             promoted_from_source_gap: boolean;
@@ -38802,7 +38802,7 @@ export interface components {
             id: string;
             merged_from?: string[];
             merged_into?: string | null;
-            needs_person?: ("budget_too_small" | "checks_never_ran" | "revise_statement" | "recheck_failed" | "checks_out_of_tries") | null;
+            needs_person?: ("budget_too_small" | "checks_never_ran" | "revise_statement" | "recheck_failed" | "checks_out_of_tries" | "group_unavailable") | null;
             original_statement?: string | null;
             policy_decision: string | null;
             promoted_from_source_gap: boolean;

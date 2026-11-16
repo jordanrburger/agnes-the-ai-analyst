@@ -1086,7 +1086,15 @@ checks.
 Only proposals addressed to everyone are checked. The runner cannot hold a
 group's data access, so a proposal addressed to a group ends `unverified`
 with `audience_not_checkable`, without drafting a check or spending anything,
-and waits for a person. A proposal in any memory domain is checked, including
+and waits for a person. With the `memory_group_checks` switch on, a proposal
+or applied item addressed to a group is checked whichever group switches are
+on: the check session reads what that group's members receive (items for
+everyone plus that group's, never another group's or anyone's personal
+notes). A group that was deleted or has no active members is never checked as
+everyone: the evaluation ends `audience_group_unavailable`, the proposal gets
+`needs_person: group_unavailable`, and a re-check of an applied item records
+the same reason. Each tick re-queues such a proposal once its group has an
+active member again. A proposal in any memory domain is checked, including
 a domain shared only with a staff group: a check session sees the memory
 domains the runner reaches (granted to the `Everyone` group or with the
 everyone scope) plus the proposal's own domains, the same in both arms. That is
@@ -1106,7 +1114,8 @@ the proposal addressed to everyone can now be checked, for example because it
 was judged before checks reached every memory domain, the tick re-queues it,
 at most three per tick and only while it has fewer than two evaluations. A
 proposal addressed to a group stays `unverified` for a person, and its check
-label says it is shared with a group.
+label says it is shared with a group, until `memory_group_checks` is turned on
+and the next tick re-queues it.
 
 ### Settings
 

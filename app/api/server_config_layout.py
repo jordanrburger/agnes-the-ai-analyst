@@ -4730,6 +4730,16 @@ FIELDS: dict[str, _Field] = {
         "reaching everyone on one person's word. Off by default.",
         "control": "toggle",
     },
+    "features.memory_group_checks": {
+        "label": "Check knowledge kept for one group",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Memory checks run for knowledge kept for one group, reading only what that group's members see. "
+        "A group that was deleted or has no members is never checked as everyone, and its proposals wait for a "
+        "person. Off by default.",
+        "control": "toggle",
+    },
     "corporate_memory_v2.knowledge_groups": {
         "label": "Groups that keep their own knowledge",
         "area": "knowledge",
