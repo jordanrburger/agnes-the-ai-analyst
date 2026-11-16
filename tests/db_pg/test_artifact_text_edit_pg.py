@@ -273,3 +273,94 @@ def test_final_artifacts_and_versions_that_are_not_html_are_refused(state_backen
     assert (frozen.value.code, frozen.value.status) == ("finalized", 409)
     assert (not_html.value.code, not_html.value.status) == ("not_an_html_version", 409)
     assert _live(final) == 1 and _live(markdown) == 1
+
+
+def test_an_agent_whose_own_read_access_is_revoked_during_the_upload_publishes_nothing(
+    state_backend, seeded_app_both, monkeypatch, store
+):
+    from app import switches
+    from app.auth.session_principal import AgentPrincipal
+    from src.agent_scope_intersection import resolve_caller_authority
+    from src.artifacts.content_access import ArtifactContentAccess
+    from src.repositories import agents_repo, artifacts_repo
+
+    c, _ = _env(state_backend, seeded_app_both, monkeypatch)
+    real = switches.switch_value
+    on = {"artifact_knowledge_spaces", "agent_artifact_reach"}
+    monkeypatch.setattr(switches, "switch_value", lambda name: True if name in on else real(name))
+    admin = _auth(seeded_app_both["admin_token"])
+    made = c.post(
+        "/api/artifacts",
+        json={"html": HTML, "markdown_source": COMPANION, "instance_audience": "shared"},
+        headers=admin,
+    )
+    assert made.status_code == 201, made.text
+    aid = made.json()["id"]
+    repo = artifacts_repo()
+
+    def read_grant(levels: dict) -> None:
+        with repo.engine.begin() as conn:
+            repo.replace_user_grants(conn, aid, levels, actor_id="admin1")
+
+    read_grant({"analyst1": "read"})
+    agents_repo().create(id="text-agent", owner_user_id="analyst1", name="Text agent", slug="text-agent")
+    ArtifactContentAccess(_service()).grant(
+        actor={"id": "admin1", "agent_id": None}, artifact_id=aid, agent_id="text-agent"
+    )
+    authority = resolve_caller_authority("text-agent", "analyst1")
+    assert aid in authority.get("artifact", frozenset())
+    principal = AgentPrincipal(
+        session_id="test",
+        agent_id="text-agent",
+        owner_user_id="analyst1",
+        owner_email="analyst@test.com",
+        intersection=authority,
+        caller_user_id="analyst1",
+        caller_email="analyst@test.com",
+    )
+    agent = {"id": "analyst1", "agent_id": "text-agent", "principal": principal}
+    real_put = store.put_bytes
+
+    def revoke_on_upload(key, data, md5):
+        if key.endswith("/v2/index.html"):
+            read_grant({})
+        return real_put(key, data, md5)
+
+    monkeypatch.setattr(store, "put_bytes", revoke_on_upload)
+
+    with pytest.raises(ArtifactError) as refused:
+        _edit(aid, actor=agent)
+
+    assert refused.value.status in {403, 404}
+    assert _live(aid) == 1 and _receipts(aid) == 0
+    assert _one("SELECT count(*) FROM artifact_versions WHERE artifact_id = :a AND state <> 'live'", a=aid) == 0
+
+
+@pytest.mark.parametrize("stage", ["receipt", "finalize"])
+def test_a_finalization_that_fails_before_commit_releases_its_reservation(
+    stage, state_backend, seeded_app_both, monkeypatch
+):
+    import sqlalchemy as sa
+
+    from src.repositories.artifact_text_edits_pg import ArtifactTextEditsPgRepository
+    from src.repositories.artifacts_pg import ArtifactsPgRepository
+
+    c, tok = _env(state_backend, seeded_app_both, monkeypatch)
+    aid = _create(c, tok)
+    owner, method = (
+        (ArtifactTextEditsPgRepository, "store") if stage == "receipt" else (ArtifactsPgRepository, "stamp_edited")
+    )
+    real = getattr(owner, method)
+
+    def broken(*_args, **_kwargs):
+        raise sa.exc.OperationalError("statement", {}, Exception("canceling statement due to statement timeout"))
+
+    monkeypatch.setattr(owner, method, broken)
+    with pytest.raises((ArtifactError, sa.exc.OperationalError)):
+        _edit(aid)
+
+    assert _live(aid) == 1 and _receipts(aid) == 0
+    assert _one("SELECT count(*) FROM artifact_versions WHERE artifact_id = :a AND state <> 'live'", a=aid) == 0
+    monkeypatch.setattr(owner, method, real)
+    assert _edit(aid)["published_version"] > 1
+    assert _live(aid) == 2 and _receipts(aid) == 1

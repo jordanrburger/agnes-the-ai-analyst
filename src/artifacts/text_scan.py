@@ -1,17 +1,27 @@
 from __future__ import annotations
 
-import html
 import re
+import string
 from bisect import bisect_right
 from dataclasses import dataclass, field
 from html.entities import html5
 
-from src.artifacts.media_scan import _COMMENT_END, _FOREIGN, _RAW_TEXT, NotConvertible, _parse_tag
+from src.artifacts.media_scan import _COMMENT_END, _FOREIGN, _NAME, _RAW_TEXT, NotConvertible, _parse_tag
 
 SEPARATOR = "\x00"
 _CHARREF = re.compile(r"&(#[0-9]+;?|#[xX][0-9a-fA-F]+;?|[^\t\n\f <&#;]{1,32};?)")
 _SKIPPED = _RAW_TEXT | {"noscript"}
 _REFUSED = frozenset({"plaintext"})
+_ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
+_C1 = {number: bytes([number]).decode("cp1252", errors="ignore") for number in range(0x80, 0xA0)}
+
+
+def ascii_lower(value: str) -> str:
+    return value.translate(_ASCII_LOWER)
+
+
+def _closing(name: str) -> re.Pattern[str]:
+    return re.compile(rf"</{re.escape(name)}(?=[\t\n\f\r />])", re.IGNORECASE | re.ASCII)
 
 
 @dataclass(frozen=True)
@@ -24,6 +34,7 @@ class Unit:
 
 @dataclass
 class TextNode:
+    index: int
     source_start: int
     source_end: int
     decoded: str
@@ -50,11 +61,11 @@ class TextScan:
     nodes: list[TextNode]
     joined: str
 
-    def find(self, needle: str, cap: int) -> list[tuple[TextNode, int]]:
+    def find(self, needle: str, cap: int | None = None) -> list[tuple[TextNode, int]]:
         found: list[tuple[TextNode, int]] = []
         starts = [node.offset for node in self.nodes]
         position = self.joined.find(needle)
-        while position >= 0 and len(found) < cap:
+        while position >= 0 and (cap is None or len(found) < cap):
             node = self.nodes[bisect_right(starts, position) - 1]
             found.append((node, position - node.offset))
             position = self.joined.find(needle, position + 1)
@@ -63,10 +74,27 @@ class TextScan:
     def plain(self) -> str:
         return "".join(node.decoded for node in self.nodes)
 
+    def markup(self, text: str) -> str:
+        parts: list[str] = []
+        cursor = 0
+        for node in self.nodes:
+            parts.append(text[cursor : node.source_start])
+            cursor = node.source_end
+        parts.append(text[cursor:])
+        return "".join(parts)
+
+
+def _numeric(name: str) -> str:
+    digits = name[1:].rstrip(";")
+    number = int(digits[1:], 16) if digits[:1] in "xX" else int(digits)
+    if number == 0 or number > 0x10FFFF or 0xD800 <= number <= 0xDFFF:
+        return "�"
+    return _C1.get(number) or chr(number)
+
 
 def _reference(name: str) -> tuple[int, str] | None:
     if name.startswith("#"):
-        return len(name) + 1, html.unescape("&" + name)
+        return len(name) + 1, _numeric(name)
     if name in html5:
         return len(name) + 1, html5[name]
     for size in range(len(name) - 1, 1, -1):
@@ -104,14 +132,43 @@ def _decode(text: str, start: int, end: int) -> tuple[str, list[Unit]]:
     return "".join(parts), units
 
 
+def _name(text: str, lt: int, closing: bool) -> str:
+    matched = _NAME.match(text, lt + (2 if closing else 1))
+    if matched is None:
+        raise NotConvertible("a tag without a name")
+    return ascii_lower(matched.group(0))
+
+
+def _doctype_end(text: str, lt: int) -> int:
+    close = text.find(">", lt)
+    if close < 0:
+        raise NotConvertible("a doctype that is never closed")
+    declaration = text[lt:close]
+    if declaration.count('"') % 2 or declaration.count("'") % 2:
+        raise NotConvertible("a doctype with an unclosed quoted identifier")
+    return close + 1
+
+
+def _skip_raw(text: str, name: str, end: int) -> tuple[int, int]:
+    closing = _closing(name).search(text, end)
+    if closing is None:
+        return len(text), len(text)
+    if name == "script":
+        lowered = ascii_lower(text[end : closing.start()])
+        opened = lowered.find("<!--")
+        if opened >= 0 and "<script" in lowered[opened:]:
+            raise NotConvertible("a script with an escaped script inside")
+    _, _, _, after = _parse_tag(text, closing.start())
+    return closing.start(), after
+
+
 def scan_text(text: str) -> TextScan:
     nodes: list[TextNode] = []
     pieces: list[str] = []
     offset = 0
-    length = len(text)
     cursor = 0
     run = 0
-    foreign = 0
+    foreign: list[str] = []
     template = 0
 
     def emit(stop: int) -> None:
@@ -119,7 +176,7 @@ def scan_text(text: str) -> TextScan:
         if stop <= run or foreign or template:
             return
         decoded, units = _decode(text, run, stop)
-        nodes.append(TextNode(run, stop, decoded, offset, units, [unit.decoded_start for unit in units]))
+        nodes.append(TextNode(len(nodes), run, stop, decoded, offset, units, [unit.decoded_start for unit in units]))
         pieces.append(decoded)
         offset += len(decoded) + len(SEPARATOR)
 
@@ -144,11 +201,8 @@ def scan_text(text: str) -> TextScan:
             continue
         if following == "!":
             emit(lt)
-            if text[lt : lt + 9].lower() == "<!doctype":
-                close = text.find(">", lt)
-                if close < 0:
-                    raise NotConvertible("a doctype that is never closed")
-                cursor = run = close + 1
+            if ascii_lower(text[lt : lt + 9]) == "<!doctype":
+                cursor = run = _doctype_end(text, lt)
                 continue
             if foreign and text.startswith("<![CDATA[", lt):
                 close = text.find("]]>", lt)
@@ -168,10 +222,13 @@ def scan_text(text: str) -> TextScan:
             if not (after.isascii() and after.isalpha()):
                 raise NotConvertible("a malformed end tag")
             emit(lt)
-            name, _, _, end = _parse_tag(text, lt)
-            if name in _FOREIGN and foreign:
-                foreign -= 1
-            elif name == "template" and template and not foreign:
+            _, _, _, end = _parse_tag(text, lt)
+            name = _name(text, lt, True)
+            if foreign:
+                if name not in foreign:
+                    raise NotConvertible(f"a closing </{name}> that does not match an open element inside svg or math")
+                del foreign[len(foreign) - 1 - foreign[::-1].index(name) :]
+            elif name == "template" and template:
                 template -= 1
             cursor = run = end
             continue
@@ -179,29 +236,25 @@ def scan_text(text: str) -> TextScan:
             cursor = lt + 1
             continue
         emit(lt)
-        name, _, _, end = _parse_tag(text, lt)
+        _, _, _, end = _parse_tag(text, lt)
+        name = _name(text, lt, False)
         cursor = run = end
         if name in _REFUSED:
             raise NotConvertible(f"<{name}>")
+        closed = text[end - 2 : end] == "/>"
+        if name in _SKIPPED:
+            _, cursor = _skip_raw(text, name, end)
+            run = cursor
+            continue
         if foreign:
-            if name in _FOREIGN and text[end - 2 : end] != "/>":
-                foreign += 1
+            if not closed:
+                foreign.append(name)
             continue
         if name in _FOREIGN:
-            if text[end - 2 : end] != "/>":
-                foreign += 1
+            if not closed:
+                foreign.append(name)
             continue
         if name == "template":
             template += 1
-            continue
-        if name in _SKIPPED:
-            closing = re.compile(rf"</{re.escape(name)}(?=[\s/>])", re.IGNORECASE).search(text, end)
-            stop = length if closing is None else closing.start()
-            if name == "script":
-                lowered = text[end:stop].lower()
-                opened = lowered.find("<!--")
-                if opened >= 0 and "<script" in lowered[opened:]:
-                    raise NotConvertible("a script with an escaped script inside")
-            cursor = run = stop
-    emit(length)
+    emit(len(text))
     return TextScan(nodes, SEPARATOR.join(pieces))

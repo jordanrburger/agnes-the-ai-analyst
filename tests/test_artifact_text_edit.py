@@ -72,30 +72,72 @@ def test_every_byte_outside_the_replaced_text_is_kept():
     assert edited.companion is None and edited.companion_state == "none"
 
 
-def test_the_companion_is_patched_in_its_prose_with_markdown_escaped():
-    document = "<h1>Revenue</h1><p>EMEA total was 4.1M</p>"
-    companion = "# Revenue\n\nEMEA total was 4.1M, see `EMEA total` and [EMEA total](https://x/EMEA total)\n"
+def test_the_companion_is_patched_in_its_text_and_keeps_its_structure():
+    from src.artifacts.text_edit_companion import structure
 
-    edited = plan(document, companion, [("EMEA total was 4.1M", "*EMEA* total was [4.3M] & <rising>")])
+    companion = "# Revenue\n\nEMEA total was 4.1M, see `EMEA total` and [EMEA total](https://x/a(b)EMEA total)\n"
+    replacement = '*EMEA* total was [4.3M] & <rising> "fast" -- [[w]] www.example.com'
 
-    assert edited.companion == (
-        "# Revenue\n\n\\*EMEA\\* total was \\[4.3M\\] \\& \\<rising\\>, see `EMEA total` and "
-        "[EMEA total](https://x/EMEA total)\n"
-    )
-    assert edited.html == "<h1>Revenue</h1><p>*EMEA* total was [4.3M] &amp; &lt;rising&gt;</p>"
-    assert plan("<p>Top</p>", "Top\n", [("Top", "# 1")]).companion == "\\# 1\n"
+    edited = plan("<p>EMEA total was 4.1M</p>", companion, [("EMEA total was 4.1M", replacement)])
+
+    before, after = structure(companion), structure(edited.companion)
+    assert after[0] == before[0] and after[2] == before[2]
+    assert after[1] == [text.replace("EMEA total was 4.1M", replacement) for text in before[1]]
+    for lead in ("   # heading", "    code", "- item", "1. first", "> quote", "trailing  "):
+        patched = plan("<p>Top</p>", "Top\n", [("Top", lead)]).companion
+        assert structure(patched)[0] == structure("Top\n")[0], lead
+        assert structure(patched)[1] == [lead], lead
 
 
 def test_a_companion_that_cannot_take_the_same_change_publishes_nothing():
-    document = "<p>Net margin</p>"
     cases = {
         "missing": "Nothing about it\n",
-        "ambiguous": "Net margin and Net margin\n",
-        "unsupported": "```\nNet margin\n```\n\nSee `Net margin` and <https://x/Net margin>\n",
+        "ambiguous": "Margin and Margin\n",
+        "unsupported": "```\nMargin\n```\n\nSee `Margin` and [x](a(b)Margin)\n",
     }
     for reason, companion in cases.items():
-        refused = _refused(document, [("Net margin", "Gross margin")], companion)
+        refused = _refused("<p>Margin</p>", [("Margin", "Gross margin")], companion)
         assert (refused.code, refused.status, refused.extra["reason"]) == ("companion_conflict", 409, reason)
+    label = _refused("<p>ref</p>", [("ref", "changed")], "[Target][ref]\n\n[ref]: /url\n")
+    capped = _refused("<p>Target</p>", [("Target", "Changed")], "Target\n" + "`Target`\n" * 99 + "Target\n")
+    math = _refused("<p>Target</p>", [("Target", "Changed")], "Let $Target^2$ be\n")
+    assert (label.extra["reason"], capped.extra["reason"], math.extra["reason"]) == (
+        "unsupported",
+        "ambiguous",
+        "unsupported",
+    )
+
+
+def test_tag_names_references_and_declarations_are_read_the_way_a_browser_reads_them():
+    refused = {
+        '<script>const a="</scr\u0130pt>"; const Target=1;</script><p>x</p>': "text_not_found",
+        "<script>a</script\x0b>Target</script><p>x</p>": "text_not_found",
+        "<svg><g></math><text>Target</text></g></svg>": "document_not_editable",
+        '<!DOCTYPE html PUBLIC "x>Target"><p>Safe</p>': "document_not_editable",
+        "<svg><foreignObject><script>'</svg><p>Target</p>'</script></foreignObject></svg><p>x</p>": "text_not_found",
+        "<p>A&#1;B Target</p>": "text_not_found",
+        "<p>A&#xFFFF;B Target</p>": "text_not_found",
+    }
+    for document, code in refused.items():
+        old = "AB Target" if "&#" in document else "Target"
+        assert _refused(document, [(old, "CHANGED")]).code == code, document
+    kept = plan("<p>a&#1;b &#128;</p>", None, [("b \u20ac", "c")]).html
+    assert kept == "<p>a&#1;c</p>"
+
+
+def test_an_edit_that_would_extend_a_neighbouring_reference_is_refused():
+    for document, old, new in (("<p>&#65x</p>", "x", "0"), ("<p>&notit;</p>", "it;", "in;")):
+        refused = _refused(document, [(old, new)])
+        assert (refused.code, refused.status) == ("neighbouring_text_changed", 409), document
+
+
+def test_text_sent_as_page_source_is_named_and_candidates_stay_short():
+    source_form = _refused("<p>Tom &amp; Jerry</p>", [("Tom &amp; Jerry", "Tom & Spike")])
+    long = "a" * 3000
+    ambiguous = _refused(f"<p>{long}</p><p>{long}</p>", [(long, "b")])
+
+    assert (source_form.code, source_form.extra["reason"]) == ("text_not_found", "source_form")
+    assert all(len(candidate) <= 200 for candidate in ambiguous.extra["candidates"])
 
 
 def test_values_that_cannot_be_stored_are_refused_before_anything_is_planned():

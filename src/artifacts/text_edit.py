@@ -1,17 +1,19 @@
 from __future__ import annotations
 
+import dataclasses
 import hashlib
+import html
 import json
-import re
-from bisect import bisect_right
+import logging
 from dataclasses import dataclass
 from typing import Any
 
 import sqlalchemy as sa
 
 from src.artifacts.errors import ArtifactError, BaseNotHead, Finalized, InvalidState, NotFound, StorageFailed
-from src.artifacts.media_scan import NotConvertible, _code_spans, splice
-from src.artifacts.text_scan import SEPARATOR, TextScan, scan_text
+from src.artifacts.media_scan import NotConvertible, splice
+from src.artifacts.text_edit_companion import patch_companion
+from src.artifacts.text_scan import SEPARATOR, TextNode, TextScan, scan_text
 
 SWITCH = "artifact_content_and_design_separation"
 PREFIX = "txt:"
@@ -24,17 +26,7 @@ CONTEXT_CHARS = 40
 NOTICE = (
     "Only the selected text changed; markup, styles and scripts are unchanged. How the page looks has not been checked."
 )
-
-_MD_MASKED_BLOCKS = frozenset({"fence", "code_block", "front_matter", "mermaid", "html_block", "math_block"})
-_MD_MARKUP = frozenset("`*_[]\\|~")
-_MD_ESCAPED = frozenset("\\`*_[]<>|~$&")
-_LINK_DEST = re.compile(r"\]\([^)\n]*\)")
-_REF_DEF = re.compile(r"^ {0,3}\[[^\]\n]+\]:[^\n]*$", re.MULTILINE)
-_AUTOLINK = re.compile(r"<[A-Za-z][A-Za-z0-9+.\-]{1,31}:[^<>\s]*>|<[^@\s<>]+@[^@\s<>]+>")
-_INLINE_HTML = re.compile(r"</?[A-Za-z][^<>]*>|<!--.*?-->", re.DOTALL)
-_BARE_URL = re.compile(r"(?:https?|ftp)://[^\s<>]+|www\.[^\s<>]+", re.IGNORECASE)
-_LINE_LEAD = re.compile(r"[#>+=-]")
-_ORDERED_LEAD = re.compile(r"\d+(?=[.)])")
+log = logging.getLogger(__name__)
 
 
 class TextEditDisabled(NotFound):
@@ -131,12 +123,22 @@ class Planned:
 
 def _context(decoded: str, at: int, size: int) -> str:
     before = decoded[max(0, at - CONTEXT_CHARS) : at]
-    after = decoded[at + size : at + size + CONTEXT_CHARS]
-    return before + decoded[at : at + size] + after
+    middle = decoded[at : at + size]
+    if len(middle) > 2 * CONTEXT_CHARS:
+        middle = middle[:CONTEXT_CHARS] + "\u2026" + middle[-CONTEXT_CHARS:]
+    return before + middle + decoded[at + size : at + size + CONTEXT_CHARS]
 
 
 def _not_found(index: int, old: str, document: str, scan: TextScan) -> ArtifactError:
-    if old in scan.plain():
+    decoded = html.unescape(old)
+    if decoded != old and scan.find(decoded, 1):
+        reason = "source_form"
+        message = (
+            f"Replacement {index + 1}: the text is written the way the page source spells it, "
+            "with character references such as &amp;"
+        )
+        hint = "send old_text as a reader sees it, decoded: write & instead of &amp; and < instead of &lt;"
+    elif old in scan.plain():
         reason = "crosses_markup"
         message = (
             f"Replacement {index + 1}: the text runs across markup (a tag or a comment); "
@@ -163,7 +165,16 @@ def _not_found(index: int, old: str, document: str, scan: TextScan) -> ArtifactE
     )
 
 
-def _resolve(document: str, scan: TextScan, index: int, old: str) -> tuple[int, int]:
+@dataclass(frozen=True)
+class _Match:
+    index: int
+    node: TextNode
+    at: int
+    start: int
+    end: int
+
+
+def _resolve(document: str, scan: TextScan, index: int, old: str) -> _Match:
     found = scan.find(old, SEARCH_CAP)
     if not found:
         raise _not_found(index, old, document, scan)
@@ -191,128 +202,12 @@ def _resolve(document: str, scan: TextScan, index: int, old: str) -> tuple[int, 
             hint="include the whole character in old_text",
             extra={"replacement": index},
         )
-    return start, end
+    return _Match(index, node, at, start, end)
 
 
-def _reject_overlaps(spans: list[tuple[int, int, int]], code: str, message: str) -> None:
-    ordered = sorted(spans)
-    for previous, current in zip(ordered, ordered[1:]):
-        if current[0] < previous[1]:
-            raise ArtifactError(
-                code,
-                422 if code == "overlapping_edits" else 409,
-                message,
-                hint="merge the overlapping replacements into one",
-                extra={"replacements": sorted([previous[2], current[2]])},
-            )
-
-
-def _merged(ranges: list[tuple[int, int]]) -> list[tuple[int, int]]:
-    merged: list[tuple[int, int]] = []
-    for start, end in sorted(ranges):
-        if merged and start <= merged[-1][1]:
-            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
-        else:
-            merged.append((start, end))
-    return merged
-
-
-def _markdown_masks(text: str) -> list[tuple[int, int]]:
-    from src.artifacts.builder import make_markdown
-
-    starts = [0]
-    starts.extend(match.end() for match in re.finditer(r"\r\n|\r|\n", text))
-
-    def offset(line: int) -> int:
-        return starts[line] if line < len(starts) else len(text)
-
-    blocks: list[tuple[int, int]] = []
-    for token in make_markdown(math=True).parse(text):
-        if token.map is not None and token.type in _MD_MASKED_BLOCKS:
-            blocks.append((offset(token.map[0]), offset(token.map[1])))
-    blocks = _merged(blocks)
-    masks = list(blocks)
-    masks.extend(_code_spans(text, blocks, [start for start, _ in blocks]))
-    for pattern in (_LINK_DEST, _REF_DEF, _AUTOLINK, _INLINE_HTML, _BARE_URL):
-        masks.extend((match.start(), match.end()) for match in pattern.finditer(text))
-    return _merged(masks)
-
-
-def _masked(masks: list[tuple[int, int]], starts: list[int], start: int, end: int) -> bool:
-    slot = bisect_right(starts, end - 1) - 1
-    return slot >= 0 and masks[slot][1] > start
-
-
-def _companion_conflict(index: int, reason: str, message: str) -> ArtifactError:
-    return ArtifactError(
-        "companion_conflict",
-        409,
-        f"Replacement {index + 1}: {message}; nothing was published",
-        hint=(
-            "the page keeps a Markdown companion (source.md) that agents read; change the text so it matches once "
-            "in the companion's prose, or ask the person how to proceed"
-        ),
-        extra={"replacement": index, "reason": reason},
-    )
-
-
-def escape_markdown(value: str, at_line_start: bool) -> str:
-    escaped = "".join("\\" + char if char in _MD_ESCAPED else char for char in value)
-    if at_line_start:
-        if _LINE_LEAD.match(escaped):
-            escaped = "\\" + escaped
-        else:
-            ordered = _ORDERED_LEAD.match(escaped)
-            if ordered:
-                escaped = escaped[: ordered.end()] + "\\" + escaped[ordered.end() :]
-    return escaped
-
-
-def patch_companion(text: str, pairs: list[tuple[str, str]]) -> str:
-    masks = _markdown_masks(text)
-    mask_starts = [start for start, _ in masks]
-    edits: list[tuple[int, int, int]] = []
-    values: dict[int, str] = {}
-    for index, (old, new) in enumerate(pairs):
-        if "\n" in new or "\r" in new:
-            raise _companion_conflict(index, "line_break", "a new_text with a line break cannot be patched into it")
-        if any(char in _MD_MARKUP for char in old):
-            raise _companion_conflict(
-                index, "unsupported", "the text contains Markdown markup characters, so its prose cannot be located"
-            )
-        prose: list[int] = []
-        seen = 0
-        position = text.find(old)
-        while position >= 0 and seen < SEARCH_CAP:
-            seen += 1
-            escaped = position > 0 and text[position - 1] == "\\"
-            if not escaped and not _masked(masks, mask_starts, position, position + len(old)):
-                prose.append(position)
-            position = text.find(old, position + 1)
-        if not prose:
-            if seen:
-                raise _companion_conflict(
-                    index, "unsupported", "the text appears in the companion only inside code, a link address or markup"
-                )
-            raise _companion_conflict(index, "missing", "the text does not appear in the Markdown companion")
-        if len(prose) > 1:
-            raise _companion_conflict(
-                index, "ambiguous", f"the text appears {len(prose)} times in the Markdown companion"
-            )
-        start = prose[0]
-        line = text.rfind("\n", 0, start) + 1
-        values[index] = escape_markdown(new, not text[line:start].strip(" \t"))
-        edits.append((start, start + len(old), index))
-    ordered = sorted(edits)
-    for previous, current in zip(ordered, ordered[1:]):
-        if current[0] < previous[1]:
-            raise _companion_conflict(current[2], "overlapping", "two replacements overlap in the Markdown companion")
-    return splice(text, [(start, end, values[index]) for start, end, index in edits])
-
-
-def plan(document: str, companion: str | None, pairs: list[tuple[str, str]]) -> Planned:
+def _scan(document: str) -> TextScan:
     try:
-        scan = scan_text(document)
+        return scan_text(document)
     except NotConvertible as exc:
         raise ArtifactError(
             "document_not_editable",
@@ -321,17 +216,82 @@ def plan(document: str, companion: str | None, pairs: list[tuple[str, str]]) -> 
             hint="tell the person; publishing a rewritten page is a separate decision",
             extra={"construct": exc.construct},
         ) from exc
-    spans: list[tuple[int, int, int]] = []
-    for index, (old, _) in enumerate(pairs):
-        start, end = _resolve(document, scan, index, old)
-        spans.append((start, end, index))
-    _reject_overlaps(spans, "overlapping_edits", "Two replacements change overlapping text")
-    edited = splice(document, [(start, end, escape_text(pairs[index][1])) for start, end, index in spans])
+
+
+def _neighbours_changed() -> ArtifactError:
+    return ArtifactError(
+        "neighbouring_text_changed",
+        409,
+        "the new text would change how the text or markup next to it is read, for example by extending a "
+        "character reference such as &#65; or &not",
+        hint="include the neighbouring character reference in old_text, or start new_text differently",
+    )
+
+
+def _verify(document: str, scan: TextScan, edited: str, matches: list[_Match], pairs: list[tuple[str, str]]) -> None:
+    try:
+        after = scan_text(edited)
+    except NotConvertible as exc:
+        raise _neighbours_changed() from exc
+    texts = [node.decoded for node in scan.nodes]
+    for match in sorted(matches, key=lambda item: (item.node.index, item.at), reverse=True):
+        old, new = pairs[match.index]
+        content = texts[match.node.index]
+        texts[match.node.index] = content[: match.at] + new + content[match.at + len(old) :]
+    expected = [content for content in texts if content]
+    actual = [node.decoded for node in after.nodes if node.decoded]
+    if expected != actual or scan.markup(document) != after.markup(edited):
+        raise _neighbours_changed()
+
+
+def plan(document: str, companion: str | None, pairs: list[tuple[str, str]]) -> Planned:
+    scan = _scan(document)
+    matches = [_resolve(document, scan, index, old) for index, (old, _) in enumerate(pairs)]
+    ordered = sorted(matches, key=lambda match: (match.start, match.end))
+    for previous, current in zip(ordered, ordered[1:]):
+        if current.start < previous.end:
+            raise ArtifactError(
+                "overlapping_edits",
+                422,
+                "Two replacements change overlapping text",
+                hint="merge the overlapping replacements into one",
+                extra={"replacements": sorted([previous.index, current.index])},
+            )
+    edited = splice(document, [(match.start, match.end, escape_text(pairs[match.index][1])) for match in matches])
     if edited == document:
         raise _invalid("The replacements change nothing")
+    _verify(document, scan, edited, matches, pairs)
     if companion is None:
         return Planned(edited, None, "none")
     return Planned(edited, patch_companion(companion, pairs), "patched")
+
+
+def _duplicate_reservation(exc: sa.exc.IntegrityError) -> bool:
+    diag = getattr(exc.orig, "diag", None)
+    return getattr(diag, "constraint_name", None) == "uq_artifact_versions_publish_token"
+
+
+def fresh_actor(actor: Any) -> Any:
+    from app.auth.session_principal import AgentPrincipal, SessionPrincipal
+
+    if not isinstance(actor, dict):
+        return actor
+    fresh = {key: value for key, value in actor.items() if key != "level"}
+    principal = fresh.get("principal")
+    if isinstance(principal, AgentPrincipal):
+        from src.agent_scope_intersection import resolve_caller_authority
+
+        caller = principal.caller_user_id or principal.owner_user_id
+        fresh["principal"] = dataclasses.replace(
+            principal, intersection=resolve_caller_authority(principal.agent_id, caller)
+        )
+    elif isinstance(principal, SessionPrincipal):
+        from src.grant_intersection import compute_grant_intersection
+
+        fresh["principal"] = dataclasses.replace(
+            principal, intersection=compute_grant_intersection(list(principal.participant_emails))
+        )
+    return fresh
 
 
 def _repo() -> Any:
@@ -433,11 +393,37 @@ class TextEditor:
             if replayed is None:
                 raise
             return replayed
-        except sa.exc.IntegrityError:
+        except sa.exc.IntegrityError as exc:
+            if not _duplicate_reservation(exc):
+                self._settle(token)
+                raise
             replayed = self._replay(artifact_id, token, digest)
             if replayed is None:
                 raise
             return replayed
+        except Exception:
+            self._settle(token)
+            raise
+
+    def _settle(self, token: str) -> None:
+        row = self.artifacts.repo.find_version_by_publish_token(token)
+        if row is None or row.get("state") != "reserved":
+            return
+        try:
+            with self.artifacts.repo.engine.begin() as conn:
+                removed = self.artifacts.repo.delete_reserved_version(conn, row["artifact_id"], int(row["number"]))
+        except Exception:
+            log.exception("artifacts: could not remove the failed text edit reservation %s", row["number"])
+            return
+        if not removed:
+            return
+        for key in (row.get("html_key"), row.get("source_key")):
+            if not key:
+                continue
+            try:
+                self.artifacts.store.delete_object(key)
+            except Exception:
+                log.exception("artifacts: cleanup of %s failed; reconcile will collect it", key)
 
     def _newest(self, artifact_id: str) -> tuple[int | None, int | None]:
         with self.artifacts.repo.engine.connect() as conn:
@@ -537,7 +523,7 @@ class TextEditor:
 
         expected = hashlib.sha256(planned.html.encode("utf-8")).hexdigest()
 
-        def guard(conn: Any, published_id: str, number: int) -> None:
+        def check(conn: Any, published_id: str, number: int) -> None:
             request_memo.clear()
             current = self.artifacts.repo.get_in(conn, published_id, for_update=True)
             if current is None:
@@ -546,7 +532,7 @@ class TextEditor:
                 raise TextEditDisabled("Text edit was turned off; nothing was published")
             self.artifacts._refuse_if_trashed(current)
             _refuse_final(current)
-            ArtifactContentAccess(self.artifacts).require_edit(actor, current)
+            ArtifactContentAccess(self.artifacts).require_edit(fresh_actor(actor), current)
             stored = conn.execute(
                 sa.text("SELECT html_sha256 FROM artifact_versions WHERE artifact_id = :id AND number = :number"),
                 {"id": published_id, "number": number},
@@ -567,6 +553,17 @@ class TextEditor:
                 raise ReceiptReplay(
                     "Another request with this idempotency_key already recorded a different result",
                     hint="use a fresh idempotency_key",
+                ) from exc
+
+        def guard(conn: Any, published_id: str, number: int) -> None:
+            try:
+                check(conn, published_id, number)
+            except ArtifactError:
+                raise
+            except Exception as exc:
+                raise InvalidState(
+                    "the text edit could not be recorded; nothing was published",
+                    hint="retry with the same idempotency_key",
                 ) from exc
 
         content: dict[str, Any] = {"html": planned.html}
