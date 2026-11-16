@@ -9311,6 +9311,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/{artifact_id}/edits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["create_edit_api_artifacts__artifact_id__edits_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/{artifact_id}/embed-codes": {
         parameters: {
             query?: never;
@@ -10031,22 +10047,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/artifacts/{artifact_id}/text-edits": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["create_text_edit_api_artifacts__artifact_id__text_edits_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/artifacts/{artifact_id}/versions": {
         parameters: {
             query?: never;
@@ -10089,6 +10089,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["suggest_decisions_api_artifacts__artifact_id__versions__number__decision_suggestions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/versions/{number}/outline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["version_outline_api_artifacts__artifact_id__versions__number__outline_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -31349,6 +31365,11 @@ export interface components {
             refused?: string | null;
             version: number;
         };
+        CompanionHashes: {
+            after_sha256?: string | null;
+            before_sha256?: string | null;
+            state: "none" | "patched";
+        };
         CompanyDecisionBundleEntry: {
             decided_at: string;
             decided_by_name: string;
@@ -34143,6 +34164,37 @@ export interface components {
             block?: number | null;
             kind: "move" | "delete" | "replace" | "insert";
             markdown?: string | null;
+        };
+        EditParts: {
+            companion: components["schemas"]["CompanionHashes"];
+            html: components["schemas"]["PartHashes"];
+        };
+        EditReceipt: {
+            base_version?: number | null;
+            from_version?: number | null;
+            markup_unchanged: boolean;
+            notice: string;
+            parts: components["schemas"]["EditParts"];
+            pinned_head?: number | null;
+            text_changes: number;
+            version: number;
+        };
+        EditRequest: {
+            base_version: number;
+            from_version?: number | null;
+            idempotency_key: string;
+            note?: string | null;
+            ops: {
+                [key: string]: unknown;
+            }[];
+        };
+        EditResult: {
+            artifact_id: string;
+            head_pinned: boolean;
+            head_version?: number | null;
+            published_version: number;
+            receipt: components["schemas"]["EditReceipt"];
+            replayed: boolean;
         };
         EditorAssistant: {
             configured: boolean;
@@ -40334,6 +40386,12 @@ export interface components {
             replaceable: boolean;
             type: string;
         };
+        OutlineSpan: {
+            chars: number;
+            id: string;
+            text: string;
+            truncated: boolean;
+        };
         OverviewDelivery: {
             auto_people: number;
             cutoff_days: number;
@@ -40778,6 +40836,10 @@ export interface components {
         PanelChannel: {
             id: string;
             name: string;
+        };
+        PartHashes: {
+            after_sha256?: string | null;
+            before_sha256?: string | null;
         };
         PassthroughInstructionsDTO: {
             instructions: string;
@@ -46730,27 +46792,6 @@ export interface components {
             replay_run_id?: string | null;
             seed_run_id?: string | null;
         };
-        TextEditRequest: {
-            base_version: number;
-            idempotency_key: string;
-            note?: string | null;
-            replacements: components["schemas"]["TextReplacement"][];
-        };
-        TextEditResult: {
-            artifact_id: string;
-            companion: "none" | "patched";
-            head_pinned: boolean;
-            head_version?: number | null;
-            notice: string;
-            pinned_head?: number | null;
-            published_version: number;
-            replacements: number;
-            replayed: boolean;
-        };
-        TextReplacement: {
-            new_text: string;
-            old_text: string;
-        };
         ThemeRow: {
             cost: number;
             succeeded: number;
@@ -47913,6 +47954,16 @@ export interface components {
             instance: boolean;
             note?: string | null;
             yaml?: string | null;
+        };
+        VersionOutline: {
+            artifact_id: string;
+            html_sha256: string;
+            kind: "html";
+            next_offset?: number | null;
+            offset: number;
+            spans: components["schemas"]["OutlineSpan"][];
+            total_spans: number;
+            version: number;
         };
         VersionRestore: {
             base_version: number;
@@ -80816,6 +80867,53 @@ export interface operations {
             };
         };
     };
+    create_edit_api_artifacts__artifact_id__edits_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EditRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EditResult"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     mint_embed_codes_api_artifacts__artifact_id__embed_codes_post: {
         parameters: {
             query?: never;
@@ -83311,53 +83409,6 @@ export interface operations {
             };
         };
     };
-    create_text_edit_api_artifacts__artifact_id__text_edits_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                artifact_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["TextEditRequest"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TextEditResult"];
-                };
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     list_versions_api_artifacts__artifact_id__versions_get: {
         parameters: {
             query?: never;
@@ -83554,6 +83605,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DecisionSuggestions"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    version_outline_api_artifacts__artifact_id__versions__number__outline_get: {
+        parameters: {
+            query?: {
+                offset?: number;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                number: number;
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VersionOutline"];
                 };
             };
             401: {

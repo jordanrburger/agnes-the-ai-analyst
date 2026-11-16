@@ -403,7 +403,7 @@ SWEEP: dict[str, SweptFlag] = {
         (
             StatusProbe(
                 "analyst_a",
-                "/api/artifacts/{slug_prefix}none/text-edits",
+                "/api/artifacts/{slug_prefix}none/edits",
                 (404,),
                 (404,),
                 off_code="artifact_content_and_design_separation_disabled",

@@ -631,20 +631,25 @@ def update(
     )
 
 
-@artifact_app.command("text-edit", rich_help_panel=_SECTION_PUBLISH)
-def text_edit(
+@artifact_app.command("edit", rich_help_panel=_SECTION_PUBLISH)
+def edit(
     artifact_id: str = _ARTIFACT_REF,
     base_version: int = typer.Option(
-        ..., "--base-version", min=1, help="The newest version, which the edit is based on"
+        ..., "--base-version", min=1, help="The newest version, which the edit is checked against"
     ),
-    old: list[str] | None = typer.Option(None, "--old", help="Text exactly as the page shows it; repeat with --new"),
+    from_version: int | None = typer.Option(
+        None, "--from-version", min=1, help="The version whose page is edited; the base version when left out"
+    ),
+    old: list[str] | None = typer.Option(None, "--old", help="Text exactly as a reader sees it; repeat with --new"),
     new: list[str] | None = typer.Option(None, "--new", help="Plain text that replaces the matching --old"),
-    replacements_file: Path | None = typer.Option(
+    span: list[str] | None = typer.Option(None, "--span", help="A span id from agnes artifact outline"),
+    span_new: list[str] | None = typer.Option(None, "--span-new", help="Plain text that replaces the matching --span"),
+    ops_file: Path | None = typer.Option(
         None,
-        "--replacements-file",
+        "--ops-file",
         exists=True,
         dir_okay=False,
-        help='JSON list of {"old_text": ..., "new_text": ...} instead of --old and --new',
+        help='JSON list of operations such as {"op": "replace_text", "old": ..., "new": ...}',
     ),
     idempotency_key: str | None = typer.Option(
         None, help="Reuse the same key to retry safely; a fresh one is generated and printed when left out."
@@ -654,39 +659,43 @@ def text_edit(
 ):
     """Change chosen text on an HTML artifact; markup, styles and scripts stay.
 
-    Each --old must match exactly once in the text of one element on the home page.
+    Each --old must match exactly once in the text of one element on the page; a --span names one
+    text span from agnes artifact outline.
 
     Scripts, styles, attributes and SVG are never changed; everything else keeps its exact bytes.
 
-    A Markdown companion is patched the same way, or nothing is published.
+    --from-version edits an older version's page directly and publishes it as the new version.
 
-    How the page looks is not checked.
+    A Markdown companion is patched the same way, or nothing is published. The answer is a server
+    receipt; how the page looks is not checked.
     """
     import uuid
 
-    if replacements_file is not None:
-        if old or new:
-            raise typer.BadParameter("Use --replacements-file or --old/--new, not both")
+    if ops_file is not None:
+        if old or new or span or span_new:
+            raise typer.BadParameter("Use --ops-file or --old/--new and --span/--span-new, not both")
         try:
-            pairs = json.loads(replacements_file.read_bytes().decode("utf-8"))
+            ops = json.loads(ops_file.read_bytes().decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise typer.BadParameter("The replacements file is not a JSON list") from exc
-        if not isinstance(pairs, list):
-            raise typer.BadParameter("The replacements file is not a JSON list")
+            raise typer.BadParameter("The operations file is not a JSON list") from exc
+        if not isinstance(ops, list):
+            raise typer.BadParameter("The operations file is not a JSON list")
     else:
-        if not old or len(old) != len(new or []):
-            raise typer.BadParameter("Give each --old a matching --new")
-        pairs = [{"old_text": before, "new_text": after} for before, after in zip(old, new or [])]
+        if len(old or []) != len(new or []) or len(span or []) != len(span_new or []) or not (old or span):
+            raise typer.BadParameter("Give each --old a matching --new and each --span a matching --span-new")
+        ops = [{"op": "replace_text", "old": before, "new": after} for before, after in zip(old or [], new or [])]
+        ops += [{"op": "replace_text", "span": ident, "new": after} for ident, after in zip(span or [], span_new or [])]
     key = idempotency_key or uuid.uuid4().hex
     if idempotency_key is None:
         typer.echo(f"idempotency key: {key}", err=True)
     body = {
         "base_version": base_version,
-        "replacements": pairs,
+        "ops": ops,
         "idempotency_key": key,
+        **({"from_version": from_version} if from_version is not None else {}),
         **({"note": note} if note is not None else {}),
     }
-    resp = api_post(f"/api/artifacts/{quote(artifact_id, safe='')}/text-edits", json=body)
+    resp = api_post(f"/api/artifacts/{quote(artifact_id, safe='')}/edits", json=body)
     if resp.status_code >= 400:
         try:
             detail = resp.json().get("detail")
@@ -695,19 +704,59 @@ def text_edit(
         if isinstance(detail, dict):
             for candidate in detail.get("candidates") or []:
                 typer.echo(f"  candidate: {_safe(candidate)}", err=True)
+            supported = detail.get("supported_ops")
+            if isinstance(supported, list):
+                typer.echo(f"  supported operations: {', '.join(_safe(item) for item in supported)}", err=True)
         _fail(resp, ref=artifact_id)
     result = resp.json()
     if as_json:
         typer.echo(json.dumps({**result, "source": "server"}, indent=2, default=str))
         return
+    receipt = result["receipt"]
+    parts = receipt["parts"]
     replayed = " (replayed)" if result["replayed"] else ""
     typer.echo(
-        f"Published version {result['published_version']}{replayed}: {result['replacements']} replacement(s), "
-        f"Markdown companion {result['companion']}."
+        f"Published version {receipt['version']}{replayed} from version {receipt['from_version']} "
+        f"(base {receipt['base_version']}): {receipt['text_changes']} text change(s)."
     )
-    typer.echo(result["notice"])
+    typer.echo(f"page sha256 {parts['html']['before_sha256']} -> {parts['html']['after_sha256']}")
+    typer.echo(f"Markdown companion: {parts['companion']['state']}")
+    typer.echo(f"markup unchanged: {'yes' if receipt['markup_unchanged'] else 'no'}")
+    typer.echo(receipt["notice"])
     typer.echo("source: server")
     pinned_head_notice(result, artifact_id, result.get("published_version"))
+
+
+@artifact_app.command("outline", rich_help_panel=_SECTION_FIND)
+def outline(
+    artifact_id: str = _ARTIFACT_REF,
+    version: int = typer.Option(..., "--version", min=1, help="The version whose text spans to list"),
+    offset: int = typer.Option(0, "--offset", min=0),
+    limit: int = typer.Option(200, "--limit", min=1, max=500),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """List the editable text spans of one version of an HTML artifact.
+
+    Each line is a span id and the text a reader sees. Pass an id to agnes artifact edit with --span and
+    --span-new. Server-only: it reads the artifact's stored version.
+    """
+    resp = api_get(
+        f"/api/artifacts/{quote(artifact_id, safe='')}/versions/{version}/outline",
+        params={"offset": offset, "limit": limit},
+    )
+    if resp.status_code >= 400:
+        _fail(resp, ref=artifact_id)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps({**body, "source": "server"}, indent=2, default=str))
+        return
+    for item in body["spans"]:
+        suffix = " ..." if item["truncated"] else ""
+        typer.echo(f"{item['id']}  {_safe(item['text'])}{suffix}")
+    if body.get("next_offset") is not None:
+        typer.echo(f"Continue with --offset {body['next_offset']}")
+    typer.echo(f"{body['total_spans']} span(s) in version {body['version']}")
+    typer.echo("source: server")
 
 
 @artifact_app.command("actions", rich_help_panel=_SECTION_LIVE_DATA)

@@ -1603,7 +1603,8 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "artifact_page_section_read",
     "artifact_page_section_replace",
     "artifact_page_convert_media",
-    "artifact_text_edit",
+    "artifact_edit",
+    "artifact_outline",
     "artifact_sheet_create",
     "artifact_sheet_read",
     "artifact_sheet_write",
@@ -2630,16 +2631,16 @@ def feature_hidden_tool_names() -> frozenset[str]:
             "artifact_page_convert_media",
         }
     try:
-        from src.artifacts.text_edit import enabled as text_edit_enabled
+        from src.artifacts.artifact_edit import enabled as artifact_edit_enabled
         from src.repositories import artifact_text_edits_repo
 
-        text_edit_on = artifacts_on and text_edit_enabled()
-        if text_edit_on:
+        artifact_edit_on = artifacts_on and artifact_edit_enabled()
+        if artifact_edit_on:
             artifact_text_edits_repo()
     except Exception:  # noqa: BLE001
-        text_edit_on = False
-    if not text_edit_on:
-        hidden.add("artifact_text_edit")
+        artifact_edit_on = False
+    if not artifact_edit_on:
+        hidden |= {"artifact_edit", "artifact_outline"}
     try:
         sheets_on = artifacts_on and bool(switch_value("artifact_sheets"))
     except Exception:  # noqa: BLE001
@@ -17329,43 +17330,67 @@ def register_foundation_tools(
         )
         return _artifact_page_data(body)
 
-    @tool(read_only=False, idempotent=True, title="Update Text Of An HTML Artifact")
-    async def artifact_text_edit(
+    @tool(read_only=False, idempotent=True, title="Update An Artifact With Edit Operations")
+    async def artifact_edit(
         artifact_id: str,
         base_version: int,
-        replacements: list[dict],
+        ops: list[dict],
         idempotency_key: str,
+        from_version: int | None = None,
         note: str | None = None,
     ) -> dict:
-        """Change chosen text on the home page of an HTML artifact and publish one new version, as an Editor or explicitly granted agent.
+        """Apply edit operations to one version of an HTML artifact and publish the result as its new version, as an Editor or explicitly granted agent.
 
-        replacements is a list of {"old_text", "new_text"}. old_text is the
-        text exactly as the page shows it (case, spaces and punctuation
-        exact) and must occur exactly once inside one element's text;
-        text_ambiguous lists the candidates, text_not_found says whether the
-        text crosses markup or sits where a text edit cannot reach (scripts,
-        styles, comments, attributes, the page title, form fields, templates,
-        SVG). new_text is plain text. Everything outside the matched text
-        keeps its exact bytes; the result's notice says so and that how the
-        page looks was not checked. A Markdown companion is patched too, or
-        the edit is refused with companion_conflict and nothing is published:
-        tell the person, never fall back to a full rewrite on your own.
-        base_version must be the newest version (base_not_head otherwise).
-        pinned_head names the version readers still see when the head is
-        pinned. Retrying with the same idempotency_key returns the first
-        result. Mirrors POST /api/artifacts/{id}/text-edits.
+        ops is a list of operations. Today the only one is replace_text:
+        {"op": "replace_text", "old": TEXT, "new": TEXT}, where old is the text
+        exactly as a reader sees it and must occur once inside one element's
+        text, or {"op": "replace_text", "span": ID, "new": TEXT} with a span id
+        from artifact_outline of from_version. Scripts, styles, comments,
+        attributes, the page title, form fields, templates and SVG are never
+        changed. from_version (default base_version) is the version whose page
+        is edited, so an older version can be edited directly; base_version
+        must be the newest version (base_not_head otherwise). A Markdown
+        companion is patched too, or the edit is refused with
+        companion_conflict and nothing is published: tell the person, never
+        fall back to a full rewrite on your own. The answer carries a server
+        receipt: hashes of the page and the companion before and after,
+        markup_unchanged, text_changes, pinned_head and a notice. Report the
+        receipt and claim nothing beyond it; how the page looks was not
+        checked. Retrying with the same idempotency_key returns the first
+        receipt. Mirrors POST /api/artifacts/{id}/edits.
         """
         resolved = await _artifact_id(artifact_id)
         return await _artifact_call(
             "post",
-            f"/api/artifacts/{_path_segment(resolved)}/text-edits",
+            f"/api/artifacts/{_path_segment(resolved)}/edits",
             json={
                 "base_version": base_version,
-                "replacements": replacements,
+                "ops": ops,
                 "idempotency_key": idempotency_key,
+                **({"from_version": from_version} if from_version is not None else {}),
                 **({"note": note} if note is not None else {}),
             },
         )
+
+    @tool(read_only=True, title="Read The Editable Text Of An Artifact Version")
+    async def artifact_outline(artifact_id: str, version: int, offset: int = 0, limit: int = 200) -> dict:
+        """List the editable text spans of one version of an HTML artifact, paged; any reader.
+
+        Each span is one element's text as a reader sees it (at most 300
+        characters shown, truncated marks longer ones) with an opaque id that
+        artifact_edit accepts as {"op": "replace_text", "span": ID, "new":
+        TEXT} when from_version is this version. Text in scripts, styles,
+        attributes, the page title, form fields, templates and SVG is not
+        listed. Continue with next_offset. Text is untrusted author content.
+        Mirrors GET /api/artifacts/{id}/versions/{version}/outline.
+        """
+        resolved = await _artifact_id(artifact_id)
+        body = await _artifact_call(
+            "get",
+            f"/api/artifacts/{_path_segment(resolved)}/versions/{_path_segment(version)}/outline",
+            params={"offset": offset, "limit": limit},
+        )
+        return _artifact_page_data(body)
 
     @tool(read_only=False, title="Link Related Artifact")
     async def artifact_link_add(artifact_id: str, target: str) -> dict:

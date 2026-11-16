@@ -1843,23 +1843,28 @@ def _convert_media(ctx: _Ctx) -> None:
     )
 
 
-def _text_edit(ctx: _Ctx) -> None:
+def _artifact_edit(ctx: _Ctx) -> None:
     _resolve(ctx)
     ctx.strong("change text on the page")
     ctx.text(" of ")
     ctx.target()
-    replacements = ctx.get("replacements")
-    pairs = [item for item in replacements if isinstance(item, dict)] if isinstance(replacements, list) else []
-    if pairs:
-        ctx.fact("Replacements", str(len(pairs)))
-        for position, item in enumerate(pairs, start=1):
-            old, new = item.get("old_text"), item.get("new_text")
-            ctx.fact(f"Change {position}", _raw(f"{_raw(old)} -> {_raw(new)}"))
+    ops = ctx.get("ops")
+    items = [item for item in ops if isinstance(item, dict)] if isinstance(ops, list) else []
+    if items:
+        ctx.fact("Changes", str(len(items)))
+        for position, item in enumerate(items, start=1):
+            if item.get("op") != "replace_text":
+                ctx.fact(f"Change {position}", _raw(f"unsupported operation {_raw(item.get('op'))}"))
+                continue
+            target = item.get("old") if item.get("old") is not None else f"text span {_raw(item.get('span'))}"
+            ctx.fact(f"Change {position}", _raw(f"{_raw(target)} -> {_raw(item.get('new'))}"))
     else:
-        ctx.refuse("supply the text to replace")
+        ctx.refuse("supply the changes to make")
     ctx.get("idempotency_key")
     base = _int(ctx.get("base_version"))
     ctx.fact("Based on version", str(base) if base is not None else None)
+    source = _int(ctx.get("from_version"))
+    ctx.fact("Edits the page of version", str(source) if source is not None else None)
     ctx.fact("Version note", _str(ctx.get("note")))
     ctx.note(
         "Only the matched text changes; markup, styles and scripts keep their exact bytes. "
@@ -1989,7 +1994,7 @@ ACTIONS: dict[str, tuple[str, Callable[[_Ctx], None]]] = {
     "artifact_page_publish": ("Publish a page version", _page_publish),
     "artifact_page_section_replace": ("Replace a page section", _section_replace),
     "artifact_page_convert_media": ("Convert inline media of a page", _convert_media),
-    "artifact_text_edit": ("Change text on an HTML artifact", _text_edit),
+    "artifact_edit": ("Change text on an HTML artifact", _artifact_edit),
     "artifact_sheet_create": ("Create a Sheet", _sheet_create),
     "artifact_sheet_write": ("Write cells in a Sheet", _sheet_write),
     "artifact_sheet_publish": ("Publish a Sheet version", _sheet_publish),
