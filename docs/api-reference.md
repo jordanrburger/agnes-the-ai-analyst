@@ -1473,9 +1473,10 @@ job's problems on the same account.
   repeat of an open problem adds nothing. With `complete` (default `true`) the
   list is every current problem, so an open one not in it is marked Handled
   ("No longer reported"); with `false` nothing is closed, for a run that did
-  not check everything. When the account had no open problem before, one post
-  goes to the instance alert webhook (`notifications.alert_webhook_url`), if
-  set. At most 100 problems; `key` matches `[a-z0-9][a-z0-9._:-]{0,99}` and is
+  not check everything. Newly opened problems in one report are sent together
+  in one post to the instance alert webhook (`notifications.alert_webhook_url`),
+  if set, including when other problems of the job are already open. Repeating
+  or closing problems sends no post. At most 100 problems; `key` matches `[a-z0-9][a-z0-9._:-]{0,99}` and is
   listed once; `title` is 1-200 characters, `body` up to 500; newlines and tabs
   fold into single spaces, any other control character is refused;
   otherwise `422 service_problem_invalid` and nothing changes. Answers
