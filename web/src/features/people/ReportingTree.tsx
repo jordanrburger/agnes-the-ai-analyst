@@ -25,15 +25,14 @@ import { expandNotice } from './expandNotice'
 import { ReportingChartControls, StartChip } from './ReportingChartControls'
 import { personId, useReportingLines } from './useReportingLines'
 import { emptyAdminAction } from './PeopleIndex'
-import { NOT_IN_DIRECTORY_PARAM } from './UnitTreePane'
-import { unitsViewHref } from './peopleView'
+import { NOT_IN_DIRECTORY_PARAM, unitListHref } from './peopleView'
 
 export type ReportingLinesShow = 'people' | 'agents'
 export type ReportingLinesLayout = 'chart' | 'focus'
 
 const FIND_LIMIT = 8
 const RETRY_LABEL = 'These people could not be loaded. Press Enter to try again.'
-const OUTSIDE_HREF = unitsViewHref(NOT_IN_DIRECTORY_PARAM)
+const OUTSIDE_HREF = unitListHref(NOT_IN_DIRECTORY_PARAM)
 
 function missingParam(error: unknown): string | undefined {
   if (!(error instanceof ApiError) || error.status !== 404) return undefined

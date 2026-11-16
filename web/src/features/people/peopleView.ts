@@ -3,35 +3,35 @@ import { DEFAULT_LEVELS, clampLevels } from './chartLevels'
 
 export const PEOPLE_PATH = '/people'
 
-export const PEOPLE_VIEW_IDS = ['chart', 'list', 'units'] as const
+export const PEOPLE_VIEW_IDS = ['chart', 'list'] as const
 export type PeopleViewId = (typeof PEOPLE_VIEW_IDS)[number]
 
 export const DEFAULT_PEOPLE_VIEW: PeopleViewId = 'list'
 
-export const PEOPLE_GROUPS = ['my_unit', 'leads', 'agents'] as const
+export const PEOPLE_GROUPS = ['my_unit', 'leads', 'agents', 'needs_fixing'] as const
 export type PeopleGroup = (typeof PEOPLE_GROUPS)[number]
 
 export const PEOPLE_VIEW_LABELS: Record<PeopleViewId, string> = {
-  chart: 'Reporting lines',
-  list: 'Everyone',
-  units: 'Units',
+  chart: 'Org chart',
+  list: 'List',
 }
 
 export const NOT_IN_DIRECTORY_PARAM = '!outside'
+
+export const NOT_IN_DIRECTORY = 'Not in the directory'
 
 export const PEOPLE_VIEW_STORAGE_KEY = 'agnes.people.view'
 
 export interface PeopleSearch {
   view?: PeopleViewId
   q?: string
-  agents?: true
+  agents?: false
   focus?: string
   from?: string
   levels?: number
-  layout?: 'chart' | 'focus'
   unit?: string
-  find?: string
   group?: PeopleGroup
+  person?: string
 }
 
 const text = (value: unknown): string | undefined =>
@@ -61,63 +61,86 @@ export function writeStoredView(view: PeopleViewId): void {
 }
 
 export function isLegacyPeopleSearch(raw: Record<string, unknown>): boolean {
-  return !isView(raw.view) || raw.show !== undefined || raw.layout === 'list'
+  return (
+    !isView(raw.view) ||
+    raw.show !== undefined ||
+    raw.layout !== undefined ||
+    raw.find !== undefined ||
+    searchFlag(raw.agents)
+  )
 }
+
+const agentsOff = (value: unknown): boolean =>
+  value === false || value === 0 || value === '0' || value === 'false'
 
 export function parsePeopleSearch(raw: Record<string, unknown>): PeopleSearch {
   const legacyGroup = groupOf(raw.view)
-  const legacyList = legacyGroup !== undefined || raw.view === 'everyone' || raw.layout === 'list'
+  const legacyList =
+    legacyGroup !== undefined ||
+    raw.view === 'everyone' ||
+    raw.view === 'units' ||
+    raw.layout === 'list'
   const group = groupOf(raw.group) ?? legacyGroup
-  const agents = searchFlag(raw.agents) || raw.show === 'agents'
   const levels =
     typeof raw.levels === 'number' || typeof raw.levels === 'string'
       ? clampLevels(Number(raw.levels))
       : DEFAULT_LEVELS
   const view = isView(raw.view) ? raw.view : legacyList ? 'list' : undefined
-  const layout = raw.layout === 'chart' || raw.layout === 'focus' ? raw.layout : undefined
   return {
     ...(view && { view }),
     ...(text(raw.q) && { q: text(raw.q) }),
-    ...(agents && { agents: true as const }),
+    ...(agentsOff(raw.agents) && { agents: false as const }),
     ...(text(raw.focus) && { focus: text(raw.focus) }),
     ...(text(raw.from) && { from: text(raw.from) }),
     ...(levels !== DEFAULT_LEVELS && { levels }),
-    ...(layout && { layout }),
     ...(text(raw.unit) && { unit: text(raw.unit) }),
-    ...(text(raw.find) && { find: text(raw.find) }),
     ...(group && { group }),
+    ...(text(raw.person) && { person: text(raw.person) }),
   }
 }
+
+export const agentsShown = (search: PeopleSearch): boolean => search.agents !== false
 
 export function resolvePeopleView(
   search: PeopleSearch,
   stored: PeopleViewId | undefined,
+  narrow: boolean,
 ): PeopleViewId {
   if (search.view) return search.view
   if (search.from || search.focus) return 'chart'
+  if (narrow) return 'list'
   return stored ?? DEFAULT_PEOPLE_VIEW
 }
 
 export function peopleHref(search: PeopleSearch, view: PeopleViewId): string {
   const next: Record<string, unknown> = { view }
   Object.assign(next, search, { view })
-  if (search.view && search.view !== view) {
-    delete next.q
-    delete next.find
-    if (next.unit === NOT_IN_DIRECTORY_PARAM) delete next.unit
-  }
+  if (search.agents === false) next.agents = '0'
+  if (search.view && search.view !== view) delete next.q
+  if (view === 'chart' && next.unit === NOT_IN_DIRECTORY_PARAM) delete next.unit
   return PEOPLE_PATH + stringifySearch(next)
+}
+
+export function personPanelHref(
+  search: PeopleSearch,
+  view: PeopleViewId,
+  person: string | undefined,
+): string {
+  const rest: PeopleSearch = { ...search }
+  delete rest.person
+  return peopleHref(person ? { ...rest, person } : rest, view)
 }
 
 export function peopleCanonicalHref(
   raw: Record<string, unknown>,
   stored: PeopleViewId | undefined,
+  narrow: boolean,
 ): string {
   const search = parsePeopleSearch(raw)
-  return peopleHref(search, resolvePeopleView(search, stored))
+  return peopleHref(search, resolvePeopleView(search, stored, narrow))
 }
 
-export const unitsViewHref = (param: string): string => peopleHref({ unit: param }, 'units')
+export const unitListHref = (param: string): string => peopleHref({ unit: param }, 'list')
 
 export const chartFocusHref = (focus: string, extra: PeopleSearch = {}): string =>
   peopleHref({ ...extra, focus }, 'chart')

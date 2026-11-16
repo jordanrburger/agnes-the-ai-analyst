@@ -4,7 +4,7 @@ import { DEFAULT_LEVELS } from './chartLevels'
 import { personHref } from './model'
 import { PeopleTabs } from './PeopleTabs'
 import { ReportingTree } from './ReportingTree'
-import { peopleHref, type PeopleSearch } from './peopleView'
+import { agentsShown, peopleHref, type PeopleSearch } from './peopleView'
 
 export function usePeopleChartPage({
   search,
@@ -23,7 +23,7 @@ export function usePeopleChartPage({
       resetScroll: false,
     })
   const agentsHref = (agents: boolean) =>
-    peopleHref({ ...search, agents: agents ? true : undefined }, 'chart')
+    peopleHref({ ...search, agents: agents ? undefined : false }, 'chart')
   return {
     header: {
       title: 'People',
@@ -38,20 +38,20 @@ export function usePeopleChartPage({
           { id: 'people', label: 'People', href: agentsHref(false) },
           { id: 'agents', label: 'People and agents', href: agentsHref(true) },
         ]}
-        activeId={search.agents ? 'agents' : 'people'}
-        onSelect={(id) => go({ agents: id === 'agents' ? true : undefined })}
+        activeId={agentsShown(search) ? 'agents' : 'people'}
+        onSelect={(id) => go({ agents: id === 'agents' ? undefined : false })}
       />
     ),
     sections: (
       <ReportingTree
-        show={search.agents ? 'agents' : 'people'}
-        layout={search.layout}
+        show={agentsShown(search) ? 'agents' : 'people'}
+        layout="chart"
         levels={search.levels ?? DEFAULT_LEVELS}
         from={search.from}
         focus={search.focus}
         viewer={email ?? undefined}
         isAdmin={isAdmin}
-        onLayout={(layout) => go({ layout }, true)}
+        onLayout={() => undefined}
         onLevels={(levels) => go({ levels: levels === DEFAULT_LEVELS ? undefined : levels })}
         onFrom={(from) => go({ from })}
         onFocus={(focus) => go({ focus })}

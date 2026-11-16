@@ -32,8 +32,7 @@ export function focusHref(
   return peopleHref(
     {
       focus,
-      layout: 'focus',
-      ...(show === 'agents' || node.kind === 'agent' ? { agents: true as const } : {}),
+      ...(show === 'agents' || node.kind === 'agent' ? {} : { agents: false as const }),
       ...(levels !== undefined && levels !== DEFAULT_LEVELS && { levels }),
     },
     'chart',

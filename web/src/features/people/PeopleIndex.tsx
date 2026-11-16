@@ -43,7 +43,7 @@ export function peopleFacets(
   search: PeopleSearch,
 ): { list: Facet<PeopleSearchRow>[]; selection: FacetSelection } {
   const unitSelection = search.unit ? [search.unit] : []
-  const agentSelection = search.agents ? [SHOW_AGENTS] : []
+  const agentSelection = search.agents === false ? [] : [SHOW_AGENTS]
   const options = flattenUnits(units).map((unit) => unitParam(unit.unit_path))
   return {
     list: [

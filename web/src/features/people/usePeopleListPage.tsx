@@ -23,7 +23,7 @@ import {
 import { peopleColumns, rowHref } from './PeopleTable'
 import { PeopleTabs } from './PeopleTabs'
 import { personHref, type PeopleSearchRow } from './model'
-import { PEOPLE_GROUPS, peopleHref, type PeopleSearch } from './peopleView'
+import { PEOPLE_GROUPS, agentsShown, peopleHref, type PeopleSearch } from './peopleView'
 
 export function usePeopleListPage({
   search,
@@ -42,9 +42,9 @@ export function usePeopleListPage({
   const units = useQuery({ queryKey: unitsKey, queryFn: peopleApi.units, enabled })
   const query = {
     q: search.q,
-    view: search.group,
+    view: search.group === 'needs_fixing' ? undefined : search.group,
     unit: search.unit,
-    includeAgents: search.agents === true || search.group === 'agents',
+    includeAgents: agentsShown(search) || search.group === 'agents',
   }
   const list = useInfiniteQuery({
     queryKey: peopleKey(query),
@@ -61,7 +61,7 @@ export function usePeopleListPage({
     [list.data],
   )
   const nobody =
-    directoryEmpty && rows?.length === 0 && !search.q && !search.unit && search.agents !== true
+    directoryEmpty && rows?.length === 0 && !search.q && !search.unit && !agentsShown(search)
   const facets = peopleFacets(units.data?.units ?? [], search)
   const back = peopleHref(search, 'list')
   const open = (row: PeopleSearchRow) => void navigate({ href: rowHref(row, back) })
@@ -71,7 +71,7 @@ export function usePeopleListPage({
     go({
       ...search,
       unit: next.unit?.[0] ?? undefined,
-      agents: (next.agents ?? []).length > 0 ? true : undefined,
+      agents: (next.agents ?? []).length > 0 ? undefined : false,
     })
 
   return {

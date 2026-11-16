@@ -1,7 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
 import { cleanup, render, screen } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
@@ -74,22 +73,11 @@ function mount(url: string) {
 }
 
 describe('the People route', () => {
-  it('titles every view People and names the list tab Everyone', async () => {
+  it('titles the page People, names the tabs Org chart and List and sends Units to the list', async () => {
     mount('/people?view=units')
     expect(await screen.findByRole('heading', { level: 1, name: 'People' })).toBeInTheDocument()
-    expect(screen.getByText('Everyone')).toBeInTheDocument()
-    expect(screen.getByText('Reporting lines')).toBeInTheDocument()
-  })
-
-  it('keeps the space typed in the Units filter while the person pauses', async () => {
-    mount('/people?view=units')
-    const filter = await screen.findByRole('searchbox', { name: 'Find a unit' })
-    await userEvent.type(filter, 'data ')
-    await new Promise((resolve) => setTimeout(resolve, 600))
-    expect(filter).toHaveValue('data ')
-    await userEvent.type(filter, 'platform')
-    expect(filter).toHaveValue('data platform')
-    expect(screen.getAllByText('Data Platform').length).toBeGreaterThan(0)
-    expect(screen.queryByText(/No unit matches/)).toBeNull()
+    expect(screen.getByText('Org chart')).toBeInTheDocument()
+    expect(screen.queryByText('Reporting lines')).toBeNull()
+    expect(screen.queryByRole('searchbox', { name: 'Find a unit' })).toBeNull()
   })
 })

@@ -5,7 +5,7 @@ import { pluralize } from '../../patterns/pluralize'
 import { peopleKey, searchAll, type PeopleSearchAll } from './api'
 import { personHref, rowName } from './model'
 import { PersonFace } from './PeopleTable'
-import { NOT_IN_DIRECTORY } from './UnitTreePane'
+import { NOT_IN_DIRECTORY } from './peopleView'
 
 export function OutsideDirectory({ backHref }: { backHref?: string }) {
   const search = {}
