@@ -99,15 +99,16 @@ class MemoryQuestionAsksPgRepository:
             value = conn.execute(stmt, {"s": source, "t": thread_id}).scalar()
         return str(value) if value is not None else None
 
-    def expire_before(self, cutoff: datetime, *, channel: str) -> int:
+    def expire_before(self, cutoff: datetime, *, channel: str) -> list[dict[str, Any]]:
         t = self._table
         stmt = (
             sa.update(t)
             .where(t.c.channel == channel, t.c.outcome.is_(None), t.c.asked_at < cutoff)
             .values(outcome="expired", outcome_at=sa.func.now())
+            .returning(*t.c)
         )
         with self._engine.begin() as conn:
-            return int(conn.execute(stmt).rowcount or 0)
+            return [dict(r._mapping) for r in conn.execute(stmt)]
 
     def counts_since(self, since: datetime, *, channel: str) -> dict[str, int]:
         t = self._table

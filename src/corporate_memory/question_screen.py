@@ -18,6 +18,102 @@ REUSED_SCREENS = (
     "secrets",
 )
 MIN_SURNAME_CHARS = 4
+NAME_WORDS_THAT_ARE_BUSINESS_WORDS = frozenset(
+    {
+        "price",
+        "prices",
+        "cash",
+        "bond",
+        "bonds",
+        "sale",
+        "sales",
+        "rich",
+        "hope",
+        "grant",
+        "chase",
+        "april",
+        "june",
+        "july",
+        "august",
+        "mark",
+        "bill",
+        "will",
+        "frank",
+        "lane",
+        "hill",
+        "young",
+        "king",
+        "banks",
+        "bank",
+        "walker",
+        "page",
+        "story",
+        "hunt",
+        "ward",
+        "field",
+        "fields",
+        "gold",
+        "silver",
+        "stone",
+        "rose",
+        "summer",
+        "winter",
+        "dean",
+        "miles",
+        "cook",
+        "baker",
+        "carter",
+        "hunter",
+        "turner",
+        "mason",
+        "parker",
+        "porter",
+        "little",
+        "long",
+        "short",
+        "best",
+        "major",
+        "power",
+        "marshall",
+        "sterling",
+        "penny",
+        "rate",
+        "case",
+        "close",
+        "lead",
+        "deal",
+        "book",
+        "booker",
+        "cost",
+        "margin",
+        "budget",
+        "black",
+        "white",
+        "green",
+        "brown",
+        "gray",
+        "grey",
+        "west",
+        "north",
+        "south",
+        "east",
+        "new",
+        "early",
+        "money",
+        "trade",
+        "market",
+        "march",
+        "christmas",
+        "easter",
+        "monday",
+        "friday",
+        "sunday",
+        "data",
+        "report",
+        "level",
+        "sharp",
+    }
+)
 
 
 def _terms(*alternatives: str) -> re.Pattern[str]:
@@ -37,6 +133,7 @@ QUESTION_SCREENS: dict[str, tuple[re.Pattern[str], ...]] = {
             r"leave of absence|parental leave|maternity|paternity|sick leave|sick days|time off|vacations?",
             r"leave (?:balance|entitlement|allowance)s?|holiday (?:balance|entitlement|allowance)s?|hiring|hires?",
             r"lay-?offs?|laid off|redundan\w*|dismissal|termination of employment|employment contract",
+            r"fir(?:e|ed|es|ing) (?:an? |the )?(?:employee|person|staff|someone|people|him|her|them)",
         ),
     ),
     "performance": (
@@ -59,14 +156,30 @@ QUESTION_SCREENS: dict[str, tuple[re.Pattern[str], ...]] = {
             r"budget|order|pipeline|rollout|migration|launch)\b"
         ),
         re.compile(r"\bfor (?:the )?(?:client|customer|prospect|account) [A-Z]\w+"),
-        _terms(r"the (?:client|customer|prospect)['’]s", r"a client['’]s", r"(?:a|one) specific (?:client|customer|account|deal|dedicated client)"),
-        re.compile(r"\b(?:within|for|in|on) the [A-Z][\w.-]*(?: (?:&|[A-Z][\w.-]*))* (?:account|POC|pilot|deal|project|engagement|rollout|tenant)\b"),
+        _terms(
+            r"the target['’]s",
+            r"target (?:company|client|customer|account)",
+            r"the (?:client|customer|prospect)['’]s",
+            r"a client['’]s",
+            r"(?:a|one) specific (?:client|customer|account|deal|dedicated client)",
+        ),
+        re.compile(
+            r"\b(?:within|for|in|on) the [A-Z][\w.-]*(?: (?:&|[A-Z][\w.-]*))* (?:account|POC|pilot|deal|project|engagement|rollout|tenant)\b"
+        ),
     ),
     "individual": (
         _terms(r"he|she|him|his|her|hers|himself|herself"),
         re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+"),
         re.compile(r"(?<!\w)@[A-Za-z][\w.-]+"),
         re.compile(r"\b[A-Z][a-z]+ [A-Z][a-z]+['’]s\b"),
+        re.compile(
+            r"\b(?:colleague|manager|employee|person|rep|owner|engineer|analyst|director|contractor|intern|"
+            r"AE|CSM|SDR|BDR|CEO|CFO|CTO|COO) [A-Z][a-z]{2,}\b(?! [A-Z])"
+        ),
+        re.compile(
+            r"\b[A-Z][a-z]{2,} (?:from|in|on|at) (?:the )?(?:[Ss]ales|[Ff]inance|[Mm]arketing|HR|[Oo]ps|[Oo]perations|"
+            r"[Ss]upport|[Ee]ngineering|[Ll]egal|[Pp]roduct|[Dd]ata|CS|[Cc]ustomer [Ss]uccess)(?: team)?\b"
+        ),
     ),
 }
 
@@ -86,7 +199,8 @@ class People:
                 full.add(" ".join(words).lower())
                 parts.update(w for w in words[1:] if len(w) >= MIN_SURNAME_CHARS)
             parts.update(w for w in words[:1] if len(w) >= MIN_SURNAME_CHARS)
-        return cls(full_names=frozenset(full), name_parts=frozenset(p[:1].upper() + p[1:].lower() for p in parts))
+        kept = (p for p in parts if p.lower() not in NAME_WORDS_THAT_ARE_BUSINESS_WORDS)
+        return cls(full_names=frozenset(full), name_parts=frozenset(p[:1].upper() + p[1:].lower() for p in kept))
 
     def named_in(self, text: str) -> bool:
         flat = " ".join(re.findall(r"[^\W\d_]+", text)).lower()

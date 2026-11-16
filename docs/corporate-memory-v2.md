@@ -1556,7 +1556,7 @@ written from another person's conversation.
   exclusions; `match` says how a chat offer matched (`topic`, `embedding`,
   `lexical`) and `routed_as` whom an inbox ask went to (`metric_owner`,
   `teacher`, `curator`, `admin`). `expire_before(cutoff, channel=…)` closes
-  unanswered asks as `expired`. Loop health (`GET /api/memory/pipeline`, `agnes admin memory
+  unanswered asks as `expired` and returns them. Loop health (`GET /api/memory/pipeline`, `agnes admin memory
   pipeline`) reports `question_offers`: asked, answered, not me and
   unanswered in the window, null while the switch is off.
 

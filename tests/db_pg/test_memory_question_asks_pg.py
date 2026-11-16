@@ -36,7 +36,9 @@ def test_counts_expiry_and_one_offer_per_chat(asks):
     _ask(asks, "q4", channel="inbox", routed_as="curator")
     asks.settle(first["id"], user_id="u1", outcome="answered")
     assert asks.settle(first["id"], user_id="u1", outcome="not_me") is None
-    assert asks.expire_before(datetime.now(UTC) + timedelta(seconds=1), channel="chat") == 1
+    assert [row["id"] for row in asks.expire_before(datetime.now(UTC) + timedelta(seconds=1), channel="chat")] == [
+        second["id"]
+    ]
     assert asks.get(second["id"])["outcome"] == "expired"
     since = datetime.now(UTC) - timedelta(days=7)
     assert asks.counts_since(since, channel="chat") == {
