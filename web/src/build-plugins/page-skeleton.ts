@@ -13,6 +13,7 @@ type Kind =
   | 'page'
   | 'index'
   | 'detail'
+  | 'detail-wide'
   | 'form'
   | 'prose'
   | 'prose-nav'
@@ -31,6 +32,11 @@ const KIND_SOURCES: Record<Kind, { module: string; component: string; props?: ob
     module: '/src/patterns/PageSkeleton.tsx',
     component: 'PageSkeleton',
     props: { kind: 'detail' },
+  },
+  'detail-wide': {
+    module: '/src/patterns/PageSkeleton.tsx',
+    component: 'PageSkeleton',
+    props: { kind: 'detail', single: true },
   },
   form: {
     module: '/src/patterns/PageSkeleton.tsx',
@@ -85,13 +91,22 @@ function routeFiles(routeTree: string): Map<string, string> {
   return byPath
 }
 
+const VARIANTS: Partial<Record<Kind, { attribute: string; kind: Kind }>> = {
+  detail: { attribute: 'wide', kind: 'detail-wide' },
+  prose: { attribute: 'nav', kind: 'prose-nav' },
+}
+
+function variantOf(kind: Kind, attributes: Set<string>): Kind {
+  const variant = VARIANTS[kind]
+  return variant && attributes.has(variant.attribute) ? variant.kind : kind
+}
+
 function kindOf(root: string, file: string): Kind {
   const bespoke = BESPOKE_KINDS[file]
   if (bespoke) return bespoke
   const source = readFileSync(routeSourcePath(root, file), 'utf8')
   const archetype = routeArchetype(source)
-  const kind = (archetype && ARCHETYPE_KINDS[archetype]) || 'page'
-  return kind === 'prose' && rootAttributes(source).has('nav') ? 'prose-nav' : kind
+  return variantOf((archetype && ARCHETYPE_KINDS[archetype]) || 'page', rootAttributes(source))
 }
 
 const routeTreePath = (root: string) => join(root, 'src', 'routeTree.gen.ts')

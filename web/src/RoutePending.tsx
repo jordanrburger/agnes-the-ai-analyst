@@ -8,6 +8,7 @@ const SKELETON: Record<RouteKind, PageSkeletonProps> = {
   page: { kind: 'page' },
   index: { kind: 'index' },
   detail: { kind: 'detail' },
+  'detail-wide': { kind: 'detail', single: true },
   form: { kind: 'form' },
   prose: { kind: 'prose' },
   'prose-nav': { kind: 'prose', nav: true },
