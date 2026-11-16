@@ -106,10 +106,9 @@ def _answer_data(row: Mapping[str, Any], responders: Responders) -> dict[str, An
 def _resolver(report: Mapping[str, Any], responders: Responders) -> dict[str, Any] | None:
     if report["status"] != "resolved":
         return None
-    if report["hold_resolved_outcome"] is not None:
-        if report["hold_resolved_outcome"] != OUTCOME_REPORTER_RESOLVED:
-            return None
-        return {"name": report["reporter_name"], "kind": "reporter"}
+    outcome = report["hold_resolved_outcome"]
+    if outcome is not None:
+        return {"name": report["reporter_name"], "kind": "reporter"} if outcome == OUTCOME_REPORTER_RESOLVED else None
     if report["resolved_by"]:
         return {"name": report["resolver_name"] or report["resolved_by"], "kind": "staff"}
     if report["external_resolved_by"]:
@@ -130,13 +129,12 @@ def _event_data(
         comment = comments.get(str(data.get("comment_id")))
         return None if comment is None or comment["delivered"] else comment_view(comment)
     if kind == "status.changed":
-        if data.get("to") != "resolved":
-            return {"from": data.get("from"), "to": data.get("to"), "note": None, "by": None}
+        resolved = data.get("to") == "resolved"
         return {
             "from": data.get("from"),
-            "to": "resolved",
-            "note": report["resolution_note"],
-            "by": _resolver(report, responders),
+            "to": data.get("to"),
+            "note": report["resolution_note"] if resolved else None,
+            "by": _resolver(report, responders) if resolved else None,
         }
     if kind == "responder.changed":
         return {

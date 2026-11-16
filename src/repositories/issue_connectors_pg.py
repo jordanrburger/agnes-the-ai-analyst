@@ -719,7 +719,7 @@ _POSTER_NAME = (
     "WHERE pl.issue_id = r.id AND pl.role = 'origin' LIMIT 1)"
 )
 _REPORTER_NAME = f"COALESCE({_POSTER_NAME}, NULLIF(u.name, ''), r.created_by_email)"
-_EVENT_MOVE = "LEFT JOIN issue_responder_moves m ON m.id = e.data ->> 'move_id'"
+_EVENT_MOVE = "LEFT JOIN issue_responder_moves m ON e.kind = 'responder.changed' AND m.id = e.data ->> 'move_id'"
 
 
 def _visible_events(connector: str, join: str = "") -> str:
