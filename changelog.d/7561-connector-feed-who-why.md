@@ -4,3 +4,8 @@
   reporter who resolved it, or null for an automatic resolve), and
   `responder.changed` carries the move's kind and reason from the responder
   history. Both keys are additive.
+
+### Fixed
+- **The feed names a connector-filed report's reporter.** On a report a
+  connector filed for someone without an Agnes account, the feed's reporter
+  name is now that person's name instead of the connector's.
