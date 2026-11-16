@@ -590,7 +590,9 @@ conversations extracted on a candidate model, and reports its cost per
 conversation when the lines carry `cost_usd`. The script only reads, and it
 prints session ids and facet values, never conversation text. A run made
 outside the instance cannot be placed in a Topic, so it is scored on the
-other facets only.
+other facets only. The sessions listing looks back at most a year, so a
+labelled conversation drops out of the set once it both arrived and started
+more than a year ago.
 
 ## Cost and the backfill estimate
 

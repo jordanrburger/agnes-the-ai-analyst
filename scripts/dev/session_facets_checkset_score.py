@@ -16,6 +16,10 @@ kinds) and optionally ``topic_id``, ``correct_refusal`` and ``cost_usd``.
     python3 scripts/dev/session_facets_checkset_score.py --profile internal
     python3 scripts/dev/session_facets_checkset_score.py --profile internal --run haiku.jsonl --json
 
+The sessions listing looks back at most a year, so a labelled conversation is
+found only while it arrived or started within the last year. A run line with no
+verdict counts as a verdict disagreement.
+
 Every request is an HTTP GET through the agnes CLI profile. The output holds
 session ids and facet values only, never conversation text.
 """
@@ -57,17 +61,25 @@ def facet_key(session: dict) -> tuple[str, str]:
 
 
 def labelled_sessions(get: Callable[..., dict], set_tag: str) -> list[dict]:
-    rows: list[dict] = []
-    cursor = None
-    while True:
-        params: dict[str, Any] = {"tag": set_tag, "since_minutes": LOOKBACK_MINUTES, "anchor": "started", "limit": PAGE}
-        if cursor:
-            params["cursor"] = cursor
-        page = get("/api/admin/sessions/list", **params)
-        rows.extend(page.get("rows") or [])
-        cursor = page.get("next_cursor")
-        if not cursor:
-            return rows
+    rows: dict[str, dict] = {}
+    for anchor in ("uploaded", "started"):
+        cursor = None
+        while True:
+            params: dict[str, Any] = {
+                "tag": set_tag,
+                "since_minutes": LOOKBACK_MINUTES,
+                "anchor": anchor,
+                "limit": PAGE,
+            }
+            if cursor:
+                params["cursor"] = cursor
+            page = get("/api/admin/sessions/list", **params)
+            for row in page.get("rows") or []:
+                rows.setdefault(row["session_file"], row)
+            cursor = page.get("next_cursor")
+            if not cursor:
+                break
+    return list(rows.values())
 
 
 def stored_facets(get: Callable[..., dict], keys: Iterable[tuple[str, str]]) -> dict[tuple[str, str], dict]:
@@ -118,8 +130,10 @@ def score(cases: list[tuple[str, dict, dict | None]]) -> dict[str, Any]:
             costs.append(float(got["cost_usd"]))
         checks: dict[str, bool] = {}
         expected_success = expected.get("verdict") == "succeeded"
-        if "verdict" in expected and got.get("task_succeeded") is not None:
-            checks["verdict"] = bool(got["task_succeeded"]) == expected_success
+        if "verdict" in expected:
+            checks["verdict"] = (
+                got.get("task_succeeded") is not None and bool(got["task_succeeded"]) == expected_success
+            )
         if "verdict" in expected and got.get("correct_refusal") is not None:
             checks["correct_refusal"] = bool(got["correct_refusal"]) == (expected["verdict"] == "correct_refusal")
         if not expected_success and "failure_type" in expected:
