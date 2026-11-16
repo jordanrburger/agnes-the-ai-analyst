@@ -146,7 +146,7 @@ class OpenQuestion:
     is_question: bool = True
     linked_gaps: list[tuple[str, str]] = field(default_factory=list)
     asker_ids: frozenset[str] = frozenset()
-    audience_hints: frozenset[str | None] = frozenset()
+    audiences: frozenset[tuple[str | None, str | None]] = frozenset()
 
     @property
     def member_keys(self) -> list[str]:
@@ -365,7 +365,7 @@ def _group(
         domain_id=domains[0]["domain_id"] if domains else None,
         threads=threads,
         asker_ids=frozenset(users),
-        audience_hints=frozenset(s.get("audience_hint") for s in signals),
+        audiences=frozenset((s.get("audience_hint"), s["user_id"]) for s in signals),
     )
 
 

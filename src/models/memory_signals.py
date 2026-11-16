@@ -223,6 +223,7 @@ class MemoryQuestionAsk(Base):
     chat_id: Mapped[str | None] = mapped_column(String, nullable=True)
     turn_id: Mapped[str | None] = mapped_column(String, nullable=True)
     match: Mapped[str | None] = mapped_column(String, nullable=True)
+    routed_as: Mapped[str | None] = mapped_column(String, nullable=True)
     asked_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False
     )
@@ -237,6 +238,10 @@ class MemoryQuestionAsk(Base):
             name="ck_memory_question_asks_outcome",
         ),
         CheckConstraint("(outcome IS NULL) = (outcome_at IS NULL)", name="ck_memory_question_asks_outcome_at"),
+        CheckConstraint(
+            "routed_as IS NULL OR routed_as IN ('metric_owner', 'teacher', 'curator', 'admin')",
+            name="ck_memory_question_asks_routed_as",
+        ),
         Index("ix_memory_question_asks_user_asked", "user_id", "asked_at"),
         Index("ix_memory_question_asks_question", "question_key"),
         Index(

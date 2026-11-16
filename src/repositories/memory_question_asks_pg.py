@@ -12,6 +12,7 @@ from src.models.memory_signals import MemoryQuestionAsk
 
 ASK_CHANNELS = ("inbox", "chat")
 ASK_OUTCOMES = ("answered", "not_me", "dismissed", "expired")
+ASK_ROUTES = ("metric_owner", "teacher", "curator", "admin")
 
 
 class MemoryQuestionAsksPgRepository:
@@ -30,9 +31,12 @@ class MemoryQuestionAsksPgRepository:
         chat_id: str | None = None,
         turn_id: str | None = None,
         match: str | None = None,
+        routed_as: str | None = None,
     ) -> dict[str, Any] | None:
         if channel not in ASK_CHANNELS:
             raise ValueError(f"unknown_ask_channel:{channel}")
+        if routed_as is not None and routed_as not in ASK_ROUTES:
+            raise ValueError(f"unknown_ask_route:{routed_as}")
         stmt = (
             pg_insert(self._table)
             .values(
@@ -45,6 +49,7 @@ class MemoryQuestionAsksPgRepository:
                 chat_id=chat_id,
                 turn_id=turn_id,
                 match=match,
+                routed_as=routed_as,
             )
             .on_conflict_do_nothing()
             .returning(*self._table.c)
@@ -94,6 +99,16 @@ class MemoryQuestionAsksPgRepository:
             value = conn.execute(stmt, {"s": source, "t": thread_id}).scalar()
         return str(value) if value is not None else None
 
+    def expire_before(self, cutoff: datetime, *, channel: str) -> int:
+        t = self._table
+        stmt = (
+            sa.update(t)
+            .where(t.c.channel == channel, t.c.outcome.is_(None), t.c.asked_at < cutoff)
+            .values(outcome="expired", outcome_at=sa.func.now())
+        )
+        with self._engine.begin() as conn:
+            return int(conn.execute(stmt).rowcount or 0)
+
     def counts_since(self, since: datetime, *, channel: str) -> dict[str, int]:
         t = self._table
         state = sa.func.coalesce(t.c.outcome, sa.literal_column("'open'")).label("state")
@@ -108,5 +123,7 @@ class MemoryQuestionAsksPgRepository:
             "asked": sum(found.values()),
             "answered": found.get("answered", 0),
             "not_me": found.get("not_me", 0),
-            "unanswered": found.get("open", 0) + found.get("expired", 0),
+            "dismissed": found.get("dismissed", 0),
+            "expired": found.get("expired", 0),
+            "open": found.get("open", 0),
         }

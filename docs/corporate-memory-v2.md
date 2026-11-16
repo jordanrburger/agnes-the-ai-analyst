@@ -1520,12 +1520,24 @@ written from another person's conversation.
   authoring profile, or created by an agent run, the API or a schedule; only
   `effective_origin == "session"` on the web surface. The turn must be the
   conversation's latest and end with an assistant message.
-- **Which question.** `src/corporate_memory/question_asks.py::eligible_for`:
-  open groups that ask rather than state an absence, not asked by this person,
-  inside their memory domains (`audience_for(user).domain_ids`) when the
-  question has a confirmed domain, and by `audience_hint`: an org-wide (or
-  unhinted) question reaches anyone, a `team` one only a member of a group one
-  of its askers is in, a `personal` one nobody. It matches when the
+- **Which question.** `src/corporate_memory/question_asks.py::eligible_for`
+  (`questions=` takes a precomputed `open_groups()` list). A question must pass
+  `question_is_offerable`: it is open, at least one wording asks rather than
+  states an absence, and no wording trips the screen in
+  `src/corporate_memory/question_screen.py`. The screen reuses the personal
+  capture screens (health, beliefs, sexual orientation or gender identity,
+  politics, union membership, ethnic origin, criminal record, plans to leave a
+  job, secrets) and adds compensation, HR, performance, legal, one client or
+  engagement ("this customer", "the client's…", "for the X POC"), and an
+  individual (a he/she pronoun, an e-mail or @mention, a "First Last's", or the
+  full name or surname of a user of the instance). It is deterministic and makes
+  no LLM call. The person must not be one of its askers, must be inside their
+  memory domains (`audience_for(user).domain_ids`) when the question has a
+  confirmed domain, and must be inside the reach of **every** signal behind it:
+  a `personal` signal reaches nobody; with groups that keep their own knowledge
+  listed, a signal reaches its author's listed group (or everyone when the
+  author is in none, nobody when in several); otherwise a `team` signal reaches
+  the members of its author's groups and any other signal everyone. It matches when the
   conversation's Conversation Topic is one of the question's, or the person's
   message is close to the question's wording (bge-small cosine of at least
   0.62; lexical overlap of at least 0.3 without embeddings).
@@ -1540,8 +1552,11 @@ written from another person's conversation.
   proposal, its checks and the approval policy. Nothing is applied directly.
   **Not me** records the decline; ignoring the line records nothing.
 - **The ledger** is `memory_question_asks`, one row per ask with its channel
-  (`chat` or `inbox`), so the inbox asks of TEAG-2089 share the weekly cap and
-  the exclusions. Loop health (`GET /api/memory/pipeline`, `agnes admin memory
+  (`chat` or `inbox`), so the inbox asks share the weekly cap and the
+  exclusions; `match` says how a chat offer matched (`topic`, `embedding`,
+  `lexical`) and `routed_as` whom an inbox ask went to (`metric_owner`,
+  `teacher`, `curator`, `admin`). `expire_before(cutoff, channel=…)` closes
+  unanswered asks as `expired`. Loop health (`GET /api/memory/pipeline`, `agnes admin memory
   pipeline`) reports `question_offers`: asked, answered, not me and
   unanswered in the window, null while the switch is off.
 

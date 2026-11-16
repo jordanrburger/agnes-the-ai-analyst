@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import threading
+from functools import cache
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from src.corporate_memory.curator_routing import is_question
+from src.corporate_memory.knowledge_scope import KnowledgeGroups, load_knowledge_groups
+from src.corporate_memory.question_screen import People, blocked_by, load_people
 from src.corporate_memory.open_questions import (
     QUESTION_OPEN,
     OpenQuestion,
@@ -22,7 +25,6 @@ CHAT = "chat"
 INBOX = "inbox"
 WEEKLY_ASKS = 3
 WINDOW = timedelta(days=7)
-ORG_WIDE = "org-wide"
 TEAM = "team"
 PERSONAL = "personal"
 MATCH_TOPIC = "topic"
@@ -55,10 +57,48 @@ def wants_offers(user_id: str) -> bool:
     return bool(user_preferences_repo().get_question_offers(user_id))
 
 
+def _directory() -> Directory:
+    members = user_group_members_repo()
+
+    @cache
+    def ids(person: str) -> tuple[str, ...]:
+        return tuple(members.list_groups_for_user(person))
+
+    @cache
+    def names(person: str) -> tuple[str, ...]:
+        return tuple(members.list_group_names_for_user(person))
+
+    return Directory(group_ids_of=ids, group_names_of=names, listed=load_knowledge_groups())
+
+
 def _domain_ids(user: Mapping[str, Any]) -> frozenset[str] | None:
     from src.corporate_memory.delivery import audience_for
 
     return audience_for(dict(user)).domain_ids
+
+
+Reach = frozenset[str] | None
+NOBODY: Reach = frozenset()
+
+
+@dataclass(frozen=True)
+class Directory:
+    group_ids_of: Callable[[str], Iterable[str]]
+    group_names_of: Callable[[str], Iterable[str]]
+    listed: KnowledgeGroups | None = None
+
+
+def signal_reach(hint: str | None, asker: str | None, directory: Directory) -> Reach:
+    if hint == PERSONAL or asker is None:
+        return NOBODY
+    if directory.listed is not None:
+        mine = sorted(set(directory.group_names_of(asker)) & set(directory.listed.ids))
+        if len(mine) > 1 or (not mine and directory.listed.unresolved):
+            return NOBODY
+        return frozenset({directory.listed.ids[mine[0]]}) if mine else None
+    if hint == TEAM:
+        return frozenset(directory.group_ids_of(asker)) or NOBODY
+    return None
 
 
 def reaches(
@@ -66,19 +106,18 @@ def reaches(
     user_id: str,
     *,
     domain_ids: frozenset[str] | None,
-    groups_of: Callable[[str], Iterable[str]],
+    directory: Directory,
 ) -> bool:
-    if user_id in question.asker_ids:
+    if user_id in question.asker_ids or not question.audiences:
         return False
     if question.domain_id and domain_ids is not None and question.domain_id not in domain_ids:
         return False
-    hints = set(question.audience_hints) or {None}
-    if hints & {ORG_WIDE, None}:
-        return True
-    if TEAM not in hints:
-        return False
-    mine = set(groups_of(user_id))
-    return any(mine & set(groups_of(asker)) for asker in question.asker_ids)
+    mine = set(directory.group_ids_of(user_id))
+    for hint, asker in question.audiences:
+        reach = signal_reach(hint, asker, directory)
+        if reach is not None and not mine & reach:
+            return False
+    return True
 
 
 def _excluded_keys(history: Sequence[Mapping[str, Any]], now: datetime) -> tuple[set[str], int]:
@@ -89,8 +128,13 @@ def _excluded_keys(history: Sequence[Mapping[str, Any]], now: datetime) -> tuple
     return excluded, len(recent)
 
 
-def screen(question: OpenQuestion) -> bool:
-    return question.status == QUESTION_OPEN and any(is_question(wording.subject) for wording in question.wordings)
+def question_is_offerable(question: OpenQuestion, people: People | None = None) -> bool:
+    subjects = [wording.subject for wording in question.wordings] or [question.subject]
+    return (
+        question.status == QUESTION_OPEN
+        and any(is_question(subject) for subject in subjects)
+        and blocked_by(subjects, people) is None
+    )
 
 
 def eligible_for(
@@ -101,21 +145,15 @@ def eligible_for(
     excluded, asked = _excluded_keys(memory_question_asks_repo().history(user_id), now)
     if asked >= WEEKLY_ASKS:
         return []
-    members = user_group_members_repo()
-    groups: dict[str, list[str]] = {}
-
-    def groups_of(person: str) -> list[str]:
-        if person not in groups:
-            groups[person] = list(members.list_groups_for_user(person))
-        return groups[person]
-
+    directory = _directory()
+    people = load_people()
     domain_ids = _domain_ids(user)
     return [
         question
         for question in (open_groups()[:CANDIDATE_LIMIT] if questions is None else questions)
-        if screen(question)
+        if question_is_offerable(question, people)
         and not excluded & set(question.member_keys)
-        and reaches(question, user_id, domain_ids=domain_ids, groups_of=groups_of)
+        and reaches(question, user_id, domain_ids=domain_ids, directory=directory)
     ]
 
 
@@ -255,4 +293,10 @@ def decline_ask(ask_id: str, *, user_id: str) -> Offer:
 def loop_health(*, since: datetime) -> dict[str, int] | None:
     if not offers_on():
         return None
-    return memory_question_asks_repo().counts_since(since, channel=CHAT)
+    counts = memory_question_asks_repo().counts_since(since, channel=CHAT)
+    return {
+        "asked": counts["asked"],
+        "answered": counts["answered"],
+        "not_me": counts["not_me"],
+        "unanswered": counts["open"] + counts["expired"] + counts["dismissed"],
+    }

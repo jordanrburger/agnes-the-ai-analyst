@@ -106,12 +106,12 @@ If your organization also uses Kai with the same Keboola project, the notes a Ka
 
 When your organization turns on **Offer open knowledge questions in chat**, {{ brand }} may show you a question colleagues asked that nobody has answered yet, when your conversation is on the same topic: "Colleagues have asked: *does won-but-not-started count as sold?* Do you know?" It appears under a finished answer, never while {{ brand }} is still working, at most once per conversation and three times a week. It shows only the question, never who asked it or where.
 
-- **Answer** opens a box for your answer. Your answer is reviewed like any fact you teach {{ brand }}, so it reaches others only once it is approved.
+- **Answer** opens a box for your answer. Your answer is checked like any fact you teach {{ brand }} before it reaches anyone else.
 - **Not me** means you won't be asked that question again.
 - You can also ignore it; it goes away when you send your next message.
 - **Don't ask me questions like this** turns these questions off. You can turn them back on in [Settings → Memory](/settings/memory) under **Questions from colleagues**.
 
-You are never asked a question you asked yourself, one outside the memory domains you can read, or one meant for a team you are not in. Questions don't appear in agents' conversations, shared or private conversations, or anything run by a schedule or the API.
+You are never asked a question you asked yourself, one outside the memory domains you can read, or one meant for a team you are not in. Questions about a person, pay, HR, health, legal matters or one client's business are never offered. Questions don't appear in agents' conversations, shared or private conversations, or anything run by a schedule or the API.
 
 ## When a new statement contradicts memory
 
