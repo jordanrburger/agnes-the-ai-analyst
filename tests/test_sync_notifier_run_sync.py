@@ -8,7 +8,6 @@ And the negatives: unset URL → no POST; a webhook that raises → sync still
 completes (best-effort).
 """
 
-
 from src.repositories.table_registry import TableRegistryRepository
 from tests._system_db import migrated_system_db
 
@@ -50,7 +49,7 @@ def test_run_sync_fatal_notifies(tmp_path, monkeypatch):
     # Materialized pass clean; orchestrator rebuild blows up → fatal path.
     monkeypatch.setattr(
         "app.api.sync._run_materialized_pass",
-        lambda _c, _b, *, tables=None, source_type=None: {
+        lambda _c, _b, *, tables=None, source_type=None, cancel_event=None: {
             "materialized": ["m1"],
             "skipped": [],
             "errors": [],
@@ -89,7 +88,7 @@ def test_run_sync_per_table_errors_notifies(tmp_path, monkeypatch):
 
     monkeypatch.setattr(
         "app.api.sync._run_materialized_pass",
-        lambda _c, _b, *, tables=None, source_type=None: {
+        lambda _c, _b, *, tables=None, source_type=None, cancel_event=None: {
             "materialized": [],
             "skipped": [],
             "errors": [{"table": "m1", "error": "budget exceeded"}],
@@ -126,7 +125,7 @@ def test_run_sync_clean_does_not_notify(tmp_path, monkeypatch):
 
     monkeypatch.setattr(
         "app.api.sync._run_materialized_pass",
-        lambda _c, _b, *, tables=None, source_type=None: {
+        lambda _c, _b, *, tables=None, source_type=None, cancel_event=None: {
             "materialized": ["m1"],
             "skipped": [],
             "errors": [],
@@ -161,7 +160,7 @@ def test_run_sync_notifier_raising_does_not_break_sync(tmp_path, monkeypatch):
 
     monkeypatch.setattr(
         "app.api.sync._run_materialized_pass",
-        lambda _c, _b, *, tables=None, source_type=None: {
+        lambda _c, _b, *, tables=None, source_type=None, cancel_event=None: {
             "materialized": [],
             "skipped": [],
             "errors": [{"table": "m1", "error": "boom"}],
@@ -202,7 +201,7 @@ def test_run_sync_timeout_notifies(tmp_path, monkeypatch):
 
     monkeypatch.setattr(
         "app.api.sync._run_materialized_pass",
-        lambda _c, _b, *, tables=None, source_type=None: {
+        lambda _c, _b, *, tables=None, source_type=None, cancel_event=None: {
             "materialized": ["m1"],
             "skipped": [],
             "errors": [],
@@ -319,7 +318,7 @@ def test_run_sync_per_table_then_fatal_notifies_once(tmp_path, monkeypatch):
 
     monkeypatch.setattr(
         "app.api.sync._run_materialized_pass",
-        lambda _c, _b, *, tables=None, source_type=None: {
+        lambda _c, _b, *, tables=None, source_type=None, cancel_event=None: {
             "materialized": [],
             "skipped": [],
             "errors": [{"table": "m1", "error": "budget exceeded"}],
@@ -360,7 +359,7 @@ def test_run_sync_success_notifies_completed(tmp_path, monkeypatch):
 
     monkeypatch.setattr(
         "app.api.sync._run_materialized_pass",
-        lambda _c, _b, *, tables=None, source_type=None: {
+        lambda _c, _b, *, tables=None, source_type=None, cancel_event=None: {
             "materialized": ["m1"],
             "skipped": [],
             "errors": [],
@@ -404,7 +403,7 @@ def test_run_sync_partial_errors_notify_completed_with_error_count(tmp_path, mon
 
     monkeypatch.setattr(
         "app.api.sync._run_materialized_pass",
-        lambda _c, _b, *, tables=None, source_type=None: {
+        lambda _c, _b, *, tables=None, source_type=None, cancel_event=None: {
             "materialized": ["m1"],
             "skipped": [],
             "errors": [{"table": "m2", "error": "budget exceeded"}],
@@ -445,7 +444,7 @@ def test_run_sync_nothing_due_no_completed_notification(tmp_path, monkeypatch):
     # Nothing due this tick — the materialized pass skips its only row.
     monkeypatch.setattr(
         "app.api.sync._run_materialized_pass",
-        lambda _c, _b, *, tables=None, source_type=None: {
+        lambda _c, _b, *, tables=None, source_type=None, cancel_event=None: {
             "materialized": [],
             "skipped": [{"table": "m1", "reason": "due_check"}],
             "errors": [],
@@ -488,7 +487,7 @@ def test_run_sync_two_synced_tables_fire_one_event_with_count(tmp_path, monkeypa
 
     monkeypatch.setattr(
         "app.api.sync._run_materialized_pass",
-        lambda _c, _b, *, tables=None, source_type=None: {
+        lambda _c, _b, *, tables=None, source_type=None, cancel_event=None: {
             "materialized": ["m1", "m2"],
             "skipped": [],
             "errors": [],
@@ -564,7 +563,7 @@ def _keboola_env(tmp_path, monkeypatch, views):
 
     monkeypatch.setattr(
         "app.api.sync._run_materialized_pass",
-        lambda _c, _b, *, tables=None, source_type=None: {
+        lambda _c, _b, *, tables=None, source_type=None, cancel_event=None: {
             "materialized": [],
             "skipped": [{"table": "mat1", "reason": "due_check"}],
             "errors": [],
@@ -711,7 +710,7 @@ def test_run_sync_notify_completed_raising_does_not_break_sync(tmp_path, monkeyp
 
     monkeypatch.setattr(
         "app.api.sync._run_materialized_pass",
-        lambda _c, _b, *, tables=None, source_type=None: {
+        lambda _c, _b, *, tables=None, source_type=None, cancel_event=None: {
             "materialized": ["m1"],
             "skipped": [],
             "errors": [],

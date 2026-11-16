@@ -90,9 +90,9 @@ def _reason(tool: dict[str, Any], source: dict[str, Any], caller_view: Any) -> s
     caller_id = caller_view.driver_user_id
     if not mcp_source_is_visible_to(caller_id, tool.get("source_id")):
         return "source_hidden"
-    from app.auth.access import _user_group_ids
+    from app.auth.access import tool_grant_group_ids
 
-    groups = sorted(_user_group_ids(caller_id))
+    groups = sorted(tool_grant_group_ids(caller_id))
     granted_ids = memoized(
         ("granted_tool_ids", tuple(groups)),
         lambda: tool_registry_repo().granted_tool_ids_for_groups(groups),
@@ -476,11 +476,11 @@ def _candidates(
         return []
     if authority.is_admin:
         return list(rows)
-    from app.auth.access import _user_group_ids
+    from app.auth.access import tool_grant_group_ids
     from src.repositories import tool_registry_repo
 
     repo = tool_registry_repo()
-    group_ids = list(_user_group_ids(authority.user_id))
+    group_ids = list(tool_grant_group_ids(authority.user_id))
     granted = {tool["tool_id"] for tool in repo.list_passthrough_for_groups(group_ids)}
     out = []
     for row in rows:

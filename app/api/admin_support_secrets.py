@@ -21,6 +21,8 @@ with no restart.
 
 from __future__ import annotations
 
+from datetime import datetime
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
@@ -47,11 +49,19 @@ class SupportSecretStatus(BaseModel):
     usable: bool
 
 
+class SupportInboundStatus(BaseModel):
+    mode: str
+    last_success_at: datetime | None = None
+    last_error: str | None = None
+    last_error_at: datetime | None = None
+
+
 class SupportSecretsStatus(BaseModel):
     """What ``GET /api/admin/support-secrets`` answers."""
 
     secrets: list[SupportSecretStatus]
     min_length: int
+    inbound: SupportInboundStatus
 
 
 def _require_known(name: str) -> None:
@@ -75,7 +85,11 @@ async def list_support_secrets(user: dict = Depends(require_admin)) -> SupportSe
         out.append(SupportSecretStatus(name=name, source=source, has_value=source != "unset", usable=usable))
     # NEVER a value: this endpoint only ever reports presence/source.
     log_safe(user_id=user.get("id"), action="support.secret.read", resource="support_secrets")
-    return SupportSecretsStatus(secrets=out, min_length=support_config.MIN_SECRET_LENGTH)
+    return SupportSecretsStatus(
+        secrets=out,
+        min_length=support_config.MIN_SECRET_LENGTH,
+        inbound=SupportInboundStatus(**support_config.inbound_status()),
+    )
 
 
 class SupportSecretWriteResult(BaseModel):

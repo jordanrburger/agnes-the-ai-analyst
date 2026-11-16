@@ -5,6 +5,7 @@ import { RailFooter } from './RailFooter'
 import type { RailCards } from './RailCards'
 import { Glyphs, MenuIcon, ThemeGlyphs } from './railIcons'
 import type { useRailMenu } from './useRailMenu'
+import { initialsAvatarsOn, PersonAvatar } from '../patterns/PersonAvatar'
 
 type Menus = ReturnType<typeof useRailMenu>
 type ThemeChoice = 'light' | 'dark' | 'system'
@@ -77,7 +78,7 @@ function ThemeToggle() {
     <div
       className="app-theme-toggle"
       id="themeToggle"
-      role="radiogroup"
+      role="group"
       aria-label="Theme"
       onKeyDown={onKeyDown}
     >
@@ -93,7 +94,7 @@ function ThemeToggle() {
             <button
               key={value}
               type="button"
-              role="radio"
+              role="menuitemradio"
               aria-checked={on}
               tabIndex={on ? 0 : -1}
               data-theme-choice={value}
@@ -162,7 +163,13 @@ export function RailAccount({
           aria-controls="userMenuPanel"
           {...account.trigger}
         >
-          {user.picture ? (
+          {initialsAvatarsOn() ? (
+            <PersonAvatar
+              aria-hidden
+              user={{ name: user.name, email: user.email, picture: user.picture }}
+              size={24}
+            />
+          ) : user.picture ? (
             <img src={user.picture} alt="" className="app-avatar-img" />
           ) : (
             <span className="app-avatar" aria-hidden="true">
@@ -176,7 +183,13 @@ export function RailAccount({
           </span>
           <Glyphs.userChevron />
         </button>
-        <div className="app-user-menu-panel" id="userMenuPanel" role="menu" {...account.panel}>
+        <div
+          className="app-user-menu-panel"
+          id="userMenuPanel"
+          role="menu"
+          aria-labelledby="userMenuTrigger"
+          {...account.panel}
+        >
           <div className="app-user-menu-header">
             {user.name ? (
               <div className="app-user-menu-name">

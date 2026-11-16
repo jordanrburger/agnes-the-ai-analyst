@@ -508,6 +508,7 @@ class SyncOrchestrator:
         # InvalidSourceNameError for the single-source (rebuild_source)
         # counterpart, which raises instead.
         self.last_rebuild_errors: dict[str, str] = {}
+        self.sync_state_skip_keys: frozenset[str] = frozenset()
 
     def rebuild(self) -> dict[str, list[str]]:
         """Scan all extract directories, ATTACH each, create master views.
@@ -2075,6 +2076,7 @@ class SyncOrchestrator:
             # advisory lease, so a per-row `get_by_name()` round trip here
             # would scale with meta_rows on every single call.
             registry_by_name = {r["name"]: r for r in table_registry_repo().list_all()}
+            skip_keys = getattr(self, "sync_state_skip_keys", frozenset())
             for table_name, rows, size_bytes, query_mode in meta_rows:
                 # Materialized rows own their sync_state: the materialized
                 # pass writes it on success (update_sync) and failure
@@ -2100,6 +2102,8 @@ class SyncOrchestrator:
                 # provenance, persisted alongside the key so no reader has
                 # to guess (see src.sync_state_key).
                 sync_key, sync_kind = resolve_sync_state_key_and_kind(table_name, registry_by_name.get(table_name))
+                if sync_key in skip_keys:
+                    continue
                 pq_path = extracts_dir / source_name / "data" / f"{table_name}.parquet"
                 table_dir = extracts_dir / source_name / "data" / table_name
                 file_hash = ""

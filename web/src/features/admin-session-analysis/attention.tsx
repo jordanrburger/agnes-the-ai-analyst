@@ -60,7 +60,15 @@ interface Row {
 }
 
 function conversations(search: SaSearch, filter: SaSearch): string {
-  return hrefFor({ view: 'conversations', days: search.days, corpus: search.corpus, ...filter })
+  return hrefFor({
+    view: 'conversations',
+    days: search.days,
+    corpus: search.corpus,
+    started: search.started,
+    person: search.person,
+    agent: search.agent,
+    ...filter,
+  })
 }
 
 function windowDays(finding: TopicFinding): number {
@@ -132,10 +140,8 @@ function findingRow(finding: TopicFinding, ctx: AttentionContext): Row {
 
 function lowestCategory(ctx: AttentionContext, shown: TopicFinding[]): Row | null {
   const { summary } = ctx
-  const total = summary.by_category.reduce((sum, row) => sum + row.total, 0)
-  if (!summary.taxonomy.available || !total) return null
-  const succeeded = summary.by_category.reduce((sum, row) => sum + row.succeeded, 0)
-  const overall = pct(succeeded, total)
+  if (!summary.taxonomy.available || !summary.total) return null
+  const overall = pct(summary.succeeded, summary.total)
   const covered = new Set(
     narrowed(ctx) ? [] : shown.filter((f) => f.kind === 'low_success').map((f) => f.node_id),
   )
@@ -159,9 +165,7 @@ function lowestCategory(ctx: AttentionContext, shown: TopicFinding[]): Row | nul
 }
 
 function topFailure(ctx: AttentionContext): Row | null {
-  const placed = ctx.summary.by_category.reduce((sum, row) => sum + row.total - row.succeeded, 0)
-  const typed = ctx.summary.by_failure_type.reduce((sum, row) => sum + row.total, 0)
-  const failures = Math.max(placed, typed)
+  const failures = ctx.summary.total - ctx.summary.succeeded
   const top = ctx.summary.by_failure_type
     .filter((row) => row.failure_type)
     .sort((a, b) => b.total - a.total)[0]
@@ -171,7 +175,7 @@ function topFailure(ctx: AttentionContext): Row | null {
     key: `failure-${top.failure_type}`,
     title: `Most failures: ${failureLabel(top.failure_type)}`,
     sub: `${fmtN(top.total)} of ${pluralize(failures, 'failed conversation', 'failed conversations')}`,
-    href: conversations(ctx.search, { failure: top.failure_type }),
+    href: conversations(ctx.search, { failure: top.failure_type, outcome: 'failed' }),
   }
 }
 
@@ -240,6 +244,7 @@ function findingsDays(ctx: AttentionContext): number {
 function narrowed(ctx: AttentionContext): boolean {
   return (
     ctx.resolved.corpus !== 'all' ||
+    Boolean(ctx.search.started || ctx.search.person || ctx.search.agent) ||
     (ctx.findings ?? []).some((finding) => windowDays(finding) !== ctx.resolved.days)
   )
 }
@@ -258,7 +263,7 @@ export function attentionSection(ctx: AttentionContext): DetailSection {
       ) : undefined,
     footer:
       ctx.findings?.length && narrowed(ctx)
-        ? `Findings come from a daily check over the last ${findingsDays(ctx)} days across chat and analyst, so they don't follow the window or source chosen above. The other rows do.`
+        ? `Findings come from a daily check over the last ${findingsDays(ctx)} days across chat and analyst, so they don't follow the window, source, Started by, Person or Agent chosen above. The Category, failure and sentiment rows do.`
         : undefined,
     body:
       rows.length === 0 ? (

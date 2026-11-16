@@ -38,6 +38,7 @@ import httpx
 import pytest
 
 from app.chat import runner
+from app.chat.agent_run_cards import plain_error
 from app.chat.config import ChatConfig
 from app.chat.kai_engine_provider import ENGINE_RESOLVED_APPROVAL_REASON, KaiEngineProvider, _budget_refusal
 from app.chat.manager import ChatManager
@@ -962,7 +963,6 @@ def test_http_refusal_emits_error_then_done():
         assert frames[0] == {"type": "activity", "kind": "starting"}
         assert _types(frames) == ["activity", "error", "done"]
         assert frames[1]["kind"] == "engine_error"
-        assert "500" in frames[1]["message"]
 
     asyncio.run(_run())
 
@@ -1625,16 +1625,28 @@ def test_a_rate_limit_refusal_with_no_delay_anywhere_is_still_named():
     asyncio.run(_run())
 
 
-def test_a_429_that_is_not_a_rate_limit_stays_an_engine_error():
+@pytest.mark.parametrize(
+    ("status", "body", "detail", "cause"),
+    [
+        (429, {"type": "quota", "message": "Plan exhausted"}, "Plan exhausted", "unavailable"),
+        (400, {"name": "ZodError", "message": '[{"code":"too_small","path":["message"]}]'}, "ZodError", "rejected"),
+        (401, {"error": "session token audience mismatch"}, "audience", "auth"),
+        (503, {"error": "upstream sandbox pool drained"}, "sandbox pool", "unavailable"),
+    ],
+)
+def test_an_engine_refusal_that_is_not_a_rate_limit_is_a_plain_engine_error(caplog, status, body, detail, cause):
     async def _run():
         engine = FakeEngine()
-        engine.turns = [{"status": 429, "body": {"type": "quota", "message": "Plan exhausted"}}]
-        frames, _ = await _refused_turn(engine)
-        (error,) = [f for f in frames if f["type"] == "error"]
-        assert error["kind"] == "engine_error"
-        assert "429" in error["message"]
+        engine.turns = [{"status": status, "body": body}]
+        return await _refused_turn(engine)
 
-    asyncio.run(_run())
+    with caplog.at_level("WARNING", logger="app.chat.kai_engine_provider"):
+        frames, _ = asyncio.run(_run())
+    (error,) = [f for f in frames if f["type"] == "error"]
+    assert error["kind"] == "engine_error"
+    assert detail not in error["message"] and "{" not in error["message"], error["message"]
+    assert plain_error(error["message"])["cause"] == cause
+    assert detail in caplog.text
 
 
 def test_a_run_budget_refusal_from_the_engine_is_named_and_not_retried():
@@ -6588,5 +6600,51 @@ def test_a_second_stop_is_posted_when_the_first_stop_post_hangs(monkeypatch):
         engine.stop_gate.set()
         gate.set()
         await handle.kill()
+
+    asyncio.run(_run())
+
+
+def test_image_data_in_a_tool_output_never_reaches_a_frame_even_with_images_off(monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: False if name == "mcp_passthrough_images" else real(name)
+    )
+    image = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"x" * 64).decode()
+
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [
+            {
+                "pre": [
+                    {"type": "tool-input-available", "toolCallId": "call-i", "toolName": "view", "input": {}},
+                    {
+                        "type": "tool-output-available",
+                        "toolCallId": "call-i",
+                        "output": {"content": [{"type": "image", "data": image, "mimeType": "image/png"}]},
+                    },
+                    {"type": "tool-input-available", "toolCallId": "call-s", "toolName": "view", "input": {}},
+                    {
+                        "type": "tool-output-available",
+                        "toolCallId": "call-s",
+                        "output": json.dumps({"content": [{"type": "image", "data": image, "mimeType": "image/png"}]}),
+                    },
+                    {"type": "tool-input-available", "toolCallId": "call-t", "toolName": "view", "input": {}},
+                    {"type": "tool-output-available", "toolCallId": "call-t", "output": '{"rows": [1, 2]}  '},
+                    {"type": "finish"},
+                ]
+            }
+        ]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await _spawn(provider)
+        await _send(handle, {"type": "user_msg", "text": "hi"})
+        frames = await _drain_until_done(handle)
+        await handle.kill()
+        results = [f["result"] for f in frames if f["type"] == "tool_result"]
+        stripped = {"content": [{"type": "image", "mimeType": "image/png", "omitted": True}]}
+        assert [json.loads(result) for result in results[:2]] == [stripped, stripped]
+        assert results[2] == '{"rows": [1, 2]}  '
+        assert image not in json.dumps(frames)
 
     asyncio.run(_run())

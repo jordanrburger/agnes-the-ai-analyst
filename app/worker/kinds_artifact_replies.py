@@ -82,6 +82,19 @@ def _email(sender: str, title: str, excerpt_text: str, link: str | None) -> tupl
     return subject, text, body
 
 
+def _sender_name(reply: dict) -> str:
+    from src.artifacts.guests import guest_labels
+    from src.repositories import users_repo
+
+    if reply.get("author_user_id"):
+        sender = users_repo().get_by_id(reply["author_user_id"]) or {}
+        return str(sender.get("name") or sender.get("email") or "Someone")
+    guest_id = reply.get("author_guest_id")
+    if guest_id:
+        return guest_labels([guest_id]).get(str(guest_id), "A guest")
+    return "Someone"
+
+
 def run_reply_delivery(payload: dict) -> None:
     from app.auth._common import smtp_configured
     from src.artifacts import share_notify
@@ -115,9 +128,8 @@ def run_reply_delivery(payload: dict) -> None:
     recipient = users_repo().get_by_id(str(recipient_id))
     if not (recipient or {}).get("email"):
         return
-    sender = users_repo().get_by_id(reply["author_user_id"]) if reply.get("author_user_id") else None
     subject, text, body = _email(
-        str((sender or {}).get("name") or (sender or {}).get("email") or "Someone"),
+        _sender_name(reply),
         artifact.get("title") or "Untitled",
         excerpt(reply.get("body") or ""),
         service().comment_url(artifact, thread["id"], reply["id"], page_id=thread.get("page_id")),

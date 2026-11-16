@@ -3,7 +3,6 @@
 import os
 from pathlib import Path
 import sys
-import tempfile
 
 
 def test_cli_install_script_bakes_server_url(monkeypatch):

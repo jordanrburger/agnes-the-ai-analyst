@@ -46,7 +46,7 @@ class DataAppQueryCostOut(BaseModel):
     period: QueryCostPeriod
     since: str
     until: str
-    data_identity: Literal["owner", "viewer"]
+    data_identity: Literal["owner", "viewer", "service_account"]
     summary: DataAppQueryCostSummary
     daily: list[DataAppQueryCostDay]
     by_user: list[DataAppQueryCostPerson]
@@ -67,7 +67,7 @@ def get_data_app_query_cost(
     _feature_gate()
     if not query_cost.enabled():
         raise HTTPException(status_code=404, detail="query_cost_disabled")
-    row = _get_row_or_404(slug)
+    row = _get_row_or_404(slug, user=user)
     _require_app_editor(user, row)
     _reject_linked(row)
     return query_cost.build_report(row, period)

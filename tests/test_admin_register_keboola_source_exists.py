@@ -91,7 +91,7 @@ def test_unreachable_keboola_registers_with_a_warning(seeded_app, monkeypatch, e
     assert any("could not be verified" in w for w in r.json()["warnings"])
 
 
-def test_materialized_rows_are_not_checked(seeded_app, monkeypatch):
+def test_materialized_rows_are_checked(seeded_app, monkeypatch):
     client = _Client(StorageApiError("404", status=404, body={}))
     _use_client(monkeypatch, client)
     r = seeded_app["client"].post(
@@ -105,8 +105,8 @@ def test_materialized_rows_are_not_checked(seeded_app, monkeypatch):
         },
         headers=_auth(seeded_app["admin_token"]),
     )
-    assert r.status_code == 201, r.text
-    assert client.asked == []
+    assert r.status_code == 422, r.text
+    assert client.asked == ["out.c-gold.elsewhere"]
 
 
 def test_precheck_reports_missing_table(seeded_app, monkeypatch):

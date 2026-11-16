@@ -1,6 +1,13 @@
 # Google Workspace Group Sync
 
-This page covers Google Workspace; for Okta see [`auth-group-sources.md`](auth-group-sources.md).
+This page covers how Google Workspace groups are stored and refreshed, and
+the environment-variable setup. An admin can instead manage the Google source
+live, with a service-account key held in the vault so the instance need not
+run on Google Cloud: see [Google Workspace](auth-group-sources.md#google-workspace)
+in [`auth-group-sources.md`](auth-group-sources.md), which also covers Okta and
+Entra. That path is behind the `google_group_source` rollout switch, off by
+default; with it off, everything on this page applies as written. With the
+managed source turned on, the environment variables named below are ignored.
 
 How Agnes pulls a user's Workspace group memberships at Google sign-in and
 where they end up in the database.
@@ -195,6 +202,17 @@ access. Afterwards the address takes the ordinary path above — a group whose
 Leaving the variable set does nothing; nothing reads it at runtime. It is
 safe to remove from the environment at any point after upgrading.
 
+**MCP sources shared with Everyone (migration `0546`).** MCP Member Access
+and the default share of a new MCP source write the source's grant on the
+`Everyone` group with `scope='everyone'`, so it reaches every person, not the
+group's members. Their tool grants stay rows on the `Everyone` group in
+`tool_grants`, which has no scope column; a tool grant on that group reaches
+every person too, and every tool read still requires the source itself to be
+visible. Migration `0546` converts the MCP source grants written on the group
+before this, without the `0098` step 3 guard: every surface that wrote or
+shows them called the audience Everyone. Grants of a Purchased Access source
+are left alone, and the migration log counts them.
+
 `AGNES_GROUP_ADMIN_EMAIL` is **unaffected** and still maps the seeded `Admin`
 row: `Admin` is a capability, not an audience, so mapping it narrows nothing.
 
@@ -211,6 +229,20 @@ memberships, used by:
 - CLI (`agnes admin group members`) — group membership queries
 - Marketplace filtering (`src/marketplace_filter.py`) — plugin access
   based on group grants
+
+## Managed source and deleted users
+
+With the `google_group_source` switch on and the managed source turned on,
+settings come from `group_sources.google` in `instance.yaml` instead of the
+variables below, and a person Google reports as deleted (`404` on the group
+listing) loses their `google_sync` memberships at the next refresh instead of
+keeping them. The login gate above is the same in both modes: it reads
+`group_sources.google.group_prefix` and `admin_group` instead of
+`AGNES_GOOGLE_GROUP_PREFIX` and `AGNES_GROUP_ADMIN_EMAIL`, refuses an empty
+answer and an unreachable Google exactly as described, and a `404` counts as
+no groups. Turning the managed source off removes every `google_sync`
+membership, and the prefix sign-in gate no longer applies. See
+[`auth-group-sources.md`](auth-group-sources.md#google-workspace).
 
 ## GCP setup (one-off, per deployment)
 
@@ -266,7 +298,8 @@ GOOGLE_ADMIN_SDK_SA_EMAIL=explicit-sa@project.iam.gserviceaccount.com
 - `GOOGLE_ADMIN_SDK_SA_EMAIL` — when unset, the SA email is auto-detected
   from the GCE metadata server. Set this only when running off-VM (CI /
   local dev with explicit ADC) or when impersonating a different SA than
-  the one the VM is attached to.
+  the one the VM is attached to. The environment path is keyless only; to
+  run off Google Cloud with a key, use the managed source.
 
 ## Local dev / CI mock
 

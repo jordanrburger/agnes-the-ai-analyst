@@ -119,7 +119,7 @@ export function WhoBuildsApps({
     ? all.filter(
         (g) =>
           withMember.has(g.id) ||
-          matchesAllTerms(`${groupName(g)} ${g.description ?? ''}`, term.trim()),
+          matchesAllTerms(`${groupName(g)} ${g.name} ${g.description ?? ''}`, term.trim()),
       )
     : all
   return (

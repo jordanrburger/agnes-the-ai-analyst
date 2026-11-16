@@ -244,7 +244,11 @@ class _Snapshot:
     def _add(self, artifact: dict, path: list[str], *, member: dict | None = None) -> MapNode | None:
         key = occurrence_id(path)
         if key in self.by_occurrence:
-            return self.by_occurrence[key]
+            existing = self.by_occurrence[key]
+            if member is not None and existing["group_label"] is None:
+                existing["group_label"] = member.get("group_label")
+                existing["position"] = int(member.get("position", 0))
+            return existing
         if len(self.nodes) >= MAX_MAP_NODES:
             self.partial = True
             return None
@@ -467,6 +471,30 @@ class _Snapshot:
             "partial": self.partial,
             "source": "server",
         }
+
+
+def access_request_url(artifact: dict | None, user: Any) -> str | None:
+    from app.artifacts.headers import main_origin
+    from src.artifacts import access_requests
+
+    if artifact is None or not access_requests.request_eligible(artifact, user):
+        return None
+    return f"{main_origin()}/artifacts-access?share={quote(str(artifact['share_id']), safe='')}"
+
+
+def offer_access_request(node: MapNode, user: Any, repo: Any) -> None:
+    from src.artifacts.access_requests import may_ask_for_access
+
+    if not node.get("locked") or node.get("access_reason") in {"password", "sign_in"}:
+        return
+    if not may_ask_for_access(user):
+        return
+    url = access_request_url(repo.get_by_share_id(node["share_id"]), user)
+    if url is None:
+        return
+    node["request_access_url"] = url
+    node["access_url"] = url
+    node["action_label"] = "Request access"
 
 
 def snapshot(

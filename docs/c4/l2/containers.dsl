@@ -58,6 +58,18 @@ dataAppsEgressProxy = container "dataapps-egress-proxy" "A second instance of th
     tags "Infrastructure"
 }
 
+computersRunner = container "computers-runner" "The only container that talks to the host's Incus socket, in the computers compose profile: creates, starts, hibernates, resets and removes the owner Computers (a virtual machine or system container per owner, each with a home volume and the owner's shared directory), runs agent sessions inside them detached from itself, so they outlive a sidecar restart, with a frame stream and stdin, lists and writes files under /work and /home/agent, and relays the computer's screen (noVNC) and agent API. Reports readiness from the guest agent, strips the runner token from relayed requests, and confines shares to the data directory's users folder. No RBAC of its own: it trusts the shared X-Runner-Token." "Python" {
+    tags "Infrastructure"
+}
+
+computersHost = container "Computers host setup" "scripts/ops/agnes-computers-host.sh, run by every auto-upgrade tick while features.computers_enabled is on: installs and prepares Incus, keeps the egress rules and the computers sidecar, and builds the agnes-computer image in a detached background process when none fits the running release and cloud-init.yaml (not when computers.image pins one), then deletes the older image of that flavour." "bash, Incus CLI" {
+    tags "Infrastructure"
+}
+
+computer = container "Computer" "Owned by a person, one per agent by default plus the owner's own (up to computers.max_per_owner): an Incus virtual machine or system container from the agnes-computer image with Docker, a desktop and browser, and the in-sandbox runner executing the owner's agent sessions as the agent user. Persistent: its home volume survives hibernation and Reset; Remove deletes it. Holds no model credential: model calls go through the broker." "Incus" {
+    tags "Ephemeral"
+}
+
 telegramBot = container "Telegram bot" "Long-poll bot under one telegram-poll lease: verification codes, /status and notification dispatch. It relays no chat." "Python" {
     tags "Infrastructure"
 }
@@ -70,15 +82,23 @@ sandboxMetadataGuard = container "Sandbox metadata guard" "Short-lived container
     tags "Ephemeral"
 }
 
+fetchSqlRunner = container "Artifact fetch SQL runner" "Short-lived Python child process, one per artifact live-data run over MCP fetches: started by the api with a minimal environment, its own session and resource limits (address space, CPU to the deadline, no file writes), loads the fetched rows into a fresh in-memory DuckDB with external access off and its configuration locked, runs the artifact's SELECT queries one after another and exits; killed with its process group at the deadline. Fails closed when the limits cannot be applied." "Python, DuckDB" {
+    tags "Ephemeral"
+}
+
+sheetEngineWorker = container "Sheet engine worker" "Short-lived Python child process, one per Sheet operation (create, import, apply, read, render): started by the api with a minimal environment in its own session and a private working directory, held to the Sheet limits (address space sheet_calc_memory_mb, CPU sheet_calc_seconds, file size and open files), runs the IronCalc engine on the workbook and inputs it is handed as files, writes its result there and exits; its process group is killed at the deadline." "Python, IronCalc" {
+    tags "Ephemeral"
+}
+
 kaiAgent = container "kai-agent engine" "External turn engine deployed next to Agnes and the default chat provider: its own agent loop and conversation store, calling back into Agnes with scoped tickets. services/kai_engine_stub is a development stand-in." "Node.js, external image" {
     tags "Infrastructure"
 }
 
-dataApp = container "Hosted data app" "Analyst-authored Flask, Dash or static app next to the data, reached only through the api's RBAC-checked /apps/<slug> proxy; wakes on request and sleeps when idle. Its only route out is its egress proxy." "Docker" {
+dataApp = container "Hosted data app" "Analyst-authored Flask, Dash or static app next to the data, reached only through the api's RBAC-checked /apps/<slug> proxy; wakes on request and sleeps when idle. Its jobs run as one-off containers of the same image and isolation, on a schedule or by hand, with no ports. Its only route out is its egress proxy." "Docker" {
     tags "Ephemeral"
 }
 
-coordination = container "Coordination backend" "Leases, pub/sub, streams, TTL keys and counters behind one contract with Redis and in-process implementations; Redis is what makes a role split and multi-replica chat possible. Job leases are not here: they live in the jobs table." "Redis | in-process" {
+coordination = container "Coordination backend" "Leases, pub/sub, streams, TTL keys and counters behind one contract. A default instance is one app process on the in-process implementation, with no Redis; in-process coordination is process-local. Redis is used only by the opt-in shapes whose processes must share it: the extraction worker lane and the mtier role-split profile, the one shipped shape with more than one web process. Job leases are not here: they live in the jobs table." "in-process | Redis" {
     tags "Infrastructure"
 }
 

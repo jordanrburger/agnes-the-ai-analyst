@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from app.auth.session_principal import PRINCIPAL_TYPES
+from app.auth.session_principal import PRINCIPAL_TYPES, MonitoringPrincipal
 from src.product_events import emit, sink
 from src.product_events.emit import event_id_for, person_id_for, record, resolve_actor
 from src.product_events.schema import normalise_client, normalise_client_version
@@ -127,11 +127,17 @@ def test_every_principal_type_resolves_to_an_agent_without_raising(fake_repo):
         required = {
             f.name: _placeholder(f)
             for f in dataclasses.fields(principal_type)
-            if f.default is dataclasses.MISSING and f.default_factory is dataclasses.MISSING
+            if (f.default is dataclasses.MISSING and f.default_factory is dataclasses.MISSING)
+            or f.name in ("personal_user_id", "personal_email")
         }
-        resolved = resolve_actor(principal_type(**required))
+        principal = principal_type(**required)
+        resolved = resolve_actor(principal)
         assert resolved.actor_kind == "agent", principal_type.__name__
         assert resolved.person_id == person_id_for("ana@example.com"), principal_type.__name__
+        if isinstance(principal, MonitoringPrincipal):
+            shared = resolve_actor(dataclasses.replace(principal, personal_user_id=None, personal_email=None))
+            assert shared.actor_kind == "agent" and shared.agent_slug == "helper"
+            assert shared.person_id is None and shared.email_domain is None
 
 
 def test_client_names_never_carry_an_email_and_versions_are_closed():

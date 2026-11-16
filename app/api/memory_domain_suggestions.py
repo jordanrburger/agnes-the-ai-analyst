@@ -92,7 +92,7 @@ def _serialize(r: Dict[str, Any]) -> Dict[str, Any]:
 
 
 @public_router.post("", status_code=201, response_model=SuggestionCreatedResponse)
-async def suggest_domain(
+def suggest_domain(
     payload: SuggestRequest,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -103,12 +103,14 @@ async def suggest_domain(
     if len(name) > 100:
         raise HTTPException(status_code=400, detail="name too long (max 100 chars)")
     repo = memory_domain_suggestions_repo()
-    sid = repo.create(
+    sid, created = repo.create_or_get_pending(
         name=name,
         description=(payload.description or "").strip() or None,
         rationale=(payload.rationale or "").strip() or None,
         created_by=user.get("id"),
     )
+    if not created:
+        raise HTTPException(status_code=409, detail="duplicate_pending")
     audit_repo().log(
         user_id=user.get("id") or "anonymous",
         action="memory_domain_suggestion.create",

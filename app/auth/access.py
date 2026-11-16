@@ -168,7 +168,6 @@ def _reaches_everyone_scope(user_id: str, conn: Optional[duckdb.DuckDBPyConnecti
     find a matching row.
     """
     from src.repositories import use_pg, users_repo
-    from src.service_accounts import is_person
 
     if not use_pg():
         # The DuckDB app-state ladder is frozen and has no `scope` column, so
@@ -179,14 +178,43 @@ def _reaches_everyone_scope(user_id: str, conn: Optional[duckdb.DuckDBPyConnecti
     from src.request_memo import memoized
 
     row = memoized(("user_row", user_id), lambda: users_repo().get_by_id(user_id))
-    if not row:
-        return True
+    return not row or _row_reaches_everyone(row)
+
+
+def _row_reaches_everyone(row: dict) -> bool:
     from app.auth.system_users import is_check_runner
-    from src.service_accounts import SYSTEM_IDENTITY_KIND
+    from src.service_accounts import SYSTEM_IDENTITY_KIND, is_person
 
     if is_check_runner(row.get("email")) and row.get("kind") == SYSTEM_IDENTITY_KIND:
         return True
     return is_person(row)
+
+
+def everyone_tool_group_id() -> str | None:
+    from src.repositories import use_pg
+
+    if not use_pg():
+        return None
+    from src.grant_scopes import carrier_group_id
+
+    return carrier_group_id()
+
+
+def everyone_tool_group_for(user_id: str) -> str | None:
+    from src.repositories import users_repo
+    from src.request_memo import memoized
+
+    carrier = everyone_tool_group_id()
+    if carrier is None:
+        return None
+    row = memoized(("user_row", user_id), lambda: users_repo().get_by_id(user_id))
+    return carrier if row and _row_reaches_everyone(row) else None
+
+
+def tool_grant_group_ids(user_id: str) -> set[str]:
+    groups = _user_group_ids(user_id)
+    carrier = everyone_tool_group_for(user_id)
+    return (groups | {carrier}) if carrier else groups
 
 
 def is_user_admin(user_id: str, conn: Optional[duckdb.DuckDBPyConnection] = None) -> bool:
@@ -457,6 +485,10 @@ def _allowed_ids_for_user(
     from src.repositories import use_pg, resource_grants_repo
 
     include_everyone = _reaches_everyone_scope(user_id, conn=conn)
+    if resource_type == ResourceType.ARTIFACT.value and use_pg():
+        from src.repositories import artifacts_repo
+
+        return frozenset(artifacts_repo().granted_ids_for_groups(list(group_ids), include_everyone))
     if conn is not None and not use_pg():
         from src.repositories.resource_grants import ResourceGrantsRepository
 
@@ -803,9 +835,9 @@ def require_graph_enabled(user: Any = Depends(get_current_user)) -> None:
     operator deliberately switched off — a caller with no route to have
     ever discovered should see "not found", not "forbidden".
     """
-    from app.instance_config import feature_enabled_with_legacy
+    from app.instance_config import graph_enabled
 
-    if not feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False):
+    if not graph_enabled():
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail={"error": "graph_disabled", "hint": "Ask an administrator to enable graph.enabled."},
@@ -1266,7 +1298,7 @@ def owned_data_app_ids(user, conn=None, *, admin_sees_all: bool = True):
         # a silent truncation inside an authorization input fails *closed* —
         # the owner of an app past the cap would be denied their own data.
         r["id"]
-        for r in data_apps_repo().list(owner_user_id=user_id, include_drafts=True, limit=100000)
+        for r in data_apps_repo().list(owner_user_id=user_id, include_drafts=True, include_trashed=True, limit=100000)
     }
     return frozenset(owned | _collaborating_data_app_ids(user_id))
 
@@ -1279,11 +1311,12 @@ def _collaborating_data_app_ids(user_id: str) -> set[str]:
     )
 
     try:
-        roots = data_app_collaborators_repo().app_ids_for_user(
-            user_id, sorted(_user_group_ids(user_id))
-        )
+        roots = data_app_collaborators_repo().app_ids_for_user(user_id, sorted(_user_group_ids(user_id)))
     except RequiresPostgresBackend:
         return set()
+    if roots:
+        trashed = {row["id"] for row in data_apps_repo().list(include_drafts=True, trashed_only=True, limit=100000)}
+        roots = [root for root in roots if root not in trashed]
     if not roots:
         return set()
     ids = set(roots)
@@ -1306,6 +1339,8 @@ def is_data_app_owner(user_id: str, app_id: str, conn=None) -> bool:
         return False
     if row.get("owner_user_id") == user_id:
         return True
+    if row.get("trashed_at") is not None:
+        return False
     from app.auth.data_app_viewer import is_data_app_collaborator
 
     return is_data_app_collaborator(user_id, row)

@@ -145,7 +145,7 @@ def test_uploaded_file_the_graph_never_reads_gets_no_card(tmp_path, monkeypatch,
 
 
 def test_fragment_is_empty_when_the_graph_is_off(tmp_path, monkeypatch, pg_engine):
-    monkeypatch.delenv("AGNES_GRAPH_ENABLED", raising=False)
+    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "0")
     client, admin = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
     _seed(pg_engine)
 

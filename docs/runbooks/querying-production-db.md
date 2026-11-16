@@ -32,3 +32,7 @@ ROLLBACK;
 
 If the plan stays large, ask the instance's operator before running it,
 or run it on a copy of the data.
+
+To look at operational state (SharePoint sync, jobs, extraction runs) without
+the app's own database user, use a short-lived read-only login:
+[debug-database-access.md](debug-database-access.md).

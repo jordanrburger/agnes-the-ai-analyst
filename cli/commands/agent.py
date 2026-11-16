@@ -66,7 +66,7 @@ import typer
 from typer.core import TyperGroup
 
 from cli.chat_cost_format import format_chat_cost
-from cli.client import AgnesTransportError, api_delete, api_get, api_patch, api_post, api_put
+from cli.client import AgnesTransportError, api_delete, api_get, api_patch, api_post, api_put, error_detail
 from cli.config import conversation_link
 from cli.error_render import agent_not_found_access_hint, render_error
 from cli.lib.user_input import read_user_text
@@ -190,6 +190,7 @@ _MEMORY_STATUS_VALUES = ("pending", "active", "archived")
 # help text only (the server applies this default when `--event` is
 # omitted; not re-implemented here).
 _DEFAULT_WEBHOOK_EVENTS = ("job.completed", "job.failed")
+_DEFAULT_WEBHOOK_EVENTS_LIST = ", ".join(_DEFAULT_WEBHOOK_EVENTS)
 
 # Server default (`CreateAgentTokenRequest.expires_in_days = 90`) mirrored
 # here so the CLI's own default matches what omitting the flag would give
@@ -543,10 +544,12 @@ def duplicate_agent(
 ):
     """Make your own copy of an agent you can use, including one shared with you.
 
-    Keeps the role, instructions, tone, greeting and the data you have access to.
+    Keeps the role, instructions, tone, greeting, the data you have access to and
+    the plugins, connections, tables and memory scope modes (`all` reaches what you can).
     Schedules and sharing are never copied. Works with your own personal token
     when the instance has chat agent setup on; otherwise it needs an
-    interactive (web) sign-in.
+    interactive (web) sign-in. An agent with an `all` mode needs a full-surface
+    personal token or the web UI.
     """
     agent_ref = _resolve_runtime_ref(slug)
     rows = _list_accessible_agents() or []
@@ -2223,7 +2226,7 @@ def webhooks_add(
     event: list[str] = typer.Option(
         [],
         "--event",
-        help=f"Event to subscribe (repeatable); default: {', '.join(_DEFAULT_WEBHOOK_EVENTS)}",
+        help=f"Event to subscribe (repeatable); default: {_DEFAULT_WEBHOOK_EVENTS_LIST}",
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):
@@ -3435,3 +3438,119 @@ def agent_instruction_artifact(
         typer.echo(json.dumps(body, indent=2))
         return
     _print_instruction_artifact(slug, body)
+
+
+class _ComputerGroup(TyperGroup):
+    def parse_args(self, ctx: typer.Context, args: list[str]) -> list[str]:  # type: ignore[override]
+        if args and args[0] not in self.commands and not args[0].startswith("-"):
+            args = ["show", *args]
+        return super().parse_args(ctx, args)
+
+
+computer_app = typer.Typer(cls=_ComputerGroup, help="Show, start, hibernate or assign the computer an agent works on.")
+agent_app.add_typer(computer_app, name="computer", rich_help_panel=_SECTION_RUNS)
+
+_COMPUTER_SOURCES = {
+    "own": "its own computer",
+    "shared": "shared with other agents of yours",
+    "owner_default": "your My computer, until its first run creates its own",
+    "none": "none",
+}
+
+
+def _agent_computer_path(slug: str) -> str:
+    return f"/api/v1/agents/{_segment(slug, 'agent slug')}/computer"
+
+
+def _fail_computer(resp) -> None:
+    detail = error_detail(resp)
+    if resp.status_code == 404 and "computers_disabled" in detail:
+        typer.echo("Computers are not turned on for this server.", err=True)
+        raise typer.Exit(1)
+    if resp.status_code == 501:
+        typer.echo("This server keeps no computers (they need the Postgres app-state backend).", err=True)
+        raise typer.Exit(1)
+    _fail(resp, agent_not_found_hint=True)
+
+
+def _emit_agent_computer(body: dict, as_json: bool, headline: str = "") -> None:
+    if as_json:
+        typer.echo(json.dumps({"source": "server", "data": body}, indent=2, default=str))
+        return
+    if headline:
+        typer.echo(headline)
+    computer = body.get("computer")
+    source = _COMPUTER_SOURCES.get(body.get("source") or "", body.get("source"))
+    if computer is None:
+        typer.echo(f"No computer yet ({source}).")
+    else:
+        typer.echo(f"{computer.get('name')}  {computer.get('status')}  ({source})")
+        typer.echo(f"  id      {computer.get('id')}")
+        typer.echo(f"  screen  {body.get('view_path')}")
+    typer.echo("source: server")
+
+
+@computer_app.command("show")
+def agent_computer_show(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Show the computer an agent works on, its state and its screen.
+
+    Server-only: computers are server app-state and are never pulled locally.
+    """
+    resp = api_get(_agent_computer_path(slug))
+    if resp.status_code != 200:
+        _fail_computer(resp)
+    _emit_agent_computer(resp.json(), as_json)
+
+
+@computer_app.command("start")
+def agent_computer_start(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Start the computer an agent works on, creating its own first when it has none."""
+    resp = api_post(f"{_agent_computer_path(slug)}/start", timeout=180.0)
+    if resp.status_code != 200:
+        _fail_computer(resp)
+    _emit_agent_computer(resp.json(), as_json, "Started.")
+
+
+@computer_app.command("hibernate")
+def agent_computer_hibernate(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Hibernate the computer an agent works on, keeping its files."""
+    resp = api_post(f"{_agent_computer_path(slug)}/hibernate", timeout=120.0)
+    if resp.status_code != 200:
+        _fail_computer(resp)
+    _emit_agent_computer(resp.json(), as_json, "Hibernated.")
+
+
+@computer_app.command("assign")
+def agent_computer_assign(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    computer: str | None = typer.Option(
+        None, "--computer", help="A computer of yours, as `agnes computer list` prints it"
+    ),
+    own: bool = typer.Option(False, "--own", help="The agent's own computer, created when it has none"),
+    none: bool = typer.Option(False, "--none", help="No assignment: the agent's next run gives it its own"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Choose the computer an agent works on."""
+    if sum((computer is not None, own, none)) != 1:
+        typer.echo("Pass exactly one of --computer <id>, --own or --none.", err=True)
+        raise typer.Exit(2)
+    value = "own" if own else "" if none else str(computer).strip()
+    agent = _resolve_agent(slug)
+    resp = api_put(f"/api/v1/agents/{_segment(str(agent['id']), 'agent id')}", json={"computer": value})
+    if resp.status_code != 200:
+        _fail_computer(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps({"computer": body.get("computer")}, indent=2, default=str))
+        return
+    assigned = body.get("computer")
+    typer.echo(f"{agent.get('name') or slug} works on computer {assigned}." if assigned else "No computer assigned.")

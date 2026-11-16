@@ -82,7 +82,6 @@ from app.api.chat_session_files import (
 from app.auth.access import (
     can_access,
     ensure_agent_profiles_enabled,
-    is_user_admin,
     require_agent_profiles_enabled,
     require_wallet_spending_enabled,
 )
@@ -101,6 +100,7 @@ from app.auth.dependencies import (
     require_human_credential,
     require_session_token,
 )
+from app.auth.elevation import admin_reach
 from app.auth.pat_resolver import PARENT_TOKEN_ID_CLAIM, agent_id_from_request, session_revoked
 from app.auth.public_url import shareable_origin
 from app.auth.session_binding import request_chat_session_id
@@ -427,7 +427,7 @@ def require_agent_usage_principal(
         raise HTTPException(status_code=403, detail=OWNER_CREDENTIAL_REQUIRED)
 
     agent = agents_repo().get_runnable_by_slug(user["id"], slug)
-    if agent is None and is_user_admin(user["id"], conn):
+    if agent is None and admin_reach(user["id"], conn):
         # Admin inspection fallback, by id only -- `slug` is only unique
         # within its OWNER's namespace (see `get_runnable_by_slug`'s
         # docstring), so an admin addressing a foreign agent by its bare
@@ -1453,7 +1453,7 @@ async def get_agent_usage(
     budget_limit = agent.get("token_budget_monthly")
     budget_remaining = max(0, budget_limit - breakdown["total_tokens"]) if budget_limit is not None else None
 
-    is_owner_or_admin = principal.user["id"] == agent.get("owner_user_id") or is_user_admin(principal.user["id"])
+    is_owner_or_admin = principal.user["id"] == agent.get("owner_user_id") or admin_reach(principal.user["id"])
     by_caller = (
         llm_usage_repo().usage_breakdown_by_caller_for_month(agent["id"], year_month) if is_owner_or_admin else None
     )
@@ -2042,7 +2042,7 @@ async def list_agent_runs(
     touched = session_audience.repository_touched_ids([str(r["session_id"]) for r in rows if r.get("session_id")])
     by_agent_pat = agent_id_from_request(request) is not None
     cache: dict[str, str | None] = {}
-    viewer = run_viewer(principal.user, is_user_admin(principal.user["id"], conn), request)
+    viewer = run_viewer(principal.user, admin_reach(principal.user["id"], conn), request)
     if not viewer.cancel_enabled:
         from app.chat.agent_run_cancel import existing_copilot_runs
 
@@ -2089,7 +2089,7 @@ async def get_agent_run(
     row = _load_own_run(principal.agent, run_id)
     row = (await _enrich_runs([row]))[0]
     links = await _conversation_links(principal.user, [row])
-    viewer = run_viewer(principal.user, is_user_admin(principal.user["id"], conn), request)
+    viewer = run_viewer(principal.user, admin_reach(principal.user["id"], conn), request)
     if not viewer.cancel_enabled:
         from app.chat.agent_run_cancel import existing_copilot_runs
 
@@ -2907,7 +2907,7 @@ async def cancel_agent_run(
         log_safe(user_id=None, action="agent_run.cancel", resource=f"agent_run:{run_id}", params=audit, result="denied")
         raise _cancel_not_found()
     run = await asyncio.to_thread(runs.get, run_id)
-    caller_is_admin = await asyncio.to_thread(is_user_admin, user["id"], conn)
+    caller_is_admin = await asyncio.to_thread(admin_reach, user["id"], conn)
     principal_id = await asyncio.to_thread(_session_principal_id, run) if run else None
     basis = _cancel_basis(run, user["id"], caller_is_admin, principal_id) if run else None
     if run is None or basis is None:

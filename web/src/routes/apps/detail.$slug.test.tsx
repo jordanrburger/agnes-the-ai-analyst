@@ -126,7 +126,7 @@ describe('DataAppDetailPage', () => {
     expect(band).not.toHaveTextContent('Description')
     expect(band).not.toHaveTextContent('Deployed SHA')
     expect(band).not.toHaveTextContent('Slug')
-    expect(screen.queryByText('Actions')).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Actions' })).not.toBeInTheDocument()
     const aside = screen.getByText('Who sees what').closest('section, div[id]') as HTMLElement
     expect(aside).toHaveTextContent('Who can open it')
     expect(aside).toHaveTextContent('Only the owner')

@@ -112,7 +112,7 @@ class UserGroupsRepository:
         name: str,
         description: Optional[str] = None,
         created_by: str = "system:google-sync",
-    ) -> Dict[str, Any]:
+    ) -> Optional[Dict[str, Any]]:
         """Idempotent get-or-create for claim-driven groups.
 
         Existing row is returned unchanged (preserves `is_system` and

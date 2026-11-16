@@ -205,7 +205,7 @@ def test_cannot_delete_last_admin(app_client, fresh_db):
         headers={"Authorization": f"Bearer {token}"},
         json={"email": "x@test", "name": "X", "role": "viewer"},
     )
-    x_id = resp.json()["id"]
+    resp.json()["id"]
     # Try deleting the admin.
     resp = app_client.delete(
         f"/api/users/{admin_id}",

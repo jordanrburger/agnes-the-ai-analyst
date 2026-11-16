@@ -123,15 +123,18 @@ import logging
 import math
 import os
 import socket
+import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import Executor, ThreadPoolExecutor
+from datetime import UTC, datetime
 from typing import Any
 
 from app.api.health_probes import to_thread_drain_on_cancel
 from app.job_correlation import bind_request_id, unbind_request_id
 from app.observability import metrics as obs_metrics
 from app.worker import otlp_inbox_drain, wakeup
+from app.worker.claim_cancel import bind_claim_lost_event, unbind_claim_lost_event
 from app.worker.kinds import dispatch_job
 from app.worker.registry import (
     AGENT_LANE,
@@ -230,6 +233,7 @@ _IMPLICIT_LANES: dict[str, str] = {EXTRACTION_LANE: INTERACTIVE_LANE}
 
 def spawned_lanes(lanes: tuple[str, ...]) -> tuple[str, ...]:
     return lanes + tuple(_IMPLICIT_LANES[lane] for lane in lanes if lane in _IMPLICIT_LANES)
+
 
 #: Floor on the heartbeat cadence so a misconfigured/very short
 #: ``lease_seconds`` (e.g. in a test) can't spin the heartbeat loop.
@@ -574,6 +578,17 @@ def _maybe_continue_facts_extraction(job: dict, result: dict | None) -> None:
         )
 
 
+def _maybe_continue_embedding_backfill(job: dict, result: dict | None) -> None:
+    if job.get("kind") != "corpus-chunks-embed":
+        return
+    try:
+        from src.ingest.embedding_backfill import continue_backfill
+
+        continue_backfill(result)
+    except Exception:
+        logger.exception("worker: corpus-chunks-embed continuation failed for job %s (non-fatal)", job.get("id"))
+
+
 def _sweep_stale_scratch() -> None:
     try:
         from connectors.keboola.storage_api import sweep_orphaned_scratch
@@ -606,7 +621,9 @@ class _InFlightJob:
     started_at: float
 
 
-async def _heartbeat_loop(job_id: str, worker_id: str, lease_token: str, lease_seconds: int) -> None:
+async def _heartbeat_loop(
+    job_id: str, worker_id: str, lease_token: str, lease_seconds: int, claim_lost: threading.Event | None = None
+) -> None:
     """Extend the lease every ``lease_seconds/3`` while a handler runs.
 
     Stops silently (no exception) the first time ``heartbeat()`` returns
@@ -620,6 +637,8 @@ async def _heartbeat_loop(job_id: str, worker_id: str, lease_token: str, lease_s
     while True:
         await asyncio.sleep(interval)
         if not await _extend_lease(job_id, worker_id, lease_token, lease_seconds):
+            if claim_lost is not None:
+                claim_lost.set()
             return
 
 
@@ -714,6 +733,20 @@ def _record_failed(kind_name: str, reason: str, started_at: float, _: object) ->
     obs_metrics.record_job_failure(kind_name, reason)
 
 
+def _as_utc(moment: datetime) -> datetime:
+    return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
+
+
+def _record_queue_wait(lane: str, job: dict[str, Any], claim_began: datetime) -> None:
+    created_at, started_at = job.get("created_at"), job.get("started_at")
+    if created_at is None or started_at is None:
+        return
+    due = max(_as_utc(created_at), _as_utc(job.get("run_after") or created_at))
+    if due <= _as_utc(started_at) < claim_began:
+        return
+    obs_metrics.record_job_queue_wait(lane, job["kind"], max(0.0, (datetime.now(UTC) - due).total_seconds()))
+
+
 def _record_done(kind_name: str, started_at: float, _: object) -> None:
     obs_metrics.record_job_duration(kind_name, "done", time.monotonic() - started_at)
 
@@ -775,10 +808,12 @@ async def _run_one(
     from src.observability.llm_context import bind_llm_context, unbind_llm_context
 
     llm_token = bind_llm_context(job_id=str(job.get("id") or "") or None)
+    claim_lost, claim_lost_token = bind_claim_lost_event()
     try:
-        await _extend_lease(job["id"], worker_id, lease_token, kind.lease_seconds)
+        if not await _extend_lease(job["id"], worker_id, lease_token, kind.lease_seconds):
+            claim_lost.set()
         hb_task = asyncio.create_task(
-            _heartbeat_loop(job["id"], worker_id, lease_token, kind.lease_seconds),
+            _heartbeat_loop(job["id"], worker_id, lease_token, kind.lease_seconds, claim_lost),
             name=f"worker-heartbeat-{job['id']}",
         )
         # `dispatch_job` (F2b — audit-full-coverage plan, Task 4) is the ONE
@@ -887,6 +922,9 @@ async def _run_one(
                 from app.worker.kinds_artifact_expiry import record_webhook_delivery_failed
 
                 record_webhook_delivery_failed(job)
+                from src.data_apps.alerts import record_deliver_failed
+
+                record_deliver_failed(job)
         else:
             if await _settle_typed_result(job["id"], job["kind"], lease_token, handler_result):
                 return
@@ -924,6 +962,7 @@ async def _run_one(
                 # a duplicate facts-extraction continuation onto a job
                 # another slot already owns.
                 _maybe_continue_facts_extraction(job, handler_result)
+                _maybe_continue_embedding_backfill(job, handler_result)
                 _notify_folder_reindex_job(job["id"], job["kind"], result=handler_result, error=None)
         finally:
             if not handed_off:
@@ -942,6 +981,7 @@ async def _run_one(
         # leaking into whatever `_lane_slot` claims next in this same task.
         unbind_request_id(rid_token)
         unbind_llm_context(llm_token)
+        unbind_claim_lost_event(claim_lost_token)
 
 
 async def _lane_slot(
@@ -979,6 +1019,7 @@ async def _lane_slot(
             # to the claimed job's actual kind.lease_seconds (heartbeat reads
             # the kind fresh after claiming, below).
             max_lease = max((JOB_KINDS[name].lease_seconds for name in kinds), default=120)
+            claim_began = datetime.now(UTC)
             job = await to_thread_drain_on_cancel(
                 _jobs_repo().claim_next,
                 kinds=kinds,
@@ -998,6 +1039,7 @@ async def _lane_slot(
             # no-registered-handler branch immediately below), so this is
             # the one place that sees every claim exactly once.
             obs_metrics.record_job_claim(job["kind"])
+            _record_queue_wait(lane, job, claim_began)
 
             kind = JOB_KINDS.get(job["kind"])
             if kind is None:
@@ -1135,9 +1177,7 @@ async def _notify_in_flight_agent_response(job_id: str, status: str) -> None:
         job_row = await to_thread_drain_on_cancel(_jobs_repo().get, job_id)
         if job_row is not None:
             _notify_agent_response_webhooks(job_row, status)
-            _close_agent_run_for_job(
-                job_row, status, result=(job_row.get("payload_json") or {}).get("result")
-            )
+            _close_agent_run_for_job(job_row, status, result=(job_row.get("payload_json") or {}).get("result"))
     except Exception:
         logger.warning(
             "worker: agent_response webhook notify (shutdown drain) failed for job %s", job_id, exc_info=True

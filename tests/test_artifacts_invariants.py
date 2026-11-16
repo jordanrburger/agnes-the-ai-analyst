@@ -23,7 +23,7 @@ SERVICE = "src/artifacts/service.py"
 GUARDED: dict[str, tuple[str, str]] = {
     # ART-1: data mode / identity are written only where the viewer-mode
     # approved-author gate and the shared-mode audience check run.
-    "set_data_settings": (SERVICE, "ArtifactsService.set_data_settings"),
+    "set_data_settings": (SERVICE, "ArtifactsService._write_data_settings"),
     # ART-2: a version is created only where its author is the publishing
     # actor, so viewer data waits for THAT person's approval and review.
     "reserve_version": (SERVICE, "ArtifactsService._write_version"),
@@ -144,6 +144,7 @@ ACTOR_SITES: dict[str, frozenset[tuple[str, str]]] = {
             ("app/api/content_system_examples.py", "_publish"),
             ("app/api/home_pins.py", "create_pin_from_query"),
             ("src/artifacts/working_copies.py", "WorkingCopies._publish_row"),
+            ("src/artifacts/sheets/drafts.py", "SheetDrafts.create"),
             ("src/workflows/service.py", "create_workflow"),
         }
     ),

@@ -83,6 +83,33 @@ TABLES = {
         "columns": ["instance", "captured_at", "table_name", "status", "rows", "last_success_at"],
         "primaryKey": ["instance", "table_name"],
     },
+    "graph_size": {
+        "columns": [
+            "instance",
+            "captured_at",
+            "as_of",
+            "nodes",
+            "edges",
+            "claims",
+            "documents_with_claims",
+            "graph_enabled",
+        ],
+        "primaryKey": ["instance", "as_of"],
+    },
+    "graph_reads_daily": {
+        "columns": [
+            "instance",
+            "captured_at",
+            "day",
+            "action",
+            "calls",
+            "empty_calls",
+            "results_p50",
+            "results_p95",
+            "distinct_users",
+        ],
+        "primaryKey": ["instance", "day", "action"],
+    },
     "change_events_daily": {
         "columns": ["instance", "captured_at", "day", "change_kind", "actor_class", "n", "distinct_actors"],
         "primaryKey": ["instance", "day", "change_kind", "actor_class"],
@@ -393,7 +420,7 @@ def test_a_failing_table_does_not_stop_the_others_and_keeps_its_watermark(env):
 
     env.storage.import_status["actions_daily"] = 400
     result = runner.tick(force=True)
-    assert result["status"] == "failing" and result["tables_failed"] == 1 and result["tables_ok"] == 5
+    assert result["status"] == "failing" and result["tables_failed"] == 1 and result["tables_ok"] == 7
 
     status = env.c.get(f"{ADMIN}/status", headers=env.admin).json()
     assert status["state"] == "failing" and status["consecutive_failures"] == 1
@@ -449,6 +476,107 @@ def test_llm_routes_is_exported_only_with_routing_on_and_lists_tiers_and_ledger_
     assert set(tiers) == {"light", "standard", "heavy"} and all(t["model"] for t in tiers.values())
     route = next(r for r in exported if r["route_kind"] == "route" and r["workload"] == "session_analysis")
     assert route["purpose"] == "facets" and route["enabled"] is True and route["model"] and route["source"]
+
+
+def test_instance_chat_is_one_snapshot_row_of_engine_and_cap_settings(env):
+    from src.ops_export.instance_tables import read_instance_table
+
+    _, exported = read_instance_table("instance_chat")
+
+    assert len(exported) == 1
+    row = exported[0]
+    assert row["harness"] == "claude-code" and row["copilot_enabled"] is False
+    assert isinstance(row["daily_spend_cap_usd"], float) and isinstance(row["rate_messages_per_hour"], int)
+
+
+def test_graph_size_is_one_row_of_totals_and_says_whether_the_graph_is_on(env, monkeypatch):
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+    from src.ops_export.instance_tables import read_instance_table
+
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("DELETE FROM graph_collection_stats"))
+        conn.execute(
+            sa.text(
+                "INSERT INTO graph_collection_stats (corpus_id, nodes_count, claims_count, edges_count, "
+                "documents_with_claims) VALUES ('c1', 10, 30, 20, 4), ('c2', 1, 2, 3, 1)"
+            )
+        )
+
+    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "0")
+    _, off = read_instance_table("graph_size")
+    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
+    _, on = read_instance_table("graph_size")
+
+    assert off == [{"nodes": 0, "edges": 0, "claims": 0, "documents_with_claims": 0, "graph_enabled": False}]
+    assert on == [{"nodes": 11, "edges": 23, "claims": 32, "documents_with_claims": 5, "graph_enabled": True}]
+
+
+def test_graph_size_reads_the_claims_until_the_statistics_are_rebuilt(env, monkeypatch):
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+    from src.ops_export.instance_tables import read_instance_table
+
+    claims = (
+        "INSERT INTO claims (id, fact_id, edge_id, corpus_file_id, corpus_id, file_sha256, quote, quote_hash) VALUES "
+        "('k1', 'n1', NULL, 'f1', 'c1', 'x', 'q1', 'h1'), ('k2', 'n1', NULL, 'f2', 'c1', 'x', 'q2', 'h2'), "
+        "('k3', NULL, 'e1', 'f2', 'c1', 'x', 'q3', 'h3')"
+    )
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("DELETE FROM graph_collection_stats"))
+        conn.execute(sa.text("SET LOCAL session_replication_role = replica"))
+        conn.execute(sa.text("DELETE FROM claims"))
+        conn.execute(sa.text(claims))
+    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
+    try:
+        _, exported = read_instance_table("graph_size")
+    finally:
+        with get_engine().begin() as conn:
+            conn.execute(sa.text("SET LOCAL session_replication_role = replica"))
+            conn.execute(sa.text("DELETE FROM claims"))
+
+    assert exported == [{"nodes": 1, "edges": 1, "claims": 3, "documents_with_claims": 2, "graph_enabled": True}]
+
+
+def test_graph_reads_daily_counts_empty_searches_and_skips_calls_without_a_result_count(env):
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+    from src.ops_export.instance_tables import read_instance_table
+    from src.repositories import users_repo
+
+    users_repo().create(id="u1", email="u1@test.com", name="U1")
+    users_repo().create(id="u2", email="u2@test.com", name="U2")
+    users_repo().create(id="u3", email="u3@test.com", name="U3")
+    users_repo().create_service_account(id="svc1", email="svc1@service.local", name="Svc")
+    searches = [
+        ("g7", "svc1", "success", '{"result_count": 3}'),
+        ("g1", "u1", "success", '{"result_count": 0}'),
+        ("g2", "u1", "success", '{"result_count": 0}'),
+        ("g3", "u2", "success", '{"result_count": 5}'),
+        ("g4", "u3", "success", '{"result_count": 12}'),
+        ("g5", "u3", "success", '{"limit": 10}'),
+        ("g6", "u3", "error", '{"result_count": 7}'),
+    ]
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("DELETE FROM audit_log"))
+        for event_id, user_id, result, params in searches:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO audit_log (id, user_id, action, result, params) "
+                    "VALUES (:id, :user_id, 'graph.search', :result, CAST(:params AS jsonb))"
+                ),
+                {"id": event_id, "user_id": user_id, "result": result, "params": params},
+            )
+
+    _, exported = read_instance_table("graph_reads_daily")
+
+    assert len(exported) == 1
+    row = exported[0]
+    assert (row["action"], row["calls"], row["empty_calls"], row["distinct_users"]) == ("graph.search", 5, 2, 3)
+    assert (row["results_p50"], row["results_p95"]) == (3, 12)
 
 
 def test_every_change_event_action_is_a_cataloged_audit_action():

@@ -935,3 +935,26 @@ def test_knowledge_while_switched_off_shows_the_server_answer_without_a_not_foun
     assert result.exit_code == 1
     assert "artifact_knowledge_spaces_disabled" in result.output
     assert "agnes artifact list" not in result.output
+
+
+@pytest.mark.parametrize(
+    ("document", "sent"),
+    [
+        pytest.param(
+            {"schema": 1, "fetches": [{"name": "issues"}], "queries": [{"name": "n", "over": "fetches"}]},
+            {"schema": 1, "fetches": [{"name": "issues"}], "queries": [{"name": "n", "over": "fetches"}]},
+            id="object-with-fetches-sent-whole",
+        ),
+        pytest.param({"schema": 1, "queries": [{"name": "one"}]}, [{"name": "one"}], id="object-without-fetches"),
+        pytest.param([{"name": "one"}], [{"name": "one"}], id="bare-array"),
+    ],
+)
+def test_create_sends_the_queries_file_and_never_drops_fetches(runner, api, tmp_path, document, sent):
+    page = tmp_path / "doc.md"
+    page.write_text("# Issues")
+    bundle = tmp_path / "queries.json"
+    bundle.write_text(json.dumps(document))
+    api.route("POST", "/api/artifacts", httpx.Response(201, json={"id": "p1", "title": "Issues", "head_version": 1}))
+    result = runner.invoke(app, ["artifact", "create", "--markdown", str(page), "--queries", str(bundle)])
+    assert result.exit_code == 0, result.output
+    assert api.calls[-1][2]["json"]["queries"] == sent

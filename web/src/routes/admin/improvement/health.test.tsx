@@ -198,4 +198,94 @@ describe('/admin/improvement/health', () => {
     expect(router.state.matches.at(-1)?.search).toMatchObject({ days: 30 })
     expect(router.state.location.hash).toBe('helping')
   })
+
+  it('with honest numbers, agrees on counts, flags a worse place and splits automatic approvals', async () => {
+    const node = {
+      node_id: 'cat1',
+      name: 'Monthly reporting',
+      parent_id: null,
+      attributed: 20,
+      attributed_succeeded: 10,
+      attributed_success_rate: 0.5,
+      unattributed: 18,
+      unattributed_succeeded: 12,
+      unattributed_success_rate: 12 / 18,
+      comparable: true,
+      worse_with_items: true,
+      findings: [
+        {
+          id: 'f1',
+          node_id: 'cat1',
+          kind: 'repeated_teaching',
+          metrics: { teaching_signals: 9, multiple: 2.22 },
+        },
+      ],
+      items: [{ id: 'm1', title: 'Fiscal year starts in April' }],
+      items_total: 1,
+    }
+    const small = {
+      ...node,
+      node_id: 'top1',
+      name: 'Board deck',
+      attributed: 1,
+      attributed_succeeded: 1,
+      attributed_success_rate: 1,
+      unattributed: 3,
+      unattributed_succeeded: 1,
+      unattributed_success_rate: 1 / 3,
+      comparable: false,
+      worse_with_items: false,
+      findings: [],
+      items: [],
+      items_total: 0,
+    }
+    renderAt(
+      '/admin/improvement/health',
+      {
+        'GET /api/memory/pipeline': () =>
+          json({
+            ...PIPELINE,
+            honest_numbers: true,
+            judgement: [
+              {
+                signal_kind: 'user_taught',
+                approved_as_is: 25,
+                approved_edited: 0,
+                rejected: 0,
+                open: 0,
+                approved_auto: 22,
+                rejected_auto: 0,
+              },
+            ],
+          }),
+        'GET /api/memory/impact': () =>
+          json({
+            ...IMPACT,
+            honest_numbers: true,
+            items_delivered: 0,
+            items_reached: 2,
+            conversations_attributed: 2,
+            attributed_success_rate: 1,
+            proposals_decided: 31,
+            proposals_applied: 31,
+            proposals_applied_auto: 28,
+            proposals_rejected_auto: 0,
+            categories: [node],
+            topics: [small],
+          }),
+      },
+      { isAdmin: true, memoryReview: { curator: true, metric_owner: false, five_tabs: true } },
+    )
+    expect(
+      await screen.findByText('Conversations an item reached did worse in 1 place'),
+    ).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Topic Finding: Repeated teaching' })).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Fiscal year starts in April' })).toBeTruthy()
+    expect(screen.getByText('2 (2 succeeded)')).toBeTruthy()
+    expect(screen.getByText('3 of 3 decided by a reviewer')).toBeTruthy()
+    expect(screen.getByText('28 approved, 0 closed')).toBeTruthy()
+    expect(screen.getByText('3 of 3 approved')).toBeTruthy()
+    expect(screen.getByText('1 of 1')).toBeTruthy()
+    expect(screen.getByText('1 of 3')).toBeTruthy()
+  })
 })
