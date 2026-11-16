@@ -116,6 +116,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "artifact_revision_outlines": ["page_id", "revision"],
     "artifact_media_conversions": ["page_id", "publish_token"],
     "artifact_text_edits": ["artifact_id", "publish_token"],
+    "render_evidence": ["job_id", "idx"],
     "chat_turns": ["chat_id", "turn_id"],
     "llm_call_intents": ["call_id"],
     "client_session_events": ["part", "session_id", "event_key"],
