@@ -41,6 +41,16 @@ TARGET_TYPE = "memory_question_ask"
 EVENT_PREFIX = "memory-question-ask:"
 ASK_TTL = timedelta(days=7)
 OUTCOME_EXPIRED = "expired"
+OUTCOME_ANSWERED = "answered"
+OUTCOME_DISMISSED = "dismissed"
+SAME_PERSON = {
+    OUTCOME_ANSWERED: "You answered this with a question like it",
+    OUTCOME_DISMISSED: "You dismissed this with a question like it",
+}
+OTHER_PERSON = {
+    OUTCOME_ANSWERED: "Someone else answered this question",
+    OUTCOME_DISMISSED: "Someone else dismissed this question",
+}
 JOB_KIND = "memory-question-asks"
 
 
@@ -181,7 +191,7 @@ def event_key(ask_id: str) -> str:
 
 
 def inbox_path() -> str:
-    return f"/inbox?tab=needs_you&type={KIND}"
+    return "/inbox?tab=needs_you"
 
 
 def _notify(row: Mapping[str, Any], question: OpenQuestion) -> None:
@@ -290,21 +300,28 @@ def answer(ask_id: str, *, user: Mapping[str, Any], text: str, merge_question_id
         merge_open_questions([str(row["question_id"]), *merge_question_ids], actor_id=user_id)
     answer_ask(ask_id, user=user, answer=text)
     _resolve(ask_id, "You answered", by_user_id=user_id)
-    _close_others(ask_id, str(row["question_id"]))
-    return memory_question_asks_repo().get(ask_id)
+    settled = memory_question_asks_repo().get(ask_id)
+    _close_others(ask_id, str(row["question_id"]), settled=settled)
+    return settled
 
 
-def _close_others(ask_id: str, question_id: str) -> None:
+def _close_others(ask_id: str, question_id: str, *, settled: Mapping[str, Any]) -> None:
     try:
         keys = set(find_open_question(question_id).member_keys)
     except OpenQuestionError:
         return
     repo = memory_question_asks_repo()
     for other in repo.open_for_keys(sorted(keys), channel=INBOX):
-        if str(other["id"]) == ask_id:
+        other_id, other_user = str(other["id"]), str(other["user_id"])
+        if other_id == ask_id:
             continue
-        if repo.settle(str(other["id"]), user_id=str(other["user_id"]), outcome=OUTCOME_EXPIRED) is not None:
-            _resolve(str(other["id"]), "Someone else answered this question")
+        if other_user == str(settled["user_id"]):
+            outcome, resolution = settled["outcome"], SAME_PERSON[settled["outcome"]]
+        else:
+            outcome, resolution = OUTCOME_EXPIRED, OTHER_PERSON[settled["outcome"]]
+        signal = settled.get("answer_signal_id") if outcome == OUTCOME_ANSWERED else None
+        if repo.settle(other_id, user_id=other_user, outcome=outcome, answer_signal_id=signal) is not None:
+            _resolve(other_id, resolution)
 
 
 def not_me(ask_id: str, *, user_id: str, now: datetime | None = None) -> dict[str, Any]:
@@ -334,8 +351,9 @@ def dismiss(ask_id: str, *, user: Mapping[str, Any], note: str | None) -> dict[s
     row = _own_open_ask(ask_id, user_id)
     dismiss_ask(ask_id, user=user, note=note)
     _resolve(ask_id, "You dismissed this question", by_user_id=user_id)
-    _close_others(ask_id, str(row["question_id"]))
-    return memory_question_asks_repo().get(ask_id)
+    settled = memory_question_asks_repo().get(ask_id)
+    _close_others(ask_id, str(row["question_id"]), settled=settled)
+    return settled
 
 
 def my_asks(user: Mapping[str, Any]) -> list[dict[str, Any]]:

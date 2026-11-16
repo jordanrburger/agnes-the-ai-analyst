@@ -11,7 +11,7 @@ const ITEM = notification({
   kind: 'memory_question_ask',
   title: 'Do you know? Does net revenue retention include churned accounts?',
   body: null,
-  url: '/inbox?tab=needs_you&type=memory_question_ask',
+  url: '/inbox?tab=needs_you',
   target_type: 'memory_question_ask',
   target_id: 'ask_1',
   needs_you: true,

@@ -200,6 +200,11 @@ def test_answer_merges_the_ticked_lookalikes_and_closes_them_all(ask_world):
     assert settled["outcome"] == "answered" and settled["answer_signal_id"]
     assert list_open_questions(include_decided=False, limit=50) == []
     assert _open_asks(ask_world) == []
+    with ask_world.connect() as conn:
+        outcomes = conn.execute(
+            sa.text("SELECT outcome, answer_signal_id IS NOT NULL FROM memory_question_asks ORDER BY subject")
+        ).all()
+    assert [tuple(row) for row in outcomes] == [("answered", True), ("answered", True)]
 
 
 def test_an_answer_is_refused_before_merging_once_the_question_no_longer_reaches_them(ask_world, monkeypatch):
