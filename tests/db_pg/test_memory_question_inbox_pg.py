@@ -110,7 +110,7 @@ def ask_world(pg_engine_with_schema, monkeypatch, tmp_path):
     return pg_engine_with_schema
 
 
-def _signal(subject: str, user: str, thread: str) -> None:
+def _signal(subject: str, user: str, thread: str, audience: str = "org-wide") -> None:
     from src.repositories import memory_signals_repo
     from src.session_analysis.record import SIGNALS_PROMPT_VERSION
 
@@ -128,7 +128,7 @@ def _signal(subject: str, user: str, thread: str) -> None:
                 "statement": "",
                 "evidence_quote": subject,
                 "evidence_turn_ids": [1],
-                "audience_hint": "org-wide",
+                "audience_hint": audience,
                 "entities": [],
                 "pii_findings": [],
                 "model": "m",
@@ -241,23 +241,62 @@ def test_the_chat_offer_opt_out_does_not_stop_inbox_asks(ask_world):
     assert _open_asks(ask_world) == [("owner", NRR, METRIC_OWNER)]
 
 
-def test_lookalikes_the_person_may_not_see_are_hidden_and_never_merged(ask_world, monkeypatch):
+def test_lookalikes_the_person_may_not_see_are_hidden_and_never_merged(ask_world):
     from src.corporate_memory import question_inbox
-    from src.corporate_memory.open_questions import OpenQuestionError
+    from src.corporate_memory.open_questions import OpenQuestionError, list_open_questions
     from src.repositories import memory_question_asks_repo
 
     _signal(NRR, "asker", "c1")
-    _signal(NRR_ALIKE, "asker", "c2")
+    _signal(NRR_ALIKE, "asker", "c2", audience="personal")
     question_inbox.run_asks()
-    ask = next(a for a in memory_question_asks_repo().open_for_user("owner", channel="inbox") if a["subject"] == NRR)
+    ask = memory_question_asks_repo().open_for_user("owner", channel="inbox")[0]
+    assert ask["subject"] == NRR
+    restricted = next(q for q in list_open_questions(include_decided=False, limit=50) if q.subject == NRR_ALIKE)
     _, question = question_inbox.ask_detail(ask["id"], user=_person("owner"))
-    hidden = [question_id for question_id, _ in question.suggested]
-    monkeypatch.setattr(question_inbox, "meant_for_ids", lambda user, questions: set())
-    _, restricted = question_inbox.ask_detail(ask["id"], user=_person("owner"))
-    assert restricted.suggested == []
+    assert question.suggested == []
     with pytest.raises(OpenQuestionError) as refused:
-        question_inbox.answer(ask["id"], user=_person("owner"), text="Yes.", merge_question_ids=hidden)
+        question_inbox.answer(
+            ask["id"], user=_person("owner"), text="Yes.", merge_question_ids=[restricted.question_id]
+        )
     assert refused.value.code == "not_a_suggested_merge"
+
+
+def test_an_answer_settled_by_the_sweep_in_between_still_succeeds(ask_world, monkeypatch):
+    from src.corporate_memory import question_asks, question_inbox
+    from src.repositories import memory_question_asks_repo
+
+    _signal(NRR, "asker", "c1")
+    question_inbox.run_asks()
+    ask = memory_question_asks_repo().open_for_user("owner", channel="inbox")[0]
+    real = question_asks.answer_open_question
+
+    def answer_then_sweep(question_id, **kwargs):
+        answered = real(question_id, **kwargs)
+        question_inbox.close_settled_elsewhere()
+        return answered
+
+    monkeypatch.setattr(question_asks, "answer_open_question", answer_then_sweep)
+    settled = question_inbox.answer(ask["id"], user=_person("owner"), text="Yes.", merge_question_ids=[])
+    assert settled["outcome"] == "answered" and settled["answer_signal_id"]
+
+
+def test_not_me_while_the_daily_run_holds_the_lock_queues_a_follow_up_run(ask_world):
+    from src.corporate_memory import question_inbox
+    from src.repositories import memory_question_asks_repo
+
+    _signal(NRR, "asker", "c1")
+    question_inbox.run_asks()
+    ask = memory_question_asks_repo().open_for_user("owner", channel="inbox")[0]
+    with memory_question_asks_repo().routing_lock():
+        question_inbox.not_me(ask["id"], user_id="owner")
+    assert _open_asks(ask_world) == []
+    with ask_world.connect() as conn:
+        queued = conn.execute(
+            sa.text("SELECT count(*) FROM jobs WHERE kind = 'memory-question-asks' AND status = 'queued'")
+        ).scalar()
+    assert queued == 1
+    question_inbox.run_asks()
+    assert _open_asks(ask_world) == [("admin", NRR, ADMIN)]
 
 
 def test_an_admin_answer_closes_the_ask_and_a_later_dismiss_cannot_overwrite_it(ask_world):

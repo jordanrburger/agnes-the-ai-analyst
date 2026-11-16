@@ -287,10 +287,27 @@ def close_settled_elsewhere(groups: Sequence[OpenQuestion] | None = None) -> int
     for row in repo.open_for_keys(asked_question_keys_list(), channel=INBOX):
         if str(row["question_key"]) in open_keys:
             continue
-        if repo.settle(str(row["id"]), user_id=str(row["user_id"]), outcome=OUTCOME_EXPIRED) is not None:
-            _resolve(str(row["id"]), "This question was settled elsewhere")
+        outcome, signal, resolution = _closed_outcome(row)
+        if repo.settle(str(row["id"]), user_id=str(row["user_id"]), outcome=outcome, answer_signal_id=signal):
+            _resolve(str(row["id"]), resolution)
             closed += 1
     return closed
+
+
+def _closed_outcome(row: Mapping[str, Any]) -> tuple[str, str | None, str]:
+    try:
+        question = find_open_question(str(row["question_id"]))
+    except OpenQuestionError:
+        return OUTCOME_EXPIRED, None, "This question was settled elsewhere"
+    if question.decided_by == str(row["user_id"]) and question.status in SAME_PERSON:
+        signal = question.answer_signal_id if question.status == OUTCOME_ANSWERED else None
+        return question.status, signal, SAME_PERSON[question.status]
+    return OUTCOME_EXPIRED, None, "This question was settled elsewhere"
+
+
+def _settled_meanwhile(ask_id: str, outcome: str) -> bool:
+    row = memory_question_asks_repo().get(ask_id)
+    return row is not None and row["outcome"] == outcome
 
 
 def run_asks(now: datetime | None = None) -> dict[str, int]:
@@ -372,7 +389,11 @@ def answer(ask_id: str, *, user: Mapping[str, Any], text: str, merge_question_id
         if not set(merge_question_ids) <= offered:
             raise OpenQuestionError("not_a_suggested_merge", 422)
         merge_open_questions([str(row["question_id"]), *merge_question_ids], actor_id=user_id)
-    answer_ask(ask_id, user=user, answer=text)
+    try:
+        answer_ask(ask_id, user=user, answer=text)
+    except OpenQuestionError as exc:
+        if exc.code != "ask_settled" or not _settled_meanwhile(ask_id, OUTCOME_ANSWERED):
+            raise
     _resolve(ask_id, "You answered", by_user_id=user_id)
     settled = memory_question_asks_repo().get(ask_id)
     _close_others(ask_id, str(row["question_id"]), settled=settled)
@@ -406,12 +427,19 @@ def not_me(ask_id: str, *, user_id: str, now: datetime | None = None) -> dict[st
     return memory_question_asks_repo().get(ask_id)
 
 
+def _queue_follow_up_run() -> None:
+    from src.repositories import jobs_repo
+
+    jobs_repo().enqueue(JOB_KIND, {"reason": "not_me"}, idempotency_key=f"{JOB_KIND}:follow-up")
+
+
 def _reroute(question_id: str, now: datetime) -> None:
     if not asks_on():
         return
     try:
         with memory_question_asks_repo().routing_lock(wait=False) as held:
             if not held:
+                _queue_follow_up_run()
                 return
             groups = routed_open_groups()
             question = next(
@@ -426,7 +454,11 @@ def _reroute(question_id: str, now: datetime) -> None:
 def dismiss(ask_id: str, *, user: Mapping[str, Any], note: str | None) -> dict[str, Any]:
     user_id = str(user["id"])
     row = _own_open_ask(ask_id, user_id)
-    dismiss_ask(ask_id, user=user, note=note)
+    try:
+        dismiss_ask(ask_id, user=user, note=note)
+    except OpenQuestionError as exc:
+        if exc.code != "ask_settled" or not _settled_meanwhile(ask_id, OUTCOME_DISMISSED):
+            raise
     _resolve(ask_id, "You dismissed this question", by_user_id=user_id)
     settled = memory_question_asks_repo().get(ask_id)
     _close_others(ask_id, str(row["question_id"]), settled=settled)
