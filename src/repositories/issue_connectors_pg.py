@@ -430,12 +430,11 @@ class IssueConnectorsPgRepository:
             rows = conn.execute(
                 sa.text(
                     "SELECT r.id, r.number, r.title, r.body, r.resolution_note, r.page_url, r.source_surface, r.created_by, "
-                    f"r.created_by_email, COALESCE({_POSTER_NAME}, NULLIF(u.name, ''), r.created_by_email) "
-                    "AS reporter_name, t.responder_id, "
+                    f"r.created_by_email, {_REPORTER_NAME} AS reporter_name, t.responder_id, "
                     "t.responder_kind, h.state AS hold_state, h.answer_by, r.status, r.resolved_by, "
                     "r.external_resolved_by, r.external_key, "
-                    "(SELECT NULLIF(x.name, '') FROM users x WHERE x.email = r.resolved_by OR x.id = r.resolved_by "
-                    "ORDER BY x.id = r.resolved_by DESC LIMIT 1) AS resolver_name, "
+                    "CASE WHEN r.status = 'resolved' THEN (SELECT NULLIF(x.name, '') FROM users x "
+                    "WHERE x.id = r.resolved_by OR x.email = r.resolved_by LIMIT 1) END AS resolver_name, "
                     "CASE WHEN h.state = 'resolved' AND r.resolved_at <= h.ended_at THEN h.outcome END "
                     "AS hold_resolved_outcome FROM issue_reports r "
                     "LEFT JOIN users u ON u.id = r.created_by LEFT JOIN issue_triage t ON t.issue_id = r.id "
@@ -595,7 +594,7 @@ class IssueConnectorsPgRepository:
             rows = conn.execute(
                 sa.text(
                     "SELECT e.event_id, e.issue_id, e.occurred_at, r.number, r.title, r.body, r.status, r.page_url, "
-                    "r.source_surface, COALESCE(NULLIF(u.name, ''), r.created_by_email) AS reporter_name "
+                    f"r.source_surface, {_REPORTER_NAME} AS reporter_name "
                     "FROM issue_connector_events e JOIN issue_reports r ON r.id = e.issue_id "
                     "LEFT JOIN users u ON u.id = r.created_by "
                     f"WHERE e.connector_id = :c AND e.position IS NOT NULL AND {_LIVE_REQUEST} "
@@ -610,7 +609,7 @@ class IssueConnectorsPgRepository:
             rows = conn.execute(
                 sa.text(
                     "SELECT h.issue_id, h.answer_by, r.number, r.title, r.body, r.page_url, r.source_surface, r.created_by, "
-                    "r.created_by_email, COALESCE(NULLIF(u.name, ''), r.created_by_email) AS reporter_name, "
+                    f"r.created_by_email, {_REPORTER_NAME} AS reporter_name, "
                     "t.responder_id, "
                     "t.responder_kind, l.thread_ref FROM issue_answer_holds h "
                     "JOIN issue_reports r ON r.id = h.issue_id LEFT JOIN users u ON u.id = r.created_by "
@@ -719,6 +718,7 @@ _POSTER_NAME = (
     "AND p.external_user_id = pl.reporter_external_user_id "
     "WHERE pl.issue_id = r.id AND pl.role = 'origin' LIMIT 1)"
 )
+_REPORTER_NAME = f"COALESCE({_POSTER_NAME}, NULLIF(u.name, ''), r.created_by_email)"
 _EVENT_MOVE = "LEFT JOIN issue_responder_moves m ON m.id = e.data ->> 'move_id'"
 
 
