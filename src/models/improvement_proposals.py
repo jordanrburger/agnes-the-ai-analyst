@@ -74,6 +74,7 @@ class ImprovementProposalEvidence(Base):
     agent_id: Mapped[str | None] = mapped_column(String, nullable=True)
     withdrawn_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     kept_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    kept_subject: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False
     )

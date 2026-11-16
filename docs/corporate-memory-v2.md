@@ -506,18 +506,25 @@ signal pass read, keeps the signal pass's role rule (a `user_taught` or
 words does not), and needs the quote to be at least
 `corporate_memory_v2.keep_quoted_min_chars` characters (default 20) after
 collapsing whitespace, so "yes" or a bare number is withdrawn as before. A kept
-row is marked `kept_reason = 'quote_in_conversation'`, files no retire, revert
-or recheck, and its proposal gets one `memory.evidence_kept` audit row with the
-count and the reason. A later re-read that finds the lesson again re-points the
-row and clears the mark. This holds for every re-read: a newer prompt version
+row is marked `kept_reason = 'quote_in_conversation'`, with the lost signal's
+subject in `kept_subject`, files no retire, revert or recheck, and its proposal
+gets one `memory.evidence_kept` audit row with the count and the reason. Later
+re-reads of the same conversation end reconcile kept rows as if their lesson
+were still stored, even a re-read that follows one which stored no signals at
+all: a re-read that finds the lesson again, by subject or statement, re-points
+the row and clears the mark, and one that finds neither the lesson nor the
+quote withdraws it. This holds for every re-read: a newer prompt version
 and an admin's same-end recapture alike. While the switch is on, Loop health
 reports `reread_evidence` (`kept`, `withdrawn`) over its window, summed from
 those two audit actions. `scripts/restore_kept_quote_evidence.py` restores rows
 a re-read withdrew before the switch existed, for the proposals it is given, by
 the same rules: dry run by default, `--apply` only with `--expect` naming the
 exact evidence ids, restored rows marked like kept ones, one
-`memory.evidence_restored` audit row each carrying `--ticket`, and a rollback
-if a retire or update proposal would appear. A second capture at the same version
+`memory.evidence_restored` audit row each carrying `--ticket`. It never
+restores a row whose proposal still has live evidence from the same
+conversation (that row was withdrawn as a superseded duplicate), refuses
+`--apply` while an affected item has an open retire or update proposal not
+named in `--allow-open-proposals`, and rolls back if one would appear. A second capture at the same version
 finds no older signals and changes nothing. If the reconcile fails, the whole
 capture rolls back, the older signals stay, and the capture is recorded as
 pending, so it is retried like a capture whose signal pass failed (and

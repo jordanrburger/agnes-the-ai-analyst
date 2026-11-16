@@ -14,10 +14,11 @@ DESCRIPTION = (
     "Restore the signal evidence of the given proposals that a conversation re-read withdrew although the "
     "conversation still contains its quote word for word (spacing and case aside). Reads only, unless --apply; "
     "--apply needs --expect with the exact evidence ids and stops without writing when they differ. Each restored "
-    "row writes a memory.evidence_restored audit row carrying --ticket. No proposal is opened or closed: it stops "
-    "and rolls back if a retire or update proposal would appear, and lists the ones already open on the affected "
-    "items for a person to decide. Restored rows are marked as kept by quote, so Loop health does not list them as "
-    "unbacked."
+    "row writes a memory.evidence_restored audit row carrying --ticket. A row whose proposal still has live evidence "
+    "from the same conversation was withdrawn as a superseded duplicate and is never restored. No proposal is "
+    "opened or closed: --apply refuses while an affected item has an open retire or update proposal not named in "
+    "--allow-open-proposals, and rolls back if one would appear. Restored rows are marked as kept by quote, so Loop "
+    "health does not list them as unbacked."
 )
 
 
@@ -47,11 +48,17 @@ def survey(
     from src.corporate_memory.withdrawal import quoted_in
 
     rows: list[dict[str, Any]] = []
+    live: set[tuple[str, str, str]] = set()
     for proposal_id in proposal_ids:
         proposal = load_proposal(proposal_id)
         if proposal is None:
             raise SystemExit(f"proposal {proposal_id} not found")
         rows.extend(_withdrawn_signal_rows(proposal))
+        live.update(
+            (str(row["proposal_id"]), str(row.get("source") or ""), str(row.get("thread_id") or ""))
+            for row in proposal.get("evidence") or []
+            if row.get("evidence_kind") == "signal" and row.get("withdrawn_at") is None
+        )
     threads = sorted({str(row["thread_id"]) for row in rows if row.get("source") == CHAT_SOURCE})
     records = load_records(threads) if threads else {}
     findings: list[Finding] = []
@@ -59,6 +66,8 @@ def survey(
         thread_id = str(row.get("thread_id") or "")
         if row.get("source") != CHAT_SOURCE:
             outcome = "skip: not a chat conversation"
+        elif (str(row["proposal_id"]), CHAT_SOURCE, thread_id) in live:
+            outcome = "skip: the proposal still has live evidence from this conversation"
         else:
             record = records.get(thread_id)
             if record is None or not record.has_conversation:
@@ -87,12 +96,11 @@ def _open_follow_ups(conn: Any, proposal_ids: Sequence[str]) -> set[tuple[str, s
     }
 
 
-def _open_withdrawal_follow_ups(proposal_ids: Sequence[str]) -> list[str]:
+def open_follow_ups(proposal_ids: Sequence[str]) -> set[tuple[str, str]]:
     from src.repositories import memory_items_repo
 
     with memory_items_repo().transaction() as conn:
-        found = _open_follow_ups(conn, proposal_ids)
-    return [f"item {item_id} has an open {action} proposal; decide it in Review" for item_id, action in sorted(found)]
+        return _open_follow_ups(conn, proposal_ids)
 
 
 def restore(findings: Sequence[Finding], expect: Sequence[str], *, ticket: str) -> list[dict[str, Any]]:
@@ -132,6 +140,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--expect", action="append", default=[], help="an evidence id expected to be restored")
     parser.add_argument("--ticket", required=True, help="the ticket recorded on each audit row")
     parser.add_argument("--apply", action="store_true", help="write; without it nothing changes")
+    parser.add_argument(
+        "--allow-open-proposals",
+        action="append",
+        default=[],
+        metavar="ITEM_ID",
+        help="an item whose open retire or update proposal --apply may leave in place",
+    )
     args = parser.parse_args(argv)
 
     from app.instance_config import memory_keep_quoted_min_chars
@@ -152,16 +167,26 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.expect and candidates != sorted(args.expect):
         print(f"expected {sorted(args.expect)}, found {candidates}; nothing written", file=sys.stderr)
         return 2
+    open_now = open_follow_ups(args.proposal)
+    for item_id, action in sorted(open_now):
+        print(f"item {item_id} has an open {action} proposal; decide it in Review")
+    blocking = sorted({item_id for item_id, _ in open_now} - set(args.allow_open_proposals))
     if not args.apply:
+        if blocking:
+            print(f"--apply would refuse until these are decided or named in --allow-open-proposals: {blocking}")
         print("dry run: nothing written")
         return 0
     if not args.expect:
         print("--apply needs --expect with the exact evidence ids; nothing written", file=sys.stderr)
         return 2
+    if blocking:
+        print(
+            f"open retire or update proposals on {blocking}; decide them or name them in --allow-open-proposals; nothing written",
+            file=sys.stderr,
+        )
+        return 2
     restored = restore(findings, args.expect, ticket=args.ticket)
     print(f"restored {len(restored)} evidence rows")
-    for line in _open_withdrawal_follow_ups(args.proposal):
-        print(line)
     return 0
 
 

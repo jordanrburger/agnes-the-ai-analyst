@@ -673,6 +673,55 @@ def test_a_reread_that_misses_a_lesson_still_quoted_in_the_conversation_keeps_it
     )
 
 
+def test_kept_evidence_is_reconciled_again_by_later_rereads(store):
+    from src.corporate_memory.capture import store_signals
+    from src.corporate_memory.withdrawal import quoted_in
+    from src.repositories import memory_signals_repo
+    from src.session_analysis.record import SIGNALS_PROMPT_VERSION, Message
+
+    proposals, _ = store
+    v3, v4 = SIGNALS_PROMPT_VERSION - 1, SIGNALS_PROMPT_VERSION
+    _read([_signal_row(0, "fiscal year", FISCAL)], version=v3)
+    item = _approve(
+        proposals,
+        action="create",
+        statement=FISCAL,
+        evidence=[{**_signal_evidence(FISCAL), "evidence_quote": "our fiscal year starts in July"}],
+    )
+    still_quoted = quoted_in([Message(role="user", content="Our fiscal year starts in July.")], min_chars=20)
+
+    def reread(rows, *, recapture):
+        store_signals(
+            memory_signals_repo(),
+            source="chat",
+            thread_id="s1",
+            conversation_end=T0,
+            prompt_version=v4,
+            rows=rows,
+            recapture=recapture,
+            still_quoted=still_quoted,
+        )
+        (applied,) = [
+            p for p in proposals.list(limit=None, reader=MemoryReader.organisation()) if p["status"] == "applied"
+        ]
+        return proposals.get(applied["id"], reader=MemoryReader.organisation())["evidence"][0]
+
+    first = reread([], recapture=False)
+    assert (first["withdrawn_at"], first["kept_reason"], first["kept_subject"]) == (
+        None,
+        "quote_in_conversation",
+        "fiscal year",
+    )
+    assert reread([], recapture=True)["kept_reason"] == "quote_in_conversation"
+    found = reread([_signal_row(0, "Fiscal year", "The fiscal year begins on July 1.")], recapture=True)
+    assert (found["statement"], found["withdrawn_at"], found["kept_reason"]) == (
+        "The fiscal year begins on July 1.",
+        None,
+        None,
+    )
+    assert _open_proposals(proposals, item["id"], "retire") == []
+
+
 def test_a_prompt_bump_keeps_rejected_and_source_gap_proposals_where_they_are(store):
     from src.corporate_memory.review import decide
     from src.session_analysis.record import SIGNALS_PROMPT_VERSION

@@ -332,6 +332,7 @@ def store_signals(
         knowledge_signals=knowledge_signals,
         agent_rows=agent_rows,
         **({"same_end_recapture": True} if recapture else {}),
+        **({"reconcile_without_superseded": True} if still_quoted is not None else {}),
     )
     for result in superseded:
         outcome = finish_superseded(result)

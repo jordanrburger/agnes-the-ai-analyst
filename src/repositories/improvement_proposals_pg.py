@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import secrets
-from collections.abc import Callable, Collection, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -396,6 +396,7 @@ class ImprovementProposalsPgRepository:
         withdraw: set[tuple[str, str]],
         conn: Connection,
         keep: Callable[[dict[str, Any]], bool] | None = None,
+        subjects: Mapping[tuple[str, str], str | None] | None = None,
     ) -> dict[str, list[dict[str, Any]]]:
         evidence = self._evidence
         candidates = sa.and_(
@@ -433,6 +434,7 @@ class ImprovementProposalsPgRepository:
                 if row["kept_reason"] is None and all(values[field] == row[field] for field in _REPOINTED_FIELDS):
                     continue
                 values["kept_reason"] = None
+                values["kept_subject"] = None
                 new_key = _evidence_key({**row, **values})
                 held = keyed.setdefault(row["proposal_id"], {})
                 holder = held.get(new_key) if new_key != row["evidence_key"] else None
@@ -454,11 +456,12 @@ class ImprovementProposalsPgRepository:
                         holder["withdrawn"] = False
                 out["repointed"].append(row)
             elif key in withdraw and keep is not None and keep(row):
-                if row["kept_reason"] != KEPT_QUOTE_IN_CONVERSATION:
+                subject = (subjects or {}).get(key) or row["kept_subject"]
+                if (row["kept_reason"], row["kept_subject"]) != (KEPT_QUOTE_IN_CONVERSATION, subject):
                     conn.execute(
                         sa.update(evidence)
                         .where(evidence.c.id == row["id"])
-                        .values(kept_reason=KEPT_QUOTE_IN_CONVERSATION)
+                        .values(kept_reason=KEPT_QUOTE_IN_CONVERSATION, kept_subject=subject)
                     )
                 out["kept"].append(row)
             elif key in withdraw:
@@ -472,6 +475,28 @@ class ImprovementProposalsPgRepository:
         self, *, source: str, thread_id: str, statement: str | None = None, conn: Connection | None = None
     ) -> list[str]:
         return self._set_withdrawn(source=source, thread_id=thread_id, withdrawn=True, statement=statement, conn=conn)
+
+    def kept_signal_evidence(
+        self, *, source: str, thread_id: str, conversation_end: datetime, conn: Connection, reader: MemoryReader
+    ) -> list[dict[str, Any]]:
+        reader.require_organisation()
+        evidence = self._evidence
+        stmt = (
+            sa.select(evidence.c.signal_kind, evidence.c.kept_subject, evidence.c.statement)
+            .where(
+                evidence.c.source == source,
+                evidence.c.thread_id == thread_id,
+                evidence.c.evidence_kind == EVIDENCE_KIND_SIGNAL,
+                evidence.c.conversation_end == conversation_end,
+                evidence.c.withdrawn_at.is_(None),
+                evidence.c.kept_reason.is_not(None),
+            )
+            .order_by(evidence.c.id)
+        )
+        return [
+            {"signal_kind": row.signal_kind, "subject": row.kept_subject, "statement": row.statement}
+            for row in conn.execute(stmt)
+        ]
 
     def restore_signal_evidence(self, evidence_ids: Sequence[str], *, conn: Connection) -> list[dict[str, Any]]:
         evidence = self._evidence

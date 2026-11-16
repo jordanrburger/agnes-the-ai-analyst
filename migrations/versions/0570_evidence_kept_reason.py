@@ -13,7 +13,9 @@ depends_on: str | Sequence[str] | None = None
 
 def upgrade() -> None:
     op.add_column("improvement_proposal_evidence", sa.Column("kept_reason", sa.Text(), nullable=True))
+    op.add_column("improvement_proposal_evidence", sa.Column("kept_subject", sa.Text(), nullable=True))
 
 
 def downgrade() -> None:
+    op.drop_column("improvement_proposal_evidence", "kept_subject")
     op.drop_column("improvement_proposal_evidence", "kept_reason")

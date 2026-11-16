@@ -236,7 +236,23 @@ def reconcile_superseded(
 ) -> dict[str, Any]:
     proposals = improvement_proposals_repo()
     items = memory_items_repo()
+    if still_quoted is not None:
+        superseded = [
+            *superseded,
+            *proposals.kept_signal_evidence(
+                source=source,
+                thread_id=thread_id,
+                conversation_end=conversation_end,
+                conn=conn,
+                reader=MemoryReader.organisation(),
+            ),
+        ]
     repoint, withdraw = _pair_superseded(superseded, current)
+    subjects: dict[tuple[str, str], str | None] = {}
+    for old in superseded:
+        subjects.setdefault(
+            (str(old.get("signal_kind") or ""), normalise_statement(old.get("statement"))), old.get("subject")
+        )
     changed = proposals.supersede_signal_evidence(
         source=source,
         thread_id=thread_id,
@@ -245,6 +261,7 @@ def reconcile_superseded(
         withdraw=withdraw,
         conn=conn,
         keep=still_quoted,
+        subjects=subjects,
     )
     out: dict[str, Any] = {
         "source": source,
