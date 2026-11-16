@@ -525,6 +525,10 @@ class AgentQuestionCard(BaseModel):
     answered: bool
     answered_late: bool
     for_owner: bool = False
+    why: str | None = Field(
+        default=None,
+        description="Why this reader got the question when it was handed over to them: their backup or manager role and who did not answer.",
+    )
     exchange: AgentExchangeCard | None = None
 
 

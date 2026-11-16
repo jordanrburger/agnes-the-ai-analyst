@@ -37,7 +37,8 @@ def world(state_backend, seeded_app_both, monkeypatch):
 
     real = switches.switch_value
     flags = {
-        name: True for name in ("autonomous_agent", "agent_conversations", "agent_topics", "agent_job_durable_runs")
+        name: True
+        for name in ("autonomous_agent", "agent_conversations", "agent_topics", "agent_job_durable_runs", "people")
     }
     monkeypatch.setattr(switches, "switch_value", lambda name: flags[name] if name in flags else real(name))
     monkeypatch.setenv("AGNES_CHAT_ENABLED", "true")
@@ -630,3 +631,110 @@ def test_a_run_that_did_not_yield_still_fails_on_an_engine_error(world):
     assert row["status"] == "failed"
     assert row["error_code"] == "engine_error"
     assert row["report_kind"] == "problem"
+
+
+BOSS = "boss@test.com"
+BOSS_ID = "boss1"
+
+
+def _owner_question(world):
+    from datetime import timedelta
+
+    from src.repositories import agent_questions_repo, users_repo
+
+    users_repo().create(id=BOSS_ID, email=BOSS, name="Bea Boss")
+    imported = world.client.put(
+        "/api/admin/directory/sources/hr",
+        json={
+            "generated_at": "2026-11-07T08:00:00Z",
+            "rows": [
+                {"email": BOSS, "unit_path": ["Finance"], "title": "CFO"},
+                {"email": OWNER, "unit_path": ["Finance"], "manager_email": BOSS, "title": "Controller"},
+            ],
+        },
+        headers=world.admin,
+    )
+    assert imported.status_code == 200, imported.text
+    now = datetime.now(UTC)
+    repo = agent_questions_repo()
+    repo.add_contact(world.agent_id, OWNER_ID, OWNER_ID, now=now)
+    repo.set_backup(world.agent_id, CSM_ID, added_by_user_id=OWNER_ID, now=now)
+    run_id, task = _hold(world)
+    question_id = _ask(run_id, email=OWNER)["question_id"]
+    return question_id, timedelta
+
+
+def _make_due(world, question_id):
+    _run(world, "UPDATE agent_questions SET handover_at = now() - interval '1 minute' WHERE id = :i", i=question_id)
+
+
+def test_a_question_to_a_contact_has_no_handover(world):
+    _run_id, _task, question_id = _asked(world)
+    assert _scalar(world, "SELECT handover_at IS NULL FROM agent_questions WHERE id = :i", i=question_id)
+    assert _scalar(world, "SELECT count(*) FROM agent_question_hops WHERE question_id = :i", i=question_id) == 0
+
+
+def test_an_unanswered_owner_question_goes_to_the_backup_then_the_manager_and_the_first_answer_wins(world):
+    from app.auth.jwt import create_access_token
+    from src.agent_tasks.commands import sweep
+
+    question_id, _ = _owner_question(world)
+    assert _scalar(world, "SELECT count(*) FROM agent_question_hops WHERE question_id = :i", i=question_id) == 1
+    assert _scalar(world, "SELECT handover_at IS NOT NULL FROM agent_questions WHERE id = :i", i=question_id)
+
+    _make_due(world, question_id)
+    assert sweep().get("question_handed") == 1
+    assert _scalar(world, "SELECT addressee_user_id FROM agent_questions WHERE id = :i", i=question_id) == CSM_ID
+    body = _scalar(
+        world,
+        "SELECT body FROM notifications WHERE user_id = :u AND kind = 'agent_question' AND target_id = :i",
+        u=CSM_ID,
+        i=question_id,
+    )
+    assert "backup for Briefing" in body and "did not answer for 4 working hours" in body
+    card_id = _scalar(
+        world, "SELECT card_message_id FROM agent_question_hops WHERE question_id = :i AND seq = 1", i=question_id
+    )
+    card_session = _scalar(world, "SELECT session_id FROM chat_messages WHERE id = :i", i=card_id)
+    assert _scalar(world, "SELECT user_email FROM chat_sessions WHERE id = :i", i=card_session) == CSM
+    history = world.client.get(f"/api/chat/sessions/{card_session}/messages", headers=world.csm).json()
+    shown = next(m for m in history if m["id"] == card_id)["agent_question"]
+    assert shown["question_id"] == question_id and "backup" in shown["why"]
+
+    _make_due(world, question_id)
+    assert sweep().get("question_handed") == 1
+    assert _scalar(world, "SELECT addressee_user_id FROM agent_questions WHERE id = :i", i=question_id) == BOSS_ID
+    assert (
+        _scalar(world, "SELECT role FROM agent_question_hops WHERE question_id = :i AND seq = 2", i=question_id)
+        == "manager"
+    )
+    assert (
+        _scalar(
+            world, "SELECT count(*) FROM notifications WHERE user_id = :u AND target_id = :i", u=BOSS_ID, i=question_id
+        )
+        == 1
+    )
+
+    _make_due(world, question_id)
+    assert "question_end" in sweep()
+    assert _scalar(world, "SELECT handover_at IS NULL FROM agent_questions WHERE id = :i", i=question_id)
+
+    boss = _auth(create_access_token(BOSS_ID, BOSS))
+    assert _answer(world, question_id, "Pro, per the contract.", headers=boss).json()["status"] == "accepted"
+    assert _scalar(world, "SELECT answered_by_user_id FROM agent_questions WHERE id = :i", i=question_id) == BOSS_ID
+    assert _answer(world, question_id, "Free.", headers=world.csm).json()["status"] == "ignored"
+    assert _answer(world, question_id, "Free.", headers=world.stranger).status_code == 404
+    assert (
+        _scalar(world, "SELECT count(*) FROM notifications WHERE target_id = :i AND resolved_at IS NULL", i=question_id)
+        == 0
+    )
+
+
+def test_with_people_off_a_due_question_stays_with_its_addressee(world):
+    from src.agent_tasks.commands import sweep
+
+    owner_question, _ = _owner_question(world)
+    world.flags["people"] = False
+    _make_due(world, owner_question)
+    assert "question_handed" not in sweep()
+    assert _scalar(world, "SELECT addressee_user_id FROM agent_questions WHERE id = :i", i=owner_question) == OWNER_ID
