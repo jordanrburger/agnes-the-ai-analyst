@@ -80,3 +80,16 @@ def test_dataset_key_order_does_not_change_the_compiled_page_and_parts_read_as_j
     assert composed.compile_html(parts, "T", design) == composed.compile_html(reloaded, "T", design)
     loaded = Loaded(parts=parts, manifest={"data": {"s": "x"}}, manifest_sha256="m", rows=[])
     assert ComposedArtifacts(None).part(loaded, "data", "s")["text"] == '"true"'
+
+
+def test_reference_scans_of_author_css_stay_linear_on_unterminated_comments():
+    import time
+
+    css = "/* a" * 200_000 + ".x{}#y{}"
+    started = time.monotonic()
+
+    composed.referenced_ids(css, "")
+    composed.css_classes(css)
+
+    assert time.monotonic() - started < 1.0
+    assert composed.css_classes("/* .gone */ .kept{} /* .open") == {"kept"}

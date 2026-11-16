@@ -1162,8 +1162,9 @@ def _refuse_mixed_parts(body: Any) -> None:
 
 
 def _create_composed(body: ArtifactCreate, actor: dict, user: Any, cfg: dict, data_settings: dict, svc: Any) -> dict:
-    from src.artifacts.composed_publish import ComposedArtifacts
+    from src.artifacts.composed_publish import ComposedArtifacts, require_enabled
 
+    require_enabled()
     _refuse_mixed_parts(body)
     pub = ComposedArtifacts(svc).create(
         actor=actor,
@@ -1655,8 +1656,9 @@ def submit_version(body: VersionSubmit, ctx: Any = Depends(_require_read), svc: 
 
 
 def _submit_composed(body: VersionSubmit, user: Any, pub: dict, level: str, svc: Any) -> dict:
-    from src.artifacts.composed_publish import ComposedArtifacts
+    from src.artifacts.composed_publish import ComposedArtifacts, require_enabled
 
+    require_enabled()
     _refuse_mixed_parts(body)
     v = ComposedArtifacts(svc).update(
         actor=_actor(user, level=level),

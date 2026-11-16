@@ -229,7 +229,6 @@ class RevisionEntry(_Model):
             return validate_properties(value) or {}
         except InvalidContent as exc:
             raise ValueError(str(exc)) from exc
-
     cover_sha256: str | None = None
     design_system_ref: str | None = None
     design_system_ref_state: str | None = None

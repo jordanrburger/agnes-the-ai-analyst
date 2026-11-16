@@ -7277,7 +7277,13 @@ bound to `html_sha256` work unchanged. Pages other than the home page are not co
   inside the finalize transaction, with the artifact row locked, that the version being published is composed with
   exactly those two hashes: a `patch_part`, a `take` or a `from_version` with another design or script, an update
   with other parts, and an update with a whole HTML page or Markdown all answer `409 look_locked` and publish nothing.
-  Text, block and data edits keep working. The lock is not enforced while the switch is off.
+  Text, block and data edits keep working. Every other publisher of the home page is refused the same way while the
+  lock is set, because it publishes no parts: an HTML or Markdown update, the web editor's publish, a text edit of a
+  version that is not composed, and a section or media edit that would republish the home page. Separate Pages are
+  not covered (the lock is on the home page only), and no background job publishes a home-page version of a document
+  artifact: workflow artifacts cannot be composed (a composed update of one is refused like any generic publish),
+  imports create a new artifact and summaries, covers and live-data refreshes publish no version. The lock is not
+  enforced while the switch is off; its row stays, and it applies again as soon as the switch is turned back on.
 - **Switch off.** Creating or updating with `parts`, edits, outlines, part reads and the lock answer
   `404 artifact_content_and_design_separation_disabled` and the MCP tools are hidden; published composed versions
   are ordinary versions and keep serving, exporting and importing.

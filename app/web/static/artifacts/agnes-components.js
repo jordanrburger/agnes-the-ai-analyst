@@ -299,7 +299,7 @@
         return cell === undefined ? null : cell;
       });
     });
-    return { ok: true, columns: columns, rows: rows, truncated: false, verification: null, refreshedAt: null, reason: null, staticData: true };
+    return { ok: true, columns: columns, rows: rows, truncated: false, verification: null, refreshedAt: null, reason: null };
   }
 
   function titleCase(dim) {

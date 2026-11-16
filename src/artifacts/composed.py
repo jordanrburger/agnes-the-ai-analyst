@@ -28,20 +28,20 @@ _ID_REF_RES = (
 )
 _CSS_ID_RE = re.compile(r"#([A-Za-z][A-Za-z0-9_-]{0,63})(?=[\s,.:>+~\[{)]|$)")
 _CSS_CLASS_RE = re.compile(r"\.(-?[_A-Za-z][_A-Za-z0-9-]*)")
-_CSS_COMMENT_RE = re.compile(r"/\*.*?\*/", re.DOTALL)
 _CSS_BLOCK_RE = re.compile(r"\{[^{}]*\}")
 _COMPONENT_REF_RE = re.compile(r"""(['"])(agnes-(?:chart|table|kpi))\1""")
 
-BASE_CSS = """*,*::before,*::after{box-sizing:border-box}
-body{margin:0;padding:2rem 1.25rem 4rem;background:var(--ds-background,#fff);color:var(--ds-text,#1f2328);font-family:var(--ds-font-body,system-ui,-apple-system,"Segoe UI",sans-serif);line-height:1.6}
+BASE_CSS = """:root{color-scheme:light dark}
+*,*::before,*::after{box-sizing:border-box}
+body{margin:0;padding:2rem 1.25rem 4rem;background:var(--ds-background,Canvas);color:var(--ds-text,CanvasText);font-family:var(--ds-font-body,system-ui,-apple-system,"Segoe UI",sans-serif);line-height:1.6}
 main{max-width:56rem;margin:0 auto}
 h1,h2,h3,h4{font-family:var(--ds-font-heading,inherit);line-height:1.25}
-a{color:var(--ds-accent,#0969da)}
+a{color:var(--ds-accent,LinkText)}
 img{max-width:100%;height:auto}
 table{border-collapse:collapse;width:100%}
-th,td{border:1px solid var(--ds-border,#d0d7de);padding:.4rem .6rem;text-align:left;vertical-align:top}
+th,td{border:1px solid var(--ds-border,GrayText);padding:.4rem .6rem;text-align:left;vertical-align:top}
 .agnes-dataset-table{margin:.5rem 0 1.5rem;font-size:.9em}
-.agnes-dataset-table summary{cursor:pointer;color:var(--ds-muted,#656d76)}"""
+.agnes-dataset-table summary{cursor:pointer;color:var(--ds-muted,GrayText)}"""
 
 RUNTIME_JS = (
     "(function(){var cache={};function read(n){if(Object.prototype.hasOwnProperty.call(cache,n)){return cache[n];}"
@@ -438,11 +438,27 @@ def _dataset_excerpt(value: Any) -> tuple[str, str | None]:
     return "[" + ",".join(rows) + "]", note
 
 
+def strip_css_comments(css: str) -> str:
+    out: list[str] = []
+    at = 0
+    while True:
+        start = css.find("/*", at)
+        if start < 0:
+            out.append(css[at:])
+            break
+        out.append(css[at:start])
+        end = css.find("*/", start + 2)
+        if end < 0:
+            break
+        at = end + 2
+    return "".join(out)
+
+
 def referenced_ids(design_css: str, behaviour: str) -> set[str]:
     found: set[str] = set()
     for pattern in _ID_REF_RES:
         found.update(match.group(2) for match in pattern.finditer(behaviour))
-    css = _CSS_BLOCK_RE.sub("{}", _CSS_COMMENT_RE.sub("", design_css))
+    css = _CSS_BLOCK_RE.sub("{}", strip_css_comments(design_css))
     found.update(match.group(1) for match in _CSS_ID_RE.finditer(css))
     return found
 
@@ -456,7 +472,7 @@ def referenced_components(behaviour: str) -> set[str]:
 
 
 def css_classes(design_css: str) -> set[str]:
-    css = _CSS_BLOCK_RE.sub("{}", _CSS_COMMENT_RE.sub("", design_css))
+    css = _CSS_BLOCK_RE.sub("{}", strip_css_comments(design_css))
     return {match.group(1) for match in _CSS_CLASS_RE.finditer(css)}
 
 

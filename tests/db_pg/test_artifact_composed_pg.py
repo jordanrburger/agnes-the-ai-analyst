@@ -313,18 +313,19 @@ def test_a_create_without_a_cover_stores_its_parts_once_under_the_created_artifa
 
 
 def test_a_staged_blob_removed_before_finalize_is_restored(state_backend, seeded_app_both, monkeypatch, store):
-    from src.artifacts.composed_publish import ComposedArtifacts
+    from src.artifacts.composed_publish import ComposedArtifacts, is_part_key
 
     _, _, aid = _env(state_backend, seeded_app_both, monkeypatch)
-    real_stage = ComposedArtifacts.stage
+    real_put = store.put_bytes
+    lost: set[str] = set()
 
-    def stage_then_lose(self, artifact_id, built):
-        uploaded = real_stage(self, artifact_id, built)
-        for key in uploaded:
-            store.delete_object(key)
-        return []
+    def put_lost_once(key, data, md5):
+        if is_part_key(key) and key not in lost:
+            lost.add(key)
+            return None
+        return real_put(key, data, md5)
 
-    monkeypatch.setattr(ComposedArtifacts, "stage", stage_then_lose)
+    monkeypatch.setattr(store, "put_bytes", put_lost_once)
     _edit(aid, [{"op": "set_text", "block_id": "b3", "text": "Eleven weeks."}], key="lost")
 
     loaded = ComposedArtifacts(_service()).load(aid, 2)

@@ -364,8 +364,15 @@ def set_look_lock(body: LockRequest, ctx: Any = Depends(_require_owner), svc: An
 
     user, pub, level = ctx
     try:
-        return ComposedArtifacts(svc).set_lock(
+        result = ComposedArtifacts(svc).set_lock(
             actor=_actor(user, level=level), artifact_id=pub["id"], locked=body.locked
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc
+    log_safe(
+        user_id=human_id(user),
+        action="artifact.look_lock.set",
+        resource=pub["id"],
+        params={"locked": result["locked"], "version": result.get("version")},
+    )
+    return result
