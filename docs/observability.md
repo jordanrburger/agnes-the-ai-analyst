@@ -1483,6 +1483,8 @@ replacement.
   mapping the Prometheus name to the Datadog name without the `agnes.`
   namespace, for example
   `{"agnes_jobs_oldest_queued_age_seconds":"jobs.oldest_queued_age_seconds"}`.
+  A counter's key drops the `_total` suffix (`{"agnes_job_failures":"job.failures"}`
+  for `agnes_job_failures_total`); with the suffix the counter is not selected.
   Never a regex or `.*`: whatever is not on a list stays local, which is what
   bounds the custom-metric count. Use a new check instance only when the
   series needs different options than the existing ones.

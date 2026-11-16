@@ -358,7 +358,9 @@ def test_no_compose_file_sets_an_autodiscovery_log_label():
 def _openmetrics_instances(service: dict) -> list[dict]:
     raw = (service.get("labels") or {}).get("com.datadoghq.ad.checks")
     assert raw, "no com.datadoghq.ad.checks label"
-    return json.loads(raw)["openmetrics"]["instances"]
+    instances = json.loads(raw)["openmetrics"]["instances"]
+    assert isinstance(instances, list) and instances, "the check has no instance"
+    return instances
 
 
 _COMPOSE_SERVICES = yaml.safe_load((REPO / "docker-compose.yml").read_text())["services"]
