@@ -594,26 +594,33 @@ def test_a_final_value_wins_and_a_draft_only_value_is_left_out_unless_asked(repo
     assert (sources["value"], sources["provisional"]) == (1, 0)
 
 
-def test_a_draft_only_far_value_is_provisional_and_a_final_row_attribute_wins(repo, seed, monkeypatch):
+def test_draft_only_far_values_and_second_hops_are_provisional_and_row_attributes_agree(repo, seed, monkeypatch):
     monkeypatch.setattr("src.graph_document_status.enabled", lambda: True)
     world = _second_hop_world(seed)
     draft_client = seed.node("client", corpus=None)
     seed.claim(COL_A, draft_client, document_status="Draft", revenue=70)
     seed.edge(world.engagements[3], draft_client, "for_client")
     seed.claim(COL_A, world.engagements[1], document_status="draft", outcome="won")
+    seed.claim(COL_A, world.engagements[1], price="20")
+    drafted_hop = seed.node("engagement", price=50, outcome="lost")
+    seed.edge(drafted_hop, world.offering, "delivers")
+    seed.edge(drafted_hop, seed.node("client", revenue=75), "for_client", document_status="draft")
+    seed.edge(world.engagements[1], seed.node("client", revenue=75), "for_client", document_status="draft")
     in_range = (
         RangeFilter(AttributeRef("revenue", "far"), "gte", 50),
         RangeFilter(AttributeRef("revenue", "far"), "lt", 100),
     )
-    spec = _via_spec(world, filters=in_range, row_attributes=("outcome",))
+    spec = _via_spec(world, filters=in_range, row_attributes=("outcome", "price"))
 
     left_out = repo.aggregate(_scope(COL_A), spec)
     included = repo.aggregate(_scope(COL_A), AggregateSpec(**{**spec.__dict__, "include_provisional": True}))
 
-    assert (left_out["value"], left_out["counted"], left_out["provisional"]) == (2, 2, 1)
+    assert (left_out["value"], left_out["counted"], left_out["provisional"]) == (2, 2, 2)
     assert {row["id"]: row["attributes"] for row in left_out["rows"]} == {
-        world.engagements[1]: {"outcome": "lost"},
-        world.engagements[2]: {"outcome": "lost"},
+        world.engagements[1]: {"outcome": "lost", "price": 20},
+        world.engagements[2]: {"outcome": "lost", "price": 30},
     }
-    assert (included["value"], included["provisional"]) == (3, 1)
-    assert [row["id"] for row in included["rows"] if row.get("provisional")] == [world.engagements[3]]
+    assert (included["value"], included["provisional"]) == (4, 2)
+    assert sorted(row["id"] for row in included["rows"] if row.get("provisional")) == sorted(
+        [world.engagements[3], drafted_hop]
+    )

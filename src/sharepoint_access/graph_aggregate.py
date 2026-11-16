@@ -316,12 +316,7 @@ class _Builder:
         status_column = ", provisional" if self.status_on else ""
         self.ctes.append(
             f"""{alias}_parsed AS MATERIALIZED (
-                SELECT subject_id, val{status_column},
-                       CASE
-                         WHEN jsonb_typeof(val) = 'number' THEN (val #>> ARRAY[]::text[])::numeric
-                         WHEN jsonb_typeof(val) = 'string' AND (val #>> ARRAY[]::text[]) ~ '{PLAIN_NUMBER}'
-                           THEN (val #>> ARRAY[]::text[])::numeric
-                       END AS num
+                SELECT subject_id, val{status_column}, {_numeric_sql("val")} AS num
                 FROM {alias}_claims
             )"""
         )
@@ -343,8 +338,8 @@ class _Builder:
         self.ctes.append(
             f"""{alias} AS MATERIALIZED (
                 SELECT subject_id,
-                       COUNT(DISTINCT COALESCE(trim_scale(num)::text, val #>> ARRAY[]::text[])) AS n,
-                       MIN(COALESCE(trim_scale(num)::text, val #>> ARRAY[]::text[])) AS canon,
+                       COUNT(DISTINCT {_canonical_sql("val", "num")}) AS n,
+                       MIN({_canonical_sql("val", "num")}) AS canon,
                        MIN(num) AS num{status_aggregate}
                 FROM {values}
                 GROUP BY subject_id
@@ -499,8 +494,9 @@ class _Builder:
             self.ctes.append(
                 f"""ra{index} AS MATERIALIZED (
                     SELECT subject_id,
-                           CASE WHEN COUNT(DISTINCT val) > 1 THEN jsonb_build_object('conflicted', TRUE)
-                                ELSE (array_agg(val))[1] END AS val
+                           CASE WHEN COUNT(DISTINCT {_canonical_sql("val")}) > 1
+                                THEN jsonb_build_object('conflicted', TRUE)
+                                ELSE (array_agg(val ORDER BY jsonb_typeof(val) = 'number' DESC))[1] END AS val
                     FROM {values} GROUP BY subject_id
                 )"""
             )
@@ -538,6 +534,22 @@ class _Builder:
         )
         self.joins.append(f"LEFT JOIN presence ON presence.subject_id = p.{column}")
         self.provisional.append("COALESCE(presence.provisional, FALSE)")
+        if self.spec.via is None:
+            return
+        via_claims = self.scope.attribute_claims(
+            kind="edge",
+            subjects="SELECT DISTINCT via_id AS subject_id FROM population WHERE via_id IS NOT NULL",
+            attr_bind=None,
+            period_clause="",
+            provisional=graph_document_status.provisional_sql("c"),
+        )
+        self.params.update(via_claims.params)
+        self.ctes.append(
+            f"via_presence AS MATERIALIZED (SELECT subject_id, bool_and(provisional) AS provisional "
+            f"FROM ({via_claims}) vc GROUP BY subject_id)"
+        )
+        self.joins.append("LEFT JOIN via_presence ON via_presence.subject_id = p.via_id")
+        self.provisional.append("COALESCE(via_presence.provisional, FALSE)")
 
     def build(self, edge_gate: Callable[..., Sql]) -> sa.TextClause:
         spec = self.spec
@@ -683,6 +695,18 @@ class _Builder:
               (SELECT COALESCE(jsonb_agg({row_json} ORDER BY rp.unit, rp.grp IS NOT NULL, COALESCE(rp.grp, '')), '[]'::jsonb) FROM row_page rp) AS rows
             """
         )
+
+
+def _numeric_sql(val: str) -> str:
+    text = f"({val} #>> ARRAY[]::text[])"
+    return (
+        f"CASE WHEN jsonb_typeof({val}) = 'number' THEN {text}::numeric "
+        f"WHEN jsonb_typeof({val}) = 'string' AND {text} ~ '{PLAIN_NUMBER}' THEN {text}::numeric END"
+    )
+
+
+def _canonical_sql(val: str, num: str | None = None) -> str:
+    return f"COALESCE(trim_scale({num or _numeric_sql(val)})::text, {val} #>> ARRAY[]::text[])"
 
 
 def _metric_sql(metric: str) -> str:

@@ -715,13 +715,17 @@ def _probe_second_hop(client, p, entry: dict, subject_id: str, may_exist: bool, 
         return
     edges = [edge for edge in body.get("edges") or [] if isinstance(edge, dict)]
     first = [edge for edge in edges if edge.get("type") == edge_type]
-    via = [edge for edge in edges if edge.get("type") == via_type and edge.get("type") != edge_type]
+    via = [edge for edge in edges if edge.get("type") == via_type]
     listed = set()
     for edge in first:
         near = edge.get(side)
         for hop in via:
-            if near in (hop.get("src"), hop.get("dst")):
-                listed.add((str(edge.get("id")), str(hop.get("dst") if hop.get("src") == near else hop.get("src"))))
+            if hop.get("id") == edge.get("id"):
+                continue
+            if hop.get("src") == near:
+                listed.add((str(edge.get("id")), str(hop.get("dst"))))
+            elif hop.get("dst") == near:
+                listed.add((str(edge.get("id")), str(hop.get("src"))))
     request = {
         "metric": "count",
         "edge_type": edge_type,
