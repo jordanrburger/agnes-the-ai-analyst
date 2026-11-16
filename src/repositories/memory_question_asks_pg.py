@@ -129,29 +129,6 @@ class MemoryQuestionAsksPgRepository:
             "open": found.get("open", 0),
         }
 
-    def outcome_counts_since(self, since: datetime, *, channel: str) -> dict[str, int]:
-        t = self._table
-        stmt = (
-            sa.select(t.c.outcome, sa.func.count())
-            .where(t.c.asked_at >= since, t.c.channel == channel)
-            .group_by(t.c.outcome)
-        )
-        with self._engine.connect() as conn:
-            found = {k: int(n) for k, n in conn.execute(stmt)}
-        counts = {outcome: found.get(outcome, 0) for outcome in ASK_OUTCOMES}
-        return {"asked": sum(found.values()), **counts, "unanswered": found.get(None, 0) + counts["expired"]}
-
-    def expire_before(self, cutoff: datetime, *, channel: str) -> list[dict[str, Any]]:
-        t = self._table
-        stmt = (
-            sa.update(t)
-            .where(t.c.channel == channel, t.c.outcome.is_(None), t.c.asked_at < cutoff)
-            .values(outcome="expired", outcome_at=sa.func.now())
-            .returning(*t.c)
-        )
-        with self._engine.begin() as conn:
-            return [dict(r._mapping) for r in conn.execute(stmt)]
-
     def open_question_keys(self, *, channel: str) -> list[str]:
         t = self._table
         stmt = sa.select(t.c.question_key).where(t.c.channel == channel, t.c.outcome.is_(None)).distinct()

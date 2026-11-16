@@ -166,7 +166,7 @@ def test_a_question_the_screen_holds_back_is_never_asked(ask_world, monkeypatch)
     from src.corporate_memory import question_asks, question_inbox
 
     _signal(NRR, "asker", "c1")
-    monkeypatch.setattr(question_asks, "screen", lambda question: question.subject != NRR)
+    monkeypatch.setattr(question_asks, "question_is_offerable", lambda question, people=None: question.subject != NRR)
     assert question_inbox.run_asks()["asked"] == 0
     assert _open_asks(ask_world) == []
 

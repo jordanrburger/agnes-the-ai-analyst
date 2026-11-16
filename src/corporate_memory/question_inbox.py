@@ -85,7 +85,9 @@ class RoutingContext:
         if user is None:
             return False
         if user_id not in self.eligible:
-            self.eligible[user_id] = frozenset(q.question_id for q in eligible_for(user, now=now, questions=self.groups))
+            self.eligible[user_id] = frozenset(
+                q.question_id for q in eligible_for(user, now=now, questions=self.groups)
+            )
         return question.question_id in self.eligible[user_id]
 
     def asked(self, user_id: str) -> None:
@@ -326,4 +328,4 @@ def my_asks(user_id: str) -> list[dict[str, Any]]:
 def health(*, since: datetime) -> dict[str, int] | None:
     if not asks_on():
         return None
-    return memory_question_asks_repo().outcome_counts_since(since, channel=INBOX)
+    return memory_question_asks_repo().counts_since(since, channel=INBOX)
