@@ -19,6 +19,7 @@ from src.models.agent_exchanges import AgentChannel, AgentExchange, AgentExchang
 from src.models.agent_handoffs import AgentHandoff, AgentHandoffPermission
 from src.models.agent_execution_profiles import AgentExecutionProfile
 from src.models.computers import Computer, ComputerAssignment, ComputerLogin, ComputerRecording
+from src.models.render import RenderEvidence, RenderJob
 from src.models.agent_avatars import AgentAvatar
 from src.models.agent_instruction_revisions import AgentInstructionRevision
 from src.models.agent_pauses import AgentPause
@@ -453,6 +454,8 @@ __all__ = [
     "ComputerAssignment",
     "ComputerLogin",
     "ComputerRecording",
+    "RenderEvidence",
+    "RenderJob",
     "AgentContact",
     "AgentAvatar",
     "AgentPause",

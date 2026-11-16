@@ -1095,6 +1095,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "my_schedule_delete",
     "my_task_start",
     "create_agent_from_conversation",
+    "agent_creation_undo",
     "agent_settings_update",
     "agent_settings_undo",
     "agent_settings_get",
@@ -1605,6 +1606,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "artifact_page_convert_media",
     "artifact_edit",
     "artifact_outline",
+    "artifact_render",
     "artifact_sheet_create",
     "artifact_sheet_read",
     "artifact_sheet_write",
@@ -1963,6 +1965,7 @@ AGENT_PROFILE_TOOL_NAMES: frozenset[str] = frozenset(
         # Same router gate: `/api/agents/*` carries require_agent_profiles_enabled.
         "agent_builder_propose",
         "agent_schedule_propose",
+        "agent_creation_undo",
         "agent_settings_update",
         "agent_settings_undo",
         "agent_settings_get",
@@ -2643,6 +2646,14 @@ def feature_hidden_tool_names() -> frozenset[str]:
     if not artifact_edit_on:
         hidden |= {"artifact_edit", "artifact_outline"}
     try:
+        from app.render.settings import enabled as render_enabled
+
+        render_on = bool(render_enabled())
+    except Exception:  # noqa: BLE001
+        render_on = False
+    if not render_on:
+        hidden.add("artifact_render")
+    try:
         sheets_on = artifacts_on and bool(switch_value("artifact_sheets"))
     except Exception:  # noqa: BLE001
         sheets_on = False
@@ -2715,6 +2726,7 @@ def feature_hidden_tool_names() -> frozenset[str]:
         hidden.update(
             (
                 "create_agent_from_conversation",
+                "agent_creation_undo",
                 "agent_settings_update",
                 "agent_settings_undo",
                 "agent_settings_get",
@@ -5332,6 +5344,21 @@ def register_foundation_tools(
                     denied[key] = detail[key]
         return denied
 
+    @tool(read_only=False, destructive=True)
+    async def agent_creation_undo(agent_id: str) -> dict:
+        """Take back an agent you made in this chat (the `agent_id` that `create_agent_from_conversation` returned), when the person asks to undo the creation: the agent is deleted. It works for 24 hours after the creation, only for an agent this chat's agent made (`creation_not_undoable` otherwise), and only while nobody has written to the new agent, it sits in no channel, it has no computer and it has not run. `agent_in_use` means it was used; tell the person they can delete it on the agent's page instead of retrying. Works only in the person's own live turn in a chat with their own agent. Runs without a prompt.
+
+        Mirrors ``POST /api/v1/conversational-agents/{agent_id}/undo-in-chat``.
+        """
+        status, data = await _wallet_call(
+            "POST", f"/api/v1/conversational-agents/{_path_segment(agent_id)}/undo-in-chat", json_body={}
+        )
+        if status == 200:
+            return {"status": "undone", **data}
+        detail = data.get("detail") if isinstance(data, dict) else None
+        reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
+        return {"status": "denied", "reason": reason or f"http_{status}", "detail": detail}
+
     @tool(read_only=False, idempotent=True)
     async def create_agent_from_conversation(
         key: str,
@@ -5399,6 +5426,7 @@ def register_foundation_tools(
             return {
                 "status": "created" if data.get("created") else "existing",
                 **created,
+                **({"undo_available": True} if data.get("created") else {}),
                 "link": f"[{_markdown_label(str(data.get('name') or ''))}]({target})",
             }
         detail = data.get("detail") if isinstance(data, dict) else None
@@ -8899,6 +8927,10 @@ def register_foundation_tools(
         when the oldest of them last received an event. Both are null while the
         analyst corpus is off or the backend is not Postgres. A count that
         keeps growing between runs means the schedule does not keep up.
+        ``skipped_unchanged_7d`` counts session revisions recorded in the last
+        7 days with no AI call because they render the same prompt as the
+        analysed one, and ``last_skip_at`` is the newest such skip in that
+        window; both are null while the analyst corpus is off.
 
         Reads ``GET /api/admin/session-analysis/status``; mirrors ``agnes
         admin session-analysis status``. No conversation content. Listed only
@@ -17394,6 +17426,72 @@ def register_foundation_tools(
             params={"limit": limit, **({"cursor": cursor} if cursor else {})},
         )
         return _artifact_page_data(body)
+
+    @tool(read_only=False, open_world=True, title="Create A Browser Render Of A Page")
+    async def artifact_render(
+        artifact_id: str | None = None,
+        version: int | None = None,
+        url: str | None = None,
+        viewports: list[str] | None = None,
+        wait_ms: int | None = None,
+        color_scheme: Literal["light", "dark"] | None = None,
+        full_page: bool = False,
+    ) -> list[Any]:
+        """Open an artifact version or a URL in a headless browser and return screenshots plus what went wrong while it loaded.
+
+        Give artifact_id (version defaults to the newest live version) or url,
+        not both. viewports: desktop, tablet, phone or WIDTHxHEIGHT, at most
+        three (default desktop and phone). An artifact version opens with your
+        own read access only; a URL opens with no Agnes credentials through
+        the instance's sandbox egress rules, so internal addresses, cloud
+        metadata and hosts outside the allowlist are refused. Returns a JSON
+        summary (status, outcome rendered or errors_found, per viewport:
+        console errors, uncaught exceptions, failed requests, final URL,
+        ready or timed_out, horizontal overflow, text length, the version
+        hash) followed by one PNG per viewport. status failed with an error
+        means the render itself did not run (browser unavailable, timeout,
+        queue full); it says nothing about the page. Look at the screenshots
+        before you say the page is done and quote the findings; a screenshot
+        helps find defects, it does not prove the page looks right.
+        Mirrors POST /api/render-jobs and GET /api/render-jobs/{id}.
+        """
+        import mcp.types as mcp_types
+
+        body: dict[str, Any] = {"full_page": bool(full_page)}
+        if artifact_id:
+            body["artifact_id"] = _artifact_ref_as_given(artifact_id)
+        if version is not None:
+            body["version"] = version
+        if url:
+            body["url"] = url
+        if viewports:
+            body["viewports"] = viewports
+        if wait_ms is not None:
+            body["wait_ms"] = wait_ms
+        if color_scheme:
+            body["color_scheme"] = color_scheme
+        job = await _artifact_call("post", "/api/render-jobs", json=body)
+        job_path = f"/api/render-jobs/{_path_segment(str(job['id']))}"
+        loop = asyncio.get_running_loop()
+        give_up = loop.time() + 240
+        while job.get("status") in ("queued", "running") and loop.time() < give_up:
+            await asyncio.sleep(1.5)
+            job = await _artifact_call("get", job_path)
+        content: list[Any] = [mcp_types.TextContent(type="text", text=json.dumps({**job, "source": "server"}))]
+        async with _self_call_client() as c:
+            for item in job.get("viewports") or []:
+                shot = item.get("screenshot") if isinstance(item, dict) else None
+                if not isinstance(shot, dict) or not shot.get("url"):
+                    continue
+                r = await c.get(f"{base_url}{shot['url']}", headers=headers_fn(), timeout=30)
+                if r.status_code != 200:
+                    continue
+                content.append(
+                    mcp_types.ImageContent(
+                        type="image", data=base64.b64encode(r.content).decode("ascii"), mime_type="image/png"
+                    )
+                )
+        return content
 
     @tool(read_only=False, title="Link Related Artifact")
     async def artifact_link_add(artifact_id: str, target: str) -> dict:

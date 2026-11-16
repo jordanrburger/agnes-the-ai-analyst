@@ -302,6 +302,7 @@ _ARTIFACT_REFS: tuple[Ref, ...] = (
     *_moves("data_app_path_usage_days", "user_id"),
     *_moves("data_app_tables", "created_by"),
     *_moves("data_app_usage_days", "user_id"),
+    *_moves("render_jobs", "user_id"),
 )
 
 _KNOWLEDGE_REFS: tuple[Ref, ...] = (

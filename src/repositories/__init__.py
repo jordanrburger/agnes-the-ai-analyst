@@ -389,6 +389,7 @@ __all__ = [
     # Per-agent execution profiles (0151_agent_execution_profiles) — Postgres-only
     "agent_execution_profiles_repo",
     "computers_repo",
+    "render_jobs_repo",
     "computer_logins_repo",
     "computer_recordings_repo",
     "agent_pauses_repo",
@@ -1497,6 +1498,7 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
         PG: ("src.repositories.agent_execution_profiles_pg", "AgentExecutionProfilesPgRepository"),
     },
     "computers": {PG: ("src.repositories.computers_pg", "ComputersPgRepository")},
+    "render_jobs": {PG: ("src.repositories.render_jobs_pg", "RenderJobsPgRepository")},
     "computer_logins": {PG: ("src.repositories.computer_logins_pg", "ComputerLoginsPgRepository")},
     "computer_recordings": {PG: ("src.repositories.computer_recordings_pg", "ComputerRecordingsPgRepository")},
     # Credentials an agent holds in its own right (0148_agent_credentials) —
@@ -2800,6 +2802,10 @@ def agent_execution_profiles_repo() -> Any:
 
 def computers_repo() -> Any:
     return _build("computers")
+
+
+def render_jobs_repo() -> Any:
+    return _build("render_jobs")
 
 
 def computer_logins_repo() -> Any:

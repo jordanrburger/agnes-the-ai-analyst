@@ -335,6 +335,10 @@ apiArtifacts -> wkArtifactsJobs "Suggests a summary on request, sends the teleme
 apiArtifacts -> coordination "One-time reader embed and editor preview codes and per-user rate windows" "in-process or Redis"
 apiArtifacts -> apiAccess "Owner and admin checks under the Reader, Commenter and Editor role model" "in-process"
 
+apiRender -> appsRunner "Builds the render image and runs one render job" "HTTP"
+apiRender -> appState "Render jobs, findings and screenshots" "SQL"
+apiRender -> coordination "Stores single-use render grants" "in-process or Redis"
+apiArtifactsReader -> apiRender "Redeems a render grant and holds a render-bound asset token only while the job runs" "in-process"
 apiArtifactsReader -> apiArtifactsService "Audience, secrets and the design kit; renders a working-copy preview with the one Markdown render function that publishing uses, including the pinned design system's colours and bundled fonts" "in-process"
 apiArtifactsReader -> apiArtifactsLiveData "Serves live data and queues a refresh" "in-process"
 apiArtifactsReader -> apiArtifactKnowledgeSpaces "Reads current curation and bounded hierarchy snapshots using reader-host authority; locked member metadata never grants body or descendant access" "in-process"

@@ -22,7 +22,8 @@
     "0565_access_policy_writers",
     "0566_monitored_indicators",
     "0567_artifact_text_edits",
-    "0568_artifact_edit_details"
+    "0568_artifact_edit_details",
+    "0569_render_jobs"
   ],
-  "stamp": "0569_account_merges"
+  "stamp": "0570_account_merges"
 }
