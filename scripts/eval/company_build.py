@@ -905,7 +905,7 @@ def graph_counts(driver: Any) -> dict[str, dict[str, int]]:
 
 
 def build_digest(build: SavedBuild) -> str:
-    digest = hashlib.sha256(build.ontology_text.encode("utf-8"))
+    digest = hashlib.sha256()
     for row in build.extracted:
         digest.update(json.dumps(row, sort_keys=True).encode("utf-8"))
     return digest.hexdigest()
@@ -917,6 +917,7 @@ def record_load(driver: Any, build: SavedBuild, merged_away: Mapping[str, int] |
         return
     report = {
         "build": build_digest(build),
+        "ontology_sha256": hashlib.sha256(build.ontology_text.encode("utf-8")).hexdigest(),
         "merged_away": dict(merged_away or {}),
         "attached": attached,
         "graph": graph_counts(driver),
