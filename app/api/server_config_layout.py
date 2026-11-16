@@ -3943,9 +3943,9 @@ FIELDS: dict[str, _Field] = {
         "group": "Edge identity",
         "tier": "advanced",
         "control": "chips",
-        "help": "Tools the agent may list and call. With “Same tools as any MCP connection” on, every tool "
-        "on the list is served and an empty list allows every tool the person may use. Off, only read-only "
-        "tools on the list are served and an empty list serves none.",
+        "help": "Tools the agent may list and call. Every tool on the list is served, and an empty list allows "
+        "every tool the person may use. With “Same tools as any MCP connection” off, only read-only tools on "
+        "the list are served and an empty list serves none.",
     },
     "instance.theme": {
         "label": "Colours",

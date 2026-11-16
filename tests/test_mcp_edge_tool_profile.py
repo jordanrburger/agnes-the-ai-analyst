@@ -69,6 +69,11 @@ def edge_config(monkeypatch):
     monkeypatch.setattr(edge, "load", lambda: cfg)
 
 
+@pytest.fixture(autouse=True)
+def _restricted_profile(monkeypatch):
+    monkeypatch.setattr(edge, "full_tools", lambda: False)
+
+
 def _rows():
     rows, _ = audit_repo().query(action="mcp.tool_call", user_id=USER, limit=20)
     return rows
