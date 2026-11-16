@@ -602,6 +602,8 @@ def test_draft_only_far_values_and_second_hops_are_provisional_and_row_attribute
     seed.edge(world.engagements[3], draft_client, "for_client")
     seed.claim(COL_A, world.engagements[1], document_status="draft", outcome="won")
     seed.claim(COL_A, world.engagements[1], price="20")
+    seed.claim(COL_A, world.engagements[2], won=True)
+    seed.claim(COL_A, world.engagements[2], won="true")
     drafted_hop = seed.node("engagement", price=50, outcome="lost")
     seed.edge(drafted_hop, world.offering, "delivers")
     seed.edge(drafted_hop, seed.node("client", revenue=75), "for_client", document_status="draft")
@@ -610,7 +612,7 @@ def test_draft_only_far_values_and_second_hops_are_provisional_and_row_attribute
         RangeFilter(AttributeRef("revenue", "far"), "gte", 50),
         RangeFilter(AttributeRef("revenue", "far"), "lt", 100),
     )
-    spec = _via_spec(world, filters=in_range, row_attributes=("outcome", "price"))
+    spec = _via_spec(world, filters=in_range, row_attributes=("outcome", "price", "won"))
 
     left_out = repo.aggregate(_scope(COL_A), spec)
     included = repo.aggregate(_scope(COL_A), AggregateSpec(**{**spec.__dict__, "include_provisional": True}))
@@ -618,7 +620,7 @@ def test_draft_only_far_values_and_second_hops_are_provisional_and_row_attribute
     assert (left_out["value"], left_out["counted"], left_out["provisional"]) == (2, 2, 2)
     assert {row["id"]: row["attributes"] for row in left_out["rows"]} == {
         world.engagements[1]: {"outcome": "lost", "price": 20},
-        world.engagements[2]: {"outcome": "lost", "price": 30},
+        world.engagements[2]: {"outcome": "lost", "price": 30, "won": {"conflicted": True}},
     }
     assert (included["value"], included["provisional"]) == (4, 2)
     assert sorted(row["id"] for row in included["rows"] if row.get("provisional")) == sorted(

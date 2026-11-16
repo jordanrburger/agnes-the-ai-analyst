@@ -494,7 +494,7 @@ class _Builder:
             self.ctes.append(
                 f"""ra{index} AS MATERIALIZED (
                     SELECT subject_id,
-                           CASE WHEN COUNT(DISTINCT {_canonical_sql("val")}) > 1
+                           CASE WHEN COUNT(DISTINCT COALESCE(trim_scale({_numeric_sql("val")})::text, val::text)) > 1
                                 THEN jsonb_build_object('conflicted', TRUE)
                                 ELSE (array_agg(val ORDER BY jsonb_typeof(val) = 'number' DESC))[1] END AS val
                     FROM {values} GROUP BY subject_id
@@ -705,8 +705,8 @@ def _numeric_sql(val: str) -> str:
     )
 
 
-def _canonical_sql(val: str, num: str | None = None) -> str:
-    return f"COALESCE(trim_scale({num or _numeric_sql(val)})::text, {val} #>> ARRAY[]::text[])"
+def _canonical_sql(val: str, num: str) -> str:
+    return f"COALESCE(trim_scale({num})::text, {val} #>> ARRAY[]::text[])"
 
 
 def _metric_sql(metric: str) -> str:
