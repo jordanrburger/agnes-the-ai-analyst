@@ -1129,7 +1129,7 @@ function CardMeta({ parts }: { parts: { key: string; node: ReactNode }[] }) {
   )
 }
 
-function SearchSnippet({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
+function SearchSnippet({ row }: { row: ArtifactRowData }) {
   if (!row.search_snippet) return null
   return <SummaryLine row={row} summary search compact withFacts={false} />
 }
@@ -1251,7 +1251,7 @@ function CoverCard({
         )}
         <CardFacts row={row} ctx={ctx} />
         <WhereLine row={row} ctx={ctx} />
-        <SearchSnippet row={row} ctx={ctx} />
+        <SearchSnippet row={row} />
         {tagged && <CardTags row={row} ctx={ctx} limit={3} />}
         {flags.length > 0 && <span className="artifact-card__marks">{flags}</span>}
       </div>
