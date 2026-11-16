@@ -1660,6 +1660,8 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "artifact_decision_delete",
     "artifact_decision_suggest",
     "workflow_dsl",
+    "workflow_templates",
+    "workflow_template_get",
     "workflow_validate",
     "workflow_import_bpmn",
     "workflow_list",
@@ -2135,6 +2137,8 @@ DECISION_TOOL_NAMES: frozenset[str] = frozenset(
 WORKFLOW_TOOL_NAMES: frozenset[str] = frozenset(
     {
         "workflow_dsl",
+        "workflow_templates",
+        "workflow_template_get",
         "workflow_validate",
         "workflow_import_bpmn",
         "workflow_list",
@@ -19596,6 +19600,39 @@ def register_foundation_tools(
         "inputs", "fingerprint", ...}]}``. Mirrors ``GET /api/workflows/dsl`` and ``agnes workflow dsl``.
         """
         return await _artifact_call("get", "/api/workflows/dsl")
+
+    @tool(read_only=True, title="List Workflow Templates")
+    async def workflow_templates(department: str | None = None) -> dict:
+        """List the curated workflow templates, grouped by department, to start a new workflow from.
+
+        A template is inspiration: pick the one closest to the person's process, read it with
+        ``workflow_template_get`` and adapt it (bindings, queries, approvals, schedule, budgets) before
+        validating and saving. A template whose ``available`` is false uses an action or feature that is
+        off on this instance (``missing`` names the actions).
+
+        Args:
+            department: Only this department's templates (for example ``Finance``).
+
+        Returns ``{"templates": [{"id", "title", "department", "summary", "actions", "missing",
+        "available"}], "departments"}``. Mirrors ``GET /api/workflows/templates`` and ``agnes workflow templates``.
+        """
+        query = urlencode({"department": department}) if department else ""
+        return await _artifact_call("get", "/api/workflows/templates" + (f"?{query}" if query else ""))
+
+    @tool(read_only=True, title="Read A Workflow Template")
+    async def workflow_template_get(template_id: str) -> dict:
+        """Read one curated workflow template: what it does and its definition, as data and as YAML.
+
+        Nothing is saved. The definition holds placeholder bindings (``your-...``, ``example.com``) and
+        placeholder tables in its queries; replace every one with the person's own before validating.
+
+        Args:
+            template_id: The template's ``id`` from ``workflow_templates``.
+
+        Returns the template's fields plus ``definition`` and ``yaml``. Mirrors
+        ``GET /api/workflows/templates/{template_id}`` and ``agnes workflow template``.
+        """
+        return await _artifact_call("get", f"/api/workflows/templates/{_path_segment(template_id)}")
 
     @tool(read_only=True, title="Check A Workflow Definition")
     async def workflow_validate(definition: dict[str, Any] | None = None, yaml: str | None = None) -> dict:

@@ -135,6 +135,21 @@ hand-off and a borrowed reviewer agent (`owner:` binding), a `human` step,
 `by` dedupes each item of the list it is given; it keys on the whole item, so
 it drops comments that are unchanged and treats an edited comment as new.
 
+## Start from a template
+
+Agnes ships a gallery of curated templates by department (finance, sales,
+customer support and success, marketing, engineering, people, IT), in this
+skill's `templates/` folder. `workflow_templates` lists them;
+`workflow_template_get` returns one with its definition. When the person
+names a template (the gallery's message carries its id), or when one is close
+to the process they describe, read it, say which template you start from and
+adapt it to their case: replace every placeholder binding (`your-...`,
+`example.com`) and placeholder table with theirs, change the schedule, steps,
+approvals and budgets to what they tell you, and drop what they do not need.
+A template is inspiration, not a contract: interview as for any new workflow.
+A template whose `available` is false uses an action this instance does not
+offer (`missing`): say so and build the closest workflow you can.
+
 ## Validate until clean
 
 1. Call `workflow_validate` with the definition (`yaml` for text).

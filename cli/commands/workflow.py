@@ -80,6 +80,51 @@ def workflow_dsl(
     typer.echo("The full JSON Schema: agnes workflow dsl --json")
 
 
+@workflow_app.command("templates", rich_help_panel="Write")
+def workflow_templates(
+    department: str | None = typer.Option(None, "--department", help="Only this department's templates."),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """List the curated workflow templates by department: starting points to adapt to your case."""
+    resp = api_get("/api/workflows/templates", params={"department": department} if department else None)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    if not body["templates"]:
+        typer.echo("No templates.")
+        return
+    for name in body["departments"]:
+        typer.echo(name)
+        for template in (t for t in body["templates"] if t["department"] == name):
+            needs = "" if template["available"] else f"  (not turned on here: {', '.join(template['missing'])})"
+            typer.echo(f"  {template['id']}  {template['title']}{needs}")
+    typer.echo("Read one: agnes workflow template <id>")
+
+
+@workflow_app.command("template", rich_help_panel="Write")
+def workflow_template(
+    template_id: str = typer.Argument(..., metavar="TEMPLATE"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Show one workflow template: what it does and its definition as YAML. Nothing is saved."""
+    resp = api_get(f"/api/workflows/templates/{quote(template_id, safe='')}")
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    typer.echo(f"{body['title']} ({body['department']})")
+    typer.echo(body["summary"])
+    if not body["available"]:
+        typer.echo(f"Not turned on here: {', '.join(body['missing'])}")
+    typer.echo("")
+    typer.echo(body["yaml"].rstrip())
+
+
 @workflow_app.command("validate", rich_help_panel="Write")
 def workflow_validate(
     file: str = _FILE,

@@ -279,6 +279,51 @@ def get_dsl(
     return workflows.dsl_description()
 
 
+class WorkflowTemplateOut(BaseModel):
+    id: str
+    title: str
+    department: str
+    summary: str
+    actions: list[str] = Field(description="The actions the template uses, by their contract titles.")
+    missing: list[str] = Field(description="The actions and workflow features it uses that are off on this instance.")
+    available: bool = Field(description="True when nothing it uses is off here.")
+
+
+class WorkflowTemplateListOut(BaseModel):
+    templates: list[WorkflowTemplateOut]
+    departments: list[str]
+
+
+class WorkflowTemplateDetailOut(WorkflowTemplateOut):
+    definition: dict[str, Any]
+    yaml: str
+
+
+@router.get("/templates", response_model=WorkflowTemplateListOut)
+def list_workflow_templates(
+    department: str | None = Query(default=None, max_length=100, description="Only this department's templates."),
+    user: Any = Depends(get_current_user),
+) -> dict:
+    """The curated workflow templates, grouped by department: starting points the designer adapts to a case."""
+    from src.workflows import templates
+
+    _require_authoring(user, instance=False)
+    rows = templates.list_templates(department)
+    return {"templates": rows, "departments": templates.departments_of(rows)}
+
+
+@router.get("/templates/{template_id}", response_model=WorkflowTemplateDetailOut)
+def get_workflow_template(template_id: str, user: Any = Depends(get_current_user)) -> dict:
+    """One curated workflow template with its definition, as data and as YAML. Nothing is saved."""
+    from src.workflows import templates
+
+    _require_authoring(user, instance=False)
+    found = templates.get_template(template_id)
+    if found is None:
+        raise HTTPException(status_code=404, detail={"error": "template_not_found"})
+    return found
+
+
 @router.post("/validate", response_model=ValidationOut)
 def validate_workflow(body: DefinitionBody, user: Any = Depends(get_current_user)) -> dict:
     """Check a definition without saving it. Returns every problem, each with a code and a path."""
