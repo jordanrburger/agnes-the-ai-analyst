@@ -70,7 +70,7 @@ describe('Up next order', () => {
       inbox('b', 'admin_queue', 'store_submissions'),
       inbox('c', 'admin_queue', 'proposals'),
     ])
-    expect(links.map((link) => link.label)).toEqual(['2 store submissions to review', 'c'])
+    expect(links.map((link) => link.key)).toEqual(['store_submissions', 'c'])
   })
 })
 
@@ -83,6 +83,6 @@ describe('Column order', () => {
       'done',
     ])
     expect(columnOrder(moved)).toEqual(['pickup', 'numbers', 'done'])
-    expect(moved.order).toContain('needs')
+    expect(moved.order).toEqual(['needs'])
   })
 })

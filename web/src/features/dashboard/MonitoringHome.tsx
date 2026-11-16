@@ -494,12 +494,14 @@ export function MonitoringHome({
       .sort()
       .at(-1),
     attention: (pin) =>
-      forPin(pin).some(
-        (entry) =>
-          entry.set.enabled !== false &&
-          !entry.set.evaluation?.outdated &&
-          assessmentFor(entry)?.status === 'attention',
-      ),
+      forPin(pin).some((entry) => {
+        if (entry.set.enabled === false || entry.set.evaluation?.outdated) return false
+        if (assessmentFor(entry)?.status !== 'attention') return false
+        const finding = brief.data?.findings.find(
+          (row) => row.indicator_id === entry.indicator.id && row.status === 'open',
+        )
+        return !finding || (!finding.acknowledged && !finding.snoozed)
+      }),
     describeFinding: (findingId) => {
       const finding = brief.data?.findings.find((row) => row.id === findingId)
       if (!finding) return undefined
@@ -658,7 +660,7 @@ export function MonitoringHome({
     ),
     search: query.numbers ?? '',
     onSearch: (value) => onQuery({ numbers: value || undefined, cursor: undefined }),
-    settled: brief.isSuccess,
+    settled: !brief.isPending,
   }
   const automaticSet =
     !!opened?.set.indicators?.length &&

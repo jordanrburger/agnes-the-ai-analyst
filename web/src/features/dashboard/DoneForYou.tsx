@@ -1,10 +1,12 @@
-import { AppLink, ListRow, StateView, Timestamp } from '../../patterns'
+import { AppLink, ListRow, Timestamp } from '../../patterns'
+import { SectionFailed } from '../../patterns/SectionEmpty'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { LandingList, LandingSection } from '../../patterns/LandingPage'
 import { keepAcronyms } from '../../patterns/titleText'
 import type { AgentIndexRow } from '../agents-list/model'
 import type { AgentResult, Loaded } from './api'
 import { reportHeadline } from './model'
+import { LoadingRows } from './YourDay'
 
 export const DONE_SHOWN = 3
 export const DONE_ID = 'home-done-for-you'
@@ -23,23 +25,29 @@ export function doneRows(results: AgentResult[]): AgentResult[] {
 export function DoneForYou({
   results,
   agents,
+  onRetry,
 }: {
   results: Loaded<AgentResult[]>
   agents: Loaded<AgentIndexRow[]>
+  onRetry?: () => void
 }) {
   const rows = doneRows(results ?? [])
   return (
     <LandingSection
       id={DONE_ID}
       title="Done for you"
-      aside={<AppLink href="/agents">All agents</AppLink>}
+      aside={
+        <AppLink href="/agents" className="landing-card__link">
+          All agents
+        </AppLink>
+      }
     >
       {results === undefined ? (
-        <StateView state="loading" message="Checking what your agents finished" />
+        <LoadingRows count={3} />
       ) : results === null ? (
-        <StateView state="empty" message="Your agents’ recent work couldn’t be loaded." />
+        <SectionFailed title="Your agents’ recent work couldn’t be loaded" onRetry={onRetry} />
       ) : rows.length === 0 ? (
-        <StateView state="empty" message="Your agents haven’t finished anything this week." />
+        <p className="landing-quiet tw:m-0">Your agents haven’t finished anything this week.</p>
       ) : (
         <LandingList label="Done for you">
           {rows.map(({ run, schedule }) => {

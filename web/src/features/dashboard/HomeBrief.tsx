@@ -77,9 +77,14 @@ export function HomeBrief({
   const pins = useQuery({ queryKey: PINS_KEY, queryFn: client.pins })
   const needs = home.needs.group
   const meetings = dayGroups(home.summary, layout)[0]
-  const { rows } = upNextRows({ needs, meetings, tasks: tasksGroup(home.summary), now })
+  const tasks = tasksGroup(home.summary)
+  const { rows } = upNextRows({ needs, meetings, tasks, now })
   const settled =
-    needs.state !== 'loading' && !pins.isPending && (!monitoring || monitoring.settled)
+    needs.state !== 'loading' &&
+    tasks.state !== 'loading' &&
+    meetings?.state !== 'loading' &&
+    !pins.isPending &&
+    (!monitoring || monitoring.settled)
   if (!settled)
     return (
       <div className="landing-hero__brief" aria-busy="true">
@@ -100,7 +105,7 @@ export function HomeBrief({
     flagged,
     tracked,
     upNext: rows.length,
-    calm: needs.state === 'ready',
+    calm: needs.state === 'ready' && tasks.state !== 'error' && meetings?.state !== 'error',
     meeting: next && start ? { title: next.title, at: clock(start) } : undefined,
     pinned: list.length,
   })
@@ -110,10 +115,11 @@ export function HomeBrief({
       <p className="landing-hero__brief-meta">
         {monitoring?.lastCheckedAt ? (
           <>
-            Agnes’s read, checked <Timestamp value={monitoring.lastCheckedAt} mode="relative" />
+            Agnes last checked your numbers{' '}
+            <Timestamp value={monitoring.lastCheckedAt} mode="relative" />
           </>
         ) : (
-          ' '
+          <>&nbsp;</>
         )}
       </p>
     </div>

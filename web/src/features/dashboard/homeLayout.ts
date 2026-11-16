@@ -9,6 +9,7 @@ export interface HomeLayout {
   sections: Partial<Record<HomeSection, boolean>>
   today: Partial<Record<string, boolean>>
   order?: HomeSection[]
+  column?: HomeSection[]
   widths?: Partial<Record<HomeSection, SectionWidth>>
 }
 
@@ -50,7 +51,7 @@ const DONE_SECTION = {
 }
 
 export function columnOrder(layout: HomeLayout): HomeSection[] {
-  const saved = (layout.order ?? []).filter(
+  const saved = (layout.column ?? []).filter(
     (key, index, all) => COLUMN_SECTIONS.includes(key) && all.indexOf(key) === index,
   )
   return COLUMN_SECTIONS.reduce<HomeSection[]>((order, key, index) => {
@@ -205,8 +206,7 @@ export function widened(layout: HomeLayout, key: HomeSection, width: SectionWidt
 
 export function columnReordered(layout: HomeLayout, shown: HomeSection[]): HomeLayout {
   const rest = columnOrder(layout).filter((key) => !shown.includes(key))
-  const classic = (layout.order ?? []).filter((key) => !COLUMN_SECTIONS.includes(key))
-  return { ...layout, order: [...shown, ...rest, ...classic] }
+  return { ...layout, column: [...shown, ...rest] }
 }
 
 export function reordered(layout: HomeLayout, shown: HomeSection[]): HomeLayout {
@@ -245,15 +245,17 @@ export function parseLayout(value: unknown): HomeLayout {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return DEFAULT_LAYOUT
   const parsed = value as Partial<HomeLayout>
   const order = Array.isArray(parsed.order)
-    ? parsed.order.filter(
-        (key): key is HomeSection => SECTION_KEYS.has(key) || key === DONE_SECTION.key,
-      )
+    ? parsed.order.filter((key): key is HomeSection => SECTION_KEYS.has(key))
+    : []
+  const column = Array.isArray(parsed.column)
+    ? parsed.column.filter((key): key is HomeSection => COLUMN_SECTIONS.includes(key))
     : []
   const widths = isWidths(parsed.widths) ? parsed.widths : {}
   return {
     sections: isFlags(parsed.sections) ? parsed.sections : {},
     today: isFlags(parsed.today) ? parsed.today : {},
     ...(order.length ? { order } : {}),
+    ...(column.length ? { column } : {}),
     ...(Object.keys(widths).length ? { widths } : {}),
   }
 }
@@ -402,10 +404,12 @@ function mergeFlags<T>(
 
 export function mergeLayout(base: HomeLayout, local: HomeLayout, server: HomeLayout): HomeLayout {
   const orderChanged = JSON.stringify(base.order ?? []) !== JSON.stringify(local.order ?? [])
+  const columnChanged = JSON.stringify(base.column ?? []) !== JSON.stringify(local.column ?? [])
   return parseLayout({
     sections: mergeFlags(base.sections, local.sections, server.sections),
     today: mergeFlags(base.today, local.today, server.today),
     order: orderChanged ? local.order : server.order,
+    column: columnChanged ? local.column : server.column,
     widths: mergeFlags(base.widths, local.widths, server.widths),
   })
 }

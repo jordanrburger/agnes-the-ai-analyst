@@ -231,7 +231,15 @@ export function NeedItemRow({
     return (
       <ListRow
         size="large"
-        mark={<IssueStage stage={item.stage} label={STAGE_WORD[item.stage]} />}
+        mark={
+          lines === 2 ? (
+            <span className="landing-day__mark-box">
+              <IssueStage stage={item.stage} label={STAGE_WORD[item.stage]} />
+            </span>
+          ) : (
+            <IssueStage stage={item.stage} label={STAGE_WORD[item.stage]} />
+          )
+        }
         title={item.title}
         sub={sub.filter(Boolean).join(' · ')}
         clamp={lines}
@@ -316,10 +324,10 @@ export function NeedItemRow({
   )
 }
 
-function LoadingRows() {
+export function LoadingRows({ count = 2 }: { count?: number }) {
   return (
     <div className="landing-day__loading" aria-busy="true" aria-label="Loading">
-      {[0, 1].map((i) => (
+      {Array.from({ length: count }, (_, i) => i).map((i) => (
         <div key={i} className="landing-day__skeleton">
           <Skeleton className="landing-day__skeleton-mark" />
           <Skeleton className="landing-day__skeleton-line" />

@@ -818,6 +818,7 @@ export function HomeColumn({
             : agentResults(summary.schedules, now)
         }
         agents={summary.agents}
+        onRetry={home.retrySchedules}
       />
     ) : null,
     pickup: on('pickup') ? <PickUp client={client} /> : null,

@@ -1,30 +1,22 @@
 import { ButtonInline } from '@keboola/design'
 import { Fragment, useState } from 'react'
-import { AppLink, StateView } from '../../patterns'
+import { AppLink } from '../../patterns'
 import { pluralize } from '../../patterns/pluralize'
 import { LandingList, LandingSection } from '../../patterns/LandingPage'
 import { SectionFailed } from '../../patterns/SectionEmpty'
-import { Segmented } from '../../patterns/Segmented'
 import { SidePanel } from '../../patterns/SidePanel'
 import { upcomingItems, type DayGroup, type DayItem } from './dayModel'
-import { NeedItemRow } from './YourDay'
+import { LoadingRows, NeedItemRow } from './YourDay'
 import { useMonitoringHome } from './MonitoringHome'
 
 export const UP_NEXT_SHOWN = 8
 export const UP_NEXT_ID = 'home-up-next'
 
 export type UpNextLane = 'needs' | 'meetings' | 'tasks'
-type Filter = 'all' | UpNextLane
 
 export interface UpNextRow {
   item: DayItem
   lane: UpNextLane
-}
-
-const LANE_LABEL: Record<UpNextLane, string> = {
-  needs: 'Needs you',
-  meetings: 'Meetings',
-  tasks: 'Tasks',
 }
 
 export const isWorkspaceItem = (item: DayItem) =>
@@ -115,7 +107,6 @@ export function UpNext({
   onRetryMeetings?: () => void
   onRetryTasks?: () => void
 }) {
-  const [filter, setFilter] = useState<Filter>('all')
   const [all, setAll] = useState(false)
   const monitoring = useMonitoringHome()
   const { rows: raw, workspace } = upNextRows({ needs, meetings, tasks, now })
@@ -131,35 +122,20 @@ export function UpNext({
         }
       : row
   })
-  const counts = rows.reduce<Record<UpNextLane, number>>(
-    (sum, row) => ({ ...sum, [row.lane]: sum[row.lane] + 1 }),
-    { needs: 0, meetings: 0, tasks: 0 },
-  )
-  const lanes = (Object.keys(LANE_LABEL) as UpNextLane[]).filter((lane) => counts[lane] > 0)
-  const chosen = filter === 'all' || counts[filter] > 0 ? filter : 'all'
-  const shown = chosen === 'all' ? rows : rows.filter((row) => row.lane === chosen)
-  const loading = needs.state === 'loading' && rows.length === 0
+  const pending =
+    needs.state === 'loading' || tasks?.state === 'loading' || meetings?.state === 'loading'
+  const failed = needs.state === 'error' || meetings?.state === 'error' || tasks?.state === 'error'
   const upkeep = upkeepLinks(workspace)
   return (
-    <LandingSection id={UP_NEXT_ID} title="Up next" aside={<AppLink href="/inbox">Inbox</AppLink>}>
-      {lanes.length > 1 && (
-        <Segmented
-          type="single"
-          size="small"
-          aria-label="Show in Up next"
-          value={chosen}
-          onValueChange={(value) => {
-            if (value) setFilter(value as Filter)
-          }}
-        >
-          <Segmented.Item value="all">All {rows.length}</Segmented.Item>
-          {lanes.map((lane) => (
-            <Segmented.Item key={lane} value={lane}>
-              {LANE_LABEL[lane]} {counts[lane]}
-            </Segmented.Item>
-          ))}
-        </Segmented>
-      )}
+    <LandingSection
+      id={UP_NEXT_ID}
+      title="Up next"
+      aside={
+        <AppLink href="/inbox" className="landing-card__link">
+          Inbox
+        </AppLink>
+      }
+    >
       {needs.state === 'error' && (
         <SectionFailed title="What needs you couldn’t be loaded" onRetry={onRetryNeeds} />
       )}
@@ -172,19 +148,19 @@ export function UpNext({
       {tasks?.state === 'error' && (
         <SectionFailed title="Your tasks couldn’t be loaded" onRetry={onRetryTasks} />
       )}
-      {loading ? (
-        <StateView state="loading" message="Checking what needs you" />
-      ) : shown.length === 0 && needs.state === 'ready' ? (
-        <StateView state="empty" message="You’re clear. Nothing needs you right now." />
-      ) : (
+      {pending ? (
+        <LoadingRows count={5} />
+      ) : rows.length > 0 ? (
         <>
-          <Rows rows={shown.slice(0, UP_NEXT_SHOWN)} now={now} label="Up next" />
-          {shown.length > UP_NEXT_SHOWN && (
+          <Rows rows={rows.slice(0, UP_NEXT_SHOWN)} now={now} label="Up next" />
+          {rows.length > UP_NEXT_SHOWN && (
             <ButtonInline color="link" className="tw:self-start" onClick={() => setAll(true)}>
-              See all {shown.length}
+              See all {rows.length}
             </ButtonInline>
           )}
         </>
+      ) : failed ? null : (
+        <p className="landing-quiet tw:m-0">You’re clear. Nothing needs you right now.</p>
       )}
       {upkeep.length > 0 && (
         <p className="landing-quiet tw:m-0">
@@ -201,9 +177,9 @@ export function UpNext({
         open={all}
         onOpenChange={setAll}
         title="Up next"
-        subtitle={`${shown.length} things`}
+        subtitle={pluralize(rows.length, 'thing')}
       >
-        <Rows rows={shown} now={now} label="Everything up next" />
+        <Rows rows={rows} now={now} label="Everything up next" />
       </SidePanel>
     </LandingSection>
   )
