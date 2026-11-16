@@ -1087,6 +1087,7 @@ class _Replay:
                     int(written["number"]),
                     {label: self.reader.read(ref, text=False) for label, ref in version.files.parts.items()},
                     version.files.html.sha256,
+                    version.title,
                 )
             self.vmap[version.number] = int(written["number"])
 

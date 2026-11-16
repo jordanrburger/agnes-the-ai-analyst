@@ -122,6 +122,10 @@ def test_the_look_lock_refuses_every_path_that_changes_design_or_behaviour(state
     assert whole.json()["detail"]["error"] == parts.json()["detail"]["error"] == "look_locked"
     assert _live(aid) == 2
     assert _one("SELECT count(*) FROM artifact_versions WHERE artifact_id = :a AND state <> 'live'", a=aid) == 0
+    with pytest.raises(ArtifactError) as pinned:
+        _service().set_head(actor=OWNER, artifact_id=aid, mode="pinned", number=1)
+    assert pinned.value.code == "look_locked"
+    assert _one("SELECT head_version FROM artifacts WHERE id = :a", a=aid) == 2
     text = _edit(aid, [{"op": "set_text", "block_id": "b3", "text": "Eight weeks."}], key="words")
     assert text["published_version"] > 2 and text["receipt"]["design_unchanged"]
 
@@ -146,6 +150,16 @@ def test_take_is_refused_when_the_taken_script_needs_what_the_content_no_longer_
         )
     assert schema.value.extra["changed_dataset_schemas"] == ["phases"]
     assert _edit(aid, [], key="ok", take={"behaviour": 1})["receipt"]["taken"] == {"behaviour": 1}
+    adapted = _edit(
+        aid,
+        [
+            {"op": "set_block", "block_id": "total", "html": '<p id="sum">0</p>'},
+            {"op": "patch_part", "part": "behaviour", "old": "'total'", "new": "'sum'"},
+        ],
+        key="adapt",
+        take={"behaviour": 1},
+    )
+    assert adapted["receipt"]["taken"] == {"behaviour": 1}
 
 
 def test_a_finalize_that_fails_after_the_parts_were_uploaded_leaves_no_version_and_no_parts(
@@ -213,3 +227,62 @@ def test_with_the_switch_off_composed_writes_are_refused_and_published_versions_
         assert response.json()["detail"]["error"] == "artifact_content_and_design_separation_disabled"
     assert "Delivery plan" in _service().read_html_text(aid, 1)
     assert "## Datasets" in _service().read_source(aid, 1)[1]
+
+
+def test_a_reused_part_whose_blob_is_gone_is_restored_and_a_failed_update_leaves_no_reservation(
+    state_backend, seeded_app_both, monkeypatch, store
+):
+    import sqlalchemy as sa
+
+    from src.artifacts.composed_publish import ComposedArtifacts, part_key
+    from src.repositories.artifact_parts_pg import ArtifactPartsPgRepository
+
+    c, tok, aid = _env(state_backend, seeded_app_both, monkeypatch)
+    design = _one(
+        "SELECT sha256 FROM artifact_version_parts WHERE artifact_id = :a AND number = 1 AND role = 'design'", a=aid
+    )
+    store.delete_object(part_key(aid, design))
+
+    _edit(aid, [{"op": "set_text", "block_id": "b3", "text": "Ten weeks."}], key="reuse")
+
+    assert part_key(aid, design) in store.objects
+    real = ArtifactPartsPgRepository.record_version
+
+    def broken(*_args, **_kwargs):
+        raise sa.exc.OperationalError("statement", {}, Exception("canceling statement due to statement timeout"))
+
+    monkeypatch.setattr(ArtifactPartsPgRepository, "record_version", staticmethod(broken))
+    changed = {**PARTS, "content": PARTS["content"].replace("six", "seven")}
+    with pytest.raises((ArtifactError, sa.exc.OperationalError)):
+        ComposedArtifacts(_service()).update(
+            actor=OWNER, artifact_id=aid, raw_parts=changed, base_version=2, title=None, note=None
+        )
+    assert _one("SELECT count(*) FROM artifact_versions WHERE artifact_id = :a AND state <> 'live'", a=aid) == 0
+    monkeypatch.setattr(ArtifactPartsPgRepository, "record_version", staticmethod(real))
+    retried = c.post(f"/api/artifacts/{aid}/versions", json={"base_version": 2, "parts": changed}, headers=tok)
+    assert retried.status_code == 201, retried.text
+
+
+def test_imported_parts_are_kept_only_when_they_compile_to_the_imported_page(
+    state_backend, seeded_app_both, monkeypatch, store
+):
+    from src.artifacts.composed_publish import ComposedArtifacts, part_key
+
+    _, _, aid = _env(state_backend, seeded_app_both, monkeypatch)
+    rows = _sql_rows(aid)
+    blobs = {
+        (f"data-{row['name']}" if row["role"] == "data" else row["role"]): store.objects[part_key(aid, row["sha256"])]
+        for row in rows
+    }
+    page = _service().repo.get_version(aid, 1)
+    composed = ComposedArtifacts(_service())
+
+    assert composed._imported_build(blobs, page["html_sha256"], page["title"]) is not None
+    tampered = {**blobs, "design": b'{"bundle":null,"css":"body{color:red}","system":null}'}
+    assert composed._imported_build(tampered, page["html_sha256"], page["title"]) is None
+
+
+def _sql_rows(aid: str) -> list[dict]:
+    from tests.db_pg.test_artifact_import_pg import _sql
+
+    return _sql("SELECT role, name, sha256 FROM artifact_version_parts WHERE artifact_id = :a AND number = 1", a=aid)

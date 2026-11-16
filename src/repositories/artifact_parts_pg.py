@@ -45,11 +45,11 @@ class ArtifactPartsPgRepository:
             ).first()
             if row is None:
                 return False
-            delete_blob()
             conn.execute(
                 sa.text("DELETE FROM artifact_parts WHERE artifact_id = :artifact AND sha256 = :sha"),
                 {"artifact": artifact_id, "sha": sha256},
             )
+            delete_blob()
             return True
 
     def collect_rowless(self, artifact_id: str, sha256: str, delete_blob: Callable[[], None]) -> bool:
@@ -106,6 +106,20 @@ class ArtifactPartsPgRepository:
                 {"artifact": artifact_id, "numbers": wanted},
             ).all()
         return {int(row[0]) for row in rows}
+
+    @staticmethod
+    def look_in(conn: Connection, artifact_id: str, number: int) -> tuple[str, str] | None:
+        found = conn.execute(
+            sa.text(
+                "SELECT role, sha256 FROM artifact_version_parts WHERE artifact_id = :artifact "
+                "AND number = :number AND role IN ('design', 'behaviour')"
+            ),
+            {"artifact": artifact_id, "number": number},
+        ).all()
+        rows: dict[str, str] = {str(row[0]): str(row[1]) for row in found}
+        if "design" not in rows or "behaviour" not in rows:
+            return None
+        return str(rows["design"]), str(rows["behaviour"])
 
     @staticmethod
     def lock_in(conn: Connection, artifact_id: str) -> dict[str, Any] | None:

@@ -19,6 +19,8 @@ log = logging.getLogger(__name__)
 
 _SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 SWEEP_BATCH = 500
+PART_PAGE_CHARS = 100_000
+MAX_PART_PAGE_CHARS = 200_000
 PART_MEDIA = {
     "design": "application/json",
     "behaviour": "text/javascript",
@@ -91,6 +93,29 @@ def enforce_look(conn: Any, artifact_id: str, look: tuple[str, str] | None) -> N
         raise _look_locked("this edit would change the locked design or behaviour part")
 
 
+def enforce_head_look(conn: Any, artifact_id: str, head: int | None) -> None:
+    from src.artifacts.artifact_edit import enabled
+
+    if head is None or not enabled():
+        return
+    lock = _parts().lock_in(conn, artifact_id)
+    if lock is None:
+        return
+    if _parts().look_in(conn, artifact_id, int(head)) != (lock["design_sha256"], lock["behaviour_sha256"]):
+        raise _look_locked(
+            f"v{head} does not have the locked design and behaviour parts, so it cannot be the version readers see"
+        )
+
+
+def settle_reservation(artifacts: Any, token: str) -> None:
+    from src.artifacts.artifact_edit import ArtifactEditor
+
+    try:
+        ArtifactEditor(artifacts)._settle(token)
+    except Exception:
+        log.exception("artifacts: could not settle the reservation of a failed composed publish")
+
+
 def collect_rowless_part(store: Any, key: str) -> bool:
     pieces = key.split("/")
     return _repo().collect_rowless(pieces[1], pieces[3], lambda: store.delete_object(key))
@@ -155,12 +180,26 @@ class ComposedArtifacts:
                 extra={"missing_datasets": missing},
             )
 
+    def check_reading_size(self, markdown: str) -> None:
+        from app.instance_config import artifacts_limits
+        from src.artifacts.errors import TooLarge
+
+        size = len(markdown.encode("utf-8"))
+        cap = int(artifacts_limits()["max_html_bytes"])
+        if size > cap:
+            raise TooLarge(
+                f"the reading Markdown derived from the content and the datasets is {size} bytes, over the {cap} "
+                "byte limit",
+                hint="shorten the content or the datasets, or ask an admin to raise artifacts.limits.max_html_bytes",
+            )
+
     def build(self, parts: model.Parts, title: str) -> Built:
         self.check_bindings(parts)
         model.check_sizes(parts)
         design = model.resolve_design(parts.design, self.artifacts.design_systems, self.artifacts.store)
         page = model.compile_html(parts, title, design)
         markdown = model.reading_markdown(parts, title)
+        self.check_reading_size(markdown)
         output = hashlib.sha256(page.encode("utf-8")).hexdigest()
         manifest = model.manifest_of(parts, output)
         blobs = dict(parts.encoded())
@@ -210,35 +249,61 @@ class ComposedArtifacts:
             (role, name, hashlib.sha256(data).hexdigest(), data) for (role, name), data in sorted(built.blobs.items())
         ]
 
+    def stage(self, artifact_id: str, built: Built) -> list[str]:
+        from src.artifacts.service import _md5
+
+        store = self.artifacts.store
+        uploaded: list[str] = []
+        try:
+            for _, _, sha, data in self.distinct(built):
+                key = part_key(artifact_id, sha)
+                if store.head_md5(key) is None:
+                    store.put_bytes(key, data, _md5(data))
+                    uploaded.append(key)
+        except Exception as exc:
+            self.discard(artifact_id, uploaded)
+            raise StorageFailed(
+                "could not store the parts; nothing was published",
+                hint="the object store rejected the upload — retry, and check artifacts.object_store",
+            ) from exc
+        return uploaded
+
+    def distinct(self, built: Built) -> list[tuple[str, str, str, bytes]]:
+        seen: set[str] = set()
+        out: list[tuple[str, str, str, bytes]] = []
+        for entry in self.entries(built):
+            if entry[2] not in seen:
+                seen.add(entry[2])
+                out.append(entry)
+        return out
+
     def _store_parts(
         self, conn: Any, artifact_id: str, number: int, built: Built, token: str, uploaded: list[str]
     ) -> None:
         from src.artifacts.service import _md5
 
-        rows = self.entries(built)
-        seen: set[str] = set()
-        for role, name, sha, data in rows:
-            if sha in seen:
-                continue
-            seen.add(sha)
+        store = self.artifacts.store
+        for role, _, sha, data in self.distinct(built):
             conn.execute(
                 sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
                 {"key": f"artifact-part:{artifact_id}:{sha}"},
             )
-            stored = conn.execute(
+            conn.execute(
                 sa.text(
                     "INSERT INTO artifact_parts (artifact_id, sha256, role, bytes, claim_token) "
                     "VALUES (:artifact, :sha, :role, :size, :token) "
                     "ON CONFLICT (artifact_id, sha256) DO UPDATE SET claim_token = EXCLUDED.claim_token, "
-                    "claimed_at = now() RETURNING (xmax = 0) AS inserted"
+                    "claimed_at = now()"
                 ),
                 {"artifact": artifact_id, "sha": sha, "role": role, "size": len(data), "token": token},
-            ).scalar()
-            if stored:
-                key = part_key(artifact_id, sha)
+            )
+            key = part_key(artifact_id, sha)
+            if store.head_md5(key) is None:
+                store.put_bytes(key, data, _md5(data))
                 uploaded.append(key)
-                self.artifacts.store.put_bytes(key, data, _md5(data))
-        _parts().record_version(conn, artifact_id, number, [(role, name, sha) for role, name, sha, _ in rows])
+        _parts().record_version(
+            conn, artifact_id, number, [(role, name, sha) for role, name, sha, _ in self.entries(built)]
+        )
 
     def recorder(
         self,
@@ -268,50 +333,56 @@ class ComposedArtifacts:
             except Exception:
                 log.exception("artifacts: could not remove the unused part %s; the reconcile pass will", key)
 
-    def attach_imported(self, artifact_id: str, number: int, blobs: dict[str, bytes], html_sha256: str) -> bool:
-        from src.artifacts.service import _md5
-
-        entries = _imported_entries(blobs, html_sha256)
-        if entries is None:
+    def attach_imported(
+        self, artifact_id: str, number: int, blobs: dict[str, bytes], html_sha256: str, title: str
+    ) -> bool:
+        built = self._imported_build(blobs, html_sha256, title)
+        if built is None:
             return False
-        uploaded: list[str] = []
+        uploaded = self.stage(artifact_id, built)
         try:
             with self.artifacts.repo.engine.begin() as conn:
-                for role, _, sha, data in entries:
-                    conn.execute(
-                        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
-                        {"key": f"artifact-part:{artifact_id}:{sha}"},
-                    )
-                    inserted = conn.execute(
-                        sa.text(
-                            "INSERT INTO artifact_parts (artifact_id, sha256, role, bytes, claim_token) "
-                            "VALUES (:artifact, :sha, :role, :size, 'import') ON CONFLICT (artifact_id, sha256) "
-                            "DO UPDATE SET claimed_at = now() RETURNING (xmax = 0) AS inserted"
-                        ),
-                        {"artifact": artifact_id, "sha": sha, "role": role, "size": len(data)},
-                    ).scalar()
-                    if inserted:
-                        key = part_key(artifact_id, sha)
-                        uploaded.append(key)
-                        self.artifacts.store.put_bytes(key, data, _md5(data))
-                _parts().record_version(
-                    conn, artifact_id, number, [(role, name, sha) for role, name, sha, _ in entries]
-                )
+                self._store_parts(conn, artifact_id, number, built, "import", uploaded)
         except Exception:
             self.discard(artifact_id, uploaded)
             raise
         return True
 
+    def _imported_build(self, blobs: dict[str, bytes], html_sha256: str, title: str) -> Built | None:
+        import json
+
+        try:
+            data = {
+                label[len("data-") :]: json.loads(raw.decode("utf-8"))
+                for label, raw in blobs.items()
+                if label.startswith("data-")
+            }
+            raw_parts = {
+                "design": json.loads(blobs["design"].decode("utf-8")),
+                "behaviour": blobs["behaviour"].decode("utf-8"),
+                "content": blobs["content"].decode("utf-8"),
+                "data": data,
+            }
+            built = self.build(self.canonical(model.parse_parts(raw_parts)), title)
+        except (ArtifactError, KeyError, ValueError, TypeError, UnicodeDecodeError):
+            return None
+        if built.manifest["output_sha256"] != html_sha256:
+            return None
+        return built
+
     def content(self, built: Built) -> dict[str, Any]:
         return {"html": built.html, "markdown_source": built.markdown}
 
     def create(self, *, actor: Any, raw_parts: Any, title: str | None, **kwargs: Any) -> dict:
+        from src.artifacts import ids
+
         require_enabled()
         parts = self.canonical(model.parse_parts(raw_parts))
         effective = title or _content_title(parts) or "Untitled artifact"
         built = self.build(parts, effective)
         token = kwargs.pop("publish_token", None) or f"cmp:{uuid.uuid4().hex}"
-        uploaded: list[str] = []
+        artifact_id = ids.new_id()
+        uploaded = self.stage(artifact_id, built)
         design_ref = parts.design.get("system")
         try:
             created = self.artifacts.create(
@@ -321,15 +392,23 @@ class ComposedArtifacts:
                 design_system_ref=design_ref,
                 publish_token=token,
                 in_version_txn=self.recorder(built, token, uploaded, kwargs.pop("in_version_txn", None)),
+                artifact_id=artifact_id,
                 **kwargs,
             )
         except Exception:
-            self.discard(None, uploaded)
+            settle_reservation(self.artifacts, token)
+            self.discard(artifact_id, uploaded)
             raise
         return {**created, "composed": receipt_parts(None, built)}
 
     def update(self, *, actor: Any, artifact_id: str, raw_parts: Any, **kwargs: Any) -> dict:
+        from src.artifacts.content_access import ArtifactContentAccess
+
         require_enabled()
+        artifact = self.artifacts._require(artifact_id)
+        self.artifacts._refuse_if_finalized(artifact)
+        self.artifacts._refuse_if_trashed(artifact)
+        ArtifactContentAccess(self.artifacts).require_edit(actor, artifact)
         written, built = self.submit(actor=actor, artifact_id=artifact_id, parts=model.parse_parts(raw_parts), **kwargs)
         return {**written, "composed": receipt_parts(None, built)}
 
@@ -381,7 +460,7 @@ class ComposedArtifacts:
 
         base = self.artifacts.repo.get_version(artifact_id, base_version) or {}
         token = publish_token or f"cmp:{uuid.uuid4().hex}"
-        uploaded: list[str] = []
+        uploaded = self.stage(artifact_id, built)
         design_ref = built.parts.design.get("system")
         if design_ref == base.get("design_system_ref"):
             change = RefChange("omitted")
@@ -404,6 +483,7 @@ class ComposedArtifacts:
                 **kwargs,
             )
         except Exception:
+            settle_reservation(self.artifacts, token)
             self.discard(artifact_id, uploaded)
             raise
 
@@ -445,24 +525,26 @@ class ComposedArtifacts:
             if not locked:
                 _parts().clear_lock(conn, artifact_id)
                 return {"artifact_id": artifact_id, "locked": False}
-            newest = artifacts.repo.newest_version_number(conn, artifact_id, states=("live",))
-            if newest is None:
+            head = current.get("head_version")
+            if head is None:
                 raise NotFound("The artifact has no published version")
-            number = int(newest)
+            number = int(head)
         loaded = self.load(artifact_id, number)
         if loaded is None:
             raise ArtifactError(
                 "not_composed",
                 409,
-                f"v{number}, the newest version, is not composed; only design and behaviour parts can be locked",
+                f"v{number}, the version readers see, is not composed; only design and behaviour parts can be locked",
                 hint="publish the artifact with parts first",
             )
         with artifacts.repo.engine.begin() as conn:
-            artifacts.repo.get_in(conn, artifact_id, for_update=True)
-            newest = artifacts.repo.newest_version_number(conn, artifact_id, states=("live",))
-            if newest is None or int(newest) != number:
+            current = artifacts.repo.get_in(conn, artifact_id, for_update=True)
+            if current is None or current.get("head_version") != number:
                 raise ArtifactError(
-                    "publish_in_progress", 409, "A new version was published meanwhile", hint="retry in a moment"
+                    "publish_in_progress",
+                    409,
+                    "The version readers see changed meanwhile",
+                    hint="retry in a moment",
                 )
             _parts().set_lock(
                 conn,
@@ -474,8 +556,25 @@ class ComposedArtifacts:
             )
         return {"artifact_id": artifact_id, **self.lock_state(artifact_id)}
 
-    def outline(self, artifact_id: str, number: int, loaded: Loaded, html_sha256: str | None) -> dict[str, Any]:
+    def outline(
+        self,
+        artifact_id: str,
+        number: int,
+        loaded: Loaded,
+        html_sha256: str | None,
+        cursor: str | None = None,
+        limit: int = 200,
+    ) -> dict[str, Any]:
+        from app.cursor import decode_cursor, encode_cursor
+
+        try:
+            offset = decode_cursor(cursor)
+        except ValueError as exc:
+            raise ArtifactError("invalid_cursor", 400, "the cursor is not one this outline issued") from exc
         root = grammar.parse(loaded.parts.content)
+        blocks = grammar.blocks(root)
+        page = blocks[offset : offset + limit]
+        more = offset + len(page) < len(blocks)
         sizes = {(row["role"], row["name"]): int(row["bytes"]) for row in loaded.rows}
         datasets = []
         for name in sorted(loaded.parts.data):
@@ -501,12 +600,19 @@ class ComposedArtifacts:
             "manifest_sha256": loaded.manifest_sha256,
             "design_system": loaded.manifest.get("design_system"),
             "parts": parts,
-            "blocks": grammar.blocks(root),
             "datasets": datasets,
             "look_lock": self.lock_state(artifact_id),
+            "total_blocks": len(blocks),
+            "data": page,
+            "has_more": more,
+            "next_cursor": encode_cursor(offset + len(page)) if more else None,
         }
 
-    def part(self, loaded: Loaded, part: str, name: str | None) -> dict[str, Any]:
+    def part(
+        self, loaded: Loaded, part: str, name: str | None, offset: int = 0, limit: int = PART_PAGE_CHARS
+    ) -> dict[str, Any]:
+        import json
+
         if part == "data":
             if not name or name not in loaded.parts.data:
                 raise ArtifactError(
@@ -530,39 +636,19 @@ class ComposedArtifacts:
                 404,
                 "part must be design, behaviour, content, data or manifest",
             )
+        text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+        chunk = text[offset : offset + limit]
+        end = offset + len(chunk)
         return {
             "part": part,
             "name": name,
             "sha256": sha,
             "media_type": PART_MEDIA.get(part, "application/json"),
-            "value": value,
+            "total_chars": len(text),
+            "offset": offset,
+            "text": chunk,
+            "next_offset": end if end < len(text) else None,
         }
-
-
-def _imported_entries(blobs: dict[str, bytes], html_sha256: str) -> list[tuple[str, str, str, bytes]] | None:
-    import json
-
-    raw = blobs.get("manifest")
-    if raw is None:
-        return None
-    try:
-        manifest = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError):
-        return None
-    if not isinstance(manifest, dict) or manifest.get("output_sha256") != html_sha256:
-        return None
-    wanted: list[tuple[str, str, str]] = [("manifest", "", hashlib.sha256(raw).hexdigest())]
-    for role in ("design", "behaviour", "content"):
-        wanted.append((role, "", str(manifest.get(role))))
-    for name, sha in sorted((manifest.get("data") or {}).items()):
-        wanted.append(("data", str(name), str(sha)))
-    out: list[tuple[str, str, str, bytes]] = []
-    for role, name, sha in wanted:
-        data = blobs.get("manifest" if role == "manifest" else f"data-{name}" if role == "data" else role)
-        if data is None or hashlib.sha256(data).hexdigest() != sha:
-            return None
-        out.append((role, name, sha, data))
-    return out
 
 
 def receipt_parts(before: model.Parts | None, built: Built) -> dict[str, Any]:

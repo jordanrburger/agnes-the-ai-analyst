@@ -133,14 +133,15 @@ _REFUSED_HINTS = {
     "object": "embedded objects are not allowed in content",
     "embed": "embedded objects are not allowed in content",
 }
-ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,63}$")
-AUTO_ID_RE = re.compile(r"^b([1-9][0-9]{0,8})$")
-DATASET_NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
+ID_RE = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,63}")
+AUTO_ID_RE = re.compile(r"b([1-9][0-9]{0,8})")
+DATASET_NAME_RE = re.compile(r"[a-z][a-z0-9_-]{0,63}")
 _SCHEME_RE = re.compile(r"^([a-z][a-z0-9+.\-]*):")
-_IMAGE_DATA_RE = re.compile(r"^data:image/(png|jpeg|gif|webp);base64,[a-z0-9+/=\s]*$")
+_IMAGE_DATA_RE = re.compile(r"data:image/(png|jpeg|gif|webp);base64,[a-z0-9+/=\s]*")
 _CONTROL_RE = re.compile(r"[\x00-\x20\x7f]+")
 _WS_RE = re.compile(r"\s+")
 MAX_PREVIEW_CHARS = 120
+MAX_DEPTH = 200
 
 
 def grammar_error(message: str, **extra: Any) -> ArtifactError:
@@ -184,7 +185,7 @@ Node = Element | Text
 def _safe_url(tag: str, name: str, value: str) -> bool:
     cleaned = _CONTROL_RE.sub("", value).lower()
     if tag == "img" and name == "src" and cleaned.startswith("data:"):
-        return bool(_IMAGE_DATA_RE.match(value.strip().lower()))
+        return bool(_IMAGE_DATA_RE.fullmatch(value.strip().lower()))
     match = _SCHEME_RE.match(cleaned)
     if match is None:
         return True
@@ -220,12 +221,12 @@ def _check_attrs(tag: str, attrs: list[tuple[str, str | None]], line: int) -> li
             )
         if name in URL_ATTRS and value is not None and not _safe_url(tag, name, value):
             raise grammar_error(f"<{tag}> on line {line} has a {name} with a scheme content does not allow", line=line)
-        if name == "id" and (value is None or not ID_RE.match(value)):
+        if name == "id" and (value is None or not ID_RE.fullmatch(value)):
             raise grammar_error(
                 f"<{tag}> on line {line} has an id that is not a letter followed by up to 63 letters, digits, - or _",
                 line=line,
             )
-        if name == "data" and tag in COMPONENT_TAGS and (value is None or not DATASET_NAME_RE.match(value)):
+        if name == "data" and tag in COMPONENT_TAGS and (value is None or not DATASET_NAME_RE.fullmatch(value)):
             raise grammar_error(f"<{tag}> on line {line} names a dataset that is not a valid dataset name", line=line)
     return list(attrs)
 
@@ -261,6 +262,8 @@ class _Builder(HTMLParser):
             return
         if closing:
             raise grammar_error(f"<{tag}/> on line {line} must be written with a closing tag", line=line)
+        if len(self.stack) > MAX_DEPTH:
+            raise grammar_error(f"<{tag}> on line {line} is nested deeper than {MAX_DEPTH} elements", line=line)
         self.stack.append(element)
 
     def handle_endtag(self, tag: str) -> None:
@@ -349,10 +352,20 @@ def structure_sha256(root: Element) -> str:
 
 
 def walk(node: Element):
-    for child in node.children:
-        if isinstance(child, Element):
-            yield child
-            yield from walk(child)
+    pending = [child for child in reversed(node.children) if isinstance(child, Element)]
+    while pending:
+        element = pending.pop()
+        yield element
+        pending.extend(child for child in reversed(element.children) if isinstance(child, Element))
+
+
+def check_depth(root: Element) -> None:
+    pending = [(child, 1) for child in root.children if isinstance(child, Element)]
+    while pending:
+        element, depth = pending.pop()
+        if depth > MAX_DEPTH:
+            raise grammar_error(f"the content is nested deeper than {MAX_DEPTH} elements")
+        pending.extend((child, depth + 1) for child in element.children if isinstance(child, Element))
 
 
 def text_of(node: Node) -> str:
@@ -375,7 +388,7 @@ def _ids(root: Element) -> dict[str, Element]:
 
 def assign_ids(root: Element, taken: set[str] | None = None) -> None:
     known = set(_ids(root)) | set(taken or ())
-    counter = max((int(m.group(1)) for m in map(AUTO_ID_RE.match, known) if m), default=0)
+    counter = max((int(m.group(1)) for m in map(AUTO_ID_RE.fullmatch, known) if m), default=0)
     for element in walk(root):
         if element.tag in BLOCK_TAGS and element.get("id") is None:
             counter += 1

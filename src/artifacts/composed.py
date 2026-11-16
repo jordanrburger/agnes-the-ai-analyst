@@ -15,6 +15,7 @@ SCHEMA = 1
 ROLES = ("design", "behaviour", "content", "data")
 MAX_DATASETS = 50
 TABLE_ROW_LIMIT = 200
+READING_DATASET_CHARS = 100_000
 STATIC_BASE = "/_static"
 _STYLE_CLOSE_RE = re.compile(r"</\s*style", re.IGNORECASE)
 _SCRIPT_BREAK_RE = re.compile(r"</\s*script|<!--", re.IGNORECASE)
@@ -187,7 +188,7 @@ def check_design(raw: Any) -> dict[str, Any]:
 
 
 def check_dataset_name(name: Any) -> str:
-    if not isinstance(name, str) or not grammar.DATASET_NAME_RE.match(name):
+    if not isinstance(name, str) or not grammar.DATASET_NAME_RE.fullmatch(name):
         raise _invalid("a dataset name is a lowercase letter followed by up to 63 lowercase letters, digits, - or _")
     return name
 
@@ -404,10 +405,33 @@ def reading_markdown(parts: Parts, title: str) -> str:
         return body
     lines = [body.rstrip("\n"), "", "## Datasets", ""]
     for name in sorted(parts.data):
-        lines.extend(
-            [f"### {name}", "", "```json", json.dumps(parts.data[name], ensure_ascii=False, indent=2), "```", ""]
-        )
+        text, note = _dataset_excerpt(parts.data[name])
+        lines.extend([f"### {name}", "", "```json", text, "```", ""])
+        if note:
+            lines.extend([note, ""])
     return "\n".join(lines)
+
+
+def _compact(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+def _dataset_excerpt(value: Any) -> tuple[str, str | None]:
+    text = _compact(value)
+    if len(text) <= READING_DATASET_CHARS:
+        return text, None
+    if not isinstance(value, list):
+        return "null", "The dataset is too large to repeat here; read it with artifact_part_read."
+    rows: list[str] = []
+    used = 2
+    for row in value:
+        piece = _compact(row)
+        if used + len(piece) + 1 > READING_DATASET_CHARS:
+            break
+        rows.append(piece)
+        used += len(piece) + 1
+    note = f"The first {len(rows)} of {len(value)} rows; read the whole dataset with artifact_part_read."
+    return "[" + ",".join(rows) + "]", note
 
 
 def referenced_ids(design_css: str, behaviour: str) -> set[str]:

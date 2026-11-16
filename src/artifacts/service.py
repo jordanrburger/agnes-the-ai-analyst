@@ -1611,6 +1611,7 @@ class ArtifactsService:
         properties: Any = None,
         data_settings: dict[str, Any] | None = None,
         content_kind: str = "document",
+        artifact_id: str | None = None,
     ) -> dict:
         """Create an artifact and its first, ``live`` version."""
         _one_of("content_kind", content_kind, ARTIFACT_CONTENT_KINDS)
@@ -1650,7 +1651,7 @@ class ArtifactsService:
         manifest = self._validate_queries(queries, remote_allowed=bool(data_patch.get("remote_allowed")))
         sealed_actions = self._sealed_actions(self._normalize_actions(actions), manifest, actor)
 
-        artifact_id = ids.new_id()
+        artifact_id = artifact_id or ids.new_id()
         if data_patch:
             self._check_data_settings_gates(
                 actor=actor,
@@ -2118,6 +2119,9 @@ class ArtifactsService:
                     conn, artifact_id, head_mode=mode, head_version=number if mode == "pinned" else None
                 )
                 new_head = self.repo.recompute_head(conn, artifact_id)
+                from src.artifacts.composed_publish import enforce_head_look
+
+                enforce_head_look(conn, artifact_id, new_head)
                 self._record_head_event(conn, artifact_id, actor, current.get("head_version"), new_head)
         self._events_committed()
         self.notify_changed(artifact_id, "version")
@@ -4763,7 +4767,12 @@ class ArtifactsService:
             ]
             self.repo.enqueue_blob_deletions(conn, artifact_id, keys)
             if recompute_head:
-                self.repo.recompute_head(conn, artifact_id)
+                before = (self.repo.get_in(conn, artifact_id, for_update=True) or {}).get("head_version")
+                after = self.repo.recompute_head(conn, artifact_id)
+                if after != before:
+                    from src.artifacts.composed_publish import enforce_head_look
+
+                    enforce_head_look(conn, artifact_id, after)
 
     def _version_text(self, artifact_id: str, number: int) -> VersionText:
         version = self._require_version(artifact_id, number, servable=True)

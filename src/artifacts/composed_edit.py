@@ -45,7 +45,7 @@ def _text(item: dict, key: str, index: int, *, limit: int, empty: bool = True) -
 
 def _block_id(item: dict, key: str, index: int) -> str:
     value = _text(item, key, index, limit=MAX_BLOCK_ID_CHARS, empty=False)
-    if not grammar.ID_RE.match(value):
+    if not grammar.ID_RE.fullmatch(value):
         raise _invalid(f"Operation {index + 1} has an invalid block id", operation=index)
     return value
 
@@ -211,6 +211,7 @@ def apply(parts: model.Parts, ops: list[dict[str, Any]]) -> tuple[model.Parts, i
                 else:
                     behaviour = _patch(behaviour, op["old"], op["new"], index=index, part="behaviour")
                     model.check_behaviour(behaviour)
+            grammar.check_depth(root)
             grammar.assign_ids(root)
             grammar.check_ids(root)
         except ArtifactError as exc:
@@ -230,8 +231,8 @@ def compatibility(parts: model.Parts, taken: dict[str, Loaded], resolved_css: st
     changed_schemas: set[str] = set()
     missing_components: set[str] = set()
     for role, loaded in taken.items():
-        css = str(loaded.parts.design.get("css") or "") if role == "design" else ""
-        script = loaded.parts.behaviour if role == "behaviour" else ""
+        css = str(parts.design.get("css") or "") if role == "design" else ""
+        script = parts.behaviour if role == "behaviour" else ""
         missing_ids |= model.referenced_ids(css, script) - ids
         if role != "behaviour":
             continue
