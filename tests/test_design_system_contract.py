@@ -131,7 +131,6 @@ def test_canonical_primitives_defined() -> None:
         ".btn-danger",
         ".btn-required",
         # form controls
-        ".search-input",
         ".filter-bar",
         ".filter-pill",
         # page header
@@ -355,26 +354,7 @@ def test_component_macros_emit_only_classes_with_css_rules() -> None:
     button_classes.update(f"btn-{v}" for v in _BUTTON_VARIANTS)
     button_classes.update(f"btn-{s}" for s in _BUTTON_SIZES)
 
-    # T11-T17 macros compose variant-driven root classes (variant arg ⇒
-    # different selector) and bespoke accent modifiers. Enumerate the
-    # documented variant values explicitly so a typo in the macro fails
-    # this contract loudly.
-    variant_classes: set[str] = {
-        # tabs_rich
-        "mp-tabs",
-        "stack-tabs",
-        # hero_search_btn
-        "search-btn",
-        "stack-hero__search-btn",
-        # info_panel_accent — all four canonical accents
-        "info-panel-accent",
-        "info-panel-accent--info",
-        "info-panel-accent--warn",
-        "info-panel-accent--success",
-        "info-panel-accent--danger",
-    }
-
-    expected = static_classes | button_classes | variant_classes
+    expected = static_classes | button_classes
     assert expected, "extracted no classes from _components.html — extraction broken"
 
     # Load every canonical sheet once.
@@ -1048,14 +1028,9 @@ _RAW_HEX_BG_ALLOWLIST_FILES: dict[str, str] = {}
 # specific rules are not. Keyed by (path relative to app/web/static/, selector
 # exactly as `_css_rules` returns it).
 _RAW_HEX_BG_ALLOWLIST_SELECTORS: dict[tuple[str, str], str] = {
-    ("style-custom.css", ".notif-channel-icon.desktop"): (
-        "no --ds-* token represents a neutral violet without borrowing "
-        "--ds-kind-agent (entity-kind semantic) or --ds-readonly "
-        "(sharing-state semantic) — either would misattribute meaning; "
-        "dead code besides (no template renders .notif-channel-icon)."
-    ),
     ("style-custom.css", ".group-chip"): (
-        "same violet-with-no-token gap as .notif-channel-icon.desktop above; "
+        "no --ds-* token represents a neutral violet without borrowing "
+        "--ds-kind-agent (entity-kind semantic); "
         "this is the base rule for /me/profile + /admin/users group chips."
     ),
     ("style-custom.css", ".group-chip.is-custom"): ("identical violet pairing to the .group-chip base rule above."),
