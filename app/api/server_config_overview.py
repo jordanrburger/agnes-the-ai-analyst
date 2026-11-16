@@ -829,7 +829,7 @@ def build_overview_response() -> ServerConfigOverviewResponse:
         )
     for connection, result in check("connection tests", lambda: build_connection_tests_response().results, {}).items():
         place = _CONNECTION_PLACES.get(connection)
-        if result.ok or result.stale or place is None:
+        if result.ok or result.stale or place is None or not _connection_card_shown(connection):
             continue
         area, label = place
         attention.append(
@@ -1281,6 +1281,16 @@ _CONNECTION_PLACES: dict[str, tuple[str, str]] = {
     "card-artifacts-store-credentials-section": ("server", "File storage"),
     "card-otlp-export-section": ("server", "Monitoring"),
 }
+_CONNECTION_SWITCHES: dict[str, str] = {
+    "card-google-group-source-section": "google_group_source",
+}
+
+
+def _connection_card_shown(connection: str) -> bool:
+    switch = _CONNECTION_SWITCHES.get(connection)
+    return switch is None or bool(switch_value(switch))
+
+
 _SOURCE_CONNECTION_ACTIONS = (
     "source_connection.create",
     "source_connection.update",

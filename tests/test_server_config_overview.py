@@ -809,6 +809,20 @@ def test_a_failed_test_stops_needing_attention_once_its_area_changes(seeded_app,
     assert "test_failed:card-chat-section" not in _attention(_overview(seeded_app))
 
 
+def test_a_failed_google_group_sync_test_needs_attention_only_while_its_switch_is_on(seeded_app, quiet, monkeypatch):
+    from app.api import server_config_overview
+
+    switches = {"google_group_source": True}
+    real = server_config_overview.switch_value
+    monkeypatch.setattr(server_config_overview, "switch_value", lambda name: switches.get(name, real(name)))
+    body = {"connection": "card-google-group-source-section", "ok": False, "text": "Google turned the key down."}
+    seeded_app["client"].post(TESTS_URL, json=body, headers=_auth(seeded_app))
+    item = "test_failed:card-google-group-source-section"
+    assert item in _attention(_overview(seeded_app))
+    switches["google_group_source"] = False
+    assert item not in _attention(_overview(seeded_app))
+
+
 def test_a_test_result_goes_stale_only_when_its_own_connection_changes(seeded_app, quiet):
     from src.repositories import audit_repo
 
