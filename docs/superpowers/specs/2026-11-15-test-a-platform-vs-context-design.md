@@ -314,7 +314,7 @@ commands written against the Test A lock that stage 0b commits.
    range rules out 15, cheaper at half the cost per right value.
 2. **Accepted, 15 Nov: one pilot run** of the command in §5, 10 answers, $45 cap for answers and $2 for scoring. A second
    run, or any change to the command, cap or count, needs a new OK.
-3. Stage 0b and stage 2 come back separately. Jordan asked for the case count that would see a real 20-point lead 8 times
+3. Stage 0b and stage 2 come back separately. The brain coordinator asked for the case count that would see a real 20-point lead 8 times
    in 10, and its cost. With the corrected simulation, the 40 cases of stage 2 already do (83%). Going to 80 cases
    would raise it to 90% and make a "level" reading firmer, for about twice the answers. That needs a second held-out
    world and build, since one world gives 15 medium and 15 wide cases: roughly $555 expected and $720 capped, against
