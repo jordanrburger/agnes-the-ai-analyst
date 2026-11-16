@@ -24,7 +24,7 @@ from app.api.server_config_ai_providers import (
     chat_target,
     read_signals,
 )
-from app.api.server_config_layout import AREAS, FIELDS
+from app.api.server_config_layout import AREAS, FIELDS, card_shown
 from app.switches import switch_value
 from src.sharepoint_access import read_model
 from src.source_anchors import DOCUMENT_MODE_REFUSAL
@@ -829,7 +829,7 @@ def build_overview_response() -> ServerConfigOverviewResponse:
         )
     for connection, result in check("connection tests", lambda: build_connection_tests_response().results, {}).items():
         place = _CONNECTION_PLACES.get(connection)
-        if result.ok or result.stale or place is None or not _connection_card_shown(connection):
+        if result.ok or result.stale or place is None or not card_shown(connection.removeprefix("card-")):
             continue
         area, label = place
         attention.append(
@@ -1281,16 +1281,6 @@ _CONNECTION_PLACES: dict[str, tuple[str, str]] = {
     "card-artifacts-store-credentials-section": ("server", "File storage"),
     "card-otlp-export-section": ("server", "Monitoring"),
 }
-_CONNECTION_SWITCHES: dict[str, str] = {
-    "card-google-group-source-section": "google_group_source",
-}
-
-
-def _connection_card_shown(connection: str) -> bool:
-    switch = _CONNECTION_SWITCHES.get(connection)
-    return switch is None or bool(switch_value(switch))
-
-
 _SOURCE_CONNECTION_ACTIONS = (
     "source_connection.create",
     "source_connection.update",
