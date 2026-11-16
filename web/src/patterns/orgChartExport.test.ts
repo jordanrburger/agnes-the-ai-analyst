@@ -144,6 +144,9 @@ describe('export choices', () => {
       'This chart is too large for a PNG. Export it as SVG instead.',
     )
     expect(exportChoiceProblem(all, { lensOn: false, size })).toBeUndefined()
+    expect(exportChoiceProblem(all, { lensOn: true, size, picked: 0 })).toBe(
+      'Nothing to export with these choices. Pick what to export or what to include.',
+    )
   })
 
   it('crops the layout to the picked cards', () => {

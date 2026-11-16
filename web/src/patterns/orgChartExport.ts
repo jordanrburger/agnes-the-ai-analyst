@@ -76,13 +76,16 @@ export interface ExportRect {
 export const TOO_LARGE_FOR_PNG = 'This chart is too large for a PNG. Export it as SVG instead.'
 export const HIGHLIGHT_FIRST = 'Turn on a view first to export only the highlighted cards.'
 export const PICK_FIRST = 'Pick a person first to export their branch.'
+export const NOTHING_PICKED =
+  'Nothing to export with these choices. Pick what to export or what to include.'
 
 export function exportChoiceProblem(
   choice: ExportChoice,
-  state: { lensOn: boolean; selected?: string; size: ExportSize },
+  state: { lensOn: boolean; selected?: string; size: ExportSize; picked?: number },
 ): string | undefined {
   if (choice.onlyHighlighted && !state.lensOn) return HIGHLIGHT_FIRST
   if (choice.scope === 'branch' && !state.selected) return PICK_FIRST
+  if (state.picked === 0) return NOTHING_PICKED
   if (choice.format === 'png' && !state.size.readable) return TOO_LARGE_FOR_PNG
   return undefined
 }

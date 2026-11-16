@@ -36,8 +36,19 @@ const NODES = [
   node('person:dan', 'person:ana', 0),
 ]
 
+const failing = { reveal: false }
+
 vi.mock('../../api/sessionExpiry', () => ({
   sessionFetch: vi.fn(async (path: string) => {
+    if (path.includes('highlight=my_unit'))
+      return new Response(
+        JSON.stringify({
+          detail: { error: 'reporting_lines_view_unavailable', message: 'You are not placed.' },
+        }),
+        { status: 409, headers: { 'Content-Type': 'application/json' } },
+      )
+    if (failing.reveal && path.includes('reveal=true'))
+      return new Response(JSON.stringify({ detail: 'down' }), { status: 500 })
     const body = path.startsWith('/api/directory/reporting-lines')
       ? {
           nodes: NODES,
@@ -132,5 +143,53 @@ describe('Reporting lines with a view', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Show where' }))
     await new Promise((done) => setTimeout(done, 50))
     expect(paths().some((path) => path.includes('reveal=true'))).toBe(true)
+  })
+})
+
+function mountView(group: 'my_unit' | 'leads', onClearGroup = vi.fn()) {
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <ReportingTree
+        show="agents"
+        group={group}
+        levels={3}
+        from={undefined}
+        focus={undefined}
+        viewer="ana@x.test"
+        isAdmin={false}
+        onClearGroup={onClearGroup}
+        onLevels={() => undefined}
+        onFrom={() => undefined}
+        onFocus={() => undefined}
+        onFind={() => undefined}
+      />
+    </QueryClientProvider>,
+  )
+  return onClearGroup
+}
+
+describe('Reporting lines when a view cannot run', () => {
+  it('says the viewer has no unit and offers everyone instead of a dead Try again', async () => {
+    const clear = mountView('my_unit')
+    expect(
+      await screen.findByText(/not in the directory yet, so there is no unit of yours/),
+    ).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Show everyone' }))
+    expect(clear).toHaveBeenCalled()
+  })
+
+  it('says when Show where failed and tries again', async () => {
+    failing.reveal = true
+    mountView('leads')
+    await screen.findByRole('tree', { name: 'Reporting lines' })
+    fireEvent.click(screen.getByRole('button', { name: 'Show where' }))
+    expect(await screen.findByText(/The paths could not be opened/)).toBeTruthy()
+    failing.reveal = false
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await new Promise((done) => setTimeout(done, 50))
+    expect(screen.queryByText(/The paths could not be opened/)).toBeNull()
   })
 })

@@ -43,6 +43,17 @@ function failedMessage(error: unknown): string {
   return `These people could not be loaded. ${humanError(error)}`
 }
 
+function viewUnavailable(error: unknown): boolean {
+  if (!(error instanceof ApiError) || error.status !== 409) return false
+  const detail = error.detail
+  return (
+    typeof detail === 'object' &&
+    detail !== null &&
+    'error' in detail &&
+    (detail as { error: unknown }).error === 'reporting_lines_view_unavailable'
+  )
+}
+
 function status(error: unknown): number | undefined {
   return error instanceof ApiError ? error.status : undefined
 }
@@ -62,6 +73,7 @@ export function ReportingTree({
   onAgents,
   selected,
   onOpenPerson,
+  onClearGroup,
   levels,
   from,
   focus,
@@ -79,6 +91,7 @@ export function ReportingTree({
   onAgents?: (shown: boolean) => void
   selected?: string
   onOpenPerson?: (email: string) => void
+  onClearGroup?: () => void
   levels: number
   from: string | undefined
   focus: string | undefined
@@ -117,6 +130,8 @@ export function ReportingTree({
     reveal,
     revealed,
     revealing,
+    revealFailed,
+    retryReveal,
     highlightTotal,
   } = useReportingLines({
     includeAgents,
@@ -179,6 +194,14 @@ export function ReportingTree({
               From the top
             </Button>
           }
+        />
+      )
+    if (viewUnavailable(first.error))
+      return (
+        <StateView
+          state="nothing_found"
+          message="You are not in the directory yet, so there is no unit of yours to highlight. Pick a unit in Filter, or show everyone."
+          action={onClearGroup ? <Button onClick={onClearGroup}>Show everyone</Button> : undefined}
         />
       )
     if (status(first.error) === 422)
@@ -270,7 +293,14 @@ export function ReportingTree({
     reveal(revealed)
   }
   const summary = lensOn(lens) ? (
-    highlightTotal === 0 ? (
+    revealFailed ? (
+      <span>
+        {'The paths could not be opened. '}
+        <Button variant="inline" onClick={retryReveal}>
+          Try again
+        </Button>
+      </span>
+    ) : highlightTotal === 0 ? (
       <span>{`No ${many} in ${where} you can see.`}</span>
     ) : revealed > 0 && revealed < highlightTotal ? (
       <span>
@@ -377,6 +407,7 @@ export function ReportingTree({
         exportAgentsLabel={includeAgents ? 'Agents' : undefined}
         summary={summary}
         selected={selected ? personId(selected) : undefined}
+        lensOn={lensOn(lens)}
       />
       {outside > 0 && !from && (
         <ListRow

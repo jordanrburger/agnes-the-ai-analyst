@@ -31,10 +31,17 @@ function Facts({
 }) {
   const status = personStatusLabel(person)
   const capabilities = person.capabilities ?? []
+  const boss = person.manager?.email
+  const above = useQuery({
+    queryKey: personKey(boss ?? ''),
+    queryFn: () => peopleApi.person(boss ?? ''),
+    enabled: Boolean(boss),
+  })
+  const colleagues = (above.data?.reports ?? []).filter((card) => card.email !== person.email)
   return (
     <>
       <SidePanelSection title="Team" description={status ?? teamLine(person)}>
-        <PersonTeam person={person} onPick={onPick} />
+        <PersonTeam person={person} colleagues={colleagues} onPick={onPick} />
       </SidePanelSection>
       {person.responsibilities.length > 0 && (
         <SidePanelSection title="Responsibilities">

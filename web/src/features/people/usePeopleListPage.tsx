@@ -8,7 +8,7 @@ import {
   type IndexPageSingle,
 } from '../../patterns'
 import { useUrlSearchTerm } from '../../patterns/listState'
-import { peopleApi, peopleKey, unitsKey } from './api'
+import { peopleApi, peopleKey, searchAll, unitsKey } from './api'
 import {
   ACCOUNTS_ONLY,
   AccountsOnlyNote,
@@ -55,9 +55,14 @@ export function usePeopleListPage({
     unit: outside ? undefined : search.unit,
     includeAgents: agentsShown(search) || search.group === 'agents',
   }
+  const everyone = useQuery({
+    queryKey: [...peopleKey({ q: search.q }), 'outside'],
+    enabled: enabled && outside,
+    queryFn: () => searchAll({ q: search.q }),
+  })
   const list = useInfiniteQuery({
     queryKey: peopleKey(query),
-    enabled,
+    enabled: enabled && !outside,
     queryFn: ({ pageParam }) => peopleApi.search({ ...query, cursor: pageParam }),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => (last.has_more ? last.next_cursor : undefined),
@@ -65,10 +70,14 @@ export function usePeopleListPage({
   const first = list.data?.pages[0]
   const directoryEmpty = first?.directory_empty === true
   const unavailable = first?.view_unavailable ?? null
-  const rows = useMemo<PeopleSearchRow[] | undefined>(() => {
-    const found = list.data?.pages.flatMap((page) => page.data)
-    return outside ? found?.filter((row) => row.kind === 'person' && !row.in_directory) : found
-  }, [list.data, outside])
+  const rows = useMemo<PeopleSearchRow[] | undefined>(
+    () =>
+      outside
+        ? everyone.data?.items.filter((row) => row.kind === 'person' && !row.in_directory)
+        : list.data?.pages.flatMap((page) => page.data),
+    [list.data, everyone.data, outside],
+  )
+  const source = outside ? everyone : list
   const nobody =
     directoryEmpty && rows?.length === 0 && !search.q && !search.unit && !agentsShown(search)
   const facets = peopleFacets(units.data?.units ?? [], search)
@@ -134,20 +143,21 @@ export function usePeopleListPage({
     },
     query: {
       data: rows,
-      isPending: list.isPending,
-      isError: list.isError,
-      error: list.error,
-      refetch: () => void list.refetch(),
-      total: nobody ? undefined : first?.total,
-      truncated: list.hasNextPage,
-      more: list.hasNextPage
-        ? {
-            busy: list.isFetchingNextPage,
-            auto: false,
-            error: list.isFetchNextPageError,
-            onLoad: () => void list.fetchNextPage(),
-          }
-        : undefined,
+      isPending: source.isPending,
+      isError: source.isError,
+      error: source.error,
+      refetch: () => void source.refetch(),
+      total: nobody ? undefined : outside ? rows?.length : first?.total,
+      truncated: !outside && list.hasNextPage,
+      more:
+        !outside && list.hasNextPage
+          ? {
+              busy: list.isFetchingNextPage,
+              auto: false,
+              error: list.isFetchNextPageError,
+              onLoad: () => void list.fetchNextPage(),
+            }
+          : undefined,
     },
     body: {
       columns: peopleColumns(back),

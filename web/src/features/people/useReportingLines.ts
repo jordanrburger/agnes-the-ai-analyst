@@ -125,6 +125,8 @@ export function useReportingLines({
       ? reveals[reveals.length - 1]! + (opened[opened.length - 1]?.data?.highlight_revealed ?? 0)
       : 0
   const revealing = opened.some((query) => query.isPending)
+  const failedReveal = opened.find((query) => query.isError)
+  const retryReveal = () => void failedReveal?.refetch()
   const reveal = (offset: number) =>
     setReveals((prev) => (prev.includes(offset) ? prev : [...prev, offset]))
   const focusId = first.data?.focus_id ?? undefined
@@ -154,6 +156,8 @@ export function useReportingLines({
     reveal,
     revealed,
     revealing,
+    revealFailed: failedReveal !== undefined,
+    retryReveal,
     highlightTotal: first.data?.highlight_total ?? 0,
   }
 }

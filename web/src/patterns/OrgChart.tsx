@@ -104,6 +104,7 @@ export interface OrgChartProps {
   summary?: ReactNode
   selected?: string
   exportAgentsLabel?: string
+  lensOn?: boolean
 }
 
 export interface OrgChartMine {
@@ -736,7 +737,7 @@ export function OrgChart(props: OrgChartProps) {
     if (next !== view.current) commit(next, true)
   }
 
-  const lensOn = [...tree.nodes.values()].some((node) => node.muted)
+  const lensOn = props.lensOn ?? [...tree.nodes.values()].some((node) => node.muted)
   const exportPicked = (picked: ExportChoice) => {
     const shown = visibleRect(view.current, bounds())
     const rect = { x: shown.x, y: shown.y, width: shown.w, height: shown.h }
@@ -744,12 +745,15 @@ export function OrgChart(props: OrgChartProps) {
     const scoped = picked.scope === 'all' && !picked.onlyHighlighted && picked.agents
     return scoped ? layout : cropLayout(layout, ids)
   }
-  const exportProblem = (picked: ExportChoice) =>
-    exportChoiceProblem(picked, {
+  const exportProblem = (picked: ExportChoice) => {
+    const drawn = exportPicked(picked)
+    return exportChoiceProblem(picked, {
       lensOn,
       selected: props.selected,
-      size: exportSize(exportPicked(picked)),
+      size: exportSize(drawn),
+      picked: drawn.boxes.filter((box) => box.kind === 'card').length,
     })
+  }
 
   const exportCount = (picked: ExportChoice) =>
     exportPicked(picked).boxes.filter((b) => b.kind === 'card').length
@@ -1069,7 +1073,9 @@ export function OrgChart(props: OrgChartProps) {
               {EXPORT_SCOPES.map((scope) => (
                 <RadioGroup.Item key={scope.value} value={scope.value}>
                   {scope.label} ·{' '}
-                  {pluralize(exportCount({ ...choice, scope: scope.value }), 'card')}
+                  {scope.value === 'branch' && !props.selected
+                    ? 'pick a person first'
+                    : pluralize(exportCount({ ...choice, scope: scope.value }), 'card')}
                 </RadioGroup.Item>
               ))}
             </RadioGroup>

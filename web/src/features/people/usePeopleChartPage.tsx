@@ -101,6 +101,7 @@ export function usePeopleChartPage({
         onAgents={(shown) => go({ agents: shown ? undefined : false })}
         selected={search.person}
         onOpenPerson={openPerson}
+        onClearGroup={() => go({ group: undefined })}
         levels={search.levels ?? DEFAULT_LEVELS}
         from={search.from}
         focus={search.focus}

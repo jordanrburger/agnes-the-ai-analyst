@@ -19,6 +19,8 @@ const UNITS = {
   ],
 }
 
+const search: { body: unknown } = { body: undefined }
+
 const SEARCH = {
   data: [],
   has_more: false,
@@ -37,11 +39,12 @@ function json(body: unknown, status = 200) {
 
 beforeEach(() => {
   localStorage.clear()
+  search.body = SEARCH
   vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
     const raw = input instanceof Request ? input.url : String(input)
     const url = new URL(raw, 'http://localhost')
     if (url.pathname === '/api/directory/units') return json(UNITS)
-    if (url.pathname === '/api/directory/people') return json(SEARCH)
+    if (url.pathname === '/api/directory/people') return json(search.body)
     return json({ detail: `unhandled ${url.pathname}` }, 500)
   })
 })
@@ -79,5 +82,37 @@ describe('the People route', () => {
     expect(screen.getByText('Org chart')).toBeInTheDocument()
     expect(screen.queryByText('Reporting lines')).toBeNull()
     expect(screen.queryByRole('searchbox', { name: 'Find a unit' })).toBeNull()
+  })
+})
+
+describe('Not in the directory on the List', () => {
+  it('lists only the accounts the directory does not know', async () => {
+    const row = (key: string, name: string, inDirectory: boolean) => ({
+      kind: 'person',
+      key,
+      email: key,
+      name,
+      in_directory: inDirectory,
+      title: null,
+      unit: null,
+      unit_path: null,
+      user_id: null,
+      manager: null,
+      accountable: null,
+      under: null,
+      responsibilities: [],
+      matched_responsibility: null,
+      agent_count: 0,
+      agent: null,
+      status: 'active',
+    })
+    search.body = {
+      ...SEARCH,
+      data: [row('in@x.test', 'Inside Person', true), row('out@x.test', 'Outside Person', false)],
+      total: 2,
+    }
+    mount('/people?view=list&unit=%21outside')
+    expect(await screen.findByText('Outside Person')).toBeTruthy()
+    expect(screen.queryByText('Inside Person')).toBeNull()
   })
 })

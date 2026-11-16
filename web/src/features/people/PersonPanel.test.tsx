@@ -20,8 +20,28 @@ const card = (email: string, name: string, title: string | null = null) => ({
 let fail = false
 
 vi.mock('../../api/sessionExpiry', () => ({
-  sessionFetch: vi.fn(async () => {
+  sessionFetch: vi.fn(async (path: string) => {
     if (fail) return new Response(JSON.stringify({ detail: 'down' }), { status: 500 })
+    if (path.includes('zeno'))
+      return new Response(
+        JSON.stringify({
+          ...card('zeno@x.test', 'Zeno', 'VP'),
+          manager: null,
+          reports: [card('alex@x.test', 'Alex'), card('pat@x.test', 'Pat Colleague')],
+          job_description: null,
+          job_description_updated_at: null,
+          responsibilities: [],
+          agents: [],
+          private_agent_count: null,
+          helped_count: null,
+          backup: null,
+          escalation: [],
+          also_owns: [],
+          ask_agent: null,
+          is_self: false,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )
     const body = {
       ...card('alex@x.test', 'Alex', 'Head of Data'),
       manager: card('zeno@x.test', 'Zeno', 'VP'),
@@ -81,6 +101,7 @@ describe('the person panel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Start chart here' }))
     expect(start).toHaveBeenCalledWith('alex@x.test')
     expect(screen.getByRole('link', { name: 'Report a correction' })).toBeTruthy()
+    expect(await screen.findByText('Pat Colleague')).toBeTruthy()
   })
 
   it('says it could not load and offers Try again', async () => {

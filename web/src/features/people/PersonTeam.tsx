@@ -27,9 +27,11 @@ function PersonRow({
 
 export function PersonTeam({
   person,
+  colleagues = [],
   onPick,
 }: {
   person: DirectoryPerson
+  colleagues?: readonly DirectoryPersonCard[]
   onPick?: (email: string) => void
 }) {
   const hidden = person.reports.length - SHOWN
@@ -41,6 +43,16 @@ export function PersonTeam({
       ))}
       {hidden > 0 && (
         <ListRow interactive={false} muted title={`${pluralize(hidden, 'more report')}`} />
+      )}
+      {colleagues.slice(0, SHOWN).map((colleague) => (
+        <PersonRow key={colleague.email} card={colleague} role="Same manager" onPick={onPick} />
+      ))}
+      {colleagues.length > SHOWN && (
+        <ListRow
+          interactive={false}
+          muted
+          title={pluralize(colleagues.length - SHOWN, 'more colleague')}
+        />
       )}
       {!person.manager && person.reports.length === 0 && (
         <ListRow interactive={false} muted title="No manager and nobody reports to them." />
