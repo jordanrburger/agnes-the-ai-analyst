@@ -28,7 +28,14 @@ reader_client = _fx.reader_client
 
 #: The reader paths whose body is author-controlled HTML. Mirrored by the
 #: ``_content_route`` markers in the router; the last test proves they match.
-CONTENT_ROUTES = ["/p/{s}", "/p/{s}/raw", "/p/{s}/v/1", "/p/{s}/review/frame", "/p/{s}/v/1/embed"]
+CONTENT_ROUTES = [
+    "/p/{s}",
+    "/p/{s}/raw",
+    "/p/{s}/v/1",
+    "/p/{s}/review/frame",
+    "/p/{s}/guest/frame",
+    "/p/{s}/v/1/embed",
+]
 
 PAGE_CONTENT_ROUTES = {
     "/_pub/p/{share_id}/pages/{page_id}": "/p/{s}/pages/{page}",
@@ -37,6 +44,7 @@ PAGE_CONTENT_ROUTES = {
     "/_pub/p/{share_id}/pages/{page_id}/v/{version}/raw": "/p/{s}/pages/{page}/v/1/raw",
     "/_pub/p/{share_id}/pages/{page_id}/export/markdown": "/p/{s}/pages/{page}/export/markdown",
     "/_pub/p/{share_id}/pages/{page_id}/review/frame": "/p/{s}/pages/{page}/review/frame",
+    "/_pub/p/{share_id}/pages/{page_id}/v/{number}/embed": "/p/{s}/pages/{page}/v/1/embed",
 }
 
 CODE_ONLY_CONTENT_ROUTES = {"/_pub/w/{working_copy_id}/preview"}
@@ -59,7 +67,9 @@ SHARE = "sharE1"
 
 
 @pytest.mark.parametrize("path", CONTENT_ROUTES)
-def test_content_routes_carry_sandbox_csp(reader_client, path):
+def test_content_routes_carry_sandbox_csp(reader_client, path, monkeypatch):
+    if "/guest/" in path:
+        monkeypatch.setattr("app.instance_config.get_artifact_viewer_enabled", lambda: True)
     response = reader_client.get(path.format(s=SHARE))
     assert response.status_code == 200, response.text
     csp = response.headers["content-security-policy"]
@@ -94,7 +104,7 @@ def test_content_routes_carry_sandbox_csp(reader_client, path):
         # X-Frame-Options, which cannot express an allowlist at all.
         assert f"frame-ancestors {_fx.MAIN_URL};" in csp + ";"
         assert "x-frame-options" not in response.headers
-    elif path.endswith("/review/frame"):
+    elif path.endswith("/review/frame") or path.endswith("/guest/frame"):
         assert "frame-ancestors 'self'" in csp
         # X-Frame-Options must agree, or the middleware's DENY default would
         # make the one embeddable route un-embeddable.

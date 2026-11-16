@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -24,6 +25,14 @@ MAX_LITERAL_CHARS = 120
 MAX_FORBIDDEN = 2
 MAX_DRAFT_TOKENS = 1200
 MAX_REVISED_CHECKS = 2
+GIVEAWAY_SHARE = 0.8
+_WORD = re.compile(r"\w+")
+_FILLER = frozenset(
+    """a about after all also am an and any are as at be been before being both but by can could did do does
+    each for from had has have how i if in into is it its may might more most must no not of on or other our
+    out over own same shall should so some such than that the their them then there these they this those to
+    under up us was we were what when where whether which while who whom whose why will with would you your""".split()
+)
 
 TRUST_PREAMBLE = """You write memory checks for an organisation's memory: short questions an AI data assistant is asked, each with the claim a correct answer states. A check is run with and without a proposed change to the memory, to measure whether the change improves the answer. You receive one proposed change and the current statements it replaces or removes.
 
@@ -40,6 +49,8 @@ Revise the current checks.
 - The current checks of the item this change corrects are listed by number, each with its question and what it expects today.
 - revised: one entry for each current check whose correct answer the change alters. check is its number, must_state is the claim a correct answer to its question states after the change, and must_not_contain follows the rule above.
 - Leave out a check whose correct answer the change does not alter, including a claim the change no longer mentions. Leave revised empty when there is no current check or none is altered."""
+
+GIVEAWAY_RULE = """- Never word a question so that it contains the claim must_state states: a check whose question carries its own answer passes with or without the change and measures nothing."""
 
 OUTPUT_CONTRACT = """Respond with valid JSON matching the provided schema and nothing else."""
 
@@ -91,8 +102,21 @@ class DraftedCheck:
     replaces: str | None = None
 
 
-def system_prompt() -> str:
-    return f"{TRUST_PREAMBLE}\n\n{DRAFT_POLICY}\n\n{OUTPUT_CONTRACT}"
+def system_prompt(*, fair: bool = False) -> str:
+    policy = f"{DRAFT_POLICY}\n{GIVEAWAY_RULE}" if fair else DRAFT_POLICY
+    return f"{TRUST_PREAMBLE}\n\n{policy}\n\n{OUTPUT_CONTRACT}"
+
+
+def _content_words(text: str) -> set[str]:
+    words = (w[:-1] if len(w) > 3 and w.endswith("s") else w for w in _WORD.findall(normalise_text(text)))
+    return {w for w in words if w not in _FILLER and (len(w) > 1 or w.isdigit())}
+
+
+def gives_answer_away(question: str, must_state: str | None) -> bool:
+    claimed = _content_words(must_state or "")
+    if not claimed:
+        return False
+    return len(claimed & _content_words(question)) >= GIVEAWAY_SHARE * len(claimed)
 
 
 def _expected(check: Mapping) -> str:
@@ -238,6 +262,7 @@ def draft_checks(
     known_tables: Collection[str],
     known_metrics: Collection[str],
     timeout_s: float | None,
+    fair: bool = False,
 ) -> list[DraftedCheck]:
     try:
         with llm_context(workload="corporate_memory", purpose="memory_check_draft", subject_id=str(proposal["id"])):
@@ -246,7 +271,7 @@ def draft_checks(
                 max_tokens=MAX_DRAFT_TOKENS,
                 json_schema=DRAFT_SCHEMA,
                 schema_name="memory_check_draft",
-                system=system_prompt(),
+                system=system_prompt(fair=fair),
                 timeout_s=timeout_s,
             )
     except PER_CALL_LLM_ERRORS:

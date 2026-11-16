@@ -84,6 +84,13 @@ def test_a_missing_object_is_still_a_404(reader_client, reader_state, monkeypatc
     assert response.status_code == 404
 
 
+def test_a_missing_object_on_the_embed_is_the_unavailable_gate(reader_client, reader_state, monkeypatch):
+    monkeypatch.setattr(reader_state["service"], "read_html", _failing(KeyError("artifacts/x/v1/index.html")))
+    response = reader_client.get(f"/p/{SHARE}/v/1/embed", headers={"accept": "text/html"})
+    assert response.status_code == 404, response.text
+    assert 'data-reason="unavailable"' in response.text
+
+
 def test_a_store_failure_on_the_source_route_is_a_typed_503(reader_client, reader_state, monkeypatch):
     def _boom(*_a, **_k):
         raise EndpointConnectionError(SECRET_TEXT)

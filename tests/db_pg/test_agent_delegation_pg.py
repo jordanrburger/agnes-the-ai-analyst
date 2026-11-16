@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 import httpx
+from tests._system_db import migrated_system_db
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -106,8 +107,7 @@ def _build_deleg_env_pg(e2e_env, mock_extract_factory, monkeypatch, pg_engine_at
     from app.chat.persistence import ChatRepository
     from app.main import create_app
     from fastapi.testclient import TestClient
-    from src.db import SYSTEM_ADMIN_GROUP, _ensure_schema
-    from src.duckdb_conn import _open_duckdb
+    from src.db import SYSTEM_ADMIN_GROUP
     from src.repositories import (
         agents_repo,
         data_packages_repo,
@@ -207,8 +207,7 @@ def _build_deleg_env_pg(e2e_env, mock_extract_factory, monkeypatch, pg_engine_at
     # mirrors `tests/db_pg/test_chat_pg.py`'s `_chat_env` PG leg: a private,
     # schema-bearing in-memory DuckDB conn ChatRepository never actually
     # reads from once `use_pg()` is True.
-    conn = _open_duckdb(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db(":memory:")
     repo = ChatRepository(conn)
     workdir_mgr = _make_workdir_mgr(tmp_path, repo)
     provider = MagicMock()

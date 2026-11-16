@@ -148,11 +148,15 @@ function report(state: 'ok' | 'refusing') {
             user_email: 'dana@example.com',
             reason: 'pat_expired',
             reason_text: 'The token has expired',
+            scheme: null,
+            user_agent: 'OTel-OTLP-Exporter-JavaScript/0.208.0',
+            user_agents: 1,
             requests: 55,
             first_seen_at: '2026-10-27T08:00:00Z',
             last_seen_at: '2026-10-27T09:58:00Z',
           },
         ],
+        by_reason: [{ reason: 'pat_expired', reason_text: 'The token has expired', requests: 55 }],
         identified_requests: 55,
         anonymous_requests: 0,
       },
@@ -222,6 +226,8 @@ it('shows every section and never says nothing was lost', async () => {
     expect(screen.getByText(title)).toBeTruthy()
   expect(screen.getByText('dana@example.com')).toBeTruthy()
   expect(screen.getByText('The token has expired')).toBeTruthy()
+  expect(screen.getByText('OTel-OTLP-Exporter-JavaScript/0.208.0')).toBeTruthy()
+  expect(screen.getAllByText(/The token has expired/)).toHaveLength(2)
   expect(screen.getByText('bot@example.com')).toBeTruthy()
   expect(screen.queryByText(/nothing (was )?lost/i)).toBeNull()
   expect(requested).toEqual(['/api/admin/telemetry/health?window=24h'])

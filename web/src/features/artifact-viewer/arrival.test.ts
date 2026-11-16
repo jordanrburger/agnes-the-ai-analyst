@@ -1,0 +1,122 @@
+import { describe, expect, it } from 'vitest'
+import {
+  arrivalVersion,
+  documentHash,
+  hasArrival,
+  readArrival,
+  reviewHref,
+  stayOnReader,
+  utmTags,
+  withVersion,
+  withoutArrival,
+} from './arrival'
+
+describe('readArrival', () => {
+  it('reads a forwarded version, comments flag, thread and present link', () => {
+    expect(readArrival({ search: '?version=2&comments=1', hash: '' })).toEqual({
+      version: 2,
+      comments: true,
+      thread: null,
+      present: false,
+      slide: null,
+    })
+    expect(readArrival({ search: '', hash: '#rv-thread-th_9a' })).toMatchObject({
+      comments: true,
+      thread: 'th_9a',
+    })
+    expect(readArrival({ search: '', hash: '#present=1' }).present).toBe(true)
+    expect(readArrival({ search: '', hash: '#present=7' })).toMatchObject({
+      present: true,
+      slide: 7,
+    })
+    expect(readArrival({ search: '', hash: '#present=0' }).present).toBe(false)
+  })
+
+  it('ignores malformed values', () => {
+    const a = readArrival({ search: '?version=-1&comments=yes', hash: '#rv-thread-<x>' })
+    expect(a).toEqual({
+      version: null,
+      comments: false,
+      thread: null,
+      present: false,
+      slide: null,
+    })
+    expect(hasArrival(a)).toBe(false)
+  })
+})
+
+describe('withoutArrival', () => {
+  it('drops only the arrival parts of the address', () => {
+    expect(
+      withoutArrival({
+        pathname: '/artifacts/a1',
+        search: '?version=2&comments=1&space=s1',
+        hash: '#rv-thread-t1',
+      }),
+    ).toBe('/artifacts/a1?version=2&space=s1')
+    expect(withoutArrival({ pathname: '/artifacts/a1', search: '', hash: '#pd-watch' })).toBe(
+      '/artifacts/a1#pd-watch',
+    )
+  })
+})
+
+describe('withVersion', () => {
+  it('keeps an older version in the address and drops it for the latest', () => {
+    const at = { pathname: '/artifacts/a1', search: '?space=s1', hash: '#pd-watch' }
+    expect(withVersion(at, 2)).toBe('/artifacts/a1?space=s1&version=2#pd-watch')
+    expect(withVersion({ ...at, search: '?version=2' }, null)).toBe('/artifacts/a1#pd-watch')
+  })
+})
+
+describe('arrivalVersion', () => {
+  it('opens an asked version that exists, including one after the default', () => {
+    expect(arrivalVersion(2, 4, [4, 3, 2, 1])).toBe(2)
+    expect(arrivalVersion(2, 1, [2, 1])).toBe(2)
+    expect(arrivalVersion(4, 4, [4, 3])).toBeNull()
+    expect(arrivalVersion(7, 4, [4, 3])).toBeNull()
+    expect(arrivalVersion(2, null, [2])).toBeNull()
+  })
+})
+
+describe('stayOnReader', () => {
+  it('adds the flag that keeps a person on the reader host', () => {
+    expect(stayOnReader('https://r.example.com/p/s1')).toBe('https://r.example.com/p/s1?reader=1')
+    expect(stayOnReader('https://r.example.com/p/s1/review?v=2#x')).toBe(
+      'https://r.example.com/p/s1/review?v=2&reader=1#x',
+    )
+  })
+})
+
+describe('reviewHref', () => {
+  it('opens the review page on the reader instead of bouncing back to the viewer', () => {
+    expect(reviewHref('https://r.example.com/p/s1/review', 2)).toBe(
+      'https://r.example.com/p/s1/review?v=2&reader=1',
+    )
+    expect(reviewHref('https://r.example.com/p/s1/review')).toBe(
+      'https://r.example.com/p/s1/review?reader=1',
+    )
+  })
+})
+
+describe('documentHash', () => {
+  it('passes a section link to the document and keeps the viewer’s own anchors', () => {
+    expect(documentHash('#q3-totals')).toBe('#q3-totals')
+    expect(documentHash('')).toBe('')
+    for (const own of ['#rv-thread-t1', '#present', '#present=1', '#pd-watch', '#lifecycle'])
+      expect(documentHash(own)).toBe('')
+    expect(documentHash('#a"><script>')).toBe('')
+  })
+})
+
+describe('utmTags', () => {
+  it('keeps the five campaign tags the server accepts, in their order, and drops bad values', () => {
+    expect(
+      utmTags('?utm_campaign=q3&x=1&utm_source=mail&utm_medium=%01&utm_term=' + 'a'.repeat(101)),
+    ).toEqual([
+      ['utm_source', 'mail'],
+      ['utm_campaign', 'q3'],
+    ])
+    expect(utmTags('?utm_source=a&utm_source=b')).toEqual([['utm_source', 'a']])
+    expect(utmTags('')).toEqual([])
+  })
+})

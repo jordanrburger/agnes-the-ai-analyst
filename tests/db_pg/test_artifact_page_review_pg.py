@@ -351,7 +351,7 @@ def manager(client, world, monkeypatch):
     class Spy:
         def edit_route(self, user_id, artifact, page_id=None):
             state["calls"].append(page_id)
-            return state["route"], None
+            return state["route"], None, None
 
     monkeypatch.setattr(wc, "working_copies", lambda: Spy())
     world["service"].update_settings(actor={"id": OWNER}, artifact_id=world["member"]["id"], reader_menu=True)
@@ -414,3 +414,27 @@ def test_the_reader_offers_selection_commenting_only_while_the_switch_is_on(clie
         switches, "switch_value", lambda name: False if name == "artifact_knowledge_spaces" else real_switch(name)
     )
     assert not _menu(client, f"/p/{world['share']}", world["commenter"]).has_attr("data-selection-comment")
+
+
+def test_a_subpage_and_its_review_frame_follow_the_embeds_switch(client, world, monkeypatch):
+    from app import switches
+
+    state = {"on": False}
+    real_switch = switches.switch_value
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: state["on"] if name == "artifact_embeds" else real_switch(name)
+    )
+    routes = ((world["base"], "top"), (world["base"] + "/review/frame?v=1", "framed"))
+    for path, _mode in routes:
+        response = client.get(path, headers=world["commenter"])
+        assert response.status_code == 200, path
+        assert "frame-src 'none'" in response.headers["content-security-policy"]
+        assert "/_static/embeds.js" not in response.text
+    state["on"] = True
+    for path, mode in routes:
+        response = client.get(path, headers=world["commenter"])
+        assert response.status_code == 200, path
+        csp = response.headers["content-security-policy"]
+        assert "frame-src https://docs.google.com/spreadsheets/ https://docs.google.com/document/;" in csp
+        assert f'data-mode="{mode}"' in response.text
+        assert 'data-google="on"' in response.text

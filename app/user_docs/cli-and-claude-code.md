@@ -251,6 +251,12 @@ mode*:
 is there and on the server when it isn't, and prints a note saying where it
 ran. `--local` or `--remote` forces one or the other.
 
+`agnes query` prints a table by default. `--format json` or `--format csv`
+prints the rows as JSON or CSV instead (`--json` is short for `--format
+json`), and `--limit` caps the rows returned (1,000 unless you set it). Any
+other format, or a limit below 1, stops the command with an error before the
+query runs.
+
 **Use snapshots for big remote tables.** Rather than querying a huge remote
 table over and over, copy just the part you need to your computer:
 

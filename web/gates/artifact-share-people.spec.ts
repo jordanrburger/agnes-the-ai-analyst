@@ -37,7 +37,7 @@ test('an owner adds two people with roles in the Share dialog and they stay list
   const section = page.locator('#pd-access')
   await section.getByRole('button', { name: 'Share', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'Share' })
-  await expect(dialog.getByText('Not shared with any person directly yet.')).toBeVisible()
+  await expect(dialog.getByRole('combobox', { name: 'Add a person' })).toBeVisible()
 
   for (const person of PEOPLE) {
     await dialog.getByRole('combobox', { name: 'Add a person' }).fill(person.name.slice(0, 3))

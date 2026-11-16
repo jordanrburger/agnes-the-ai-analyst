@@ -66,6 +66,10 @@ def test_only_a_create_nobody_else_can_open_skips_the_prompt(default_visibility)
     assert approval_policy.skips_prompt("artifact_create", {"title": "Deck"}, OWNER)
     assert approval_policy.skips_prompt("artifact_create", {"visibility": "instance"}, OWNER)
     assert not approval_policy.skips_prompt("artifact_create", {"visibility": "public"}, OWNER)
+    assert not approval_policy.skips_prompt(
+        "artifact_create", {"visibility": "instance", "data_settings": {"data_mode": "viewer"}}, OWNER
+    )
+    assert approval_policy.skips_prompt("artifact_create", {"visibility": "instance", "data_settings": {}}, OWNER)
     assert not approval_policy.skips_prompt("artifact_share", {"artifact_id": "art-1"}, OWNER)
     assert not approval_policy.skips_prompt("artifact_create", {"title": "Deck"}, object())
     assert not approval_policy.skips_prompt("artifact_create", {"title": "Deck"}, None)

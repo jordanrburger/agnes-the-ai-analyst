@@ -26,7 +26,7 @@ export const OUTCOME_WORDS: Record<string, string> = {
   client_gone_lost: 'Client left, batch not confirmed',
   too_large: 'Refused, batch too large',
   undecodable: 'Refused, batch could not be decoded',
-  unauthorized: 'Turned away, token refused',
+  unauthorized: 'Refused as unauthorized',
   unknown_signal: 'Unknown signal',
   unsupported_media_type: 'Not an OTLP protobuf request',
   failed: 'Failed',

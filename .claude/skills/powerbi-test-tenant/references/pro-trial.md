@@ -21,3 +21,13 @@ the switch-off belong to one step.
 
 The skuId for licence commands is `pro_sku` in `common.sh`
 (`subscribedSkus`, `skuPartNumber` `POWER_BI_PRO`).
+
+## Extending the trial
+
+A trial can be extended once, by 30 days, for free: *Your products* → *Power BI Pro*
+→ *Extend trial end date* → *Extend trial*. Auto mode refuses the last click as a
+transaction, so open the dialog and let the user click it. The link stays on the
+page afterwards; check the new date in the page text ("Your free trial will expire
+on …") or in Graph `directory/subscriptions` (`nextLifecycleDateTime`), then update
+`licences[].ends` and `extension_used` in the spec. Recurring billing stays
+"Cancel on expiration".

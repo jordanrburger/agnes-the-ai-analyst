@@ -68,8 +68,8 @@ def test_the_current_spelling_wins_over_the_legacy_one(monkeypatch, _quiet_legac
 
 def test_neither_spelling_set_falls_back_to_the_registry_default(monkeypatch, _quiet_legacy_warning):
     """No config at all: the declared default, exactly as before this fix."""
-    shown = _default_for(monkeypatch, ("graph", "enabled"), False, {})
-    assert shown is False
+    shown = _default_for(monkeypatch, ("graph", "enabled"), True, {})
+    assert shown is True
     mode = _default_for(monkeypatch, ("graph", "visibility_mode"), "any_evidence", {})
     assert mode == "any_evidence"
 
@@ -122,7 +122,7 @@ def test_inventory_reports_the_graph_on_from_the_legacy_env_var(monkeypatch, _qu
 
 def test_inventory_still_says_default_when_nothing_is_set(monkeypatch, _quiet_legacy_warning):
     row = _inventory_row(monkeypatch, "graph", {})
-    assert row["effective"] is False
+    assert row["effective"] is True
     assert row["source"] == "default"
 
 
@@ -184,7 +184,7 @@ def test_the_resolved_view_still_prefers_the_current_spelling(monkeypatch, _quie
 
 def test_the_resolved_view_falls_back_to_the_registry_default(monkeypatch, _quiet_legacy_warning):
     fields = _resolved_graph_fields(monkeypatch, {})
-    assert fields["enabled"]["default"] is False
+    assert fields["enabled"]["default"] is True
     assert fields["visibility_mode"]["default"] == "any_evidence"
 
 

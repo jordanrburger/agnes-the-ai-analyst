@@ -2,10 +2,12 @@
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
-STATE="$REPO/.bench-runs/instance"
 UI_COMMIT="2724da194d"
 SANDBOX_COMMIT="759ee77"
 PREFIX="${BENCH_PREFIX:-agnes-bench}"
+if [ "$PREFIX" = agnes-bench ]; then RUNS="$REPO/.bench-runs"; else RUNS="$REPO/.bench-runs/$PREFIX"; fi
+STATE="$RUNS/instance"
+UI_DIR="$RUNS/ui-engine"
 AGNES_PORT="${BENCH_AGNES_PORT:-8765}"
 PG_PORT="${BENCH_PG_PORT:-5435}"
 GATEWAY_PORT="${BENCH_GATEWAY_PORT:-8600}"
@@ -14,7 +16,7 @@ NET="$PREFIX-kaisbx"
 SIDE_MODEL="claude-haiku-5-5"
 
 usage() {
-  echo "env: BENCH_PREFIX (agnes-bench), BENCH_AGNES_PORT (8765), BENCH_PG_PORT (5435), BENCH_GATEWAY_PORT (8600), BENCH_ENGINE_PORT (3000); a second stack needs its own prefix and ports"
+  echo "env: BENCH_PREFIX (agnes-bench), BENCH_AGNES_PORT (8765), BENCH_PG_PORT (5435), BENCH_GATEWAY_PORT (8600), BENCH_ENGINE_PORT (3000); a second stack needs its own prefix and ports; its files then live under .bench-runs/<prefix>/ (pass --instance-dir .bench-runs/<prefix>/instance to the harness)"
   echo "usage: $0 up --key-from <file with ANTHROPIC_API_KEY=...> --ui-repo <path to keboola/ui checkout> --engine-model <model id>"
   echo "       $0 reset"
   echo "       $0 down"
@@ -39,8 +41,7 @@ owned_here() {
     --format "{{range .Mounts}}{{if eq .Destination \"$target\"}}{{.Source}}{{end}}{{end}}")
   source="${source#/host_mnt}"
   [ "$source" = "$want" ] && return 0
-  owner="${source%/.bench-runs/instance/pg.secret}"
-  owner="${owner%/.bench-runs/ui-engine}"
+  owner="${source%%/.bench-runs/*}"
   echo "$name belongs to another checkout (${owner:-unknown: it has no $target mount}); run $cmd from there" >&2
   return 1
 }
@@ -48,7 +49,7 @@ owned_here() {
 require_own_stack() {
   owned_here "$PREFIX-pg" /run/bench/pg.secret "$STATE/pg.secret" "$1" \
     && owned_here "$PREFIX-gateway" /src "$REPO" "$1" \
-    && owned_here "$PREFIX-engine" /ui "$REPO/.bench-runs/ui-engine" "$1" \
+    && owned_here "$PREFIX-engine" /ui "$UI_DIR" "$1" \
     || exit 1
 }
 
@@ -141,7 +142,7 @@ gateway() {
 }
 
 engine() {
-  local ui="$REPO/.bench-runs/ui-engine"
+  local ui="$UI_DIR"
   if [ ! -d "$ui" ]; then
     git -C "$UI_REPO" fetch -q origin
     git -C "$UI_REPO" worktree add -q --detach "$ui" "$UI_COMMIT"
@@ -175,7 +176,7 @@ engine() {
   printf '%s\n' "$ENGINE_MODEL" > "$STATE/engine.model"
   docker rm -f $PREFIX-engine >/dev/null 2>&1 || true
   docker run -d --name $PREFIX-engine --network "$NET" -p 127.0.0.1:$ENGINE_PORT:3000 \
-    -v "$ui":/ui -v agnes-bench-pnpm-store:/pnpm-store -w /ui \
+    -v "$ui":/ui -v "$PREFIX-pnpm-store":/pnpm-store -w /ui \
     -e COREPACK_ENABLE_DOWNLOAD_PROMPT=0 -e CI=true node:24-trixie sh -c "corepack enable \
       && pnpm config set store-dir /pnpm-store \
       && pnpm install --frozen-lockfile --filter '@keboola/kai-agent...' \
@@ -258,7 +259,7 @@ down() {
   docker network rm "$NET" >/dev/null 2>&1 || true
   docker volume rm $PREFIX-kaisbx-state >/dev/null 2>&1 || true
   rm -rf "$STATE"
-  echo "stopped; the kai-sandbox:bench image, the pnpm store volume and .bench-runs/ui-engine are kept"
+  echo "stopped; the kai-sandbox:bench image, the $PREFIX-pnpm-store volume and $UI_DIR are kept"
 }
 
 cmd="${1:-}"

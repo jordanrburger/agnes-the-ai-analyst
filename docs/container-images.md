@@ -24,7 +24,7 @@ keboola/agnes-fleet. A developer machine reads them after
 `gcloud auth configure-docker europe-west1-docker.pkg.dev`. A VM reads them with
 its service account through the same credential helper, which the
 customer-instance startup script configures for the hosts of `image_repo`,
-`caddy_image`, `postgres_image`, `extraction_worker_image`, `kai_agent_image`,
+`caddy_image`, `postgres_image`, `redis_image`, `extraction_worker_image`, `kai_agent_image`,
 `kai_sandbox_image` and `data_apps_runtime_image` when they are
 `*-docker.pkg.dev`. It does not for `dispatcher_image`: moving it to a private
 registry on another host also needs that host's credential helper configured.
@@ -127,12 +127,13 @@ Existing code is not precedent: these are migrations, not patterns to copy.
 | Area | Reference | Where | Pulls from |
 |---|---|---|---|
 | Instance defaults | `image_repo` default `ghcr.io/keboola/agnes-the-ai-analyst` | `infra/modules/customer-instance/variables.tf` | GHCR |
-| Instance defaults | `${AGNES_IMAGE_REPO:-ghcr.io/keboola/agnes-the-ai-analyst}` fallbacks | `docker-compose.prod.yml`, `docker-compose.postgres.yml`, `scripts/ops/agnes-auto-upgrade.sh`, `scripts/ops/agnes-state-applier.sh` | GHCR |
+| Instance defaults | `${AGNES_IMAGE_REPO:-ghcr.io/keboola/agnes-the-ai-analyst}` fallbacks | `docker-compose.prod.yml` (the app, and `computers-runner`, which takes the app's reference through the `agnes-image` anchor so it always runs the app's build), `docker-compose.postgres.yml`, `scripts/ops/agnes-auto-upgrade.sh`, `scripts/ops/agnes-state-applier.sh` | GHCR |
 | Instance defaults | `caddy:2-alpine`, `postgres:16-alpine` fallbacks | `docker-compose.yml`, `docker-compose.postgres.yml`, the customer-instance startup script | Docker Hub |
-| Instance defaults | `redis:7-alpine`, with no override variable | the customer-instance startup script (extraction lane) | Docker Hub |
+| Instance defaults | `redis:7-alpine` fallback when `redis_image` is unset | the customer-instance startup script (extraction lane) | Docker Hub |
 | Instance defaults | Data-app runtime `data-app-python-js:1.6.5_python-3.13_node-24` and `APPS_RUNNER_IMAGE_PREFIX` | `infra/modules/customer-instance/variables.tf`, `app/instance_config.py`, `app/api/data_apps.py`, `docker-compose.yml`, `config/instance.yaml.example` | `keboolapublic.azurecr.io` |
 | Build stages | `python:3.13-slim`, `node:22-alpine`, `ghcr.io/astral-sh/uv` | `Dockerfile`, `tests/e2e/Dockerfile.e2e` | Docker Hub, GHCR |
 | CI | Smoke and verification pulls of the built image | `.github/workflows/release.yml`, `.github/workflows/image-rich.yml` | GHCR |
+| CI | Layer cache of the app image and of its `web` stage (`:stable`, `:web-cache`) imported by the `docker-build` job | `.github/workflows/ci.yml`, `.github/workflows/release.yml` | GHCR |
 | CI | `python:3.13-slim` pulled and run directly (wheel install, Docker tests) | `.github/workflows/ci.yml` | Docker Hub |
 | CI | Authenticated Docker Hub pre-pull of every `FROM` and compose image | `.github/workflows/release.yml`, `.github/workflows/ci.yml` | Docker Hub |
 | CI | Native-runtime release source image and generated `FROM` | `scripts/ci/build_native_runtime_release.py`, `.github/workflows/native-runtime-release.yml` | GHCR |

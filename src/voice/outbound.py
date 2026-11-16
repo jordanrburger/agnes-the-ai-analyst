@@ -12,6 +12,7 @@ from decimal import Decimal
 from typing import Any
 
 from src.audit_helpers import log_safe
+from src.job_priority import PERSON_WAITING
 from src.voice.config import VoiceNotConfigured, outbound_config, require_voice_ready
 from src.voice.enrolment import normalize_e164
 from src.voice.outbound_prompt import (
@@ -770,6 +771,7 @@ def enqueue_result(row: dict[str, Any]) -> None:
     jobs_repo().enqueue(
         RESULT_JOB_KIND,
         {"call_id": str(row["id"])},
+        priority=PERSON_WAITING,
         idempotency_key=f"{RESULT_JOB_KIND}:{row['id']}",
         max_attempts=RESULT_JOB_MAX_ATTEMPTS,
     )

@@ -59,13 +59,22 @@ _SKIP_SUBSTR = ("throw", "stream", "sse", "/events", "/openapi.json")
 # from `graph_repo()` (see src/repositories/graph_ingest_runs_pg.py) so it
 # needs its own exemption entry even though the reason reads similarly.
 _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
+    "GET /api/v1/monitoring/sets": "monitoring_repo() is Postgres-only; enabled monitoring fails with typed 501 on DuckDB",
+    "GET /api/v1/monitoring/selection": "monitoring_repo() is Postgres-only; enabled monitoring fails with typed 501 on DuckDB",
+    "GET /api/v1/monitoring/brief": "monitoring_repo() is Postgres-only; enabled monitoring fails with typed 501 on DuckDB",
+    "GET /api/v1/monitoring/findings": "monitoring_repo() is Postgres-only; enabled monitoring fails with typed 501 on DuckDB",
+    "GET /api/me/recent-artifacts/settings": (
+        "artifact_recent_opens_repo() is PG-only (0535_artifact_recent_opens, A3 ratchet); see src/repositories/artifact_recent_opens_pg.py"
+    ),
+    "GET /api/admin/artifacts/deactivated-owners": (
+        "artifacts_repo() is PG-only (A3 ratchet) and resolves as a route dependency, so DuckDB answers the typed 501"
+    ),
     "GET /api/admin/knowledge-repositories": (
         "knowledge_repositories_repo() is PG-only (0370_knowledge_repositories, A3 ratchet); see "
         "src/repositories/knowledge_repositories_pg.py"
     ),
     "GET /api/v1/me/push-devices": (
-        "push_devices_repo() is PG-only (0362_push_notifications, A3 ratchet); see "
-        "src/repositories/push_devices_pg.py"
+        "push_devices_repo() is PG-only (0362_push_notifications, A3 ratchet); see src/repositories/push_devices_pg.py"
     ),
     "GET /api/me/phone-numbers": (
         "user_phone_numbers_repo() is PG-only (0224_agent_voice_calls, A3 ratchet); see "
@@ -496,6 +505,14 @@ def test_get_status_is_identical_across_backends(tmp_path, monkeypatch, pg_engin
     # the duration of this sweep, mirroring test_mutation_status_parity_sweep.py.
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
     monkeypatch.setattr("app.api.admin_session_taxonomy_health.hierarchy_enabled", lambda: True)
+
+    from app.instance_config import reset_cache
+
+    for backend in ("duck", "pg"):
+        state = tmp_path / backend / "state"
+        state.mkdir(parents=True, exist_ok=True)
+        (state / "instance.yaml").write_text("features:\n  monitored_indicators: true\n")
+    reset_cache()
 
     duck_client, duck_token = build_seeded_client("duckdb", tmp_path / "duck", monkeypatch, pg_engine)
     duck = collect_statuses(duck_client, duck_token, methods={"GET"}, skip_substr=_SKIP_SUBSTR)

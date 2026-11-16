@@ -224,6 +224,11 @@ class SyncStatePgRepository:
                          parts = EXCLUDED.parts,
                          status = EXCLUDED.status,
                          error = EXCLUDED.error,
+                         wait_until = NULL,
+                         wait_state = NULL,
+                         scratch_peak_bytes = """
+                    + reassigned_snapshot_sql("scratch_peak_bytes")
+                    + """,
                          key_kind = """
                     + key_kind_upsert_sql()
                 ),
@@ -330,6 +335,8 @@ class SyncStatePgRepository:
                        ON CONFLICT (table_id) DO UPDATE SET
                          status = 'error',
                          error = EXCLUDED.error,
+                         wait_until = NULL,
+                         wait_state = NULL,
                          key_kind = """
                     + key_kind_upsert_sql()
                     + ", "
@@ -338,7 +345,14 @@ class SyncStatePgRepository:
                 {"t": table_id, "err": error_message, "key_kind": key_kind or KEY_KIND_UNKNOWN},
             )
 
-    def set_skipped(self, table_id: str, reason: str, key_kind: Optional[str] = None) -> None:
+    def set_skipped(
+        self,
+        table_id: str,
+        reason: str,
+        key_kind: Optional[str] = None,
+        wait_until: Optional[datetime] = None,
+        wait_state: Optional[Dict[str, Any]] = None,
+    ) -> None:
         """Mirrors ``SyncStateRepository.set_skipped`` — see its docstring
         for the reasoning (#754) on which skip reasons are worth persisting.
 
@@ -350,17 +364,45 @@ class SyncStatePgRepository:
                 return
             conn.execute(
                 sa.text(
-                    """INSERT INTO sync_state (table_id, status, error, key_kind)
-                       VALUES (:t, 'skipped', :reason, :key_kind)
+                    """INSERT INTO sync_state (table_id, status, error, key_kind, wait_until, wait_state)
+                       VALUES (:t, 'skipped', :reason, :key_kind, :wait_until, CAST(:wait_state AS JSONB))
                        ON CONFLICT (table_id) DO UPDATE SET
                          status = 'skipped',
                          error = EXCLUDED.error,
+                         wait_until = EXCLUDED.wait_until,
+                         wait_state = EXCLUDED.wait_state,
                          key_kind = """
                     + key_kind_upsert_sql()
                     + ", "
                     + _status_upsert_snapshot_sql()
                 ),
-                {"t": table_id, "reason": reason, "key_kind": key_kind or KEY_KIND_UNKNOWN},
+                {
+                    "t": table_id,
+                    "reason": reason,
+                    "key_kind": key_kind or KEY_KIND_UNKNOWN,
+                    "wait_until": wait_until,
+                    "wait_state": json.dumps(wait_state) if wait_state is not None else None,
+                },
+            )
+
+    def merge_wait_state(self, table_ids: List[str], patch: Dict[str, Any]) -> None:
+        if not table_ids:
+            return
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    """UPDATE sync_state
+                       SET wait_state = COALESCE(wait_state, CAST('{}' AS JSONB)) || CAST(:patch AS JSONB)
+                       WHERE table_id = ANY(:ids) AND status = 'skipped' AND wait_until IS NOT NULL"""
+                ),
+                {"ids": list(table_ids), "patch": json.dumps(patch)},
+            )
+
+    def set_scratch_peak(self, table_id: str, peak_bytes: int) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE sync_state SET scratch_peak_bytes = :peak WHERE table_id = :t"),
+                {"t": table_id, "peak": peak_bytes},
             )
 
     def clear_error(self, table_id: str) -> None:

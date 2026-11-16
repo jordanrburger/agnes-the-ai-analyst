@@ -11,9 +11,10 @@ from app.api.data_apps import (
     _require_app_editor,
 )
 from app.auth.dependencies import get_current_user, reject_keboola_header_credential
+from app.auth.group_sources import group_labels
 from app.auth.session_principal import PRINCIPAL_TYPES
 from src.audit_helpers import log_safe
-from src.data_apps.identity import data_identity_of
+from src.data_apps.identity import service_account_of, viewer_mode
 from src.repositories import data_app_collaborators_repo, user_groups_repo, users_repo
 from src.service_accounts import HUMAN_KIND
 
@@ -35,6 +36,7 @@ class CollaboratorOut(BaseModel):
     id: str
     email: str | None = None
     name: str | None = None
+    label: str | None = None
     role: str
     granted_by: str
     granted_at: str | None = None
@@ -78,9 +80,11 @@ def _serialize(rows: list[dict]) -> list[dict]:
         if r["principal_type"] == "user":
             u = users.get(r["principal_id"], {})
             email, name = u.get("email"), u.get("name")
+            label = name
         else:
             g = user_groups_repo().get(r["principal_id"]) or {}
             email, name = None, g.get("name")
+            label = group_labels.group_label(g) or None
         granted_at = r.get("granted_at")
         out.append(
             {
@@ -88,6 +92,7 @@ def _serialize(rows: list[dict]) -> list[dict]:
                 "id": r["principal_id"],
                 "email": email,
                 "name": name,
+                "label": label,
                 "role": r["role"],
                 "granted_by": r["granted_by"],
                 "granted_at": granted_at.isoformat() if granted_at is not None else None,
@@ -101,7 +106,7 @@ def list_data_app_collaborators(slug: str, user: dict = Depends(get_current_user
     """The people and groups who can change this app (owner, Admin or a collaborator may read)."""
     _feature_gate()
     _refuse_restricted(user)
-    row = _get_row_or_404(slug)
+    row = _get_row_or_404(slug, user=user)
     _require_app_editor(user, row)
     return {"collaborators": _serialize(data_app_collaborators_repo().list_for_app(row["id"]))}
 
@@ -111,9 +116,7 @@ def list_data_app_collaborators(slug: str, user: dict = Depends(get_current_user
     response_model=CollaboratorsOut,
     dependencies=[Depends(reject_keboola_header_credential)],
 )
-def set_data_app_collaborators(
-    slug: str, payload: SetCollaboratorsRequest, user: dict = Depends(get_current_user)
-):
+def set_data_app_collaborators(slug: str, payload: SetCollaboratorsRequest, user: dict = Depends(get_current_user)):
     """Replace the app's collaborators with the listed users and groups — owner, Admin or a collaborator.
 
     A collaborator can change the app (deploy, settings, secrets, files, tables), share it and manage
@@ -123,7 +126,7 @@ def set_data_app_collaborators(
     """
     _feature_gate()
     _refuse_restricted(user)
-    row = _get_row_or_404(slug)
+    row = _get_row_or_404(slug, user=user)
     _require_app_editor(user, row)
     if row.get("is_draft"):
         raise HTTPException(status_code=400, detail="draft_has_no_collaborators")
@@ -139,16 +142,26 @@ def set_data_app_collaborators(
     repo = data_app_collaborators_repo()
     current = {(r["principal_type"], r["principal_id"]) for r in repo.list_for_app(row["id"])}
     newly_added = [p for p in wanted if p not in current]
-    owner_mode_exposed = row.get("repo_mode") != "linked" and data_identity_of(row) == "owner" and bool(newly_added)
+    owner_mode_exposed = row.get("repo_mode") != "linked" and not viewer_mode(row) and bool(newly_added)
     if owner_mode_exposed and not payload.confirm_owner_data_access:
+        bound = service_account_of(row)
+        account = (users_repo().get_by_id(bound) or {}) if bound is not None else {}
+        account_name = account.get("name")
+        rights = ", ".join(account.get("job_scopes") or [])
+        exposure = (
+            f"This app runs as the service account {account_name or bound}. A collaborator can deploy their own code to it and so "
+            "read, and publish to its viewers, any data that account can reach"
+            + (f", and its jobs act with the account's job rights ({rights}). " if rights else ". ")
+            if bound is not None
+            else "This app runs with its owner's data access. A collaborator can deploy their own code "
+            "to it and so read, and publish to its viewers, any data the owner can reach. "
+        )
         raise HTTPException(
             status_code=409,
             detail={
                 "error": "collaborator_needs_confirmation",
                 "message": (
-                    "This app runs with its owner's data access. A collaborator can deploy their own code "
-                    "to it and so read, and publish to its viewers, any data the owner can reach. "
-                    "Resend with confirm_owner_data_access=true to add them, or switch the app to "
+                    exposure + "Resend with confirm_owner_data_access=true to add them, or switch the app to "
                     "data_identity='viewer' first."
                 ),
                 "new_principals": [{"type": t, "id": i} for t, i in newly_added],

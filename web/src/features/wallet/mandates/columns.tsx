@@ -112,11 +112,13 @@ export function mandateColumns({
       header: 'Task',
       cell: (m) => (
         <span className="tw:flex tw:flex-col" style={{ minWidth: '14rem' }}>
-          <span className="tw:line-clamp-2 tw:break-words" title={m.task || m.id}>
-            <SpaLink href={mandateHref(m.id)} title={m.task || m.id}>
-              {m.task || m.id}
-            </SpaLink>
-          </span>
+          <SpaLink
+            href={mandateHref(m.id)}
+            title={m.task || m.id}
+            className="tw:line-clamp-2 tw:min-h-6 tw:self-start tw:break-words"
+          >
+            {m.task || m.id}
+          </SpaLink>
           <span className={MUTED}>Stated by the agent</span>
         </span>
       ),

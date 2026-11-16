@@ -58,6 +58,7 @@ if str(_REPO_ROOT) not in sys.path:
 
 from src.semantic.document_validation import SPEC_VERSION, validate_document  # noqa: E402
 from src.sql_ident import quote_ident  # noqa: E402
+from src.facts.match_keys import identity_role  # noqa: E402
 
 _AGNES_VENDOR = "AGNES"
 
@@ -205,6 +206,9 @@ def _compose_field(attr_name: str, attr_spec: dict[str, Any]) -> dict[str, Any]:
         extension["required"] = True
     if "enum" in attr_spec:
         extension["enum"] = list(attr_spec["enum"])
+    role = identity_role(attr_spec.get("identity"))
+    if role:
+        extension["identity"] = role
     if extension:
         out["custom_extensions"] = [_custom_extension(extension)]
     return out

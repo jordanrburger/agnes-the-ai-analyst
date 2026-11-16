@@ -64,6 +64,8 @@ from typing import Any, Dict, List
 # `app.auth.microsoft_group_sync.requests.get` directly.
 import requests
 
+from app.auth.group_sources.group_labels import ENTRA_ADDED_BY, entra_description
+from app.auth.group_sync import GroupFetchUnavailable
 from src.entra_identity import entra_group_name
 
 logger = logging.getLogger(__name__)
@@ -105,7 +107,7 @@ _MAX_PAGES = 50
 #: creates — also the ONLY ``created_by`` value :func:`_ensure_entra_group`
 #: will rename-in-place during the identity-scheme migration (never an
 #: unrelated admin-created group that happens to share a legacy name).
-MICROSOFT_SYNC_SENTINEL = "system:microsoft-sync"
+MICROSOFT_SYNC_SENTINEL = ENTRA_ADDED_BY
 
 
 def group_sync_enabled() -> bool:
@@ -131,11 +133,6 @@ def _group_label(group: Dict[str, str]) -> str:
 def fetch_user_groups(access_token: str) -> List[Dict[str, str]]:
     """Return ``{"id", "mail", "displayName"}`` for every group
     ``access_token``'s owner transitively belongs to.
-
-    Fail-soft: returns ``[]`` on any error (missing/expired token, insufficient
-    Graph permission, network outage, malformed response). The caller in
-    ``apply_user_groups`` treats ``[]`` as "no data" and leaves the previous
-    membership snapshot intact, exactly like the Google sibling.
     """
     mock = os.environ.get(MOCK_ENV)
     if mock is not None:
@@ -165,8 +162,7 @@ def _parse_mock_groups(raw: str) -> List[Dict[str, str]]:
 
 def _fetch_real(access_token: str) -> List[Dict[str, str]]:
     if not access_token:
-        logger.warning("Microsoft group fetch skipped: no access token on the OAuth callback")
-        return []
+        raise GroupFetchUnavailable("no access token on the OAuth callback")
 
     groups: List[Dict[str, str]] = []
     url: str | None = f"{GRAPH_TRANSITIVE_MEMBER_OF_GROUPS_URL}?$select={_SELECT_FIELDS}"
@@ -203,17 +199,49 @@ def _fetch_real(access_token: str) -> List[Dict[str, str]]:
                     "Microsoft Graph transitiveMemberOf: exceeded %d pages, stopping with a partial result",
                     _MAX_PAGES,
                 )
-    except requests.RequestException as e:  # noqa: BLE001 - fail-soft by design
-        logger.warning("Microsoft Graph group fetch failed: %s", e)
-        return []
-    except Exception as e:  # noqa: BLE001 - fail-soft by design (e.g. malformed JSON body)
-        logger.warning("Microsoft Graph group fetch failed unexpectedly: %s", e)
-        return []
+    except requests.RequestException as e:
+        raise GroupFetchUnavailable(f"Microsoft Graph group fetch failed: {e}") from e
+    except Exception as e:
+        raise GroupFetchUnavailable(f"Microsoft Graph group fetch failed unexpectedly: {e}") from e
 
     return groups
 
 
-def _ensure_entra_group(ug_repo: Any, group: Dict[str, str], adopt_legacy: bool) -> Dict[str, Any]:
+@dataclass(frozen=True)
+class GroupAnswer:
+    groups: list[dict[str, str]] | None
+
+
+def fetch_group_answer(email: str, access_token: str) -> GroupAnswer:
+    try:
+        return GroupAnswer(fetch_user_groups(access_token))
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Microsoft group fetch failed for %s: %s", email, e)
+        return GroupAnswer(None)
+
+
+def group_gate_configured() -> bool:
+    return bool(os.environ.get(PREFIX_ENV, "").strip()) and group_sync_enabled()
+
+
+def sign_in_answer(email: str, access_token: str) -> GroupAnswer | None:
+    if not group_sync_enabled():
+        return None
+    return fetch_group_answer(email, access_token)
+
+
+def sign_in_refusal(answer: GroupAnswer | None) -> str | None:
+    prefix = os.environ.get(PREFIX_ENV, "").strip().lower()
+    if answer is None or not prefix:
+        return None
+    if answer.groups is None:
+        return "microsoft_group_check_unavailable"
+    if any(_group_label(g).startswith(prefix) for g in answer.groups):
+        return None
+    return "microsoft_not_in_allowed_group"
+
+
+def _ensure_entra_group(ug_repo: Any, group: Dict[str, str], adopt_legacy: bool) -> Dict[str, Any] | None:
     """Get-or-create the ``entra:<id>``-keyed row for ``group``, migrating a
     legacy mail/displayName-keyed row in place the first time this group
     syncs since the identity-scheme unification (module docstring).
@@ -234,7 +262,7 @@ def _ensure_entra_group(ug_repo: Any, group: Dict[str, str], adopt_legacy: bool)
     mail = group.get("mail") or ""
     display_name = group.get("displayName") or ""
     label = mail or display_name or object_id
-    description = f"Mirrored from Microsoft Entra group {label} ({object_id})"
+    description = entra_description(label, object_id)
 
     for legacy_key in (mail.strip().lower(), display_name.strip().lower()) if adopt_legacy else ():
         if not legacy_key:
@@ -269,13 +297,12 @@ class SyncResult:
     applied: bool = False
 
 
-def apply_user_groups(user_id: str, email: str, access_token: str, conn) -> SyncResult:
+def apply_user_groups(
+    user_id: str, email: str, access_token: str, conn, *, answer: GroupAnswer | None = None
+) -> SyncResult:
     """Refresh this user's ``source='microsoft_sync'`` group memberships.
 
-    Called from the OAuth callback on every Microsoft sign-in. Fail-soft:
-    any internal error (Graph fetch, repo write, group ensure) is logged and
-    returns a ``soft_failed=True`` result rather than raising — the caller
-    treats the call as a no-op and login proceeds unaffected.
+    Called from the OAuth callback on every Microsoft sign-in.
 
     A no-op (default ``SyncResult()``, nothing fetched or written) when
     ``group_sync_enabled()`` is False — the common case, since the feature
@@ -294,7 +321,9 @@ def apply_user_groups(user_id: str, email: str, access_token: str, conn) -> Sync
         logger.debug("Microsoft group sync disabled; skipping Graph call for %s", email)
         return SyncResult()
 
-    return mirror_user_groups(user_id, email, access_token, os.environ.get(PREFIX_ENV, ""), adopt_legacy=True)
+    return mirror_user_groups(
+        user_id, email, access_token, os.environ.get(PREFIX_ENV, ""), adopt_legacy=True, answer=answer
+    )
 
 
 def _mapped_admin_group_id(
@@ -318,23 +347,31 @@ def _mapped_admin_group_id(
     if group is None:
         return None
     row = _ensure_entra_group(ug_repo, group, adopt_legacy)
-    if row.get("created_by") not in entra.ADOPTED_CREATORS:
+    if row is None or row.get("created_by") not in entra.ADOPTED_CREATORS:
         return None
     return mapped_admin_group_id([row["name"]], row["name"], user_id)
 
 
-def mirror_user_groups(user_id: str, email: str, access_token: str, prefix: str, *, adopt_legacy: bool) -> SyncResult:
+def mirror_user_groups(
+    user_id: str,
+    email: str,
+    access_token: str,
+    prefix: str,
+    *,
+    adopt_legacy: bool,
+    answer: GroupAnswer | None = None,
+) -> SyncResult:
     from src.repositories import user_group_members_repo, user_groups_repo
 
     result = SyncResult()
     prefix = prefix.strip().lower()
 
-    try:
-        fetched_groups = fetch_user_groups(access_token)
-    except Exception as e:  # noqa: BLE001 - fail-soft by design
-        logger.warning("Microsoft group fetch raised for %s: %s", email, e)
+    if answer is None:
+        answer = fetch_group_answer(email, access_token)
+    if answer.groups is None:
         result.soft_failed = True
         return result
+    fetched_groups = answer.groups
 
     if not fetched_groups:
         logger.info(
@@ -371,7 +408,8 @@ def mirror_user_groups(user_id: str, email: str, access_token: str, prefix: str,
         ug_repo = user_groups_repo()
         members_repo = user_group_members_repo()
 
-        group_ids = [_ensure_entra_group(ug_repo, g, adopt_legacy)["id"] for g in relevant_groups]
+        rows = [_ensure_entra_group(ug_repo, g, adopt_legacy) for g in relevant_groups]
+        group_ids = [row["id"] for row in rows if row is not None]
         admin_id = _mapped_admin_group_id(ug_repo, user_id, fetched_groups, adopt_legacy)
         if admin_id is not None and admin_id not in group_ids:
             group_ids.append(admin_id)

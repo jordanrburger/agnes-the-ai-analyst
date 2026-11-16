@@ -136,6 +136,67 @@ class TestOwnerLifecycle:
         assert rows[0]["label"] == "github.com"
         assert rows[0]["config"] == {"allowed_repos": ["acme/app", "acme/*"]}
 
+    def test_github_app_binding_is_checked_against_github(self, pg, monkeypatch):
+        import httpx
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric import rsa
+
+        from app import switches
+        from src import github_app
+
+        pem = (
+            rsa.generate_private_key(public_exponent=65537, key_size=2048)
+            .private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+            .decode()
+        )
+        installations = {789: "acme"}
+
+        def github(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/app":
+                return httpx.Response(200, json={"slug": "agnes-bot"})
+            login = installations.get(int(request.url.path.rsplit("/", 1)[1]))
+            if login is None:
+                return httpx.Response(404, json={"message": "Not Found"})
+            return httpx.Response(200, json={"account": {"login": login}})
+
+        monkeypatch.setattr(github_app, "_TRANSPORT", httpx.MockTransport(github))
+        c = pg["client"]
+        agent_id = _create_agent(c, pg["owner"])
+
+        def put(value, installation_id=789, repos=("acme/app",)):
+            config = {
+                "allowed_repos": list(repos),
+                "github_app": {"app_id": "123456", "installation_id": installation_id},
+            }
+            return _put(c, pg["owner"], agent_id, "git", "github.com", {"value": value, "config": config})
+
+        off = put(pem)
+        assert off.status_code == 409, off.text
+        assert off.json()["detail"]["code"] == "github_app_credentials_disabled"
+
+        real = switches.switch_value
+        monkeypatch.setattr(
+            switches, "switch_value", lambda name: True if name == "agent_git_github_app" else real(name)
+        )
+        bad = put(_SECRET)
+        assert bad.status_code == 422, bad.text
+        assert _SECRET not in bad.text
+
+        missing = put(pem, installation_id=111)
+        assert missing.status_code == 422, missing.text
+        assert missing.json()["detail"]["code"] == "github_app_not_installed"
+        assert "https://github.com/apps/agnes-bot/installations/new" in missing.text
+
+        elsewhere = put(pem, repos=("acme/app", "other-org/tool"))
+        assert elsewhere.status_code == 422, elsewhere.text
+        assert elsewhere.json()["detail"]["code"] == "github_app_owner_mismatch"
+
+        ok = put(pem)
+        assert ok.status_code == 204, ok.text
+        listed = c.get(f"/api/v1/agents/{agent_id}/credentials", headers=_auth(pg["owner"]))
+        assert "PRIVATE KEY" not in listed.text
+        assert listed.json()["data"][0]["config"]["github_app"] == {"app_id": "123456", "installation_id": 789}
+
     def test_deleting_the_agent_removes_its_credentials(self, pg):
         c = pg["client"]
         agent_id = _create_agent(c, pg["owner"])

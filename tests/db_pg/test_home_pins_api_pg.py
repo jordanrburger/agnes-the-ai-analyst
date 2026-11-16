@@ -84,6 +84,57 @@ def test_every_route_is_404_while_the_switch_is_off(state_backend, seeded_app_bo
     assert c.get("/api/me/home/layout", headers=tok).status_code == 404
 
 
+@pytest.mark.parametrize(
+    "method,target,status,remaining",
+    [
+        pytest.param("DELETE", "/indicators/{indicator_id}?revision={revision}", 204, 1, id="individual"),
+        pytest.param("DELETE", "/sets/{set_id}", 204, 0, id="automatic-set"),
+        pytest.param("PUT", "/selection", 200, 0, id="unfollow"),
+    ],
+)
+def test_monitoring_removal_releases_chat_artifact_quota(ctx, seeded_app_both, method, target, status, remaining):
+    from app.instance_config import reset_cache
+    from src.monitoring.home_pins import home_pin_set_id
+    from src.repositories import artifacts_repo, home_pins_repo, monitoring_repo
+
+    c, tok = ctx
+    overlay = seeded_app_both["data_dir"] / "state" / "instance.yaml"
+    overlay.write_text("features:\n  monitored_indicators: true\n")
+    reset_cache()
+    try:
+        created = c.post("/api/me/home/pins/from-query", json={"sql": "SELECT 42 AS answer"}, headers=tok)
+        assert created.status_code == 201, created.text
+        chat_pin = created.json()
+        ordinary = _artifact(c, tok, "ordinary")
+        ordinary_pin = c.post(
+            "/api/me/home/pins", json={"artifact_id": ordinary, "query_name": "ordinary"}, headers=tok
+        )
+        assert ordinary_pin.status_code == 201, ordinary_pin.text
+        assert artifacts_repo().count_chat_pins("admin1") == 1
+        repo = monitoring_repo()
+        parent = repo.get_set(home_pin_set_id("admin1"))
+        indicator = next(
+            row for row in repo.list_indicators(parent["id"]) if row["source"]["_home_pin_id"] == chat_pin["id"]
+        )
+        response = c.request(
+            method,
+            "/api/v1/monitoring"
+            + target.format(set_id=parent["id"], indicator_id=indicator["id"], revision=parent["config_revision"]),
+            headers=tok,
+            json={"set_id": parent["id"], "selected": False},
+        )
+        assert response.status_code == status, response.text
+        assert artifacts_repo().get(chat_pin["artifact_id"])["status"] == "trashed"
+        assert artifacts_repo().count_chat_pins("admin1") == 0
+        assert artifacts_repo().get(ordinary)["status"] != "trashed"
+        assert len(home_pins_repo().list_for_user("admin1")) == remaining
+        replacement = c.post("/api/me/home/pins/from-query", json={"sql": "SELECT 43 AS answer"}, headers=tok)
+        assert replacement.status_code == 201, replacement.text
+        assert artifacts_repo().count_chat_pins("admin1") == 1
+    finally:
+        reset_cache()
+
+
 def test_pin_roundtrip_and_idempotency(ctx):
     c, tok = ctx
     aid = _artifact(c, tok, "revenue", "costs")
@@ -191,6 +242,10 @@ def test_availability_reasons(ctx):
 
 
 def test_tile_candidates(ctx):
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+
     c, tok = ctx
     first = _artifact(c, tok, "a", "b", title="First")
     second = _artifact(c, tok, "c", title="Second")
@@ -201,7 +256,19 @@ def test_tile_candidates(ctx):
     other = _other_user()
     c.post("/api/me/home/pins", json={"artifact_id": first, "query_name": "b"}, headers=tok)
 
-    rows = c.get("/api/me/home/tile-candidates", headers=tok).json()["candidates"]
+    catalog_reads = []
+
+    def capture(conn, cursor, statement, parameters, context, executemany):
+        if "from table_registry" in statement.lower():
+            catalog_reads.append(statement)
+
+    engine = get_engine()
+    sa.event.listen(engine, "before_cursor_execute", capture)
+    try:
+        rows = c.get("/api/me/home/tile-candidates", headers=tok).json()["candidates"]
+    finally:
+        sa.event.remove(engine, "before_cursor_execute", capture)
+    assert len(catalog_reads) == 1
     keys = [(r["artifact_id"], r["query_name"]) for r in rows]
     assert set(keys) == {(first, "a"), (first, "b"), (second, "c"), (hidden, "h")}
     assert keys.index((second, "c")) < keys.index((first, "a"))
@@ -374,8 +441,8 @@ def _metric(metric_id: str, sql: str, **extra) -> None:
 
 
 SERIES_SQL = (
-    "SELECT DATE '2026-09-01' AS month, 8 AS mrr UNION ALL "
-    "SELECT DATE '2026-10-01', 10 UNION ALL SELECT DATE '2026-08-01', 5"
+    "SELECT DATE '2026-09-01' AS month, 8.125 AS mrr UNION ALL "
+    "SELECT DATE '2026-10-01', 10.25 UNION ALL SELECT DATE '2026-08-01', 5.50"
 )
 
 
@@ -394,7 +461,7 @@ def test_metric_pin_shows_the_latest_periods_of_the_metric(state_backend, seeded
 
     value = c.get("/api/me/home/metrics/mrr", headers=tok).json()
     assert value["error"] is None and value["columns"] == ["period", "value", "unit"]
-    assert value["rows"] == [["2026-08-01", 5, "USD"], ["2026-09-01", 8, "USD"], ["2026-10-01", 10, "USD"]]
+    assert value["rows"] == [["2026-08-01", 5.5, "USD"], ["2026-09-01", 8.125, "USD"], ["2026-10-01", 10.25, "USD"]]
 
     from src.repositories import metric_repo
 

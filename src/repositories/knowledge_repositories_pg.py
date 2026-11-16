@@ -122,6 +122,13 @@ class KnowledgeRepositoriesPgRepository:
                 {"u": user_id, "h": head_sha, "s": size_bytes, "t": datetime.now(UTC)},
             )
 
+    def set_head(self, user_id: str, *, head_sha: str | None, size_bytes: int) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE knowledge_repositories SET head_sha = :h, size_bytes = :s WHERE user_id = :u"),
+                {"u": user_id, "h": head_sha, "s": size_bytes},
+            )
+
     def set_local_only_paths(
         self, user_id: str, local_only_paths: list[str], *, head_sha: str | None, size_bytes: int
     ) -> bool:

@@ -119,6 +119,18 @@ def repeated_teaching(node: NodeStats, baseline: Baseline, t: FindingThresholds)
     }
 
 
+def _counted(node: NodeStats, kind: str) -> int:
+    if kind == LOW_SUCCESS:
+        return node.failures
+    if kind == RECURRING_MISSING_KNOWLEDGE:
+        return node.missing_knowledge_signals
+    return node.teaching_signals
+
+
+def repeats_topic(category: NodeStats, topic: NodeStats, kind: str) -> bool:
+    return _counted(category, kind) == _counted(topic, kind)
+
+
 def evaluate(node: NodeStats, baseline: Baseline, t: FindingThresholds) -> dict[str, dict[str, Any]]:
     found = {
         LOW_SUCCESS: low_success(node, baseline, t),
@@ -145,3 +157,11 @@ def reconcile(
     if holds:
         return "hold"
     return "resolve" if now - current["window_end"] >= window else "none"
+
+
+def reconcile_repeat(current: dict[str, Any] | None) -> Reconcile:
+    if current is None or current["status"] not in LIVE_STATUSES:
+        return "none"
+    if current["status"] == STATUS_DISMISSED or current.get("proposal_id"):
+        return "hold"
+    return "resolve"

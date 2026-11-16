@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 
 from src.corporate_memory.check_expect import ExpectError, parse_expect
@@ -11,8 +11,10 @@ from src.corporate_memory.check_scoring import (
     ROLE_PROPOSAL,
     ROLE_RECHECK,
     ROLE_REGRESSION,
+    ArmResult,
     clears_margin,
     got_worse,
+    neighbour_worse,
 )
 from src.repositories.memory_checks_pg import SANDBOX_FULL, STOPPED_EARLY
 
@@ -207,6 +209,7 @@ class EvaluationTally:
     without_item: ArmTotal | None
     worse: tuple[CheckComparison, ...]
     stopped_early: bool
+    skipped: tuple[CheckComparison, ...] = ()
 
 
 def _total(runs: Sequence[Mapping]) -> ArmTotal:
@@ -224,14 +227,33 @@ def _compared(check_id: str, runs: Sequence[Mapping]) -> CheckComparison | None:
     return CheckComparison(check_id, str(runs[0]["role"]), _total(with_item), _total(without_item))
 
 
-def _worse(comparison: CheckComparison) -> bool:
+@dataclass(frozen=True)
+class FairBar:
+    margin: float
+    expected: int
+
+
+def _arm(comparison: CheckComparison, arm: str, total: ArmTotal, expected: int) -> ArmResult:
+    return ArmResult(comparison.check_id, comparison.role, arm, total.passes, total.attempts, 0, expected)
+
+
+def _worse(comparison: CheckComparison, fair: FairBar | None) -> bool:
     with_item, without_item = comparison.with_item, comparison.without_item
     if not with_item.attempts or not without_item.attempts:
         return False
+    if fair is not None and comparison.role == ROLE_REGRESSION:
+        return neighbour_worse(
+            _arm(comparison, ARM_BASELINE, without_item, fair.expected),
+            _arm(comparison, ARM_CANDIDATE, with_item, fair.expected),
+            margin=fair.margin,
+            fair=True,
+        )
     return got_worse(with_item.passes / with_item.attempts, without_item.passes / without_item.attempts)
 
 
-def tally_evaluation(runs: Sequence[Mapping]) -> EvaluationTally:
+def tally_evaluation(
+    runs: Sequence[Mapping], *, fair: FairBar | None = None, skip: Collection[str] = ()
+) -> EvaluationTally:
     closed = [r for r in runs if r.get("verdict") is not None and r.get("role") in (ROLE_PROPOSAL, ROLE_REGRESSION)]
     by_check: dict[str, list[Mapping]] = {}
     for run in closed:
@@ -242,7 +264,8 @@ def tally_evaluation(runs: Sequence[Mapping]) -> EvaluationTally:
     return EvaluationTally(
         with_item=_total([r for r in own if r["arm"] == ARM_CANDIDATE]) if countable else None,
         without_item=_total([r for r in own if r["arm"] == ARM_BASELINE]) if countable else None,
-        worse=tuple(c for c in comparisons if _worse(c)),
+        worse=tuple(c for c in comparisons if c.check_id not in skip and _worse(c, fair)),
+        skipped=tuple(c for c in comparisons if c.check_id in skip),
         stopped_early=stopped_early(runs),
     )
 

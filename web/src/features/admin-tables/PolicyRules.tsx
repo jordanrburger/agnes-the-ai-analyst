@@ -8,12 +8,14 @@ import {
   ResultTable,
   SidePanelSection,
   StateView,
+  type EditableChoice,
   type EditableColumn,
   type EditableRowEntry,
   type RowValues,
 } from '../../patterns'
 import type { PolicyClient, PolicyColumn } from './policyApi'
 import {
+  GROUPS_FAILED,
   MASKS,
   maskOptions,
   maskTakesGroups,
@@ -81,7 +83,12 @@ function ruleColumns(columns: PolicyColumn[]): EditableColumn[] {
   ]
 }
 
-function maskColumns(columns: PolicyColumn[], remote: boolean): EditableColumn[] {
+function maskColumns(
+  columns: PolicyColumn[],
+  remote: boolean,
+  groups: readonly EditableChoice[],
+  groupsLoading: boolean,
+): EditableColumn[] {
   const byName = new Map(columns.map((c) => [c.name, c]))
   return [
     {
@@ -111,9 +118,12 @@ function maskColumns(columns: PolicyColumn[], remote: boolean): EditableColumn[]
     },
     {
       id: 'groups',
-      kind: 'text',
+      kind: 'multi',
       header: 'Reveal to groups',
-      placeholder: 'group names, comma-separated',
+      placeholder: 'Add a group',
+      options: groups,
+      loading: groupsLoading,
+      allowCreate: true,
       enabledWhen: (values) => maskTakesGroups(values.mask ?? ''),
     },
     {
@@ -203,6 +213,15 @@ export function PolicyRules({
     queryKey: ['admin-tables', 'policy', 'groups'],
     queryFn: () => client.groups(),
   })
+  const groupChoices = useMemo(
+    () =>
+      (groups.data ?? []).map((group) => ({
+        value: group.name,
+        label: group.label,
+        detail: group.detail,
+      })),
+    [groups.data],
+  )
   const [combine, setCombine] = useState(applied.combine)
   const [appliedCombine, setAppliedCombine] = useState(applied.combine)
   if (appliedCombine !== applied.combine) {
@@ -334,12 +353,13 @@ export function PolicyRules({
         title="Column masks"
         description="Mask a column for callers who shouldn't see it as-is. Unmasked columns pass through unchanged."
       >
+        {groups.isError ? <Note tone="neutral">{GROUPS_FAILED}</Note> : null}
         <EditableRows<Keyed<MaskCells>>
           label="Column masks"
           rows={maskRows}
           rowKey={(row) => row.key}
           rowLabel={(row) => row.values.column || 'new mask'}
-          columns={maskColumns(list, remote)}
+          columns={maskColumns(list, remote, groupChoices, groups.isPending)}
           initial={(row) => ({ ...row.values })}
           empty="No masks: every column passes through unchanged."
           add={{
@@ -367,7 +387,7 @@ export function PolicyRules({
           info={byName.get(row.values.column)}
           remote={remote}
           tiers={tiersOf(row.key)}
-          groups={groups.data ?? []}
+          groups={groupChoices}
           groupsLoading={groups.isPending}
           groupsFailed={groups.isError}
           lockedReason={locked ? 'Row policies are not available for this table.' : undefined}

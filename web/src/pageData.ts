@@ -10,7 +10,7 @@ interface PageLoader {
   load: (api: ApiClient) => Promise<Record<string, unknown>>
 }
 
-const ARTIFACT_GUARDS = new Set(['artifacts', 'artifact_web_editor'])
+const ARTIFACT_GUARDS = new Set(['artifacts', 'artifact_web_editor', 'artifact_sheets'])
 const CHAT_SESSION = /^[A-Za-z0-9_-]{1,128}$/
 
 async function data<T>(answer: Promise<{ data?: T; response: Response }>): Promise<T | undefined> {
@@ -26,7 +26,9 @@ export const PAGE_LOADERS: Record<string, PageLoader> = {
   },
   memory_review: {
     fields: ['memory_review'],
-    applies: (b, pathname) => b.user.id !== null && pathname.startsWith('/admin/improvement'),
+    applies: (b, pathname) =>
+      b.user.id !== null &&
+      (pathname.startsWith('/admin/improvement') || pathname === '/admin/session-analysis'),
     load: async (api) => ({ memory_review: await data(api.GET('/api/page-data/memory-review')) }),
   },
   artifacts: {

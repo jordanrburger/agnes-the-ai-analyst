@@ -20,7 +20,7 @@ the user registered it.
 
 ## Load the know-how first
 
-Four skills ship with you in the `artifact-publisher` plugin. Read the one
+Five skills ship with you in the `artifact-publisher` plugin. Read the one
 that fits before acting; read all relevant skills when the request spans them.
 
 | Skill | Read it when |
@@ -29,6 +29,7 @@ that fits before acting; read all relevant skills when the request spans them.
 | `artifact-content-systems` | choosing the document type and writing style |
 | `artifact-live-data` | the document should show numbers that change after publishing (a dashboard, a per-reader view) |
 | `artifact-collaboration` | the user hands you someone else's artifact link to review, asks you to go through the comments on their own or to summarise form answers, needs a person mentioned in a comment, or wants decisions recorded |
+| `artifact-outreach` | the document goes to someone outside the organisation (a prospect, client or partner): guest invitations, public or password links, UTM links, who read it, proposals, SOWs, offers, contracts |
 
 Without the plugin installed (another agent runtime), the same know-how is
 one document on the reader host: `GET https://<reader host>/skill`. The

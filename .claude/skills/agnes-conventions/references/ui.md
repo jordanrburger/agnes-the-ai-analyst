@@ -10,8 +10,8 @@ for Codex, `.codex/hooks.json`) make this the default rather than a choice:
 
 - **Before the first UI edit.** An edit to a UI file is refused until the agent
   making it (the main session, or each subagent on its own) has read this file
-  and, for `web/src/`, `web/src/patterns/README.md`, or for a Jinja template or
-  static file, `web-page.md`, in this session (the Read tool or `cat`/`sed` on
+  and, for `web/src/`, `web/src/patterns/README.md`, or for a partial of the SPA
+  document or a static file, `web-page.md`, in this session (the Read tool or `cat`/`sed` on
   the path both count). Vendored files, images, `web/src/api/`, tests and
   stories are not gated.
 - **Before finishing a turn.** When the turn edited UI files and the UI files
@@ -77,7 +77,7 @@ for Codex, `.codex/hooks.json`) make this the default rather than a choice:
     radii come from `app/web/static/css/design-tokens.css` (`--ds-*`, D21).
     Grep a variable there before using it: an undefined variable renders
     nothing and no check fails. No raw hex, no new global CSS or JS file, no
-    new Jinja page, no page CSS.
+    Jinja page (D66), no page CSS.
 11. **Every state.** Each list, panel or section handles pending, empty and
     failed: skeleton through the archetype or the state view, an empty state
     that says why and what to do next, a failed message that names the next

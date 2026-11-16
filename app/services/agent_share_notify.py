@@ -32,13 +32,14 @@ def _agent_url(agent_id: str) -> str:
 
 
 def _group_label(row: dict[str, Any]) -> str:
+    from app.auth.group_sources import group_labels
     from src.grant_scopes import carrier_group_id
     from src.repositories import user_groups_repo
 
     if row["requested_group_id"] == carrier_group_id():
         return "everyone"
     group = user_groups_repo().get(row["requested_group_id"]) or {}
-    return _one_line(group.get("name") or row["requested_group_id"])
+    return _one_line(group_labels.display_name(group) or group.get("name") or row["requested_group_id"])
 
 
 def decision_message(row: dict[str, Any], *, agent_name: str, group: str, decider: str) -> str:
@@ -167,7 +168,9 @@ def notify_template_shared_with_you(
         recipients = sorted(
             {str(u) for u in by_group.get(group_id, [])} - already - {owner_id, str(actor_id or "")} - (notified or set())
         )
-        group_name = _one_line(group.get("name") or "your group")
+        from app.auth.group_sources import group_labels
+
+        group_name = _one_line(group_labels.group_label(group) or "your group")
         body = f"{_inbox_name(owner, 'Someone')} shared the template {name} with {group_name}"
         for user_id in recipients:
             if notified is not None:
@@ -364,7 +367,9 @@ def notify_owner_share_changed(agent_id: str, group_id: str, *, actor_id: str, v
         if group_id == carrier_group_id():
             group = "Everyone"
         else:
-            group = _one_line((user_groups_repo().get(group_id) or {}).get("name") or "a group")
+            from app.auth.group_sources import group_labels
+
+            group = _one_line(group_labels.group_label(user_groups_repo().get(group_id) or {}) or "a group")
         event = f"Shared with {group}" if added else f"Removed from {group}"
         body = row_body(event, person_name(users_repo().get_by_id(actor_id) if actor_id else None, "An admin"))
         stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%f")
@@ -443,8 +448,10 @@ def notify_agent_shared_with_you(
         if not recipients:
             return
 
+        from app.auth.group_sources import group_labels
+
         name = _one_line(agent.get("name") or "an agent")
-        group_name = _one_line(group.get("name") or "your group")
+        group_name = _one_line(group_labels.group_label(group) or "your group")
         owner_label = _inbox_name(owner, "the owner")
         if from_request or not actor_id or str(actor_id) == owner_id:
             who = owner_label

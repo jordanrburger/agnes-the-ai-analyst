@@ -6,7 +6,7 @@
 # docker-compose.host-mount.yml — which binds the `data` named volume to /data.
 services:
   app:
-    image: ${AGNES_IMAGE_REPO:-ghcr.io/keboola/agnes-the-ai-analyst}:${AGNES_TAG:-stable}
+    image: &agnes-image ${AGNES_IMAGE_REPO:-ghcr.io/keboola/agnes-the-ai-analyst}:${AGNES_TAG:-stable}
   scheduler:
     image: ${AGNES_IMAGE_REPO:-ghcr.io/keboola/agnes-the-ai-analyst}:${AGNES_TAG:-stable}
   extract:
@@ -20,6 +20,8 @@ services:
   # build it, find no Dockerfile, and abort the whole stack's boot.
   apps-runner:
     image: ${AGNES_IMAGE_REPO:-ghcr.io/keboola/agnes-the-ai-analyst}:${AGNES_TAG:-stable}
+  computers-runner:
+    image: *agnes-image
   # egress-proxy (compose profile `chat-docker-egress`) — same source-less
   # prod-VM reasoning as apps-runner above.
   egress-proxy:

@@ -29,7 +29,10 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from src.db_state_machine import BackendState
 
 log = logging.getLogger(__name__)
 
@@ -43,9 +46,9 @@ def _bounded_engine(url: str):
     enough for the heaviest tables in the current schema but short
     enough to surface a runaway as a clear error.
     """
-    import sqlalchemy as sa
+    from src.db_pg import create_pg_engine
 
-    return sa.create_engine(
+    return create_pg_engine(
         url,
         connect_args={
             "connect_timeout": 10,

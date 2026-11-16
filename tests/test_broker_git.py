@@ -15,32 +15,51 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
+import time
 import uuid
 from types import SimpleNamespace
 
 import httpx
+import jwt
 import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
 
 import src.repositories as repos
 from app.api import broker_git
 from app.chat.types import Surface
+from src import github_app
 from src.db import get_system_db
 from src.repositories import agents_repo, chat_session_repo, ticket_repo
 from src.repositories.users import UserRepository
 
 SECRET = "ghs_supersecret_token_value"
+APP_TOKEN = "ghs_minted_installation_token"
+APP = {"app_id": "123456", "installation_id": 789}
 
 
 class _Vault:
     def __init__(self):
         self.rows: dict = {}
 
-    def put(self, agent_id, host, allowed, secret=SECRET):
-        self.rows[(agent_id, "git", host)] = {"config": {"allowed_repos": allowed}, "secret": secret}
+    def put(self, agent_id, host, allowed, secret=SECRET, github_app=None, updated_at="2026-11-03T10:00:00+00:00"):
+        config = {"allowed_repos": allowed}
+        if github_app is not None:
+            config["github_app"] = github_app
+        self.rows[(agent_id, "git", host)] = {"config": config, "secret": secret, "updated_at": updated_at}
 
     def get(self, agent_id, kind, ref):
         row = self.rows.get((agent_id, kind, ref))
-        return None if row is None else {"agent_id": agent_id, "kind": kind, "ref": ref, "config": row["config"]}
+        if row is None:
+            return None
+        return {
+            "agent_id": agent_id,
+            "kind": kind,
+            "ref": ref,
+            "config": row["config"],
+            "updated_at": row["updated_at"],
+        }
 
     def get_secret(self, agent_id, kind, ref):
         row = self.rows.get((agent_id, kind, ref))
@@ -59,10 +78,23 @@ class _FakeGitHub:
 
     def __init__(self):
         self.requests: list[dict] = []
+        self.token_requests: list[dict] = []
         self.status = 200
+        self.token_status = 201
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         body = request.read()
+        if request.url.host == "api.github.com":
+            self.token_requests.append(
+                {
+                    "url": str(request.url),
+                    "headers": {k.lower(): v for k, v in request.headers.items()},
+                    "json": json.loads(body),
+                }
+            )
+            if self.token_status != 201:
+                return httpx.Response(self.token_status, json={"message": "Bad credentials"})
+            return httpx.Response(201, json={"token": APP_TOKEN, "expires_at": "2099-01-01T00:00:00Z"})
         self.requests.append(
             {
                 "method": request.method,
@@ -95,8 +127,10 @@ def git_env(e2e_env, shared_app, monkeypatch):
     upstream = _FakeGitHub()
     monkeypatch.setattr(repos, "agent_credentials_repo", lambda: vault)
     monkeypatch.setattr(broker_git, "_UPSTREAM_TRANSPORT", httpx.MockTransport(upstream.handler))
+    monkeypatch.setattr(github_app, "_TRANSPORT", httpx.MockTransport(upstream.handler))
     audits: list[dict] = []
     monkeypatch.setattr(broker_git, "log_safe", lambda **kw: audits.append(kw))
+    monkeypatch.setattr(broker_git, "_app_tokens", {})
     return SimpleNamespace(app=shared_app, vault=vault, upstream=upstream, audits=audits)
 
 
@@ -485,3 +519,69 @@ def test_a_rename_redirect_is_refused_not_followed(git_env):
     assert r.status_code == 502
     assert r.json()["detail"] == "git_upstream_redirect"
     assert len(git_env.upstream.requests) == 1
+
+
+@pytest.fixture(scope="module")
+def app_key():
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    pem = key.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+    ).decode()
+    return SimpleNamespace(pem=pem, public=key.public_key())
+
+
+def _app_switch(monkeypatch, on):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: on if name == "agent_git_github_app" else real(name))
+
+
+def test_github_app_credential_mints_a_scoped_token_once(git_env, app_key, monkeypatch):
+    _app_switch(monkeypatch, True)
+    tok, agent_id = _seed()
+    git_env.vault.put(agent_id, "github.com", ["acme/*"], secret=app_key.pem, github_app=APP)
+    url = "/api/broker/git/github.com/acme/app.git/info/refs?service=git-receive-pack"
+    assert _call(git_env.app, "GET", url, tok).status_code == 200
+    assert _call(git_env.app, "GET", url, tok).status_code == 200
+
+    assert len(git_env.upstream.token_requests) == 1
+    minted = git_env.upstream.token_requests[0]
+    assert minted["url"] == "https://api.github.com/app/installations/789/access_tokens"
+    assert minted["json"] == {"repositories": ["app"], "permissions": {"contents": "write"}}
+    claims = jwt.decode(
+        minted["headers"]["authorization"].removeprefix("Bearer "), app_key.public, algorithms=["RS256"]
+    )
+    assert claims["iss"] == "123456"
+    assert claims["exp"] - time.time() <= 600
+    expected = "Basic " + base64.b64encode(f"x-access-token:{APP_TOKEN}".encode()).decode()
+    assert [r["headers"]["authorization"] for r in git_env.upstream.requests] == [expected, expected]
+    assert git_env.audits[-1]["params"]["auth"] == "github_app"
+    assert "PRIVATE KEY" not in repr(git_env.audits)
+
+
+def test_github_app_credential_is_refused_while_the_switch_is_off(git_env, app_key, monkeypatch):
+    _app_switch(monkeypatch, False)
+    tok, agent_id = _seed()
+    git_env.vault.put(agent_id, "github.com", ["acme/app"], secret=app_key.pem, github_app=APP)
+    r = _call(git_env.app, "GET", "/api/broker/git/github.com/acme/app/info/refs?service=git-upload-pack", tok)
+    assert r.status_code == 403
+    assert r.json()["detail"] == "git_github_app_disabled"
+    assert git_env.upstream.token_requests == []
+    assert git_env.upstream.requests == []
+
+
+@pytest.mark.parametrize(
+    ("status", "detail"),
+    [(401, "git_app_auth_failed"), (404, "git_app_not_installed"), (422, "git_app_repo_not_installed")],
+)
+def test_a_refused_installation_token_is_a_502_without_reaching_git(git_env, app_key, monkeypatch, status, detail):
+    _app_switch(monkeypatch, True)
+    tok, agent_id = _seed()
+    git_env.vault.put(agent_id, "github.com", ["acme/app"], secret=app_key.pem, github_app=APP)
+    git_env.upstream.token_status = status
+    r = _call(git_env.app, "GET", "/api/broker/git/github.com/acme/app/info/refs?service=git-upload-pack", tok)
+    assert r.status_code == 502
+    assert r.json()["detail"] == detail
+    assert git_env.upstream.requests == []
+    assert git_env.audits[-1]["result"] == "error"

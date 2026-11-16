@@ -2,7 +2,6 @@
 
 from datetime import datetime, timedelta, timezone
 
-import pytest
 
 from src.db import _v104_to_v105
 from tests._system_db import migrated_system_db

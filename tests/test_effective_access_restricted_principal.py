@@ -22,6 +22,7 @@ from app.auth.session_principal import (
     AgentPrincipal,
     ChannelPrincipal,
     DataAppViewerPrincipal,
+    MonitoringPrincipal,
     SessionPrincipal,
 )
 
@@ -57,6 +58,14 @@ RESTRICTED_PRINCIPALS = [
         turn_id="turn1",
         attempt=1,
         actor_user_id="u1",
+        intersection={},
+    ),
+    MonitoringPrincipal(
+        evaluation_id="evaluation-1",
+        set_id="set-1",
+        attempt_token="attempt-1",
+        agent_id="a1",
+        member_user_ids=("u1", "u2"),
         intersection={},
     ),
 ]

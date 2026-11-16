@@ -57,6 +57,49 @@ run "digest_and_tag_pins_are_accepted_and_reach_dot_env" {
   }
 }
 
+run "unset_redis_pin_keeps_the_docker_hub_default" {
+  command = plan
+
+  variables {
+    prod_instance = {
+      name                      = "agnes-prod"
+      extraction_worker_enabled = true
+    }
+  }
+
+  assert {
+    condition     = strcontains(google_compute_instance.vm["agnes-prod"].metadata_startup_script, "\n    image: redis:7-alpine\n")
+    error_message = "an unset redis_image must keep redis:7-alpine in the extraction overlay"
+  }
+}
+
+run "redis_pin_reaches_the_extraction_overlay" {
+  command = plan
+
+  variables {
+    redis_image = "europe-west1-docker.pkg.dev/example-project/mirror/redis:7.4.12-alpine@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    prod_instance = {
+      name                      = "agnes-prod"
+      extraction_worker_enabled = true
+    }
+  }
+
+  assert {
+    condition     = strcontains(google_compute_instance.vm["agnes-prod"].metadata_startup_script, "\n    image: europe-west1-docker.pkg.dev/example-project/mirror/redis:7.4.12-alpine@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n")
+    error_message = "redis_image must replace redis:7-alpine in the extraction overlay"
+  }
+}
+
+run "tag_only_redis_pin_is_refused" {
+  command = plan
+
+  variables {
+    redis_image = "registry.example/redis:7-alpine"
+  }
+
+  expect_failures = [var.redis_image]
+}
+
 run "tag_and_digest_pins_are_accepted" {
   command = plan
 
