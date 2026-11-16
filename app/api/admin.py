@@ -9261,6 +9261,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "whose only evidence was withdrawn."
             ),
         },
+        "keep_unchanged_capture": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Keep the lessons already captured when session analysis reads an unchanged conversation again "
+                "at the same prompt, instead of replacing them with a reworded set."
+            ),
+        },
         "proposal_merge": {
             "kind": "bool",
             "default": False,

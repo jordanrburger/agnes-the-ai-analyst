@@ -7923,6 +7923,16 @@ FIELDS: dict[str, _Field] = {
         "proposal only when it clearly got worse, and hold proposals whose only evidence was withdrawn.",
         "control": "toggle",
     },
+    "corporate_memory_v2.keep_unchanged_capture": {
+        "label": "Keep lessons when an unchanged conversation is read again",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "When session analysis reads an unchanged conversation again at the same prompt, keep the lessons it "
+        "already captured, so proposal evidence and used lessons stay as they are. Capture on request still "
+        "replaces them.",
+        "control": "toggle",
+    },
     "corporate_memory_v2.proposal_merge": {
         "label": "Merge related memory proposals",
         "area": "knowledge",
