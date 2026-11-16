@@ -1,10 +1,21 @@
+import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { ViewTabs, type IndexPageBase, type IndexPageSections } from '../../patterns'
+import {
+  FacetFilter,
+  ViewTabs,
+  type FacetSelection,
+  type IndexPageBase,
+  type IndexPageSections,
+} from '../../patterns'
+import { peopleApi, unitsKey } from './api'
 import { DEFAULT_LEVELS } from './chartLevels'
 import { personHref } from './model'
+import { PEOPLE_VIEWS, peopleFacets } from './PeopleIndex'
 import { PeopleTabs } from './PeopleTabs'
 import { ReportingTree } from './ReportingTree'
-import { agentsShown, peopleHref, type PeopleSearch } from './peopleView'
+import { PEOPLE_GROUPS, agentsShown, peopleHref, type PeopleSearch } from './peopleView'
+
+export const NEEDS_FIXING = 'Needs fixing'
 
 export function usePeopleChartPage({
   search,
@@ -16,14 +27,24 @@ export function usePeopleChartPage({
   isAdmin: boolean
 }): IndexPageBase & IndexPageSections {
   const navigate = useNavigate()
+  const units = useQuery({ queryKey: unitsKey, queryFn: peopleApi.units })
   const go = (next: PeopleSearch, push = false) =>
     void navigate({
       href: peopleHref({ ...search, ...next }, 'chart'),
       replace: !push,
       resetScroll: false,
     })
-  const agentsHref = (agents: boolean) =>
-    peopleHref({ ...search, agents: agents ? undefined : false }, 'chart')
+  const group = search.group === 'needs_fixing' && !isAdmin ? undefined : search.group
+  const views = [
+    ...PEOPLE_VIEWS,
+    ...(isAdmin ? [{ id: 'needs_fixing' as const, label: NEEDS_FIXING }] : []),
+  ]
+  const groupHref = (id: string) =>
+    peopleHref({ ...search, group: PEOPLE_GROUPS.find((value) => value === id) }, 'chart')
+  const unitFacet = peopleFacets(units.data?.units ?? [], { ...search, agents: false }).list.filter(
+    (facet) => facet.key === 'unit',
+  )
+  const selection: FacetSelection = search.unit ? { unit: [search.unit] } : {}
   return {
     header: {
       title: 'People',
@@ -34,24 +55,31 @@ export function usePeopleChartPage({
     tabs: <PeopleTabs active="chart" search={search} />,
     views: (
       <ViewTabs
-        views={[
-          { id: 'people', label: 'People', href: agentsHref(false) },
-          { id: 'agents', label: 'People and agents', href: agentsHref(true) },
-        ]}
-        activeId={agentsShown(search) ? 'agents' : 'people'}
-        onSelect={(id) => go({ agents: id === 'agents' ? undefined : false })}
+        views={views.map((view) => ({ id: view.id, label: view.label, href: groupHref(view.id) }))}
+        activeId={group ?? 'everyone'}
+        onSelect={(id) => go({ group: PEOPLE_GROUPS.find((value) => value === id) })}
       />
     ),
     sections: (
       <ReportingTree
         show={agentsShown(search) ? 'agents' : 'people'}
-        layout="chart"
+        group={group}
+        unit={search.unit}
+        filter={
+          <FacetFilter
+            label="Filter people"
+            facets={unitFacet}
+            rows={[]}
+            selection={selection}
+            onChange={(next) => go({ unit: next.unit?.[0] ?? undefined })}
+          />
+        }
+        onAgents={(shown) => go({ agents: shown ? undefined : false })}
         levels={search.levels ?? DEFAULT_LEVELS}
         from={search.from}
         focus={search.focus}
         viewer={email ?? undefined}
         isAdmin={isAdmin}
-        onLayout={() => undefined}
         onLevels={(levels) => go({ levels: levels === DEFAULT_LEVELS ? undefined : levels })}
         onFrom={(from) => go({ from })}
         onFocus={(focus) => go({ focus })}

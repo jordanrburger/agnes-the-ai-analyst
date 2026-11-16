@@ -18,6 +18,40 @@ import {
   type LinesTree,
 } from './model'
 import { AgentBadge, PersonFace } from './PeopleTable'
+import type { PeopleGroup } from './peopleView'
+
+export interface ChartLens {
+  group?: PeopleGroup
+  unit?: string
+}
+
+export const lensOn = (lens: ChartLens | undefined): boolean =>
+  Boolean(lens && (lens.group || lens.unit))
+
+export const LENS_NOUNS: Record<PeopleGroup | 'unit', readonly [string, string]> = {
+  agents: ['agent', 'agents'],
+  leads: ['lead', 'leads'],
+  my_unit: ['person', 'people'],
+  needs_fixing: ['to fix', 'to fix'],
+  unit: ['person', 'people'],
+}
+
+export function lensNoun(lens: ChartLens | undefined): readonly [string, string] {
+  return LENS_NOUNS[lens?.group ?? 'unit']
+}
+
+const FIX_WORDS: Record<string, string> = {
+  manager_not_listed: "Manager isn't in the directory",
+  manager_cycle: 'Reports in a loop',
+  no_manager: 'No manager and nobody under them',
+  accountable_not_listed: "Accountable person isn't in the directory",
+}
+
+export function fixWords(node: LinesNode): string | undefined {
+  const reason = node.fix_reason
+  if (!reason) return undefined
+  return FIX_WORDS[reason] ?? personStatusLabel(node) ?? undefined
+}
 
 export function accountable(node: LinesNode): PersonRef | null {
   const ref = node.agent?.accountable
@@ -96,6 +130,7 @@ function chartNode(
   tree: LinesTree,
   you: string | undefined,
   open: boolean,
+  lens: ChartLens | undefined,
 ): OrgChartNode {
   const name = linesName(node)
   const owner = accountable(node)
@@ -103,7 +138,16 @@ function chartNode(
   const word =
     node.kind === 'agent' ? needsWord(node.agent?.needs ?? null, accountable(node)) : null
   const sub = chartSub(node)
-  const note = chartNote(node, open || node.children_count === 0)
+  const on = lensOn(lens)
+  const fix = lens?.group === 'needs_fixing' ? fixWords(node) : undefined
+  const [one, many] = lensNoun(lens)
+  const below =
+    on && (node.highlight_below ?? 0) > 0
+      ? ` · ${pluralize(node.highlight_below ?? 0, one, many)} below`
+      : ''
+  const counted = chartNote(node, open || node.children_count === 0)
+  const note =
+    fix ?? (counted || below ? `${counted ?? ''}${counted ? below : below.slice(3)}` : undefined)
   const missing = linesMissing(node, tree)
   const shown = tree.children.get(node.id)?.length ?? 0
   const base = {
@@ -126,7 +170,8 @@ function chartNode(
     unit: node.kind === 'person' ? (node.unit ?? undefined) : undefined,
     subtitle: sub,
     note,
-    noteTone: personStatusLabel(node) ? 'warning' : undefined,
+    noteTone: fix || personStatusLabel(node) ? 'warning' : undefined,
+    muted: on && !node.highlight_match,
     tooltip: [name, sub, note].filter(Boolean).join(' · '),
     href: nodeHref(node),
     current: node.id === you,
@@ -150,12 +195,13 @@ export function toChartTree(
   tree: LinesTree,
   you: string | undefined,
   isOpen: (id: string) => boolean,
+  lens?: ChartLens,
 ): OrgChartTree {
   return {
     nodes: new Map(
       [...tree.nodes].map(([id, node]) => [
         id,
-        chartNode(node, tree, you, node.children_count > 0 && isOpen(id)),
+        chartNode(node, tree, you, node.children_count > 0 && isOpen(id), lens),
       ]),
     ),
     children: tree.children,

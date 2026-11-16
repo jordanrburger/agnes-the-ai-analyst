@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { DisplayMenu } from '../../patterns/DisplayMenu'
 import { OrgChartChip, OrgChartControls } from '../../patterns/OrgChart'
 import { DEFAULT_LEVELS, MAX_LEVELS, MIN_LEVELS } from './chartLevels'
@@ -22,16 +23,22 @@ export function StartChip({
 
 export function ReportingChartControls({
   startLabel,
-  fromTop,
+  from,
+  filter,
   levels,
+  agents,
+  onAgents,
   onTop,
   onExpandAll,
   onCollapseAll,
   onLevels,
 }: {
   startLabel: string
-  fromTop: boolean
+  from: boolean
+  filter?: ReactNode
   levels: number
+  agents: boolean
+  onAgents?: (shown: boolean) => void
   onTop: () => void
   onExpandAll: () => void
   onCollapseAll: () => void
@@ -43,7 +50,12 @@ export function ReportingChartControls({
   })
   return (
     <OrgChartControls
-      chip={<StartChip startLabel={startLabel} fromTop={fromTop} onTop={onTop} />}
+      chip={
+        <>
+          {filter}
+          {from && <StartChip startLabel={startLabel} fromTop onTop={onTop} />}
+        </>
+      }
       onExpandAll={onExpandAll}
       onCollapseAll={onCollapseAll}
       display={
@@ -54,9 +66,20 @@ export function ReportingChartControls({
             value: String(levels),
             onChange: (value) => onLevels(Number(value)),
           }}
-          changed={levels !== DEFAULT_LEVELS}
+          fields={
+            onAgents
+              ? {
+                  label: 'Show',
+                  items: [{ key: 'agents', label: 'Agents' }],
+                  shown: agents ? ['agents'] : [],
+                  onChange: (shown) => onAgents(shown.includes('agents')),
+                }
+              : undefined
+          }
+          changed={levels !== DEFAULT_LEVELS || !agents}
           onReset={() => {
             onLevels(DEFAULT_LEVELS)
+            onAgents?.(true)
           }}
         />
       }

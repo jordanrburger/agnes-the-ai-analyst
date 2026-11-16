@@ -96,6 +96,10 @@ export interface LinesQuery {
   focus?: string
   includeAgents?: boolean
   rootsOffset?: number
+  highlight?: string
+  unit?: string
+  reveal?: boolean
+  revealOffset?: number
 }
 
 export const linesKey = (query: LinesQuery) => [...PEOPLE_KEY, 'reporting-lines', query] as const
@@ -107,6 +111,10 @@ function linesPath(query: LinesQuery): string {
   if (query.focus) params.set('focus', query.focus)
   if (query.includeAgents) params.set('include_agents', 'true')
   if (query.rootsOffset) params.set('roots_offset', String(query.rootsOffset))
+  if (query.highlight) params.set('highlight', query.highlight)
+  if (query.unit) params.set('unit', query.unit)
+  if (query.reveal) params.set('reveal', 'true')
+  if (query.revealOffset) params.set('reveal_offset', String(query.revealOffset))
   return `/api/directory/reporting-lines?${params.toString()}`
 }
 

@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { Profiler } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { sessionFetch } from '../../api/sessionExpiry'
 import { ReportingTree } from './ReportingTree'
 
 function node(id: string, parent: string | null, count: number) {
@@ -22,6 +23,8 @@ function node(id: string, parent: string | null, count: number) {
     children_included: true,
     agent: null,
     status: 'active',
+    highlight_match: id === 'person:ana',
+    highlight_below: id === 'person:ceo' ? 1 : 0,
   }
 }
 
@@ -45,6 +48,8 @@ vi.mock('../../api/sessionExpiry', () => ({
           outside_directory_count: 0,
           directory_empty: false,
           viewer_outside_directory: false,
+          highlight_total: 1,
+          highlight_revealed: 0,
         }
       : { data: [], next_cursor: null }
     return new Response(JSON.stringify(body), {
@@ -67,13 +72,11 @@ describe('Reporting lines after Expand all', () => {
         <Profiler id="tree" onRender={() => (commits += 1)}>
           <ReportingTree
             show="people"
-            layout="chart"
             levels={3}
             from={undefined}
             focus={undefined}
             viewer="ana@x.test"
             isAdmin={false}
-            onLayout={() => undefined}
             onLevels={() => undefined}
             onFrom={() => undefined}
             onFocus={() => undefined}
@@ -96,5 +99,38 @@ describe('Reporting lines after Expand all', () => {
       String(call[0]).includes('Maximum update depth'),
     )
     expect(depth).toEqual([])
+  })
+})
+
+describe('Reporting lines with a view', () => {
+  it('asks for the view, sums it up, opens the paths and shows no focus view or start chip', async () => {
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <ReportingTree
+          show="agents"
+          group="leads"
+          levels={3}
+          from={undefined}
+          focus={undefined}
+          viewer="ana@x.test"
+          isAdmin={false}
+          onLevels={() => undefined}
+          onFrom={() => undefined}
+          onFocus={() => undefined}
+          onFind={() => undefined}
+        />
+      </QueryClientProvider>,
+    )
+    await screen.findByRole('tree', { name: 'Reporting lines' })
+    const paths = () => vi.mocked(sessionFetch).mock.calls.map((call) => String(call[0]))
+    expect(paths().some((path) => path.includes('highlight=leads'))).toBe(true)
+    expect(screen.getByText(/1 lead in the company/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Show focus view' })).toBeNull()
+    expect(screen.queryByText(/^From:/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Show where' }))
+    await new Promise((done) => setTimeout(done, 50))
+    expect(paths().some((path) => path.includes('reveal=true'))).toBe(true)
   })
 })

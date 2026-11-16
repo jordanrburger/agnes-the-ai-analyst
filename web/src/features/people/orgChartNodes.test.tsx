@@ -135,3 +135,54 @@ describe('chart node mapping', () => {
     })
   })
 })
+
+describe('views on the chart', () => {
+  const lens = mergeLines([
+    {
+      answer: {
+        nodes: [
+          line('person:boss', null, 3, { highlight_match: false, highlight_below: 7 }),
+          line('person:lead', 'person:boss', 1, { highlight_match: true, highlight_below: 0 }),
+          line('person:gone', 'person:boss', 0, {
+            highlight_match: true,
+            highlight_below: 0,
+            fix_reason: 'manager_not_listed',
+          }),
+        ],
+        root_ids: ['person:boss'],
+        roots_total: 1,
+        highlight_total: 8,
+        highlight_revealed: 0,
+        focus_id: null,
+        total: 3,
+        outside_directory_count: 0,
+        directory_empty: false,
+        viewer_outside_directory: false,
+      },
+      at: 1,
+    },
+  ])
+  const shut = () => false
+
+  it('mutes what does not match and says how many match below a card', () => {
+    const chart = toChartTree(lens, undefined, shut, { group: 'agents' })
+    expect(chart.nodes.get('person:boss')).toMatchObject({ muted: true })
+    expect(chart.nodes.get('person:boss')?.note).toMatch(/· 7 agents below$/)
+    expect(chart.nodes.get('person:lead')?.muted).toBe(false)
+  })
+
+  it('puts the reason on a card that needs fixing', () => {
+    const chart = toChartTree(lens, undefined, shut, { group: 'needs_fixing' })
+    expect(chart.nodes.get('person:gone')).toMatchObject({
+      note: "Manager isn't in the directory",
+      noteTone: 'warning',
+    })
+    expect(chart.nodes.get('person:boss')?.note).toMatch(/· 7 to fix below$/)
+  })
+
+  it('mutes nothing without a view', () => {
+    const chart = toChartTree(lens, undefined, shut)
+    expect([...chart.nodes.values()].some((node) => node.muted)).toBe(false)
+    expect(chart.nodes.get('person:boss')?.note).not.toMatch(/below/)
+  })
+})

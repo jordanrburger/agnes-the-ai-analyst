@@ -4,6 +4,7 @@ import { linesKey, reportingLines, type LinesQuery } from './api'
 import { linesChain, linesOpenByDefault, mergeLines, type LinesNode } from './model'
 
 export const ROOTS_PAGE = 50
+export const REVEAL_PAGE = 200
 
 export function personId(email: string): string {
   return `person:${email.trim().toLowerCase()}`
@@ -15,6 +16,8 @@ export interface ReportingLinesArgs {
   focus: string | undefined
   viewer: string | undefined
   depth: number
+  highlight?: string
+  unit?: string
 }
 
 export function useReportingLines({
@@ -23,9 +26,12 @@ export function useReportingLines({
   focus,
   viewer,
   depth,
+  highlight,
+  unit,
 }: ReportingLinesArgs) {
   const wanted = focus ?? (from ? undefined : viewer)
-  const base: LinesQuery = { root: from, depth, focus: wanted, includeAgents }
+  const lens = { ...(highlight && { highlight }), ...(unit && { unit }) }
+  const base: LinesQuery = { root: from, depth, focus: wanted, includeAgents, ...lens }
   const first = useQuery({
     queryKey: linesKey(base),
     queryFn: () => reportingLines(base),
@@ -36,6 +42,7 @@ export function useReportingLines({
   const [full, setFull] = useState(false)
   const [expandLimit, setExpandLimit] = useState(0)
   const [toggled, setToggled] = useState<Readonly<Record<string, boolean>>>({})
+  const [reveals, setReveals] = useState<readonly number[]>([])
   const resetKey = JSON.stringify(base)
   const [seenKey, setSeenKey] = useState(resetKey)
   if (seenKey !== resetKey) {
@@ -46,10 +53,11 @@ export function useReportingLines({
     setSiblings([])
     setFull(false)
     setExpandLimit(0)
+    setReveals([])
   }
   const branches = useQueries({
     queries: loadAll.map((root) => {
-      const query: LinesQuery = { root, depth: 1, includeAgents }
+      const query: LinesQuery = { root, depth: 1, includeAgents, ...lens }
       return { queryKey: linesKey(query), queryFn: () => reportingLines(query) }
     }),
   })
@@ -59,17 +67,31 @@ export function useReportingLines({
         depth: 0,
         includeAgents,
         rootsOffset: (index + 1) * ROOTS_PAGE,
+        ...lens,
+      }
+      return { queryKey: linesKey(query), queryFn: () => reportingLines(query) }
+    }),
+  })
+  const opened = useQueries({
+    queries: reveals.map((offset) => {
+      const query: LinesQuery = {
+        root: from,
+        depth: 0,
+        includeAgents,
+        ...lens,
+        reveal: true,
+        revealOffset: offset,
       }
       return { queryKey: linesKey(query), queryFn: () => reportingLines(query) }
     }),
   })
   const parts = useMemo(
     () =>
-      [first, ...branches, ...pages].map((query) => ({
+      [first, ...branches, ...pages, ...opened].map((query) => ({
         answer: query.data,
         at: query.dataUpdatedAt,
       })),
-    [first, branches, pages],
+    [first, branches, pages, opened],
   )
   const tree = useMemo(() => mergeLines(parts), [parts])
   const loading = new Set(loadAll.filter((_, index) => branches[index]?.isPending))
@@ -98,6 +120,13 @@ export function useReportingLines({
     if (open && !node.children_included && (tree.children.get(node.id)?.length ?? 0) === 0)
       request(node)
   }
+  const revealed =
+    reveals.length > 0
+      ? reveals[reveals.length - 1]! + (opened[opened.length - 1]?.data?.highlight_revealed ?? 0)
+      : 0
+  const revealing = opened.some((query) => query.isPending)
+  const reveal = (offset: number) =>
+    setReveals((prev) => (prev.includes(offset) ? prev : [...prev, offset]))
   const focusId = first.data?.focus_id ?? undefined
   const you = viewer ? personId(viewer) : undefined
   const path = useMemo(() => new Set(linesChain(tree, focusId ?? you)), [tree, focusId, you])
@@ -122,5 +151,9 @@ export function useReportingLines({
     focusId,
     you,
     path,
+    reveal,
+    revealed,
+    revealing,
+    highlightTotal: first.data?.highlight_total ?? 0,
   }
 }

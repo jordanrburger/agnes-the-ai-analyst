@@ -1,5 +1,5 @@
 import { Button } from '@keboola/design'
-import { useEffect, useId, useMemo, useRef } from 'react'
+import { useEffect, useId, useMemo, useRef, type ReactNode } from 'react'
 import { humanError } from '../../api/errorMessages'
 import { ApiError } from '../../api/errors'
 import { AppLink, ListRow, Note, StateView } from '../../patterns'
@@ -8,9 +8,7 @@ import { pluralize, pluralWord } from '../../patterns/pluralize'
 import { PersonPicker, type PersonOption } from '../../patterns/PersonPicker'
 import { usePaneSectionTag } from '../../patterns/PaneHost'
 import { SectionCard } from '../../patterns/SectionCard'
-import { useNarrow } from '../../patterns/useNarrow'
 import { peopleApi } from './api'
-import { ReportingFocus } from './FocusView'
 import { linesMissing, linesName, personHref, type LinesNode } from './model'
 import { OrgChart, type OrgChartTop } from '../../patterns/OrgChart'
 import {
@@ -20,15 +18,14 @@ import {
   mergeOpen,
   stubPlan,
 } from '../../patterns/orgChartLayout'
-import { toChartTree } from './orgChartNodes'
+import { lensNoun, lensOn, toChartTree } from './orgChartNodes'
 import { expandNotice } from './expandNotice'
-import { ReportingChartControls, StartChip } from './ReportingChartControls'
-import { personId, useReportingLines } from './useReportingLines'
+import { ReportingChartControls } from './ReportingChartControls'
+import { REVEAL_PAGE, personId, useReportingLines } from './useReportingLines'
 import { emptyAdminAction } from './PeopleIndex'
-import { NOT_IN_DIRECTORY_PARAM, unitListHref } from './peopleView'
+import { NOT_IN_DIRECTORY_PARAM, unitListHref, type PeopleGroup } from './peopleView'
 
 export type ReportingLinesShow = 'people' | 'agents'
-export type ReportingLinesLayout = 'chart' | 'focus'
 
 const FIND_LIMIT = 8
 const RETRY_LABEL = 'These people could not be loaded. Press Enter to try again.'
@@ -59,36 +56,39 @@ async function findPeople(term: string): Promise<PersonOption[]> {
 
 export function ReportingTree({
   show,
-  layout,
+  group,
+  unit,
+  filter,
+  onAgents,
   levels,
   from,
   focus,
   viewer,
   isAdmin,
-  onLayout,
   onLevels,
   onFrom,
   onFocus,
   onFind,
 }: {
   show: ReportingLinesShow
-  layout: ReportingLinesLayout | undefined
+  group?: PeopleGroup
+  unit?: string
+  filter?: ReactNode
+  onAgents?: (shown: boolean) => void
   levels: number
   from: string | undefined
   focus: string | undefined
   viewer: string | undefined
   isAdmin: boolean
-  onLayout: (layout: ReportingLinesLayout | undefined) => void
   onLevels: (levels: number) => void
   onFrom: (email: string | undefined) => void
   onFocus: (email: string | undefined) => void
   onFind: (email: string) => void
 }) {
   const findId = useId()
-  const narrow = useNarrow()
   const sectionTag = usePaneSectionTag()
-  const chart = (layout ?? (narrow ? 'focus' : 'chart')) === 'chart'
   const includeAgents = show === 'agents'
+  const lens = { group, unit }
   const {
     first,
     tree,
@@ -110,12 +110,18 @@ export function ReportingTree({
     focusId,
     you,
     path,
+    reveal,
+    revealed,
+    revealing,
+    highlightTotal,
   } = useReportingLines({
     includeAgents,
     from,
     focus,
     viewer,
-    depth: chart ? levels - 1 : from ? 1 : 0,
+    depth: levels - 1,
+    highlight: group,
+    unit,
   })
   useEffect(() => {
     if (!focus || !focusId) return
@@ -124,13 +130,13 @@ export function ReportingTree({
       ?.focus({ preventScroll: true })
   }, [focus, focusId])
 
-  const chartTree = useMemo(() => toChartTree(tree, you, isOpen), [tree, you, isOpen])
+  const chartTree = useMemo(
+    () => toChartTree(tree, you, isOpen, { group, unit }),
+    [tree, you, isOpen, group, unit],
+  )
   const stubs = useMemo(
-    () =>
-      chart && !full && path.size > 1
-        ? stubPlan(chartTree, [...path], new Set(siblings))
-        : undefined,
-    [chart, full, path, chartTree, siblings],
+    () => (!full && path.size > 1 ? stubPlan(chartTree, [...path], new Set(siblings)) : undefined),
+    [full, path, chartTree, siblings],
   )
   const expansion = expandLimit > 0 ? expandAllState(chartTree, expandLimit) : undefined
   const advance = useRef<() => void>(() => undefined)
@@ -246,6 +252,36 @@ export function ReportingTree({
       ? { id: you, label: 'My place', onFar: () => onFind(viewer) }
       : undefined
   const active = focusId ?? (you && tree.nodes.has(you) ? you : undefined)
+  const [one, many] = lensNoun(lens)
+  const where = unit ?? 'the company'
+  const showWhere = () => {
+    setFull(true)
+    reveal(revealed)
+  }
+  const summary = lensOn(lens) ? (
+    highlightTotal === 0 ? (
+      <span>{`No ${many} in ${where} you can see.`}</span>
+    ) : revealed > 0 && revealed < highlightTotal ? (
+      <span>
+        {`Showing ${formatNumber(revealed)} of ${formatNumber(highlightTotal)} · `}
+        <Button variant="inline" disabled={revealing} onClick={showWhere}>
+          {`Show the next ${formatNumber(Math.min(REVEAL_PAGE, highlightTotal - revealed))}`}
+        </Button>
+      </span>
+    ) : (
+      <span>
+        {`${pluralize(highlightTotal, one, many)} in ${where}`}
+        {revealed === 0 && (
+          <>
+            {' · '}
+            <Button variant="inline" disabled={revealing} onClick={showWhere}>
+              Show where
+            </Button>
+          </>
+        )}
+      </span>
+    )
+  ) : undefined
 
   return (
     <SectionCard
@@ -260,11 +296,9 @@ export function ReportingTree({
             'You are not in the directory yet, so the tree opens from the top. '}
           A card is a person; <b>Agent</b> marks an agent under the person who answers for it and{' '}
           <b>Agent-led</b> an agent that leads a unit. A collapsed card says how many sit under it;
-          open it to load them.{' '}
-          {chart
-            ? 'Arrow keys follow the drawing: Up to the manager, Down to the first report (it opens a closed card), Left and Right between colleagues, Shift+Up closes a card, Enter opens the person. '
-            : 'Click a card to move the view to that person. '}
-          A line is wrong?{' '}
+          open it to load them. Arrow keys follow the drawing: Up to the manager, Down to the first
+          report (it opens a closed card), Left and Right between colleagues, Shift+Up closes a
+          card, Enter opens the person. A line is wrong?{' '}
           {correctionHref ? (
             <AppLink href={correctionHref}>Report a correction</AppLink>
           ) : (
@@ -272,17 +306,6 @@ export function ReportingTree({
           )}
           .
         </>
-      }
-      actions={
-        <div className="org-chart__actions">
-          <Button
-            variant="secondary"
-            size="small"
-            onClick={() => onLayout(chart ? 'focus' : 'chart')}
-          >
-            {chart ? 'Show focus view' : 'Show as chart'}
-          </Button>
-        </div>
       }
     >
       <PersonPicker
@@ -295,65 +318,46 @@ export function ReportingTree({
           if (person) onFind(person.email)
         }}
       />
-      {chart ? (
-        <>
-          <ReportingChartControls
-            startLabel={startLabel}
-            fromTop={Boolean(from || focus)}
-            levels={levels}
-            onTop={goTop}
-            onExpandAll={expandAll}
-            onCollapseAll={collapseAll}
-            onLevels={onLevels}
-          />
-          {notice}
-          <OrgChart
-            label="Reporting lines"
-            tree={chartTree}
-            isOpen={isOpen}
-            onToggle={(id, open) => {
-              const node = tree.nodes.get(id)
-              if (node) toggle(node, open)
-            }}
-            onLoadMore={(id) => request({ id })}
-            loading={loading}
-            failed={new Map([...failed].map(([id, error]) => [id, failedMessage(error)]))}
-            retryLabel={RETRY_LABEL}
-            path={path}
-            active={active}
-            start={from ? personId(from) : undefined}
-            resetKey={resetKey}
-            stubs={stubs}
-            onStub={(id) => {
-              const node = tree.nodes.get(id)
-              if (node) openStub(node)
-            }}
-            top={topMore}
-            mine={mine}
-            exportName="reporting-lines"
-          />
-        </>
-      ) : (
-        <>
-          <div className="org-chart__start">
-            <StartChip startLabel={startLabel} fromTop={Boolean(from || focus)} onTop={goTop} />
-          </div>
-          <ReportingFocus
-            tree={tree}
-            focusId={focusId}
-            you={you}
-            show={show}
-            levels={levels}
-            loading={loading}
-            failed={failed}
-            onLoadAll={request}
-            rootsMissing={rootsMissing}
-            rootsLoading={Boolean(lastPage?.isPending)}
-            rootsError={lastPage?.isError ? lastPage.error : undefined}
-            onMoreRoots={moreRoots}
-          />
-        </>
-      )}
+      <ReportingChartControls
+        startLabel={startLabel}
+        from={Boolean(from)}
+        filter={filter}
+        levels={levels}
+        agents={includeAgents}
+        onAgents={onAgents}
+        onTop={goTop}
+        onExpandAll={expandAll}
+        onCollapseAll={collapseAll}
+        onLevels={onLevels}
+      />
+      {notice}
+      <OrgChart
+        label="Reporting lines"
+        tree={chartTree}
+        isOpen={isOpen}
+        onToggle={(id, open) => {
+          const node = tree.nodes.get(id)
+          if (node) toggle(node, open)
+        }}
+        onLoadMore={(id) => request({ id })}
+        loading={loading}
+        failed={new Map([...failed].map(([id, error]) => [id, failedMessage(error)]))}
+        retryLabel={RETRY_LABEL}
+        path={path}
+        active={active}
+        start={from ? personId(from) : undefined}
+        resetKey={resetKey}
+        stubs={stubs}
+        onStub={(id) => {
+          const node = tree.nodes.get(id)
+          if (node) openStub(node)
+        }}
+        top={topMore}
+        mine={mine}
+        exportName="reporting-lines"
+        exportAgentsLabel={includeAgents ? 'Agents' : undefined}
+        summary={summary}
+      />
       {outside > 0 && !from && (
         <ListRow
           muted
