@@ -272,8 +272,7 @@ class GraphIngestRunsPgRepository:
         A run whose ``llm_usage`` is ``NULL`` (never reported, or predates
         this feature) contributes nothing and is not counted in
         ``runs_with_usage``. ``estimated_cost_usd`` is ``None`` until at
-        least one run can be priced — never a
-        fabricated number built from a guessed rate; ``priced_runs`` vs
+        least one run can be priced; ``priced_runs`` vs
         ``runs_with_usage`` tells the caller how much of the total the
         estimate actually covers.
         """

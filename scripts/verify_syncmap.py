@@ -232,9 +232,7 @@ NON_TYPE_BEARING_BOUND_KEYWORDS = {
 def _without_bounds(node: object) -> object:
     if isinstance(node, dict):
         node_type = node.get("type")
-        bounds = (
-            NON_TYPE_BEARING_BOUND_KEYWORDS.get(node_type, frozenset()) if isinstance(node_type, str) else frozenset()
-        )
+        bounds = NON_TYPE_BEARING_BOUND_KEYWORDS.get(node_type, frozenset()) if isinstance(node_type, str) else frozenset()
         return {key: _without_bounds(value) for key, value in node.items() if key not in bounds}
     if isinstance(node, list):
         return [_without_bounds(item) for item in node]
@@ -1212,7 +1210,7 @@ def check_markitdown_imports(added: dict[str, list[tuple[int, str]]], sources: d
 
 LATEST_MODELS_PATH = "connectors/llm/factory.py"
 LATEST_MODELS_NAME = "CURRENT_CLAUDE_MODELS"
-_MODEL_ID_PREFIXES = ("app/", "src/", "connectors/", "services/", "cli/")
+_MODEL_ID_PREFIXES = (*_ENV_READ_PREFIXES, "cli/")
 _MODEL_ID_EXEMPT = frozenset({"src/llm_pricing.py", "connectors/llm/routing.py"})
 _CLAUDE_MODEL_ID_RE = re.compile(r"claude-(?:opus|sonnet|haiku|fable|mythos|\d)[0-9a-z@._-]*")
 
@@ -1221,7 +1219,7 @@ def latest_models(source: str) -> tuple[str, ...]:
     tree = _parse(source)
     if tree is None:
         return ()
-    for node in ast.walk(tree):
+    for node in tree.body:
         if (
             isinstance(node, ast.AnnAssign)
             and isinstance(node.target, ast.Name)
@@ -1832,9 +1830,7 @@ def collect_findings(base: str, *, agent_rules_only: bool = False) -> list[Findi
         *check_new_env_reads(added, _env_name_exists_at(base), sources),
         *check_async_route_blocking_repo(added, sources),
         *check_markitdown_imports(added, sources),
-        *check_stale_model_ids(
-            added, latest_models((REPO_ROOT / LATEST_MODELS_PATH).read_text(encoding="utf-8", errors="ignore"))
-        ),
+        *check_stale_model_ids(added, latest_models(_read_or_empty(REPO_ROOT / LATEST_MODELS_PATH))),
         *check_cli_click_imports(added, sources),
     ]
     if agent_rules_only:
