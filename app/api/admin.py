@@ -2550,6 +2550,8 @@ _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
         "max_sections_per_revision",
         "max_media_conversions_per_call",
         "max_concurrent_media_conversions",
+        "max_composed_part_bytes",
+        "max_composed_total_bytes",
         "max_sheet_cells",
         "max_sheet_tabs",
         "max_sheet_import_bytes",
@@ -2608,6 +2610,8 @@ _ARTIFACTS_WORKING_COPY_LIMIT_RANGES: dict[str, tuple[int, int]] = {
     "max_media_conversions_per_call": (1, 200),
     "max_concurrent_media_conversions": (1, 16),
     "max_html_bytes": (1048576, MAX_HTML_BYTES_CEILING),
+    "max_composed_part_bytes": (65536, MAX_HTML_BYTES_CEILING),
+    "max_composed_total_bytes": (1048576, MAX_HTML_BYTES_CEILING),
     "max_versions_per_day": (1, 100000),
     "max_live_versions": (1, 100000),
 }
@@ -5111,6 +5115,8 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("limits", "max_sections_per_revision"),
         ("limits", "max_media_conversions_per_call"),
         ("limits", "max_concurrent_media_conversions"),
+        ("limits", "max_composed_part_bytes"),
+        ("limits", "max_composed_total_bytes"),
         ("limits", "max_sheet_cells"),
         ("limits", "max_sheet_tabs"),
         ("limits", "max_sheet_import_bytes"),
@@ -8472,6 +8478,23 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "429. Read per call."
                     ),
                 },
+                "max_composed_part_bytes": {
+                    "kind": "int",
+                    "default": 5242880,
+                    "hint": (
+                        "Largest single part of a composed artifact version (its design, behaviour, content or one "
+                        "dataset), in bytes (65536 to 104857600). A publish or edit over it is refused; stored "
+                        "versions stay readable. Read per call."
+                    ),
+                },
+                "max_composed_total_bytes": {
+                    "kind": "int",
+                    "default": 31457280,
+                    "hint": (
+                        "Largest total of all parts of one composed artifact version, in bytes (1048576 to "
+                        "104857600). The compiled page is still held to max_html_bytes. Read per call."
+                    ),
+                },
                 "max_sheet_cells": {
                     "kind": "int",
                     "default": 100000,
@@ -9259,6 +9282,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Flag checks whose question may give away its answer, fail a proposal on a neighbouring item's "
                 "check only when that check is reliable and got worse by at least the margin, and hold proposals "
                 "whose only evidence was withdrawn."
+            ),
+        },
+        "keep_unchanged_capture": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Keep the lessons already captured when session analysis reads an unchanged conversation again "
+                "at the same prompt, instead of replacing them with a reworded set."
             ),
         },
         "proposal_merge": {
@@ -11867,9 +11898,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("features", "artifact_content_and_design_separation", False),
             "hint": (
                 "Artifact edits: Editors and agents with a content grant change chosen text in any version of an HTML "
-                "artifact and publish it as the new version; markup, styles and scripts stay as they are. OFF by "
-                "default; off, edits and outlines answer 404 and the MCP tools are hidden. Takes effect on the next "
-                "request."
+                "artifact and publish it as the new version; markup, styles and scripts stay as they are. Also "
+                "composed artifacts: HTML published as design, behaviour, content and data parts, edited part by "
+                "part, with an owner's lock on the look. OFF by default; off, edits, outlines, parts and the lock "
+                "answer 404 and the MCP tools are hidden. Takes effect on the next request."
             ),
         },
         "session_projection_incremental": {

@@ -2335,6 +2335,29 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="memory_keep_unchanged_capture",
+        purpose="rollout",
+        issue=4330,
+        introduced="2026-11-16",
+        config_keys=("corporate_memory_v2", "keep_unchanged_capture"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "When session analysis reads a chat conversation again at the same signals prompt and the same point, "
+            "for example after a facet prompt change re-extracts it, the lessons already captured are kept as they "
+            "are: proposal evidence and what the improvement loop already used do not change. Uploaded and "
+            "telemetry sessions, whose content can change without their end moving, are captured again as "
+            "before. Personal notes are "
+            "still proposed from the re-read, and capture on request still replaces the lessons. Needs "
+            "`corporate_memory_v2` on. Off: the re-read replaces the lessons, proposal evidence keeps the old "
+            "wording and lessons already used come back unused, as before."
+        ),
+    ),
+    Switch(
         name="memory_proposal_merge",
         purpose="rollout",
         issue=3258,
@@ -4919,9 +4942,13 @@ SWITCHES: tuple[Switch, ...] = (
             "to any version of an HTML artifact, including an older one, and Agnes publishes the result as the new "
             "version with a receipt; only the chosen text changes, markup, styles and scripts keep their exact bytes, "
             "and a companion source.md is patched the same way or the edit is refused. Readers can list a "
-            "version's editable text spans. Off: the edit and outline routes answer 404 "
-            "artifact_content_and_design_separation_disabled, the MCP tools are hidden, and published versions are "
-            "unaffected. Also gates the render service: an agent or person renders an artifact version or a URL in a "
+            "version's editable text spans. Composed artifacts: an HTML artifact published as parts (design, "
+            "behaviour, tagged content, named static datasets) that Agnes compiles into the page, edited with block, "
+            "data and part operations, take of design or behaviour from another version, and an owner's lock on the "
+            "design and behaviour parts enforced on every publish. Off: the edit, outline, part and lock routes and "
+            "publishing with parts answer 404 artifact_content_and_design_separation_disabled, the MCP tools are "
+            "hidden, the lock is not enforced, and published versions, composed ones included, are unaffected."
+            " Also gates the render service: an agent or person renders an artifact version or a URL in a "
             "headless browser and gets screenshots and load errors (POST /api/render-jobs, MCP artifact_render, "
             "CLI agnes render). Off: new renders answer 404 render_disabled, queued ones are cancelled, running ones "
             "finish, and finished results stay readable to their caller until they expire."

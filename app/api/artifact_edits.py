@@ -3,12 +3,13 @@ from __future__ import annotations
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
-from app.api.artifacts import _actor, _require_read, _service, _translate
+from app.api.artifacts import _actor, _require_owner, _require_read, _service, _translate
 from app.artifacts.access import human_id, require_artifacts_enabled
 from app.auth.dependencies import get_current_user
 from src.artifacts.artifact_edit import MAX_KEY_CHARS, MAX_OPS, MAX_OUTLINE_LIMIT
+from src.artifacts.composed_publish import MAX_PART_PAGE_CHARS, PART_PAGE_CHARS
 from src.artifacts.errors import ArtifactError
 from src.audit_helpers import log_safe
 
@@ -36,9 +37,14 @@ router = APIRouter(
 class EditRequest(BaseModel):
     base_version: int = Field(ge=1)
     from_version: int | None = Field(default=None, ge=1)
-    ops: list[dict[str, Any]] = Field(min_length=1, max_length=MAX_OPS)
+    ops: list[dict[str, Any]] = Field(max_length=MAX_OPS)
     idempotency_key: str = Field(min_length=1, max_length=MAX_KEY_CHARS)
     note: str | None = None
+    take: dict[str, int] | None = Field(
+        default=None,
+        description="Composed versions only: copy the design and/or behaviour part from these versions, "
+        'such as {"design": 30, "behaviour": 30}.',
+    )
 
 
 class PartHashes(BaseModel):
@@ -55,15 +61,40 @@ class EditParts(BaseModel):
     companion: CompanionHashes
 
 
+class PartChange(PartHashes):
+    changed: bool
+
+
+class ComposedEditParts(BaseModel):
+    design: PartChange
+    behaviour: PartChange
+    content: PartChange
+    data: dict[str, PartChange]
+    html: PartHashes
+
+
+class AgainstBase(BaseModel):
+    design_unchanged: bool
+    behaviour_unchanged: bool
+
+
 class EditReceipt(BaseModel):
     version: int
     from_version: int | None = None
     base_version: int | None = None
     pinned_head: int | None = None
-    parts: EditParts
+    parts: EditParts | ComposedEditParts
     markup_unchanged: bool
     text_changes: int
     notice: str
+    kind: Literal["composed"] | None = None
+    design_unchanged: bool | None = None
+    behaviour_unchanged: bool | None = None
+    structure_unchanged: bool | None = None
+    data_changed: list[str] | None = None
+    taken: dict[str, int] | None = None
+    against_base: AgainstBase | None = None
+    warnings: list[str] | None = None
 
 
 class EditResult(BaseModel):
@@ -93,6 +124,78 @@ class VersionOutline(BaseModel):
     next_cursor: str | None = None
 
 
+class ComposedOutlineBlock(BaseModel):
+    id: str
+    tag: str
+    parent: str | None = None
+    depth: int
+    text: str
+    chars: int
+    truncated: bool
+    dataset: str | None = None
+
+
+class OutlineDataset(BaseModel):
+    name: str
+    sha256: str
+    bytes: int
+    schema_: dict[str, Any] = Field(alias="schema", serialization_alias="schema")
+    rows: int | None = None
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class OutlinePart(BaseModel):
+    part: Literal["design", "behaviour", "content"]
+    sha256: str
+    bytes: int
+
+
+class LookLock(BaseModel):
+    locked: bool
+    design_sha256: str | None = None
+    behaviour_sha256: str | None = None
+    version: int | None = None
+    locked_at: str | None = None
+
+
+class ComposedOutline(BaseModel):
+    artifact_id: str
+    version: int
+    kind: Literal["composed"]
+    html_sha256: str | None = None
+    manifest_sha256: str
+    design_system: str | None = None
+    parts: list[OutlinePart]
+    datasets: list[OutlineDataset]
+    look_lock: LookLock
+    total_blocks: int
+    data: list[ComposedOutlineBlock]
+    has_more: bool
+    next_cursor: str | None = None
+
+
+class PartRead(BaseModel):
+    artifact_id: str
+    version: int
+    part: Literal["design", "behaviour", "content", "data", "manifest"]
+    name: str | None = None
+    sha256: str
+    media_type: str
+    total_chars: int
+    offset: int
+    text: str
+    next_offset: int | None = None
+
+
+class LockRequest(BaseModel):
+    locked: bool
+
+
+class LockResult(LookLock):
+    artifact_id: str
+
+
 @router.post("/{artifact_id}/edits", response_model=EditResult)
 def create_edit(body: EditRequest, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
     """Apply edit operations to one version of an HTML artifact and publish the result as the new version.
@@ -110,13 +213,28 @@ def create_edit(body: EditRequest, ctx: Any = Depends(_require_read), svc: Any =
     the first receipt; the same key with a different request answers `409 idempotency_conflict`. An unknown
     operation answers `422 unsupported_op` listing the supported ones. Answers
     `404 artifact_content_and_design_separation_disabled` while the switch is off.
+
+    On a composed version the operations also include `set_text {block_id, text}`, `insert_block {html, after?,
+    before?}`, `delete_block {block_id}`, `set_block {block_id, html}`, `set_data {dataset, json_pointer, value}`,
+    `put_data {dataset, json}` (`json: null` removes the dataset) and `patch_part {part: design|behaviour, old,
+    new}`; they apply in order. `take {design?: N, behaviour?: N}` copies those parts from version N first and is
+    refused with `422 take_incompatible` when they refer to blocks, datasets or components the content lacks.
+    The composed receipt adds `design_unchanged`, `behaviour_unchanged`, `structure_unchanged`, `data_changed`
+    and per-part hashes. A locked look answers `409 look_locked` when the design or behaviour part would change.
     """
     from src.artifacts.artifact_edit import ArtifactEditor, request_digest, validate
+    from src.artifacts.composed_edit import validate_take
 
     user, pub, level = ctx
     try:
+        take = validate_take(body.take)
         ops, _, note, base, source = validate(
-            body.ops, body.idempotency_key, body.note, body.base_version, body.from_version
+            body.ops,
+            body.idempotency_key,
+            body.note,
+            body.base_version,
+            body.from_version,
+            allow_empty=take is not None,
         )
         result = ArtifactEditor(svc).edit(
             actor=_actor(user, level=level),
@@ -126,9 +244,11 @@ def create_edit(body: EditRequest, ctx: Any = Depends(_require_read), svc: Any =
             ops=body.ops,
             idempotency_key=body.idempotency_key,
             note=body.note,
+            take=body.take,
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc
+    receipt = result["receipt"]
     log_safe(
         user_id=human_id(user),
         action="artifact.version.submit",
@@ -139,15 +259,17 @@ def create_edit(body: EditRequest, ctx: Any = Depends(_require_read), svc: Any =
             "ops": len(ops),
             "from_version": source,
             "base_version": base,
-            "companion": result["receipt"]["parts"]["companion"]["state"],
+            "companion": (receipt["parts"].get("companion") or {}).get("state", "derived"),
+            "kind": receipt.get("kind") or "html",
+            "taken": sorted(take) if take else None,
             "replayed": result["replayed"],
-            "request_sha256": request_digest(ops, base, source, note),
+            "request_sha256": request_digest(ops, base, source, note, take),
         },
     )
     return result
 
 
-@router.get("/{artifact_id}/versions/{number}/outline", response_model=VersionOutline)
+@router.get("/{artifact_id}/versions/{number}/outline", response_model=VersionOutline | ComposedOutline)
 def version_outline(
     number: int,
     cursor: str | None = Query(default=None, max_length=200),
@@ -164,6 +286,10 @@ def version_outline(
     refused for any other. Text in scripts, styles, comments, attributes, the page title, form fields,
     templates and SVG is not listed. A Markdown version answers `409 not_an_html_version`. Answers
     `404 artifact_content_and_design_separation_disabled` while the switch is off.
+
+    A composed version answers `kind: "composed"` instead: its blocks with ids, tag, parent and a text preview,
+    its datasets with name, hash, size and column schema, its design, behaviour and content parts with hashes,
+    and the state of the look lock, with the blocks paged in `data` like the spans (`limit`, `cursor`).
     """
     from src.artifacts.artifact_edit import ArtifactEditor
 
@@ -174,3 +300,79 @@ def version_outline(
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc
+
+
+@router.get("/{artifact_id}/versions/{number}/parts/{part}", response_model=PartRead)
+def read_part(
+    number: int,
+    part: Literal["design", "behaviour", "content", "data", "manifest"],
+    name: str | None = Query(default=None, max_length=64),
+    offset: int = Query(default=0, ge=0, le=1_000_000_000),
+    limit: int = Query(default=PART_PAGE_CHARS, ge=1, le=MAX_PART_PAGE_CHARS),
+    ctx: Any = Depends(_require_read),
+    svc: Any = Depends(_service),
+) -> dict:
+    """One part of a composed version, as stored; any reader.
+
+    `part` is `design` (an object with `system`, `bundle` and `css`), `behaviour` (the author's script),
+    `content` (the tagged HTML with block ids), `data` with `name` (one dataset as JSON) or `manifest` (part
+    names to hashes, design provenance, compiler and the compiled page's hash). The part comes back as `text`
+    (JSON parts as compact JSON), `limit` characters from `offset`; continue with `next_offset` while it is
+    set. Datasets are part of the
+    artifact: every reader can read them. A version that is not composed answers `409 not_composed`, an
+    unknown dataset `404 part_not_found`. Charged like a content read. Answers
+    `404 artifact_content_and_design_separation_disabled` while the switch is off.
+    """
+    from src.artifacts.artifact_edit import ArtifactEditor
+    from src.artifacts.composed_publish import ComposedArtifacts
+
+    user, pub, level = ctx
+    try:
+        editor = ArtifactEditor(svc)
+        editor._readable(_actor(user, level=level), pub["id"])
+        svc._refuse_if_trashed(pub)
+        editor._version(pub["id"], number)
+        composed = ComposedArtifacts(svc)
+        loaded = composed.load(pub["id"], number)
+        if loaded is None:
+            raise ArtifactError(
+                "not_composed",
+                409,
+                f"v{number} is not a composed version; it has no parts",
+                hint="read the page with artifact_outline or the artifact itself",
+            )
+        svc.charge_export(pub["id"], svc._actor_key(_actor(user, level=level)), once_per=f"part:{number}:{part}:{name}")
+        return {"artifact_id": pub["id"], "version": number, **composed.part(loaded, part, name, offset, limit)}
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+
+
+@router.put("/{artifact_id}/look-lock", response_model=LockResult)
+def set_look_lock(body: LockRequest, ctx: Any = Depends(_require_owner), svc: Any = Depends(_service)) -> dict:
+    """Lock or unlock the look of a composed artifact; the owner only.
+
+    `{"locked": true}` stores the hashes of the design and behaviour parts of the version readers see (the
+    head, pinned or latest); from then on
+    every publish of this artifact whose design or behaviour part differs (an edit with `patch_part`, `take` or
+    a `from_version` with another design, an update with parts, an update with a whole HTML page or Markdown) is
+    refused with `409 look_locked` until the owner sends `{"locked": false}`. Text and data edits keep working.
+    Pinning the head, or deleting versions so that the head moves, to a version with other parts is refused
+    the same way. The lock covers the two parts, not how the page looks. A head version that is not composed answers
+    `409 not_composed`. Answers `404 artifact_content_and_design_separation_disabled` while the switch is off.
+    """
+    from src.artifacts.composed_publish import ComposedArtifacts
+
+    user, pub, level = ctx
+    try:
+        result = ComposedArtifacts(svc).set_lock(
+            actor=_actor(user, level=level), artifact_id=pub["id"], locked=body.locked
+        )
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+    log_safe(
+        user_id=human_id(user),
+        action="artifact.look_lock.set",
+        resource=pub["id"],
+        params={"locked": result["locked"], "version": result.get("version")},
+    )
+    return result
