@@ -1447,3 +1447,30 @@ class TestReportingLinesHighlights:
         body, nodes = self._lines(client, analyst, depth=0, highlight="leads", reveal="true", reveal_offset=1)
         assert "person:petra@test.com" in nodes
         assert body["highlight_revealed"] == 1
+
+    def test_unit_lenses_match_the_list_for_ambiguous_units_and_count_only_people(
+        self, tmp_path, monkeypatch, pg_engine
+    ):
+        from src.repositories import agent_place_repo, agents_repo, users_repo
+
+        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+        _seed_directory(client, admin_token)
+        users_repo().create(id="amb1", email="amb@test.com", name="Amb")
+        more = [
+            {"email": "a1@test.com", "unit_path": ["Finance", "A", "Ops"], "manager_email": "admin@test.com"},
+            {"email": "b1@test.com", "unit_path": ["Finance", "B", "Ops"], "manager_email": "admin@test.com"},
+            {"email": "amb@test.com", "unit": "Ops", "manager_email": "admin@test.com"},
+        ]
+        assert _import(client, admin_token, more, source="it").status_code == 200
+        amb = create_access_token("amb1", "amb@test.com")
+        body, _ = self._lines(client, amb, depth=5, highlight="my_unit")
+        counts = client.get("/api/directory/people", headers=_auth(amb)).json()["view_counts"]
+        assert body["highlight_total"] == counts["my_unit"]
+
+        agents_repo().create(id="ag_t", owner_user_id="petra1", name="T", slug="t", status="ready")
+        agent_place_repo().set_place("ag_t", parent_agent_id=None, unit_path=["Finance", "Treasury"], owner_id="petra1")
+        petra = create_access_token("petra1", "petra@test.com")
+        body, nodes = self._lines(client, petra, depth=5, unit="Finance / Treasury", include_agents="true")
+        assert "agent:ag_t" in nodes
+        assert nodes["agent:ag_t"]["highlight_match"] is False
+        assert body["highlight_total"] == 1

@@ -10,7 +10,7 @@ from src.people.hidden import hidden_people
 from src.people.place import accountability_for
 from src.directory.units import placed_unit, unit_branches
 from src.people import snapshot
-from src.people.search import _is_active, _starts_with, _visible_agents, accounts_by_email, agent_status
+from src.people.search import _in_scope, _is_active, _visible_agents, accounts_by_email, agent_status
 from src.people.status import DEACTIVATED, NOT_REPORTED, not_reported_by_email, status_fields
 from src.people.text import fold
 from src.repositories import directory_repo, users_repo
@@ -22,7 +22,6 @@ AGENT = "agent:"
 DEPTH_MAX = 64
 ROOTS_PAGE = 50
 REVEAL_PAGE = 200
-HIGHLIGHTS: tuple[str, ...] = ("my_unit", "leads", "agents", "needs_fixing")
 _FIX_ORDER = ("manager_cycle", "manager_not_listed", DEACTIVATED, NOT_REPORTED, "no_manager")
 _KIND_ORDER = {"person": 0, "agent": 1}
 
@@ -309,18 +308,19 @@ def _chain(graph: _Graph, nid: str) -> list[str]:
     return list(reversed(chain))
 
 
-def _placed_paths(graph: _Graph, caller_email: str | None) -> tuple[dict[str, list[str] | None], list[list[str]]]:
+def _placed_paths(graph: _Graph, caller_email: str | None) -> tuple[dict[str, dict[str, Any]], list[list[str]]]:
     attributes = snapshot.load_many({"attributes": directory_repo().attributes_by_email})["attributes"]
     branches = unit_branches(a.get("unit_path") for a in attributes.values())
-    paths: dict[str, list[str] | None] = {}
+    placed: dict[str, dict[str, Any]] = {}
     for nid in graph.ids:
         if nid.startswith(PERSON):
-            paths[nid] = placed_unit(attributes.get(nid[len(PERSON) :]), branches)[0]
+            path, candidates = placed_unit(attributes.get(nid[len(PERSON) :]), branches)
+            placed[nid] = {"_path": path, "_candidates": candidates}
         else:
-            paths[nid] = graph.agents[nid].get("unit_path")
+            placed[nid] = {"_path": graph.agents[nid].get("unit_path"), "_candidates": []}
     caller_path, candidates = placed_unit(attributes.get(caller_email or ""), branches)
     scopes = [list(c) for c in candidates] or ([caller_path] if caller_path else [])
-    return paths, scopes
+    return placed, scopes
 
 
 def _fix_reasons(graph: _Graph) -> dict[str, str]:
@@ -362,10 +362,10 @@ def _highlight(
     reasons: dict[str, str] = {}
     if highlight is None and not unit:
         return set(), reasons
-    paths: dict[str, list[str] | None] = {}
+    placed: dict[str, dict[str, Any]] = {}
     scopes: list[list[str]] = []
     if highlight == "my_unit" or unit:
-        paths, scopes = _placed_paths(graph, caller_email)
+        placed, scopes = _placed_paths(graph, caller_email)
     if highlight == "my_unit" and not scopes:
         raise HighlightRefused(
             "reporting_lines_view_unavailable",
@@ -378,18 +378,14 @@ def _highlight(
         managers = {PERSON + normalize_email(m) for m in directory_repo().managers()}
         matches = {nid for nid in graph.ids if nid in managers}
     elif highlight == "my_unit":
-        matches = {
-            nid
-            for nid in graph.ids
-            if nid.startswith(PERSON) and any(_starts_with(paths.get(nid), scope) for scope in scopes)
-        }
+        matches = {nid for nid in graph.ids if nid.startswith(PERSON) and _in_scope(placed[nid], scopes)}
     elif highlight == "needs_fixing":
         reasons = _fix_reasons(graph)
         matches = set(reasons)
     else:
-        matches = set(graph.ids)
+        matches = {nid for nid in graph.ids if nid.startswith(PERSON)}
     if unit:
-        matches = {nid for nid in matches if _starts_with(paths.get(nid), unit)}
+        matches = {nid for nid in matches if _in_scope(placed[nid], [unit])}
         reasons = {nid: why for nid, why in reasons.items() if nid in matches}
     return matches, reasons
 
