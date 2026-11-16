@@ -4,8 +4,7 @@ import asyncio
 import logging
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from dataclasses import dataclass
 from typing import Any
 
 from connectors.sharepoint import graph_client, state_store
@@ -51,6 +50,7 @@ from connectors.sharepoint.crawler import (
     save_state,
     stored_ctag_matcher,
 )
+from connectors.sharepoint.content_delta_log import age_seconds, log_event
 from connectors.sharepoint.drive_paths import scope_kind
 from connectors.sharepoint.settings import resolve_sharepoint_settings
 from src.repositories import (
@@ -146,7 +146,6 @@ class _Run:
     unresolved: int = 0
     pages: int = 0
     rows: int = 0
-    started: float = field(default_factory=time.monotonic)
 
     def save(self) -> None:
         save_state(self.connection_id, self.state, shard_key=self.shard_key)
@@ -157,12 +156,6 @@ def _running_crawl(connection_id: str) -> dict[str, Any] | None:
         return extraction_runs_repo().get_running(connection_id)
     except RequiresPostgresBackend:
         return None
-
-
-def _age_seconds(stamp: str | None) -> int | None:
-    if not stamp:
-        return None
-    return int((datetime.now(UTC) - datetime.fromisoformat(stamp)).total_seconds())
 
 
 def _progress(run: _Run) -> dict[str, Any]:
@@ -176,19 +169,12 @@ def _progress(run: _Run) -> dict[str, Any]:
         "errors": stats.errors,
         "unresolved": run.unresolved,
         "parent_lookups": run.parents.lookups,
-        "elapsed_s": round(time.monotonic() - run.started),
+        "elapsed_s": round(time.monotonic() - run.stats.started),
     }
 
 
 def _log(run: _Run, event: str, level: int = logging.INFO, **fields: Any) -> None:
-    logger.log(
-        level,
-        "sharepoint content delta: %s connection=%s drive=%s %s",
-        event,
-        run.connection_id,
-        run.drive_id,
-        " ".join(f"{key}={value}" for key, value in fields.items()),
-    )
+    log_event(run.connection_id, run.drive_id, event, level, **fields)
 
 
 def _crawl_kinds(connection_id: str) -> list[str]:
@@ -559,7 +545,6 @@ async def _read_feed(run: _Run, cursor: str | None) -> bool:
 async def _replay_failed(run: _Run) -> None:
     ctags = run.state["ctags"]
     replay_started = time.monotonic()
-    _log(run, "replaying failed items", failed_items=len(run.state.get("failed_items") or {}))
     for route in run.routes:
         entries = [
             entry["item"]
@@ -751,14 +736,13 @@ def run_content_delta(
         return {"status": "skipped", "reason": "connection_missing"}
     crawl = _running_crawl(connection_id)
     if crawl is not None:
-        logger.info(
-            "sharepoint content delta: deferred connection=%s drive=%s crawl_run=%s crawl_phase=%s "
-            "crawl_checkpoint_age_s=%s",
+        log_event(
             connection_id,
             drive_id,
-            crawl.get("id"),
-            crawl.get("phase"),
-            _age_seconds(crawl.get("checkpoint_at")),
+            "deferred",
+            crawl_run=crawl.get("id"),
+            crawl_phase=crawl.get("phase"),
+            crawl_checkpoint_age_s=age_seconds(crawl.get("checkpoint_at")),
         )
         return {"status": "deferred", "run_after_s": DEFER_WHILE_CRAWLING_S}
     epoch = repo.acquire_stream(connection_id, drive_id, Stream.CONTENT)
@@ -767,5 +751,5 @@ def run_content_delta(
             _execute(connection, drive_id, epoch, retry_failed, on_activation, sync["content_read_at"] is None)
         )
     except LeaseLost:
-        logger.warning("sharepoint content delta: lease lost connection=%s drive=%s", connection_id, drive_id)
+        log_event(connection_id, drive_id, "lease lost", logging.WARNING)
         return {"status": "lease_lost"}

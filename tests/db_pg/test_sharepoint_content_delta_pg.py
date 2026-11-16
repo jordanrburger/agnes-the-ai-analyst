@@ -223,7 +223,7 @@ def test_new_file_in_scope_is_ingested_and_gets_an_unverified_binding(env, pg_en
 
 def test_a_run_and_a_deferral_are_logged_without_item_names(env, pg_env, caplog):  # noqa: F811
     env.page = [_file("item-new", "folder-a")]
-    with caplog.at_level("INFO", logger=content_delta.logger.name):
+    with caplog.at_level("INFO", logger="connectors.sharepoint"):
         content_delta.run_content_delta("conn1", DRIVE)
         extraction_runs_repo().start(connection_id="conn1", phase="walk")
         deferred = content_delta.run_content_delta("conn1", DRIVE)
