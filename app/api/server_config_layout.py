@@ -4957,9 +4957,9 @@ FIELDS: dict[str, _Field] = {
         "area": "ai",
         "group": "Agents",
         "tier": "advanced",
-        "help": "A person allows or stops agent handoffs, sets their approval level, confirms or undoes settings "
-        "changes and asks for connection access from the CLI and their Claude connector, not only in the web "
-        "chat. Agent runs still cannot do any of it for themselves. Off by default.",
+        "help": "A person lists, refuses and stops agent handoffs from the CLI and their Claude connector, not "
+        "only in the web chat. Allowing a handoff stays in the web chat or with a full-surface personal token. "
+        "Agent runs still cannot do any of it for themselves. Off by default.",
         "control": "toggle",
     },
     "features.quick_choices": {
