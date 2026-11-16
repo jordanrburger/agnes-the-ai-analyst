@@ -8,7 +8,6 @@ import {
   Calendar,
   EllipsisIcon,
   Eye,
-  EyeOff,
   Globe,
   Lock,
   Maximize2,
@@ -1090,13 +1089,13 @@ function cardFacts(
           },
         ]
       : []),
-    ...(seen(ctx, 'opens') && !row.is_space
+    ...(seen(ctx, 'opens') && !row.is_space && !hidden
       ? [
           {
             key: 'opens',
             name: 'Opens',
-            icon: hidden ? <EyeOff aria-hidden size={13} /> : <Eye aria-hidden size={13} />,
-            text: hidden ? '—' : String(row.opens_total),
+            icon: <Eye aria-hidden size={13} />,
+            text: opensText(row).label,
             title: opensText(row).title,
           },
         ]
@@ -1123,9 +1122,8 @@ function CardFacts({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
       {facts.map((fact) => (
         <span key={fact.key} className="artifact-card__fact" title={fact.title}>
           {fact.icon}
-          <span className="tw:sr-only">{`${fact.name} `}</span>
-          {fact.text === '—' ? <span className="tw:sr-only">not shown</span> : null}
-          <span aria-hidden={fact.text === '—' ? true : undefined}>{fact.text}</span>
+          {fact.key === 'opens' ? null : <span className="tw:sr-only">{`${fact.name} `}</span>}
+          <span>{fact.text}</span>
         </span>
       ))}
     </span>
@@ -1265,7 +1263,7 @@ function CardBody({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
       <SearchSnippet row={row} />
       {(seen(ctx, 'topics') || seen(ctx, 'tags')) && (
         <span className="artifact-card__tags">
-          <CardTags row={row} ctx={ctx} limit={3} />
+          <CardTags row={row} ctx={ctx} limit={2} />
         </span>
       )}
     </>
@@ -1362,12 +1360,14 @@ function CardTags({
               active={item.active}
               icon={<Lock aria-hidden />}
               title={`${item.tag}: my label, only you see it`}
+              pill
             >
               {item.tag}
             </TagChip>
           ) : (
             <TagChip
               key={`public:${item.tag}`}
+              pill
               active={item.active}
               onSelect={ctx.onTopic ? () => ctx.onTopic?.(item.tag) : undefined}
               selectLabel={

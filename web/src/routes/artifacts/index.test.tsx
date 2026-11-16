@@ -951,11 +951,11 @@ describe('ArtifactsFiltersPage', () => {
       /Created Oct 1, 2026/,
     )
     expect(within(card('Rough notes')).getByTitle(/12 opens in total/)).toHaveTextContent(
-      'Opens 12',
+      '12 opens',
     )
     expect(within(card('Rough notes')).getByText('Everyone')).toBeInTheDocument()
     expect(within(card('Rough notes')).getByText('Draft')).toBeInTheDocument()
-    expect(within(card('Quarterly review')).getByText('not shown')).toBeInTheDocument()
+    expect(within(card('Quarterly review')).queryByTitle(/opens in total/)).toBeNull()
     expect(within(card('Quarterly review')).getByText('Private')).toBeInTheDocument()
   })
 

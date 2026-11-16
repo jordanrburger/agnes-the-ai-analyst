@@ -11,8 +11,9 @@
   attention (Draft, New, live data, open comments, link warnings, unpublished
   changes) sit as badges on the cover. Below the name, who last edited it and
   when stays plain text, and Created, Opens and Access shrink to icon and value
-  on one line, with the full value on hover. Where you can't see an artifact's
-  open count the eye is crossed out. Tags are chips, your own labels with a
+  on one line, with the full value on hover. Opens show as "12 opens" where
+  the owner counts them and are left out elsewhere. Tags are rounded pills that
+  never cut a word, two per card and "+N" for the rest; your own labels carry a
   lock. Each option keeps its own slot, so cards in a row line up. Access is
   now off by default on cards; the list keeps its Access column. A new
   **Spaces** Display option (on by default) controls the space line.

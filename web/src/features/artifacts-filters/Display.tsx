@@ -39,7 +39,7 @@ export const PROPERTY_LABELS: Record<Property, string> = {
 const PROPERTY_HINTS: Partial<Record<Property, string>> = {
   spaces: 'The space an artifact sits in, or how many artifacts a space holds',
   marks: 'New, live data, open comments and link warnings',
-  opens: 'How often it was opened, where you can see the count',
+  opens: 'How often it was opened. Shows only where its owner counts opens',
 }
 
 export type Layout = 'list' | 'grid'

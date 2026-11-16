@@ -5,8 +5,8 @@
   --folder-radius: 16px;
   --folder-back: color-mix(in oklch, var(--sheet-tone) 22%, var(--ds-surface));
   --folder-back-deep: color-mix(in oklch, var(--sheet-tone) 30%, var(--ds-surface));
-  --folder-glass: color-mix(in oklch, var(--ds-surface) 58%, transparent);
-  --folder-glass-deep: color-mix(in oklch, var(--ds-surface) 74%, transparent);
+  --folder-glass: color-mix(in oklch, var(--ds-surface) 72%, transparent);
+  --folder-glass-deep: color-mix(in oklch, var(--ds-surface) 86%, transparent);
   --folder-sheen: color-mix(in srgb, white 70%, transparent);
   --folder-edge: color-mix(in srgb, white 55%, transparent);
   --folder-tab-top: var(--folder-back);
