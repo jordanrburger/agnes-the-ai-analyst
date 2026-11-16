@@ -17,6 +17,9 @@ _INLINE_TAG = re.compile(r"<(/?)([A-Za-z][A-Za-z0-9-]*)")
 _VOID = frozenset(
     {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
 )
+_RAW = frozenset(
+    {"script", "style", "textarea", "title", "xmp", "iframe", "noembed", "noframes", "noscript", "plaintext"}
+)
 _BREAKS = frozenset({"softbreak", "hardbreak"})
 _SPACE = " \t"
 
@@ -59,11 +62,15 @@ def _inline_depth(open_tags: list[str], content: str) -> None:
     if matched is None:
         return
     name = matched.group(2).lower()
+    if open_tags and open_tags[-1] in _RAW:
+        if matched.group(1) and name == open_tags[-1]:
+            open_tags.pop()
+        return
     if matched.group(1):
         if name in open_tags:
             del open_tags[len(open_tags) - 1 - open_tags[::-1].index(name) :]
         return
-    if name not in _VOID and not content.rstrip().endswith("/>"):
+    if name in _RAW or (name not in _VOID and not content.rstrip().endswith("/>")):
         open_tags.append(name)
 
 
