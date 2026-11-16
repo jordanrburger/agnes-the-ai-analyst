@@ -1302,6 +1302,7 @@ POSTURE: dict[str, str] = {
     "DELETE /api/artifacts/{artifact_id}/purge": "artifact.purge",
     "POST /api/artifacts/{artifact_id}/versions": "artifact.version.submit",
     "POST /api/artifacts/{artifact_id}/edits": "artifact.version.submit",
+    "POST /api/render-jobs": "render.request",
     "DELETE /api/artifacts/{artifact_id}/versions/{number}": "artifact.version.delete",
     "PUT /api/artifacts/{artifact_id}/head": "artifact.head.pin",
     "PUT /api/artifacts/{artifact_id}/space-curation": "artifact.space.curate",
@@ -1606,6 +1607,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v1/monitoring/evaluations/{evaluation_id}": "monitoring.read",
     "GET /api/v1/monitoring/findings": "monitoring.read",
     "GET /api/v1/computers": "exempt:self",
+    "GET /api/render-jobs/{job_id}": "exempt:self",
+    "GET /api/render-jobs/{job_id}/screenshots/{idx}": "render.evidence.read",
     "GET /api/v1/computers/{computer_id}": "exempt:self",
     "GET /api/v1/computers/{computer_id}/files": "exempt:self",
     "GET /api/v1/computers/{computer_id}/snapshots": "exempt:self",
@@ -3226,6 +3229,7 @@ JOB_POSTURE: dict[str, str] = {
     "agent-notify-sweep": "job.run",
     "agent-task-sweep": "job.run",
     "computers-idle-sweep": "job.run",
+    "render-sweep": "job.run",
     "workflow-run": "job.run",
     "workflow-sweep": "job.run",
     "workflow-event-deliveries": "job.run",
@@ -3373,6 +3377,7 @@ JOB_POSTURE: dict[str, str] = {
 # directives with no server round-trip at all -- those reuse the generic
 # `mcp.tool_call` action instead, per the "Supplements" shape.
 MCP_TOOL_POSTURE: dict[str, str] = {
+    "artifact_render": "render.request",
     "monitoring_sets": "monitoring.read",
     "monitoring_set_get": "monitoring.read",
     "monitoring_set_save": "monitoring.set_saved",

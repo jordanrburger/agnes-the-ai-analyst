@@ -6960,6 +6960,41 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             ),
         },
     },
+    "render": {
+        "max_concurrent": {
+            "kind": "int",
+            "default": 2,
+            "hint": "Renders that run at once on the instance (1-16); more wait in the queue. Read on every call.",
+        },
+        "max_queued": {
+            "kind": "int",
+            "default": 10,
+            "hint": "Renders that may wait; a request beyond it answers 429 render_queue_full. Read on every call.",
+        },
+        "max_per_caller": {
+            "kind": "int",
+            "default": 2,
+            "hint": "Renders one caller may have queued or running at once (429 render_caller_busy). Read on every call.",
+        },
+        "timeout_seconds": {
+            "kind": "int",
+            "default": 60,
+            "hint": "Hard limit for one render, browser start included (10-110 s); past it the render fails with timeout. Read on every call.",
+        },
+        "retention_minutes": {
+            "kind": "int",
+            "default": 60,
+            "hint": "How long render results and screenshots are kept for their caller before cleanup. Read on every call.",
+        },
+        "base_image": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "Private, digest-pinned base image the browser image is built from (registry/name@sha256:...). "
+                "Blank: the Agnes release base. Read on every call."
+            ),
+        },
+    },
     "computers": {
         "backend": {
             "kind": "select",

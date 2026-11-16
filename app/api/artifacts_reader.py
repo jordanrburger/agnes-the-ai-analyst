@@ -3646,6 +3646,7 @@ def version_embed(
     view: str = "",
     inert: str = "",
     scheme: str = "",
+    g: str = "",
 ) -> Response:
     """One version as a preview the MAIN Agnes origin may frame.
 
@@ -3699,7 +3700,12 @@ def version_embed(
     recorded" notice when readership is on).
     """
     mode = "embed"
-    if c:
+    if g:
+        granted = _render_grant_context(share_id, number, g)
+        if isinstance(granted, str):
+            return _embed_gate_response(request, share_id, granted)
+        ctx = granted
+    elif c:
         redeemed = _embed_code_context(request, share_id, number, c, ask=ask == "1", view=view == "1")
         if isinstance(redeemed, str):
             return _embed_gate_response(request, share_id, redeemed)
@@ -4082,6 +4088,25 @@ def _page_embed_diff_tail(ctx: ReaderContext, page_id: str, row: dict, vs: str) 
     except NotFound:
         return None
     return _diff_island(_read_page_for_diff(ctx, row), _read_page_for_diff(ctx, other_row), number > other)
+
+
+def _render_grant_context(share_id: str, number: int, token: str) -> ReaderContext | str:
+    """Redeem a one-time render grant (``app.render.grants``) into a read-only
+    plain-embed :class:`ReaderContext` for the render browser."""
+    from app.artifacts.access import human_id
+    from app.render.grants import redeem
+
+    granted = redeem(token, share_id=share_id, number=number, host=_host())
+    if isinstance(granted, str):
+        return granted
+    return ReaderContext(
+        artifact=as_seen_at(granted.artifact, granted.level),
+        current_version=granted.artifact.get("head_version"),
+        actor={"id": human_id(granted.user), "level": granted.level},
+        level=granted.level,
+        read_only=True,
+        asset_binding={"sb": "render", "job": granted.job_id},
+    )
 
 
 def _embed_code_context(

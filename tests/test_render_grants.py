@@ -1,0 +1,167 @@
+from __future__ import annotations
+
+import pytest
+
+from app.auth.session_principal import AgentPrincipal
+from app.render import grants
+from app.render import principal as render_principal
+
+HOST = "hub.agnes.example.com"
+SHARE = "shareR1"
+ARTIFACT = {
+    "id": "art_r1",
+    "share_id": SHARE,
+    "owner_user_id": "owner1",
+    "status": "active",
+    "head_version": 1,
+    "visibility": "instance",
+}
+PERSON = {"id": "person1", "email": "person@test.com", "active": True}
+
+
+def _agent(artifact_ids: set[str]) -> AgentPrincipal:
+    return AgentPrincipal(
+        session_id="sess1",
+        agent_id="agent1",
+        owner_user_id="person1",
+        owner_email="person@test.com",
+        intersection={"artifact": frozenset(artifact_ids)},
+        caller_user_id="person1",
+        caller_email="person@test.com",
+    )
+
+
+class _Jobs:
+    def __init__(self, job: dict) -> None:
+        self.job = job
+
+    def running_for(self, job_id: str, user_id: str) -> bool:
+        return self.job["id"] == job_id and self.job["user_id"] == user_id and self.job["status"] == "running"
+
+    def get(self, job_id: str) -> dict | None:
+        return self.job if self.job["id"] == job_id else None
+
+
+class _Artifacts:
+    def __init__(self) -> None:
+        self.artifact = dict(ARTIFACT)
+
+    def get_by_share_id(self, share_id: str) -> dict | None:
+        return self.artifact if share_id == SHARE else None
+
+    def get_version(self, artifact_id: str, number: int) -> dict | None:
+        if artifact_id == ARTIFACT["id"] and number == 1:
+            return {"state": "live", "html_sha256": "abc"}
+        return None
+
+
+class _Users:
+    def get_by_id(self, user_id: str) -> dict | None:
+        return dict(PERSON) if user_id == PERSON["id"] else None
+
+
+@pytest.fixture
+def world(monkeypatch):
+    from app.coordination.factory import reset_coordination_for_tests
+
+    reset_coordination_for_tests()
+    state = {"switch": True, "person_level": "read"}
+    jobs = _Jobs(
+        {
+            "id": "a" * 32,
+            "user_id": "person1",
+            "status": "running",
+            "artifact_id": ARTIFACT["id"],
+            "version_number": 1,
+            "version_sha256": "abc",
+            "principal": None,
+        }
+    )
+    artifacts = _Artifacts()
+    monkeypatch.setattr("src.repositories.render_jobs_repo", lambda: jobs)
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: artifacts)
+    monkeypatch.setattr("src.repositories.users_repo", lambda: _Users())
+    monkeypatch.setattr("app.render.settings.enabled", lambda: state["switch"])
+    monkeypatch.setattr("app.artifacts.reader_auth.reader_level", lambda user, artifact: state["person_level"])
+    monkeypatch.setattr("src.artifacts.secrets.password_active", lambda artifact: False)
+    yield {"state": state, "jobs": jobs, "artifacts": artifacts}
+    reset_coordination_for_tests()
+
+
+def _mint(world, principal) -> str:
+    world["jobs"].job["principal"] = render_principal.snapshot(principal)
+    return grants.mint(world["jobs"].job, share_id=SHARE, host=HOST, ttl_s=60)
+
+
+def _redeem(token: str):
+    return grants.redeem(token, share_id=SHARE, number=1, host=HOST)
+
+
+def test_an_agent_renders_a_private_artifact_it_can_read(world):
+    token = _mint(world, _agent({ARTIFACT["id"]}))
+
+    granted = _redeem(token)
+
+    assert isinstance(granted, grants.RedeemedGrant)
+    assert granted.artifact["id"] == ARTIFACT["id"]
+    assert granted.user["id"] == "person1"
+    assert granted.job_id == "a" * 32
+
+
+def test_an_agent_cannot_open_an_artifact_outside_its_intersection(world):
+    token = _mint(world, _agent({"some_other_artifact"}))
+
+    assert _redeem(token) == "sign_in"
+
+
+def test_access_revoked_between_mint_and_redeem_opens_nothing(world):
+    token = _mint(world, _agent({ARTIFACT["id"]}))
+    world["state"]["person_level"] = None
+
+    assert _redeem(token) == "sign_in"
+
+
+def test_a_grant_opens_once(world):
+    token = _mint(world, _agent({ARTIFACT["id"]}))
+
+    assert isinstance(_redeem(token), grants.RedeemedGrant)
+    assert _redeem(token) == "sign_in"
+
+
+def test_a_grant_opens_nothing_after_the_job_ended_or_the_switch_went_off(world):
+    ended = _mint(world, _agent({ARTIFACT["id"]}))
+    switched = _mint(world, _agent({ARTIFACT["id"]}))
+    world["jobs"].job["status"] = "done"
+    assert _redeem(ended) == "sign_in"
+    world["jobs"].job["status"] = "running"
+    world["state"]["switch"] = False
+    assert _redeem(switched) == "sign_in"
+
+
+def test_a_grant_is_bound_to_its_version_host_and_content_hash(world):
+    other_version = _mint(world, _agent({ARTIFACT["id"]}))
+    other_host = _mint(world, _agent({ARTIFACT["id"]}))
+    changed = _mint(world, _agent({ARTIFACT["id"]}))
+
+    assert grants.redeem(other_version, share_id=SHARE, number=2, host=HOST) == "sign_in"
+    assert grants.redeem(other_host, share_id=SHARE, number=1, host="evil.example.com") == "sign_in"
+    world["jobs"].job["version_sha256"] = "different"
+    assert _redeem(changed) == "sign_in"
+
+
+def test_a_render_bound_asset_token_holds_only_while_its_job_runs(world):
+    job_id = world["jobs"].job["id"]
+
+    assert grants.binding_holds(job_id, "person1")
+    assert not grants.binding_holds(job_id, "someone_else")
+    world["jobs"].job["status"] = "done"
+    assert not grants.binding_holds(job_id, "person1")
+
+
+def test_the_principal_snapshot_round_trips_its_intersection():
+    agent = _agent({ARTIFACT["id"], "art_2"})
+
+    restored = render_principal.restore(render_principal.snapshot(agent))
+
+    assert restored == agent
+    assert render_principal.caller_key(agent) != render_principal.caller_key(PERSON)

@@ -58,6 +58,14 @@ dataAppsEgressProxy = container "dataapps-egress-proxy" "A second instance of th
     tags "Infrastructure"
 }
 
+renderBrowser = container "Render browser" "One disposable container per render job from the agnes-render image (headless Chromium driven by Playwright), which the apps-runner builds from the Agnes image's services/render/image context on a private, digest-pinned base. Sits alone on an internal network created for the job, with a read-only root, no capabilities, no mounts, no environment and no credentials; every navigation, redirect and subresource goes through the job's render egress proxy. Prints screenshots and load findings and exits." "Docker, Chromium" {
+    tags "Ephemeral"
+}
+
+renderEgressProxy = container "Render egress proxy" "One disposable instance of the egress-proxy code (the apps-runner's own image) per render job, on the job's internal network and Docker's default bridge. A URL job gets the instance's sandbox egress allowlist with private, loopback and metadata addresses refused; an artifact job gets the reader host only. Metadata endpoints are always refused." "Python" {
+    tags "Ephemeral"
+}
+
 computersRunner = container "computers-runner" "The only container that talks to the host's Incus socket, in the computers compose profile: creates, starts, hibernates, resets and removes the owner Computers (a virtual machine or system container per owner, each with a home volume and the owner's shared directory), runs agent sessions inside them detached from itself, so they outlive a sidecar restart, with a frame stream and stdin, lists and writes files under /work and /home/agent, and relays the computer's screen (noVNC) and agent API. Reports readiness from the guest agent, strips the runner token from relayed requests, and confines shares to the data directory's users folder. No RBAC of its own: it trusts the shared X-Runner-Token." "Python" {
     tags "Infrastructure"
 }

@@ -832,6 +832,10 @@ from services.apps_runner.sandbox_api import router as _sandbox_router
 
 app.include_router(_sandbox_router)
 
+from services.apps_runner.render_api import router as _render_router
+
+app.include_router(_render_router)
+
 # The E2B-wire-compatible gateway the kai-agent turn engine's `keboola` sandbox
 # backend talks to (`/e2b/*`): the engine's e2b SDK creates, connects to and
 # drives sandboxes that are plain Docker containers of the sandbox image on

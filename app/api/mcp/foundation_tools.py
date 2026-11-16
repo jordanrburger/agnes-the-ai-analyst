@@ -1605,6 +1605,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "artifact_page_convert_media",
     "artifact_edit",
     "artifact_outline",
+    "artifact_render",
     "artifact_sheet_create",
     "artifact_sheet_read",
     "artifact_sheet_write",
@@ -2641,6 +2642,14 @@ def feature_hidden_tool_names() -> frozenset[str]:
         artifact_edit_on = False
     if not artifact_edit_on:
         hidden |= {"artifact_edit", "artifact_outline"}
+    try:
+        from app.render.settings import enabled as render_enabled
+
+        render_on = bool(render_enabled())
+    except Exception:  # noqa: BLE001
+        render_on = False
+    if not render_on:
+        hidden.add("artifact_render")
     try:
         sheets_on = artifacts_on and bool(switch_value("artifact_sheets"))
     except Exception:  # noqa: BLE001
@@ -17391,6 +17400,71 @@ def register_foundation_tools(
             params={"offset": offset, "limit": limit},
         )
         return _artifact_page_data(body)
+    @tool(read_only=True, open_world=True, title="Render A Page In A Browser")
+    async def artifact_render(
+        artifact_id: str | None = None,
+        version: int | None = None,
+        url: str | None = None,
+        viewports: list[str] | None = None,
+        wait_ms: int | None = None,
+        color_scheme: Literal["light", "dark"] | None = None,
+        full_page: bool = False,
+    ) -> list[Any]:
+        """Open an artifact version or a URL in a headless browser and return screenshots plus what went wrong while it loaded.
+
+        Give artifact_id (version defaults to the newest live version) or url,
+        not both. viewports: desktop, tablet, phone or WIDTHxHEIGHT, at most
+        three (default desktop and phone). An artifact version opens with your
+        own read access only; a URL opens with no Agnes credentials through
+        the instance's sandbox egress rules, so internal addresses, cloud
+        metadata and hosts outside the allowlist are refused. Returns a JSON
+        summary (status, outcome rendered or errors_found, per viewport:
+        console errors, uncaught exceptions, failed requests, final URL,
+        ready or timed_out, horizontal overflow, text length, the version
+        hash) followed by one PNG per viewport. status failed with an error
+        means the render itself did not run (browser unavailable, timeout,
+        queue full); it says nothing about the page. Look at the screenshots
+        before you say the page is done and quote the findings; a screenshot
+        helps find defects, it does not prove the page looks right.
+        Mirrors POST /api/render-jobs and GET /api/render-jobs/{id}.
+        """
+        import mcp.types as mcp_types
+
+        body: dict[str, Any] = {"full_page": bool(full_page)}
+        if artifact_id:
+            body["artifact_id"] = await _artifact_id(artifact_id)
+        if version is not None:
+            body["version"] = version
+        if url:
+            body["url"] = url
+        if viewports:
+            body["viewports"] = viewports
+        if wait_ms is not None:
+            body["wait_ms"] = wait_ms
+        if color_scheme:
+            body["color_scheme"] = color_scheme
+        job = await _artifact_call("post", "/api/render-jobs", json=body)
+        job_path = f"/api/render-jobs/{_path_segment(str(job['id']))}"
+        loop = asyncio.get_running_loop()
+        give_up = loop.time() + 240
+        while job.get("status") in ("queued", "running") and loop.time() < give_up:
+            await asyncio.sleep(1.5)
+            job = await _artifact_call("get", job_path)
+        content: list[Any] = [mcp_types.TextContent(type="text", text=json.dumps({**job, "source": "server"}))]
+        async with _self_call_client() as c:
+            for item in job.get("viewports") or []:
+                shot = item.get("screenshot") if isinstance(item, dict) else None
+                if not isinstance(shot, dict) or not shot.get("url"):
+                    continue
+                r = await c.get(f"{base_url}{shot['url']}", headers=headers_fn(), timeout=30)
+                if r.status_code != 200:
+                    continue
+                content.append(
+                    mcp_types.ImageContent(
+                        type="image", data=base64.b64encode(r.content).decode("ascii"), mimeType="image/png"
+                    )
+                )
+        return content
 
     @tool(read_only=False, title="Link Related Artifact")
     async def artifact_link_add(artifact_id: str, target: str) -> dict:
