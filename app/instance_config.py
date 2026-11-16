@@ -1395,6 +1395,12 @@ def get_simple_agents_list_enabled() -> bool:
     return bool(switch_value("simple_agents_list"))
 
 
+def get_new_version_notice_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("new_version_notice"))
+
+
 def get_inline_agent_output_enabled() -> bool:
     from app.switches import switch_value
 
