@@ -26,7 +26,7 @@ Optionally a request id header (default `Cf-Ray`) and a client IP header (defaul
 | `issuer` | Expected `iss`. |
 | `audience` | Expected `aud`: the edge application. Only assertions for this audience are trusted. |
 | `allowed_email_domains` | Domains an assertion's email may carry. |
-| `tool_allowlist` | MCP tools the edge client may list and call. |
+| `tool_allowlist` | MCP tools the edge client may list and call. Empty serves no tool, or every tool the account may use with `features.mcp_edge_full_tools` on. |
 
 The feature is inert until `jwks_url`, `issuer`, `audience` and `allowed_email_domains` are all set.
 
@@ -41,7 +41,11 @@ The feature is inert until `jwks_url`, `issuer`, `audience` and `allowed_email_d
 
 ## Tool profile and audit
 
-The edge client is served a restricted profile: only tools that are both in `tool_allowlist` and read-only, and that the normal tool filters show to that account, are listed and callable, and admin tools are closed regardless of the account's own role. A call to any other tool is refused before it runs with the JSON-RPC error `-32602`, as for an unknown tool. Every call, allowed or refused, is audited with the edge subject, request id and the client IP the edge reports (`edge_client_ip`).
+By default the edge client is served a restricted profile: only tools that are both in `tool_allowlist` and read-only, and that the normal tool filters show to that account, are listed and callable, and admin tools are closed regardless of the account's own role.
+
+With the rollout switch `features.mcp_edge_full_tools` on, the edge client is served what any other MCP connection of that account gets: tools that change things, admin tools when the account is an admin (the minted token no longer carries the `admin_gate_closed` claim), a connected source's tools under the same grants, `mutating` included, and the connected sources' instructions. `tool_allowlist` is then the only narrowing: a list that is set serves exactly the tools on it that the account may use, an empty list every tool the account may use. Whether a write needs a person's approval is up to the agent's own client, as for any other MCP connection.
+
+Either way, a call to any tool outside the profile is refused before it runs with the JSON-RPC error `-32602`, as for an unknown tool. Every call, allowed or refused, is audited with the edge subject, request id and the client IP the edge reports (`edge_client_ip`).
 
 ## Measured behaviour behind Cloudflare Access
 

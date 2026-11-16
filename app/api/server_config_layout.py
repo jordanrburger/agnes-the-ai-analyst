@@ -3850,7 +3850,16 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Lets a cloud agent reach MCP through an identity-aware edge proxy, such as "
         "Cloudflare Access, which signs each request with the person's identity. The agent then "
-        "works as that person with only the read-only tools allowed below. Off by default.",
+        "works as that person with the tools allowed below. Off by default.",
+    },
+    "features.mcp_edge_full_tools": {
+        "label": "Same tools as any MCP connection",
+        "area": "integrations",
+        "group": "Edge identity",
+        "tier": "advanced",
+        "help": "The agent gets every tool the person's own account may use, including tools that change "
+        "things and, for admins, admin tools, narrowed only by the tools listed below. Off: only read-only "
+        "tools on the list, and never admin tools.",
     },
     "mcp_edge_identity.header": {
         "label": "Assertion header",
@@ -3918,8 +3927,9 @@ FIELDS: dict[str, _Field] = {
         "group": "Edge identity",
         "tier": "advanced",
         "control": "chips",
-        "help": "Tool names the agent may list and call. Only read-only tools on this list are "
-        "served; an empty list serves none.",
+        "help": "Tools the agent may list and call. With “Same tools as any MCP connection” on, every tool "
+        "on the list is served and an empty list allows every tool the person may use. Off, only read-only "
+        "tools on the list are served and an empty list serves none.",
     },
     "instance.theme": {
         "label": "Colours",
@@ -7950,7 +7960,7 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     (("knowledge.retrieval.",), {"key": "features.knowledge_search_relevance_floor", "values": [True]}),
     (("search.",), {"key": "features.better_search", "values": [True]}),
     (("wallet.",), {"key": "wallet.enabled", "values": [True]}),
-    (("mcp_edge_identity.",), {"key": "features.mcp_edge_identity", "values": [True]}),
+    (("mcp_edge_identity.", "features.mcp_edge_full_tools"), {"key": "features.mcp_edge_identity", "values": [True]}),
     (("instance.activity_leaderboard_teams",), {"key": "instance.activity_leaderboard", "values": [True]}),
     (("features.activity_skills",), {"key": "instance.activity_leaderboard", "values": [True]}),
     (("session_telemetry.quiet_after_hours",), {"key": "features.quiet_telemetry", "values": [True]}),

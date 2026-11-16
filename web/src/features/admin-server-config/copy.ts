@@ -210,6 +210,25 @@ export const GROUP_LISTS: Record<string, { anyCase: boolean }> = {
   'corporate_memory_v2.knowledge_groups': { anyCase: false },
 }
 
+export const TOOL_LISTS: readonly string[] = ['mcp_edge_identity.tool_allowlist']
+
+export const TOOL_NOT_SERVED = 'Not recognised'
+
+export const TOOL_GROUP_OTHER = 'Other built-in tools'
+
+export const TOOL_NAME = {
+  test: (value: string) => /^[A-Za-z0-9_.:/-]+$/.test(value),
+  example: 'query',
+}
+
+export const EMPTY_LABELS: Record<string, string> = {
+  'auth.allowed_domain': 'any domain',
+  'graph.document_status_attributes': 'the built-in list',
+  'graph.document_status_routes': 'the built-in list',
+  'graph.provisional_document_statuses': 'the built-in list',
+  'mcp_edge_identity.tool_allowlist': 'no tools listed',
+}
+
 export const SYNONYMS: Record<string, string[]> = {
   llm: ['ai', 'model'],
   gpt: ['openai'],
