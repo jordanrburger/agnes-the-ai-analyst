@@ -140,6 +140,7 @@ export function SettingsSheet({
   target,
   onClose,
   onShare,
+  onGuests,
   details,
   versions,
   canManage,
@@ -161,6 +162,7 @@ export function SettingsSheet({
   target: string | null
   onClose: () => void
   onShare: () => void
+  onGuests?: () => void
 }) {
   const path = { artifact_id: id }
   const { bootstrap } = useRouteContext({ from: '__root__' })
@@ -290,6 +292,7 @@ export function SettingsSheet({
                 isAdmin={isAdmin}
                 groups={pageContext.data?.shared_groups}
                 onShare={onShare}
+                onGuests={onGuests}
                 onData={() => setSection('data')}
               />
             </div>

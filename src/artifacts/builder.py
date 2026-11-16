@@ -36,7 +36,7 @@ import html as html_lib
 import logging
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import yaml
@@ -140,6 +140,7 @@ class BuiltDocument:
     html: str
     title: str
     source_type: str  # "html" | "markdown"
+    workbook: bytes | None = field(default=None, repr=False, compare=False)
 
 
 # --------------------------------------------------------------------------
@@ -921,6 +922,11 @@ def build_from_html(html: str, title: str | None = None) -> BuiltDocument:
     resolved = _clean(title) or _title_from_html(html) or DEFAULT_TITLE
     logger.debug("Built html artifact (title=%r, %d bytes)", resolved, len(html))
     return BuiltDocument(html=html, title=resolved, source_type="html")
+
+
+def build_from_sheet(html: str, workbook: bytes, title: str | None = None) -> BuiltDocument:
+    resolved = _clean(title) or _title_from_html(html) or DEFAULT_TITLE
+    return BuiltDocument(html=html, title=resolved, source_type="sheet", workbook=workbook)
 
 
 def build_from_markdown(

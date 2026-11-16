@@ -7,6 +7,7 @@ from typing import Any
 
 from app.artifacts import access as pub_access
 from app.artifacts import links_view
+from src.artifacts.comment_images import plain
 from src.artifacts.errors import ArtifactError
 from src.artifacts.revision_links import backlink_counts
 
@@ -164,7 +165,7 @@ def _comment_item(svc: Any, pub: dict, row: dict) -> dict:
     selector = row.get("selector")
     selector = selector if isinstance(selector, dict) else {}
     quote, _ = _clip(selector.get("exact"), QUOTE_CHARS)
-    body, cut = _clip(row.get("body"), COMMENT_BODY_CHARS)
+    body, cut = _clip(None if row.get("body") is None else plain(row.get("body")), COMMENT_BODY_CHARS)
     return {
         "id": row.get("id"),
         "status": row.get("status"),

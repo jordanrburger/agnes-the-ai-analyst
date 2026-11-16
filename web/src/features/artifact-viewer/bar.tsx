@@ -11,12 +11,22 @@ import {
   type OverflowMenuItem,
   type SharingLevel,
 } from '../../patterns'
+import type { ReactNode } from 'react'
 import type { ArtifactView, VersionRow, ViewerContext } from './api'
 import { stayOnReader } from './arrival'
+import { sheetEditorPath } from '../artifact-sheet/api'
 
 export function at(level: string | undefined, required: 'contribute' | 'manage' | 'owner') {
   const order = ['read', 'contribute', 'manage', 'owner', 'admin']
   return order.indexOf(level ?? '') >= order.indexOf(required)
+}
+
+export function viewerGuestsEnabled(
+  page: { guests_enabled?: boolean | null } | null | undefined,
+  level: string | undefined,
+  trashed: boolean,
+): boolean {
+  return page?.guests_enabled === true && at(level, 'manage') && !trashed
 }
 
 export function readerHides(
@@ -60,7 +70,7 @@ export function StatusControl({
           <span className="tw:flex tw:flex-col">
             <span>{final ? 'Reopen as draft' : 'Draft'}</span>
             <span className="tw:text-xs tw:text-neutral-500">
-              Work in progress. Readers see a Draft tag.
+              Work in progress. Readers see it marked Draft.
             </span>
           </span>
           {!final && <Check aria-hidden size={14} />}
@@ -69,7 +79,7 @@ export function StatusControl({
           <span className="tw:flex tw:flex-col">
             <span>{final ? 'Final' : 'Mark as final'}</span>
             <span className="tw:text-xs tw:text-neutral-500">
-              The agreed version. Readers see a Final badge.
+              The agreed version. Readers see it marked Final.
             </span>
           </span>
           {final && <Check aria-hidden size={14} />}
@@ -92,14 +102,15 @@ export function Marks({
   instanceName,
   reader = false,
   status,
+  data,
 }: {
   artifact: ArtifactView
   sharing: boolean
   publicLinks: boolean
   instanceName: string
-  /** Someone who can't change the artifact: they see only the marks that tell them something. */
   reader?: boolean
   status?: StatusActions
+  data?: ReactNode
 }) {
   if (artifact.status === 'trashed') return <StatusMark tone="unavailable" />
   const live = (artifact.data_mode ?? 'none') !== 'none'
@@ -109,7 +120,7 @@ export function Marks({
         <StatusControl artifact={artifact} actions={status} />
       ) : (
         <>
-          {artifact.status === 'draft' && !reader && <StatusMark tone="draft" />}
+          {artifact.status === 'draft' && <StatusMark tone="draft" />}
           {artifact.status === 'final' && <StatusMark tone="ready" label="Final" />}
         </>
       )}
@@ -128,6 +139,7 @@ export function Marks({
           </Tooltip>
         </TooltipProvider>
       )}
+      {live && data}
       {sharing && !(reader && sharingOf(artifact, publicLinks).level === 'everyone') && (
         <SharingMark artifact={artifact} publicLinks={publicLinks} instanceName={instanceName} />
       )}
@@ -201,6 +213,7 @@ export function VersionChip({
   versions,
   head,
   showing,
+  readerVersion = null,
   fresh,
   onPick,
   onCompare,
@@ -209,6 +222,7 @@ export function VersionChip({
   versions: VersionRow[]
   head: number | null
   showing: number | null
+  readerVersion?: number | null
   fresh: boolean
   onPick: (n: number) => void
   onCompare: (from: number, to: number) => void
@@ -216,6 +230,8 @@ export function VersionChip({
 }) {
   if (showing === null || versions.length < 2) return null
   const sorted = [...versions].sort((a, b) => b.number - a.number)
+  const behind = readerVersion !== null && readerVersion !== head
+  const latest = head !== null && (sorted[0]?.number ?? head) <= head ? head : null
   return (
     <DropdownMenu>
       <DropdownMenu.Trigger asChild>
@@ -223,13 +239,14 @@ export function VersionChip({
           type="button"
           variant="invisible"
           size="small"
-          aria-label={`Version ${showing}${showing === head ? ', the latest' : ', an older version'}. Pick another version`}
+          aria-label={`Version ${showing}${showing === latest ? ', the latest' : showing === head ? '' : head !== null && showing < head ? ', an older version' : ', a newer version'}${behind ? `. Readers see v${readerVersion}` : ''}. Pick another version`}
         >
           {fresh && showing === head && (
             <span className="tw:sr-only">New since you last looked.</span>
           )}
           Version {showing}
-          {showing === head ? '' : ' · older'}
+          {head !== null && showing < head ? ' · older' : ''}
+          {behind && ` · Readers see v${readerVersion}`}
           <ChevronDown aria-hidden size={14} />
         </Button>
       </DropdownMenu.Trigger>
@@ -237,7 +254,8 @@ export function VersionChip({
         {sorted.map((v) => (
           <DropdownMenu.Item key={v.number} onSelect={() => onPick(v.number)}>
             {[
-              `Version ${v.number}${v.number === head ? ' (latest)' : ''}`,
+              `Version ${v.number}${v.number === latest ? ' (latest)' : ''}`,
+              behind && v.number === readerVersion ? 'Readers see this version' : null,
               v.note?.trim(),
               v.author_name,
               versionWhen(v),
@@ -271,6 +289,7 @@ export function versionWhen(v: VersionRow): string {
 export function editLabel(edit: NonNullable<ViewerContext['edit']>, brand: string): string {
   if (edit.state === 'final') return 'Reopen as draft to edit'
   if (edit.route === 'agnes') return `Edit with ${brand}`
+  if (edit.route === 'sheet') return 'Edit sheet'
   return edit.draft_saved_at ? 'Continue editing' : 'Edit'
 }
 
@@ -279,19 +298,32 @@ export function editHint(edit: NonNullable<ViewerContext['edit']>, brand: string
     return 'It’s Final. Settings opens where you can reopen it as a draft.'
   if (edit.route === 'agnes')
     return `This page is edited with ${brand}${edit.reason ? ` because ${edit.reason}` : ''}.`
+  if (edit.route === 'sheet') return 'Open the Sheet editor.'
   if (edit.draft_saved_at)
     return `Pick up where you left off. Last saved ${relativeAgo(edit.draft_saved_at)}; only you see it until you publish.`
   return 'Open it in the editor. Your changes stay private until you publish.'
 }
 
+export function editHref(
+  edit: NonNullable<ViewerContext['edit']>,
+  artifactId: string,
+): string | null {
+  if (edit.state !== 'edit') return null
+  if (edit.route === 'agnes') return edit.agnes_url ?? null
+  if (edit.route === 'sheet') return sheetEditorPath(artifactId)
+  return null
+}
+
 export function EditTool({
   edit,
+  artifactId,
   brand,
   busy,
   onEdit,
   onReopen,
 }: {
   edit: ViewerContext['edit'] | undefined
+  artifactId: string
   brand: string
   busy: boolean
   onEdit: () => void
@@ -305,13 +337,13 @@ export function EditTool({
       {busy ? 'Opening…' : label}
     </>
   )
-  const agnes = edit.state === 'edit' && edit.route === 'agnes' && edit.agnes_url
+  const href = editHref(edit, artifactId)
   return (
     <TooltipProvider>
       <Tooltip tooltip={editHint(edit, brand)} placement="bottom" triggerAsChild>
-        {agnes ? (
+        {href ? (
           <Button variant="invisible" size="small" asChild>
-            <AppLink href={edit.agnes_url!}>{content}</AppLink>
+            <AppLink href={href}>{content}</AppLink>
           </Button>
         ) : (
           <Button
@@ -339,8 +371,13 @@ export function Lead() {
 
 export interface MenuHandlers {
   edit?: OverflowMenuItem
+  shownUrl?: string | null
+  printUrl?: string | null
+  chatHref?: string | null
+  presentUrl?: string | null
   narrow: boolean
   present?: () => void
+  cursor?: OverflowMenuItem
   brand: string
   copy: (text: string, what: string) => void
   watch: () => void
@@ -349,6 +386,7 @@ export interface MenuHandlers {
   space?: { isSpace: boolean; open: () => void }
   rename: () => void
   versions?: () => void
+  xlsxVersion?: number | null
   rotate: () => void
   setPassword: () => void
   clearPassword: () => void
@@ -384,7 +422,11 @@ export function viewerMenu(
       href: `/artifacts/${encodeURIComponent(artifact.id)}?standalone=1`,
       external: true,
     })
-    links.push({ label: 'Copy link', onSelect: () => on.copy(artifact.url!, 'Link') })
+    if (!hides.has('copy_link'))
+      links.push({
+        label: 'Copy link',
+        onSelect: () => on.copy(on.shownUrl || artifact.url!, 'Link'),
+      })
     const more: OverflowMenuItem[] = []
     if (artifact.review_url && !hides.has('comment')) {
       more.push({
@@ -400,7 +442,7 @@ export function viewerMenu(
     if (!hides.has('present') && artifact.presentation !== 'off')
       more.push({
         label: 'Copy presentation link',
-        onSelect: () => on.copy(`${artifact.url}#present`, 'Presentation link'),
+        onSelect: () => on.copy(`${on.presentUrl || artifact.url}#present`, 'Presentation link'),
       })
     if (artifact.raw_url)
       more.push({ label: 'Copy raw link', onSelect: () => on.copy(artifact.raw_url!, 'Raw link') })
@@ -408,6 +450,7 @@ export function viewerMenu(
   }
   const take: OverflowMenuItem[] = []
   if (live && on.present) take.push({ label: 'Present', onSelect: on.present })
+  if (live && on.cursor) take.push(on.cursor)
   if (on.versions && !hides.has('versions'))
     take.push({ label: 'Version history', onSelect: on.versions })
   if (live && !hides.has('markdown'))
@@ -416,8 +459,17 @@ export function viewerMenu(
       href: `${artifact.url}/export/markdown`,
       external: true,
     })
+  if (live && artifact.content_kind === 'sheet' && !hides.has('xlsx'))
+    take.push({
+      label: 'Download xlsx',
+      href: `${artifact.url}/sheet.xlsx${on.xlsxVersion ? `?v=${on.xlsxVersion}` : ''}`,
+      external: true,
+    })
   if (live && viewer?.numbers)
     take.push({ label: 'Check numbers', href: `${artifact.url}/numbers`, external: true })
+  if (live && on.printUrl) take.push({ label: 'Print…', href: on.printUrl, external: true })
+  if (live && on.chatHref && !hides.has('chat'))
+    take.push({ label: `Open in ${on.brand} chat`, href: on.chatHref })
   if (live && !hides.has('copy_for_ai'))
     take.push({
       label: 'Copy for an AI assistant',
@@ -460,7 +512,17 @@ export function viewerMenu(
   if (manage && !trashed) danger.push({ label: 'Move to trash', onSelect: on.trash, danger: true })
   if (owner && trashed)
     danger.push({ label: 'Purge permanently', onSelect: on.purge, danger: true })
-  return [edit, links, take, manageItems, danger]
+  const footer: OverflowMenuItem[] =
+    live && !hides.has('about')
+      ? [
+          {
+            label: 'About artifacts',
+            href: `${new URL(artifact.url!).origin}/llms.txt`,
+            external: true,
+          },
+        ]
+      : []
+  return [edit, links, take, manageItems, danger, footer]
     .filter((group) => group.length > 0)
     .flatMap((group, g) =>
       group.map((item, k) => (g > 0 && k === 0 ? { ...item, separator: true } : item)),

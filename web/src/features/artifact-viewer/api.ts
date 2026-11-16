@@ -6,6 +6,11 @@ export type ArtifactView = components['schemas']['ArtifactDetail']
 export type ViewerContext = components['schemas']['ArtifactViewerContext']
 export type VersionRow = components['schemas']['ArtifactVersionListed']
 
+export interface VersionList {
+  rows: VersionRow[]
+  readerVersion: number | null
+}
+
 export interface ThreadRow {
   id: string
   status?: string
@@ -51,12 +56,12 @@ export function viewerApi(api: ApiClient, id: string) {
           params: { path: { artifact_id: id }, query: { include: 'viewer' } },
         } as never),
       ),
-    versions: async () =>
-      (
-        await unwrap<{ data: VersionRow[] }>(
-          api.GET('/api/artifacts/{artifact_id}/versions', path as never),
-        )
-      ).data,
+    versions: async (): Promise<VersionList> => {
+      const page = await unwrap<{ data: VersionRow[]; reader_version?: number | null }>(
+        api.GET('/api/artifacts/{artifact_id}/versions', path as never),
+      )
+      return { rows: page.data, readerVersion: page.reader_version ?? null }
+    },
     threads: async () =>
       (
         await unwrap<{ data?: ThreadRow[] }>(

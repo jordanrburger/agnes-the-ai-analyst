@@ -11,6 +11,7 @@ from typing import Any
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from app.chat.copilot_policy import CopilotModelPolicy
+from src.job_priority import PERSON_WAITING
 from src.repositories.copilot_background_runs_pg import BackgroundRunRefused
 
 WORKER_POLICY = CopilotModelPolicy("claude-opus-5-5", "high")
@@ -481,7 +482,9 @@ def wake_result_delivery(job_id: str) -> None:
         return
     job = jobs_repo().get(job_id)
     if job is not None and job["status"] in ("done", "failed"):
-        jobs_repo().enqueue("agent-job-deliveries", {}, idempotency_key="agent-job-deliveries:" + job_id)
+        jobs_repo().enqueue(
+            "agent-job-deliveries", {}, priority=PERSON_WAITING, idempotency_key="agent-job-deliveries:" + job_id
+        )
 
 
 def _publish_result(binding: dict[str, Any], result: dict[str, Any]) -> None:

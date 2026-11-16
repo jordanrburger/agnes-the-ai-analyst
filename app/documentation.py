@@ -89,6 +89,12 @@ def _gate_claude_enterprise_analytics() -> bool:
     return bool(switch_value("claude_enterprise_analytics"))
 
 
+def _gate_monitored_indicators() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("monitored_indicators"))
+
+
 def _gate_issue_reports() -> bool:
     from app.web.nav_availability import issue_reporting_available
 
@@ -377,6 +383,12 @@ def _gate_artifact_knowledge_spaces() -> bool:
     return enabled()
 
 
+def _gate_artifact_sheets() -> bool:
+    from app.switches import switch_value
+
+    return _gate_artifacts() and bool(switch_value("artifact_sheets"))
+
+
 def _gate_home_dashboard() -> bool:
     from app.instance_config import get_home_dashboard_enabled
 
@@ -464,6 +476,12 @@ def _gate_artifact_live_cursors() -> bool:
     return switch_on()
 
 
+def _gate_artifact_guests() -> bool:
+    from src.artifacts.guests import guests_enabled
+
+    return _gate_artifacts() and guests_enabled()
+
+
 def _gate_artifact_recently_opened() -> bool:
     from src.artifacts.recent_opens import enabled
 
@@ -483,6 +501,7 @@ def _gate_teams_bot() -> bool:
 
 
 FEATURE_GATES: dict[str, Callable[[], bool]] = {
+    "monitored_indicators": _gate_monitored_indicators,
     "teams_bot": _gate_teams_bot,
     "google_chat_notifications": _gate_google_chat_notifications,
     "graph_source_anchors": _gate_graph_source_anchors,
@@ -494,6 +513,8 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "artifact_knowledge_spaces": _gate_artifact_knowledge_spaces,
     "artifact_live_cursors": _gate_artifact_live_cursors,
     "artifact_recently_opened": _gate_artifact_recently_opened,
+    "artifact_guests": _gate_artifact_guests,
+    "artifact_sheets": _gate_artifact_sheets,
     "data_apps": _gate_data_apps,
     "agent_profiles": _gate_agent_profiles,
     "claude_enterprise_analytics": _gate_claude_enterprise_analytics,

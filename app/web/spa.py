@@ -54,7 +54,6 @@ from app.auth.provider_registry import provider_allowed
 from app.auth.super_admin import require_audit_log_access, require_super_admin, require_transcript_access
 from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_operator_brand, spa_theme_tokens_css
 from app.instance_config import (
-    feature_enabled_with_legacy,
     get_admin_apps_status_marks_enabled,
     get_agent_first_prompts_enabled,
     get_agent_profiles_enabled,
@@ -88,6 +87,7 @@ from app.instance_config import (
     get_studio_enabled,
     get_unsaved_changes_guard_enabled,
     get_watch_channel_edit_enabled,
+    graph_enabled,
 )
 from app.library_page import data_apps_nav_enabled
 from app.observability.metrics import PAGE_TEMPLATE_SCOPE_KEY
@@ -221,6 +221,12 @@ def _artifact_web_editor_available() -> bool:
     return _artifacts_available() and bool(switch_value("artifact_web_editor"))
 
 
+def _artifact_sheets_available() -> bool:
+    from app.switches import switch_value
+
+    return _artifacts_available() and bool(switch_value("artifact_sheets"))
+
+
 def _chat_channels_available() -> bool:
     from src.chat_channels.config import channels_enabled
     from src.repositories import use_pg
@@ -234,6 +240,15 @@ def _personal_agent_available(_request: Request, user: dict[str, Any] | None) ->
     if not isinstance(user, dict) or not _artifacts_available():
         return False
     return personal_agent_eligible(str(user["id"]))
+
+
+def _knowledge_repository_available(_request: Request, user: dict[str, Any] | None) -> bool:
+    from src.knowledge_repository import service, settings
+
+    if not isinstance(user, dict) or not settings.feature_enabled():
+        return False
+    user_id = str(user["id"])
+    return settings.in_rollout_audience(user_id) or service.own(user_id) is not None
 
 
 def _chat_page_available(request: Request, user: dict[str, Any] | None) -> bool:
@@ -317,6 +332,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "computers": computers_nav_enabled,
     "artifacts": _artifacts_available,
     "artifact_web_editor": _artifact_web_editor_available,
+    "artifact_sheets": _artifact_sheets_available,
     "store_moderation": get_store_moderation_enabled,
     "chat_user_memory": _chat_user_memory_available,
     "contribute_skill": get_contribute_skill_enabled,
@@ -348,6 +364,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
 }
 REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
     "chat": _chat_page_available,
+    "knowledge_repository": _knowledge_repository_available,
     "personal_artifact_agent": _personal_agent_available,
     "agent_workflows": lambda _request, user: workflows_available(user),
 }
@@ -358,6 +375,7 @@ NOT_FOUND_GUARDS: Final = frozenset(
         "knowledge_decisions",
         "agnes_features",
         "artifact_web_editor",
+        "artifact_sheets",
         "metric_governance",
         "company_decisions",
         "password_login",
@@ -1990,14 +2008,6 @@ def app_screen(route: SpaRoute) -> bool:
     return route.app_screen and (route.switch is None or switched_on(route))
 
 
-def render_switched_page(request: Request, user: dict[str, Any], path: str) -> Response | None:
-    """The React page for ``path`` while its rollout switch is on, else ``None`` for the server page."""
-    route = next((r for r in SPA_ROUTES if r.path == path and r.switch is not None), None)
-    if route is None or not switched_on(route):
-        return None
-    return render_shell(request, user, route, SPA_ROUTES)
-
-
 def literal_siblings_map(app: Any, routes: Iterable[SpaRoute]) -> dict[str, list[str]]:
     app_routes = app.router.routes
     param_paths = tuple(r.path for r in routes if "{" in r.path)
@@ -2237,6 +2247,7 @@ def build_bootstrap(
         "data_app_service_identity": bool(switch_value("data_app_service_identity")),
         "claude_enterprise_analytics": bool(switch_value("claude_enterprise_analytics")),
         "owned_groups": bool(switch_value("owned_groups")),
+        "synced_row_rules": bool(switch_value("synced_row_rules")),
     }
     if any(switches.values()):
         bootstrap["switches"] = switches
@@ -2248,7 +2259,7 @@ def build_bootstrap(
         bootstrap["not_found"] = True
     if get_news_enabled():
         bootstrap["news"] = True
-    if _graph_enabled():
+    if graph_enabled():
         bootstrap["graph"] = True
     if _quiet_telemetry_enabled():
         bootstrap["quiet_telemetry"] = True
@@ -2280,6 +2291,7 @@ def _home_features() -> dict[str, bool]:
         "artifacts": safe(_artifacts_available),
         "agents": safe(get_agent_profiles_enabled),
         "guided_add": safe(_home_guided_add_enabled),
+        "monitored_indicators": safe(_home_monitoring_enabled),
     }
 
 
@@ -2287,6 +2299,12 @@ def _home_guided_add_enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("home_numbers_guided_add"))
+
+
+def _home_monitoring_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("monitored_indicators"))
 
 
 def _memory_review_roles(user: dict[str, Any]) -> dict[str, Any]:
@@ -2324,10 +2342,6 @@ def _memory_review_roles(user: dict[str, Any]) -> dict[str, Any]:
         if switch_value("session_analysis_skill_apply"):
             roles["skill_apply"] = True
     return roles
-
-
-def _graph_enabled() -> bool:
-    return feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False)
 
 
 def _quiet_telemetry_enabled() -> bool:
@@ -2396,6 +2410,16 @@ def _editor_assistant_settings() -> dict[str, bool]:
     return {"enabled": True, "configured": llm_configured(), "max_document_chars": MAX_DOCUMENT_CHARS}
 
 
+def _sheet_engine_version() -> str:
+    from app.switches import switch_value
+
+    if not bool(switch_value("artifact_sheets")):
+        return ""
+    from src.artifacts.sheets.engine import ENGINE_VERSION
+
+    return ENGINE_VERSION
+
+
 def _artifact_settings() -> dict[str, Any]:
     from app.instance_config import artifacts_config, artifacts_origin, get_artifact_viewer_enabled
     from app.switches import switch_value
@@ -2407,6 +2431,8 @@ def _artifact_settings() -> dict[str, Any]:
         "confluence_import_enabled": bool(switch_value("confluence_import")),
         "web_editor": bool(switch_value("artifact_web_editor")),
         "editor_assistant": _editor_assistant_settings(),
+        "sheets": bool(switch_value("artifact_sheets")),
+        "sheet_engine_version": _sheet_engine_version(),
         "edit_prompt": EDIT_PROMPT_TEMPLATE,
         "static_previews": bool(switch_value("artifact_static_previews")),
         "public_links": cfg.get("external_access") != "deny",

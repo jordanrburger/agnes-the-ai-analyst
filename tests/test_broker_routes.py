@@ -646,6 +646,41 @@ def test_anthropic_proxy_api_key_mode_injects_x_api_key(broker_app, monkeypatch)
     assert "authorization" not in h
 
 
+@pytest.mark.parametrize(
+    ("switch", "needs_claude", "status"),
+    [(True, False, 503), (True, True, 200), (False, False, 200)],
+    ids=["runs-without-claude", "needs-claude", "switch-off"],
+)
+def test_anthropic_proxy_without_a_claude_key_refuses_only_when_chat_runs_without_claude(
+    broker_app, monkeypatch, switch, needs_claude, status
+):
+    import app.api.broker as broker_mod
+
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setattr("app.chat.llm_main.switch_on", lambda: switch)
+    monkeypatch.setattr("app.chat.copilot_providers.chat_needs_claude", lambda cfg: needs_claude)
+    monkeypatch.setattr(broker_mod.httpx, "AsyncClient", _HeaderCapturingClient)
+    _HeaderCapturingClient._captured = {}
+    tok = ticket_repo().mint(f"chat_noclaude_{switch}_{needs_claude}", "main", ttl_seconds=60)
+
+    async def _run():
+        transport = httpx.ASGITransport(app=broker_app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://t") as c:
+            return await c.post(
+                "/api/broker/anthropic/v1/messages",
+                headers={"Authorization": f"Bearer {tok}"},
+                content=b'{"model":"x"}',
+            )
+
+    r = asyncio.run(_run())
+    assert r.status_code == status
+    if status == 503:
+        assert r.json()["detail"]["code"] == "chat_no_claude_provider"
+        assert _HeaderCapturingClient._captured == {}
+    else:
+        assert _lower_keys(_HeaderCapturingClient._captured).get("x-api-key") == ""
+
+
 def test_anthropic_proxy_never_asks_upstream_for_an_encoding_it_cannot_decode(broker_app, monkeypatch):
     """The in-sandbox SDK asks for Brotli; this forward must not pass that on.
 

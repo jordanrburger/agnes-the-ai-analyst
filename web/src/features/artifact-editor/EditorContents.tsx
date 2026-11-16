@@ -13,6 +13,14 @@ import { editChatPath } from './RefusedView'
 export const CONTENTS_KEY = 'artifact-viewer:contents'
 const REFOCUS_KEY = 'artifact-editor:contents-focus'
 
+function askRefocus() {
+  try {
+    window.sessionStorage.setItem(REFOCUS_KEY, '1')
+  } catch {
+    return
+  }
+}
+
 function takeRefocus(): boolean {
   try {
     const asked = window.sessionStorage.getItem(REFOCUS_KEY) === '1'
@@ -129,11 +137,7 @@ export function EditorContents({
   const open = async (target: string | null) => {
     if (busy || target === pageId) return
     setProblem(null)
-    try {
-      window.sessionStorage.setItem(REFOCUS_KEY, '1')
-    } catch {
-      // keep going without restoring focus
-    }
+    askRefocus()
     const name = target ? pages.find((page) => page.id === target)?.title : null
     const result = await onOpen(target)
     if (!result.ok)

@@ -388,7 +388,9 @@ function ChecksControl({ item, id, value, disabled, onChange }: ControlProps) {
   const list = explicit.length ? explicit : asList(item.implicitValue ?? null)
   const options = item.options ?? []
   const filtering = options.length > QUICK_FILTER_THRESHOLD
-  const shown = filtering ? options.filter((o) => matchesAllTerms(o.label, query)) : options
+  const shown = filtering
+    ? options.filter((o) => matchesAllTerms([o.label, o.description ?? '', o.value], query))
+    : options
   return (
     <div className="settings__control-stack">
       {filtering && (
@@ -863,7 +865,8 @@ export function ConfigRow({
     item.control !== 'secret' &&
     overridden &&
     !entry?.reset &&
-    !sameValue(value, resetTo)
+    !sameValue(value, resetTo) &&
+    !item.options?.find((o) => sameValue(o.value, resetTo))?.unavailable
   const resetLabel =
     item.resetFrom === 'config_file'
       ? `Use the server's value (${shownValue(item, resetTo)})`

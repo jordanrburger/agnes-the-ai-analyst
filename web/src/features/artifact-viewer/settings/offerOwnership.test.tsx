@@ -118,9 +118,7 @@ describe('OfferOwnership', () => {
         />
       </Providers>,
     )
-    expect(
-      screen.getByText('Ana Owner offers you ownership of Finance handbook'),
-    ).toBeVisible()
+    expect(screen.getByText('Ana Owner offers you ownership of Finance handbook')).toBeVisible()
     expect(screen.getByRole('button', { name: 'Accept' })).toBeVisible()
     expect(screen.queryByRole('button', { name: 'Cancel offer' })).toBeNull()
     expect(screen.queryByText(/Waiting for/)).toBeNull()

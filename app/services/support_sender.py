@@ -48,6 +48,7 @@ from __future__ import annotations
 import atexit
 import base64
 import logging
+import re
 import time
 from collections.abc import Sequence
 from contextlib import ExitStack
@@ -98,6 +99,8 @@ CONTRACT_VERSION = 1
 #: Generous enough for the file call, which creates a ticket and may upload an
 #: attachment on the far side.
 _TIMEOUT_SECONDS = 30.0
+
+_ERROR_CODE_RE = re.compile(r"[a-z0-9_]{1,64}")
 
 #: How long a report that expects a screenshot is held back from the queue.
 #: The upload is a separate request the client makes right after its 201, so
@@ -169,6 +172,7 @@ class SendResult:
     #: a failure of the file and not a reason to hold its comment, which goes
     #: without it — unlike a plain ``attempted=False``, which defers it.
     withdrawn: bool = False
+    failure: str | None = None
 
     @property
     def ok(self) -> bool:
@@ -291,14 +295,14 @@ def _classify(status: int, body: Any, url: str, op: str) -> SendResult:
             status,
             _redact(url),
         )
-        return SendResult()
+        return SendResult(failure=f"{status} unauthorized")
 
     retryable = body.get("retryable") if isinstance(body, dict) else None
     if retryable is False:
         code = body.get("error") if isinstance(body, dict) else None
         detail = f"{status} {code}" if code else str(status)
         logger.warning("support %s refused permanently: %s (host %s)", op, detail, _redact(url))
-        return SendResult(permanent_error=f"{detail} from support intake")
+        return SendResult(permanent_error=f"{detail} from support intake", failure=_failure(status, body))
     if retryable is None and 400 <= status < 500:
         # A 4xx carrying no contract body: most likely not the tracker.
         logger.error(
@@ -308,9 +312,14 @@ def _classify(status: int, body: Any, url: str, op: str) -> SendResult:
             status,
             _redact(url),
         )
-        return SendResult()
+        return SendResult(failure=f"{status} without a tracker error body")
     logger.warning("support %s failed with %s; will retry (host %s)", op, status, _redact(url))
-    return SendResult()
+    return SendResult(failure=_failure(status, body))
+
+
+def _failure(status: int, body: Any) -> str:
+    code = body.get("error") if isinstance(body, dict) else None
+    return f"{status} {code}" if isinstance(code, str) and _ERROR_CODE_RE.fullmatch(code) else str(status)
 
 
 def _refuse_cleartext(url: str, *, op: str) -> bool:
@@ -381,7 +390,7 @@ def _post(payload: dict[str, Any], *, op: str) -> dict[str, Any] | SendResult:
         )
     except Exception:  # noqa: BLE001 - every transport failure is retryable
         logger.warning("support %s could not reach the tracker (host %s); will retry", op, _redact(url))
-        return SendResult()
+        return SendResult(failure="tracker unreachable")
 
     try:
         body = resp.json()
@@ -394,8 +403,12 @@ def _post(payload: dict[str, Any], *, op: str) -> dict[str, Any] | SendResult:
         # A success that is not a JSON object is not a delivery: a proxy's
         # HTML "OK" page would otherwise be read as a filed report.
         logger.warning("support %s got a non-object success (host %s); will retry", op, _redact(url))
-        return SendResult()
+        return SendResult(failure=f"{resp.status_code} answer is not a JSON object")
     return body
+
+
+def post_changes(request: dict[str, Any]) -> dict[str, Any] | SendResult:
+    return _post(request, op="changes")
 
 
 def _delivered_id(answer: dict[str, Any] | SendResult, field: str, *, op: str, ref: str) -> SendResult:

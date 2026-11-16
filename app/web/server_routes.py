@@ -937,7 +937,7 @@ def artifacts_handoff(
     return RedirectResponse(url=f"{artifacts_origin(host)}/_handoff?c={quote(code, safe='')}", status_code=302)
 
 
-@router.get("/artifacts/open")
+@router.get("/artifacts/open", include_in_schema=False)
 def artifacts_open(
     request: Request,
     share: str = "",
@@ -957,7 +957,14 @@ def artifacts_open(
     if not config.get("enabled") or not host or not viewer_links.valid_id(share):
         raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
     tags = viewer_links.tags_from(request.query_params)
-    place = viewer_links.place_from(page=page, page_version=page_version, version=version, comments=comments, tags=tags)
+    place = viewer_links.place_from(
+        page=page,
+        page_version=page_version,
+        version=version,
+        comments=comments,
+        tags=tags,
+        space=viewer_links.space_from(request.query_params),
+    )
     artifact = artifacts_repo().get_by_share_id(share) if user is not None else None
     if (
         artifact is not None

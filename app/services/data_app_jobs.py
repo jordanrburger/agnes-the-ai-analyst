@@ -157,6 +157,7 @@ def start_run(
         app_slug=slug,
         job_name=job["name"],
         deployment_id=job.get("deployment_id"),
+        sha=job["sha"],
         triggered_by=triggered_by,
         container_name=job_container_name(slug, run_id),
         timeout_s=limit,
@@ -431,7 +432,9 @@ def settle_run(run_id: str) -> None:
     if run is None or run["status"] != grammar.RUNNING:
         return
     try:
-        _reap_one(api._runner(), repo, run, datetime.now(UTC))
+        outcome = _reap_one(api._runner(), repo, run, datetime.now(UTC))
+        if outcome is not None:
+            report_job_problems([str(run["app_id"])])
     except (RunnerUnavailable, RunnerError):
         logger.info("job run %s: the runner did not answer; the next check settles it", run_id)
 
@@ -552,13 +555,13 @@ def problem_source(slug: str) -> str:
 
 def report_job_problems(app_ids: list[str]) -> None:
     for app_id in app_ids:
-        row = data_apps_repo().get(app_id)
-        if row is None:
-            continue
         try:
+            row = data_apps_repo().get(app_id)
+            if row is None:
+                continue
             _report_app(row)
         except Exception:
-            logger.warning("could not report job problems of app %s", row.get("slug"), exc_info=True)
+            logger.warning("could not report job problems of app %s", app_id, exc_info=True)
 
 
 def _report_app(row: dict) -> None:

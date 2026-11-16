@@ -186,6 +186,14 @@ seconds by every process that shares the state disk, because
 (mtime and size) changes. A vault row is read from the database, so every
 replica sees a rotation on its next call.
 
+A secret Agnes generates itself, with no value an operator supplies, is still a
+vault row read on every call, created on first use, and gets a write-only admin
+action that replaces it with a new server-generated value instead of a `PUT`.
+Example: `artifact_guests/challenge_key`, the key artifact guest sign-in codes
+are checked with, rotated by `POST /api/admin/artifact-guests/challenge-key/rotate`
+or `agnes admin artifact-guests rotate-key` (it then ends every guest session
+and unused code and link; the value is never shown).
+
 A new value does not use any of these, whatever an existing neighbour does:
 
 - a new environment variable, whether read as `os.environ.get(...)` or as an
@@ -215,8 +223,10 @@ or its encrypted rows read. They are `DATA_DIR`, `STATE_DIR`, `CONFIG_DIR`,
 value is rare, and its PR description says why it cannot live in the store.
 
 **Worked example: mirroring issue reports to an external tracker.** The
-settings (`intake_url`, `cutover_at`, `retry_interval`) are keys of the
-`support:` section, editable in `/admin/server-config`. The two shared secrets
+settings (`intake_url`, `cutover_at`, `retry_interval`, and `inbound` and
+`pull_interval` for an instance that fetches its changes) are keys of the
+`support:` section, editable in `/admin/server-config`. The last two have no
+environment source. The two shared secrets
 are the vault rows `support/intake_secret` and `support/push_secret`, set
 through the write-only `/api/admin/support-secrets` endpoint
 (`agnes admin support-secret`). All of them are read on every call, so turning
@@ -654,7 +664,8 @@ and `agent_scope_snapshots` is pruned while the `agents` rows are not.
 | Hours before an artifact access end date its owner is reminded, once per date; `0` is off (`docs/artifacts.md` → Access end dates) | `artifacts.access_end_reminder_hours` | `72` | `artifacts_config()["access_end_reminder_hours"]` |
 | Time and scroll measuring on public links (`docs/artifacts.md`) | `artifacts.engagement.idle_seconds`, `report_seconds`, `close_minutes`, `min_active_seconds`, `max_new_visits_per_hour` | `60`, `15`, `15`, `10`, `500` | `src.artifacts.engagement.settings()` |
 | Live cursors on artifact documents (`docs/artifacts.md` → *Live cursors*, switch `artifact_live_cursors`), each per app process: open sockets per person per room, per room, per process, and sockets still waiting for their ticket | `artifacts.live_cursors.max_sockets_per_user`, `max_sockets_per_room`, `max_sockets_per_process`, `max_unauthenticated_sockets` | `5`, `300`, `3000`, `200` | `app.artifacts.presence.limits()`, per connection |
-| `web_journey_samples` retention (days, `0` = keep forever) — the one trail here defaulting ON, since its rows carry no content and no user id (#2951) | `retention.web_journeys_days` | `90` | `get_web_journey_retention_days()` |
+| Finished background job retention (days, `0` = keep forever), by `finished_at`; applies only while the `jobs_retention` rollout switch is on. Only `done` and `failed` rows, deleted by the hourly `jobs-prune` job in batches of 5,000 for about 20 seconds a run, so a large backlog drains over several runs; agent runs and the SharePoint baseline kinds are kept (`docs/jobs-classification.md`) | `retention.jobs_days` | `30` | `get_jobs_retention_days()`, every run |
+| `web_journey_samples` retention (days, `0` = keep forever) — defaults ON, since its rows carry no content and no user id (#2951) | `retention.web_journeys_days` | `90` | `get_web_journey_retention_days()` |
 | Daily state-backup retention (number of dated backups kept, the new one included, at least `1`; unlike the trails above `0` never means forever) — the nightly `agnes-db-backup.sh` job on a VM deployed with the Terraform module; covers the `system.duckdb` copy and the Postgres side-car `pg_dump`. See [`DEPLOYMENT.md`](DEPLOYMENT.md) → *Ops tooling* | `retention.daily_backups_days` | `8` | read by the host script on every run |
 | When the nightly backup and its quick restore check run, as a systemd calendar expression — see [`DEPLOYMENT.md`](DEPLOYMENT.md) → *Ops tooling* | `backup.daily_schedule` | `*-*-* 03:17:00` | re-read by the host every 5 minutes |
 | When and how often the newest Postgres dump is restored in full, as a systemd calendar expression | `backup.full_restore_schedule` | `Sun 19:00:00` | re-read by the host every 5 minutes |

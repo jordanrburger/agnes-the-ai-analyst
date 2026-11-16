@@ -28,6 +28,7 @@ READER_MENU_ITEM_META: dict[str, tuple[str, str]] = {
     "present": ("read", "Present as slides"),
     "versions": ("read", "Version history"),
     "markdown": ("read", "Download Markdown"),
+    "xlsx": ("read", "Download xlsx"),
     "chat": ("ai", "Ask {brand} / {brand} chat"),
     "copy_for_ai": ("ai", "Copy for an AI assistant"),
     "about": ("footer", "About artifacts"),
@@ -41,6 +42,7 @@ def artifact_public_links_enabled() -> bool:
 
 
 def artifact_backing_accounts() -> list[dict]:
+    from app.auth.group_sources import group_labels
     from src.repositories import user_groups_repo, users_repo
 
     try:
@@ -48,7 +50,7 @@ def artifact_backing_accounts() -> list[dict]:
     except Exception:
         return []
     try:
-        group_names = {g["id"]: g["name"] for g in user_groups_repo().list_all()}
+        group_names = {g["id"]: group_labels.display_name(g) or g["name"] for g in user_groups_repo().list_all()}
     except Exception:
         group_names = {}
     for account in accounts:
@@ -88,6 +90,7 @@ def any_remote_table_registered() -> bool:
 
 def artifact_shared_with(repo, artifact_id: str, granted_group_ids: "set[str] | None" = None) -> list[dict]:
     from app.services.library_sharing import current_share_group_ids
+    from app.auth.group_sources import group_labels
     from src.grant_scopes import EVERYONE_TARGET_ID
     from src.repositories import user_groups_repo
 
@@ -100,7 +103,7 @@ def artifact_shared_with(repo, artifact_id: str, granted_group_ids: "set[str] | 
     if not all_group_ids:
         return []
     try:
-        names = {g["id"]: g["name"] for g in user_groups_repo().list_all()}
+        names = {g["id"]: group_labels.group_label(g) for g in user_groups_repo().list_all()}
     except Exception:
         names = {}
     try:
@@ -156,6 +159,8 @@ def reader_menu_items_context(pub: dict, brand: str) -> list[dict]:
     hidden = set(pub.get("reader_menu_hidden") or [])
     items = []
     for key in READER_MENU_ITEMS:
+        if key == "xlsx" and pub.get("content_kind") != "sheet":
+            continue
         group, _ = READER_MENU_ITEM_META[key]
         items.append(
             {
@@ -257,27 +262,18 @@ def bound_artifact_chat_url(ref: str, version: int | None) -> str:
 def artifact_settings_context(user: dict, pub: dict, level: str, svc: Any) -> dict:
     """The settings sheet's server-computed values for the artifact viewer (``include=settings``)."""
     from app.artifacts.access import at_least, human_id
+    from app.artifacts.page_context import chat_agent_options, owner_label_for, people_for
     from app.artifacts.reach_summary import reach_summary_for
     from app.auth.elevation import admin_reach
     from app.instance_config import artifact_chat_enabled, artifacts_config
-    from src.repositories import RequiresPostgresBackend, agents_repo, users_repo
+    from src.repositories import RequiresPostgresBackend, agents_repo
 
     me = human_id(user)
-    page_admin = admin_reach(me)
+    page_admin = admin_reach(user, rolling_out=True)
     decorated = svc._decorated(pub)
-    owner = users_repo().get_by_id(pub["owner_user_id"]) or {}
-    owner_label = owner.get("name") or owner.get("email") or pub["owner_user_id"]
+    owner_label = owner_label_for(pub)
     shared_with = artifact_shared_with(svc.repo, pub["id"])
-    try:
-        people = [
-            {"user_id": g["user_id"], "name": g.get("name") or g.get("email") or g["user_id"], "level": g["level"]}
-            for g in svc.repo.user_grants_for(pub["id"])
-        ]
-    except RequiresPostgresBackend:
-        people = []
-    except Exception:
-        logger.exception("artifact settings: people lookup failed for artifact=%s", pub.get("id"))
-        people = []
+    people = people_for(svc, pub["id"])
     try:
         data_settings = svc.data_settings(pub["id"])
     except RequiresPostgresBackend:
@@ -315,21 +311,7 @@ def artifact_settings_context(user: dict, pub: dict, level: str, svc: Any) -> di
             "viewer_authors": None,
         }
     chat_switch = artifact_chat_enabled()
-    options: list[dict] = []
-    if chat_switch:
-        options.append({"value": "", "label": "None"})
-        pinned = decorated.get("chat_agent_id") or ""
-        try:
-            for agent in agents_repo().list_for_user(me):
-                label = str(agent.get("name") or agent.get("slug") or agent["id"])
-                if agent.get("slug"):
-                    label = f"{label} ({agent['slug']})"
-                options.append({"value": agent["id"], "label": label})
-        except Exception:
-            logger.exception("artifact settings: agent options failed for artifact=%s", pub.get("id"))
-        if pinned and all(o["value"] != pinned for o in options):
-            name = decorated.get("chat_agent_name") or pinned
-            options.append({"value": pinned, "label": f"{name} — pinned by another editor"})
+    options = chat_agent_options(user, decorated, level, chat_switch)
     remind_ref = pub.get("expiry_reminder_agent_id") or None
     if remind_ref:
         try:

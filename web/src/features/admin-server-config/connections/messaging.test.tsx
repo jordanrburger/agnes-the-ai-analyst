@@ -57,6 +57,7 @@ const support = (source = 'unset') => ({
     },
     { name: 'AGNES_SUPPORT_PUSH_SECRET', source: 'unset', has_value: false, usable: false },
   ],
+  inbound: { mode: 'push' },
 })
 
 function mount(api: Record<string, unknown>) {
@@ -149,6 +150,23 @@ describe('messaging connections', () => {
     expect(
       (await screen.findAllByText(/Set on the server \(AGNES_SUPPORT_INTAKE_SECRET\)/)).length,
     ).toBe(1)
+  })
+
+  it('warns while pulling support changes fails, without asking for a push secret', async () => {
+    const pulling = {
+      ...support('vault'),
+      inbound: {
+        mode: 'pull',
+        last_success_at: null,
+        last_error: 'The support tracker refused the intake secret.',
+        last_error_at: '2026-11-13T10:00:00+00:00',
+      },
+    }
+    mount(apiFor({ GET: vi.fn(() => Promise.resolve(ok(pulling))) }))
+    expect(
+      await screen.findByText('The support tracker refused the intake secret.'),
+    ).toBeInTheDocument()
+    expect(screen.queryByText('Missing the push secret')).toBeNull()
   })
 
   it('refuses a support secret that is too short before calling the server', async () => {

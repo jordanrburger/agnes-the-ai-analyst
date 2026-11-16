@@ -210,7 +210,7 @@ class FakeDocker:
             raise docker.errors.NotFound(name)
         return container
 
-    def list(self, all=True, filters=None, names=None):
+    def list(self, all=True, filters=None, names=None, ignore_removed=False):
         if names is not None:
             from types import SimpleNamespace
 
@@ -229,6 +229,12 @@ class FakeDocker:
             for c in self.by_name.values():
                 have = {f"{k}={v}" for k, v in c.labels.items()}
                 if not [lbl for lbl in want if lbl not in have]:
+                    if c.name in getattr(self, "removed_during_list", ()):
+                        if not ignore_removed:
+                            import docker.errors
+
+                            raise docker.errors.NotFound(c.name)
+                        continue
                     out.append(c)
             return out
         return list(self.by_name.values())
@@ -1328,3 +1334,28 @@ def test_old_handle_cleanup_cannot_remove_same_name_replacement(client):
         assert (await actual.status(NAME))["container"] == "absent"
 
     asyncio.run(run())
+
+
+def test_up_skips_a_resident_removed_while_counting_capacity(client):
+    import docker.errors
+
+    c, fake, tmp = client
+
+    def resident(name, vanished=False):
+        container = FakeSandboxContainer(name)
+        container.attrs["NetworkSettings"] = {"Networks": {"agnes-apps": {}}}
+        if vanished:
+
+            def reload():
+                raise docker.errors.NotFound(name)
+
+            container.reload = reload
+        fake.by_name[name] = container
+
+    resident("agnes-chatsbx-kept")
+    resident("agnes-chatsbx-reclaimed", vanished=True)
+    resident("agnes-chatsbx-removed-in-list")
+    fake.removed_during_list = {"agnes-chatsbx-removed-in-list"}
+
+    r = _up(c, tmp, max_total_sandboxes=2)
+    assert r.status_code == 200, r.text

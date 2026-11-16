@@ -45,6 +45,8 @@ class ArtifactsPageData(BaseModel):
     confluence_import_enabled: bool = False
     web_editor: bool
     editor_assistant: EditorAssistant
+    sheets: bool = False
+    sheet_engine_version: str = ""
     edit_prompt: str
     static_previews: bool
     public_links: bool
@@ -100,6 +102,7 @@ class HomePageData(BaseModel):
     artifacts: bool
     agents: bool
     guided_add: bool
+    monitored_indicators: bool = False
 
 
 class NotSharedReason(BaseModel):

@@ -88,20 +88,22 @@ body:has(.view-as-banner) .viewer-page {
   padding-top: var(--space-2);
 }
 
-.viewer-page__present {
+.viewer-page__stage[data-presenting='full'] {
   position: fixed;
   inset: 0;
   z-index: 80;
-  display: flex;
-  background: var(--ds-surface);
 }
 
-.viewer-page__present:focus {
+.viewer-page__stage[data-presenting='inline'] {
+  position: relative;
+}
+
+.viewer-page__stage[data-presenting='inline'] .viewer-page__present-hint {
+  position: absolute;
+}
+
+.viewer-page__stage[data-presenting]:focus {
   outline: none;
-}
-
-.viewer-page__present > :first-child {
-  flex: 1 1 auto;
 }
 
 .viewer-page__present-hint {

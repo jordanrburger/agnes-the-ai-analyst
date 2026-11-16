@@ -11,6 +11,7 @@ from decimal import Decimal
 from typing import Any
 from urllib.parse import quote
 
+from src.job_priority import PERSON_STARTED
 from src.workflows import rework as rework_rules
 from src.workflows import shared_agents
 from src.workflows.actions.common import binding_value, digest_of
@@ -1112,7 +1113,7 @@ def _wake(root_run_id: str) -> None:
     try:
         from src.workflows.engine.jobs import kick_run
 
-        kick_run(root_run_id)
+        kick_run(root_run_id, priority=PERSON_STARTED)
     except Exception:
         logger.warning("the run %s could not be woken after an approval was decided", root_run_id, exc_info=True)
 

@@ -40,6 +40,15 @@ your work, see [Privacy and your data](/documentation/privacy-and-your-data).
   resolves to and, for each workload and purpose seen in the last 30 days or
   configured explicitly, its model, cascade model, why it was chosen and counts of
   format-check failures and of successful calls on the current cascade model.
+- **The size of the knowledge graph**, one row per day: the totals of nodes, edges and
+  claims, the number of documents that gave a claim, and whether the graph is on (the
+  counts are zero while it is off). No type names.
+- **Graph search outcome**, one row per day for the last 90 days: how many searches ran,
+  how many found nothing, the median and the 95th percentile of the number of results,
+  and the number of people who searched, as a count. It covers searches made through the
+  web app, the CLI, the REST API and an AI client over MCP, and only those that recorded
+  their result count (since about 2 November 2026 for the first three, since the release
+  that added MCP recording for the last). No query text and no filter.
 - **Product events**, only while `ops_export.include_product_events` is on (it is off
   unless the operator's provisioning turned it on), product events are on and no receiver endpoint is
   set: one row per event, with its time, name, client, tool name, outcome and the

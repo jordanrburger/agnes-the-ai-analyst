@@ -710,6 +710,7 @@ def test_bootstrap_json_escapes_script_close() -> None:
 
 
 def test_build_bootstrap_shape(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "0")
     monkeypatch.setattr(spa, "get_instance_name", lambda: "Acme Analyst")
     monkeypatch.setattr(spa, "get_instance_brand", lambda: "Agnes")
     monkeypatch.setattr(spa, "get_instance_brand_short", lambda: "Agnes")
@@ -904,6 +905,8 @@ def test_artifacts_page_data_reads_the_instance_settings(
         "confluence_import_enabled": False,
         "web_editor": False,
         "editor_assistant": {"enabled": False, "configured": False},
+        "sheets": False,
+        "sheet_engine_version": "",
         "edit_prompt": EDIT_PROMPT_TEMPLATE,
         "static_previews": True,
         "public_links": False,
@@ -958,7 +961,12 @@ def test_home_page_data_tells_home_which_features_it_can_show(monkeypatch: pytes
     monkeypatch.setattr(spa, "_artifacts_available", lambda: False)
     monkeypatch.setattr(spa, "get_agent_profiles_enabled", lambda: True)
     monkeypatch.setattr(spa, "_home_guided_add_enabled", lambda: False)
-    assert page_data.home_page_data(PLAIN_USER) == {"artifacts": False, "agents": True, "guided_add": False}
+    assert page_data.home_page_data(PLAIN_USER) == {
+        "artifacts": False,
+        "agents": True,
+        "guided_add": False,
+        "monitored_indicators": False,
+    }
     monkeypatch.setattr(spa, "_artifacts_available", lambda: (_ for _ in ()).throw(RuntimeError("down")))
     assert page_data.home_page_data(PLAIN_USER)["artifacts"] is False
 

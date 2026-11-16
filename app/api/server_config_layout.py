@@ -3,6 +3,8 @@ from __future__ import annotations
 import re
 from typing import TypedDict
 
+from app.switches import switch_value
+
 
 class _Field(TypedDict, total=False):
     label: str
@@ -280,6 +282,10 @@ CARDS: list[_Card] = [
         "items": ["Initial workspace moved"],
     },
 ]
+
+CARD_SWITCHES: dict[str, str] = {
+    "google-group-source-section": "google_group_source",
+}
 
 FIELDS: dict[str, _Field] = {
     "chat.max_message_chars": {
@@ -603,6 +609,28 @@ FIELDS: dict[str, _Field] = {
         "help": "How often, in seconds, to retry support reports that failed to send. "
         "Use a multiple of 60, at least 60.",
     },
+    "support.inbound": {
+        "label": "How support tracker changes arrive",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "Pull is for an instance the support tracker cannot reach. It needs the switch to pull "
+        "changes from the support tracker.",
+        "control": "radio",
+        "option_labels": {
+            "push": ["The tracker sends them", "The support tracker calls this instance, with the push secret"],
+            "pull": ["This instance pulls them", "Every few minutes, with the intake secret. No push secret"],
+        },
+    },
+    "support.pull_interval": {
+        "label": "Pull support tracker changes every",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How often, in seconds, this instance pulls support tracker changes. "
+        "Use a multiple of 60, at least 60. Default 300.",
+    },
     "group_sources.okta.enabled": {
         "label": "Okta group sync on",
         "area": "access",
@@ -883,6 +911,25 @@ FIELDS: dict[str, _Field] = {
         "unit": "days",
         "help": "How long each person's own history of opened artifacts is kept, 1 to 3650 days. A person "
         "can choose a shorter time for their own history.",
+    },
+    "features.jobs_retention": {
+        "label": "Background job retention",
+        "area": "privacy",
+        "group": "Retention",
+        "tier": "advanced",
+        "help": "An hourly cleanup deletes finished background jobs older than the window below. Off: finished "
+        "jobs are kept forever.",
+        "control": "toggle",
+    },
+    "retention.jobs_days": {
+        "label": "Keep finished background jobs for",
+        "area": "privacy",
+        "group": "Retention",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "How long to keep finished background jobs in the job list before the hourly cleanup "
+        "deletes them, once the Background job retention switch is on. Queued and running jobs and "
+        "agent runs stay. 0 keeps them forever.",
     },
     "retention.web_journeys_days": {
         "label": "Keep chat timing samples for",
@@ -1497,6 +1544,14 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "How many assets one artifact may hold, 1 to 100,000.",
     },
+    "artifacts.limits.max_comment_image_bytes": {
+        "label": "Largest comment image",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "bytes",
+        "help": "The most bytes one image attached to an artifact comment may hold, 64 KiB to 100 MiB.",
+    },
     "artifacts.limits.max_concurrent_asset_uploads": {
         "label": "Concurrent asset uploads",
         "area": "server",
@@ -1533,6 +1588,76 @@ FIELDS: dict[str, _Field] = {
         "group": "Integrations",
         "tier": "advanced",
         "help": "How many inline media conversions one server process runs at once, 1 to 16. More are told to retry.",
+    },
+    "artifacts.limits.max_sheet_cells": {
+        "label": "Cells per Sheet",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many cells one Sheet workbook may hold across its tabs, 1 to 1,000,000. A change over it is "
+        "refused.",
+    },
+    "artifacts.limits.max_sheet_tabs": {
+        "label": "Tabs per Sheet",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many tabs one Sheet workbook may hold, 1 to 255. A change over it is refused.",
+    },
+    "artifacts.limits.max_sheet_import_bytes": {
+        "label": "Largest Sheet upload",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The largest xlsx file a Sheet import may upload, 64 KiB to 100 MiB. A file over it is refused before"
+        " it is opened.",
+    },
+    "artifacts.limits.max_sheet_unpacked_bytes": {
+        "label": "Largest unpacked Sheet upload",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The most bytes an uploaded xlsx may unpack to, 1 MiB to 1 GiB. A file over it is refused before "
+        "it is opened.",
+    },
+    "artifacts.limits.max_sheet_workbook_bytes": {
+        "label": "Largest Sheet workbook",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The largest saved Sheet workbook and its xlsx file, 64 KiB to 100 MiB. A change whose result is over"
+        " it is refused.",
+    },
+    "artifacts.limits.max_sheet_diff_bytes": {
+        "label": "Largest Sheet change",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The largest single change to a Sheet, 1 KiB to 16 MiB. A change over it is refused.",
+    },
+    "artifacts.limits.sheet_calc_seconds": {
+        "label": "Sheet calculation time",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many seconds one Sheet calculation may run, 1 to 120. A calculation over it is stopped and the "
+        "change refused.",
+    },
+    "artifacts.limits.sheet_calc_memory_mb": {
+        "label": "Sheet calculation memory",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How much memory one Sheet calculation may use, in MiB, 128 to 8,192. Calculations running at once in"
+        " every server process must fit the container together.",
+    },
+    "artifacts.limits.sheet_calc_concurrency": {
+        "label": "Concurrent Sheet calculations",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many Sheet calculations one server process runs at once, 1 to 16. Twice as many more may wait; "
+        "the rest are told to retry.",
     },
     "artifacts.limits.max_versions_per_day": {
         "label": "Versions per artifact per day",
@@ -1688,9 +1813,10 @@ FIELDS: dict[str, _Field] = {
         "group": "Session telemetry",
         "tier": "basic",
         "help": "Members of these groups send their Claude Code and Codex sessions: agnes onboard "
-        "turns it on for them and agnes update turns it back on when it was switched off. Group "
-        "names, case-insensitive; empty means nobody. Meant for people whose machines are not "
-        "under the organisation's device management.",
+        "turns it on for them and agnes update turns it back on when it was switched off. None "
+        "ticked means nobody. Meant for people whose machines are not under the organisation's "
+        "device management.",
+        "control": "checks",
     },
     "session_telemetry.quiet_after_hours": {
         "label": "Quiet telemetry window (hours)",
@@ -2591,8 +2717,17 @@ FIELDS: dict[str, _Field] = {
         "group": "Knowledge & memory",
         "tier": "advanced",
         "unit": "seconds",
-        "help": "The longest one crawl may run, 60 to 86400 seconds. It then stops, saves "
-        "progress and the next run resumes.",
+        "help": "The longest one background crawl may run, 60 to 86400 seconds. It then stops, saves "
+        "progress and the next run resumes. A folder reindex has its own limit.",
+    },
+    "extraction.folder_reindex_timeout_s": {
+        "label": "Folder reindex time limit",
+        "area": "server",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "The longest one folder reindex may run, 60 to 86400 seconds. Two reindexes run at a time, "
+        "so a long limit can keep other people's reindexes waiting.",
     },
     "extraction.stall_after_s": {
         "label": "Report a run stalled after",
@@ -2618,6 +2753,24 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "files",
         "help": "How many files one crawl processes at once, 1 to 64. Higher is faster but uses more worker memory.",
+    },
+    "extraction.crawler.max_file_mb": {
+        "label": "Largest file to index",
+        "area": "server",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "unit": "MB",
+        "help": "Files larger than this are skipped and listed as oversize in the run report, 0 to 10240. "
+        "0 means no limit.",
+    },
+    "extraction.crawler.item_timeout_s": {
+        "label": "Per-file conversion time",
+        "area": "server",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "Base time one file may take to convert, 0 to 1800. Each file gets this plus 20 seconds "
+        "per MB, up to 30 minutes, then counts as failed. 0 turns the limit off.",
     },
     "extraction.crawler.convert_child_memory_limit_mb": {
         "label": "Converter memory headroom",
@@ -2814,6 +2967,23 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "characters",
         "help": "Most characters of table rows read in one call, so wide rows are cut sooner.",
+    },
+    "extraction.facts.empty_reply_guard_enabled": {
+        "label": "Retry empty replies",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "help": "A long document whose reply holds no facts keeps the facts it had and is read once more "
+        "in sections, instead of losing them.",
+        "control": "toggle",
+    },
+    "extraction.facts.empty_reply_min_chars": {
+        "label": "Empty reply check from",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "unit": "characters",
+        "help": "Shortest document whose reply with no facts counts as a failure while empty replies are retried.",
     },
     "extraction.facts.run_timeout_s": {
         "label": "Fact pass time limit",
@@ -3456,6 +3626,15 @@ FIELDS: dict[str, _Field] = {
         "Off by default.",
         "control": "toggle",
     },
+    "features.issue_responder_reply_items": {
+        "label": "Tell responder groups when a reporter replies",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "With responder queues on, a reply by the reporter or a participant gives the responder group a "
+        "Needs you item until someone in the group or an admin answers, or the report is resolved or reassigned. Off by default.",
+        "control": "toggle",
+    },
     "features.issue_duplicates": {
         "label": "Mark issue reports as duplicates",
         "area": "integrations",
@@ -3465,6 +3644,32 @@ FIELDS: dict[str, _Field] = {
         "another: it is resolved here, its reporter and participants join the original, and a duplicate the support "
         "tracker holds is withdrawn from it (needs withdraw on). Off by default.",
         "control": "toggle",
+    },
+    "features.issue_connectors": {
+        "label": "Issue Connectors",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "Lets an admin register a program that carries issue reports between this instance and a chat or "
+        "ticketing tool, with `agnes admin issue connector create`. Off by default.",
+        "control": "toggle",
+    },
+    "features.issue_answer_first": {
+        "label": "Automated answers",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "With Issue Connectors and triage on, a triaged report waits for the answer-first connector before it "
+        "reaches its responder, set with `agnes admin issue connector update <name> --answers-first`. Off by default.",
+        "control": "toggle",
+    },
+    "issue_answer_first.thanks_phrases": {
+        "label": "Thanks that resolve an automated answer",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "A reporter's reply on this list resolves a report waiting on them after an automated answer. Any "
+        "other reply sends it to its responder. Blank uses the built-in list.",
     },
     "issue_triage.model": {
         "label": "Issue triage model",
@@ -3483,6 +3688,15 @@ FIELDS: dict[str, _Field] = {
         "group": "Support",
         "tier": "advanced",
         "help": "Between 0 and 1. A report triage is less sure of than this goes to the coordinators. Default 0.6.",
+    },
+    "features.support_pull_inbound": {
+        "label": "Pull changes from the support tracker",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "Lets support tracker changes be pulled, for an instance the support tracker cannot reach. "
+        "Off by default. Turn it on only once the support intake answers changes.",
+        "control": "toggle",
     },
     "features.issue_reply_follow_up": {
         "label": "Open a follow-up ticket on a reply to a closed report",
@@ -3530,6 +3744,41 @@ FIELDS: dict[str, _Field] = {
         "help": "Largest tool result, in characters, that a registered MCP source may hand "
         "to the chat model when the cap above is on. A bigger result is cut to this size and "
         "says so. Default 100,000, minimum 1,000.",
+    },
+    "mcp.passthrough_image_max_bytes": {
+        "label": "Largest MCP image",
+        "area": "integrations",
+        "group": "MCP access",
+        "tier": "advanced",
+        "help": "Largest image, in bytes, a connected MCP source may hand to the agent when image results are on. A bigger image is withheld. Default 3,500,000.",
+    },
+    "mcp.passthrough_image_max_call_bytes": {
+        "label": "Largest MCP images per result",
+        "area": "integrations",
+        "group": "MCP access",
+        "tier": "advanced",
+        "help": "Largest total size, in bytes, of the images in one tool result. Images past it are withheld. Default 7,000,000.",
+    },
+    "mcp.passthrough_image_max_count": {
+        "label": "Most MCP images per result",
+        "area": "integrations",
+        "group": "MCP access",
+        "tier": "advanced",
+        "help": "Most images one tool result may hand to the agent. The rest are withheld. Default 4.",
+    },
+    "mcp.passthrough_image_max_side": {
+        "label": "Longest MCP image side",
+        "area": "integrations",
+        "group": "MCP access",
+        "tier": "advanced",
+        "help": "Longest side, in pixels, of an image a tool may hand to the agent. Default 8,000.",
+    },
+    "mcp.passthrough_image_max_pixels": {
+        "label": "Most MCP image pixels",
+        "area": "integrations",
+        "group": "MCP access",
+        "tier": "advanced",
+        "help": "Most pixels, width times height, in an image a tool may hand to the agent. Default 20,000,000.",
     },
     "mcp.session_pool": {
         "label": "Keep MCP servers warm",
@@ -3934,6 +4183,24 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Builds the usage rows of a live Claude Code or Codex session from its last few minutes instead "
         "of the whole session on every batch, with the same result. Each projection job names the path it took.",
+        "control": "toggle",
+    },
+    "features.session_projection_reattribution": {
+        "label": "Re-attribute instead of re-projecting after marketplace changes",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "When a store or plugin change alters how skills are attributed, updates the attribution of each "
+        "live session's usage events in place instead of rebuilding the whole session. Needs incremental projection.",
+        "control": "toggle",
+    },
+    "features.session_projection_merged_incremental": {
+        "label": "Project sessions with an uploaded transcript incrementally",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "Keeps projecting a live session incrementally after its uploaded transcript was merged in, instead "
+        "of rebuilding it on every batch. Needs incremental projection.",
         "control": "toggle",
     },
     "features.directory": {
@@ -4430,9 +4697,9 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "Corporate memory",
         "tier": "advanced",
-        "help": "Group names, for example one per company in a group of companies. Someone in several of them waits "
+        "help": "For example one group per company in a group of companies. Someone in several of them waits "
         "for a person to choose; someone in none stays organization-wide, and admins are told.",
-        "control": "chips",
+        "control": "checks",
     },
     "features.memory_curator_tools": {
         "label": "Curator review tools",
@@ -4635,6 +4902,16 @@ FIELDS: dict[str, _Field] = {
         "help": "Chat agents, including agents with their own instructions, lead with the answer and keep it under "
         "about 120 words unless asked for detail. An instance with its own saved workspace prompt keeps it for the "
         "default agent. Off by default.",
+        "control": "toggle",
+    },
+    "features.monitored_indicators": {
+        "label": "Monitored indicators",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "Agents assess shared and personal indicators on a schedule. Existing and new Home pins start "
+        "personal monitoring; unpinning stops it. Home, CLI and MCP use the same saved results. Requires Postgres. "
+        "Off by default.",
         "control": "toggle",
     },
     "features.agent_chat_setup": {
@@ -5619,6 +5896,16 @@ FIELDS: dict[str, _Field] = {
         "shortened, with a note saying so, before the chat model sees it.",
         "control": "toggle",
     },
+    "features.mcp_passthrough_images": {
+        "label": "Images from MCP tools",
+        "area": "integrations",
+        "group": "MCP access",
+        "tier": "advanced",
+        "help": "An image a connected MCP source's tool returns reaches the agent as an image, "
+        "within the image limits below. Images from a tool that masks personal fields, and from "
+        "a failed call, are withheld.",
+        "control": "toggle",
+    },
     "features.agent_instruction_history": {
         "label": "Instruction history",
         "area": "ai",
@@ -5710,6 +5997,24 @@ FIELDS: dict[str, _Field] = {
         "help": "Signed-in readers of the same document see each other's cursor and name, and the reader menu "
         "shows who is reading now. Each reader chooses whether they are shown, and an artifact's Editors can "
         "turn it off for that artifact.",
+        "control": "toggle",
+    },
+    "features.artifact_guests": {
+        "label": "Artifact guests",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "A person outside the organization who was invited to one artifact signs in to it with a code "
+        "sent to their email, and gets access to that artifact only. Needs email delivery.",
+        "control": "toggle",
+    },
+    "features.artifact_guests_enabled": {
+        "label": "Allow artifact guests",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Turn off to end every guest session and unused sign-in code at once. They stay ended when you "
+        "turn it on again. Members are not affected.",
         "control": "toggle",
     },
     "features.artifact_embeds": {
@@ -6017,6 +6322,16 @@ FIELDS: dict[str, _Field] = {
         "publishing as before.",
         "control": "toggle",
     },
+    "features.artifact_sheets": {
+        "label": "Sheets",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "People and agents with edit access create spreadsheet artifacts with formulas, edit one shared draft "
+        "together and publish it as a read-only page with an xlsx download. Off: Sheets cannot be created or changed; "
+        "published Sheets stay readable.",
+        "control": "toggle",
+    },
     "features.data_app_query_cost": {
         "label": "Track query cost per data app",
         "area": "server",
@@ -6066,6 +6381,22 @@ FIELDS: dict[str, _Field] = {
         "group": "Knowledge Graph",
         "tier": "advanced",
         "help": "Lets admins merge duplicate Nodes from a reviewed list, undo a merge, and separate evidence fused onto one Node.",
+        "control": "toggle",
+    },
+    "features.graph_write_time_resolution": {
+        "label": "Join new names to the Node they belong to",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": "Extraction adds a clearly matching name to its existing Node instead of starting a duplicate. Across collections only while a node is visible when any of its documents is readable. Reviewed merges survive re-extraction.",
+        "control": "toggle",
+    },
+    "features.graph_auto_reconcile": {
+        "label": "Merge Nodes that turn out to be one entity",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": "After each extraction batch, merges existing Nodes the same rules now match, up to 50 a batch, each undoable. Works with or without the setting above.",
         "control": "toggle",
     },
     "features.session_topic_name_fit_check": {
@@ -6668,6 +6999,30 @@ FIELDS: dict[str, _Field] = {
         "help": "Word, PowerPoint, OpenDocument and RTF files are turned into a PDF next to the "
         "original, so chat can read them. The original stays as it is.",
         "control": "toggle",
+    },
+    "chat.marketplace_delivery.max_file_bytes": {
+        "label": "Largest plugin file in a chat",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "unit": "bytes",
+        "help": "A chat whose plugins hold a bigger file does not start.",
+    },
+    "chat.marketplace_delivery.max_total_bytes": {
+        "label": "Largest plugin content in a chat",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "unit": "bytes",
+        "help": "A chat whose plugins are bigger in total does not start.",
+    },
+    "chat.marketplace_delivery.max_entries": {
+        "label": "Most plugin files in a chat",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "unit": "files",
+        "help": "A chat whose plugins hold more files and folders does not start.",
     },
     "chat.pdf_conversion.max_input_bytes": {
         "label": "Largest file to convert",
@@ -7611,3 +7966,8 @@ def setting_label(key: str) -> str:
 def setting_path(key: str) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", key.lower())
     return f"/admin/server-config/{FIELDS[key]['area']}#setting-{slug}"
+
+
+def card_shown(card_id: str) -> bool:
+    switch = CARD_SWITCHES.get(card_id)
+    return switch is None or bool(switch_value(switch))
