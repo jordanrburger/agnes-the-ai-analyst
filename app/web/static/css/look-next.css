@@ -271,7 +271,7 @@
     letter-spacing: -0.012em;
 }
 
-:root[data-look="next"][data-palette="next"] :is(.page-title, .ds-page-title, [data-page-title], .library-home__sentence, .cloud-chat-agent-select-label, .section-subheading, .fit-guide__label) {
+:root[data-look="next"][data-palette="next"] :is([data-page-title], .library-home__sentence, .section-subheading, .fit-guide__label) {
     font-family: var(--ln-display);
     font-weight: var(--fw-600, 600);
     letter-spacing: -0.025em;
@@ -304,13 +304,13 @@
     font-weight: var(--fw-500, 500);
 }
 
-:root[data-look="next"][data-palette="next"] :is(.btn-primary, .ds-btn--primary, .btn.btn-primary) {
+:root[data-look="next"][data-palette="next"] :is(.btn-primary, .btn.btn-primary) {
     background: var(--ln-ink);
     border-color: var(--ln-ink);
     color: var(--ds-primary-ink);
 }
 
-:root[data-look="next"][data-palette="next"] :is(.btn-primary, .ds-btn--primary, .btn.btn-primary):hover {
+:root[data-look="next"][data-palette="next"] :is(.btn-primary, .btn.btn-primary):hover {
     background: var(--ln-ink-hover);
     border-color: var(--ln-ink-hover);
 }
@@ -529,34 +529,30 @@
     letter-spacing: -0.015em;
 }
 
-:root[data-look="next"][data-palette="next"] .cloud-chat-table :is(td, th) {
-    font-size: var(--ds-fs-small);
-}
-
 :root[data-look="next"][data-palette="next"] {
     --ds-radius-card: 16px;
     --ds-surface-sunken: #f3f4f6;
 }
 
-:root[data-look="next"][data-palette="next"][data-theme="dark"] :is(.index-card, .landing-card, .landing-artifact, .ask-prompt, .state-panel, .fact-strip, .knowledge-map, .data-table, .ds-card, .composer) {
+:root[data-look="next"][data-palette="next"][data-theme="dark"] :is(.index-card, .landing-card, .landing-artifact, .ask-prompt, .state-panel, .fact-strip, .knowledge-map, .data-table, .composer) {
     --ds-surface: var(--ln-card);
     --ds-surface-dim: var(--ds-surface-raised);
     --ds-state-hover-solid: color-mix(in srgb, var(--ds-text-primary) 7%, var(--ln-card));
 }
 
-:root[data-look="next"][data-palette="next"][data-theme="dark"] :is(.catalog-grid > .index-card, .detail--panels .detail-main > .detail-section, .detail--panels .detail-main > .detail-section .data-table) {
+:root[data-look="next"][data-palette="next"][data-theme="dark"] :is(.catalog-grid > .index-card) {
     --ds-surface: var(--ds-bg);
     --ds-surface-dim: var(--ln-card);
     --ds-state-hover-solid: color-mix(in srgb, var(--ds-text-primary) 7%, var(--ds-bg));
 }
 
-:root[data-look="next"][data-palette="next"][data-theme="dark"] :is(.agnes-search, .rail-shortcuts, .ask-palette, .modal-card, .ds-drawer__panel, .rail-help-panel, .rail-getstarted-panel, .ds-dropdown-menu, .detail-menu__panel, .share-dialog__card, .tour-popover, .chat-rowmenu, .fbar-menu, .fbar-cat__pop, .landing-arrange-bar__card, .bulk-bar__card, [data-radix-popper-content-wrapper] > *, :is([role="dialog"], [role="alertdialog"]).tailwindcss-preflight) {
+:root[data-look="next"][data-palette="next"][data-theme="dark"] :is(.agnes-search, .rail-shortcuts, .ask-palette, .modal-card, .rail-help-panel, .rail-getstarted-panel, .tour-popover, .chat-rowmenu, .fbar-menu, .fbar-cat__pop, .landing-arrange-bar__card, .bulk-bar__card, [data-radix-popper-content-wrapper] > *, :is([role="dialog"], [role="alertdialog"]).tailwindcss-preflight) {
     --ds-surface: var(--ds-surface-float);
     --ds-surface-dim: var(--ln-float-hi);
     --ds-state-hover-solid: color-mix(in srgb, var(--ds-text-primary) 7%, var(--ds-surface-float));
 }
 
-:root[data-look="next"][data-palette="next"][data-theme="dark"] :is(.agnes-search, .ask-palette, .modal-card, .ds-drawer__panel, .share-dialog__card, [data-radix-popper-content-wrapper] > *, :is([role="dialog"], [role="alertdialog"]).tailwindcss-preflight) :is(.index-card, .state-panel, .fact-strip, .data-table, .ds-card, .composer) {
+:root[data-look="next"][data-palette="next"][data-theme="dark"] :is(.agnes-search, .ask-palette, .modal-card, [data-radix-popper-content-wrapper] > *, :is([role="dialog"], [role="alertdialog"]).tailwindcss-preflight) :is(.index-card, .state-panel, .fact-strip, .data-table, .composer) {
     --ds-surface: var(--ds-surface-float);
 }
 
@@ -736,7 +732,7 @@ html[data-look="next"] .rail:not(.rail-icon-mode) .rail-admin-group__link.on:fir
 }
 
 :root[data-look="next"] :is(button, a)[data-variant][data-icon-only],
-:root[data-look="next"] :is(.btn, .ds-btn, .tb-btn) {
+:root[data-look="next"] :is(.btn, .tb-btn) {
     border-radius: 999px;
 }
 
