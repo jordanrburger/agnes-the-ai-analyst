@@ -34,7 +34,7 @@ export const LENS_NOUNS: Record<PeopleGroup | 'unit', readonly [string, string]>
   leads: ['lead', 'leads'],
   my_unit: ['person', 'people'],
   needs_fixing: ['card to fix', 'cards to fix'],
-  operations: ['person asked', 'people asked'],
+  operations: ['person agents asked', 'people agents asked'],
   coverage: ['gap', 'gaps'],
   unit: ['person', 'people'],
 }
