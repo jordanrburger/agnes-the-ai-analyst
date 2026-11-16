@@ -236,9 +236,10 @@ def route(
     topic: str = typer.Argument(..., help="What needs handling, in a few words"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ) -> None:
-    """Show who handles a topic: who answers for it and why, an agent you may run for it, the backup and the line above.
+    """Show who handles a topic, the agent you may run for it and who comes next.
 
-    The topic is matched against Responsibilities the way `agnes directory search` ranks them. When nothing
+    The answer names the person who answers for the topic and why, an agent you may run for it, their
+    backup and the line above. The topic is matched against Responsibilities the way `agnes directory search` ranks them. When nothing
     matches, the answer says so and lists people whose title or unit matched. The output ends with `source: server`.
     """
     resp = api_get("/api/directory/route", params={"topic": topic})
