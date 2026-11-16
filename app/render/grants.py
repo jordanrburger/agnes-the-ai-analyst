@@ -37,14 +37,34 @@ def mint(job: dict[str, Any], *, share_id: str, host: str, ttl_s: int) -> str:
     return token
 
 
-def redeem(token: str, *, share_id: str, number: int, host: str) -> RedeemedGrant | str:
-    from app.artifacts.access import at_least, effective_level
+def job_level(job: dict[str, Any], artifact: dict) -> tuple[dict, str] | None:
+    """The person row and the level a running render job may read ``artifact``
+    with right now: the person's own reader level, or for an agent or shared
+    session its current authority intersected with the scope it had when the
+    job was queued. ``None`` when that is no access at all."""
+    from app.artifacts.access import effective_level
     from app.artifacts.reader_auth import account_usable, reader_level
-    from app.coordination.factory import coordination
     from app.render import principal as render_principal
-    from app.render.settings import enabled
+    from src.repositories import users_repo
+
+    if artifact.get("status") == "trashed" or str(artifact.get("id")) != str(job.get("artifact_id")):
+        return None
+    user = users_repo().get_by_id(str(job.get("user_id") or ""))
+    if user is None or not account_usable(user):
+        return None
+    if job.get("principal") is None:
+        level = reader_level(user, artifact)
+    else:
+        current = render_principal.current(job["principal"])
+        level = effective_level(current, artifact) if current is not None else None
+    return (user, level) if level else None
+
+
+def redeem(token: str, *, share_id: str, number: int, host: str) -> RedeemedGrant | str:
+    from app.artifacts.access import at_least
+    from app.coordination.factory import coordination
     from src.artifacts.secrets import password_active
-    from src.repositories import artifacts_repo, render_jobs_repo, users_repo
+    from src.repositories import artifacts_repo, render_jobs_repo
 
     refused = "sign_in"
     if not token:
@@ -65,46 +85,41 @@ def redeem(token: str, *, share_id: str, number: int, host: str) -> RedeemedGran
         or not ticket.get("job_id")
     ):
         return refused
-    if not enabled():
-        return refused
     jobs = render_jobs_repo()
     job_id = str(ticket["job_id"])
-    user_id = str(ticket["user_id"])
-    if not jobs.running_for(job_id, user_id):
+    if not jobs.running_for(job_id, str(ticket["user_id"])):
         return refused
     job = jobs.get(job_id)
     if job is None or str(job.get("artifact_id")) != str(ticket.get("artifact_id")):
         return refused
     artifact = artifacts_repo().get_by_share_id(share_id)
-    if artifact is None or artifact.get("status") == "trashed" or str(artifact.get("id")) != str(job["artifact_id"]):
+    if artifact is None:
         return refused
     version = artifacts_repo().get_version(str(artifact["id"]), bound_number)
     if version is None or version.get("state") != "live":
         return refused
     if job.get("version_sha256") and str(version.get("html_sha256") or "") != str(job["version_sha256"]):
         return refused
-    user = users_repo().get_by_id(user_id)
-    if user is None or not account_usable(user):
+    access = job_level(job, artifact)
+    if access is None:
         return refused
-    level = reader_level(user, artifact)
-    if level is None:
-        return refused
-    if job.get("principal") is not None:
-        restricted = render_principal.restore(job["principal"])
-        if restricted is None or effective_level(restricted, artifact) is None:
-            return refused
+    user, level = access
     if password_active(artifact) and not at_least(level, "manage"):
         return "password"
     return RedeemedGrant(artifact=artifact, user=user, level=level, job_id=job_id)
 
 
 def binding_holds(job_id: str, subject: str) -> bool:
-    from app.render.settings import enabled
-    from src.repositories import render_jobs_repo
+    from src.repositories import artifacts_repo, render_jobs_repo
 
-    if not job_id or not subject or not enabled():
+    if not job_id or not subject:
         return False
     try:
-        return bool(render_jobs_repo().running_for(job_id, subject))
+        jobs = render_jobs_repo()
+        if not jobs.running_for(job_id, subject):
+            return False
+        job = jobs.get(job_id)
+        artifact = artifacts_repo().get(str(job.get("artifact_id"))) if job else None
+        return artifact is not None and job_level(job, artifact) is not None
     except Exception:  # noqa: BLE001
         return False

@@ -46,6 +46,9 @@ class _Artifacts:
     def __init__(self) -> None:
         self.artifact = dict(ARTIFACT)
 
+    def get(self, artifact_id: str) -> dict | None:
+        return self.artifact if artifact_id == ARTIFACT["id"] else None
+
     def get_by_share_id(self, share_id: str) -> dict | None:
         return self.artifact if share_id == SHARE else None
 
@@ -65,7 +68,7 @@ def world(monkeypatch):
     from app.coordination.factory import reset_coordination_for_tests
 
     reset_coordination_for_tests()
-    state = {"switch": True, "person_level": "read"}
+    state = {"switch": True, "person_level": "read", "live": {"artifact": frozenset({ARTIFACT["id"]})}}
     jobs = _Jobs(
         {
             "id": "a" * 32,
@@ -84,12 +87,13 @@ def world(monkeypatch):
     monkeypatch.setattr("app.render.settings.enabled", lambda: state["switch"])
     monkeypatch.setattr("app.artifacts.reader_auth.reader_level", lambda user, artifact: state["person_level"])
     monkeypatch.setattr("src.artifacts.secrets.password_active", lambda artifact: False)
+    monkeypatch.setattr(render_principal, "_current_intersection", lambda original: state["live"])
     yield {"state": state, "jobs": jobs, "artifacts": artifacts}
     reset_coordination_for_tests()
 
 
 def _mint(world, principal) -> str:
-    world["jobs"].job["principal"] = render_principal.snapshot(principal)
+    world["jobs"].job["principal"] = render_principal.snapshot(principal) if principal is not None else None
     return grants.mint(world["jobs"].job, share_id=SHARE, host=HOST, ttl_s=60)
 
 
@@ -114,8 +118,22 @@ def test_an_agent_cannot_open_an_artifact_outside_its_intersection(world):
     assert _redeem(token) == "sign_in"
 
 
-def test_access_revoked_between_mint_and_redeem_opens_nothing(world):
+def test_an_agent_whose_scope_lost_the_artifact_after_queueing_is_refused(world):
     token = _mint(world, _agent({ARTIFACT["id"]}))
+    world["state"]["live"] = {"artifact": frozenset()}
+
+    assert _redeem(token) == "sign_in"
+
+
+def test_an_agent_granted_beyond_its_owner_reads_without_a_personal_grant(world):
+    world["state"]["person_level"] = None
+    token = _mint(world, _agent({ARTIFACT["id"]}))
+
+    assert isinstance(_redeem(token), grants.RedeemedGrant)
+
+
+def test_a_person_whose_access_was_revoked_between_mint_and_redeem_opens_nothing(world):
+    token = _mint(world, None)
     world["state"]["person_level"] = None
 
     assert _redeem(token) == "sign_in"
@@ -128,14 +146,13 @@ def test_a_grant_opens_once(world):
     assert _redeem(token) == "sign_in"
 
 
-def test_a_grant_opens_nothing_after_the_job_ended_or_the_switch_went_off(world):
-    ended = _mint(world, _agent({ARTIFACT["id"]}))
+def test_a_running_job_keeps_its_grant_after_the_switch_went_off_but_an_ended_one_does_not(world):
     switched = _mint(world, _agent({ARTIFACT["id"]}))
+    ended = _mint(world, _agent({ARTIFACT["id"]}))
+    world["state"]["switch"] = False
+    assert isinstance(_redeem(switched), grants.RedeemedGrant)
     world["jobs"].job["status"] = "done"
     assert _redeem(ended) == "sign_in"
-    world["jobs"].job["status"] = "running"
-    world["state"]["switch"] = False
-    assert _redeem(switched) == "sign_in"
 
 
 def test_a_grant_is_bound_to_its_version_host_and_content_hash(world):
@@ -149,19 +166,23 @@ def test_a_grant_is_bound_to_its_version_host_and_content_hash(world):
     assert _redeem(changed) == "sign_in"
 
 
-def test_a_render_bound_asset_token_holds_only_while_its_job_runs(world):
+def test_a_render_bound_asset_token_needs_a_running_job_and_current_access(world):
+    _mint(world, _agent({ARTIFACT["id"]}))
     job_id = world["jobs"].job["id"]
 
     assert grants.binding_holds(job_id, "person1")
     assert not grants.binding_holds(job_id, "someone_else")
+    world["state"]["live"] = {}
+    assert not grants.binding_holds(job_id, "person1")
+    world["state"]["live"] = {"artifact": frozenset({ARTIFACT["id"]})}
     world["jobs"].job["status"] = "done"
     assert not grants.binding_holds(job_id, "person1")
 
 
-def test_the_principal_snapshot_round_trips_its_intersection():
+def test_the_principal_snapshot_round_trips_and_current_authority_narrows_it(world):
     agent = _agent({ARTIFACT["id"], "art_2"})
+    world["state"]["live"] = {"artifact": frozenset({"art_2", "art_3"})}
 
-    restored = render_principal.restore(render_principal.snapshot(agent))
-
-    assert restored == agent
+    assert render_principal.restore(render_principal.snapshot(agent)) == agent
+    assert render_principal.current(render_principal.snapshot(agent)).intersection == {"artifact": frozenset({"art_2"})}
     assert render_principal.caller_key(agent) != render_principal.caller_key(PERSON)

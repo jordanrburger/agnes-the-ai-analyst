@@ -6969,7 +6969,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "max_queued": {
             "kind": "int",
             "default": 10,
-            "hint": "Renders that may wait; a request beyond it answers 429 render_queue_full. Read on every call.",
+            "hint": "Renders that may wait (at least 1); a request beyond it answers 429 render_queue_full. Read on every call.",
         },
         "max_per_caller": {
             "kind": "int",
@@ -6986,13 +6986,25 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 60,
             "hint": "How long render results and screenshots are kept for their caller before cleanup. Read on every call.",
         },
-        "base_image": {
-            "kind": "string",
-            "default": "",
-            "hint": (
-                "Private, digest-pinned base image the browser image is built from (registry/name@sha256:...). "
-                "Blank: the Agnes release base. Read on every call."
-            ),
+        "browser_memory_mb": {
+            "kind": "int",
+            "default": 1024,
+            "hint": "Memory limit of one render's browser container, in MiB (256-8192). Read on every call.",
+        },
+        "browser_cpus": {
+            "kind": "float",
+            "default": 1.0,
+            "hint": "CPUs one render's browser container may use (0.25-8). Read on every call.",
+        },
+        "browser_pids": {
+            "kind": "int",
+            "default": 512,
+            "hint": "Process limit of one render's browser container (64-4096). Read on every call.",
+        },
+        "browser_tmp_mb": {
+            "kind": "int",
+            "default": 256,
+            "hint": "Size of the browser container's temporary space, in MiB (64-4096). Read on every call.",
         },
     },
     "computers": {

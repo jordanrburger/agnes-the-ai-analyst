@@ -37,16 +37,5 @@ def _call(method: str, path: str, *, json: dict | None = None, params: dict | No
     return response.json()
 
 
-def image_state(base_image: str) -> dict[str, Any]:
-    return _call("GET", "/renders/image", params={"base_image": base_image}, timeout=15)
-
-
-def ensure_image(base_image: str) -> dict[str, Any]:
-    state = image_state(base_image)
-    if state.get("state") in ("missing", "failed"):
-        state = _call("POST", "/renders/image", json={"base_image": base_image}, timeout=15)
-    return state
-
-
 def run(spec: dict[str, Any], *, timeout: float) -> dict[str, Any]:
     return _call("POST", "/renders/run", json=spec, timeout=timeout)

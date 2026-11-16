@@ -51,15 +51,16 @@ def _queue(env, aid: str) -> dict:
     return response.json()
 
 
-def _run(monkeypatch, result: dict) -> dict:
+def _run(monkeypatch, result) -> dict:
     from app.render import service
     from src.repositories import render_jobs_repo
 
-    monkeypatch.setattr("app.render.runner_client.ensure_image", lambda base: {"state": "ready"})
     calls: list[dict] = []
 
     def fake_run(spec: dict, *, timeout: float) -> dict:
         calls.append(spec)
+        if isinstance(result, Exception):
+            raise result
         return result
 
     monkeypatch.setattr("app.render.runner_client.run", fake_run)
@@ -94,7 +95,8 @@ def test_a_render_that_times_out_is_a_failed_run_not_a_page_finding(env, monkeyp
 
     spec = _run(monkeypatch, {"ok": False, "error": "timeout"})
 
-    assert spec["allow_hosts"] == ["hub.agnes.example.com"]
+    assert spec["allow_hosts"] == ["hub.agnes.example.com"] and spec["allow_ports"] == [443]
+    assert spec["capacity"] == 2 and spec["limits"]["memory_mb"] == 1024
     assert all("/embed?g=" in target["url"] for target in spec["targets"])
     got = env["c"].get(f"/api/render-jobs/{job['id']}", headers=env["owner"]).json()
     assert (got["status"], got["error"], got["outcome"]) == ("failed", "timeout", None)
@@ -146,7 +148,15 @@ def test_a_full_queue_answers_429(env, monkeypatch):
     monkeypatch.setattr(
         "app.render.service.settings",
         lambda: RenderSettings(
-            max_concurrent=1, max_queued=1, max_per_caller=5, timeout_seconds=60, retention_minutes=60, base_image=""
+            max_concurrent=1,
+            max_queued=1,
+            max_per_caller=5,
+            timeout_seconds=60,
+            retention_minutes=60,
+            browser_memory_mb=1024,
+            browser_cpus=1.0,
+            browser_pids=512,
+            browser_tmp_mb=256,
         ),
     )
     aid = _artifact(env)
@@ -156,3 +166,46 @@ def test_a_full_queue_answers_429(env, monkeypatch):
 
     assert response.status_code == 429
     assert response.json()["detail"]["error"] == "render_queue_full"
+
+
+def test_a_busy_runner_puts_the_render_back_in_the_queue_instead_of_failing_it(env, monkeypatch):
+    from app.render.runner_client import RenderRunnerError
+
+    aid = _artifact(env)
+    job = _queue(env, aid)
+
+    _run(monkeypatch, RenderRunnerError("render_runner_busy"))
+
+    got = env["c"].get(f"/api/render-jobs/{job['id']}", headers=env["owner"]).json()
+    assert (got["status"], got["error"]) == ("queued", None)
+
+
+def test_an_agent_credential_of_an_unsupported_kind_cannot_queue_renders(env):
+    from app.auth.session_principal import ChannelPrincipal
+    from app.render import service
+    from app.render.policy import RenderRefused
+
+    channel = ChannelPrincipal(
+        session_id="s",
+        channel_id="c",
+        thread_id="t",
+        agent_id="a",
+        member_user_ids=("analyst1",),
+        turn_id="turn",
+        attempt=1,
+        actor_user_id="analyst1",
+        intersection={},
+    )
+
+    with pytest.raises(RenderRefused) as refused:
+        service.submit(
+            channel,
+            url="https://example.com",
+            artifact_id=None,
+            version=None,
+            viewports=None,
+            wait_ms=None,
+            color_scheme=None,
+            full_page=False,
+        )
+    assert refused.value.code == "render_principal_not_supported"

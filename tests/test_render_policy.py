@@ -68,17 +68,62 @@ def test_a_redirect_to_a_host_outside_the_allowlist_is_denied_by_the_job_proxy_p
     assert not rebound.allowed
 
 
-def test_the_reader_connection_reaches_only_the_reader_host_and_never_metadata():
-    plan = plan_for_reader("hub.agnes.example.com")
+def _reader_decide(plan, host: str, port: int, resolver=_public):
+    return decide(
+        host, port, plan.allow_hosts, block_private=plan.block_private, resolver=resolver, allow_ports=plan.allow_ports
+    )
 
-    assert plan.allow_hosts == ("hub.agnes.example.com",)
-    assert decide(
-        "hub.agnes.example.com", 443, plan.allow_hosts, block_private=plan.block_private, resolver=_public
-    ).allowed
-    assert not decide(
-        "cdn.example.net", 443, plan.allow_hosts, block_private=plan.block_private, resolver=_public
-    ).allowed
+
+def test_the_reader_connection_reaches_only_the_reader_origin_and_never_metadata():
+    plan = plan_for_reader("https://hub.agnes.example.com")
+    private = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.1.2.3", 443))]
+
+    assert (plan.allow_hosts, plan.allow_ports) == (("hub.agnes.example.com",), (443,))
+    assert _reader_decide(plan, "hub.agnes.example.com", 443).allowed
+    assert _reader_decide(plan, "hub.agnes.example.com", 443, resolver=lambda h, p: private).allowed
+    assert not _reader_decide(plan, "hub.agnes.example.com", 22, resolver=lambda h, p: private).allowed
+    assert not _reader_decide(plan, "hub.agnes.example.com", 5432, resolver=lambda h, p: private).allowed
+    assert not _reader_decide(plan, "cdn.example.net", 443).allowed
     assert not decide("169.254.169.254", 80, ("169.254.169.254",), block_private=plan.block_private).allowed
+
+
+def test_a_local_reader_origin_pins_its_own_port():
+    plan = plan_for_reader("http://hub.localhost:9000")
+
+    assert plan.allow_ports == (9000,)
+
+
+def test_max_queued_has_a_floor_of_one(monkeypatch):
+    from app.render import settings as render_settings
+
+    monkeypatch.setattr("app.instance_config.get_value", lambda *keys, default=None: {"max_queued": 0})
+
+    assert render_settings.settings().max_queued == 1
+
+
+def test_access_logs_hide_render_grants_and_embed_codes():
+    from app.logging_config import redact_secret_path
+
+    line = redact_secret_path("/p/shareR1/v/3/embed?g=SECRETGRANT&view=1")
+    code = redact_secret_path("/p/shareR1/v/3/embed?c=SECRETCODE")
+
+    assert "SECRETGRANT" not in line and "g={token}" in line and "view=1" in line
+    assert "SECRETCODE" not in code
+
+
+def test_the_browser_driver_redacts_grants_inside_error_text():
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[1] / "services" / "render" / "render_driver.py"
+    spec = importlib.util.spec_from_file_location("render_driver_under_test", path)
+    driver = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(driver)
+
+    text = driver._clip("net::ERR_ABORTED at https://hub.example.com/p/s/v/1/embed?g=SECRETGRANT&x=1")
+
+    assert "SECRETGRANT" not in text and "g=REDACTED" in text
 
 
 @pytest.mark.parametrize(

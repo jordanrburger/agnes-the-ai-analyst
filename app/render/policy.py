@@ -32,6 +32,7 @@ class RenderRefused(Exception):
 class EgressPlan:
     allow_hosts: tuple[str, ...]
     block_private: bool
+    allow_ports: tuple[int, ...] | None = None
 
 
 def parse_viewports(values: list[str] | None, *, limit: int) -> list[dict[str, Any]]:
@@ -120,5 +121,9 @@ def plan_for_url(url: str) -> EgressPlan:
     return EgressPlan(allow_hosts=hosts, block_private=True)
 
 
-def plan_for_reader(reader_host: str) -> EgressPlan:
-    return EgressPlan(allow_hosts=(reader_host,), block_private=False)
+def plan_for_reader(reader_origin: str) -> EgressPlan:
+    parts = urlsplit(reader_origin)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise RenderRefused(409, "render_reader_unavailable", "artifacts have no reader host on this instance")
+    port = parts.port or (443 if parts.scheme == "https" else 80)
+    return EgressPlan(allow_hosts=(parts.hostname.lower(),), block_private=False, allow_ports=(port,))

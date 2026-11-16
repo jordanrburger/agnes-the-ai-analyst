@@ -131,6 +131,18 @@ class RenderJobsPgRepository:
                 )
         return True
 
+    def requeue(self, job_id: str) -> bool:
+        with self._engine.begin() as conn:
+            return bool(
+                conn.execute(
+                    sa.text(
+                        "UPDATE render_jobs SET status = 'queued', started_at = NULL, deadline_at = NULL "
+                        "WHERE id = :id AND status = 'running'"
+                    ),
+                    {"id": job_id},
+                ).rowcount
+            )
+
     def cancel_queued(self, error: str) -> int:
         with self._engine.begin() as conn:
             return int(

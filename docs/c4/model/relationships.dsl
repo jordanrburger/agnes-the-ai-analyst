@@ -134,7 +134,7 @@ oneShotExtract -> appState "Registered keboola rows, the vault storage token whe
 oneShotExtract -> extracts "Writes the Keboola extract.duckdb and parquet" "File"
 oneShotExtract -> analytics "Rebuilds the master views once" "DuckDB"
 appsRunner -> sandbox "Creates, pauses, resumes and removes the container; relays stdin, the frame stream and file copies" "Docker socket"
-appsRunner -> renderBrowser "Builds the render image on demand, creates the job network, runs one browser container per render and removes it" "Docker socket"
+appsRunner -> renderBrowser "Creates the job network, runs one browser container per render from its own image, removes it, and reconciles leftovers every minute" "Docker socket"
 appsRunner -> renderEgressProxy "Creates the job's egress proxy with its allowlist and removes it with the job" "Docker socket"
 renderBrowser -> renderEgressProxy "Every navigation, redirect and subresource" "HTTP proxy, CONNECT"
 renderEgressProxy -> api "Artifact version pages and assets on the reader host, opened with a render grant" "HTTPS"

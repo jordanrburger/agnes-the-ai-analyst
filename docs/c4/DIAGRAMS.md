@@ -249,7 +249,7 @@ flowchart TB
   e_oneShotExtract -->|"Writes the Keboola extract.duckdb and parquet [File]"| e_extracts
   e_oneShotExtract -->|"Rebuilds the master views once [DuckDB]"| e_analytics
   e_appsRunner -->|"Creates, pauses, resumes and removes the container; relays stdin, the frame…"| e_sandbox
-  e_appsRunner -->|"Builds the render image on demand, creates the job network, runs one browser…"| e_renderBrowser
+  e_appsRunner -->|"Creates the job network, runs one browser container per render from its own…"| e_renderBrowser
   e_appsRunner -->|"Creates the job's egress proxy with its allowlist and removes it with the job…"| e_renderEgressProxy
   e_renderBrowser -->|"Every navigation, redirect and subresource [HTTP proxy, CONNECT]"| e_renderEgressProxy
   e_renderEgressProxy -->|"Artifact version pages and assets on the reader host, opened with a render…"| e_api

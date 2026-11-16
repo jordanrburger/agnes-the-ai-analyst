@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import re
 import socket
 import sys
@@ -42,8 +43,15 @@ def redact(url: str) -> str:
     return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(pairs), ""))[:MAX_TEXT]
 
 
+_SECRET_IN_TEXT = re.compile(r"([?&;](?:" + "|".join(sorted(_SECRET_PARAMS)) + r")=)[^&#\s\"'<>]+", re.IGNORECASE)
+
+
+def redact_text(text: str) -> str:
+    return _SECRET_IN_TEXT.sub(r"\1REDACTED", str(text))
+
+
 def _clip(text: str) -> str:
-    return re.sub(r"[\x00-\x08\x0b-\x1f]", " ", str(text))[:MAX_TEXT]
+    return re.sub(r"[\x00-\x08\x0b-\x1f]", " ", redact_text(str(text)))[:MAX_TEXT]
 
 
 def _push(bucket: list, item) -> None:
@@ -154,6 +162,9 @@ def main() -> int:
         print(json.dumps({"ok": False, "error": "bad_spec"}))
         return 2
     deadline = time.monotonic() + float(spec.get("deadline_s") or 60)
+    if not os.path.exists(CHROMIUM):
+        print(json.dumps({"ok": False, "error": "browser_missing"}))
+        return 5
     if not _wait_for_proxy(spec["proxy"], min(deadline, time.monotonic() + 15)):
         print(json.dumps({"ok": False, "error": "proxy_unreachable"}))
         return 3

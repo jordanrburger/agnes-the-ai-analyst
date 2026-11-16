@@ -1272,7 +1272,7 @@ Versioned HTML or Markdown Pages inherit their parent artifact's permissions; di
 
 *Component · FastAPI, Python*
 
-/api/render-jobs and the artifact_render MCP tool, behind artifact_content_and_design_separation: queues a render of a URL or one artifact version at up to three viewports in Postgres (render_jobs, render_evidence), claims queued jobs under an advisory lock up to render.max_concurrent and runs each on a thread through the apps-runner, then stores per-viewport findings and PNG screenshots bound to the target, version hash, viewport and config. A URL follows the instance's sandbox egress policy and carries no credentials; an artifact version opens through single-use render grants that the reader host checks again against the caller's own access, a restricted principal's frozen intersection included. Results are readable by the same caller only and deleted after render.retention_minutes. Postgres-only.
+/api/render-jobs and the artifact_render MCP tool, behind artifact_content_and_design_separation: queues a render of a URL or one artifact version at up to three viewports in Postgres (render_jobs, render_evidence), claims queued jobs under an advisory lock up to render.max_concurrent and runs each on a thread through the apps-runner (a busy runner puts the job back in the queue), then stores per-viewport findings and PNG screenshots bound to the target, version hash, viewport and config. A URL follows the instance's sandbox egress policy and carries no credentials; an artifact version opens through single-use render grants that the reader host checks again against the caller's current access, for an agent or shared session its re-resolved authority intersected with its queued-time scope. Results are readable by the same caller only and deleted after render.retention_minutes. Postgres-only.
 
 - Uses:
   - → `appsRunner` apps-runner — Builds the render image and runs one render job [HTTP]
@@ -3261,7 +3261,7 @@ The only container with the Docker socket mounted (host-side tooling such as the
 
 - Uses:
   - → `sandbox` Chat sandbox — Creates, pauses, resumes and removes the container; relays stdin, the frame stream and file copies [Docker socket]
-  - → `renderBrowser` Render browser — Builds the render image on demand, creates the job network, runs one browser container per render and removes it [Docker socket]
+  - → `renderBrowser` Render browser — Creates the job network, runs one browser container per render from its own image, removes it, and reconciles leftovers every minute [Docker socket]
   - → `renderEgressProxy` Render egress proxy — Creates the job's egress proxy with its allowlist and removes it with the job [Docker socket]
   - → `sandboxMetadataGuard` Sandbox metadata guard — Creates it in the sandbox's network namespace for every sandbox start, waits for its verdict and removes it [Docker socket]
   - → `sandbox` Chat sandbox — Reverse-proxies the kai-agent engine's envd file and command calls to local kai sandboxes [HTTPS]
@@ -3303,18 +3303,18 @@ A second instance of the egress-proxy image on the data-apps network: any public
 
 *Container · Docker, Chromium*
 
-One disposable container per render job from the agnes-render image (headless Chromium driven by Playwright), which the apps-runner builds from the Agnes image's services/render/image context on a private, digest-pinned base. Sits alone on an internal network created for the job, with a read-only root, no capabilities, no mounts, no environment and no credentials; every navigation, redirect and subresource goes through the job's render egress proxy. Prints screenshots and load findings and exits.
+One disposable container per render job from the Agnes image, which carries Chromium and Playwright, so nothing is built or pulled at render time. Sits alone on an internal network created for the job, with a read-only root, no capabilities, no mounts, CPU, memory, PID and tmpfs limits from render.browser\_\* and a hard lifetime; every navigation, redirect and subresource goes through the job's render egress proxy. Prints screenshots and load findings and exits.
 
 - Uses:
   - → `renderEgressProxy` Render egress proxy — Every navigation, redirect and subresource [HTTP proxy, CONNECT]
 - Used by:
-  - ← `appsRunner` apps-runner — Builds the render image on demand, creates the job network, runs one browser container per render and removes it [Docker socket]
+  - ← `appsRunner` apps-runner — Creates the job network, runs one browser container per render from its own image, removes it, and reconciles leftovers every minute [Docker socket]
 
 ### Render egress proxy — `renderEgressProxy`
 
 *Container · Python*
 
-One disposable instance of the egress-proxy code (the apps-runner's own image) per render job, on the job's internal network and Docker's default bridge. A URL job gets the instance's sandbox egress allowlist with private, loopback and metadata addresses refused; an artifact job gets the reader host only. Metadata endpoints are always refused.
+One disposable instance of the egress-proxy code (the apps-runner's own image) per render job, on the job's internal network and Docker's default bridge. A URL job gets the instance's sandbox egress allowlist with private, loopback and metadata addresses refused; an artifact job gets the reader host and the reader origin's port only. Metadata endpoints are always refused. Killed after the job's timeout plus a minute at the latest.
 
 - Uses:
   - → `api` role: api — Artifact version pages and assets on the reader host, opened with a render grant [HTTPS]

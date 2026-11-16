@@ -17400,7 +17400,7 @@ def register_foundation_tools(
             params={"offset": offset, "limit": limit},
         )
         return _artifact_page_data(body)
-    @tool(read_only=True, open_world=True, title="Render A Page In A Browser")
+    @tool(read_only=False, open_world=True, title="Render A Page In A Browser")
     async def artifact_render(
         artifact_id: str | None = None,
         version: int | None = None,

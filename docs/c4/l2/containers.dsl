@@ -58,11 +58,11 @@ dataAppsEgressProxy = container "dataapps-egress-proxy" "A second instance of th
     tags "Infrastructure"
 }
 
-renderBrowser = container "Render browser" "One disposable container per render job from the agnes-render image (headless Chromium driven by Playwright), which the apps-runner builds from the Agnes image's services/render/image context on a private, digest-pinned base. Sits alone on an internal network created for the job, with a read-only root, no capabilities, no mounts, no environment and no credentials; every navigation, redirect and subresource goes through the job's render egress proxy. Prints screenshots and load findings and exits." "Docker, Chromium" {
+renderBrowser = container "Render browser" "One disposable container per render job from the Agnes image, which carries Chromium and Playwright, so nothing is built or pulled at render time. Sits alone on an internal network created for the job, with a read-only root, no capabilities, no mounts, CPU, memory, PID and tmpfs limits from render.browser_* and a hard lifetime; every navigation, redirect and subresource goes through the job's render egress proxy. Prints screenshots and load findings and exits." "Docker, Chromium" {
     tags "Ephemeral"
 }
 
-renderEgressProxy = container "Render egress proxy" "One disposable instance of the egress-proxy code (the apps-runner's own image) per render job, on the job's internal network and Docker's default bridge. A URL job gets the instance's sandbox egress allowlist with private, loopback and metadata addresses refused; an artifact job gets the reader host only. Metadata endpoints are always refused." "Python" {
+renderEgressProxy = container "Render egress proxy" "One disposable instance of the egress-proxy code (the apps-runner's own image) per render job, on the job's internal network and Docker's default bridge. A URL job gets the instance's sandbox egress allowlist with private, loopback and metadata addresses refused; an artifact job gets the reader host and the reader origin's port only. Metadata endpoints are always refused. Killed after the job's timeout plus a minute at the latest." "Python" {
     tags "Ephemeral"
 }
 

@@ -19,7 +19,10 @@ class RenderSettings:
     max_per_caller: int
     timeout_seconds: int
     retention_minutes: int
-    base_image: str
+    browser_memory_mb: int
+    browser_cpus: float
+    browser_pids: int
+    browser_tmp_mb: int
 
     @property
     def queue_limit_seconds(self) -> int:
@@ -36,6 +39,16 @@ def _int(value: Any, default: int, low: int, high: int) -> int:
     return max(low, min(high, number))
 
 
+def _float(value: Any, default: float, low: float, high: float) -> float:
+    if isinstance(value, bool):
+        return default
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return default
+    return max(low, min(high, number))
+
+
 def settings() -> RenderSettings:
     from app.instance_config import get_value
 
@@ -43,11 +56,14 @@ def settings() -> RenderSettings:
     section = raw if isinstance(raw, dict) else {}
     return RenderSettings(
         max_concurrent=_int(section.get("max_concurrent"), 2, 1, 16),
-        max_queued=_int(section.get("max_queued"), 10, 0, 200),
+        max_queued=_int(section.get("max_queued"), 10, 1, 200),
         max_per_caller=_int(section.get("max_per_caller"), 2, 1, 20),
         timeout_seconds=_int(section.get("timeout_seconds"), 60, MIN_TIMEOUT_S, MAX_TIMEOUT_S),
         retention_minutes=_int(section.get("retention_minutes"), 60, 5, 7 * 24 * 60),
-        base_image=str(section.get("base_image") or "").strip(),
+        browser_memory_mb=_int(section.get("browser_memory_mb"), 1024, 256, 8192),
+        browser_cpus=_float(section.get("browser_cpus"), 1.0, 0.25, 8.0),
+        browser_pids=_int(section.get("browser_pids"), 512, 64, 4096),
+        browser_tmp_mb=_int(section.get("browser_tmp_mb"), 256, 64, 4096),
     )
 
 

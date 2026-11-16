@@ -1770,30 +1770,43 @@ guarantee how a page looks.
 
 **Surfaces.** `POST /api/render-jobs` (202, queued), `GET
 /api/render-jobs/{id}`, `GET /api/render-jobs/{id}/screenshots/{idx}`; MCP
-`artifact_render` (waits and returns the PNGs as image content); CLI `agnes
-render` (waits and downloads them).
+`artifact_render` (waits and returns the PNGs as image content; not
+read-only, so it asks for approval where tools do); CLI `agnes render` (waits
+and downloads them).
 
 **Jobs.** Postgres only (`render_jobs`, `render_evidence`, revision
 `0569_render_jobs`; repository `render_jobs_repo()`), no Redis. Statuses
 `queued`, `running`, `done` (outcome `rendered` or `errors_found`), `failed`
-(the render did not run: `timeout`, `browser_failed`, `proxy_unreachable`,
-`render_image_building`, `runner_unavailable`, `queue_timeout`, `interrupted`,
-...) and `cancelled`. A failed render is never retried automatically. The app
-process that accepted a job, or any process the `render-sweep` job wakes,
-claims queued rows under a Postgres advisory lock up to `render.max_concurrent`
-and runs each on a thread. Evidence is bound to the target (URL, or artifact
-id + version number + `html_sha256`), the viewport and the render config.
+(the render did not run: `timeout`, `browser_failed`, `browser_missing`,
+`proxy_unreachable`, `runner_unavailable`, `queue_timeout`, `interrupted`, ...)
+and `cancelled`. A failed render is never retried automatically; a render the
+runner had no slot for (`render_runner_busy`) goes back to the queue, bounded by
+the queue wait limit. The app process that accepted a job, or any process the
+`render-sweep` job wakes, claims queued rows under a Postgres advisory lock up
+to `render.max_concurrent` and runs each on a thread. Evidence is bound to the
+target (URL, or artifact id + version number + `html_sha256`), the viewport
+and the render config. `render-sweep` runs in whichever process runs the light
+worker lane; it only touches Postgres and starts a dispatch, which calls the
+apps-runner over `APPS_RUNNER_URL`, the address every app-role process already
+has; where the sidecar is not reachable the claimed job fails with
+`runner_unavailable` and nothing else happens.
 
 **Isolation.** The apps-runner sidecar (`services/apps_runner/render_api.py`)
-runs each job in three disposable objects: an `internal: true` Docker network
-used by this job only; an egress proxy container (`services.egress_proxy`, the
-sidecar's own image) on that network and Docker's default `bridge`; and the
-browser container (image `agnes-render:<context hash>`, built on demand by the
-sidecar from `services/render/image/` on a private, digest-pinned base) on the
-job network alone, read-only root, all capabilities dropped,
-`no-new-privileges`, memory, CPU and PID limits, no mounts and no environment.
-Every navigation, redirect and subresource goes through the proxy; nothing
-else has a route out. All three are removed when the job returns.
+runs each job in three disposable objects, all from the sidecar's own image
+(the Agnes image, which carries Chromium and Playwright, so nothing is built or
+pulled at render time and an offline instance renders too): an
+`internal: true` Docker network used by this job only; an egress proxy
+container (`services.egress_proxy`) on that network and Docker's default
+`bridge`; and the browser container on the job network alone, read-only root,
+all capabilities dropped, `no-new-privileges`, memory, CPU, PID and tmpfs
+limits from `render.browser_*`, no mounts and only `HOME`. Every navigation,
+redirect and subresource goes through the proxy; nothing else has a route out.
+All three are removed when the job returns; each also runs under `timeout -s
+KILL`, and a reconciliation loop in the sidecar (at start and every minute,
+independent of new jobs and of the switch) removes render containers and
+networks no live job of the process owns once they are past a one-minute grace
+period, and everything past five minutes. The sidecar runs at most
+`render.max_concurrent` renders at once.
 
 **Egress.** A URL target gets the instance's sandbox egress policy, the one
 agent sandboxes use: `chat.docker_egress_mode` `none` refuses URL renders,
@@ -1801,19 +1814,26 @@ agent sandboxes use: `chat.docker_egress_mode` `none` refuses URL renders,
 private ranges, loopback and cloud metadata are always refused, and the
 request carries no Agnes credentials. People rendering through REST or the CLI
 get the same policy. An artifact target is a separate, narrow reader
-connection: the proxy allows only the reader host (`artifacts.host`, which may
-resolve to a private address on-prem), and the page opens with a render grant.
+connection: the proxy allows only the reader host and only the port of the
+reader origin (`artifacts.host`, which may resolve to a private address
+on-prem), and the page opens with a render grant.
 
 **Render grant.** `app/render/grants.py` mints one single-use token per
 viewport for the job's artifact version (stored hashed in the coordination
 backend, alive for the job timeout plus 30 s). The reader host redeems it on
-`/p/{share_id}/v/{n}/embed?g=...` and checks again: the switch is on, the job
-is still running for the same person, the artifact is not trashed, the version
-is live with the same hash, the person's account is usable and can read the
-artifact, and, for an agent or other restricted principal, its frozen
-intersection (stored on the job) still reads it. It confers exactly that read,
-in plain embed mode (no data token, no menu). Asset URLs in the page carry a
-`render` binding that holds only while the job runs.
+`/p/{share_id}/v/{n}/embed?g=...` and checks again: the job is still running
+for the same person and within its deadline, the artifact is not trashed, the
+version is live with the same hash, the person's account is usable, and the
+caller can read the artifact now: a person through their own reader level; an
+agent or a shared session through its current authority (re-resolved from the
+agent's scope or the session's live participants) intersected with the scope it
+had when the job was queued, with no extra personal grant of the person behind
+it required. Other restricted principals cannot request renders. The grant
+confers exactly that read, in plain embed mode (no data token, no menu). Asset
+URLs in the page carry a `render` binding that re-runs the same check and holds
+only while the job runs. Access logs show `g` and `c` on embed URLs as
+`{token}`; the browser redacts token-like query parameters in reported URLs and
+error text.
 
 **Retrieval.** Results are visible to the caller that asked only (same person
 and same principal), checked on every read; an artifact render also re-checks
@@ -1822,24 +1842,19 @@ that the caller can still read the artifact. Evidence is deleted after
 also fails running jobs past their deadline and queued jobs that waited too
 long.
 
-**Switch off.** New jobs are refused with `404 render_disabled`, queued jobs are
-cancelled (`cancelled_switch_off`), running jobs finish within their timeout
-but an artifact page no longer opens for them, and finished results stay
-readable to their caller until retention ends.
+**Switch off.** New jobs are refused with `404 render_disabled` and queued jobs
+are cancelled (`cancelled_switch_off`). Running jobs finish normally: their
+grants and asset bindings stay valid until the job's deadline. Finished results
+stay readable to their caller until retention ends.
 
-**Settings** (`instance.yaml`, read on every call): `render.max_concurrent` (2),
-`render.max_queued` (10, then `429 render_queue_full`),
-`render.max_per_caller` (2, then `429 render_caller_busy`),
-`render.timeout_seconds` (60, 10 to 110), `render.retention_minutes` (60),
-`render.base_image` (blank: the release base).
+**Settings** (`instance.yaml`, read on every call): see
+[`CONFIGURATION.md` → Render service](CONFIGURATION.md#render-service).
 
-**Requirements.** Postgres app state, the apps-runner sidecar (compose
-profile `apps`) with Docker socket access, and the ability to pull the render
-base image and Debian packages when the image is first built. Without them a
-render fails with a clear `error` and nothing else is affected. Not available
-for the external (kai) chat engine's sandboxes. Logs never contain the target
-URL, grant tokens or page content; the browser redacts token-like query
-parameters from reported URLs.
+**Requirements.** Postgres app state and the apps-runner sidecar (compose
+profile `apps`) with Docker socket access and Docker's default `bridge`
+network. Without them a render fails with a clear `error` and nothing else is
+affected. Not available for the external (kai) chat engine's sandboxes. Logs
+never contain the target URL, grant tokens or page content.
 
 ---
 

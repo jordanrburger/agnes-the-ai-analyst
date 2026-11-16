@@ -7025,12 +7025,35 @@ FIELDS: dict[str, _Field] = {
         "unit": "minutes",
         "help": "How long screenshots and findings stay available to the person or agent that asked.",
     },
-    "render.base_image": {
-        "label": "Render browser base image",
+    "render.browser_memory_mb": {
+        "label": "Render browser memory",
         "area": "integrations",
         "group": "Artifacts",
         "tier": "advanced",
-        "help": "Private, digest-pinned image the render browser is built from. Blank uses the Agnes release base.",
+        "unit": "MiB",
+        "help": "Memory one render's browser may use.",
+    },
+    "render.browser_cpus": {
+        "label": "Render browser CPUs",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "CPUs one render's browser may use.",
+    },
+    "render.browser_pids": {
+        "label": "Render browser processes",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Processes one render's browser may start.",
+    },
+    "render.browser_tmp_mb": {
+        "label": "Render browser temporary space",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "MiB",
+        "help": "Temporary disk space one render's browser gets, in memory.",
     },
     "computers.max_running": {
         "label": "Computers running at once",

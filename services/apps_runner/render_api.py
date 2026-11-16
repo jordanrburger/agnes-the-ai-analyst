@@ -1,171 +1,66 @@
 """apps-runner: the render (`/renders/*`) half of the Docker socket API.
 
-Runs one headless-browser render per call in disposable containers and builds
-the browser image from the context this sidecar's own image carries
-(``services/render/image``). Same posture as `/sandboxes/*`: token-gated with
-``X-Runner-Token``, no policy beyond the confinement below; the Agnes app
-decides what to render and with which egress allowlist.
+Runs one headless-browser render per call in disposable containers of this
+sidecar's own image, the Agnes image, which carries Chromium and Playwright.
+Same posture as `/sandboxes/*`: token-gated with ``X-Runner-Token``, no policy
+beyond the confinement below; the Agnes app decides what to render, with which
+egress allowlist and limits.
 
 Per job: an ``internal: true`` network that only this job uses, an egress
-proxy container (this sidecar's own image, ``services.egress_proxy``) attached
-to that network and to Docker's default ``bridge``, and the browser container
-on the job network alone. The browser has no route out except the proxy, which
-applies the job's allowlist with metadata endpoints always denied. All three
-are removed when the call returns.
+proxy container (``services.egress_proxy``) attached to that network and to
+Docker's default ``bridge``, and the browser container on the job network
+alone. The browser has no route out except the proxy, which applies the job's
+host and port allowlist with metadata endpoints always denied. All three are
+removed when the call returns; each carries a hard lifetime of its own, and a
+reconciliation loop removes what a crashed sidecar left behind.
 """
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import contextlib
-import hashlib
-import io
 import json
+import logging
 import os
 import re
 import socket
-import tarfile
 import threading
 import time
 from datetime import datetime
-from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Body, Header, HTTPException
 
+from services.apps_runner.sandbox_api import _docker_errors
+
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/renders", tags=["renders"])
 
 RENDER_LABEL = "agnes.render"
-IMAGE_REPO = "agnes-render"
-CONTEXT_DIR = Path(__file__).resolve().parents[1] / "render" / "image"
+JOB_LABEL = "agnes.render-job"
+DRIVER = "/app/services/render/render_driver.py"
 _JOB_RE = re.compile(r"^[a-f0-9]{32}$")
 _HOST_RE = re.compile(r"^(\*|\*\.[a-z0-9.-]{1,253}|[a-z0-9.:\[\]-]{1,253})$")
-_BASE_RE = re.compile(r"^[^\s]+@sha256:[a-f0-9]{64}$")
 _MAX_TARGETS = 3
 _MAX_OUTPUT_BYTES = 48 * 1024 * 1024
-_MAX_PARALLEL = 4
-_STALE_SECONDS = 600
+_MAX_CAPACITY = 16
+_GRACE_SECONDS = 60
+_HARD_LIFETIME_SECONDS = 300
+_PROXY_SLACK_SECONDS = 60
+_BROWSER_SLACK_SECONDS = 15
+_RECONCILE_EVERY_SECONDS = 60
 _PROXY_MEM = "128m"
-_BROWSER_MEM = "1g"
-_slots = threading.BoundedSemaphore(_MAX_PARALLEL)
-_build_lock = threading.Lock()
-_builds: dict[str, dict[str, Any]] = {}
-
-
-def _api():
-    from services.apps_runner import api as _mod
-
-    return _mod
+_active: set[str] = set()
+_active_lock = threading.Lock()
 
 
 def _client(x_runner_token: str | None):
-    api = _api()
+    from services.apps_runner import api
+
     api._check_token(x_runner_token)
     return api._docker()
-
-
-def _default_base() -> str:
-    text = (CONTEXT_DIR / "Dockerfile").read_text()
-    for line in text.splitlines():
-        if line.startswith("ARG AGNES_RENDER_BASE_IMAGE="):
-            return line.split("=", 1)[1].strip()
-    return ""
-
-
-def _valid_base(base: str) -> bool:
-    if not _BASE_RE.match(base) or "://" in base:
-        return False
-    registry = base.split("/", 1)[0]
-    if registry in ("docker.io", "index.docker.io", "registry-1.docker.io"):
-        return False
-    return "." in registry or ":" in registry or registry == "localhost"
-
-
-def _context_bytes() -> bytes:
-    buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w") as tar:
-        for path in sorted(p for p in CONTEXT_DIR.rglob("*") if p.is_file()):
-            info = tar.gettarinfo(str(path), arcname=str(path.relative_to(CONTEXT_DIR)))
-            info.uid = info.gid = 0
-            info.uname = info.gname = ""
-            info.mtime = 0
-            with path.open("rb") as handle:
-                tar.addfile(info, handle)
-    return buf.getvalue()
-
-
-def image_tag(base: str) -> str:
-    digest = hashlib.sha256()
-    for path in sorted(p for p in CONTEXT_DIR.rglob("*") if p.is_file()):
-        digest.update(str(path.relative_to(CONTEXT_DIR)).encode())
-        digest.update(path.read_bytes())
-    digest.update(base.encode())
-    return f"{IMAGE_REPO}:{digest.hexdigest()[:16]}"
-
-
-def _resolve_base(requested: str) -> str:
-    base = (requested or "").strip() or _default_base()
-    if not _valid_base(base):
-        raise HTTPException(status_code=400, detail="render_base_not_private")
-    return base
-
-
-def _image_state(client, tag: str) -> dict[str, Any]:
-    import docker.errors
-
-    with _build_lock:
-        build = dict(_builds.get(tag) or {})
-    if build.get("state") == "building":
-        return {"tag": tag, "state": "building"}
-    try:
-        client.images.get(tag)
-        return {"tag": tag, "state": "ready"}
-    except docker.errors.ImageNotFound:
-        pass
-    if build.get("state") == "failed":
-        return {"tag": tag, "state": "failed", "error": build.get("error") or "build_failed"}
-    return {"tag": tag, "state": "missing"}
-
-
-def _build(tag: str, base: str) -> None:
-    try:
-        client = _api()._docker()
-        client.images.build(
-            fileobj=io.BytesIO(_context_bytes()),
-            custom_context=True,
-            tag=tag,
-            buildargs={"AGNES_RENDER_BASE_IMAGE": base},
-            labels={RENDER_LABEL: "1"},
-            rm=True,
-            forcerm=True,
-        )
-        state: dict[str, Any] = {"state": "ready"}
-    except Exception as exc:  # noqa: BLE001
-        state = {"state": "failed", "error": type(exc).__name__}
-    with _build_lock:
-        _builds[tag] = state
-
-
-@router.get("/image")
-def render_image(base_image: str = "", x_runner_token: str | None = Header(default=None)):
-    client = _client(x_runner_token)
-    return _image_state(client, image_tag(_resolve_base(base_image)))
-
-
-@router.post("/image")
-def render_image_build(payload: dict = Body(default={}), x_runner_token: str | None = Header(default=None)):
-    client = _client(x_runner_token)
-    base = _resolve_base(str((payload or {}).get("base_image") or ""))
-    tag = image_tag(base)
-    current = _image_state(client, tag)
-    if current["state"] in ("ready", "building"):
-        return current
-    with _build_lock:
-        if (_builds.get(tag) or {}).get("state") == "building":
-            return {"tag": tag, "state": "building"}
-        _builds[tag] = {"state": "building"}
-    threading.Thread(target=_build, args=(tag, base), name=f"render-build-{tag}", daemon=True).start()
-    return {"tag": tag, "state": "building"}
 
 
 def _own_image(client) -> str:
@@ -175,22 +70,71 @@ def _own_image(client) -> str:
     try:
         return str(client.containers.get(hostname).image.id)
     except (docker.errors.NotFound, docker.errors.APIError) as exc:
-        raise HTTPException(status_code=503, detail="render_proxy_image_unknown") from exc
+        raise HTTPException(status_code=503, detail="render_image_unknown") from exc
 
 
-def _remove_stale(client) -> None:
+def _age_seconds(attrs: dict[str, Any], now: float) -> float:
+    created = str((attrs or {}).get("Created") or "")
+    if not created:
+        return 0.0
+    try:
+        stamp = datetime.fromisoformat(created[:26].rstrip("Z") + "+00:00").timestamp()
+    except ValueError:
+        return 0.0
+    return now - stamp
+
+
+def reconcile(client) -> int:
+    """Remove render containers and networks no live job of this process owns.
+
+    A job of this process is never touched; anything else goes once it is past
+    the grace period (so a job another request is starting right now keeps its
+    network), and everything goes past the hard lifetime."""
     now = time.time()
+    with _active_lock:
+        active = set(_active)
+    removed = 0
     for container in client.containers.list(all=True, filters={"label": f"{RENDER_LABEL}=1"}, ignore_removed=True):
         with contextlib.suppress(Exception):
-            created = str((container.attrs or {}).get("Created") or "")
-            started = datetime.fromisoformat(created[:26].rstrip("Z") + "+00:00").timestamp() if created else now
-            if now - started > _STALE_SECONDS:
+            job = str((container.labels or {}).get(JOB_LABEL) or "")
+            age = _age_seconds(container.attrs, now)
+            if (job not in active and age > _GRACE_SECONDS) or age > _HARD_LIFETIME_SECONDS:
                 container.remove(force=True)
+                removed += 1
     for network in client.networks.list(filters={"label": f"{RENDER_LABEL}=1"}):
         with contextlib.suppress(Exception):
             network.reload()
-            if not (network.attrs or {}).get("Containers"):
+            attrs = network.attrs or {}
+            job = str((attrs.get("Labels") or {}).get(JOB_LABEL) or "")
+            age = _age_seconds(attrs, now)
+            if (job not in active and age > _GRACE_SECONDS) or age > _HARD_LIFETIME_SECONDS:
+                for attached in list((attrs.get("Containers") or {}).keys()):
+                    with contextlib.suppress(Exception):
+                        network.disconnect(attached, force=True)
                 network.remove()
+                removed += 1
+    return removed
+
+
+async def reconcile_loop() -> None:
+    from services.apps_runner import api
+
+    while True:
+        try:
+            await asyncio.to_thread(reconcile, api._docker())
+        except Exception:  # noqa: BLE001
+            logger.debug("render reconcile pass failed", exc_info=True)
+        await asyncio.sleep(_RECONCILE_EVERY_SECONDS)
+
+
+def _bounded(payload: dict, key: str, low: float, high: float, default: float) -> float:
+    try:
+        value = float(payload.get(key, default))
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="bad_render_limits") from None
+    if not low <= value <= high:
+        raise HTTPException(status_code=400, detail="bad_render_limits")
+    return value
 
 
 def _validate(payload: dict) -> dict[str, Any]:
@@ -219,17 +163,32 @@ def _validate(payload: dict) -> dict[str, Any]:
     clean_hosts = [str(h).strip().lower() for h in hosts]
     if any(not _HOST_RE.match(h) for h in clean_hosts):
         raise HTTPException(status_code=400, detail="bad_render_allowlist")
+    ports = payload.get("allow_ports")
+    if ports is not None and (
+        not isinstance(ports, list) or not ports or any(not isinstance(p, int) or not 0 < p < 65536 for p in ports)
+    ):
+        raise HTTPException(status_code=400, detail="bad_render_allowlist")
     timeout_s = int(payload.get("timeout_s") or 0)
     if not 5 <= timeout_s <= 150:
         raise HTTPException(status_code=400, detail="bad_render_timeout")
+    capacity = int(payload.get("capacity") or 0)
+    if not 1 <= capacity <= _MAX_CAPACITY:
+        raise HTTPException(status_code=400, detail="bad_render_capacity")
+    raw_limits = payload.get("limits")
+    limits: dict[str, Any] = raw_limits if isinstance(raw_limits, dict) else {}
     wait_ms = max(0, min(30_000, int(payload.get("wait_ms") or 0)))
     scheme = str(payload.get("color_scheme") or "light")
     return {
         "job": job,
-        "targets": clean_targets,
         "hosts": clean_hosts,
+        "ports": ports,
         "block_private": bool(payload.get("block_private", True)),
         "timeout_s": timeout_s,
+        "capacity": capacity,
+        "memory_mb": int(_bounded(limits, "memory_mb", 256, 8192, 1024)),
+        "cpus": _bounded(limits, "cpus", 0.25, 8, 1.0),
+        "pids": int(_bounded(limits, "pids", 64, 4096, 512)),
+        "tmp_mb": int(_bounded(limits, "tmp_mb", 64, 4096, 256)),
         "spec": {
             "proxy": "http://render-proxy:3128",
             "targets": clean_targets,
@@ -252,35 +211,54 @@ def _parse_output(raw: bytes) -> dict[str, Any]:
     return {"ok": False, "error": "browser_no_output"}
 
 
-@router.post("/run")
-def render_run(payload: dict = Body(...), x_runner_token: str | None = Header(default=None)):
-    import docker.errors
+def _claim(job: str, capacity: int) -> None:
+    with _active_lock:
+        if job in _active:
+            raise HTTPException(status_code=409, detail="render_job_running")
+        if len(_active) >= capacity:
+            raise HTTPException(status_code=503, detail="render_runner_busy")
+        _active.add(job)
 
+
+def _release(job: str) -> None:
+    with _active_lock:
+        _active.discard(job)
+
+
+@router.post("/run")
+@_docker_errors
+def render_run(payload: dict = Body(...), x_runner_token: str | None = Header(default=None)):
     client = _client(x_runner_token)
     job = _validate(payload or {})
-    tag = image_tag(_resolve_base(str((payload or {}).get("base_image") or "")))
-    if _image_state(client, tag)["state"] != "ready":
-        raise HTTPException(status_code=503, detail="render_image_missing")
-    if not _slots.acquire(blocking=False):
-        raise HTTPException(status_code=503, detail="render_runner_busy")
-    labels = {RENDER_LABEL: "1", "agnes.render-job": job["job"]}
+    _claim(job["job"], job["capacity"])
+    labels = {RENDER_LABEL: "1", JOB_LABEL: job["job"]}
     network = proxy = browser = None
     try:
-        _remove_stale(client)
-        own_image = _own_image(client)
+        image = _own_image(client)
         network = client.networks.create(
             f"agnes-render-{job['job']}", driver="bridge", internal=True, labels=labels, check_duplicate=True
         )
+        proxy_env = {
+            "EGRESS_ALLOW_HOSTS": ",".join(job["hosts"]),
+            "EGRESS_LISTEN": "0.0.0.0:3128",
+            "EGRESS_BLOCK_PRIVATE": "1" if job["block_private"] else "0",
+        }
+        if job["ports"] is not None:
+            proxy_env["EGRESS_ALLOW_PORTS"] = ",".join(str(p) for p in job["ports"])
         proxy = client.containers.create(
-            own_image,
-            entrypoint=["python", "-m", "services.egress_proxy"],
+            image,
+            entrypoint=[
+                "timeout",
+                "-s",
+                "KILL",
+                str(job["timeout_s"] + _PROXY_SLACK_SECONDS),
+                "python",
+                "-m",
+                "services.egress_proxy",
+            ],
             command=[],
             name=f"agnes-render-{job['job']}-proxy",
-            environment={
-                "EGRESS_ALLOW_HOSTS": ",".join(job["hosts"]),
-                "EGRESS_LISTEN": "0.0.0.0:3128",
-                "EGRESS_BLOCK_PRIVATE": "1" if job["block_private"] else "0",
-            },
+            environment=proxy_env,
             network="bridge",
             labels=labels,
             healthcheck={"test": ["NONE"]},
@@ -296,7 +274,16 @@ def render_run(payload: dict = Body(...), x_runner_token: str | None = Header(de
         proxy.start()
         spec = base64.urlsafe_b64encode(json.dumps(job["spec"]).encode()).decode()
         browser = client.containers.create(
-            tag,
+            image,
+            entrypoint=[
+                "timeout",
+                "-s",
+                "KILL",
+                str(job["timeout_s"] + _BROWSER_SLACK_SECONDS),
+                "python3",
+                "-I",
+                DRIVER,
+            ],
             command=[spec],
             name=f"agnes-render-{job['job']}",
             network=network.name,
@@ -305,12 +292,12 @@ def render_run(payload: dict = Body(...), x_runner_token: str | None = Header(de
             cap_drop=["ALL"],
             security_opt=["no-new-privileges:true"],
             read_only=True,
-            tmpfs={"/tmp": "rw,size=256m", "/home/render": "rw,size=128m"},
+            tmpfs={"/tmp": f"rw,size={job['tmp_mb']}m"},
             shm_size="256m",
-            mem_limit=_BROWSER_MEM,
-            nano_cpus=int(1e9),
-            pids_limit=512,
-            environment={},
+            mem_limit=f"{job['memory_mb']}m",
+            nano_cpus=int(job["cpus"] * 1e9),
+            pids_limit=job["pids"],
+            environment={"HOME": "/tmp"},
         )
         started = time.monotonic()
         browser.start()
@@ -326,8 +313,6 @@ def render_run(payload: dict = Body(...), x_runner_token: str | None = Header(de
         result = _parse_output(raw)
         result["elapsed_s"] = round(time.monotonic() - started, 1)
         return result
-    except docker.errors.ImageNotFound as exc:
-        raise HTTPException(status_code=503, detail="render_image_missing") from exc
     finally:
         for container in (browser, proxy):
             if container is not None:
@@ -336,4 +321,4 @@ def render_run(payload: dict = Body(...), x_runner_token: str | None = Header(de
         if network is not None:
             with contextlib.suppress(Exception):
                 network.remove()
-        _slots.release()
+        _release(job["job"])

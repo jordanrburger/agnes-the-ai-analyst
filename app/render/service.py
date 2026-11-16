@@ -26,6 +26,8 @@ from app.render.settings import (
 logger = logging.getLogger(__name__)
 
 TERMINAL = ("done", "failed", "cancelled")
+RETRYABLE_RUNNER_ERRORS = frozenset({"render_runner_busy"})
+REQUEUE_DELAY_S = 3.0
 _MAX_PNG_BYTES = 12 * 1024 * 1024
 
 
@@ -82,6 +84,8 @@ def submit(
     from app.artifacts.access import human_id
 
     _require_available()
+    if not render_principal.supported(user):
+        raise RenderRefused(403, "render_principal_not_supported", "this kind of credential cannot request renders")
     cfg = settings()
     if bool(url) == bool(artifact_id):
         raise RenderRefused(422, "invalid_render_target", "give exactly one of url or artifact_id")
@@ -153,10 +157,14 @@ def _drain() -> None:
 
 
 def _execute_then_kick(job: dict[str, Any]) -> None:
+    requeued = False
     try:
-        execute(job)
+        requeued = execute(job) == "requeued"
     finally:
-        kick()
+        if requeued:
+            threading.Timer(REQUEUE_DELAY_S, kick).start()
+        else:
+            kick()
 
 
 def _targets(job: dict[str, Any], cfg: Any) -> tuple[list[dict[str, Any]], Any]:
@@ -172,6 +180,7 @@ def _targets(job: dict[str, Any], cfg: Any) -> tuple[list[dict[str, Any]], Any]:
     if artifact is None:
         raise RenderRefused(404, "artifact_not_found")
     origin = artifacts_origin(host)
+    plan = plan_for_reader(origin)
     share = quote(str(artifact["share_id"]), safe="")
     number = int(job["version_number"])
     targets = []
@@ -180,7 +189,7 @@ def _targets(job: dict[str, Any], cfg: Any) -> tuple[list[dict[str, Any]], Any]:
             job, share_id=str(artifact["share_id"]), host=host, ttl_s=cfg.timeout_seconds + GRANT_SLACK_S
         )
         targets.append({**shape, "url": f"{origin}/p/{share}/v/{number}/embed?{grants.GRANT_PARAM}={token}"})
-    return targets, plan_for_reader(host)
+    return targets, plan
 
 
 def _has_findings(item: dict[str, Any]) -> bool:
@@ -230,14 +239,10 @@ def _finish(job_id: str, *, status: str, error: str | None = None, results: list
     _repo().finish(job_id, status=status, outcome=outcome, error=error, report=report, evidence=evidence)
 
 
-def execute(job: dict[str, Any]) -> None:
+def execute(job: dict[str, Any]) -> str:
     cfg = settings()
     job_id = str(job["id"])
     try:
-        state = runner_client.ensure_image(cfg.base_image)
-        if state.get("state") != "ready":
-            _finish(job_id, status="failed", error=f"render_image_{state.get('state') or 'missing'}")
-            return
         targets, plan = _targets(job, cfg)
         config = job.get("config") or {}
         result = runner_client.run(
@@ -245,31 +250,41 @@ def execute(job: dict[str, Any]) -> None:
                 "job_id": job_id,
                 "targets": targets,
                 "allow_hosts": list(plan.allow_hosts),
+                "allow_ports": list(plan.allow_ports) if plan.allow_ports is not None else None,
                 "block_private": plan.block_private,
                 "wait_ms": int(config.get("wait_ms") or DEFAULT_WAIT_MS),
                 "timeout_s": cfg.timeout_seconds,
                 "color_scheme": config.get("color_scheme") or "light",
                 "full_page": bool(config.get("full_page")),
-                "base_image": cfg.base_image,
+                "capacity": cfg.max_concurrent,
+                "limits": {
+                    "memory_mb": cfg.browser_memory_mb,
+                    "cpus": cfg.browser_cpus,
+                    "pids": cfg.browser_pids,
+                    "tmp_mb": cfg.browser_tmp_mb,
+                },
             },
             timeout=cfg.timeout_seconds + RUNNER_SLACK_S,
         )
     except RenderRefused as exc:
         _finish(job_id, status="failed", error=exc.code)
-        return
+        return "failed"
     except runner_client.RenderRunnerError as exc:
+        if exc.code in RETRYABLE_RUNNER_ERRORS and _repo().requeue(job_id):
+            return "requeued"
         _finish(job_id, status="failed", error=exc.code)
-        return
+        return "failed"
     except Exception:  # noqa: BLE001
         logger.warning("render: job %s failed before the browser ran", job_id, exc_info=True)
         _finish(job_id, status="failed", error="render_internal_error")
-        return
+        return "failed"
     results = result.get("results") if isinstance(result, dict) else None
     if not isinstance(result, dict) or not result.get("ok"):
         error = str((result or {}).get("error") or "browser_failed") if isinstance(result, dict) else "browser_failed"
         _finish(job_id, status="failed", error=error, results=results if isinstance(results, list) else None)
-        return
+        return "failed"
     _finish(job_id, status="done", results=results if isinstance(results, list) else [])
+    return "done"
 
 
 def _expired(job: dict[str, Any]) -> bool:
@@ -308,7 +323,7 @@ def public_view(job: dict[str, Any]) -> dict[str, Any]:
         shot = index.get(int(idx)) if isinstance(idx, int) else None
         entry["screenshot"] = (
             {
-                "url": f"/api/render/{job['id']}/screenshots/{shot['idx']}",
+                "url": f"/api/render-jobs/{job['id']}/screenshots/{shot['idx']}",
                 "sha256": shot["sha256"],
                 "bytes": int(shot["bytes"]),
             }

@@ -17263,6 +17263,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/render-jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["create_render_job_api_render_jobs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/render-jobs/{job_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_render_job_api_render_jobs__job_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/render-jobs/{job_id}/screenshots/{idx}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_render_screenshot_api_render_jobs__job_id__screenshots__idx__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/scripts": {
         parameters: {
             query?: never;
@@ -42231,6 +42279,12 @@ export interface components {
         RenameSessionBody: {
             title: string;
         };
+        RenderConfigOut: {
+            color_scheme: string;
+            full_page: boolean;
+            viewports?: components["schemas"]["RenderViewportShapeOut"][];
+            wait_ms: number;
+        };
         RenderDryRun: {
             connectors: string[];
             connectors_found: number;
@@ -42238,6 +42292,67 @@ export interface components {
             ok: boolean;
             scaffolding_source: string;
             warnings: string[];
+        };
+        RenderFailedRequestOut: {
+            error?: string | null;
+            status?: number | null;
+            url: string;
+        };
+        RenderJobCreate: {
+            artifact_id?: string | null;
+            color_scheme?: ("light" | "dark") | null;
+            full_page: boolean;
+            url?: string | null;
+            version?: number | null;
+            viewports?: string[] | null;
+            wait_ms?: number | null;
+        };
+        RenderJobOut: {
+            config: components["schemas"]["RenderConfigOut"];
+            created_at?: string | null;
+            error?: string | null;
+            expires_at?: string | null;
+            finished_at?: string | null;
+            id: string;
+            notice: string;
+            outcome?: ("rendered" | "errors_found") | null;
+            started_at?: string | null;
+            status: "queued" | "running" | "done" | "failed" | "cancelled";
+            target: components["schemas"]["RenderTargetOut"];
+            viewports?: components["schemas"]["RenderViewportOut"][];
+        };
+        RenderScreenshotOut: {
+            bytes: number;
+            sha256: string;
+            url: string;
+        };
+        RenderTargetOut: {
+            artifact_id?: string | null;
+            kind: "url" | "artifact";
+            url?: string | null;
+            version?: number | null;
+            version_sha256?: string | null;
+        };
+        RenderViewportOut: {
+            console_errors?: string[];
+            failed_requests?: components["schemas"]["RenderFailedRequestOut"][];
+            final_url?: string | null;
+            height: number;
+            horizontal_overflow: boolean;
+            http_status?: number | null;
+            label: string;
+            page_errors?: string[];
+            ready: boolean;
+            screenshot?: components["schemas"]["RenderScreenshotOut"] | null;
+            skipped?: string | null;
+            text_chars: number;
+            timed_out: boolean;
+            width: number;
+        };
+        RenderViewportShapeOut: {
+            height: number;
+            label: string;
+            width: number;
         };
         ReplyCreate: {
             body: string;
@@ -106757,6 +106872,138 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RecipeDetail"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_render_job_api_render_jobs_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RenderJobCreate"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RenderJobOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_render_job_api_render_jobs__job_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RenderJobOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_render_screenshot_api_render_jobs__job_id__screenshots__idx__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                job_id: string;
+                idx: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": unknown;
                 };
             };
             401: {
