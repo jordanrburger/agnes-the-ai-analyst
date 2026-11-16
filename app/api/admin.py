@@ -10860,16 +10860,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Needs agentic workflows. OFF by default. Off: workflows cannot use it. Read on every call."
             ),
         },
-        "workflow_step_network": {
-            "kind": "bool",
-            "default": _flag_default("features", "workflow_step_network", False),
-            "hint": (
-                "Per-step network for workflow agents: each agent step's sandbox gets its own network that reaches "
-                "only the hosts the step lists in profile.egress_allow, plus Agnes, and a web_fetch tool for them. "
-                "Needs agentic workflows and the docker chat provider. OFF by default. Off: steps use the "
-                "instance-wide sandbox network and a step with egress_allow is not ready. Read on every call."
-            ),
-        },
         "workflow_jira_actions": {
             "kind": "bool",
             "default": _flag_default("features", "workflow_jira_actions", False),

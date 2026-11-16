@@ -401,11 +401,9 @@ DEFAULT_REMEDIES: dict[str, Rule] = {
     "phone_public_url_not_https": _admin("make the public URL of this instance https"),
     "phone_caller_id_missing": _admin("set a number to ring from for this agent"),
     "phone_daily_cap_zero": _admin("raise the daily call cap above zero"),
-    "egress_not_enforced": _designer(
-        "remove the per-step egress_allow setting, or have an admin turn on per-step networks (workflow_step_network)"
-    ),
-    "network_not_enforced": _operator(
-        "The operator of this deployment has to set chat.docker_egress_mode to none in the instance configuration file"
+    "step_network_unavailable": _operator(
+        "The operator of this deployment has to run the apps-runner sidecar from the same release as Agnes and make it "
+        "reachable at APPS_RUNNER_URL; it creates each workflow step's own network"
     ),
     "provider_cannot_confine": _operator(
         "The operator of this deployment has to run chat sandboxes on the docker provider (chat.provider in the "

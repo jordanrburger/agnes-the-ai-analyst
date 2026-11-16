@@ -177,7 +177,6 @@ def test_the_guard_fails_closed_on_every_way_to_hide_a_code():
     ("code", "link"),
     [
         ("workflow_paused", "/workflows/wf%2F1"),
-        ("egress_not_enforced", "/workflows/wf%2F1?designer=1"),
     ],
 )
 def test_the_owner_fixes_it_from_the_workflow_or_its_designer(code, link):
@@ -267,7 +266,7 @@ def test_an_instance_setting_is_only_offered_to_someone_allowed_to_write_it(view
     [
         ("mail_not_configured", "SMTP_HOST"),
         ("mail_insecure", "SMTP_USE_TLS=true"),
-        ("network_not_enforced", "chat.docker_egress_mode to none in"),
+        ("step_network_unavailable", "APPS_RUNNER_URL"),
     ],
 )
 @pytest.mark.parametrize("viewer", [{"admin": True, "settings": True}, {"admin": True, "settings": False}, {}])

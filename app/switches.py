@@ -4513,29 +4513,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="workflow_step_network",
-        purpose="rollout",
-        issue=5670,
-        introduced="2026-11-16",
-        config_keys=("features", "workflow_step_network"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Each workflow agent step gets its own network: the step's sandbox joins an internal Docker network "
-            "of its own whose only way out is a small proxy started for that step, which lets through only the "
-            "hosts the step lists in `profile.egress_allow` (within the agent's own hosts and the operator's "
-            "`agents.execution.allowed_egress_hosts`), on ports 80 and 443, plus the Agnes server. A step with "
-            "no list reaches no internet. A step with a list gets a `web_fetch` tool for those hosts; trying "
-            "another host fails the step. The proxy and network end with the step. Needs `agent_workflows` and "
-            "the docker chat provider. Off by default, read on every call. Off: a step's sandbox uses the "
-            "instance-wide sandbox network and a step with `egress_allow` is not ready."
-        ),
-    ),
-    Switch(
         name="workflow_jira_actions",
         purpose="rollout",
         issue=5670,

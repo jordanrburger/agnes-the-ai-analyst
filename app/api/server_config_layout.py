@@ -3253,15 +3253,6 @@ FIELDS: dict[str, _Field] = {
         "help": "Lets workflows read public web pages from domains they bind, and hand the text to an agent "
         "step. Needs agentic workflows. Off by default.",
     },
-    "features.workflow_step_network": {
-        "label": "Per-step network for workflow agents",
-        "area": "server",
-        "group": "AI",
-        "tier": "advanced",
-        "help": "Gives each workflow agent step its own network that reaches only the websites the step lists, "
-        "and a web_fetch tool for them; a step without a list reaches no website. Needs agentic workflows and "
-        "the docker chat provider. Off by default.",
-    },
     "features.workflow_jira_actions": {
         "label": "Workflow Jira action",
         "area": "server",

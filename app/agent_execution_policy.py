@@ -306,7 +306,7 @@ def _egress_refusal_message(host: str, policy: ExecutionPolicy) -> str:
         f"requested egress host {host!r} is refused: {ceiling}. "
         "The ceiling is set by the operator in instance.yaml and is not editable in /admin/server-config today; "
         "an agent can only request hosts the ceiling already admits "
-        "(the kai engine on E2B, and workflow agent steps while workflow_step_network is on; "
+        "(the kai engine on E2B, and workflow agent steps; "
         "DNS names, no IP addresses)"
     )
 

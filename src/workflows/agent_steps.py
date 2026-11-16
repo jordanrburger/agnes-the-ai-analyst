@@ -305,14 +305,10 @@ class AgentStepExecutor:
         limits = dict(granted)
         from src.workflows import step_network
 
-        network: tuple[str, ...] | None = None
-        if step_network.enabled():
-            network = tuple(step_network.confined_hosts(ctx.body.get("profile"), limits))
-            if (ctx.body.get("sandbox") or {}).get("network") == "none":
-                network = ()
-            limits["egress_allow"] = list(network)
-        elif limits.get("egress_allow"):
-            return StepBlocked("per-step network allow-lists are not enforced by Agnes sandboxes")
+        network = tuple(step_network.confined_hosts(ctx.body.get("profile"), limits))
+        if (ctx.body.get("sandbox") or {}).get("network") == "none":
+            network = ()
+        limits["egress_allow"] = list(network)
         try:
             config = _chat_config()
         except Exception:

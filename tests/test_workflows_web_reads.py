@@ -547,7 +547,7 @@ def test_web_disclosure_pairs_follow_the_switches(switches_on):
     assert ("web", "artifact") in pairs and ("web", "slack_channel") not in pairs
     assert ("web", "email") in pairs
     switches_on["on"].discard("workflow_web_reads")
-    assert web_sources.web_disclosure_pairs() == frozenset()
+    assert web_sources.web_disclosure_pairs() == pairs
 
 
 def _child(approval: str, *, fetches: bool) -> ResolvedWorkflow:

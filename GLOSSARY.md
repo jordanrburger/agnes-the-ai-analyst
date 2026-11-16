@@ -2001,7 +2001,7 @@ A call step (`web.fetch`) that reads up to five public pages from a Workflow's W
 _Avoid_: Web search, scraping, crawler
 
 **Step Network**:
-The network an agent step of a Workflow runs in while `workflow_step_network` is on: it reaches Agnes and only the hosts the step lists in `profile.egress_allow`, through a proxy that exists for that one step and ends with it. A step with hosts can read their pages with the `web_fetch` tool, and trying another host fails the step; a step without hosts reaches no website. Distinct from a Web Page Read, a call step that reads pages written in the Workflow, and from the instance-wide sandbox egress mode of chat.
+The network every agent step of a Workflow runs in: it reaches Agnes and only the hosts the step lists in `profile.egress_allow`, through a proxy that exists for that one step and ends with it. A step with hosts can read their pages with the `web_fetch` tool, and trying another host fails the step; a step without hosts reaches no website. Distinct from a Web Page Read, a call step that reads pages written in the Workflow, and from the instance-wide sandbox egress mode of chat.
 _Avoid_: Firewall, sandbox egress (alone), allowlist (alone)
 **Workflow Phone Call**:
 A call step in which an agent rings the number of a phone binding, after a person approved that exact call, asks one to five fixed questions and returns the outcome, a short summary and quotes from the written transcript. It opens by saying it is an AI assistant calling on behalf of the Workflow's owner, never rings a number twice for one step, and finishes the step only when its result is published. Distinct from a Voice Call, which a person places to an agent.

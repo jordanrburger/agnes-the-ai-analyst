@@ -7590,7 +7590,7 @@ class ChatManager:
             from src.workflows.agent_claims import claim_from_session
 
             step_claim = claim_from_session(session)
-            if step_claim is not None and step_claim.network is not None:
+            if step_claim is not None:
                 step_net = _step_network.lease(step_claim.network, step_claim.profile)
                 env.update(_step_network.web_hosts_env(step_claim.network))
             if step_claim is not None:

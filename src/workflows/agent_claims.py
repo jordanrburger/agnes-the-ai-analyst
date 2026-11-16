@@ -75,7 +75,7 @@ class StepClaim:
     tool_constraints: dict[str, dict[str, Any]] = field(default_factory=dict)
     tool_forbidden: dict[str, list[str]] = field(default_factory=dict)
     loan: dict[str, Any] | None = None
-    network: tuple[str, ...] | None = None
+    network: tuple[str, ...] = ()
 
     def to_context(self) -> dict[str, Any]:
         return {
@@ -98,7 +98,7 @@ class StepClaim:
                 "tool_constraints": self.tool_constraints,
                 "tool_forbidden": self.tool_forbidden,
                 "loan": self.loan,
-                "network": None if self.network is None else list(self.network),
+                "network": list(self.network),
             },
         }
 
@@ -124,8 +124,8 @@ class StepClaim:
             forbidden = body.get("tool_forbidden") or {}
             if not isinstance(forbidden, dict):
                 return None
-            network = body.get("network")
-            if network is not None and (not isinstance(network, list) or not all(isinstance(h, str) for h in network)):
+            network = body.get("network") or []
+            if not isinstance(network, list) or not all(isinstance(h, str) for h in network):
                 return None
             return cls(
                 agent_id=agent_id,
@@ -146,7 +146,7 @@ class StepClaim:
                 tool_constraints=constraints,
                 tool_forbidden={str(k): [str(x) for x in v] for k, v in forbidden.items()},
                 loan=body.get("loan") if isinstance(body.get("loan"), dict) else None,
-                network=None if network is None else tuple(network),
+                network=tuple(network),
             )
         except (KeyError, TypeError, ValueError):
             return None
@@ -393,13 +393,6 @@ def narrow_to_current(claim: StepClaim) -> StepClaim:
     policy = get_execution_policy()
     current = load_effective_profile(claim.agent_id, strict=True) or {}
     stored = dict(claim.profile or {})
-    network = claim.network
-    if network is not None and not step_network.enabled():
-        if network:
-            raise StepClaimRevoked(CLAIM_RESTRICTED)
-        network = None
-    if network is None and stored.get("egress_allow"):
-        raise StepClaimRevoked(CLAIM_RESTRICTED)
     template = stored.get("sandbox_template")
     if template and template not in policy.allowed_templates:
         raise StepClaimRevoked(CLAIM_RESTRICTED)
@@ -412,9 +405,8 @@ def narrow_to_current(claim: StepClaim) -> StepClaim:
     for name in NUMERIC_LIMITS:
         values = [v for v in (stored.get(name), current.get(name), ceilings[name]) if v is not None]
         profile[name] = min(values)
-    if network is not None:
-        network = tuple(step_network.narrow_hosts(network, current))
-        profile["egress_allow"] = list(network)
+    network = tuple(step_network.narrow_hosts(claim.network, current))
+    profile["egress_allow"] = list(network)
     bound = Decimal(str(profile["run_budget_usd"]))
     if claim.bound_usd is not None:
         bound = min(bound, Decimal(claim.bound_usd))

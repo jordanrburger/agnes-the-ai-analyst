@@ -5,21 +5,13 @@ import time
 from collections.abc import Mapping
 from typing import Any
 
-SWITCH = "workflow_step_network"
 WEB_HOSTS_ENV = "AGNES_STEP_WEB_HOSTS"
 WEB_TOOL = "mcp__agnes__web_fetch"
 REFUSAL_CODE = "egress_refused"
 REFUSAL_MARK = "egress_refused:"
 DEFAULT_LEASE_MINUTES = 120
-
-
-def enabled() -> bool:
-    from app.switches import switch_value
-
-    try:
-        return bool(switch_value(SWITCH))
-    except Exception:
-        return False
+SIDECAR_PROBE = "agnes-chatsbx-readiness-probe"
+SIDECAR_TIMEOUT_SECONDS = 3.0
 
 
 def declared_hosts(step_profile: Mapping[str, Any] | None) -> list[str]:
@@ -44,3 +36,23 @@ def lease(hosts: list[str] | tuple[str, ...], profile: Mapping[str, Any] | None,
 
 def web_hosts_env(hosts: list[str] | tuple[str, ...]) -> dict[str, str]:
     return {WEB_HOSTS_ENV: json.dumps(list(hosts))} if hosts else {}
+
+
+def sidecar_state() -> str:
+    import httpx
+
+    from app.chat.sandbox_runner_client import SandboxRunnerClient
+
+    client = SandboxRunnerClient()
+    try:
+        response = httpx.get(
+            f"{client.base_url}/sandboxes/{SIDECAR_PROBE}/status",
+            headers={"X-Runner-Token": client.token},
+            timeout=SIDECAR_TIMEOUT_SECONDS,
+        )
+        body = response.json() if response.status_code == 200 else None
+    except (httpx.HTTPError, ValueError):
+        return "unreachable"
+    if not isinstance(body, dict):
+        return "unreachable"
+    return "ok" if body.get("step_network") is True else "unsupported"

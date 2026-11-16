@@ -37,6 +37,7 @@ def _artifacts_env(monkeypatch):
     monkeypatch.setenv("AGNES_ARTIFACTS_HOST", "hub.agnes.example.com")
     monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", "allow")
     monkeypatch.setattr(readiness_mod, "_sandbox_config", lambda: SimpleNamespace(provider="docker", docker_images={}))
+    monkeypatch.setattr(readiness_mod, "_step_network_state", lambda: "ok")
 
 
 @pytest.fixture
@@ -260,25 +261,20 @@ def test_step_profiles_that_cannot_be_enforced_are_rejected(monkeypatch):
     )
     run = readiness_mod._Run("a", datetime.now(UTC))
     readiness_mod._sandbox_checks(run, definition)
-    assert {c.code for c in run.checks if c.status == "red"} == {
-        "egress_not_enforced",
-        "template_unmapped",
-        "network_not_enforced",
-    }
+    assert {c.code for c in run.checks if c.status == "red"} == {"template_unmapped"}
     by_code = {c.code: c for c in run.checks if c.status == "red"}
     template = by_code["template_unmapped"]
     plain = template.public(admin=False)
     assert "'big'" not in plain["fix_text"] and plain["fix_link"] == "/workflows/a?designer=1"
     shown = template.public(admin=True)
     assert "'big'" in shown["fix_text"] and shown["fix_link"] == "/admin/server-config"
-    egress = by_code["egress_not_enforced"].public(admin=False)
-    assert egress["fix_actor"] == "owner" and egress["fix_link"] == "/workflows/a?designer=1"
-    assert by_code["network_not_enforced"].public(admin=True)["fix_actor"] == "operator"
 
-    definition["do"][0]["s"]["profile"] = {"egress_allow": []}
-    empty = readiness_mod._Run("a", datetime.now(UTC))
-    readiness_mod._sandbox_checks(empty, definition)
-    assert "egress_not_enforced" in {c.code for c in empty.checks}
+    monkeypatch.setattr(readiness_mod, "_step_network_state", lambda: "unsupported")
+    unconfined = readiness_mod._Run("a", datetime.now(UTC))
+    readiness_mod._sandbox_checks(unconfined, definition)
+    reds = {c.code: c for c in unconfined.checks if c.status == "red"}
+    assert set(reds) == {"template_unmapped", "step_network_unavailable"}
+    assert reds["step_network_unavailable"].public(admin=True)["fix_actor"] == "operator"
 
 
 def test_probes_are_bounded_and_an_unknown_answer_blocks_activation(world, monkeypatch):

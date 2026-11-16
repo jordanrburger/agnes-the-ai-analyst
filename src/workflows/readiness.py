@@ -205,6 +205,12 @@ def _describe_pair(pair: dict[str, Any], destination_title: str | None = None) -
     return f"{lead} {seen_value} may be shared {where[0]} {target_value}. {where[1]}"
 
 
+def _step_network_state() -> str:
+    from src.workflows import step_network
+
+    return step_network.sidecar_state()
+
+
 def _sandbox_config() -> Any | None:
     try:
         from app.chat.config import load_chat_config
@@ -1037,19 +1043,23 @@ def _sandbox_checks(run: _Run, definition: dict[str, Any]) -> None:
             f"agent steps need the docker chat provider to confine the session; this instance runs {provider!r}",
             path=f"do.{steps[0].name}.agent",
         )
-    from src.workflows import step_network
-
-    confined = step_network.enabled()
+    if provider == "docker":
+        state = _step_network_state()
+        if state != "ok":
+            reason = (
+                "did not answer"
+                if state == "unreachable"
+                else "is from an older release that cannot create a step's own network"
+            )
+            run.red(
+                "step_network_unavailable",
+                "each agent step runs in a network of its own that the apps-runner sidecar creates, and the "
+                f"sidecar {reason}, so the step cannot start",
+                path=f"do.{steps[0].name}.agent",
+            )
     for step in steps:
         path = f"do.{step.name}"
         profile = step.profile or {}
-        if "egress_allow" in profile and not confined:
-            run.red(
-                "egress_not_enforced",
-                "per-step network allow-lists are enforced only while per-step networks are on "
-                "(workflow_step_network); turn them on or remove egress_allow",
-                path=f"{path}.profile.egress_allow",
-            )
         template = profile.get("sandbox_template")
         if template:
             mapped = getattr(cfg, "docker_images", {}) if cfg is not None else {}
@@ -1065,19 +1075,8 @@ def _sandbox_checks(run: _Run, definition: dict[str, Any]) -> None:
                         run.artifact_id,
                     ),
                 )
-        if (
-            not confined
-            and (step.sandbox or {}).get("network") == "none"
-            and getattr(cfg, "docker_egress_mode", "none") == "open"
-        ):
-            run.red(
-                "network_not_enforced",
-                "sandbox.network none is not enforced while sandboxes have open internet access",
-                path=f"{path}.sandbox.network",
-            )
     if not any(
-        c.code in {"provider_cannot_confine", "egress_not_enforced", "template_unmapped", "network_not_enforced"}
-        for c in run.checks
+        c.code in {"provider_cannot_confine", "step_network_unavailable", "template_unmapped"} for c in run.checks
     ):
         run.ok("step_profiles_enforceable", "every step profile can be enforced")
 

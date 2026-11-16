@@ -117,8 +117,8 @@ What an agent step may and may not do:
   tables there need full dataset paths, and CTEs are not supported. It has no
   web tools either, but where your administrator has allowed it a step before
   it can read public pages from domains you name; see
-  [Web pages for workflow agents](/documentation/workflow-web). With per-step
-  networks on, a step can also list websites its agent may read itself; see
+  [Web pages for workflow agents](/documentation/workflow-web). A step can also
+  list websites its agent may read itself; see
   [Which websites an agent step may reach](#which-websites-an-agent-step-may-reach).
 - It costs at most the step's budget. Without its own `budget: {usd: …}` a step is bounded at 5 USD, which must fit the workflow's `budget.usd`; the readiness check is red when it does not. {{ brand }} sets that amount aside
   before the agent starts and settles it when the agent has finished; if a run is
@@ -143,8 +143,7 @@ What an agent step may and may not do:
 
 ## Which websites an agent step may reach
 
-Where your administrator has turned on per-step networks (`workflow_step_network`), each agent step runs in a
-sandbox with its own network. The network reaches {{ brand }} itself and nothing else, unless the step lists websites.
+Each agent step runs in a sandbox with its own network. The network reaches {{ brand }} itself and nothing else, unless the step lists websites.
 A step that lists websites can read pages from them with the `web_fetch` tool, and from nowhere else.
 
 ### List the websites of a step
