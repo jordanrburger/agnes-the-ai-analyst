@@ -6617,8 +6617,8 @@ thread_ref, data}`. A connector ignores a type it does not know.
 | `type` | `data` |
 |---|---|
 | `comment.created` | `{comment_id, body, author: {kind, name, agnes_user_id}, files, created_at, automated}`; `kind` is `reporter`, `participant`, `staff` or `support`, `files` a count, `automated` true for an automated answer |
-| `status.changed` | `{from, to, note}`; `note` is the resolution note when `to` is `resolved` |
-| `responder.changed` | `{responder: {id, name, kind}}` |
+| `status.changed` | `{from, to, note, by}`; when `to` is `resolved`, `note` is the resolution note and `by` who resolved it, both read when served. `by` is `{name, kind}` or null: `kind` is `staff` (an Agnes user), `support` (the support tracker; `name` is the person it sent, else the tracker's name), `reporter` or `participant` (their reply to an automated answer resolved it); null when nothing acted, as in an automatic resolve, and once the report has been reopened |
+| `responder.changed` | `{responder: {id, name, kind}, move}`; `move` is the move's kind in the responder history, for example `triage`, `reassign`, `decline`, `withdraw` or `answer_routed` |
 | `thread.requested` | `{title, body, reporter: {name}}`, with `thread_ref` null: open a thread for a report filed here, sent only to a connector with `opens_threads` |
 | `answer.requested` | `{title, body, reporter: {name}, responder: {id, name, kind}, answer_by}`, with `thread_ref` this connector's thread or null: answer with `POST /answer` by `answer_by`; sent only to the answer-first connector, served while the report waits for that answer, and needs no ack |
 
