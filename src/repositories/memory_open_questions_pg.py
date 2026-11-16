@@ -149,6 +149,17 @@ class MemoryOpenQuestionsPgRepository:
             return dict(row._mapping) if row else None
 
     @contextmanager
+    def question_lock(self, question_id: str) -> Iterator[None]:
+        key = {"key": f"open-question:{question_id}"}
+        with self._engine.connect() as conn:
+            conn.execute(sa.text("SELECT pg_advisory_lock(hashtext(:key))"), key)
+            try:
+                yield
+            finally:
+                conn.execute(sa.text("SELECT pg_advisory_unlock(hashtext(:key))"), key)
+                conn.commit()
+
+    @contextmanager
     def _conn(self, conn: Connection | None) -> Iterator[Connection]:
         if conn is not None:
             yield conn

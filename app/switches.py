@@ -2400,7 +2400,7 @@ SWITCHES: tuple[Switch, ...] = (
             "outside their memory domains or one meant for a team they are not in. An answer becomes a taught "
             "signal and goes through proposal, check and approval; Not me stops that question for them. Each "
             "person can turn offers off in Settings, Memory. Loop health counts offers, answers and Not me. "
-            "Needs `corporate_memory_v2` on. Postgres-only. Makes no LLM calls. Off: no offers are made."
+            "Needs `corporate_memory_v2` and `chat_user_memory` on, since the setting lives on the Memory page. Postgres-only. Makes no LLM calls. Off: no offers are made."
         ),
     ),
     Switch(

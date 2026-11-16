@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { ApiError } from '../../api/errors'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
+import { LeaveGuard } from '../../patterns/leaveGuard'
 import type { ChatApi, QuestionOffer } from './api'
 import { questionOfferKey } from './useQuestionOffer'
 
@@ -102,6 +103,9 @@ export const QuestionOfferCard = ({
       variant="assistant"
       avatar={<AgentAvatar seed={seed} size={24} kind="default" />}
     >
+      <LeaveGuard
+        dirty={settled === null && answering && draft.trim() !== '' && !answer.isSuccess}
+      />
       <section aria-label="A question colleagues asked" className="tw:flex tw:flex-col tw:gap-3">
         <p className="tw:m-0">
           {QUESTION_OFFER_COPY.lead} <em>{offer.question}</em> {QUESTION_OFFER_COPY.ask}

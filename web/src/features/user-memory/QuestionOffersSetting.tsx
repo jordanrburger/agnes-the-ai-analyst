@@ -1,6 +1,7 @@
-import { Switch } from '@keboola/design'
+import { Button, Switch } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { SettingRow } from '../../patterns/SettingRow'
+import { StateView } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { SectionCard } from '../../patterns/SectionCard'
 import type { userMemoryApi } from './api'
@@ -31,6 +32,20 @@ export const QuestionOffersSetting = ({
     },
     onError: (e: Error) => toast(failureText(e), 'error'),
   })
+  if (current.isError)
+    return (
+      <SectionCard id="questions" title="Questions from colleagues">
+        <StateView
+          state="failed"
+          message="Couldn't load this setting."
+          action={
+            <Button size="small" variant="secondary" onClick={() => void current.refetch()}>
+              Try again
+            </Button>
+          }
+        />
+      </SectionCard>
+    )
   if (current.data === null || current.data === undefined) return null
   return (
     <SectionCard id="questions" title="Questions from colleagues">

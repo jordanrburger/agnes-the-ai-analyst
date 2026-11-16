@@ -1253,9 +1253,12 @@ class TestMemoryQuestionOffersSmoke:
         c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
         pref = "/api/me/preferences/question-offers"
         assert c.get(pref, headers=h).status_code == 404
+        from app.api import memory_question_offers
+
         real = switches.switch_value
         on = {"corporate_memory_v2", "memory_question_offers"}
         monkeypatch.setattr(switches, "switch_value", lambda name: name in on or real(name))
+        monkeypatch.setattr(memory_question_offers, "offers_on", lambda: True)
         responses = [
             c.get(pref, headers=h),
             c.put(pref, json={"question_offers": False}, headers=h),
@@ -1266,6 +1269,7 @@ class TestMemoryQuestionOffersSmoke:
             assert [r.status_code for r in responses] == [501] * 4, [r.text for r in responses]
             return
         assert [r.status_code for r in responses] == [200, 200, 404, 404], [r.text for r in responses]
+        assert [r.json()["detail"]["error"] for r in responses[2:]] == ["ask_not_found"] * 2
         assert responses[0].json() == {"question_offers": True}
         assert c.get(pref, headers=h).json() == {"question_offers": False}
         assert c.get("/api/chat/nope/question-offer", headers=h).status_code in (403, 404)

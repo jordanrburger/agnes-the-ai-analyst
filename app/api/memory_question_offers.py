@@ -107,10 +107,12 @@ def _interactive(session: Any) -> bool:
 def _finished_turn_text(repo: Any, session_id: str, turn_id: str) -> str | None:
     from app.chat.artifact_selection import question_of
 
-    messages = repo.list_messages(session_id, limit=500)
-    if not messages or messages[-1].role != "assistant" or messages[-1].turn_id != turn_id:
+    if repo.latest_turn_id(session_id) != turn_id:
         return None
-    asked = next((m for m in reversed(messages) if m.role == "user" and m.turn_id == turn_id), None)
+    messages = repo.list_messages_for_turn(session_id, turn_id)
+    if not messages or messages[-1].role != "assistant":
+        return None
+    asked = next((m for m in messages if m.role == "user"), None)
     return question_of(asked.content) if asked is not None and asked.content else None
 
 
@@ -129,7 +131,7 @@ def get_question_offer(
     was. Needs `memory_question_offers` on (`404 question_offers_disabled` otherwise)."""
     _require_on()
     _own_session(request, chat_id, user)
-    return _out(offer_for_chat(chat_id))
+    return _out(offer_for_chat(chat_id, user))
 
 
 @router.post("/api/chat/{chat_id}/question-offer", response_model=QuestionOfferEnvelope)
@@ -156,7 +158,7 @@ def make_question_offer(
         return QuestionOfferEnvelope()
     text = _finished_turn_text(repo, chat_id, body.turn_id)
     if text is None:
-        return _out(offer_for_chat(chat_id))
+        return _out(offer_for_chat(chat_id, user))
     offer = offer_after_turn(user, chat_id=chat_id, turn_id=body.turn_id, text=text)
     made = offer is not None and offer.turn_id == body.turn_id and offer.outcome is None
     log_safe(
@@ -179,7 +181,7 @@ def answer_question_offer(
     `409 question_decided` when someone else answered the question first."""
     _require_on()
     try:
-        offer = answer_ask(ask_id, user_id=str(user["id"]), answer=body.answer)
+        offer = answer_ask(ask_id, user=user, answer=body.answer)
     except OpenQuestionError as exc:
         raise _error(exc) from exc
     log_safe(

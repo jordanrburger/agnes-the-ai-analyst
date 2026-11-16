@@ -15,6 +15,7 @@ from src.corporate_memory.open_questions import (
     OpenQuestion,
     OpenQuestionError,
     answer_open_question,
+    find_open_question,
     open_groups,
 )
 from src.corporate_memory.retrieval import Embedder, lexical_score
@@ -50,11 +51,15 @@ class Offer:
 def offers_on() -> bool:
     from app.switches import switch_value
 
-    return bool(switch_value("corporate_memory_v2")) and bool(switch_value(SWITCH))
+    from app.chat.user_memory import chat_user_memory_available
+
+    return bool(switch_value("corporate_memory_v2")) and bool(switch_value(SWITCH)) and chat_user_memory_available()
 
 
-def wants_offers(user_id: str) -> bool:
-    return bool(user_preferences_repo().get_question_offers(user_id))
+def wants_offers(user: Mapping[str, Any]) -> bool:
+    from app.chat.user_memory import user_memory_page_visible
+
+    return user_memory_page_visible(dict(user)) and bool(user_preferences_repo().get_question_offers(str(user["id"])))
 
 
 def _directory() -> Directory:
@@ -212,9 +217,27 @@ def _offer(row: Mapping[str, Any]) -> Offer:
     )
 
 
-def offer_for_chat(chat_id: str) -> Offer | None:
-    row = memory_question_asks_repo().for_chat(chat_id)
-    return _offer(row) if row else None
+def still_meant_for(user: Mapping[str, Any], question_id: str) -> bool:
+    try:
+        question = find_open_question(question_id)
+    except OpenQuestionError:
+        return False
+    subjects = [wording.subject for wording in question.wordings] or [question.subject]
+    return blocked_by(subjects, load_people()) is None and reaches(
+        question, str(user["id"]), domain_ids=_domain_ids(user), directory=_directory()
+    )
+
+
+def _visible(row: Mapping[str, Any] | None, user: Mapping[str, Any]) -> Offer | None:
+    if row is None:
+        return None
+    if row["outcome"] is None and not still_meant_for(user, str(row["question_id"])):
+        return None
+    return _offer(row)
+
+
+def offer_for_chat(chat_id: str, user: Mapping[str, Any]) -> Offer | None:
+    return _visible(memory_question_asks_repo().for_chat(chat_id), user)
 
 
 def _topic_ids(chat_id: str) -> frozenset[str]:
@@ -233,9 +256,9 @@ def offer_after_turn(
 ) -> Offer | None:
     existing = memory_question_asks_repo().for_chat(chat_id)
     if existing is not None:
-        return _offer(existing)
+        return _visible(existing, user)
     user_id = str(user["id"])
-    if not wants_offers(user_id):
+    if not wants_offers(user):
         return None
     candidates = eligible_for(user, now=now)
     if not candidates:
@@ -255,8 +278,7 @@ def offer_after_turn(
         match=how,
     )
     if row is None:
-        existing = memory_question_asks_repo().for_chat(chat_id)
-        return _offer(existing) if existing else None
+        return _visible(memory_question_asks_repo().for_chat(chat_id), user)
     return _offer(row)
 
 
@@ -269,10 +291,13 @@ def _own_open_ask(ask_id: str, user_id: str) -> dict[str, Any]:
     return row
 
 
-def answer_ask(ask_id: str, *, user_id: str, answer: str) -> Offer:
+def answer_ask(ask_id: str, *, user: Mapping[str, Any], answer: str) -> Offer:
     if len(answer or "") > ANSWER_MAX:
         raise OpenQuestionError("answer_too_long", 422)
+    user_id = str(user["id"])
     row = _own_open_ask(ask_id, user_id)
+    if not still_meant_for(user, str(row["question_id"])):
+        raise OpenQuestionError("ask_not_found", 404)
     question = answer_open_question(str(row["question_id"]), answer=answer, actor_id=user_id)
     settled = memory_question_asks_repo().settle(
         ask_id, user_id=user_id, outcome=OUTCOME_ANSWERED, answer_signal_id=question.answer_signal_id
