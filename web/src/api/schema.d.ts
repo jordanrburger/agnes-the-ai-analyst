@@ -17263,6 +17263,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/render-jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["create_render_job_api_render_jobs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/render-jobs/{job_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_render_job_api_render_jobs__job_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/render-jobs/{job_id}/screenshots/{idx}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_render_screenshot_api_render_jobs__job_id__screenshots__idx__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/scripts": {
         parameters: {
             query?: never;
@@ -22121,6 +22169,38 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["create_from_conversation_api_v1_conversational_agents_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/conversational-agents/{agent_id}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["undo_agent_creation_api_v1_conversational_agents__agent_id__undo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/conversational-agents/{agent_id}/undo-in-chat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["undo_agent_creation_in_chat_api_v1_conversational_agents__agent_id__undo_in_chat_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -32185,6 +32265,10 @@ export interface components {
             template_entity_id?: string | null;
             tone?: string | null;
         };
+        ConversationalAgentUndoOut: {
+            agent_id: string;
+            undone: boolean;
+        };
         CookieIn: {
             domain?: string | null;
             expirationDate?: number | null;
@@ -42234,6 +42318,12 @@ export interface components {
         RenameSessionBody: {
             title: string;
         };
+        RenderConfigOut: {
+            color_scheme: string;
+            full_page: boolean;
+            viewports?: components["schemas"]["RenderViewportShapeOut"][];
+            wait_ms: number;
+        };
         RenderDryRun: {
             connectors: string[];
             connectors_found: number;
@@ -42241,6 +42331,67 @@ export interface components {
             ok: boolean;
             scaffolding_source: string;
             warnings: string[];
+        };
+        RenderFailedRequestOut: {
+            error?: string | null;
+            status?: number | null;
+            url: string;
+        };
+        RenderJobCreate: {
+            artifact_id?: string | null;
+            color_scheme?: ("light" | "dark") | null;
+            full_page: boolean;
+            url?: string | null;
+            version?: number | null;
+            viewports?: string[] | null;
+            wait_ms?: number | null;
+        };
+        RenderJobOut: {
+            config: components["schemas"]["RenderConfigOut"];
+            created_at?: string | null;
+            error?: string | null;
+            expires_at?: string | null;
+            finished_at?: string | null;
+            id: string;
+            notice: string;
+            outcome?: ("rendered" | "errors_found") | null;
+            started_at?: string | null;
+            status: "queued" | "running" | "done" | "failed" | "cancelled";
+            target: components["schemas"]["RenderTargetOut"];
+            viewports?: components["schemas"]["RenderViewportOut"][];
+        };
+        RenderScreenshotOut: {
+            bytes: number;
+            sha256: string;
+            url: string;
+        };
+        RenderTargetOut: {
+            artifact_id?: string | null;
+            kind: "url" | "artifact";
+            url?: string | null;
+            version?: number | null;
+            version_sha256?: string | null;
+        };
+        RenderViewportOut: {
+            console_errors?: string[];
+            failed_requests?: components["schemas"]["RenderFailedRequestOut"][];
+            final_url?: string | null;
+            height: number;
+            horizontal_overflow: boolean;
+            http_status?: number | null;
+            label: string;
+            page_errors?: string[];
+            ready: boolean;
+            screenshot?: components["schemas"]["RenderScreenshotOut"] | null;
+            skipped?: string | null;
+            text_chars: number;
+            timed_out: boolean;
+            width: number;
+        };
+        RenderViewportShapeOut: {
+            height: number;
+            label: string;
+            width: number;
         };
         ReplyCreate: {
             body: string;
@@ -44228,10 +44379,12 @@ export interface components {
             interval_minutes: number | null;
             last_analyst_run: string | null;
             last_failure: components["schemas"]["FacetsFailure"] | null;
+            last_skip_at?: string | null;
             max_concurrent: number | null;
             max_conversations_per_run: number | null;
             model: string;
             oldest_waiting_at?: string | null;
+            skipped_unchanged_7d?: number | null;
             waiting_count?: number | null;
         };
         SessionAnalysisSummary: {
@@ -106784,6 +106937,138 @@ export interface operations {
             };
         };
     };
+    create_render_job_api_render_jobs_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RenderJobCreate"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RenderJobOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_render_job_api_render_jobs__job_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RenderJobOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_render_screenshot_api_render_jobs__job_id__screenshots__idx__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                job_id: string;
+                idx: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": unknown;
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_scripts_api_scripts_get: {
         parameters: {
             query?: never;
@@ -122924,6 +123209,92 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConversationalAgentOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    undo_agent_creation_api_v1_conversational_agents__agent_id__undo_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationalAgentUndoOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    undo_agent_creation_in_chat_api_v1_conversational_agents__agent_id__undo_in_chat_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationalAgentUndoOut"];
                 };
             };
             401: {

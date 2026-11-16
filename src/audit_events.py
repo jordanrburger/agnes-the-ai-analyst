@@ -5452,6 +5452,16 @@ CATALOG: dict[str, AuditEvent] = {
         "An admin read one service account's detail: its owner group, groups, rights and tokens.",
     ),
     "computer.create": AuditEvent("computer.create", "mutation", "A computer was created for a person."),
+    "render.request": AuditEvent(
+        "render.request",
+        "mutation",
+        "A person or agent queued a headless-browser render of a URL or an artifact version.",
+    ),
+    "render.evidence.read": AuditEvent(
+        "render.evidence.read",
+        "read",
+        "The caller downloaded a screenshot from one of their own render jobs.",
+    ),
     "computer.start": AuditEvent("computer.start", "mutation", "A computer was started."),
     "computer.hibernate": AuditEvent("computer.hibernate", "mutation", "A computer was hibernated."),
     "computer.reset": AuditEvent(

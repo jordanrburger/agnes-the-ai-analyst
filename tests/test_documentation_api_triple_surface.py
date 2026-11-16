@@ -52,6 +52,9 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/documentation": ("docs list", "documentation_search"),
     "/api/documentation/api-reference": ("docs api", "documentation_api"),
     "/api/documentation/{slug}": ("docs show", "documentation_get"),
+    "/api/render-jobs": ("render", "artifact_render"),
+    "/api/render-jobs/{job_id}": ("render", "artifact_render"),
+    "/api/render-jobs/{job_id}/screenshots/{idx}": ("render", "artifact_render"),
     "/api/directory/person": ("directory person", "directory_person"),
     "/api/directory/unit": ("directory unit", "directory_unit"),
     "/api/me/memory/notes": ("memory notes add", "remember"),
@@ -3763,6 +3766,15 @@ _EXEMPT: dict[str, str] = {
         "credential and a verified human message, which a terminal never holds, so it has no CLI verb; the "
         "same call is the `create_agent_from_conversation` MCP tool, and a person creates an agent from the "
         "CLI with `agnes agent create` (`POST /api/v1/agents`)"
+    ),
+    "/api/v1/conversational-agents/{agent_id}/undo": (
+        "takes back a creation from the owner's browser, on the created-agent card in chat; a terminal has no "
+        "card, and a person deletes an agent from the CLI with `agnes agent delete` (`DELETE /api/v1/agents/{agent_id}`)"
+    ),
+    "/api/v1/conversational-agents/{agent_id}/undo-in-chat": (
+        "takes back a creation in the person's live chat turn: it needs that turn's session-scoped credential and "
+        "a verified human message, which a terminal never holds, so it has no CLI verb; the same call is the "
+        "`agent_creation_undo` MCP tool, and a person deletes an agent from the CLI with `agnes agent delete`"
     ),
     "/api/v1/chat-channels": _CHAT_CHANNEL_REASON,
     "/api/v1/chat-channels/rail": _CHAT_CHANNEL_REASON,
