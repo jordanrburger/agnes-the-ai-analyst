@@ -7193,33 +7193,42 @@ bound to `html_sha256` work unchanged. Pages other than the home page are not co
   behaviour script. `<agnes-chart data="name" x=... y=... type=...>` draws from the dataset through the kit, which
   reads `data` instead of `query`; the compiler adds an accessible data table after each chart (inside a table or KPI
   component, as its fallback content). The reading representation agents get (`source.md`, `agent_text`, the
-  Markdown export) is derived by the server from the content, the generated tables and the datasets; a composed
-  version has no author companion.
+  Markdown export) is derived by the server from the content, the generated tables and the datasets (compact JSON,
+  at most 100,000 characters per dataset, then the first rows that fit and a note to read the part); a composed
+  version has no author companion, and a reading Markdown over `max_html_bytes` is refused naming the content and
+  the datasets. Content nests at most 200 elements deep (`422 content_grammar`), also after an edit.
 - **Storage.** Each part is a blob at `artifacts/{id}/parts/{sha256}`, shared by every version of the artifact that
   uses the same bytes (a hash grants no access: the reader serves only the compiled page). `artifact_parts` records
   each blob with its role and size; `artifact_version_parts` records the manifest of every version (the manifest is
   itself a part: part hashes, design provenance, compiler and the compiled page's hash). Both tables are Postgres
-  only (`0569_artifact_composed_parts`). The parts are written inside the version's finalize transaction, after the
-  page and `source.md` were uploaded under the reservation: each part takes an advisory lock on (artifact, hash),
-  inserts its row or refreshes `claimed_at`, uploads only when the row is new, and the manifest rows land in the same
-  commit, so a version and its parts become visible together. A failed finalize rolls the rows back and removes the
-  blobs it uploaded, unless another publish recorded the same part meanwhile. The reconcile pass collects parts no
-  retained version references once they are older than the grace window, under the same lock, so a part a publish
-  is reusing is never deleted under it; deleting a version or the retention cap frees its parts this way, and purging
-  the artifact queues them on the deletion outbox. The export carries each version's parts under
-  `.agnes/history/home/v<n>/parts/` (`files.parts`), and an import records them again when they still compile to the
-  archived page; otherwise the imported version is a plain HTML page with its reading Markdown.
+  only (`0569_artifact_composed_parts`). Part blobs are uploaded before the publish reserves its version, each only
+  when the store does not have it yet. The finalize transaction then takes an advisory lock on (artifact, hash) per
+  part, inserts its row or refreshes `claimed_at`, checks again that the blob is in the store (restoring it in the
+  rare case the reconcile pass removed it after the first check) and records the manifest rows in the same commit,
+  so a version and its parts become visible together. A publish that fails settles exactly the reservation it made
+  (by its publish token, only while still reserved) and removes the part blobs it uploaded that no row references.
+  The reconcile pass collects parts no retained version references once they are older than the grace window,
+  under the same lock, deleting the row before the blob, so a failed blob delete keeps both and a failed commit
+  leaves a row whose blob the next publish that reuses it restores; deleting a version or the retention cap frees
+  its parts this way, and purging the artifact queues them on the deletion outbox. The export carries each version's
+  parts under `.agnes/history/home/v<n>/parts/` (`files.parts`). An import parses the parts with the same grammar,
+  compiles them and records them only when the compiled page is byte for byte the archived page; otherwise the
+  imported version is a plain HTML page with its reading Markdown, so an archive cannot attach parts that do not
+  describe the page readers get.
 - **Limits.** One part at most `artifacts.limits.max_composed_part_bytes` (5 MiB), all parts of a version at most
   `max_composed_total_bytes` (30 MiB), both read per call; the compiled page is still held to `max_html_bytes`.
 - **Create and update.** `POST /api/artifacts` and `POST /api/artifacts/{id}/versions` take `parts` instead of
   `html`/`markdown` (with `html`, `markdown`, `markdown_source`, `design_system` or `starter` alongside it is
-  `400 invalid_content`); the answer carries `composed` with the hash of every part. CLI `--parts parts.json`, MCP
-  `parts`.
+  `400 invalid_content`); the answer carries `composed` with the hash of every part. An update checks the edit
+  authority before it compiles anything. CLI `--parts parts.json`, MCP `parts`.
 - **Outline and part read.** `GET .../versions/{n}/outline` answers `kind: "composed"` for a composed version: its
-  blocks (id, tag, parent, depth, text preview), datasets (name, hash, size, columns, rows), the design, behaviour
-  and content hashes and the look lock. `GET .../versions/{n}/parts/{part}` (`design`, `behaviour`, `content`,
-  `data` with `?name=`, `manifest`; CLI `agnes artifact part`, MCP `artifact_part_read`) returns one part. Both are
-  for any reader and charged like a content read: datasets are part of the artifact and every reader can read them.
+  blocks (id, tag, parent, depth, text preview) paged in `data` with `has_more` and `next_cursor` like the spans,
+  `total_blocks`, datasets (name, hash, size, columns, rows), the design, behaviour and content hashes and the look
+  lock. `GET .../versions/{n}/parts/{part}` (`design`, `behaviour`, `content`, `data` with `?name=`, `manifest`; CLI
+  `agnes artifact part`, MCP `artifact_part_read`) returns one part as `text` (JSON parts as compact JSON), paged by
+  `offset` and `limit` (default 100,000, at most 200,000 characters) with `total_chars` and `next_offset`. The MCP
+  tools fence the part text and every outline preview as untrusted author content. Both are for any reader and
+  charged like a content read: datasets are part of the artifact and every reader can read them.
 - **Edits.** `POST .../edits` on a composed `from_version` applies the operations in order to its parts:
   `replace_text {old, new}` (text in content, exactly once; span ids are for single HTML pages),
   `set_text {block_id, text}` (a block that holds no other blocks), `insert_block {html, after?|before?}` (one or
@@ -7231,7 +7240,8 @@ bound to `html_sha256` work unchanged. Pages other than the home page are not co
   and may come with no operations. It is refused with `422 take_incompatible`, listing them, when the taken script
   or CSS names a block id the content does not have (`getElementById`, `querySelector("#...")`, `#id` selectors), the
   taken script reads a dataset that is missing or whose columns differ from those in version N, or names a component
-  the content does not use; CSS selectors other than ids and classes are not checked, and classes the content uses
+  the content does not use. The check reads the design and script as they are after the edit's operations, so a
+  `patch_part` in the same edit can adapt a taken part. CSS selectors other than ids and classes are not checked, and classes the content uses
   that the taken design defines no rule for come back as `warnings`. Block, data and part operations, and `take`, on
   a single HTML page answer `409 not_composed` / `409 take_not_composed`. Concurrency, idempotency, authority and
   the inheritance from the newest version are those of every artifact edit. A content-grant agent may change words,
@@ -7242,8 +7252,10 @@ bound to `html_sha256` work unchanged. Pages other than the home page are not co
   `from_version` is not the newest version, `against_base` (design and behaviour compared with the newest version).
   `markup_unchanged` is true only when design, behaviour and structure all are. It speaks about parts, not the look.
 - **Look lock.** `PUT /api/artifacts/{id}/look-lock {locked}` (owner only; CLI `agnes artifact lock [--unlock]`,
-  MCP `artifact_lock`, audited `artifact.look_lock.set`) stores the design and behaviour hashes of the newest version
-  in `artifact_look_locks` (`409 not_composed` when it is not composed). While it is set, `_write_version` checks
+  MCP `artifact_lock`, audited `artifact.look_lock.set`) stores the design and behaviour hashes of the version readers
+  see, the head (pinned or latest), in `artifact_look_locks` (`409 not_composed` when it is not composed). Pinning the
+  head to a version with other design or behaviour parts (`PUT .../head`), or deleting the head so that an older such
+  version becomes the head, answers `409 look_locked` too. While it is set, `_write_version` checks
   inside the finalize transaction, with the artifact row locked, that the version being published is composed with
   exactly those two hashes: a `patch_part`, a `take` or a `from_version` with another design or script, an update
   with other parts, and an update with a whole HTML page or Markdown all answer `409 look_locked` and publish nothing.

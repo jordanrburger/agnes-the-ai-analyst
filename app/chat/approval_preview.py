@@ -161,6 +161,7 @@ PREVIEWED_ARGUMENTS: dict[str, frozenset[str]] = {
             "html",
             "markdown",
             "markdown_source",
+            "parts",
             "title",
             "note",
             "design_system",

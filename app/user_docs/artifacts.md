@@ -1236,9 +1236,10 @@ The receipt lists every part with its fingerprint before and after and says whet
 and the structure of the text stayed the same, and which datasets changed. It speaks about the parts, not
 about how the page looks: open the new version to see it.
 
-**Lock the look.** The owner can lock the design and the script of a composed artifact with
+**Lock the look.** The owner can lock the design and the script of the version readers see with
 `agnes artifact lock <id>` (`--unlock` to remove it). While it is locked, anything that would change them is
-refused, from anyone and any tool, including a whole new page; text and numbers can still change. The lock
+refused, from anyone and any tool, including a whole new page or showing readers an older version with another
+look; text and numbers can still change. The lock
 does not freeze how the page looks: longer text or new numbers can still change it.
 
 ## Decisions

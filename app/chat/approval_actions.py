@@ -1448,14 +1448,16 @@ def _create(ctx: _Ctx) -> None:
     html, markdown = ctx.get("html"), ctx.get("markdown")
     source = ctx.get("markdown_source")
     parts = ctx.get("parts")
+    compiled: dict = {}
     if isinstance(parts, dict):
-        _composed_facts(ctx, parts)
+        compiled = _composed_facts(ctx, parts, title)
+        source = compiled.get("markdown_source")
     if isinstance(markdown, str) and markdown:
         body, fmt = markdown, "markdown"
     elif isinstance(html, str) and html:
         body, fmt = html, "html"
-    elif isinstance(parts, dict) and isinstance(parts.get("content"), str) and parts["content"]:
-        body, fmt = parts["content"], "html"
+    elif compiled.get("html"):
+        body, fmt = compiled["html"], "html"
     else:
         body, fmt = None, None
     if body is not None and fmt is not None:
@@ -1470,16 +1472,24 @@ def _create(ctx: _Ctx) -> None:
         ctx.warn("Anyone with the link will be able to open it, without signing in.")
 
 
-def _composed_facts(ctx: _Ctx, parts: dict) -> None:
+def _composed_facts(ctx: _Ctx, parts: dict, title: str | None) -> dict:
+    from app.chat import approval_preview as ap
+
     design = parts.get("design") if isinstance(parts.get("design"), dict) else {}
-    ctx.fact("Composed from parts", "design, behaviour, content and data")
+    ctx.fact("Composed from parts", "design, behaviour, content and data; the page below is compiled from them")
     ctx.fact("Design system", _str(design.get("system")))
+    css = design.get("css")
+    ctx.fact("Design CSS", _raw(css) if isinstance(css, str) and css else "none")
     behaviour = parts.get("behaviour")
-    ctx.fact("Page script", f"{len(behaviour)} characters" if isinstance(behaviour, str) and behaviour else "none")
+    ctx.fact("Page script", _raw(behaviour) if isinstance(behaviour, str) and behaviour else "none")
     data = parts.get("data") if isinstance(parts.get("data"), dict) else {}
     if data:
         ctx.fact("Datasets", _names([str(name) for name in data]))
         ctx.warn("Every reader of the artifact can read its datasets, like its text.")
+    compiled, refusals = ap._composed_payload(parts, title, None)
+    for refusal in refusals:
+        ctx.refuse(refusal)
+    return compiled
 
 
 def _admin_transfer(ctx: _Ctx) -> None:
@@ -1907,10 +1917,8 @@ def _artifact_edit(ctx: _Ctx) -> None:
     elif not taken:
         ctx.refuse("supply the changes to make")
     if taken:
-        ctx.fact(
-            "Takes parts from",
-            ", ".join(f"{_raw(role)} from version {_raw(number)}" for role, number in sorted(taken.items())),
-        )
+        for role, number in sorted(taken.items()):
+            ctx.fact(f"Takes the {_raw(role)} part from", _taken_label(ctx, role, number))
     ctx.get("idempotency_key")
     base = _int(ctx.get("base_version"))
     ctx.fact("Based on version", str(base) if base is not None else None)
@@ -1923,6 +1931,21 @@ def _artifact_edit(ctx: _Ctx) -> None:
         "On a single HTML page only the matched text changes; on a composed page only the named parts change, "
         "and the receipt lists their hashes. How the page looks is not checked. A stale base version is refused."
     )
+
+
+def _taken_label(ctx: _Ctx, role: Any, number: Any) -> str:
+    label = f"version {_raw(number)}"
+    if not ctx.artifact or not isinstance(number, int) or isinstance(number, bool):
+        return label
+    try:
+        from src.repositories import artifact_parts_repo
+
+        rows = artifact_parts_repo().version_parts(str(ctx.artifact["id"]), number)
+    except Exception:
+        logger.debug("action approval preview: parts of the taken version unavailable", exc_info=True)
+        return label
+    sha = next((row["sha256"] for row in rows if row["role"] == role), None)
+    return f"{label} (sha256 {sha})" if sha else f"{label}, which is not a composed version"
 
 
 def _artifact_lock(ctx: _Ctx) -> None:

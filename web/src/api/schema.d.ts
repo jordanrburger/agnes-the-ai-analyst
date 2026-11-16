@@ -31521,14 +31521,17 @@ export interface components {
         };
         ComposedOutline: {
             artifact_id: string;
-            blocks: components["schemas"]["OutlineBlock-Output"][];
+            data: components["schemas"]["OutlineBlock-Output"][];
             datasets: components["schemas"]["OutlineDataset"][];
             design_system?: string | null;
+            has_more: boolean;
             html_sha256?: string | null;
             kind: "composed";
             look_lock: components["schemas"]["LookLock"];
             manifest_sha256: string;
+            next_cursor?: string | null;
             parts: components["schemas"]["OutlinePart"][];
+            total_blocks: number;
             version: number;
         };
         ComposerMemory: {
@@ -40971,9 +40974,12 @@ export interface components {
             artifact_id: string;
             media_type: string;
             name?: string | null;
+            next_offset?: number | null;
+            offset: number;
             part: "design" | "behaviour" | "content" | "data" | "manifest";
             sha256: string;
-            value: unknown;
+            text: string;
+            total_chars: number;
             version: number;
         };
         PassthroughInstructionsDTO: {
@@ -83865,6 +83871,8 @@ export interface operations {
         parameters: {
             query?: {
                 name?: string | null;
+                offset?: number;
+                limit?: number;
             };
             header?: {
                 authorization?: string | null;

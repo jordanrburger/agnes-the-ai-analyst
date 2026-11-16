@@ -39831,11 +39831,11 @@
             "title": "Artifact Id",
             "type": "string"
           },
-          "blocks": {
+          "data": {
             "items": {
               "$ref": "#/components/schemas/OutlineBlock-Output"
             },
-            "title": "Blocks",
+            "title": "Data",
             "type": "array"
           },
           "datasets": {
@@ -39855,6 +39855,10 @@
               }
             ],
             "title": "Design System"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
           },
           "html_sha256": {
             "anyOf": [
@@ -39879,12 +39883,27 @@
             "title": "Manifest Sha256",
             "type": "string"
           },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
           "parts": {
             "items": {
               "$ref": "#/components/schemas/OutlinePart"
             },
             "title": "Parts",
             "type": "array"
+          },
+          "total_blocks": {
+            "title": "Total Blocks",
+            "type": "integer"
           },
           "version": {
             "title": "Version",
@@ -39897,9 +39916,11 @@
           "kind",
           "manifest_sha256",
           "parts",
-          "blocks",
           "datasets",
-          "look_lock"
+          "look_lock",
+          "total_blocks",
+          "data",
+          "has_more"
         ],
         "title": "ComposedOutline",
         "type": "object"
@@ -102900,6 +102921,21 @@
             ],
             "title": "Name"
           },
+          "next_offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Offset"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
           "part": {
             "enum": [
               "design",
@@ -102915,8 +102951,13 @@
             "title": "Sha256",
             "type": "string"
           },
-          "value": {
-            "title": "Value"
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "total_chars": {
+            "title": "Total Chars",
+            "type": "integer"
           },
           "version": {
             "title": "Version",
@@ -102929,7 +102970,9 @@
           "part",
           "sha256",
           "media_type",
-          "value"
+          "total_chars",
+          "offset",
+          "text"
         ],
         "title": "PartRead",
         "type": "object"
@@ -210140,7 +210183,7 @@
     },
     "/api/artifacts/{artifact_id}/look-lock": {
       "put": {
-        "description": "Lock or unlock the look of a composed artifact; the owner only.\n\n`{\"locked\": true}` stores the hashes of the design and behaviour parts of the newest version; from then on\nevery publish of this artifact whose design or behaviour part differs (an edit with `patch_part`, `take` or\na `from_version` with another design, an update with parts, an update with a whole HTML page or Markdown) is\nrefused with `409 look_locked` until the owner sends `{\"locked\": false}`. Text and data edits keep working.\nThe lock covers the two parts, not how the page looks. A newest version that is not composed answers\n`409 not_composed`. Answers `404 artifact_content_and_design_separation_disabled` while the switch is off.",
+        "description": "Lock or unlock the look of a composed artifact; the owner only.\n\n`{\"locked\": true}` stores the hashes of the design and behaviour parts of the version readers see (the\nhead, pinned or latest); from then on\nevery publish of this artifact whose design or behaviour part differs (an edit with `patch_part`, `take` or\na `from_version` with another design, an update with parts, an update with a whole HTML page or Markdown) is\nrefused with `409 look_locked` until the owner sends `{\"locked\": false}`. Text and data edits keep working.\nPinning the head, or deleting versions so that the head moves, to a version with other parts is refused\nthe same way. The lock covers the two parts, not how the page looks. A head version that is not composed answers\n`409 not_composed`. Answers `404 artifact_content_and_design_separation_disabled` while the switch is off.",
         "operationId": "set_look_lock_api_artifacts__artifact_id__look_lock_put",
         "parameters": [
           {
@@ -214235,7 +214278,7 @@
     },
     "/api/artifacts/{artifact_id}/versions/{number}/outline": {
       "get": {
-        "description": "The editable text spans of one version of an HTML artifact, paged.\n\nAny reader. The spans are in `data`, paged with `limit` and the opaque `next_cursor` while `has_more` is true\n(`400 invalid_cursor` for a cursor this outline did not issue). Each span is the text of one text node as a reader sees it (trimmed, at most 300 characters\nshown, `truncated` when longer) with an opaque `id` that `POST .../edits` accepts as\n`{\"op\": \"replace_text\", \"span\": id, \"new\": ...}`. Span ids belong to this version's exact page and are\nrefused for any other. Text in scripts, styles, comments, attributes, the page title, form fields,\ntemplates and SVG is not listed. A Markdown version answers `409 not_an_html_version`. Answers\n`404 artifact_content_and_design_separation_disabled` while the switch is off.\n\nA composed version answers `kind: \"composed\"` instead: its blocks with ids, tag, parent and a text preview,\nits datasets with name, hash, size and column schema, its design, behaviour and content parts with hashes,\nand the state of the look lock. `cursor` and `limit` do not apply to it.",
+        "description": "The editable text spans of one version of an HTML artifact, paged.\n\nAny reader. The spans are in `data`, paged with `limit` and the opaque `next_cursor` while `has_more` is true\n(`400 invalid_cursor` for a cursor this outline did not issue). Each span is the text of one text node as a reader sees it (trimmed, at most 300 characters\nshown, `truncated` when longer) with an opaque `id` that `POST .../edits` accepts as\n`{\"op\": \"replace_text\", \"span\": id, \"new\": ...}`. Span ids belong to this version's exact page and are\nrefused for any other. Text in scripts, styles, comments, attributes, the page title, form fields,\ntemplates and SVG is not listed. A Markdown version answers `409 not_an_html_version`. Answers\n`404 artifact_content_and_design_separation_disabled` while the switch is off.\n\nA composed version answers `kind: \"composed\"` instead: its blocks with ids, tag, parent and a text preview,\nits datasets with name, hash, size and column schema, its design, behaviour and content parts with hashes,\nand the state of the look lock, with the blocks paged in `data` like the spans (`limit`, `cursor`).",
         "operationId": "version_outline_api_artifacts__artifact_id__versions__number__outline_get",
         "parameters": [
           {
@@ -214346,7 +214389,7 @@
     },
     "/api/artifacts/{artifact_id}/versions/{number}/parts/{part}": {
       "get": {
-        "description": "One part of a composed version, as stored; any reader.\n\n`part` is `design` (an object with `system`, `bundle` and `css`), `behaviour` (the author's script),\n`content` (the tagged HTML with block ids), `data` with `name` (one dataset as JSON) or `manifest` (part\nnames to hashes, design provenance, compiler and the compiled page's hash). Datasets are part of the\nartifact: every reader can read them. A version that is not composed answers `409 not_composed`, an\nunknown dataset `404 part_not_found`. Charged like a content read. Answers\n`404 artifact_content_and_design_separation_disabled` while the switch is off.",
+        "description": "One part of a composed version, as stored; any reader.\n\n`part` is `design` (an object with `system`, `bundle` and `css`), `behaviour` (the author's script),\n`content` (the tagged HTML with block ids), `data` with `name` (one dataset as JSON) or `manifest` (part\nnames to hashes, design provenance, compiler and the compiled page's hash). The part comes back as `text`\n(JSON parts as compact JSON), `limit` characters from `offset`; continue with `next_offset` while it is\nset. Datasets are part of the\nartifact: every reader can read them. A version that is not composed answers `409 not_composed`, an\nunknown dataset `404 part_not_found`. Charged like a content read. Answers\n`404 artifact_content_and_design_separation_disabled` while the switch is off.",
         "operationId": "read_part_api_artifacts__artifact_id__versions__number__parts__part__get",
         "parameters": [
           {
@@ -214398,6 +214441,30 @@
                 }
               ],
               "title": "Name"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 1000000000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100000,
+              "maximum": 200000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
             }
           },
           {

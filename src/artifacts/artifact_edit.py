@@ -280,7 +280,7 @@ class ArtifactEditor:
         loaded = composed.load(artifact_id, version)
         if loaded is not None:
             self.artifacts.charge_export(artifact_id, self.artifacts._actor_key(actor), once_per=f"v{version}:outline")
-            return composed.outline(artifact_id, version, loaded, row.get("html_sha256"))
+            return composed.outline(artifact_id, version, loaded, row.get("html_sha256"), cursor, limit)
         document, _ = self._load(row)
         result = text_edit.outline(document, cursor, limit)
         self.artifacts.charge_export(artifact_id, self.artifacts._actor_key(actor), once_per=f"v{version}:outline")

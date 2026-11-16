@@ -807,7 +807,7 @@ def outline(
         typer.echo(json.dumps({**body, "source": "server"}, indent=2, default=str))
         return
     if body.get("kind") == "composed":
-        for block in body["blocks"]:
+        for block in body["data"]:
             indent = "  " * int(block["depth"])
             suffix = " ..." if block["truncated"] else ""
             typer.echo(f"{indent}{block['id']}  <{block['tag']}>  {_safe(block['text'])}{suffix}")
@@ -817,6 +817,8 @@ def outline(
         for part in body["parts"]:
             typer.echo(f"{part['part']}: {part['sha256']} ({part['bytes']} bytes)")
         typer.echo(f"look locked: {'yes' if body['look_lock']['locked'] else 'no'}")
+        if body.get("has_more"):
+            typer.echo(f"More results: repeat with --cursor {shlex.quote(str(body.get('next_cursor')))}")
         typer.echo("source: server")
         return
     for item in body["data"]:
@@ -834,6 +836,8 @@ def part_read(
     version: int = typer.Option(..., "--version", min=1, help="The composed version to read"),
     part: str = typer.Option(..., "--part", help="design | behaviour | content | data | manifest"),
     name: str | None = typer.Option(None, "--name", help="The dataset name, with --part data"),
+    offset: int = typer.Option(0, "--offset", min=0, help="Start at this character"),
+    limit: int = typer.Option(100_000, "--limit", min=1, max=200_000, help="Characters to print"),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Print one part of a composed artifact version.
@@ -843,7 +847,7 @@ def part_read(
     """
     resp = api_get(
         f"/api/artifacts/{quote(artifact_id, safe='')}/versions/{version}/parts/{quote(part, safe='')}",
-        params={"name": name} if name is not None else None,
+        params={"offset": offset, "limit": limit, **({"name": name} if name is not None else {})},
     )
     if resp.status_code >= 400:
         _fail(resp, ref=artifact_id)
@@ -851,9 +855,9 @@ def part_read(
     if as_json:
         typer.echo(json.dumps({**body, "source": "server"}, indent=2, default=str))
         return
-    value = body["value"]
-    text = value if isinstance(value, str) else json.dumps(value, indent=2, ensure_ascii=False)
-    typer.echo("\n".join(_safe(line) for line in text.split("\n")))
+    typer.echo("\n".join(_safe(line) for line in body["text"].split("\n")))
+    if body.get("next_offset") is not None:
+        typer.echo(f"More: repeat with --offset {body['next_offset']}", err=True)
     typer.echo(f"sha256 {body['sha256']}", err=True)
     typer.echo("source: server", err=True)
 
@@ -864,7 +868,7 @@ def look_lock(
     unlock: bool = typer.Option(False, "--unlock", help="Remove the lock"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Lock the look of a composed artifact (owner only); --unlock removes the lock.
+    """Lock the look of the version readers see (owner only); --unlock removes the lock.
 
     While locked, every publish that would change the design or behaviour part is refused; text and data edits
     keep working. The lock covers those two parts, not how the page looks.

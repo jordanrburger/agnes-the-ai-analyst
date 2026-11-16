@@ -9,6 +9,7 @@ from app.api.artifacts import _actor, _require_owner, _require_read, _service, _
 from app.artifacts.access import human_id, require_artifacts_enabled
 from app.auth.dependencies import get_current_user
 from src.artifacts.artifact_edit import MAX_KEY_CHARS, MAX_OPS, MAX_OUTLINE_LIMIT
+from src.artifacts.composed_publish import MAX_PART_PAGE_CHARS, PART_PAGE_CHARS
 from src.artifacts.errors import ArtifactError
 from src.audit_helpers import log_safe
 
@@ -166,9 +167,12 @@ class ComposedOutline(BaseModel):
     manifest_sha256: str
     design_system: str | None = None
     parts: list[OutlinePart]
-    blocks: list[OutlineBlock]
     datasets: list[OutlineDataset]
     look_lock: LookLock
+    total_blocks: int
+    data: list[OutlineBlock]
+    has_more: bool
+    next_cursor: str | None = None
 
 
 class PartRead(BaseModel):
@@ -178,7 +182,10 @@ class PartRead(BaseModel):
     name: str | None = None
     sha256: str
     media_type: str
-    value: Any
+    total_chars: int
+    offset: int
+    text: str
+    next_offset: int | None = None
 
 
 class LockRequest(BaseModel):
@@ -282,7 +289,7 @@ def version_outline(
 
     A composed version answers `kind: "composed"` instead: its blocks with ids, tag, parent and a text preview,
     its datasets with name, hash, size and column schema, its design, behaviour and content parts with hashes,
-    and the state of the look lock. `cursor` and `limit` do not apply to it.
+    and the state of the look lock, with the blocks paged in `data` like the spans (`limit`, `cursor`).
     """
     from src.artifacts.artifact_edit import ArtifactEditor
 
@@ -300,6 +307,8 @@ def read_part(
     number: int,
     part: Literal["design", "behaviour", "content", "data", "manifest"],
     name: str | None = Query(default=None, max_length=64),
+    offset: int = Query(default=0, ge=0, le=1_000_000_000),
+    limit: int = Query(default=PART_PAGE_CHARS, ge=1, le=MAX_PART_PAGE_CHARS),
     ctx: Any = Depends(_require_read),
     svc: Any = Depends(_service),
 ) -> dict:
@@ -307,7 +316,9 @@ def read_part(
 
     `part` is `design` (an object with `system`, `bundle` and `css`), `behaviour` (the author's script),
     `content` (the tagged HTML with block ids), `data` with `name` (one dataset as JSON) or `manifest` (part
-    names to hashes, design provenance, compiler and the compiled page's hash). Datasets are part of the
+    names to hashes, design provenance, compiler and the compiled page's hash). The part comes back as `text`
+    (JSON parts as compact JSON), `limit` characters from `offset`; continue with `next_offset` while it is
+    set. Datasets are part of the
     artifact: every reader can read them. A version that is not composed answers `409 not_composed`, an
     unknown dataset `404 part_not_found`. Charged like a content read. Answers
     `404 artifact_content_and_design_separation_disabled` while the switch is off.
@@ -331,7 +342,7 @@ def read_part(
                 hint="read the page with artifact_outline or the artifact itself",
             )
         svc.charge_export(pub["id"], svc._actor_key(_actor(user, level=level)), once_per=f"part:{number}:{part}:{name}")
-        return {"artifact_id": pub["id"], "version": number, **composed.part(loaded, part, name)}
+        return {"artifact_id": pub["id"], "version": number, **composed.part(loaded, part, name, offset, limit)}
     except ArtifactError as exc:
         raise _translate(exc) from exc
 
@@ -340,11 +351,13 @@ def read_part(
 def set_look_lock(body: LockRequest, ctx: Any = Depends(_require_owner), svc: Any = Depends(_service)) -> dict:
     """Lock or unlock the look of a composed artifact; the owner only.
 
-    `{"locked": true}` stores the hashes of the design and behaviour parts of the newest version; from then on
+    `{"locked": true}` stores the hashes of the design and behaviour parts of the version readers see (the
+    head, pinned or latest); from then on
     every publish of this artifact whose design or behaviour part differs (an edit with `patch_part`, `take` or
     a `from_version` with another design, an update with parts, an update with a whole HTML page or Markdown) is
     refused with `409 look_locked` until the owner sends `{"locked": false}`. Text and data edits keep working.
-    The lock covers the two parts, not how the page looks. A newest version that is not composed answers
+    Pinning the head, or deleting versions so that the head moves, to a version with other parts is refused
+    the same way. The lock covers the two parts, not how the page looks. A head version that is not composed answers
     `409 not_composed`. Answers `404 artifact_content_and_design_separation_disabled` while the switch is off.
     """
     from src.artifacts.composed_publish import ComposedArtifacts
