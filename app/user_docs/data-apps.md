@@ -388,6 +388,14 @@ well, when the job is removed from the file, when the app is moved off the
 account, or when the app is deleted. Jobs of other apps do not notify admins;
 check their runs on the app's page.
 
+When an instance workflow starts the job, the workflow reports its failure
+once instead of sending another App job notification. Its first successful
+run closes the workflow's notification, and the workflow still sends its
+separate freshness escalation if success is overdue. Independent problems
+reported by the job, such as a group it could not fill, keep their own
+notifications. This recorded origin stays with the job run when old workflow
+history is cleaned up, so that cleanup does not reopen an App job problem.
+
 If your admin turns **App jobs** off again, no new run starts, but a run that
 is already running finishes or is stopped at its time limit as usual.
 

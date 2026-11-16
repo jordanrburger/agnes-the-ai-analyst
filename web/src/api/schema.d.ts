@@ -44094,6 +44094,7 @@ export interface components {
         ServiceProblem: {
             body?: string | null;
             key: string;
+            run_failure: boolean;
             title: string;
         };
         ServiceProblemsReport: {

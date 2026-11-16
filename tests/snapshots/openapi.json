@@ -49154,7 +49154,7 @@
             "type": "integer"
           },
           "triggered_by": {
-            "description": "`schedule`, or the id of the person who started the run by hand.",
+            "description": "Server-recorded origin: `schedule`, a person's id, `workflow:<run_id>`, or `workflow:instance:<owner_id>:<run_id>` for a live instance workflow.",
             "title": "Triggered By",
             "type": "string"
           },
@@ -49261,7 +49261,7 @@
             "type": "integer"
           },
           "triggered_by": {
-            "description": "`schedule`, or the id of the person who started the run by hand.",
+            "description": "Server-recorded origin: `schedule`, a person's id, `workflow:<run_id>`, or `workflow:instance:<owner_id>:<run_id>` for a live instance workflow.",
             "title": "Triggered By",
             "type": "string"
           },
@@ -123688,6 +123688,12 @@
             "maxLength": 100,
             "title": "Key",
             "type": "string"
+          },
+          "run_failure": {
+            "default": false,
+            "description": "This problem describes this run failing. For a child job of an instance workflow, the workflow reports its terminal failure once and this report closes no earlier problems. Other problems and jobs keep their own reports.",
+            "title": "Run Failure",
+            "type": "boolean"
           },
           "title": {
             "description": "One line shown to admins.",
