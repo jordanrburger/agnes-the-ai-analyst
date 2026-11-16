@@ -144,6 +144,9 @@ describe('the person panel', () => {
     expect(screen.getByText('Loads')).toBeTruthy()
     expect(screen.getByText('Roadmap')).toBeTruthy()
     expect(screen.queryByText('Hiring')).toBeNull()
+    expect(screen.getByText('What colleagues can come to Alex for')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Show 1 more Responsibility' }))
+    expect(screen.getByText('Hiring')).toBeTruthy()
     expect(screen.getByRole('link', { name: 'Open profile' }).getAttribute('href')).toContain(
       'alex%40x.test',
     )
@@ -162,6 +165,9 @@ describe('the person panel', () => {
       '/people?view=chart&unit=Data',
     )
     expect(screen.queryByText(/0 reports/)).toBeNull()
+    expect(
+      screen.getByText('Pat has not written down what colleagues can come to them for yet.'),
+    ).toBeTruthy()
     expect(screen.getByRole('link', { name: 'Ask Pat Helper' }).getAttribute('href')).toContain(
       'agent=ag9',
     )

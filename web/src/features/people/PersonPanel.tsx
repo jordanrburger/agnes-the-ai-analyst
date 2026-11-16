@@ -15,10 +15,18 @@ import { pluralize } from '../../patterns/pluralize'
 import { agentKey, peopleApi, personKey } from './api'
 import { AgentPanel } from './AgentPanel'
 import { CorrectionDialog } from './CorrectionDialog'
-import { askHref, personHref, personName, personStatusLabel, type DirectoryPerson } from './model'
+import {
+  askHref,
+  firstName,
+  personHref,
+  personName,
+  personStatusLabel,
+  type DirectoryPerson,
+} from './model'
 import { AgentRows, askTarget } from './PersonSections'
 import { UnitLinks } from './PersonFacts'
 import { PersonTeam } from './PersonTeam'
+import { ShowMoreRow, useShowMore } from './ShowMore'
 
 const FIRST = 3
 
@@ -77,29 +85,54 @@ function Facts({
   })
   const colleagues = (above.data?.reports ?? []).filter((card) => card.email !== person.email)
   const [reporting, setReporting] = useState(false)
+  const first = firstName(person)
+  const lines = useShowMore(person.responsibilities, FIRST)
+  const known = useShowMore(capabilities, FIRST)
   return (
     <>
       <SidePanelSection title="Details">
         <FactList facts={details(person, unitHref)} label="About this person" />
       </SidePanelSection>
-      <SidePanelSection title="Team" description={teamLine(person)}>
-        <PersonTeam person={person} colleagues={colleagues} onPick={onPick} />
+      <SidePanelSection
+        title="Responsibilities"
+        description={
+          person.responsibilities.length > 0
+            ? person.is_self
+              ? 'What colleagues can come to you for'
+              : `What colleagues can come to ${first} for`
+            : undefined
+        }
+      >
+        {person.responsibilities.length === 0 ? (
+          <ListRow
+            interactive={false}
+            muted
+            title={
+              person.is_self
+                ? 'You have not written down what colleagues can come to you for yet. Add it to your Job Description on your profile.'
+                : `${first} has not written down what colleagues can come to them for yet.`
+            }
+          />
+        ) : (
+          <>
+            {lines.shown.map((item) => (
+              <ListRow
+                key={item.text}
+                interactive={false}
+                title={item.text}
+                sub={item.note ?? undefined}
+              />
+            ))}
+            <ShowMoreRow {...lines} singular="more Responsibility" plural="more Responsibilities" />
+          </>
+        )}
       </SidePanelSection>
-      {person.responsibilities.length > 0 && (
-        <SidePanelSection title="Responsibilities">
-          {person.responsibilities.slice(0, FIRST).map((item) => (
-            <ListRow
-              key={item.text}
-              interactive={false}
-              title={item.text}
-              sub={item.note ?? undefined}
-            />
-          ))}
-        </SidePanelSection>
-      )}
       {capabilities.length > 0 && (
-        <SidePanelSection title="Capabilities">
-          {capabilities.slice(0, FIRST).map((item) => (
+        <SidePanelSection
+          title="Capabilities"
+          description={`What colleagues have confirmed ${person.is_self ? 'you' : first} helped with`}
+        >
+          {known.shown.map((item) => (
             <ListRow
               key={item.id}
               interactive={false}
@@ -107,8 +140,12 @@ function Facts({
               sub={item.confirmations > 0 ? `confirmed ${item.confirmations}×` : undefined}
             />
           ))}
+          <ShowMoreRow {...known} singular="more Capability" plural="more Capabilities" />
         </SidePanelSection>
       )}
+      <SidePanelSection title="Team" description={teamLine(person)}>
+        <PersonTeam person={person} colleagues={colleagues} onPick={onPick} />
+      </SidePanelSection>
       {person.agents.length > 0 && (
         <SidePanelSection title="Agents">
           <AgentRows person={person} onPick={onPickAgent} />
