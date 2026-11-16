@@ -632,15 +632,17 @@ export function ShareDialog({
                     ))}
                   </div>
                 )}
+                {(findPeople || !noGroups) && (
+                  <label
+                    htmlFor="share-dialog-search"
+                    className="tw:mb-1.5 tw:block tw:text-xs tw:font-semibold"
+                    style={{ color: C.textSecondary }}
+                  >
+                    {findPeople ? 'Add people or groups' : 'Add a group'}
+                  </label>
+                )}
                 {findPeople ? (
                   <>
-                    <label
-                      htmlFor="share-dialog-search"
-                      className="tw:mb-1.5 tw:block tw:text-xs tw:font-semibold"
-                      style={{ color: C.textSecondary }}
-                    >
-                      Add people or groups
-                    </label>
                     <Combobox<SharePick, PickGroup>
                       key={pickerKey}
                       id="share-dialog-search"
@@ -698,13 +700,6 @@ export function ShareDialog({
                   </p>
                 ) : (
                   <>
-                    <label
-                      htmlFor="share-dialog-search"
-                      className="tw:mb-1.5 tw:block tw:text-xs tw:font-semibold"
-                      style={{ color: C.textSecondary }}
-                    >
-                      Add a group
-                    </label>
                     <Combobox<ShareGroup>
                       key={pickerKey}
                       id="share-dialog-search"

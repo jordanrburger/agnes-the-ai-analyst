@@ -1,21 +1,21 @@
 ### Changed
-- **Spaces look like folders in the Artifacts grid.** A space's card shows a
-  folder holding its first artifacts, with the space's summary on the folder's
-  front, the way an artifact's cover shows its own summary. Clicking a space
-  opens the list filtered to it in place, with the space's name as the page
-  title; the space's own page is still in the card menu. In the default order
-  spaces are listed before other artifacts, and they use a folder icon in lists,
-  pickers and the viewer's Contents panel instead of the layers icon, which
-  already means saved views.
-- **Every grid card puts each Display option in one fixed place,** so turning an
-  option on always shows it: the name (up to two lines), who last edited it and
-  when (with Draft on the right), then Created, Opens and Access on their own
-  line that wraps instead of fading out, then the space line (the space an
-  artifact sits in, or how many artifacts a space holds), search matches, tags
-  and marks. Where you can't see an artifact's open count, the card says "Opens
-  not shown". Access is now off by default on cards; the list keeps its Access
-  column. A new **Spaces** Display option (on by default) controls the space
-  line.
+- **Spaces are folders in the Artifacts grid.** The whole card is shaped like a
+  folder, with its first artifacts peeking out as named sheets and the same
+  details as an artifact card on its frosted front. Clicking a space opens the
+  list filtered to it in place, with the space's name as the page title; the
+  space's own page is still in the card menu. In the default order spaces are
+  listed before other artifacts, and they use a folder icon in lists, pickers
+  and the viewer's Contents panel instead of the layers icon, which already
+  means saved views.
+- **Grid cards stay readable with every Display option on.** States that need
+  attention (Draft, New, live data, open comments, link warnings, unpublished
+  changes) sit as badges on the cover. Below the name, who last edited it and
+  when stays plain text, and Created, Opens and Access shrink to icon and value
+  on one line, with the full value on hover. Where you can't see an artifact's
+  open count the eye is crossed out. Tags are chips, your own labels with a
+  lock. Each option keeps its own slot, so cards in a row line up. Access is
+  now off by default on cards; the list keeps its Access column. A new
+  **Spaces** Display option (on by default) controls the space line.
 - **Inside a space,** an empty space says "Nothing in <space> yet", a search
   with no results names the space, and the filter chip shows the space's name
   instead of its id while the list loads.

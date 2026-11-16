@@ -9,10 +9,9 @@ export interface SpaceStackCover {
 export interface SpaceStackProps {
   covers: SpaceStackCover[]
   ratio?: string
-  summary?: string | null
 }
 
-export function SpaceStack({ covers, ratio = '16 / 10', summary }: SpaceStackProps) {
+export function SpaceStack({ covers, ratio = '16 / 10' }: SpaceStackProps) {
   const shown = covers.slice(0, 3)
   return (
     <div
@@ -35,9 +34,7 @@ export function SpaceStack({ covers, ratio = '16 / 10', summary }: SpaceStackPro
             </span>
           ))}
         </span>
-        <span className="space-folder__front">
-          {summary && <span className="space-folder__label">{summary}</span>}
-        </span>
+        <span className="space-folder__front" />
       </span>
     </div>
   )

@@ -5,8 +5,10 @@ import {
   Activity,
   Bot,
   Building2,
+  Calendar,
   EllipsisIcon,
   Eye,
+  EyeOff,
   Globe,
   Lock,
   Maximize2,
@@ -15,7 +17,6 @@ import {
   Users,
   FilesIcon,
   FolderIcon,
-  TagIcon,
 } from '@keboola/design/icons'
 import { Fragment, useState, type MouseEvent, type ReactNode } from 'react'
 import {
@@ -25,6 +26,7 @@ import {
   StatusMark,
   TagChip,
   type Column,
+  SpaceFolderCard,
 } from '../../patterns'
 import { readableName } from '../library/ask'
 import { useLookNext } from '../../patterns/look'
@@ -39,7 +41,7 @@ import {
   visibleAsAdmin,
 } from './appRows'
 import { Snippet } from './Snippet'
-import { canPreview } from './ArtifactPreview'
+import { canPreview, coverImageUrl } from './ArtifactPreview'
 import { T } from './styles'
 import type { ArtifactRowData } from './types'
 import type { Property } from './Display'
@@ -1054,42 +1056,62 @@ function cardParts(row: ArtifactRowData, ctx: RowContext): { key: string; node: 
       ? [
           {
             key: 'edited',
-            node: <span title={edited.title}>{`Edited ${edited.label.toLowerCase()}`}</span>,
+            node: <span title={`Edited ${edited.title ?? edited.label}`}>{edited.label}</span>,
           },
         ]
       : []),
   ]
 }
 
+const ACCESS_ICONS = {
+  only_owner: Lock,
+  selected: Users,
+  everyone: Building2,
+  public: Globe,
+} as const
+
 function cardFacts(
   row: ArtifactRowData,
   ctx: RowContext,
-): { key: string; text: string; title?: string }[] {
+): { key: string; name: string; icon: ReactNode; text: string; title: string }[] {
   const createdAt = row.effective_created_at ?? row.created_at
   const access = accessShort(row)
+  const AccessIcon = row.access_label ? ACCESS_ICONS[row.access_label] : null
+  const hidden = row.opens_total === null || row.opens_total === undefined
   return [
     ...(seen(ctx, 'created')
       ? [
           {
             key: 'created',
-            text: `Created ${formatTimestamp(createdAt, { mode: 'absolute', dateOnly: true })}`,
-            title: formatExact(createdAt) || undefined,
+            name: 'Created',
+            icon: <Calendar aria-hidden size={13} />,
+            text: formatTimestamp(createdAt, { mode: 'absolute', dateOnly: true }),
+            title: `Created ${formatExact(createdAt) || ''}`.trim(),
           },
         ]
       : []),
-    ...(seen(ctx, 'opens')
+    ...(seen(ctx, 'opens') && !row.is_space
       ? [
           {
             key: 'opens',
-            text:
-              row.opens_total === null || row.opens_total === undefined
-                ? 'Opens not shown'
-                : opensText(row).label,
+            name: 'Opens',
+            icon: hidden ? <EyeOff aria-hidden size={13} /> : <Eye aria-hidden size={13} />,
+            text: hidden ? '—' : String(row.opens_total),
             title: opensText(row).title,
           },
         ]
       : []),
-    ...(seen(ctx, 'access') && access ? [{ key: 'access', text: access }] : []),
+    ...(seen(ctx, 'access') && access && AccessIcon
+      ? [
+          {
+            key: 'access',
+            name: 'Access',
+            icon: <AccessIcon aria-hidden size={13} />,
+            text: access,
+            title: `Access: ${access}`,
+          },
+        ]
+      : []),
   ]
 }
 
@@ -1098,14 +1120,12 @@ function CardFacts({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
   if (facts.length === 0) return null
   return (
     <span className="artifact-card__facts">
-      {facts.map((fact, i) => (
+      {facts.map((fact) => (
         <span key={fact.key} className="artifact-card__fact" title={fact.title}>
-          {i > 0 && (
-            <span aria-hidden className="artifact-card__dot">
-              ·
-            </span>
-          )}
-          {fact.text}
+          {fact.icon}
+          <span className="tw:sr-only">{`${fact.name} `}</span>
+          {fact.text === '—' ? <span className="tw:sr-only">not shown</span> : null}
+          <span aria-hidden={fact.text === '—' ? true : undefined}>{fact.text}</span>
         </span>
       ))}
     </span>
@@ -1159,7 +1179,7 @@ function WhereLine({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
   if (!seen(ctx, 'spaces')) return null
   const spaces = (row.spaces ?? []).filter((space) => space.id !== ctx.currentSpace)
   return (
-    <span className="artifact-card__where">
+    <span className="artifact-card__where" data-empty={spaces.length === 0 ? '' : undefined}>
       {spaces.length > 0 && (
         <>
           <FolderIcon aria-hidden size={13} className="artifact-card__where-icon" />
@@ -1191,6 +1211,18 @@ function WhereLine({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
   )
 }
 
+function CardBadges({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
+  const status = seen(ctx, 'status') && !row.is_space ? cardStatus(row) : null
+  const flags = seen(ctx, 'marks') ? rowFlags(row, ctx.me, undefined, ctx.unpublished) : []
+  if (!status && flags.length === 0) return null
+  return (
+    <span className="card-badges">
+      {status}
+      {flags}
+    </span>
+  )
+}
+
 function GridPreview({
   row,
   ctx,
@@ -1203,6 +1235,7 @@ function GridPreview({
   return (
     <div className="artifact-card__media">
       <PreviewLink row={row} ctx={ctx} preview={preview} />
+      <CardBadges row={row} ctx={ctx} />
       <span className="artifact-card__select card-control card-control--select">
         <SelectCell row={row} ctx={ctx} />
       </span>
@@ -1215,6 +1248,30 @@ function GridPreview({
   )
 }
 
+function CardBody({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
+  const parts = cardParts(row, ctx)
+  return (
+    <>
+      <TitleLine
+        row={row}
+        ctx={ctx}
+        lead={<KindMark row={row} size={18} />}
+        wrap
+        showFlags={false}
+      />
+      {parts.length > 0 && <CardMeta parts={parts} />}
+      <CardFacts row={row} ctx={ctx} />
+      <WhereLine row={row} ctx={ctx} />
+      <SearchSnippet row={row} />
+      {(seen(ctx, 'topics') || seen(ctx, 'tags')) && (
+        <span className="artifact-card__tags">
+          <CardTags row={row} ctx={ctx} limit={3} />
+        </span>
+      )}
+    </>
+  )
+}
+
 function CoverCard({
   row,
   ctx,
@@ -1224,10 +1281,6 @@ function CoverCard({
   ctx: RowContext
   preview: ReactNode
 }) {
-  const status = seen(ctx, 'status') && !row.is_space ? cardStatus(row) : null
-  const parts = cardParts(row, ctx)
-  const flags = seen(ctx, 'marks') ? rowFlags(row, ctx.me, undefined, ctx.unpublished) : []
-  const tagged = seen(ctx, 'topics') || seen(ctx, 'tags')
   return (
     <div
       className="artifact-card"
@@ -1236,26 +1289,37 @@ function CoverCard({
     >
       <GridPreview row={row} ctx={ctx} preview={preview} />
       <div className="artifact-card__body">
-        <TitleLine
-          row={row}
-          ctx={ctx}
-          lead={<KindMark row={row} size={18} />}
-          wrap
-          showFlags={false}
-        />
-        {(parts.length > 0 || status) && (
-          <span className="artifact-card__byline">
-            {parts.length > 0 && <CardMeta parts={parts} />}
-            {status && <span className="artifact-card__status">{status}</span>}
-          </span>
-        )}
-        <CardFacts row={row} ctx={ctx} />
-        <WhereLine row={row} ctx={ctx} />
-        <SearchSnippet row={row} />
-        {tagged && <CardTags row={row} ctx={ctx} limit={3} />}
-        {flags.length > 0 && <span className="artifact-card__marks">{flags}</span>}
+        <CardBody row={row} ctx={ctx} />
       </div>
     </div>
+  )
+}
+
+function SpaceCard({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
+  const titles = row.space_preview ?? []
+  const badges = seen(ctx, 'marks') ? <CardBadges row={row} ctx={ctx} /> : null
+  return (
+    <SpaceFolderCard
+      seed={row.id}
+      titles={titles}
+      cover={coverImageUrl(row)}
+      badges={badges}
+      selecting={ctx.checked.size > 0}
+      checked={ctx.checked.has(row.id)}
+      select={<SelectCell row={row} ctx={ctx} />}
+      actions={
+        <>
+          <WatchButton row={row} ctx={ctx} />
+          <RowMenu row={row} ctx={ctx} />
+        </>
+      }
+      pocket={(sheets) => <PreviewLink row={row} ctx={ctx} preview={sheets} />}
+    >
+      <div className="artifact-card__body">
+        <CardBody row={row} ctx={ctx} />
+      </div>
+      {titles.length > 0 && <span className="tw:sr-only">{`Contains ${titles.join(', ')}`}</span>}
+    </SpaceFolderCard>
   )
 }
 
@@ -1290,41 +1354,30 @@ function CardTags({
   const rest = items.slice(limit)
   return (
     <span className="card-tags">
-      <TagIcon aria-hidden size={13} className="card-tags__icon" />
       <span className="card-tags__list">
-        {shown.map((item, i) => (
-          <Fragment key={`${item.mine ? 'mine' : 'public'}:${item.tag}`}>
-            {i > 0 && ', '}
-            {!item.mine && ctx.onTopic ? (
-              <button
-                type="button"
-                className="card-tags__tag"
-                data-active={item.active ? '' : undefined}
-                data-row-activate-ignore
-                aria-pressed={item.active}
-                aria-label={
-                  item.active ? `Remove tag filter ${item.tag}` : `Filter by tag ${item.tag}`
-                }
-                title={item.active ? `Remove tag filter ${item.tag}` : `Filter by tag ${item.tag}`}
-                onClick={(event) => {
-                  event.stopPropagation()
-                  ctx.onTopic?.(item.tag)
-                }}
-              >
-                {item.tag}
-              </button>
-            ) : (
-              <span
-                className="card-tags__tag"
-                data-active={item.active ? '' : undefined}
-                title={item.mine ? `${item.tag}: my label, only you see it` : undefined}
-              >
-                {item.mine && <Lock aria-hidden size={11} className="card-tags__lock" />}
-                {item.tag}
-              </span>
-            )}
-          </Fragment>
-        ))}
+        {shown.map((item) =>
+          item.mine ? (
+            <TagChip
+              key={`mine:${item.tag}`}
+              active={item.active}
+              icon={<Lock aria-hidden />}
+              title={`${item.tag}: my label, only you see it`}
+            >
+              {item.tag}
+            </TagChip>
+          ) : (
+            <TagChip
+              key={`public:${item.tag}`}
+              active={item.active}
+              onSelect={ctx.onTopic ? () => ctx.onTopic?.(item.tag) : undefined}
+              selectLabel={
+                item.active ? `Remove tag filter ${item.tag}` : `Filter by tag ${item.tag}`
+              }
+            >
+              {item.tag}
+            </TagChip>
+          ),
+        )}
       </span>
       {rest.length > 0 && (
         <span className="card-more" title={rest.map((item) => item.tag).join(', ')}>
@@ -1344,6 +1397,7 @@ export function ArtifactCard({
   ctx: RowContext
   preview?: ReactNode
 }) {
+  if (preview && ctx.look && row.is_space) return <SpaceCard row={row} ctx={ctx} />
   if (preview && ctx.look) return <CoverCard row={row} ctx={ctx} preview={preview} />
   const { label } = dateText(row.effective_updated_at ?? row.updated_at, undefined, ctx.look)
   const created = dateText(row.effective_created_at ?? row.created_at, undefined, ctx.look).label

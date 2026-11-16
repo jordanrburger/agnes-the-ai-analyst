@@ -918,7 +918,7 @@ describe('ArtifactsFiltersPage', () => {
     expect(document.querySelectorAll('[data-preview="unavailable"]')).toHaveLength(1)
   })
 
-  it('shows created, opens and access on every grid card once turned on in Display', async () => {
+  it('shows created, opens and access as icon and value on every grid card once turned on in Display', async () => {
     lookNext()
     window.localStorage.setItem('agnes.artifacts-filters.layout', 'grid')
     window.localStorage.setItem(
@@ -947,11 +947,15 @@ describe('ArtifactsFiltersPage', () => {
       screen
         .getByRole('link', { name: new RegExp(`^${title}`) })
         .closest('.artifact-card') as HTMLElement
-    expect(within(card('Rough notes')).getByText(/^Created /)).toBeInTheDocument()
-    expect(within(card('Rough notes')).getByText('12 opens')).toBeInTheDocument()
+    expect(within(card('Rough notes')).getByTitle(/^Created /)).toHaveTextContent(
+      /Created Oct 1, 2026/,
+    )
+    expect(within(card('Rough notes')).getByTitle(/12 opens in total/)).toHaveTextContent(
+      'Opens 12',
+    )
     expect(within(card('Rough notes')).getByText('Everyone')).toBeInTheDocument()
     expect(within(card('Rough notes')).getByText('Draft')).toBeInTheDocument()
-    expect(within(card('Quarterly review')).getByText('Opens not shown')).toBeInTheDocument()
+    expect(within(card('Quarterly review')).getByText('not shown')).toBeInTheDocument()
     expect(within(card('Quarterly review')).getByText('Private')).toBeInTheDocument()
   })
 
