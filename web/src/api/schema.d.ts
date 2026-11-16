@@ -31751,6 +31751,7 @@ export interface components {
             attach: boolean;
             href?: string | null;
             kind: "connect" | "attach" | "ready" | "not_in_agent" | "request_access" | "requested" | "not_registered";
+            logo?: string | null;
             name: string;
             owner: boolean;
             redirect: boolean;
@@ -31766,6 +31767,7 @@ export interface components {
         };
         ConnectionOffer: {
             attached: boolean;
+            logo?: string | null;
             name: string;
             sign_in: "oauth" | "secret" | "none";
             source_id: string;
@@ -42032,6 +42034,7 @@ export interface components {
         ReachItem: {
             acts_as_owner?: boolean | null;
             acts_as_sentence?: string | null;
+            display_name?: string | null;
             fix_href?: string | null;
             href?: string | null;
             id?: string | null;
@@ -45239,6 +45242,7 @@ export interface components {
             can_change_data?: boolean | null;
             catalog_slug?: string | null;
             detail?: string | null;
+            display_name?: string | null;
             group_has?: boolean | null;
             has_icon: boolean;
             href?: string | null;

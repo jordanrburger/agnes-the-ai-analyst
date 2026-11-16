@@ -40847,6 +40847,17 @@
             "title": "Kind",
             "type": "string"
           },
+          "logo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logo"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -40930,6 +40941,17 @@
           "attached": {
             "title": "Attached",
             "type": "boolean"
+          },
+          "logo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logo"
           },
           "name": {
             "title": "Name",
@@ -109347,6 +109369,18 @@
             "description": "Connections that run with the owner's login only: the sentence to show about it, whose account it uses, or that it fails on the owner's side.",
             "title": "Acts As Sentence"
           },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Connections only: the name people know the service by, e.g. `Slack`.",
+            "title": "Display Name"
+          },
           "fix_href": {
             "anyOf": [
               {
@@ -130309,6 +130343,17 @@
               }
             ],
             "title": "Detail"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
           },
           "group_has": {
             "anyOf": [

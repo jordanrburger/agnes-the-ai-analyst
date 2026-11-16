@@ -134,6 +134,7 @@ function ChatRoute() {
       voice={bootstrap.voice}
       agentPanel={bootstrap.flags?.guards.agent_panel === true}
       agentFirstPrompts={bootstrap.switches?.agent_first_prompts === true}
+      agentChatSetup={bootstrap.switches?.agent_chat_setup === true}
       handoffChains={bootstrap.flags?.guards.agent_handoff_chains === true}
       quickChoices={bootstrap.chat_quick_choices === true}
       approvalAskAgain={bootstrap.chat_approval_ask_again === true}

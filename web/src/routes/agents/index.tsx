@@ -46,6 +46,7 @@ import type { PanelConversation, PanelFileAction } from '../../features/agent-co
 import { useAgentPanel } from '../../features/agent-conversation/useAgentPanel'
 import { compactPanelApi } from '../../features/agent-panel-compact/api'
 import { CompactAgentPanel } from '../../features/agent-panel-compact/CompactAgentPanel'
+import { canAddConnection } from '../../features/chat-connections/access'
 import { refreshAbout } from '../../features/agent-panel-compact/useSettingsSave'
 import { COMPACT_DOCK_QUERY } from '../../features/agent-panel-compact/model'
 import { AgentsList } from '../../features/agents-list/AgentsList'
@@ -236,6 +237,7 @@ function AgentsRoute() {
   const handoffsOn = bootstrap.flags?.guards.agent_handoff_chains === true
   const handoffs = useMemo(() => (handoffsOn ? handoffsApi(api) : undefined), [api, handoffsOn])
   const queryClient = useQueryClient()
+  const connectionMarks = bootstrap.switches?.agent_chat_setup === true
   const brand = bootstrap.instance.brand_short || bootstrap.instance.brand || 'Agnes'
   const userId = bootstrap.user.id ?? bootstrap.user.email ?? ''
   const landingHeld = useRef(false)
@@ -841,6 +843,8 @@ function AgentsRoute() {
     (PanelConversation & { agentId: string }) | null
   >(null)
   const [fileAction, setFileAction] = useState<{ n: number; request: PanelFileAction } | null>(null)
+  const [connectionPick, setConnectionPick] = useState(0)
+  const [connectableAgent, setConnectableAgent] = useState<string | null>(null)
   const panelConversation =
     openAgent &&
     shownConversation?.agentId === openAgent.id &&
@@ -1375,6 +1379,7 @@ function AgentsRoute() {
         scrollToSchedules={view === 'scheduled'}
         fullScreen={narrow}
         onClose={close}
+        connectionMarks={connectionMarks}
         onShare={
           openAgent.mine && openAgent.ownership.kind === 'mine' && !openAgent.personal_agent
             ? () => openShare(openAgent)
@@ -1423,6 +1428,15 @@ function AgentsRoute() {
           setShownConversation({ ...conversation, agentId: openAgent.id })
         }
         fileAction={fileAction}
+        connectionPick={connectionPick}
+        onConnectionAvailable={(available) =>
+          setConnectableAgent((current) =>
+            available ? openAgent.id : current === openAgent.id ? null : current,
+          )
+        }
+        onConnectionsChanged={() =>
+          void queryClient.invalidateQueries({ queryKey: ['agent-reach', openAgent.id] })
+        }
         onSession={(sessionId, pinned) => {
           setReported({ agentId: openAgent.id, sessionId })
           const inUrl = pinned ? (sessionId ?? undefined) : undefined
@@ -1478,6 +1492,16 @@ function AgentsRoute() {
     !search.drawer &&
     !templatesView &&
     agentStatus(openAgent).key !== 'paused'
+  const addConnection =
+    conversationOpen &&
+    connectableAgent === openAgent.id &&
+    connectionMarks &&
+    canAddConnection(openAgent)
+      ? () => {
+          setConnectionPick((n) => n + 1)
+          if (!agentPanel.docked) agentPanel.set(false)
+        }
+      : undefined
   const panel = (placement: 'docked' | 'overlay') =>
     openAgent && paintGate && compactPanel ? (
       <CompactAgentPanel
@@ -1495,6 +1519,8 @@ function AgentsRoute() {
         onClose={() => agentPanel.set(false)}
         detailRunId={detail?.agentId === openAgent.id ? detail.runId : null}
         onDetailRun={(id) => setDetail(id ? { agentId: openAgent.id, runId: id } : null)}
+        onAddConnection={addConnection}
+        connectionMarks={connectionMarks}
       />
     ) : openAgent && paintGate ? (
       <AgentPanel
@@ -1507,6 +1533,7 @@ function AgentsRoute() {
         runStopping={runStopping}
         scheduleClient={scheduleClient}
         handoffs={handoffs}
+        connectionMarks={connectionMarks}
         onSchedulesChanged={() => {
           badgeTouched.current = true
           void queryClient.invalidateQueries({ queryKey: SCHEDULES_KEY })

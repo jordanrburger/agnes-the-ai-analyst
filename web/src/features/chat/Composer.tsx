@@ -50,6 +50,7 @@ export interface ComposerProps {
   slash: ReturnType<typeof useSlashCommands>
   mediaUpload: MediaUpload | undefined
   canArtifacts: boolean
+  canConnect?: boolean
   canMentionPeople: boolean
   canMentionAgents?: boolean
   selfAgentId?: string | null
@@ -105,6 +106,7 @@ export const Composer = ({
   slash,
   mediaUpload,
   canArtifacts,
+  canConnect = false,
   canMentionPeople,
   canMentionAgents = false,
   selfAgentId = null,
@@ -187,10 +189,16 @@ export const Composer = ({
               <PlusMenu
                 brand={brand}
                 artifacts={canArtifacts}
+                connection={canConnect}
                 disabled={locked || sendHeld}
                 mediaHint={mediaUpload?.hint}
                 onChoose={(action) => {
-                  if (action !== 'artifact' && attachments.refuseIfCoDrive()) return
+                  if (
+                    action !== 'artifact' &&
+                    action !== 'connection' &&
+                    attachments.refuseIfCoDrive()
+                  )
+                    return
                   onDialogChange(action)
                 }}
               />

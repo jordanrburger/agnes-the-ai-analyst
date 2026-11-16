@@ -90,6 +90,12 @@ import { scheduleProposalsApi } from '../schedule-proposals/api'
 import { settingsChangesApi } from '../settings-changes/api'
 import { conversationalAgentsApi } from '../conversational-agents/api'
 import { chatConnectionsApi } from '../chat-connections/api'
+import { canAddConnection } from '../chat-connections/access'
+import { ConnectionPickerDialog } from '../chat-connections/ConnectionPickerDialog'
+import {
+  useParentConnectionPick,
+  usePickedConnections,
+} from '../chat-connections/useConnectionEntry'
 import {
   dataAppTitle,
   httpHref,
@@ -201,6 +207,7 @@ export interface ChatPageProps {
   voice: Bootstrap['voice']
   agentPanel: boolean
   agentFirstPrompts?: boolean
+  agentChatSetup?: boolean
   handoffChains?: boolean
   quickChoices?: boolean
   approvalAskAgain?: boolean
@@ -319,6 +326,7 @@ export const ChatPage = ({
   voice,
   agentPanel,
   agentFirstPrompts = false,
+  agentChatSetup = false,
   handoffChains = false,
   quickChoices = false,
   approvalAskAgain = false,
@@ -757,6 +765,9 @@ export const ChatPage = ({
     </>
   ) : null
   const readOnly = session.state.readOnly || topicClosed || earlier
+  const canConnect = agentChatSetup && panelInParent && canAddConnection(pageAgent) && !readOnly
+  const picked = usePickedConnections(agentChatSetup, chatId, session.state)
+  useParentConnectionPick(pageAgent?.id ?? null, canConnect, () => setTool('connection'))
 
   const lastAssistant = useRef<string | null>(null)
   const assistantIds = session.state.items.flatMap((item) =>
@@ -988,6 +999,7 @@ export const ChatPage = ({
         item.kind === 'notice' ||
         (item.kind === 'message' && (item.message.role === 'user' || chatId !== null)),
     ) ||
+    picked.count > 0 ||
     !!session.topNotice ||
     session.state.turnInFlight ||
     runCards.views.length > 0
@@ -1408,6 +1420,7 @@ export const ChatPage = ({
       slash={slash}
       mediaUpload={mediaUpload}
       canArtifacts={canArtifacts.data === true}
+      canConnect={canConnect}
       dragActive={drop.isDragActive}
       idlePlaceholder={
         topicClosed
@@ -1442,6 +1455,16 @@ export const ChatPage = ({
       }
     />
   )
+  const connectionPicker =
+    tool === 'connection' && canConnect ? (
+      <ConnectionPickerDialog
+        client={chatConnectionsClient}
+        agentName={agent.label}
+        session={session.ensureChat}
+        onPicked={picked.add}
+        onClose={() => setTool(null)}
+      />
+    ) : null
 
   const artifactDock = discuss.dockAvailable
     ? {
@@ -1456,6 +1479,7 @@ export const ChatPage = ({
       style={{ height: viewport.height }}
       className="tw:flex tw:min-h-0 tw:flex-col tw:overflow-hidden"
     >
+      {connectionPicker}
       {chatId && parentPublishing && (
         <PublishFileDialog
           api={api}
@@ -1843,7 +1867,7 @@ export const ChatPage = ({
         ) : (
           <Transcript
             chatKey={chatId}
-            state={session.state}
+            state={picked.state}
             waitingLabel={startingComputer ? STARTING_COMPUTER_LABEL : null}
             identity={{
               seed: agent.seed,
