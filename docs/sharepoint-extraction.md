@@ -600,7 +600,9 @@ works while the connection's crawl is running, queued or hung.
   `sharepoint-folder-reindex:{connection}:{folder_item_id}`, so repeated
   clicks share one job. A Library page opened while a reindex of that exact
   folder is queued or running gets its job id and follows it, so a reload
-  keeps the progress. The job times out after 15 minutes. Above 5,000 and
+  keeps the progress. The job stops after `extraction.folder_reindex_timeout_s`
+  (default 900 seconds, 60 to 86400, admin-editable in `/admin/server-config`),
+  not the crawl's `extraction.timeout_s`. Above 5,000 and
   50,000 indexed files under the folder, the request is refused with
   `409 folder_is_large` until it carries `confirm_large: true`: the Library
   asks the person when they click the button, the CLI needs `--yes`, and the
@@ -1027,7 +1029,8 @@ retry-empty, a sharded crawl's parent, streamed passes and folder reindexes.
 - The `extraction_facts_spend_cap` switch and
   `extraction.facts.daily_spend_cap_usd` cap one UTC day across the instance.
   The figure is `llm_calls` for workload `extraction`, purposes
-  `facts_extraction`, `facts_retry` and `facts_batch`, checked at most every 5
+  `facts_extraction`, `facts_retry`, `facts_batch` and `facts_second_pass`,
+  checked at most every 5
   seconds. At the cap in-flight calls finish, the pass completes with
   `interrupted_reason: spend_cap`, manual triggers answer `409
   facts_spend_cap_reached` and streamed enqueues skip; nothing restarts by
@@ -1081,6 +1084,23 @@ default) reads such a table in parts:
 - Each part has its own response-cache entry and its own corrective retry. A
   reply cut off at the output limit is counted per part
   (`facts_replies_truncated`).
+- A table part whose rows yield no fact is a failure the reply doesn't
+  announce: no truncation, no failed quote, just no facts. A part counts as
+  empty when none of its facts quotes text that is in one of its own rows
+  and nowhere else in the part. A name the opening text, the header or the
+  text after the table also carries doesn't count as row evidence, and only
+  facts that pass the quote check count. Each part is judged on its own
+  facts, never on another part's, and on its final facts, after any
+  corrective retry, so a part that retry fills is not reported empty. An empty part is
+  read once more, with a note that its rows are data, as an ordinary sync
+  call in either transport. If it is still empty, the run report counts it
+  in `table_parts_empty`, the document's state entry lists it under
+  `empty_parts`, and the pass logs the document and the part. It is not a
+  failed quote, because a table nothing in the ontology covers (a rota, a
+  lookup list) is empty for a good reason, and the document still counts
+  as done. The retry costs at most one extra call per part. The retry follows `extraction.facts.retry_mode`: `off` turns it off
+  too. The retry's reply has its own response-cache entry, next to each
+  part's.
 - The document is done only when every part's call succeeded. A part that
   fails fails the document (sync transport, where the parts that did answer
   stay in the response cache for the next pass) or sends the whole document
@@ -1093,6 +1113,244 @@ default) reads such a table in parts:
 Both keys are read on every pass. A table split by ingest's chunk windows is
 still found, because the split works on lines. A document whose one table
 yields more than 5,000 claims is still refused by the ingest claim cap.
+
+### Relationships stated by table rows
+
+A table states facts row by row, but a row puts two names side by side
+without a sentence between them, so the prompt's co-occurrence rule (two
+names together state no relationship) made the model emit the entities of a
+row and drop the relationship between them. A spec sheet with a
+`| Product | Material |` table came back as product and material nodes with
+no edge. The `extraction_facts_table_relationships` switch (off by default,
+`extraction.facts.table_relationships_enabled`) adds one rule to the system
+prompt, after the extraction rules and before the ontology:
+
+- The model reads every table to its last row. Without the rule it skipped
+  some tables entirely: in Test B, 9 of 1,300 spec sheets came back with
+  the product and no material at all. Every cell naming an entity of an
+  ontology entity type yields that node, in every row.
+- When a row names an entity of a relationship type's source type and, in
+  another cell, one of its target type, and the column headers fit that
+  relationship, the row states it: the model emits the edge for every such
+  row, and one edge per entity when a cell names several.
+- The rule names no column and no type. It points at the ontology's own
+  `relationship types:` list, where every type is rendered as
+  `name: source -> target`, so it applies to whatever an instance's ontology
+  relates: a deal and its client, an engagement and its people, a contract
+  and its supplier.
+- The quote is the row, verbatim, from its first cell's text through the
+  last cell the edge needs, `|` separators as they appear (the leading `|` is
+  trimmed before the quote check). Over 240 characters, the quote is the span
+  from one endpoint's cell to the other's. The verbatim gate is unchanged.
+- The relationship type is the one whose name and description say what the
+  header says. A header naming a former, proposed, alternative, competing or
+  compared value states a relationship only when the ontology has a type for
+  exactly that; the model never falls back to the closest type.
+
+The rule is part of the system prompt, so it applies with an admin prompt
+override too, and switching it changes the prompt fingerprint: new and
+changed documents get it, and documents already done are read again only by
+a run an admin starts. The switch is read on every pass.
+
+### Coverage manifest
+
+Nothing used to record what a document said that extraction didn't keep. A
+fact the model never emitted, or one the quote check dropped, left no trace:
+`facts_quotes_dropped` counts refused quotes, but not which row or sentence
+lost its fact, and a fact the model withdrew on its corrective retry was
+counted nowhere. The `extraction_facts_coverage_manifest` switch (off by
+default, `extraction.facts.coverage_manifest_enabled`, read for every
+document) records a coverage manifest for each document a pass extracts.
+
+The manifest is computed in `connectors/sharepoint/facts_coverage.py` from
+three inputs: the text the model was sent (the document's chunks joined, cut
+to what the pass sent), and the document's final kept nodes and edges. It is
+computed once both transports have finished every retry and part, at the
+point where the document is handed to ingest. It needs no model call and no
+ontology, so it costs nothing and runs the same way on-prem.
+
+- The text is cut into units: markdown table rows, table headers, headings
+  and sentences. Each kept quote is located in the text, and a unit is
+  *quoted* when a kept quote overlaps it.
+- **`table_row`**: a table row no kept fact *ties*, meaning no edge, and no
+  node with an attribute beyond its name, quotes the row and names two of
+  its cells. A row quoted only by a node still counts.
+- **`amount`**: a currency amount, a percentage, "x out of y" or a number
+  with a unit that matches no kept attribute value.
+- **`id`**: an id-like code (`P-0110`, `IR-2021-0186`) that is the slug or
+  value of no kept claim.
+- **`person`**: an initial or reversed name form ("C. Eriksen", "Kovac,
+  Stefan") in no kept name or quote. Western name forms only.
+- Per table it records rows, rows quoted, rows tied, column count and a
+  layout fingerprint: a hash of the column count and the normalised header.
+- For a document read in [table parts](#long-tables-in-parts) it also records
+  each part's rows and rows tied. A part none of whose rows is tied is
+  counted in `coverage_parts_untied`. Every part counted in
+  `table_parts_empty` (no fact quotes its rows) is also untied. A part whose
+  rows are quoted only by nodes is untied but not empty.
+
+The manifest is stored in the Postgres-only `extraction_coverage` table,
+keyed by connection, document, content hash and job. Storing a document's
+manifest deletes its older ones in the same transaction, so the table holds
+one row per connection and document, however often it is re-extracted. It
+holds counts and,
+for each flag, its kind and character offsets (the flagged span and its
+unit) only, never copied text, so a restricted document's content can't
+leak through it. The repository refuses a flag with any other field. A read
+of one document's manifest goes through the same document access rule as
+its files (`ReadScope.readable_files`): a caller who can't read the document
+gets nothing. The row has an empty `second_pass` column for a later targeted
+second pass over the flagged units.
+
+The run report gains `coverage_docs`, `coverage_docs_flagged`,
+`coverage_rows_untied`, `coverage_parts_untied`, `coverage_flags_by_kind`
+and `coverage_failures`. They are `null` when the switch was off for the
+whole pass. A manifest that can't be computed or stored is logged and
+counted in `coverage_failures`; it never fails or holds up the document. The admin extraction
+page shows documents flagged and rows untied beside the facts count.
+
+On Test B (5,000 synthetic documents), the four kinds flag 1,768 units in
+828 documents, about 1% of the text, and cover 97.8% of the missing facts
+the cases need, at about 83% precision against an incomplete truth file.
+On a real corpus, tables that merge cells, have no header or spill across
+pages will tie rows less well. The manifest finds only what is missing,
+never a wrong value.
+
+### Coverage second pass
+
+The coverage manifest says where a first pass left something unkept; the
+`extraction_facts_coverage_second_pass` switch (off by default,
+`extraction.facts.coverage_second_pass_enabled`) acts on it. After a
+document's first pass, every retry and table part included, the manifest is
+computed on its kept claims. When it flags table rows or amounts, the pass
+makes one more model call for the document, with the same system prompt and
+ontology. The call carries:
+
+- the document's opening, up to 1,500 characters;
+- for each flagged table row, the table's header row and the row itself;
+- each sentence holding a flagged amount;
+- the claims already kept for those lines (the claims quoting them, and the
+  nodes their cells name), without their evidence, so the model reuses their
+  ids and adds rather than repeats.
+
+A document's units go in calls, in document order, and a document gets at
+most 10 calls. A call takes units until their estimated output would pass
+three quarters of the reply allowance (12,000 of 16,000 tokens, so about 31
+table rows), and never more than 40. Each call carries the same system prompt and
+opening, the header of each table its rows come from, and the claims kept for
+its own units. Id and person-name flags are not sent.
+
+Routing an amount: the unit's entity types are those of the kept nodes that
+quote it or whose name it contains. When it has such types and none of them
+can hold the amount, no call can store it. A type holds an amount through an
+attribute whose name or description fits (a currency amount needs a price,
+cost, budget, sales or value attribute; a percentage a share or rate; "x out
+of y" a rating or score; any other number a count or measure), or through a
+relationship whose description says it carries such an attribute, as
+`supplies` carries a yearly cost. The amount is recorded as an **ontology-gap
+candidate** for ontology review instead. An amount on a unit with no such
+types is sent.
+
+The reply passes the same quote check as the first pass: the deterministic
+quote repair runs, and whatever is still not verbatim is dropped and counted.
+There is no corrective retry. Kept facts merge with the document's by
+identity, as table parts do, so a node repeated with a new attribute gains
+it. The merged claims then go through the usual fold: off-ontology types are
+dropped, citations are set and the facts are shipped to ingest. The stored
+coverage manifest is computed on the merged claims, so it shows what is
+still missing after the second pass.
+
+The call is synchronous on both transports. On the sync transport it runs in
+the worker that extracted the document; on the batch transport it runs as the
+document's batch result is accepted. Second-pass replies are not cached.
+
+**Spend.** The second pass runs only while
+`extraction.facts.coverage_second_pass_max_usd` is above 0. It is the most
+one pass may spend on second-pass calls, read at the start of every pass.
+The cap holds on actual spend: before each call starts, the pass reserves the
+most that call could cost, its input counted at one token a character (the
+dense-table rate) plus the full output allowance, and once
+the call returns the reservation is replaced by the cost its usage records. A
+document whose reservation would take spend past the cap is skipped
+(`skipped_cap`). The reported estimate prices output by unit kind, about 180
+tokens a call plus 380 a table row and 90 per other unit, measured on Test B
+where an answered price-list row ran about 380 tokens. Calls are recorded in `llm_calls`
+as purpose `facts_second_pass`, priced through `src/llm_pricing.py`, and
+count toward the daily spend cap (`extraction_facts_spend_cap`) like every
+other extraction call.
+
+**State.** Each document's second pass is recorded in its state entry and,
+when the coverage manifest is on, in the manifest row's `second_pass`
+column: status (`not_needed`, `done` when at least one call returned,
+otherwise the first call's `skipped_cap`, `skipped_deadline` or `failed`),
+calls planned and done, units sent as offsets, every unit not sent as offsets
+with its reason (`call_limit`, `skipped_cap`, `skipped_deadline`, `failed`,
+or `truncated` for a unit no fact quotes in a reply cut off at the output
+allowance, whose complete lines are still gated and kept), cost, nodes and edges added, facts given new attributes, quotes
+dropped, and the ontology-gap candidates as offsets plus the quoting node
+types. No document text is stored. A failed call keeps
+the first pass's facts, never fails the document and is counted in
+`failed_calls`; with no usage returned it charges nothing to the cap. The run report gains a
+`coverage_second_pass` block with the cap, spend, documents by status and
+the same totals, including the units not sent and the failed calls; it is `null` when the switch
+is off.
+
+On Test B (5,000 synthetic documents) the 828 flagged documents become 671
+calls over 1,345 units, two long price lists taking two calls each (the
+largest call is estimated at 11,960 output tokens), and 387
+amount flags become ontology-gap candidates, 385 of them store sales and
+ratings the `store` type cannot hold. The free estimate is about $0.44 a run
+synchronously on Haiku 5.5; two paid runs cost $0.21 each.
+`python -m scripts.eval.coverage_check second-pass --dry-run` rebuilds those
+requests from a pinned build and prints the estimate.
+
+### Empty replies on long documents
+
+The model sometimes answers a long, dense document with the `NODES` and
+`EDGES` headings and nothing under them. Taken as a result, that reply marks
+the document done with no facts, is cached for every later pass at the same
+version, and, because ingest replaces a document's claims, deletes the facts
+an earlier pass found on every copy of the document. The
+`extraction_facts_empty_reply_guard` switch (off by default) treats it as a
+failure instead:
+
+- A reply whose facts name nothing beyond the document's own node, on a
+  document of at least `extraction.facts.empty_reply_min_chars` characters
+  sent (default 10000), is an empty reply. A cached empty reply counts too.
+- The empty reply is not cached and the document is not shipped, so its
+  existing claims stay.
+- The document is read once more in sections cut at paragraph or line
+  boundaries, never inside a line: up to `extraction.facts.table_part_rows`
+  lines and `extraction.facts.table_part_chars` characters a section, so a
+  long list of short lines is cut as small as a markdown table would be.
+  Every section after the first starts with the document's opening text (up
+  to 1,500 characters and a quarter of a section, stopping at the first
+  table) and, when it continues a markdown table, the table's header row. The metadata row says which section it is. This works for any
+  long document, tables or not, and uses the table parts' machinery: each
+  section has its own cache entry, gate and corrective retry, and the facts
+  are merged under the one document.
+- Facts from the sections make the document done as usual. Still none: the
+  ledger status is `empty_reply` (with `attempts`) and the existing claims
+  stay. A later pass reads the document again only once its content, the
+  model or the prompt changes, so a document that truly states nothing is not
+  paid for on every pass. Its claims from before stay until then, even when
+  they came from an older version of the document.
+- The run report counts `empty_replies`, `empty_replies_rescued` and
+  `empty_replies_still_empty`.
+
+On the batch transport the sections are read with synchronous calls when the
+initial batch result is collected, priced at the synchronous rate; with the
+pass deadline already gone the document is left `empty_reply` for the next
+pass. The coverage second pass does not run on a document still empty. A
+document already read in table parts is not checked, because each of its
+calls covers only a part.
+
+The default threshold is one section's character budget, the default of
+`extraction.facts.table_part_chars`. Below it a document fits one section by
+size, though more than 50 lines still split it, and the guard leaves it alone:
+a short document with no facts more likely states none. Above it a split costs
+about one more read of the document. The number follows the rescue, not a
+benchmark; dense text has come back empty from well under 20,000 characters.
 
 ### Parallel passes (TCRD-296 gap #67)
 

@@ -50,8 +50,7 @@ export function paneContent(
   if (pathname === INBOX_PATH) return { kind: 'summary' }
   if (servedAsSpa(routes, pathname)) {
     const route = routeFor(routes, pathname)
-    if (route?.app_screen) return { kind: 'summary' }
-    return { kind: 'native', href, stylesheets: route?.stylesheets ?? [] }
+    if (!route?.app_screen) return { kind: 'native', href, stylesheets: route?.stylesheets ?? [] }
   }
   const src = localHref(item.frame_url, origin)
   return src ? { kind: 'framed', src } : { kind: 'summary' }

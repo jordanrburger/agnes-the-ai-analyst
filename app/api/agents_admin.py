@@ -267,6 +267,7 @@ class UpdateAgentRequest(BaseModel):
     connections: list[str] | None = None
     surfaces: dict[str, bool] | None = None
     status: str | None = None
+    computer: str | None = Field(default=None, max_length=64)
 
 
 class ScopeItem(BaseModel):
@@ -528,6 +529,19 @@ def _serialized_connections(agent_id: str, scope_rows: list[dict[str, Any]] | No
     return _connection_ids(scope_rows)
 
 
+def _assigned_computer_id(row: dict[str, Any], uid: str | None) -> str | None:
+    from src.computers.config import enabled
+    from src.repositories import RequiresPostgresBackend, computers_repo
+
+    if uid is None or str(row.get("owner_user_id")) != str(uid) or not enabled():
+        return None
+    try:
+        link = computers_repo().assignment(str(row["id"]))
+    except RequiresPostgresBackend:
+        return None
+    return str(link["computer_id"]) if link is not None else None
+
+
 def _serialize(
     row: dict[str, Any],
     *,
@@ -650,6 +664,7 @@ def _serialize(
     out["plugins"] = plugins
     out["connections"] = _serialized_connections(row["id"], scope_rows)
     out["surfaces"] = _decode(row.get("surfaces"), {})
+    out["computer"] = _assigned_computer_id(row, uid)
     # Design doc §12 disclosure — computed from the HYDRATED `knowledge`
     # above (not the raw JSON column), so a governance-scoped agent whose
     # declaration only lives in `agent_scope` rows is covered too.
@@ -2134,6 +2149,16 @@ def list_agent_action_tools(
     return {"tools": action_tools_of(agent)}
 
 
+def _checked_agent_computer(before: dict[str, Any], supplied: dict[str, Any], user: dict) -> str | None:
+    if "computer" not in supplied or supplied["computer"] is None:
+        return None
+    from app.api.agent_settings_fields import checked_computer
+
+    if str(before.get("owner_user_id")) != str(user["id"]):
+        raise _err(403, "agent_not_owned", "Only the agent's owner can choose its computer")
+    return checked_computer(supplied["computer"], str(user["id"]))
+
+
 @router.put("/{agent_id}")
 async def update_agent(
     agent_id: str,
@@ -2156,7 +2181,9 @@ async def update_agent(
     # same payload wins); `knowledge`/`plugins`/`surfaces` are opaque JSON
     # text on the row, encoded here exactly like the retired `/agents`
     # builder router encoded them.
-    updates: dict[str, Any] = {k: v for k, v in supplied.items() if k not in ("instructions", "connections")}
+    updates: dict[str, Any] = {
+        k: v for k, v in supplied.items() if k not in ("instructions", "connections", "computer")
+    }
     if "instructions" in supplied and "system_prompt" not in updates:
         updates["system_prompt"] = supplied["instructions"]
 
@@ -2294,6 +2321,8 @@ async def update_agent(
     if new_slug:
         updates["slug"] = new_slug
 
+    computer = _checked_agent_computer(before, supplied, user)
+
     if "connections" in supplied:
         from app.api.agents_builder_shared import _validated_connections
 
@@ -2367,6 +2396,12 @@ async def update_agent(
             user["id"],
             connections=supplied.get("connections"),
         )
+
+    if computer is not None:
+        from app.api.agent_settings_fields import apply_computer
+
+        apply_computer(agents_repo().get_by_id(agent_id) or before, computer, user["id"])
+        _audit(user["id"], "agent.update", agent_id, {"fields": ["computer"]})
 
     auth = build_auth_context(user, conn=conn)
     updated = agents_repo().get_by_id(agent_id)
@@ -2665,6 +2700,11 @@ async def delete_agent(
     if is_chief_of_staff(row):
         raise _err(409, UNDELETABLE_CODE, "your Chief of Staff is your personal agent and cannot be deleted")
 
+    computer = await run_in_threadpool(_own_computer, row, user)
+    if computer is not None:
+        from app.api.computers import release_idle_conversations
+
+        await release_idle_conversations(computer["id"], str(row["id"]))
     agents_repo().soft_delete(agent_id)
     from app.services.agent_share_notify import sync_owner_declines
 
@@ -2701,6 +2741,20 @@ async def delete_agent(
     except Exception:
         logger.warning("agents_admin: builder-session release failed for %s", agent_id, exc_info=True)
     _audit(user["id"], "agent.delete", agent_id)
+    from src.computers import service as computers_service
+
+    await run_in_threadpool(computers_service.retire_for_deleted_agent, str(row["id"]), computer)
+
+
+def _own_computer(row: dict[str, Any], user: dict[str, Any]) -> dict[str, Any] | None:
+    from src.computers import service as computers_service
+
+    try:
+        computer, source = computers_service.agent_computer(row, user["id"])
+    except Exception:
+        logger.warning("agents_admin: the computer of %s could not be read", row.get("id"), exc_info=True)
+        return None
+    return computer if source == "own" else None
 
 
 def _unbind_agent_prompt(agent_id: str) -> None:

@@ -66,6 +66,7 @@ export const JOB_RIGHT_WORDS = {
   'write:own-groups': 'Manage its own groups',
   'read:user-lookup': 'Find users',
   'write:service-problems': 'Report service problems',
+  'write:access-policies': 'Write access policies',
 } as const
 
 export function jobRightsWords(scopes: string[]): string {

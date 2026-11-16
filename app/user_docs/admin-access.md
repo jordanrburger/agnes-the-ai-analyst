@@ -54,8 +54,9 @@ labels each member with its source:
   Okta on [Instance settings](/admin/server-config). Synced groups are
   read-only in {{ brand }}. To remove someone from one, change the group in
   your directory; the change applies at their next sign-in or refresh. A
-  group that comes from Okta is shown by its key with the Okta name as its
-  description, and search finds it by either. Microsoft group sync is off
+  group that comes from Okta is shown by its Okta name without the group
+  prefix, the full Okta name is its description, and search finds it by
+  either name or by its key `okta:<group id>`. Microsoft group sync is off
   unless your instance turns it on. It has two separate switches on
   [Instance settings](/admin/server-config): one for Microsoft sign-in,
   one for external SSO sign-in with Microsoft Entra ID. Both put a person
@@ -63,7 +64,13 @@ labels each member with its source:
   background, with an app registration an admin connects on
   [Instance settings](/admin/server-config); then a change in Entra
   reaches {{ brand }} within about 15 minutes whichever way the person
-  signs in.
+  signs in. A Microsoft group is shown by its name in Entra, like an
+  Okta group, and search also finds it by its key `entra:<object id>`.
+  A synced group whose name would read as one of the built-in groups is
+  shown with its source, for example "Everyone (Okta)". Where two groups
+  are shown by the same name, pickers add the directory name or the key
+  under each, and a command or agent that names a group by a shared name is
+  refused and told the keys and IDs to use instead.
 - **Google groups managed by an admin**: when your instance has this turned
   on, an admin sets up Google Workspace group sync on
   [Instance settings](/admin/server-config), with a service-account key
@@ -194,17 +201,13 @@ ID or an email), attach an access policy to the table.
   table grants on them, after you confirm it. A person who has never signed
   in cannot be added by an integration yet; they join at its first run after
   their first SSO sign-in.
-- **Require a linked identity.** A policy can also refuse everyone whose
-  {{ brand }} account was never signed in with SSO for your Entra tenant:
-  `agnes admin update-table <table> --require-identity entra_oidc:<tenant
-  ID>`. Such a person gets an error telling them to sign in with SSO once,
-  instead of rows. Admins are not affected. Needs the `synced_row_rules`
-  switch to set; one already set stays in force when the switch is off.
 - **Rules with a time limit.** With `synced_row_rules` on in [Instance
   settings](/admin/server-config), a rule may compare `CURRENT_TIMESTAMP`
   with a fixed instant that has a zone offset, for example
   `CURRENT_TIMESTAMP < TIMESTAMPTZ '2026-11-12 18:00:00+00:00'`. After that
   instant the condition is false, so the rule grants nothing through it.
+  An instant without a zone offset is rejected; the editor explains the
+  required timestamp type and offset instead of showing a generic error.
   Cached previews, data-app answers and artifact results computed before the
   instant are not served after it. Copies people already downloaded with
   `agnes pull` keep their rows until they expire or are refreshed.

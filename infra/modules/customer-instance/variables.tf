@@ -131,6 +131,8 @@ variable "prod_instance" {
     # limit, so an under-sized cap OOM-kills uvicorn mid-WAL-write).
     app_mem_limit       = optional(string, "auto")
     scheduler_mem_limit = optional(string, "auto")
+    postgres_mem_limit  = optional(string, "")
+    caddy_mem_limit     = optional(string, "")
     # Container CPU caps written to /opt/agnes/.env and read by
     # docker-compose.yml (cpus: $${AGNES_APP_CPUS:-2.0}). Raise app_cpus on
     # hosts with more cores (e.g. "3.0" on a 4-core VM) for headroom under
@@ -490,6 +492,11 @@ variable "prod_instance" {
     error_message = "prod_instance.kai_agent_broker_otlp_enabled requires kai_agent_enabled = true on the same VM — it configures the engine, which this VM does not run."
   }
 
+  validation {
+    condition     = alltrue([for v in [var.prod_instance.postgres_mem_limit, var.prod_instance.caddy_mem_limit] : can(regex("^([1-9][0-9]*([kmgKMG][bB]?|[bB])?)?$", v))])
+    error_message = "prod_instance.postgres_mem_limit and caddy_mem_limit must be \"\" (no limit) or a Docker memory size such as \"20g\" or \"256m\"."
+  }
+
 }
 
 variable "dev_instances" {
@@ -543,6 +550,8 @@ variable "dev_instances" {
     # See prod_instance for the rationale; same defaults ("auto").
     app_mem_limit       = optional(string, "auto")
     scheduler_mem_limit = optional(string, "auto")
+    postgres_mem_limit  = optional(string, "")
+    caddy_mem_limit     = optional(string, "")
     app_cpus            = optional(string, "2.0")
     scheduler_cpus      = optional(string, "1.0")
     dispatcher_enabled  = optional(bool, false)
@@ -696,6 +705,11 @@ variable "dev_instances" {
   validation {
     condition     = alltrue([for d in var.dev_instances : !try(d.kai_agent_broker_otlp_enabled, false) || try(d.kai_agent_enabled, false)])
     error_message = "dev_instances[*].kai_agent_broker_otlp_enabled requires kai_agent_enabled = true on the same VM — it configures the engine, which this VM does not run."
+  }
+
+  validation {
+    condition     = alltrue(flatten([for d in var.dev_instances : [for v in [try(d.postgres_mem_limit, ""), try(d.caddy_mem_limit, "")] : can(regex("^([1-9][0-9]*([kmgKMG][bB]?|[bB])?)?$", v))]]))
+    error_message = "dev_instances[*].postgres_mem_limit and caddy_mem_limit must be \"\" (no limit) or a Docker memory size such as \"20g\" or \"256m\"."
   }
 
 }
@@ -1007,6 +1021,40 @@ variable "postgres_image" {
   validation {
     condition     = var.postgres_image == "" || can(regex("(^|/)postgres([:@][^/]*)?$", var.postgres_image))
     error_message = "postgres_image must name a repository whose last path component is exactly postgres (e.g. registry.example/mirror/postgres@sha256:<digest>): the Datadog Postgres check and its monitoring-role bootstrap recognise the side-cars by that image name, so any other name silently loses database monitoring."
+  }
+}
+
+variable "redis_image" {
+  description = <<-EOT
+    Digest-pinned image reference for the Redis container the extraction
+    lane runs (`extraction_worker_enabled = true`), e.g.
+    "<registry>/redis@sha256:<digest>". Empty (the default) keeps
+    `redis:7-alpine` from Docker Hub. The image must run `redis-server` and
+    `redis-cli` like the official Alpine image at major version 7: the
+    service starts `redis-server` with persistence off and its healthcheck
+    runs `redis-cli ping`.
+
+    Written into the module-owned docker-compose.extraction.yml at boot.
+    Like every startup-script input it reaches an existing VM on its next
+    recreate. Must end in an `@sha256:` digest, optionally after a `:tag`.
+    A tag-only reference is refused: agnes-auto-upgrade pulls a moved tag
+    but does not recreate the container for it, so a tag would not be a pin.
+
+    Registry access: same rule as image_repo — a *-docker.pkg.dev host is
+    authenticated with `gcloud auth configure-docker`; any other private
+    registry needs pre-authenticated pull access on the VM.
+  EOT
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.redis_image == "" || can(regex("^([a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:[0-9]+)?/)?[a-z0-9]+((\\.|_|__|-+)[a-z0-9]+)*(/[a-z0-9]+((\\.|_|__|-+)[a-z0-9]+)*)*(:[a-z0-9_][a-z0-9_.-]{0,127}|(:[a-z0-9_][a-z0-9_.-]{0,127})?@sha256:[a-f0-9]{64})$", var.redis_image))
+    error_message = "redis_image must be empty or a lowercase Docker image reference, [host[:port]/]path[:tag]@sha256:<64 hex> (e.g. registry.example/redis@sha256:<digest>). Path components are lowercase letters and digits joined by a single ., _ or __, or by hyphens, so none may start or end with a separator."
+  }
+
+  validation {
+    condition     = var.redis_image == "" || can(regex("@sha256:[a-f0-9]{64}$", var.redis_image))
+    error_message = "redis_image must be pinned by digest, ending in @sha256:<64 lowercase hex> with or without a :tag before it. A tag-only reference is refused because a moved tag would be pulled but not deployed: the auto-upgrade tick does not recreate the container for it."
   }
 }
 

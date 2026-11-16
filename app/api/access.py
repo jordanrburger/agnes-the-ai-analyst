@@ -85,6 +85,7 @@ from src.grant_sources import ACCESS_PAGE, resolve_source
 from src.grant_sources import describe as describe_grant_source
 from src.grant_sources import section_for as grant_section
 from app import switches
+from app.auth.group_sources import group_labels
 from app.auth.group_write_policy import confirm_owned_write, guard_group_write, is_google_managed
 from src import owned_groups
 from src.owned_groups import SWITCH as OWNED_GROUPS_SWITCH
@@ -102,6 +103,7 @@ from src.repositories import (
     users_repo,
 )
 from src.repositories.user_groups import SystemGroupProtected
+from src.request_memo import request_memo_scope
 from src.service_accounts import is_person
 from src.sharepoint_access.scope import ReadScope
 from src.source_anchors import is_anchor_collection
@@ -618,7 +620,7 @@ def access_overview(
         {
             "id": g["id"],
             "kind": "group",
-            "name": g["name"],
+            "name": g["display_name"] or g["name"],
             "reaches_all": False,
             "grant_count": g["grant_count"],
             "member_count": g["member_count"],
@@ -757,6 +759,7 @@ class GroupResponse(BaseModel):
     # `name`) and for unmapped system rows.
     mapped_email: str | None = None
     display_name: str = ""
+    directory_name: str | None = None
     super_admin_only: bool = False
 
 
@@ -847,7 +850,7 @@ _RIGHT_TYPES = frozenset(right.value for right in INTERNAL_DATA_RIGHTS)
 def _display_name(g: dict) -> str:
     if g.get("is_system"):
         return group_display_name(g)
-    return google_group_display_name(g["name"], _derive_origin(g))
+    return group_labels.display_name(g) or google_group_display_name(g["name"], _derive_origin(g))
 
 
 def _member_count(g: dict, members_repo) -> int:
@@ -887,6 +890,7 @@ def _group_to_response(
         owner=_owner_label(g.get("owner_id")),
         mapped_email=_mapped_email(g),
         display_name=_display_name(g),
+        directory_name=group_labels.directory_name(g),
         super_admin_only=super_admin_only,
     )
 
@@ -925,7 +929,8 @@ def list_groups(
     locked_ids = frozenset() if viewer_super else protected_group_ids(groups)
     members_repo = user_group_members_repo()
     grants_repo = resource_grants_repo()
-    return [_group_to_response(g, members_repo, grants_repo, g["id"] in locked_ids) for g in groups]
+    shown = [_group_to_response(g, members_repo, grants_repo, g["id"] in locked_ids) for g in groups]
+    return sorted(shown, key=lambda g: ((g.display_name or g.name).casefold(), g.name))
 
 
 @router.get("/groups/reach", response_model=dict)
@@ -1480,7 +1485,7 @@ def _grant_to_response(g: dict) -> GrantResponse:
     return GrantResponse(
         id=g["id"],
         group_id=g["group_id"],
-        group_name=g.get("group_name", ""),
+        group_name=group_labels.group_label(g.get("group_name", "")),
         resource_type=g["resource_type"],
         resource_id=g["resource_id"],
         assigned_at=str(g["assigned_at"]) if g.get("assigned_at") else None,
@@ -1507,8 +1512,8 @@ def _parsed_access_level(resource_type: str, raw: str | None) -> str | None:
         ) from None
 
 
-@router.get("/grants", response_model=list[GrantResponse])
-async def list_grants(
+@router.get("/grants", response_model=list[GrantResponse], dependencies=[Depends(request_memo_scope)])
+def list_grants(
     resource_type: str | None = None,
     group_id: str | None = None,
     user: dict = Depends(require_admin),
@@ -1599,17 +1604,30 @@ def _missing_resource_type(exc: Exception) -> str | None:
     return _RESOURCE_FOREIGN_KEYS.get(getattr(getattr(orig, "diag", None), "constraint_name", None) or "")
 
 
+_RESOURCE_NOT_FOUND_MESSAGES = {
+    "marketplace_plugin": (
+        "{resource_id!r} is not a plugin of a registered marketplace. resource_id takes "
+        "'<marketplace>/<plugin>' with a registered marketplace and a valid plugin name; "
+        "the plugin itself may arrive with the marketplace's next sync."
+    ),
+    "data_app": "No data app has the slug {resource_id!r}.",
+    "slack_channel": (
+        "{resource_id!r} is not a Slack channel id. "
+        "resource_id takes the channel id (it starts with C or G), not the channel's name."
+    ),
+}
+
+
 def _resource_not_found(resource_type: str, resource_id: str) -> HTTPException:
-    return HTTPException(
-        status_code=404,
-        detail={
-            "error": "resource_not_found",
-            "message": (
-                f"No {resource_type} has the id {resource_id!r}. "
-                f"resource_id takes the {resource_type}'s id, not its slug or name."
-            ),
-        },
-    )
+    template = _RESOURCE_NOT_FOUND_MESSAGES.get(resource_type)
+    if template is not None:
+        message = template.format(resource_id=resource_id)
+    else:
+        message = (
+            f"No {resource_type} has the id {resource_id!r}. "
+            f"resource_id takes the {resource_type}'s id, not its slug or name."
+        )
+    return HTTPException(status_code=404, detail={"error": "resource_not_found", "message": message})
 
 
 def _live_agent(resource_id: str) -> dict | None:
@@ -1624,7 +1642,32 @@ def _grantable_corpus_file(resource_id: str) -> dict | None:
     return None if row is None or is_anchor_collection(str(row.get("corpus_id"))) else row
 
 
+def _registered_marketplace(resource_id: str) -> dict | None:
+    from src.marketplace import is_safe_plugin_name
+    from src.repositories import marketplace_registry_repo
+
+    marketplace, _, plugin = resource_id.partition("/")
+    if not marketplace or not is_safe_plugin_name(plugin):
+        return None
+    return marketplace_registry_repo().get(marketplace)
+
+
+def _data_app_by_slug(resource_id: str) -> dict | None:
+    from src.repositories import data_apps_repo
+
+    return data_apps_repo().get_by_slug(resource_id, include_trashed=True)
+
+
+def _slack_channel_id(resource_id: str) -> str | None:
+    from src.data_apps.alerts import SLACK_CHANNEL_ID
+
+    return resource_id if SLACK_CHANNEL_ID.fullmatch(resource_id) else None
+
+
 _RESOURCE_LOOKUPS: dict[ResourceType, Callable[[str], Any]] = {
+    ResourceType.MARKETPLACE_PLUGIN: _registered_marketplace,
+    ResourceType.DATA_APP: _data_app_by_slug,
+    ResourceType.SLACK_CHANNEL: _slack_channel_id,
     ResourceType.AGENT: _live_agent,
     ResourceType.COLLECTION: lambda resource_id: file_corpora_repo().get(resource_id),
     ResourceType.CORPUS_FILE: _grantable_corpus_file,

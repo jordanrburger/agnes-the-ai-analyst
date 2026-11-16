@@ -18,10 +18,15 @@ def memory_bytes(value):
 
 
 def check_capacity(client, requested, reserve, replaced_id=None):
+    import docker.errors
+
     total = 0
     runner_ids = set()
-    for container in client.containers.list(all=True):
-        container.reload()
+    for container in client.containers.list(all=True, ignore_removed=True):
+        try:
+            container.reload()
+        except docker.errors.NotFound:
+            continue
         attrs = container.attrs
         state = attrs.get("State") or {}
         if not (state.get("Running") or state.get("Paused") or state.get("Restarting")):

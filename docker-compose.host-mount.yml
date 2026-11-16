@@ -149,3 +149,8 @@ services:
     volumes: !override
       - /data:/data
       - /var/run/docker.sock:/var/run/docker.sock
+
+  computers-runner:
+    volumes: !override
+      - /data:/data
+      - /var/lib/incus/unix.socket:/var/lib/incus/unix.socket

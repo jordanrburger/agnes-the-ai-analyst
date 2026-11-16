@@ -6,11 +6,11 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from app import switches
+from app.auth import sso_presets
 from app.auth.super_admin import is_reserved_group_name
 from app.auth.token_scopes import OWN_GROUPS_SCOPE, USER_LOOKUP_SCOPE, job_audit_context, require_token_scope
 from src import owned_groups
 from src.audit_helpers import log_safe
-from src.policy_required_identity import InvalidRequiredIdentity, normalize_required_identity
 from src.repositories import user_lookup_repo
 from src.service_accounts import SERVICE_ACCOUNTS_V2_SWITCH
 
@@ -47,12 +47,24 @@ class OwnGroupMembersResult(BaseModel):
 
 class UserLookup(BaseModel):
     by: Literal["id", "email", "identity"]
-    identity: str | None = Field(None, description="With by=identity: the linked identity, e.g. entra_oidc:<tenant>.")
+    identity: str | None = Field(
+        None,
+        description="With by=identity: the linked identity, <provider type>:<the SSO provider's tenant or issuer>.",
+    )
     values: list[str] = Field(..., max_length=MAX_LOOKUP_VALUES)
 
 
 class UserLookupResult(BaseModel):
     matches: dict[str, str] = Field(..., description="Each value that matched one active person, to that user's id.")
+
+
+def _linked_identity(value: str | None) -> tuple[str, str]:
+    provider_type, sep, realm = str(value or "").strip().partition(":")
+    error = sso_presets.realm_error(provider_type, realm) if sep else "the separator ':' is missing"
+    if error:
+        message = f"identity must be '<provider type>:<the SSO provider's tenant or issuer>': {error}"
+        raise HTTPException(status_code=422, detail={"code": "identity_invalid", "message": message})
+    return provider_type, sso_presets.normalize_realm(provider_type, realm)
 
 
 def _guard_switch() -> None:
@@ -154,11 +166,9 @@ def lookup_users(payload: UserLookup, user: dict = Depends(look_up_users)):
     elif payload.by == "email":
         matches = repo.by_email(payload.values)
     else:
-        try:
-            provider_type, _, tenant_id = normalize_required_identity(payload.identity or "").partition(":")
-        except InvalidRequiredIdentity as exc:
-            raise HTTPException(status_code=422, detail={"code": "identity_invalid", "message": str(exc)}) from exc
-        matches = repo.by_identity(provider_type, tenant_id, payload.values)
+        provider_type, realm = _linked_identity(payload.identity)
+        ignore_case = sso_presets.realm_ignores_case(provider_type)
+        matches = repo.by_identity(provider_type, realm, payload.values, ignore_case=ignore_case)
     log_safe(
         user_id=user["id"],
         action="user.lookup",

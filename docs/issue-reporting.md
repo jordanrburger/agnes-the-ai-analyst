@@ -634,6 +634,10 @@ responds to the reports assigned to that responder. The coordinators also take
 reports whose responder left the rubric or whose group is gone, the same
 fallback triage uses. Membership is read on every request, so adding a person
 to the group is enough. Admins respond to every report.
+When the reporter is the only member of the group triage picks who may see
+the report, it goes to the default responder instead, with the reason in its
+history; a reporter gets no Needs you item for their own report unless a
+person assigns it to a group they alone are in.
 
 **The queue.** `/me/issues` gets a second scope, **Assigned to my teams**, for
 anyone who responds to at least one responder (`GET /api/issues/assigned`;
@@ -655,7 +659,13 @@ you item in the Inbox (a report withheld from outside services included, which
 goes to the coordinators when it is filed); it closes when the report is
 resolved (here or by support) or moves on; with responder queues off, the
 `issue-triage-sweep` job closes the ones still open, and reopens them once the
-queues are back for reports still open with the same responder. The rubric names the
+queues are back for reports still open with the same responder. Behind the
+`issue_responder_reply_items` rollout switch, a reply by the reporter or a
+participant on a report assigned to a group and not resolved gives the same
+members, except the reply's author, a Needs you item of kind
+`issue_responder_reply`, one open per report and person; a reply from a
+responder or an admin, marking the report waiting on its reporter, a resolve or
+a move closes it, and with the switch off the sweep closes the ones still open. The rubric names the
 grant, not the past: changing which group a responder id names moves that
 responder's reports, with its queue, to the new group.
 
@@ -1057,6 +1067,203 @@ is audited as `issue.awaiting_reporter` with `waiting` true or false.
 button is gone and a reply leaves the status as it is. Reports already waiting
 stay waiting until staff resolve them or the switch is on again.
 
+## When the support tracker cannot reach the instance (pull)
+
+By default the support tracker pushes each change to
+`POST /api/support/changes`. An instance on a private network, reached only
+through a VPN or a zero-trust client, never receives that push, while its own
+calls to the tracker still work. Such an instance can ask for its changes
+instead: with the rollout switch `support_pull_inbound`
+(`features.support_pull_inbound`, off by default, #7392) on and
+`support.inbound` set to `pull`, the `support-pull` job calls the tracker's
+`changes` op every `support.pull_interval` seconds (default 300, whole
+minutes), authenticated with the intake secret. No push secret and no inbound
+route are needed; `POST /api/support/changes` keeps answering
+`503 not_configured` while the push secret is unset. Switching back to push
+needs only the setting. Neither setting has an environment override.
+
+The job applies each answer with the same code the push endpoint runs
+(`apply_support_changes` in `app/api/support.py`): validation, per-change
+results, deduplication, the fence on `updated_at` and the ignored-change rules
+are one implementation for both paths. What keeps it lossless:
+
+- **The cursor is stored only after the answer is applied.** Each change
+  applies in its own transaction, as on a push; the answer's `next_cursor` and
+  the results are then written in one statement (`support_pull_state`, a
+  single Postgres row). A crash in between fetches the same answer again,
+  which the deduplication absorbs. A failed apply (`409 apply_conflict` or an
+  error) stores nothing, so the next poll asks for the same changes. A change
+  that fails to apply every time therefore holds the cursor, as it would hold
+  a push in the tracker's sweep; the tracker alerts on a cursor that stops
+  moving. The store is fenced on the cursor the run started from: when two
+  pulls overlap, the slower one finds the cursor moved and stores nothing, so
+  it cannot replace a newer cursor or its results.
+- **The per-change results ride with the cursor.** After an answer that
+  carried changes, every call sends `results`, the 2xx body the receiver
+  built for it (`rejected_changes`, `ignored_changes`,
+  `skipped_participants`) plus that answer's `issue_keys`, until the next
+  answer is applied. A restart does not lose them. `issue_keys` holds exactly
+  one key per change, in the answer's order, because the tracker names each
+  rejected, ignored or skipped entry by `issue_keys[index]`. An answer with a
+  change that carries no usable `issue_key` is refused whole: nothing is
+  applied, the cursor stays, the last error says so, and the next poll is at
+  the interval.
+- **The cursor is opaque**, sent back verbatim. With none stored the call
+  sends `since`, the configured `support.cutover_at`, never the current time;
+  with no cutover nothing is asked for and the last error says so.
+- **`more: true` asks again at once**, up to 20 calls in one run; `false`
+  waits for the interval. A `409 busy` answer waits for the interval too.
+
+The notifications a push schedules after its answer (support replies,
+participants who joined) run in the job as soon as the changes have applied,
+before the cursor is stored, so a crash before the store cannot lose them and
+the re-fetched answer, now stale, does not send them twice. One that fails is
+logged and does not fail the poll. The job fetches up to three new attachments
+once at the end of its run, within its time budget; `support-sync` fetches the
+rest.
+
+Each applied change that is new to the instance and older than the previous
+answer's `cursor_at` less two minutes is logged as `support pull lag` with the
+gap in seconds: only the tracker's look-back found it, so the log tells
+whether that look-back is wide enough.
+
+The Support mirror card in `/admin/server-config` shows, in pull mode, when
+the instance last pulled changes and the last error (cleared by the next
+success), and warns while that error stands; the support bundle and
+`agnes doctor` carry the same. Saving `support.inbound: pull` is refused while
+the switch is off.
+
+## Issue connectors
+
+An Issue Connector files reports and comments from a chat or ticketing tool's
+threads, behind the `issue_connectors` switch; its routes are in the
+[API reference](api-reference.md#issue-connector-api). A report it files is
+linked to the thread in `issue_connector_links`, beside the support tracker's
+own link on the report, so the tracker sees an ordinary report and ordinary
+comments. Filing runs the same path as `POST /api/issues`: triage, the tracker
+send and the operator webhook.
+
+A poster is known by the connector's own user id (`issue_connector_people`).
+They are matched to a user here only when they sent an email whose domain is on
+the connector's `match_email_domains`, an active person has that email, and
+that person is not an admin. The match is made again on every call.
+
+| Poster | Report filed as | Comment written as |
+|---|---|---|
+| Matched, filed the report | that user | `reporter`, that user |
+| Matched, responds to the report | | `admin`, that user |
+| Any other matched user | | `participant`, that user, added as a participant while participants are on and the report has room |
+| Matches no user, filed the report (the external reporter) | the connector's service account, no email | `reporter`, the name the connector sent |
+| Any other poster who matches no user | | `participant`, the name the connector sent |
+
+An external reporter's report reaches the support tracker with
+`reporter.email: null`, so the tracker creates no customer account for an
+address only the connector vouches for. Staff see the poster's name on the
+report, and every report and comment a connector made shows "via" and its name.
+
+Each message a connector sends is recorded once per connector by its
+`message_id` (`issue_connector_messages`). A repeat is a replay and answers the
+first result. A `message_id` the connector was given for a post it made from
+this instance is an echo: it is answered and stored nothing.
+
+The connector reads what happens to its reports from a feed
+(`issue_connector_events`). Postgres triggers write an event when a comment is
+added, the status changes or the responder changes, but only for a report that
+has a connector link, so every write path is covered, the tracker's push
+included, and an instance with no connector writes nothing. A report filed here
+gets a `thread.requested` event for each enabled connector with
+`opens_threads`, written in the filing transaction. A report filed from a page
+that needs a right, and a session-analysis report, never get one, and the feed
+leaves them out. Events hold ids only; bodies and names are read when the feed
+is served.
+
+An event gets its feed position after it commits: each feed read first numbers
+the waiting events in insert order, under a lock, so a row that commits late
+gets a later position and a reader that has already passed its place still
+sees it. A connector acks the events it posted, with the id of the message it
+posted, which makes that id an echo. The hourly `issue-connector-maintenance`
+job numbers what is waiting and deletes events older than seven days, except a
+thread request not acked yet while its report is open; a cursor
+behind the deleted ones, or one taken before an admin's resync, is refused,
+and the connector catches up from its links.
+
+## Automated answers
+
+Behind the `issue_answer_first` switch, one Issue Connector per instance can
+answer each report before a person sees it: its `answers_first` setting (see the
+[API reference](api-reference.md#issue-connector-api)). With `issue_connectors`
+and triage (its rubric on) also on, the triage job that picks a responder starts
+an answer hold in the same transaction, instead of routing the report
+(`issue_answer_holds`, one row per report). A report is held only when the
+answer-first connector is enabled, triage decided or failed (a restricted report
+is skipped, so never held), the report is not withheld from connectors, it has
+no tracker key, and the chosen responder is not marked `sensitive` in the rubric.
+Any other report routes at once, as before.
+
+While a hold is active the report has its responder but nothing acts on it: no
+Needs you or reply item, no admin queue item, no send to the support tracker
+(`held_from_tracker` and the send queue's predicate both see the hold), and no
+`responder.changed` on the connector feed (the feed trigger skips it). The
+responder queue leaves the report out; it can still be opened by link.
+
+The hold asks the connector with an `answer.requested` event on its feed, which
+carries the report, so a connector can answer a report that has no thread of
+its own. The connector answers once, with a verdict (`POST /answer`, see the
+[API reference](api-reference.md#issue-connector-api)); a late answer is refused
+and nothing is stored. The answer is stored as a staff comment named after the
+connector and marked automated. It reaches the report's other connector threads
+as any comment does and, once the report has been routed and filed, the support
+tracker as an ordinary staff comment. With `solved`, the report moves to
+waiting on its reporter, the hold stays active (state `solved`, with an
+`answer_solved` history move), and the reporter and participants get **Waiting
+for your reply**. With `escalate`, the hold ends and routes the report, and a
+body reaches them as **New reply**. While held, a connector sees `responder`
+null and the held responder under `answer`.
+
+While a hold is `solved`, the reporter's or a participant's reply decides, in
+the comment's own transaction. A reply through a connector with a `verdict`
+follows it: `resolved` resolves the report, `escalate` routes it, `none` leaves
+the hold as it is. Any other reply, on any surface, follows the instance's rule:
+a reply with no files whose text, lowercased with whitespace collapsed and
+leading and trailing `.,!` and emoji trimmed, is on `issue_answer_first.thanks_phrases`
+resolves the report, and anything else returns it to open and routes it. This is
+Agnes reading the reporter's own reply; no route, button or tool lets a reporter
+resolve a report. A resolve by a hold names the connector as the resolver, writes
+a `resolve` move with no actor and notifies everyone but the reply's author.
+
+With no reply, `issue-triage-sweep` resolves a `solved` hold at its
+`resolve_after`: seven working days (Monday to Friday, UTC, no holidays) after
+the answer, at the same time of day. Any later reply to a report a hold resolved
+reopens it and routes it, unless a connector's verdict on it is `resolved` or
+`none`. A report staff resolved never reopens this way.
+
+The hold ends in one of these ways, each in the transaction that causes it:
+
+- **An `escalate` answer**, which routes the report.
+- **The reporter asking for a person** (`POST /api/issues/{id}/escalate`, the
+  web **Ask for a person** button), which routes the report; while the
+  connector answers, a reply alone does not end the hold.
+- **A reply or the auto-resolve after a `solved` answer**, as above.
+
+- **The timeout.** `issue-answer-timeout` runs at the hold's `answer_by`, which
+  is stamped when the hold starts from the connector's `answer_timeout_minutes`
+  (default 15). If the hold is still answering, it routes the report.
+  `issue-triage-sweep` also routes holds more than five minutes past
+  `answer_by`, in case that job was lost. A disabled or deleted connector
+  answers nothing, so its holds time out.
+- **A staff action.** A staff reply or marking the report as waiting on its
+  reporter ends the hold and routes the report. A reassign, a resolve or
+  marking it a duplicate ends the hold without routing: the reassign routes the
+  report as usual, and the other two close it.
+- **Routing.** It writes one `responder.changed` naming the current responder,
+  for a linked report, and queues `issue-answer-route`, which gives a group
+  responder its Needs you items or sends a support tracker pick to the tracker.
+
+Each end writes an `answer_routed` history move with why it ended. While a
+report is held, a triaged support tracker responder does not make the tracker
+own it: nothing has been sent, so staff can resolve it here. Once routed, the
+tracker owns its status as for any other report it holds.
+
 ## MCP tools
 
 Available on both the HTTP foundation server and the stdio server the
@@ -1069,7 +1276,8 @@ are on; `shared_issues_list`, `issue_participant_add` and
 `issue_participant_remove`, listed only while `issue_participants` is on; and
 `issue_await_reporter` (admin) and `assigned_issue_awaiting_reporter`
 (responders, also needing responder queues), listed only while
-`issue_awaiting_reporter` is on.
+`issue_awaiting_reporter` is on; and `issue_escalate`, listed only while
+`issue_answer_first` is on.
 
 In a chat, `report_issue(screenshot_file=...)` and
 `issue_comment(attachment_file=...)` attach a file from the conversation's

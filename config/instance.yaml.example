@@ -504,11 +504,11 @@ auth:
 #                          # still honored; `interval` wins if both are set.
 #                          # SCHEDULER_SESSION_FACETS_INTERVAL (seconds)
 #                          # overrides both for one deployment without a
-#                          # config edit. The scheduler reads its job list
-#                          # once at start-up, so a change here — including
-#                          # turning `enabled` on — takes effect at the next
-#                          # restart. /admin/session-analysis has a "Run now"
-#                          # button that does not wait for either.
+#                          # config edit, and needs a restart. The scheduler
+#                          # re-reads this block on its periodic reconcile, so
+#                          # a change here — including turning `enabled` on —
+#                          # applies without one. /admin/session-analysis has a
+#                          # "Run now" button that does not wait for the next run.
 #   corpora: []            # empty = both; else a subset of [chat, analyst]
 #   max_conversations_per_run: 500   # per scheduler tick, per corpus. On the
 #                          # analyst corpus the platform-wide
@@ -530,9 +530,9 @@ auth:
 #     random_seed: 42         # same embeddings + seed + k => same topics
 #     max_embed_per_run: 2000 # per assign tick
 #
-# Turning this on registers the scheduler rows for the enabled corpora on the
-# next scheduler restart (hourly by default —
-# SCHEDULER_SESSION_FACETS_INTERVAL, in seconds). Both drivers can also be
+# Turning this on registers the scheduler rows for the enabled corpora at the
+# scheduler's next reconcile, at the cadence `interval` sets (hourly by
+# default). Both drivers can also be
 # triggered by hand: POST /api/admin/run-session-processor?processor=facets
 # (analyst) and POST /api/jobs with {"kind": "session-facets"} (chat).
 #
@@ -589,6 +589,15 @@ auth:
 #   llm_calls_days: 0                 # llm_calls rows (the LLM observability ledger), by created_at.
 #   artifact_visits_days: 365         # artifact_visits rows, by closed_at or, stranded open, last_report_at. The one trail here
 #                                      # with a non-zero default; 0 keeps them forever.
+#   artifact_recent_opens_days: 90    # Each person's Recently opened history of artifacts, by last open.
+#                                      # 1-3650, never forever: unlike the keys around it, 0 (or any value
+#                                      # that is not a positive whole number) means the default 90, with a
+#                                      # warning in the log; above 3650 means 3650. A person may choose a
+#                                      # shorter time for their own history. Also pruned when the person
+#                                      # opens the list.
+#   workflow_runs_days:               # Finished workflow run detail, by finished_at. Unset: instance
+#                                      # workflows 30 days, people's workflows forever; a number applies
+#                                      # to all, 0 keeps forever. A run's audit record stays.
 #   agent_scope_snapshots_days: 0     # agent_scope_snapshots rows, by created_at.
 #                                      # Never touches the live agents table.
 #   session_transcripts_days: 0       # Transcript files in the session store
@@ -1613,6 +1622,10 @@ graph:
   single_valued_edges: ["owned_by", "for_client"]
   library_read_timeout_s: 20
   exact_answers: false
+  document_status: false
+  document_status_attributes: ["document_status", "doc_status", "status"]
+  provisional_document_statuses: ["draft", "proposed", "superseded"]
+  document_status_routes: ["source", "node", "status_line", "heading", "filename"]
   type_first_edges: false
   source_anchors_document_mode: false
   aggregate_max_concurrent: 4
@@ -1759,6 +1772,7 @@ extraction:
   # 429 budget stops a run the same way, as `"throttled"`.) The job's own
   # lease is derived from this value plus a margin.
   timeout_s: 3600
+  folder_reindex_timeout_s: 900
   # Built-in crawler tuning.
   crawler:
     # Per-file size cap in MB; larger files are skipped AND counted in the
@@ -2676,6 +2690,19 @@ studio:
 #     max_link_rewrite_bytes: 2097152
 #     max_concurrent_imports: 4
 #     max_pages_per_new_document: 30
+#     # Sheets (docs/artifacts.md -> limits). Every calculation runs in its own
+#     # child process held to sheet_calc_seconds and sheet_calc_memory_mb;
+#     # sheet_calc_concurrency x sheet_calc_memory_mb per server process must
+#     # fit the container next to Agnes.
+#     max_sheet_cells: 100000
+#     max_sheet_tabs: 50
+#     max_sheet_import_bytes: 10485760
+#     max_sheet_unpacked_bytes: 52428800
+#     max_sheet_workbook_bytes: 8388608
+#     max_sheet_diff_bytes: 262144
+#     sheet_calc_seconds: 5
+#     sheet_calc_memory_mb: 512
+#     sheet_calc_concurrency: 2
 #   design_systems:
 #     max_bundle_bytes: 2097152
 #     max_per_owner: 20

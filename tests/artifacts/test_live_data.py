@@ -629,19 +629,18 @@ def test_a_slower_older_viewer_refresh_does_not_overwrite_a_newer_one(svc, repos
             }
         },
     }
-    calls = {"n": 0}
+    key = live._viewer_cache_key(pub, VIEWER)
+    original_run = runner.run
 
-    def cached(artifact, viewer):
-        calls["n"] += 1
-        # First read (carry-forward) sees nothing; the re-read before the
-        # write sees the newer run that finished meanwhile.
-        return None if calls["n"] == 1 else newer
+    def run_while_a_newer_run_commits(sql, **kw):
+        cache.kv_set(key, json.dumps(newer), ttl_s=3600)
+        return original_run(sql, **kw)
 
-    monkeypatch.setattr(live, "_viewer_cached", cached)
+    monkeypatch.setattr(runner, "run", run_while_a_newer_run_commits)
     out = live.refresh_viewer(pub, viewer=VIEWER)
     assert out["refreshed"] is False
     assert out["results"]["revenue"]["rows"] == [[42]]
-    assert not cache.values, "the older run must not write over the newer one"
+    assert json.loads(cache.values[key]) == newer, "the older run must not write over the newer one"
 
 
 def test_one_viewers_cache_is_not_another_viewers(svc, repos, live, cache):
@@ -1208,6 +1207,65 @@ def test_the_manifest_is_revalidated_against_the_current_catalog(svc, repos, liv
     with pytest.raises(ArtifactError) as exc:
         live.manifest(tightened)
     assert exc.value.code == "invalid_queries"
+
+
+def test_manifest_prefetch_parallelizes_only_object_reads_and_preserves_failures(svc, repos, live, store):
+    import threading
+
+    from src.artifacts.live_data import MANIFEST_PREFETCH_WORKERS
+    from src.request_memo import active, request_memo
+
+    pubs = [_artifact(svc, repos, mode="shared") for _ in range(MANIFEST_PREFETCH_WORKERS)]
+    keys = [repos["pub"].get_version(pub["id"], pub["head_version"])["queries_key"] for pub in pubs]
+    store.objects[keys[1]] = b"{invalid"
+    started = threading.Event()
+    release = threading.Event()
+    lock = threading.Lock()
+    reads = []
+    database_threads = []
+    caller_thread = threading.get_ident()
+
+    class GatedStore:
+        def get_bytes(self, key):
+            with lock:
+                reads.append((threading.get_ident(), active()))
+                if len(reads) == len(pubs):
+                    started.set()
+            if not release.wait(timeout=10):
+                raise TimeoutError("object read was not released")
+            if key == keys[2]:
+                return None
+            if key == keys[3]:
+                raise OSError("object read failed")
+            return store.get_bytes(key)
+
+    def capture(conn, cursor, statement, parameters, context, executemany):
+        database_threads.append(threading.get_ident())
+
+    live.store = GatedStore()
+    engine = repos["data"].engine
+    sa.event.listen(engine, "before_cursor_execute", capture)
+    try:
+        with request_memo():
+            with live.prefetch_manifests(pubs):
+                assert started.wait(timeout=5)
+                release.set()
+                assert live.manifest(pubs[0]).names == [q["name"] for q in QUERIES]
+                with pytest.raises(ArtifactError) as invalid:
+                    live.manifest(pubs[1])
+                assert invalid.value.code == "invalid_queries"
+                assert live.manifest(pubs[2]).names == []
+                with pytest.raises(OSError, match="object read failed"):
+                    live.manifest(pubs[3])
+            with pytest.raises(ValueError):
+                with live.prefetch_manifests([*pubs, pubs[0]]):
+                    pytest.fail("oversized manifest batch was admitted")
+    finally:
+        release.set()
+        sa.event.remove(engine, "before_cursor_execute", capture)
+    assert len(reads) == len(pubs)
+    assert all(thread != caller_thread and not memo_active for thread, memo_active in reads)
+    assert database_threads and set(database_threads) == {caller_thread}
 
 
 def test_the_runner_is_capped_by_the_instance_limits(svc, repos, live, runner, limits):
@@ -1781,20 +1839,19 @@ def test_an_older_viewer_run_cannot_overwrite_a_newer_one_between_check_and_writ
     runner.run = run  # type: ignore[method-assign]
     in_gap = threading.Event()
     release = threading.Event()
-    original = live._viewer_cached
+    original = live._viewer_entry_at
     calls: dict[str, int] = {}
 
-    def cached(artifact, viewer):
+    def cached(key):
         name = threading.current_thread().name
         calls[name] = calls.get(name, 0) + 1
-        value = original(artifact, viewer)
-        # older: 1 = cadence, 2 = carry-forward, 3 = the commit's re-read
+        value = original(key)
         if name == "older" and calls[name] == 3:
             in_gap.set()
             release.wait(10)
         return value
 
-    monkeypatch.setattr(live, "_viewer_cached", cached)
+    monkeypatch.setattr(live, "_viewer_entry_at", cached)
     older = threading.Thread(name="older", target=refresh_as, args=("older",))
     older.start()
     assert in_gap.wait(10)

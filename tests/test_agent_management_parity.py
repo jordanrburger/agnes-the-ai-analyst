@@ -39,12 +39,14 @@ NOT_ON_MCP = {
     "status": "a new agent is ready; drafts belong to the web builder",
     "created_via": "marks a web builder create",
     **{field: "needs a full-surface credential; the connector token is stack-surface" for field in CONTROL_FIELDS},
+    "computer": "from chat the computer is chosen with agent_settings_update, a Settings Change with Undo",
 }
 
 NOT_ON_CLI = {
     "created_via": "marks a web builder create",
     "sign_in_modes": "agnes agent sign-ins",
     "action_policy": "agnes agent action-policy",
+    "computer": "agnes agent computer assign",
 }
 
 NOT_SETTABLE = {"update": {"slug"}, "create": set()}

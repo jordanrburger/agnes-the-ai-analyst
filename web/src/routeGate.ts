@@ -311,6 +311,14 @@ export const ENTITY_CHECKS: Record<string, EntityCheck> = {
       ),
     forbiddenIsNotFound: true,
   },
+  artifact_access_request: {
+    get: (api, p) =>
+      api.GET(
+        '/api/artifacts/access-requests/{request_id}',
+        path({ request_id: p.request_id ?? '' }),
+      ),
+    forbiddenIsNotFound: true,
+  },
   artifact_action: {
     get: (api, p) =>
       api.GET('/api/artifacts/{artifact_id}', {

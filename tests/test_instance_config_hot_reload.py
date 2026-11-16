@@ -251,3 +251,101 @@ class TestExtractionWorkerReadsAnAdminSavedCrawlerConcurrency:
                 "the extraction worker must resolve the admin-saved crawler concurrency "
                 "on its next run without being recreated"
             )
+
+
+class _HeldReload:
+    def __init__(self, ic, monkeypatch):
+        import threading
+
+        self.ic = ic
+        self.built, self.release, self.b_done = threading.Event(), threading.Event(), threading.Event()
+        self.results: dict = {}
+        self.timeouts: list[str] = []
+        self.started: list = []
+        real_apply = ic._apply_config_endpoint_locks
+
+        def hold_loader_a_after_its_read(config):
+            if threading.current_thread().name == "loader-a" and not self.built.is_set():
+                self.built.set()
+                if not self.release.wait(30):
+                    self.timeouts.append("loader-a was never released")
+            return real_apply(config)
+
+        monkeypatch.setattr(ic, "_apply_config_endpoint_locks", hold_loader_a_after_its_read)
+
+    def _load(self, name: str) -> None:
+        try:
+            self.results[name] = self.ic._load_instance_config()
+        finally:
+            if name == "b":
+                self.b_done.set()
+
+    def start(self, name: str) -> None:
+        import threading
+
+        thread = threading.Thread(target=self._load, args=(name,), name=f"loader-{name}")
+        thread.start()
+        self.started.append(thread)
+
+    def wait(self, event, what: str) -> None:
+        if not event.wait(30):
+            raise AssertionError(f"handshake timed out waiting for {what}")
+
+    def finish(self) -> None:
+        self.release.set()
+        for thread in self.started:
+            thread.join(30)
+        assert all(not thread.is_alive() for thread in self.started), "a loader thread did not finish"
+        assert not self.timeouts, self.timeouts
+
+
+class TestConcurrentReloads:
+    def test_a_reload_that_read_the_old_overlay_never_leaves_it_cached_under_the_new_fingerprint(
+        self, tmp_path, monkeypatch
+    ):
+        from unittest.mock import patch
+
+        from app import instance_config as ic
+
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        overlay_path = _write_overlay(tmp_path, {"features": {"artifact_guests_enabled": True}})
+        race = _HeldReload(ic, monkeypatch)
+        with patch("config.loader.load_instance_config", return_value={}):
+            try:
+                race.start("a")
+                race.wait(race.built, "loader-a to finish reading")
+                overlay_path.write_text(yaml.dump({"features": {"artifact_guests_enabled": False}}))
+                _bump_mtime(overlay_path)
+                race.start("b")
+                race.wait(race.b_done, "loader-b, which must not wait for another reload's file read")
+                assert race.results["b"]["features"]["artifact_guests_enabled"] is False
+            finally:
+                race.finish()
+            assert race.results["a"]["features"]["artifact_guests_enabled"] is False
+            assert ic._overlay_cache_fingerprint == ic._overlay_fingerprint(overlay_path)
+            assert ic._last_built_instance_config_id == id(ic._instance_config)
+            assert ic._instance_config["features"]["artifact_guests_enabled"] is False
+
+    def test_a_reload_that_read_the_old_static_base_cannot_undo_a_reset(self, tmp_path, monkeypatch):
+        from unittest.mock import patch
+
+        from app import instance_config as ic
+
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        _write_overlay(tmp_path, {"instance": {"name": "Overlay"}})
+        static = {"value": {"features": {"artifact_guests_enabled": True}}}
+        race = _HeldReload(ic, monkeypatch)
+        with patch("config.loader.load_instance_config", side_effect=lambda: static["value"]):
+            try:
+                race.start("a")
+                race.wait(race.built, "loader-a to finish reading")
+                static["value"] = {"features": {"artifact_guests_enabled": False}}
+                ic.reset_cache()
+                race.start("b")
+                race.wait(race.b_done, "loader-b")
+                assert race.results["b"]["features"]["artifact_guests_enabled"] is False
+            finally:
+                race.finish()
+            assert race.results["a"]["features"]["artifact_guests_enabled"] is False
+            assert ic._instance_config["features"]["artifact_guests_enabled"] is False
+            assert ic._load_instance_config()["features"]["artifact_guests_enabled"] is False

@@ -5,11 +5,25 @@ import { searchFlag } from '../../searchParams'
 
 export type Scope = 'all' | 'mine' | 'shared' | 'instance'
 export type Sort = 'updated' | 'created' | 'title' | 'opens' | 'relevance'
-export type Place = 'all' | 'mine' | 'shared' | 'watching' | 'trash' | 'instance' | 'systems'
+export type Place =
+  | 'all'
+  | 'mine'
+  | 'shared'
+  | 'watching'
+  | 'recent'
+  | 'trash'
+  | 'instance'
+  | 'systems'
 
 export const SYSTEMS_VIEW = 'systems'
 const LEGACY_SYSTEMS_VIEWS = ['design-systems', 'content-systems'] as const
 type LibraryView = typeof SYSTEMS_VIEW
+export const RECENT_VIEW = 'recent'
+type RecentView = typeof RECENT_VIEW
+
+export function isRecentView(view: unknown): view is RecentView {
+  return view === RECENT_VIEW
+}
 
 export function isLibraryView(view: unknown): view is LibraryView {
   return view === SYSTEMS_VIEW
@@ -44,7 +58,7 @@ export const FACET_KEYS = [
 export type FacetKey = (typeof FACET_KEYS)[number]
 
 export type FiltersSearch = {
-  view?: Exclude<Scope, 'all'> | LibraryView
+  view?: Exclude<Scope, 'all'> | LibraryView | RecentView
   status?: 'trashed'
   q?: string
   watching?: boolean
@@ -60,6 +74,7 @@ export const PLACE_TITLES: Record<Place, string> = {
   mine: 'My work',
   shared: 'Sent to me',
   watching: 'Watching',
+  recent: 'Recently opened',
   trash: 'Trash',
   instance: 'All on instance',
   systems: 'Systems',
@@ -70,6 +85,7 @@ export const PLACE_DESCRIPTIONS: Record<Place, string> = {
   mine: 'Artifacts you own, including the ones your agents made for you.',
   shared: 'Artifacts sent to you or to one of your groups.',
   watching: 'Artifacts you hear about when they get a new version or a comment.',
+  recent: 'Artifacts you opened in the browser, newest first. Only you see this list.',
   trash: 'Artifacts moved to trash. Restoring one brings it back as a draft.',
   instance:
     'Every artifact on this instance, private ones included. Only admins see this, and only super admins while super admin mode is on.',
@@ -182,6 +198,7 @@ export function validateSearch(raw: Record<string, unknown>): FiltersSearch {
     const sel = legacySel(raw.view, text(raw.sel))
     return { view: SYSTEMS_VIEW, ...(q ? { q } : {}), ...(sel ? { sel } : {}) }
   }
+  if (isRecentView(raw.view)) return { view: RECENT_VIEW }
   const out: FiltersSearch = {}
   const view = SCOPES.find((s) => s === raw.view)
   if (view) out.view = view
@@ -243,11 +260,12 @@ export function nextSearch(next: FiltersSearch): FiltersSearch {
 }
 
 export function scopeOf(search: FiltersSearch): Scope {
-  return isLibraryView(search.view) ? 'all' : (search.view ?? 'all')
+  return isLibraryView(search.view) || isRecentView(search.view) ? 'all' : (search.view ?? 'all')
 }
 
 export function placeOf(search: FiltersSearch): Place {
   if (isLibraryView(search.view)) return search.view
+  if (isRecentView(search.view)) return 'recent'
   const scope = scopeOf(search)
   if (search.status === 'trashed') return 'trash'
   if (scope !== 'all') return scope
@@ -261,6 +279,7 @@ export function placeSearch(place: Place): FiltersSearch {
     case 'shared':
     case 'instance':
     case 'systems':
+    case 'recent':
       return { view: place }
     case 'watching':
       return { watching: true }
@@ -313,7 +332,7 @@ export function listQuery(search: FiltersSearch): ListQuery {
   const tags = tagsOf(search)
   if (tags.length > 0 && search.tagmatch !== 'any') query.tag = tags[0]
   const kinds = splitValues(search.kind)
-  if (kinds.includes(REPORT) && !kinds.includes(PAGE)) query.report = true
+  if (kinds.length > 0 && kinds.every((kind) => kind === REPORT)) query.report = true
   if (kinds.length > 0 && kinds.every((kind) => kind === SPACE)) query.is_space = true
   const topics = splitValues(search.topic)
   if (topics.length === 1 || (topics.length > 1 && search.topicmatch === 'all'))

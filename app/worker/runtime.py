@@ -127,6 +127,7 @@ import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import Executor, ThreadPoolExecutor
+from datetime import UTC, datetime
 from typing import Any
 
 from app.api.health_probes import to_thread_drain_on_cancel
@@ -732,6 +733,20 @@ def _record_failed(kind_name: str, reason: str, started_at: float, _: object) ->
     obs_metrics.record_job_failure(kind_name, reason)
 
 
+def _as_utc(moment: datetime) -> datetime:
+    return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
+
+
+def _record_queue_wait(lane: str, job: dict[str, Any], claim_began: datetime) -> None:
+    created_at, started_at = job.get("created_at"), job.get("started_at")
+    if created_at is None or started_at is None:
+        return
+    due = max(_as_utc(created_at), _as_utc(job.get("run_after") or created_at))
+    if due <= _as_utc(started_at) < claim_began:
+        return
+    obs_metrics.record_job_queue_wait(lane, job["kind"], max(0.0, (datetime.now(UTC) - due).total_seconds()))
+
+
 def _record_done(kind_name: str, started_at: float, _: object) -> None:
     obs_metrics.record_job_duration(kind_name, "done", time.monotonic() - started_at)
 
@@ -1004,6 +1019,7 @@ async def _lane_slot(
             # to the claimed job's actual kind.lease_seconds (heartbeat reads
             # the kind fresh after claiming, below).
             max_lease = max((JOB_KINDS[name].lease_seconds for name in kinds), default=120)
+            claim_began = datetime.now(UTC)
             job = await to_thread_drain_on_cancel(
                 _jobs_repo().claim_next,
                 kinds=kinds,
@@ -1023,6 +1039,7 @@ async def _lane_slot(
             # no-registered-handler branch immediately below), so this is
             # the one place that sees every claim exactly once.
             obs_metrics.record_job_claim(job["kind"])
+            _record_queue_wait(lane, job, claim_began)
 
             kind = JOB_KINDS.get(job["kind"])
             if kind is None:

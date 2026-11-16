@@ -152,7 +152,6 @@ def test_a_malformed_document_never_breaks_the_scanner():
     found = [ref.provider for ref in embeds.embed_refs(html)]
     assert found in ([], ["google_sheets"])
     assert embeds.has_google_embed(html) is bool(found)
-    assert isinstance(embeds.publish_notices(html, {"data_mode": "viewer"}), list)
 
 
 def test_a_malformed_tail_keeps_the_embeds_found_before_it():

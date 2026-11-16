@@ -24,6 +24,7 @@ from src.artifacts.errors import ArtifactError
 from src.artifacts.fetch_live import binding as real_binding
 from src.artifacts.mcp_fetch_admission import admit_all as real_admit_all
 from src.source_access import session_origin
+from tests._wait import wait_until
 from tests.artifacts.test_live_data import (  # noqa: F401
     VIEWER,
     _artifact,
@@ -720,24 +721,20 @@ def test_the_deadline_passing_while_waiting_for_the_store_lock_keeps_nothing_fre
 
     _refresh(live, real_pub)
     _due_now(live, monkeypatch)
-    now = {"t": time.monotonic(), "late": False, "reads": 0}
+    now = {"t": time.monotonic()}
     monkeypatch.setattr(fetch_live, "_clock", lambda: now["t"])
-    read = cache.kv_get
+    lock = live.data_repo.lock_viewer_cache
 
-    def slow_read(key):
-        if now["late"] and key.startswith("artfetch:"):
-            now["reads"] += 1
-            if now["reads"] == 2:
-                now["t"] += 10_000
-        return read(key)
+    def slow_lock(conn, key):
+        lock(conn, key)
+        if key.startswith("artfetch:"):
+            now["t"] += 10_000
 
-    monkeypatch.setattr(cache, "kv_get", slow_read)
+    monkeypatch.setattr(live.data_repo, "lock_viewer_cache", slow_lock)
     upstream.answer = Upstream.ok(incomplete=True)
-    upstream.on_call = lambda: now.update(late=True)
 
     again = _refresh(live, real_pub)["open_issues"]
     assert again["state"] == "deadline"
-    monkeypatch.setattr(cache, "kv_get", read)
     assert _payload(live, real_pub, cache)["results"]["open_issues"]["completeness"]["complete"] is True
 
 
@@ -788,3 +785,53 @@ def test_a_catalog_only_refresh_never_delays_a_due_fetch_refresh(live, real_pub,
 
     assert live.next_allowed_at(real_pub, VIEWER) is None
     assert live.can_refresh(real_pub, VIEWER) is True
+
+
+def _progress(live, pub, viewer=VIEWER):
+    from src.artifacts import fetch_live
+
+    return fetch_live.progress_for(live, pub, live.manifest(pub), viewer)
+
+
+def test_a_running_fetch_records_progress_under_its_own_run_and_clears_it(live, real_pub, upstream, cache):
+    from src.artifacts import fetch_live, fetch_progress
+
+    upstream.hold = threading.Event()
+    out: dict = {}
+    worker = threading.Thread(target=lambda: out.update(_refresh(live, real_pub)), name="first")
+    worker.start()
+    assert upstream.entered.wait(10)
+
+    def running():
+        current = _progress(live, real_pub)
+        return current if current["state"] == "running" else None
+
+    progress = wait_until(running, timeout=10)
+    assert progress is not None and progress["phase"] == "fetching"
+    assert progress["fetches"] == [
+        {"name": "issues", "source": "github", "pages_received": 0, "pages_expected": None, "state": "running"}
+    ]
+    assert "run_id" not in progress and "fence" not in progress
+    assert _progress(live, real_pub, OTHER) == {"state": "idle"}
+    lease = fetch_live._lease_name(fetch_live.plan(live, real_pub, live.manifest(real_pub), VIEWER))
+    owner = cache.lease_owner(lease)
+    key = fetch_progress.progress_key(lease, owner)
+    assert json.loads(cache.kv_get(key))["run_id"] == owner
+
+    upstream.hold.set()
+    worker.join(30)
+    assert out["open_issues"]["rows"] == [[2, 1800003]]
+    assert _progress(live, real_pub) == {"state": "idle"}
+    wait_until(lambda: cache.kv_get(key) is None, timeout=10)
+
+
+def test_a_failing_progress_store_never_fails_the_run(live, real_pub, upstream, cache, monkeypatch):
+    real_set = cache.kv_set
+
+    def failing(key, value, *, ttl_s):
+        if ":progress:" in key:
+            raise RuntimeError("store down")
+        return real_set(key, value, ttl_s=ttl_s)
+
+    monkeypatch.setattr(cache, "kv_set", failing)
+    assert _refresh(live, real_pub)["open_issues"]["rows"] == [[2, 1800003]]

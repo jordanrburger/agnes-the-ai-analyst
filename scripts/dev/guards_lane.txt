@@ -52,6 +52,7 @@ tests/test_native_foundation_mcp.py::test_foundation_allowlist_matches_the_http_
 tests/test_openapi_snapshot.py
 tests/test_page_registry.py
 tests/test_pagination_bounds_guard.py
+tests/test_platform_genericity_guard.py
 tests/test_product_copy_locale.py
 tests/test_repository_registry.py
 tests/test_repository_registry_pg_first_ratchet.py

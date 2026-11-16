@@ -168,7 +168,6 @@ def _reaches_everyone_scope(user_id: str, conn: Optional[duckdb.DuckDBPyConnecti
     find a matching row.
     """
     from src.repositories import use_pg, users_repo
-    from src.service_accounts import is_person
 
     if not use_pg():
         # The DuckDB app-state ladder is frozen and has no `scope` column, so
@@ -179,14 +178,43 @@ def _reaches_everyone_scope(user_id: str, conn: Optional[duckdb.DuckDBPyConnecti
     from src.request_memo import memoized
 
     row = memoized(("user_row", user_id), lambda: users_repo().get_by_id(user_id))
-    if not row:
-        return True
+    return not row or _row_reaches_everyone(row)
+
+
+def _row_reaches_everyone(row: dict) -> bool:
     from app.auth.system_users import is_check_runner
-    from src.service_accounts import SYSTEM_IDENTITY_KIND
+    from src.service_accounts import SYSTEM_IDENTITY_KIND, is_person
 
     if is_check_runner(row.get("email")) and row.get("kind") == SYSTEM_IDENTITY_KIND:
         return True
     return is_person(row)
+
+
+def everyone_tool_group_id() -> str | None:
+    from src.repositories import use_pg
+
+    if not use_pg():
+        return None
+    from src.grant_scopes import carrier_group_id
+
+    return carrier_group_id()
+
+
+def everyone_tool_group_for(user_id: str) -> str | None:
+    from src.repositories import users_repo
+    from src.request_memo import memoized
+
+    carrier = everyone_tool_group_id()
+    if carrier is None:
+        return None
+    row = memoized(("user_row", user_id), lambda: users_repo().get_by_id(user_id))
+    return carrier if row and _row_reaches_everyone(row) else None
+
+
+def tool_grant_group_ids(user_id: str) -> set[str]:
+    groups = _user_group_ids(user_id)
+    carrier = everyone_tool_group_for(user_id)
+    return (groups | {carrier}) if carrier else groups
 
 
 def is_user_admin(user_id: str, conn: Optional[duckdb.DuckDBPyConnection] = None) -> bool:
@@ -807,9 +835,9 @@ def require_graph_enabled(user: Any = Depends(get_current_user)) -> None:
     operator deliberately switched off — a caller with no route to have
     ever discovered should see "not found", not "forbidden".
     """
-    from app.instance_config import feature_enabled_with_legacy
+    from app.instance_config import graph_enabled
 
-    if not feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False):
+    if not graph_enabled():
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail={"error": "graph_disabled", "hint": "Ask an administrator to enable graph.enabled."},

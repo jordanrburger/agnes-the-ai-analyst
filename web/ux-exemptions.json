@@ -78,6 +78,10 @@
       "kind": "reversible",
       "reason": "Let Agnes pick replaces the agent's look inside the look dialog; the person can upload or pick another look at any time."
     },
+    "features/artifact-detail/AddArtifactsDialog.tsx": {
+      "kind": "undo",
+      "reason": "Unticking an artifact removes it from the space only when you save; the row says \"Will be removed\" first and the toast offers Undo, which puts it back in its old place and group."
+    },
     "features/artifact-detail/KnowledgeSection.tsx": {
       "kind": "reversible",
       "reason": "Removes a related-artifact link; neither artifact changes and the link can be added again."
@@ -86,6 +90,10 @@
       "kind": "reversible",
       "reason": "Clears the link password as part of saving the reach the person chose; a password can be set again."
     },
+    "features/artifact-detail/SpaceSection.tsx": {
+      "kind": "undo",
+      "reason": "Remove from space only drops the membership, never the artifact; the toast offers Undo, which puts it back in its old place and group."
+    },
     "features/artifact-detail/WatchSection.tsx": {
       "kind": "reversible",
       "reason": "Stops the person's own watch; watching again is one click."
@@ -93,6 +101,18 @@
     "features/artifact-editor/EditorPage.tsx": {
       "kind": "internal",
       "reason": "Discards an untouched seed working copy the editor cannot open; the person never edited it."
+    },
+    "features/artifact-viewer/DetailsPanel.tsx": {
+      "kind": "reversible",
+      "reason": "Removes a related-artifact link from Details; neither artifact changes and the link can be added again."
+    },
+    "features/artifact-viewer/settings/SpaceSettings.tsx": {
+      "kind": "undo",
+      "reason": "Remove takes a document out of the space and shows a toast with Undo that puts it back at its old place; the document itself is untouched."
+    },
+    "features/artifact-viewer/useArtifactViewer.tsx": {
+      "kind": "delegated",
+      "reason": "Trash, purge, clear password and discarding the working copy run only from ConfirmDialog (features/artifact-viewer/dialogs.tsx), a ConfirmAction."
     },
     "features/artifact-watches/WatchList.tsx": {
       "kind": "reversible",
@@ -180,6 +200,10 @@
     }
   },
   "unsaved-changes": {
+    "features/artifact-detail/GuestsSection.tsx": {
+      "kind": "not-a-draft",
+      "reason": "Two short fields (email, name) that invite a guest; the hosting dialogs already ask before dismissing an unsent invite, and retyping costs seconds."
+    },
     "features/channels/MembersSection.tsx": {
       "kind": "not-a-draft",
       "reason": "One email field that adds a member; nothing is lost that cannot be retyped in a second."
@@ -1545,6 +1569,10 @@
       "kind": "not-a-page",
       "reason": "Filters the read-only uncovered-folders table inside the Completeness side panel; the term ends when the panel closes, and the page behind it keeps its own URL."
     },
+    "features/admin-server-config/aiProviders/ProviderDialog.tsx": {
+      "kind": "not-a-page",
+      "reason": "Filters the model list inside the provider dialog; the term ends when the dialog closes."
+    },
     "features/admin-tables/GroupByBucketDialog.tsx": {
       "kind": "not-a-page",
       "reason": "A search inside a picker, dialog, popover or side panel that ends when the choice is made; not a page list."
@@ -1591,6 +1619,10 @@
       "count": 1,
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
     },
+    "features/artifact-detail/AddArtifactsDialog.tsx": {
+      "kind": "not-a-page",
+      "reason": "The search finds artifacts inside the Add artifacts dialog, which closes when you save."
+    },
     "features/artifact-detail/DecisionsSection.tsx": {
       "kind": "debt",
       "count": 1,
@@ -1611,6 +1643,10 @@
       "count": 2,
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
     },
+    "features/artifact-detail/ArtifactShareDialog.tsx": {
+      "kind": "not-a-page",
+      "reason": "The people filter is inside the Share dialog, which is not a route: the dialog has no URL of its own to hold the term, and closing it discards the term."
+    },
     "features/artifact-detail/PeopleGrants.tsx": {
       "kind": "debt",
       "count": 1,
@@ -1627,7 +1663,7 @@
     },
     "features/artifact-detail/SpaceSection.tsx": {
       "kind": "debt",
-      "count": 2,
+      "count": 1,
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
     },
     "features/artifact-editor/DesignSystemPicker.tsx": {
@@ -1932,11 +1968,6 @@
   },
   "field-errors-at-the-field": {
     "features/admin-agents/decisions.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: server errors show in one form-level message, not at the field."
-    },
-    "features/admin-tables/PolicyPreview.tsx": {
       "kind": "debt",
       "count": 1,
       "reason": "Written before the principle: server errors show in one form-level message, not at the field."

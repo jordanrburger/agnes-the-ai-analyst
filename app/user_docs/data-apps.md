@@ -265,15 +265,16 @@ owns, collaborates on or was given access to.
 
 Where your admin has turned it on, **Move to trash…** in the ⋯ menu of an app's page
 offers two choices, with what each does written in the dialog before you click.
-**Move to trash** stops the app and keeps its source code and its slug, so nobody
-else can create an app with that slug. People the app was shared with cannot open
+**Move to trash** stops a hosted app and keeps its source code and its slug, so nobody
+else can create an app with that slug; a linked app is only hidden, and the app it points to is not touched. People the app was shared with cannot open
 it until you restore it, and its drafts are deleted. **Delete permanently** removes
 the app as described under Collecting data below.
 
 Only the owner and admins see an app in trash, in the Trash view of Artifacts (admins also
 see it in Admin → Apps, marked "In trash"). **Restore from trash** on the app, or
-**Restore** in the list's ⋯ menu, brings it back stopped, with its code, settings, collaborators and
-sharing; deploy it to start it again. The tables the app collected stay in the
+**Restore** in the list's ⋯ menu, brings it back as it was, with its code, settings, collaborators and
+sharing. A hosted app that was running comes back stopped; deploy it to start it again, and a
+hosted app that was never deployed is still not published. A linked app is simply listed again. The tables the app collected stay in the
 catalog and stay readable while it is in trash, but it cannot add rows. An app
 left in trash is deleted permanently after 30 days unless your admin changed
 that in the server settings (`data_apps.trash_retention_days`, 0 keeps apps in
@@ -348,7 +349,7 @@ name) is reported when you deploy, and the app then has no jobs until a deploy
 fixes it; the deploy itself still goes ahead. An app with jobs still needs its
 web page, which is also a good place to show what its jobs did.
 
-Each run starts its own container from the app's deployed code, with the
+Each run starts its own container at the commit recorded for its deployed job, with the
 app's secrets and tokens made for that run only, under the same limits as the
 app. The tokens stop working at the run's time limit plus 10 minutes, and
 {{ brand }} deletes them as soon as the run ends. A job of an app an admin

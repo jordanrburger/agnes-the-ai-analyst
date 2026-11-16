@@ -9,6 +9,7 @@ from cli.commands.admin_activity import activity_app
 from cli.commands.admin_agents import admin_agents_app
 from cli.commands.admin_ai_key import admin_ai_key_app
 from cli.commands.admin_analytics import analytics_app as admin_analytics_app
+from cli.commands.admin_artifact_guests import admin_artifact_guests_app
 from cli.commands.admin_artifacts import admin_artifacts_app
 from cli.commands.admin_ask import ask as admin_ask
 from cli.commands.admin_autodoc import autodoc_tables
@@ -22,6 +23,7 @@ from cli.commands.admin_data_request import admin_data_request_app
 from cli.commands.admin_digest import admin_digest_app
 from cli.commands.admin_directory import admin_directory_app
 from cli.commands.admin_doctor import doctor_app as admin_doctor_app
+from cli.commands.admin_google_chat import admin_google_chat_app
 from cli.commands.admin_graph import admin_graph_app
 from cli.commands.admin_group_source import admin_group_source_app
 from cli.commands.admin_issue import admin_issue_app
@@ -39,6 +41,7 @@ from cli.commands.admin_ops_export import admin_ops_export_app
 from cli.commands.admin_process import admin_process_app
 from cli.commands.admin_product_events import admin_product_events_app
 from cli.commands.admin_push import admin_push_secret_app
+from cli.commands.admin_resources import resources as admin_resources
 from cli.commands.admin_search import admin_search_key_app
 from cli.commands.admin_semantic import admin_semantic_app
 from cli.commands.admin_service_account import service_account_app as admin_service_account_app
@@ -61,6 +64,8 @@ from cli.commands.db import db_app as admin_db_app
 from cli.commands.memory_admin import memory_admin_app
 from cli.lib.local_state import require_local_state
 from cli.lib.user_input import not_utf8, read_user_file, read_user_text_or_stdin, unreadable
+from src.group_refs import AmbiguousGroup, match_group
+from src.group_refs import describe as describe_groups
 
 
 def column_metadata_repo():
@@ -106,6 +111,11 @@ admin_app.command(
     help="Ask a natural-language question about telemetry.",
     rich_help_panel=_SECTION_MONITORING,
 )(admin_ask)
+admin_app.command(
+    "resources",
+    help="Show the data disk, synced extracts size, memory and CPU of the server.",
+    rich_help_panel=_SECTION_MONITORING,
+)(admin_resources)
 admin_app.add_typer(admin_metrics_app, name="metrics", rich_help_panel=_SECTION_DATA)
 admin_app.add_typer(
     admin_sessions_app,
@@ -158,6 +168,12 @@ admin_app.add_typer(
     admin_artifacts_app,
     name="artifacts",
     help="Manage artifacts across the instance: usage, ownership and cleanup.",
+    rich_help_panel=_SECTION_CONTENT,
+)
+admin_app.add_typer(
+    admin_artifact_guests_app,
+    name="artifact-guests",
+    help="End artifact guest sessions and replace the guest sign-in key.",
     rich_help_panel=_SECTION_CONTENT,
 )
 admin_app.add_typer(
@@ -267,6 +283,12 @@ admin_app.add_typer(
     admin_teams_secret_app,
     name="teams-secret",
     help="Set the Microsoft Teams bot's app password.\n\nWrite-only; the value is kept in the server's vault.",
+    rich_help_panel=_SECTION_INSTANCE,
+)
+admin_app.add_typer(
+    admin_google_chat_app,
+    name="google-chat",
+    help="Set up Google Chat notifications: the key and a test message.\n\nThe key is write-only and kept in the server's vault.",
     rich_help_panel=_SECTION_INSTANCE,
 )
 admin_app.add_typer(
@@ -520,7 +542,8 @@ def _checked_enforcement_mode(value: str) -> str:
 def register_table(
     name: str = typer.Argument(..., help="Table display name (DuckDB view name for BQ)"),
     source_type: str = typer.Option(
-        "keboola", help="Source type: keboola | bigquery | jira | local | databricks | snowflake"
+        "keboola",
+        help="Source type: keboola | bigquery | jira | local | databricks | snowflake | claude_enterprise",
     ),
     bucket: str = typer.Option(
         "",
@@ -658,7 +681,7 @@ def register_table(
     if query_mode is None:
         if source_type == "bigquery":
             query_mode = "remote"
-        elif source_type in ("databricks", "snowflake"):
+        elif source_type in ("databricks", "snowflake", "claude_enterprise"):
             query_mode = "materialized"
         elif source_type != "keboola":
             query_mode = "local"
@@ -683,7 +706,11 @@ def register_table(
     # --query is still required — BQ has no analogous "full table" semantic
     # at the registry layer (the path is a SELECT against
     # `<project>.<dataset>.<table>`, which the admin must spell out).
-    if query_mode == "materialized" and not source_query and source_type not in ("keboola", "databricks", "snowflake"):
+    if (
+        query_mode == "materialized"
+        and not source_query
+        and source_type not in ("keboola", "databricks", "snowflake", "claude_enterprise")
+    ):
         typer.echo(
             "Error: --query-mode materialized requires --query (literal SQL or @path.sql) for source_type="
             + source_type,
@@ -697,7 +724,7 @@ def register_table(
     # registry" at query time). For Keboola it's the bucket id passed to
     # `/v2/storage/tables/<bucket>.<source_table>/export-async` — without
     # it the export call would 404. Same requirement, different rationale.
-    if query_mode == "materialized" and not bucket:
+    if query_mode == "materialized" and not bucket and source_type != "claude_enterprise":
         typer.echo(
             "Error: --query-mode materialized requires --bucket (the "
             "BQ dataset / Keboola bucket id for the source identifier).",
@@ -1102,6 +1129,8 @@ def list_tables(as_json: bool = typer.Option(False, "--json")):
                 if reason:
                     line += f" ({reason})"
                 typer.echo(line)
+            if t.get("last_sync_wait_until"):
+                typer.echo(f"    waiting for disk until {t['last_sync_wait_until']}")
 
 
 @admin_app.command("unregister-table", rich_help_panel=_SECTION_DATA)
@@ -1227,16 +1256,6 @@ def update_table(
         "--policy-note",
         help="Why this access policy exists. Required whenever --policy sets a non-empty body.",
     ),
-    require_identity: str = typer.Option(
-        None,
-        "--require-identity",
-        help=(
-            "Linked identity the access policy requires of every non-admin reader, as "
-            "`entra_oidc:<Entra tenant GUID>`; a reader whose account is not linked to that tenant "
-            "gets 403 with the fix to sign in with SSO. `--require-identity=` (empty) clears it. "
-            "Needs a policy on the table and the synced_row_rules switch."
-        ),
-    ),
     policy_mapping: bool | None = typer.Option(
         None,
         "--policy-mapping/--no-policy-mapping",
@@ -1252,7 +1271,7 @@ def update_table(
         "--connection-id",
         help=(
             "Pin this table to a named source connection (source_connections.id). "
-            "NULL uses the default connection for the row's source_type."
+            "`--connection-id=` (empty value) returns it to the default connection for the row's source_type."
         ),
     ),
     enforcement_mode: str = typer.Option(
@@ -1352,12 +1371,10 @@ def update_table(
             raise typer.Exit(2)
     if policy_note is not None:
         payload["access_policy_note"] = policy_note
-    if require_identity is not None:
-        payload["access_policy_required_identity"] = require_identity or None
     if policy_mapping is not None:
         payload["policy_mapping"] = policy_mapping
     if connection_id is not None:
-        payload["connection_id"] = connection_id
+        payload["connection_id"] = connection_id or None
     if enforcement_mode is not None:
         payload["enforcement_mode"] = _checked_enforcement_mode(enforcement_mode)
     if retire is not None:
@@ -1459,7 +1476,6 @@ def table_policy_show(
                     "access_policy_note": row.get("access_policy_note"),
                     "access_policy_updated_at": row.get("access_policy_updated_at"),
                     "access_policy_updated_by": row.get("access_policy_updated_by"),
-                    "access_policy_required_identity": row.get("access_policy_required_identity"),
                     "policy_mapping": bool(row.get("policy_mapping")),
                     "policy_mapping_status": mapping_status,
                 },
@@ -1479,7 +1495,6 @@ def table_policy_show(
     typer.echo(f"  updated_by:     {row.get('access_policy_updated_by') or ''}")
     typer.echo(f"  updated_at:     {row.get('access_policy_updated_at') or ''}")
     typer.echo(f"  policy_mapping: {bool(row.get('policy_mapping'))}")
-    typer.echo(f"  requires:       {row.get('access_policy_required_identity') or 'any caller'}")
     if mapping_status:
         typer.echo("  mapping status:")
         for entry in mapping_status:
@@ -2104,13 +2119,30 @@ def _print_rows(rows: list, columns: list[tuple[str, str, int]]) -> None:
 
 def _resolve_group_id(ref: str) -> str:
     """Accept group id (UUID-ish) or name; look up via /api/admin/groups."""
+    groups = [{"id": g["id"], "key": g["name"], "name": g.get("display_name") or g["name"]} for g in _admin_groups()]
+    try:
+        match = match_group(ref, groups)
+    except AmbiguousGroup as exc:
+        typer.echo(f"Group name {ref} matches more than one group; use an id: {describe_groups(exc.matches)}", err=True)
+        raise typer.Exit(1) from None
+    if match is None:
+        typer.echo(f"Group not found: {ref}", err=True)
+        raise typer.Exit(1)
+    return match
+
+
+def _admin_groups() -> list[dict]:
     resp = api_get("/api/admin/groups")
     if resp.status_code != 200:
         _fail(resp, prefix="Could not list groups")
-    for g in resp.json():
-        if g["id"] == ref or g["name"] == ref:
+    return resp.json()
+
+
+def _group_id_by_key(key: str) -> str:
+    for g in _admin_groups():
+        if g["name"] == key:
             return g["id"]
-    typer.echo(f"Group not found: {ref}", err=True)
+    typer.echo(f"Group not found: {key}", err=True)
     raise typer.Exit(1)
 
 
@@ -2155,7 +2187,8 @@ def group_list(as_json: bool = typer.Option(False, "--json")):
     _print_rows(
         rows,
         [
-            ("name", "NAME", 24),
+            ("display_name", "NAME", 24),
+            ("name", "KEY", 24),
             ("description", "DESCRIPTION", 40),
             ("is_system", "SYSTEM", 7),
             ("member_count", "MEMBERS", 8),
@@ -2338,7 +2371,7 @@ def grant_everyone(
     # whatever is sent here is discarded. Send the seeded group's id anyway
     # rather than a placeholder, so a server that has not yet been upgraded
     # writes a grant on the group — the same reach, one release earlier.
-    gid = _resolve_group_id("Everyone")
+    gid = _group_id_by_key("Everyone")
     resp = api_post(
         "/api/admin/grants",
         json={

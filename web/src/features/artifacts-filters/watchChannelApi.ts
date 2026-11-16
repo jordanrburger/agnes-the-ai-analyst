@@ -196,6 +196,7 @@ function isSlugTaken(error: unknown): boolean {
 }
 
 const artifactPath = (id: string) => ({ params: { path: { artifact_id: id } } as never })
+const channelPath = (id: string) => ({ params: { path: { channel_id: id } } })
 
 export function watchChannelApi(api: ApiClient) {
   return {
@@ -247,5 +248,64 @@ export function watchChannelApi(api: ApiClient) {
         })
       }
     },
+    makeDefault: async (channelId: string): Promise<void> => {
+      await unwrap(
+        api.PATCH('/api/me/artifact-watch-channels/{channel_id}', {
+          ...channelPath(channelId),
+          body: { is_default: true },
+        }),
+      )
+    },
+  }
+}
+
+export const QUICK_DIGEST = 15
+
+const BECOMES_DEFAULT = 'It also becomes your default for future watches.'
+
+export type QuickPlan =
+  | { kind: 'channel'; channelId: string; summary: string }
+  | { kind: 'new'; agentId: string | null; summary: string }
+  | { kind: 'none'; summary: string }
+  | { kind: 'watching'; summary: string }
+
+function channelSentence(c: WatchChannel): string {
+  const name = `“${c.name ?? 'your channel'}”`
+  if (c.target_kind === 'url')
+    return `New versions and comments are sent to ${name}${c.url ? ` at ${c.url}` : ''}.`
+  const where = c.deliver_to === 'agnes' ? 'your Inbox' : surfaceLabel(c.deliver_to)
+  return `New versions and comments go to ${name}, which tells you in ${where}, ${digestLabel(c.digest_minutes)}.`
+}
+
+export function quickPlan(
+  channels: WatchChannel[],
+  defaultId: string | null | undefined,
+  agents: WatcherAgent[],
+  agentsFailed: boolean,
+  taken: ReadonlySet<string> = new Set(),
+): QuickPlan {
+  const watching = channels.find((c) => taken.has(c.id))
+  if (watching)
+    return {
+      kind: 'watching',
+      summary: `You already watch this through “${watching.name ?? 'your channel'}”. Use More options to add another channel.`,
+    }
+  const existing = channels.find((c) => c.id === initialChannel(channels, defaultId, taken))
+  if (existing)
+    return {
+      kind: 'channel',
+      channelId: existing.id,
+      summary: `${channelSentence(existing)}${existing.id === defaultId ? '' : ` ${BECOMES_DEFAULT}`}`,
+    }
+  if (agentsFailed)
+    return {
+      kind: 'none',
+      summary: 'Agents can’t run on this instance, so pick a URL under More options.',
+    }
+  const agent = agents.find((a) => /^Artifact watcher( \d+)?$/.test(a.name))
+  return {
+    kind: 'new',
+    agentId: agent?.id ?? null,
+    summary: `${agent ? `Your agent “${agent.name}”` : 'A watcher agent Agnes sets up for you'} reads each new version and comment and leaves you a short note in your Inbox, ${digestLabel(QUICK_DIGEST)}. ${agent ? BECOMES_DEFAULT : 'Agnes creates this agent and makes it your default for future watches.'}`,
   }
 }

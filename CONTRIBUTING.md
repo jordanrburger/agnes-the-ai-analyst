@@ -88,6 +88,13 @@ automation lives in the private infra repositories that consume this one.
 Before opening a PR, scan the diff of shipped files for customer-specific
 tokens.
 
+Agnes holds only generic platform capabilities; code specific to one outside
+integration that builds on them, such as a BI tool's row-rule sync, lives in
+that integration's own app. `tests/test_platform_genericity_guard.py` holds
+the words that must not appear in generic code, the generic capability modules
+and the allowlist, with a reason per entry; a legitimate integration feature
+gets an entry there.
+
 ## Issue economy
 
 When you notice something while doing other work, the default is to fix it
@@ -246,6 +253,28 @@ names its switch in a `## Feature switch` section
 switch". A `UserPromptSubmit` hook
 (`scripts/dev/feature_switch_prompt_hook.py`) reminds the agent when a prompt
 mentions an issue or a feature.
+
+## Telemetry export — ask before a column or table is exported
+
+Instances push aggregates to the fleet telemetry project (`src/ops_export/`; the destination tables are
+`src/agnes_fleet/ops_export_schema.py` in `keboola/agnes-fleet`, the rules `docs/runbooks/ops-export.md` there).
+Adding a column to a view the export reads (an `ops_*` view in `migrations/versions/` and its `_ops_table` in
+`connectors/internal/access.py`), changing what an exported column holds, or adding a table to
+`src/ops_export/rows.py` decides what leaves an instance, so the person decides it, not the change.
+
+- **Ask first.** Before writing it, ask with `AskUserQuestion` whether the column or table goes to telemetry or
+  stays on the instance. Name each column, what it holds, and whether it can single out a person. Do it for every
+  column added to an already exported view and every new table, also when the feature is not about telemetry.
+- **Yes** — a matching fleet PR adds it to `ops_export_schema.py` (a new column appended at the end of the table's
+  tuple, never in the middle or in a key), and this PR names it and says that the **Ops export tables** workflow
+  must run on `main` (`docs/runbooks/ops-export.md` → *Rolling out a column or table change*). **No** — the PR
+  description says the column stays out of the fleet schema.
+- **Never without an explicit yes:** anything per person (an account, e-mail, user or person id, a hash of one),
+  free text, prompts, tool arguments. The runbook's promise is counts, tokens, cost, latency, outcomes and names of
+  tools or actions.
+- **No rollout switch.** What the person decided to export ships as decided, so an export change carries no
+  `Switch` (rule 19 does not apply to it).
+- **Unattended run (no `AskUserQuestion`):** do not export; list the column in the final report as a decision left.
 
 ## Existing code is not precedent
 
@@ -757,7 +786,7 @@ that no agent instruction names the fast lane as a command without
 
 The weekly `test-health` workflow (`.github/workflows/test-health.yml`) reports test inflow per merged PR, suite CPU time from `.test_durations` and merge-queue failures in its job summary; run the same report locally with `python3 -m scripts.dev.test_health_report --since "7 days ago"` (add `--with-ci --with-coverage` when `gh` is signed in).
 
-**Coverage-based selection is opt-in per repository.** The daily `coverage-map` workflow (`.github/workflows/coverage-map.yml`) records which tests execute which functions and uploads the map as the `coverage-map` artifact (90 days), leaving out setup and teardown contexts and any scope that more than `map_filter.hub_test_file_share` (`selection_rules.json`) of the test files execute. `python3 -m scripts.ci.coverage_select --base <sha> --head <sha> [--map <map.json.gz>] --print-pytest-args` prints what that selection would run for a diff. Its rules are data in `scripts/ci/selection_rules.json`: the full-suite triggers, the path-to-test rules, the always-run guards, the Postgres-tier magnets, the patterns that read a migration's tables and the file-type tables. `python3 scripts/ci/selection_recall.py [--map <map.json.gz>]` replays `tests/fixtures/selection_recall_dataset.json` (faulty changes with the tests that failed, plus typical changes for size) through it and prints recall and selection size; without a map it evaluates the rule layer only. A new rule is justified by that output, not by a guess.
+**Coverage-based selection is opt-in per repository.** The daily `coverage-map` workflow (`.github/workflows/coverage-map.yml`) records which tests execute which functions and uploads the map as the `coverage-map` artifact (90 days), leaving out setup and teardown contexts and any scope that more than `map_filter.hub_test_file_share` (`selection_rules.json`) of the test files execute. `python3 -m scripts.ci.coverage_select --base <sha> --head <sha> [--map <map.json.gz>] --print-pytest-args` prints what that selection would run for a diff. Its rules are data in `scripts/ci/selection_rules.json`: the full-suite triggers, the path-to-test rules, the always-run guards, the whole-tree guards a Python change selects, the Postgres-tier magnets, the patterns that read a migration's tables and the file-type tables. `python3 scripts/ci/selection_recall.py [--map <map.json.gz>]` replays `tests/fixtures/selection_recall_dataset.json` (faulty changes with the tests that failed, plus typical changes for size) through it and prints recall and selection size; without a map it evaluates the rule layer only. A new rule is justified by that output, not by a guess.
 
 The repository variable **`PR_SELECTION`** chooses what a pull request runs. Unset, or any value other than `coverage`, is today's impacted lane and sample, unchanged. `PR_SELECTION=coverage` makes `decide` download the latest `coverage-map` artifact of `main` and run `coverage_select` on the PR's diff: the shards run exactly the selected test files and test ids (plus what an ejection retest adds; for a *hot scope*, a changed function so many tests pass through that its covering tests exceed the `hot_scopes` thresholds in `selection_rules.json`, the pull request runs only the covering tests close to it — a small footprint, or a test file that names the function or its module — plus a sample of the rest seeded by the head SHA, while `coverage_select` without `--sample-hot-scopes`, as the merge queue and the weekly replay call it, keeps every covering test), a full-suite trigger from `selection_rules.json` still gives the full suite, and a markdown-only diff still takes the docs lane. With no artifact (never built, expired, download failed) the selector runs its rule layer only and the step summary says so. `scripts/ci/shard_files.py` packs a test id by its recorded duration (the sum over its parametrizations; an unrecorded id weighs the median test of its file, else of the suite), and `conftest.py` collects only that id from its file. The `decide` step summary lists the selector that ran, the selection size and its share of the recorded runtime. The `full-ci` label still wins. Change it with `gh variable set PR_SELECTION --body coverage`; `gh variable delete PR_SELECTION` reverts the next run.
 
@@ -858,6 +887,7 @@ mirror is missing.
 | Operator-facing text: a switch description, an audit catalog description, a `/admin/server-config` hint | no internal issue number (`#1234`), tracker id (`TEAG-…`, `TCRD-…`, `UT-…`) or Linear/GitHub issue link — it means nothing on a customer's instance; the reference goes in the PR description | BLOCKING | `tests/test_user_visible_text_has_no_tracker_refs.py` (OpenAPI docstrings and runtime error strings: review only) |
 | User-visible behavior change | a CHANGELOG fragment `changelog.d/<slug>.md` (format: `changelog.d/README.md`) — never an inline `[Unreleased]` bullet, never a version bump; the dedicated cut PR folds the fragments in, see `docs/RELEASING.md` | BLOCKING | `scripts/verify_syncmap.py` (skipped on a release-cut) + `tests/test_changelog_integrity.py` (fragment shape, fold rehearsal, no inline bullets) |
 | A merge that touches `CHANGELOG.md` (esp. merging `main` into a long-lived branch) | the released region stays byte-identical — your bullet belongs in a `changelog.d/` fragment, never inside a shipped section. The baseline is `pyproject.toml`'s `[tool.agnes] released_changelog_sha256`, re-stamped only by a real cut; `--rebaseline` is for a deliberate, reviewed edit to shipped notes, not for clearing the guard | BLOCKING | `tests/test_changelog_integrity.py::test_released_region_matches_the_stored_checksum` |
+| A new column in a view the ops export reads (`ops_*` in `migrations/versions/`, `_ops_table` in `connectors/internal/access.py`), a changed meaning of an exported column, or a new table in `src/ops_export/rows.py` | the person was asked whether it goes to telemetry ([Telemetry export](#telemetry-export--ask-before-a-column-or-table-is-exported)); for a yes, a fleet PR adds it to `ops_export_schema.py` in `keboola/agnes-fleet` and this PR names it and the **Ops export tables** run; for a no, the PR says so | BLOCKING | none — review only |
 | New connector extractor | `_meta` table contract (`table_name, description, rows, size_bytes, extracted_at, query_mode`); see `connectors/keboola/extractor.py` as canonical example | BLOCKING | partial |
 | `query_mode='remote'` table | `_remote_attach` row in `extract.duckdb` when the table is served through a DuckDB ATTACH view; an engine that ships each statement to the upstream (dispatched by `src/remote_engines.py`, e.g. Databricks) writes it only for its optional ATTACH | BLOCKING | `scripts/verify_syncmap.py` (connector must mention `_remote_attach`) |
 | New or changed parquet-writing module outside `connectors/*/extractor.py` (a connector's transform/incremental/parquet-io module, or `src/ingest/tabular.py`) | (a) publish through `src/parquet_publish.py`'s atomic-publish protocol (`atomic_publish`, or `claim_publish_temp` + `atomic_publish_finalize`, with `discard_publish_temp` on every failure exit, for a write too spread out to nest in one `with`) — never a direct `pq.write_table`/`df.to_parquet`/DuckDB `COPY … TO … (FORMAT PARQUET)` onto the destination, because the orchestrator's MD5 hasher, a master DuckDB view's glob, and `agnes pull` all treat that path as already-complete and will hash/serve/ship it mid-write; (b) stay matched by the architecture-gate globs in `.claude/agents/agnes-reviewer-architecture.md` and the routing table in `.claude/commands/agnes-review.md`, so `agnes-reviewer-architecture` actually fires on it | BLOCKING | `tests/test_review_gate_coverage.py` (census of parquet-write call shapes ⊆ gate globs) |
@@ -990,15 +1020,24 @@ exception that covers a whole file is a `per-file-ignores` entry in
 ([`REVIEW.md`](REVIEW.md) §1). Style (import order and modern annotations,
 ruff's `I` and `UP` rules, and `ruff format`) is not gated: the post-edit hook
 fixes it in every file an agent edits without blocking the edit, and
-reformatting the whole tree would conflict with every open PR. `make lint` runs the same check. mypy stays advisory in the `lint` job;
-type checking that blocks covers the typed core (`scripts/typecheck-core.sh`).
+reformatting the whole tree would conflict with every open PR. `make lint` runs the same check.
+
+Type checking blocks per package, not over the whole tree. The `mypy` CI job
+(part of the required `test` check) runs `scripts/typecheck-core.sh`, which
+checks the packages listed in its `CORE_MODULES` with the mypy version and
+dependencies `uv.lock` pins and the `[tool.mypy]` settings in `pyproject.toml`.
+The rest of the tree is not checked, and there is no baseline file or paydown
+budget. When you clean a package anyway, add its path to `CORE_MODULES`: run
+`scripts/typecheck-core.sh` with the path added and it must report no errors,
+and from then on the job keeps it clean. A module that uses `assert_never` has
+to be on the list (`tests/test_exhaustiveness_gate.py`).
 
 ### Frontend toolchain (web/)
 
 Only needed if your change touches `web/`. Node >= 22 with corepack
 (`corepack enable && corepack prepare pnpm@11.9.0 --activate`), then
 `pnpm --dir web install`. The one command that mirrors CI is
-`pnpm --dir web check` (`@keboola/agent-precheck` for oxfmt + oxlint, the
+`pnpm --dir web check` (oxfmt + oxlint, the
 Agnes ESLint rules, tsc, vitest, vite build; `pnpm --dir web precheck` applies
 the fixes). The post-edit hook runs eslint and oxlint `--fix` + oxfmt on every edited
 `web/src/**/*.ts(x)` when `web/node_modules` exists; without it the hook

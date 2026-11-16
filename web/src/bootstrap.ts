@@ -180,6 +180,8 @@ export const BootstrapSchema = z.object({
   artifacts: z
     .object({
       web_editor: z.boolean().optional(),
+      sheets: z.boolean().optional(),
+      sheet_engine_version: z.string().nullish(),
       space_reader_enabled: z.boolean().optional(),
       confluence_import_enabled: z.boolean().optional(),
       editor_assistant: z
@@ -196,12 +198,18 @@ export const BootstrapSchema = z.object({
       host: z.string().nullable(),
       origin: z.string().nullable().optional(),
       apps: z.boolean().optional(),
+      viewer: z.boolean().optional(),
       metric_governance: z.boolean().optional(),
     })
     .optional(),
   password: z.object({ has_password: z.boolean() }).optional(),
   home: z
-    .object({ artifacts: z.boolean(), agents: z.boolean(), guided_add: z.boolean().optional() })
+    .object({
+      artifacts: z.boolean(),
+      agents: z.boolean(),
+      guided_add: z.boolean().optional(),
+      monitored_indicators: z.boolean().optional(),
+    })
     .optional(),
   settings: z
     .object({
@@ -248,6 +256,7 @@ export const BootstrapSchema = z.object({
       metric_governance: z.boolean().optional(),
       agents_inbox_next: z.boolean(),
       data_app_discuss_chat: z.boolean().optional(),
+      semantic_source_vault_token: z.boolean().optional(),
       data_app_trash: z.boolean().optional(),
       named_browse_destinations: z.boolean().optional(),
       unsaved_changes_guard: z.boolean().optional(),
@@ -265,9 +274,13 @@ export const BootstrapSchema = z.object({
       mcp_display_names: z.boolean().optional(),
       sharepoint_parent_scope_proposal: z.boolean().optional(),
       quick_search: z.boolean().optional(),
+      person_initials_avatars: z.boolean().optional(),
       artifact_embeds: z.boolean().optional(),
+      artifact_recently_opened: z.boolean().optional(),
       data_app_service_identity: z.boolean().optional(),
+      claude_enterprise_analytics: z.boolean().optional(),
       owned_groups: z.boolean().optional(),
+      synced_row_rules: z.boolean().optional(),
     })
     .optional(),
   chat_pin_to_home: z.boolean().optional(),

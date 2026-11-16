@@ -54,6 +54,11 @@ def status(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
             # from here as a short one; name both so the repair is findable.
             note = "  (unreadable with the current AGNES_VAULT_KEY, or too short: treated as UNSET)"
         typer.echo(f"{row['name']}: {row['source']}{note}")
+    inbound = body.get("inbound") or {}
+    if inbound.get("mode") == "pull":
+        typer.echo(f"inbound: pull, last pulled {inbound.get('last_success_at') or 'never'}")
+        if inbound.get("last_error"):
+            typer.echo(f"last error: {inbound['last_error']}")
 
 
 @admin_support_secret_app.command("set")

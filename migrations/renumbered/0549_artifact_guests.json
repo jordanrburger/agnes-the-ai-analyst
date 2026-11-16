@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0549_artifact_content_kind",
+    "0550_sheet_drafts"
+  ],
+  "stamp": "0551_artifact_guests"
+}

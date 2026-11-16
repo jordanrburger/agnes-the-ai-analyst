@@ -22,20 +22,23 @@ class UserLookupPgRepository:
         found = self._find("lower(u.email)", "users u", "lower(u.email)", sorted(lowered), {})
         return {lowered[k]: user_id for k, user_id in found.items()}
 
-    def by_identity(self, provider_type: str, tenant_id: str, values: Iterable[str]) -> dict[str, str]:
-        lowered = {v.strip().lower(): v for v in values if v and v.strip()}
+    def by_identity(
+        self, provider_type: str, realm: str, values: Iterable[str], *, ignore_case: bool
+    ) -> dict[str, str]:
+        def key(value: str) -> str:
+            return value.strip().lower() if ignore_case else value.strip()
+
+        def column(name: str) -> str:
+            return f"lower({name})" if ignore_case else name
+
+        wanted = {key(v): v for v in values if v and v.strip()}
         source = (
             "user_external_identities i JOIN users u ON u.id = i.user_id "
-            "AND i.provider_type = :provider AND lower(i.tenant_id) = :tenant"
+            f"AND i.provider_type = :provider AND {column('i.tenant_id')} = :realm"
         )
-        found = self._find(
-            "lower(i.subject)",
-            source,
-            "lower(i.subject)",
-            sorted(lowered),
-            {"provider": provider_type, "tenant": tenant_id.lower()},
-        )
-        return {lowered[k]: user_id for k, user_id in found.items()}
+        subject = column("i.subject")
+        found = self._find(subject, source, subject, sorted(wanted), {"provider": provider_type, "realm": key(realm)})
+        return {wanted[k]: user_id for k, user_id in found.items()}
 
     def _find(self, key: str, source: str, match: str, values: list[str], params: dict) -> dict[str, str]:
         if not values:

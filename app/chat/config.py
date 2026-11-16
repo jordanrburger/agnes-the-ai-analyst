@@ -200,6 +200,8 @@ class ChatConfig:
     # a sandbox can never point spend at another project/region.
     vertex_project_id: str = ""
     vertex_region: str = ""
+    follows_main: bool = False
+    main_kind: str = ""
     # Agent-as-API broker policy (Task 8, agent-profiles V1a): models a
     # brokered chat-completion request may use besides the calling agent's
     # own pinned model — e.g. a cheap utility model every agent is allowed
@@ -596,11 +598,26 @@ def _resolve_kai_agent_url(raw: dict) -> str:
     return _raw_str(raw, "kai_agent_url", "http://kai-agent:3000")
 
 
-def _raw_llm_vertex(raw: dict) -> dict:
-    """The ``chat.llm.vertex`` mapping, or {} for anything malformed/absent."""
-    llm = raw.get("llm")
-    vertex = llm.get("vertex") if isinstance(llm, dict) else None
-    return vertex if isinstance(vertex, dict) else {}
+def _main_ai_section(data: dict) -> dict:
+    from app.instance_config import _deep_merge, load_instance_config
+
+    try:
+        merged = load_instance_config().get("ai")
+    except Exception:
+        logger.warning("could not read the ai section that chat.llm.provider: main follows", exc_info=True)
+        merged = None
+    base = merged if isinstance(merged, dict) else {}
+    own = data.get("ai")
+    return _deep_merge(base, own) if isinstance(own, dict) else base
+
+
+def _llm_route(data: dict, raw: dict):
+    from app.chat.llm_main import PROVIDER, chat_llm_route
+
+    value = raw.get("llm")
+    llm: dict = value if isinstance(value, dict) else {}
+    following = _raw_str(llm, "provider", "anthropic").lower() == PROVIDER
+    return chat_llm_route(llm, _main_ai_section(data) if following else {})
 
 
 def load_chat_config(instance_yaml: Path) -> ChatConfig:
@@ -619,6 +636,7 @@ def load_chat_config(instance_yaml: Path) -> ChatConfig:
         )
     data = yaml.safe_load(instance_yaml.read_text()) or {}
     raw = data.get("chat", {}) or {}
+    route = _llm_route(data, raw)
     detach_linger_seconds = _raw_int(raw, "detach_linger_seconds", 60)
     max_session_tokens = _raw_int(raw, "max_session_tokens", 2_000_000)
     if 0 < max_session_tokens <= LOW_SESSION_TOKEN_BUDGET:
@@ -676,9 +694,11 @@ def load_chat_config(instance_yaml: Path) -> ChatConfig:
         paused_ttl_seconds=_raw_int(raw, "paused_ttl_seconds", 7 * 24 * 3600),
         bootstrap_marketplace=_resolve_chat_bootstrap_marketplace(raw),
         llm_auth=_raw_str(raw.get("llm") or {}, "auth", "api_key").lower(),
-        llm_provider=_raw_str(raw.get("llm") or {}, "provider", "anthropic").lower(),
-        vertex_project_id=_raw_str(_raw_llm_vertex(raw), "project_id", ""),
-        vertex_region=_raw_str(_raw_llm_vertex(raw), "region", "").lower(),
+        llm_provider=route.provider,
+        vertex_project_id=route.vertex_project_id,
+        vertex_region=route.vertex_region,
+        follows_main=route.follows_main,
+        main_kind=route.main_kind,
         agent_api_utility_models=list(raw.get("agent_api_utility_models") or []),
         agent_api_budget_cache_ttl_s=_raw_int(raw, "agent_api_budget_cache_ttl_s", 60),
         agent_api_artifact_max_bytes=_raw_int(raw, "agent_api_artifact_max_bytes", 25 * 1024 * 1024),
