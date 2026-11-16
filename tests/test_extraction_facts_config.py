@@ -204,7 +204,7 @@ class TestTransportOverride:
         r = client.patch(f"{BASE}/{conn_id}/extraction/facts-config", json={"transport": None}, headers=_auth(token))
 
         assert r.status_code == 200, r.text
-        assert r.json()["transport"] == {"value": "sync", "source": "instance"}
+        assert r.json()["transport"] == {"value": "batch", "source": "instance"}
 
 
 class TestProviderOverride:

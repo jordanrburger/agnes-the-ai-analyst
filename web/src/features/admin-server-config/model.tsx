@@ -1,4 +1,11 @@
-import { formatTimestamp } from '../../patterns'
+import {
+  formatTimestamp,
+  knownStepKind,
+  STEP_KIND_LABEL,
+  STEP_KINDS,
+  StepKindIcon,
+} from '../../patterns'
+import type { ReactNode } from 'react'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
 import type { AttentionItem, SetupStep } from '../../patterns/SettingsOverview'
 import {
@@ -25,11 +32,16 @@ import {
   ALIAS_OPTIONS,
   CARD_COPY,
   DOMAIN,
+  EMPTY_LABELS,
   EXAMPLES,
   GROUP_LISTS,
   OPTION_LABELS,
   OWN_WORK_MODEL,
   SHOWS_IN,
+  TOOL_GROUP_OTHER,
+  TOOL_LISTS,
+  TOOL_NAME,
+  TOOL_NOT_SERVED,
   UPLOADS,
 } from './copy'
 
@@ -89,11 +101,56 @@ function savedAs(s: ApiSetting, known: readonly string[]): (value: string) => st
 
 function unknownValues(s: ApiSetting, known: readonly string[]): string[] {
   if (typeof s.value === 'string') return s.value && !known.includes(s.value) ? [s.value] : []
-  if (!GROUP_LISTS[s.key] || !Array.isArray(s.value)) return []
+  if ((!GROUP_LISTS[s.key] && !TOOL_LISTS.includes(s.key)) || !Array.isArray(s.value)) return []
   const same = savedAs(s, known)
   return s.value.filter(
     (value): value is string => typeof value === 'string' && !known.includes(same(value)),
   )
+}
+
+interface ToolOption {
+  value: string
+  label: string
+  description?: string
+  group?: string
+  groupIcon?: ReactNode
+  rank: number
+}
+
+function toolOption(
+  value: string,
+  label: string,
+  description: string,
+  origin: string,
+  group: string,
+) {
+  if (origin === 'agnes') {
+    const kind = knownStepKind(value)
+    return {
+      value,
+      label,
+      description,
+      group: kind ? STEP_KIND_LABEL[kind] : TOOL_GROUP_OTHER,
+      groupIcon: kind ? <StepKindIcon kind={kind} /> : undefined,
+      rank: kind ? STEP_KINDS.indexOf(kind) : STEP_KINDS.length,
+    }
+  }
+  if (origin === 'connection')
+    return {
+      value,
+      label,
+      description,
+      group,
+      groupIcon: <StepKindIcon kind="connection" />,
+      rank: STEP_KINDS.length + 2,
+    }
+  return { value, label, description, group, rank: STEP_KINDS.length + 1 }
+}
+
+function toolOptions(options: ToolOption[]) {
+  return options
+    .sort((a, b) => a.rank - b.rank || (a.group ?? '').localeCompare(b.group ?? ''))
+    .map(({ rank: _rank, ...option }) => option)
 }
 
 function optionsOf(s: ApiSetting) {
@@ -105,6 +162,20 @@ function optionsOf(s: ApiSetting) {
   if (!values.length) return undefined
   const unknown = unknownValues(s, values)
   values.push(...unknown)
+  if (TOOL_LISTS.includes(s.key))
+    return toolOptions(
+      values.map((value) => {
+        if (unknown.includes(value))
+          return {
+            value,
+            label: `${value} (not recognised)`,
+            group: TOOL_NOT_SERVED,
+            rank: STEP_KINDS.length + 3,
+          }
+        const [label, description, group, origin] = labels[value] ?? []
+        return toolOption(value, label || value, description ?? '', origin ?? '', group ?? '')
+      }),
+    )
   return values.map((value) => {
     if (unknown.includes(value))
       return { value, label: `${value} (not recognised)`, description: undefined }
@@ -153,8 +224,10 @@ export function toItems(data: SettingsResponse): SettingItem[] {
       resetValue: (s.reset_value ?? null) as SettingValue,
       resetFrom: s.reset_source,
       technical: s.lock_reason && s.lock_reason.length > SHORT_LOCK ? s.lock_reason : undefined,
+      emptyLabel: EMPTY_LABELS[s.key],
     }
     if (item.control === 'chips' && s.key === 'auth.allowed_domain') item.accepts = DOMAIN
+    if (TOOL_LISTS.includes(s.key)) item.accepts = TOOL_NAME
     if (GROUP_LISTS[s.key]) {
       item.allowNone = true
       const same = savedAs(s, Object.keys(s.option_labels ?? {}))

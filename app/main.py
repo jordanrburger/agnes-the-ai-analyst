@@ -903,6 +903,7 @@ from app.api.artifact_viewer_state import router as artifact_viewer_state_router
 from app.api.artifact_assets import router as artifact_assets_router
 from app.api.artifact_pages import router as artifact_pages_router
 from app.api.artifact_sheets import router as artifact_sheets_router
+from app.api.artifact_edits import router as artifact_edits_router
 from app.api.artifact_starters import router as artifact_starters_router
 from app.api.artifact_guests import router as artifact_guests_router
 from app.api.artifact_watches import router as artifact_watches_router
@@ -1153,7 +1154,7 @@ from app.auth.rate_limit import (
     limiter as _auth_rate_limiter,
 )
 from app.auth.router import router as auth_router
-from app.instance_config import get_slack_transport
+from app.instance_config import get_new_version_notice_enabled, get_slack_transport
 from app.marketplace_server.git_router import router as marketplace_git_router
 from app.marketplace_server.router import router as marketplace_server_router
 from app.web.server_routes import router as web_router
@@ -3439,6 +3440,8 @@ def create_app() -> FastAPI:
             response.headers["X-Agnes-Latest-Version"] = APP_VERSION
             response.headers["X-Agnes-Min-Version"] = MIN_COMPAT_CLI_VERSION
             response.headers["X-Agnes-Accepts"] = server_capabilities()
+            if get_new_version_notice_enabled():
+                response.headers["X-Agnes-New-Version-Notice"] = "on"
         # Server-rendered HTML must not be heuristically cached by the browser.
         # The setup hero (/home, /setup, /install) bakes render-time values
         # into the markup — RBAC-filtered plugin grants, the live connector
@@ -4329,6 +4332,7 @@ def create_app() -> FastAPI:
     app.include_router(artifacts_access_requests_router)
     app.include_router(artifacts_ownership_router)
     app.include_router(artifact_sheets_router)
+    app.include_router(artifact_edits_router)
     app.include_router(artifact_working_copies_router)
     app.include_router(artifact_editor_assistant_router)
     app.include_router(artifacts_router)

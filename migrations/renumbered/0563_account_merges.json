@@ -3,7 +3,9 @@
     "0563_issue_answer_holds",
     "0564_connector_shares_people",
     "0565_access_policy_writers",
-    "0566_monitored_indicators"
+    "0566_monitored_indicators",
+    "0567_artifact_text_edits",
+    "0568_artifact_edit_details"
   ],
-  "stamp": "0567_account_merges"
+  "stamp": "0569_account_merges"
 }

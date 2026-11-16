@@ -1006,7 +1006,7 @@ On Vertex AI the chat command line does its background work, such as reading a
 web page it fetched, on `claude-sonnet-4-5@20250929` unless told otherwise, and
 a project that has not enabled that model answers 404 to it. **Chat → Advanced
 settings → Model for chat background work on Vertex AI** names a model your
-project has enabled, for example `claude-haiku-4-5@20251001`, and applies to the
+project has enabled, for example `claude-haiku-5-5`, and applies to the
 next chat session. It is separate from the model the chat answers with. An agent
 pinned to another model also needs this model listed in
 `chat.agent_api_utility_models`, or the call is refused.

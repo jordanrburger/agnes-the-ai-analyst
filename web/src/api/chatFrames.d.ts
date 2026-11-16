@@ -205,6 +205,13 @@ export interface components {
             turn_id?: string | null;
             type: "error";
         };
+        FollowUpTakenFrame: {
+            id?: string | null;
+            seq?: number | null;
+            turn_id?: string | null;
+            turn_ids: string[];
+            type: "follow_up_taken";
+        };
         FullRefreshFrame: {
             id?: string | null;
             seq?: number | null;
@@ -289,7 +296,7 @@ export interface components {
             seq?: number | null;
             type: "runner_ready";
         };
-        ServerFrame: components["schemas"]["ReadyFrame"] | components["schemas"]["AdmissionReadyFrame"] | components["schemas"]["RunnerReadyFrame"] | components["schemas"]["PongFrame"] | components["schemas"]["FullRefreshFrame"] | components["schemas"]["SessionRenamedFrame"] | components["schemas"]["SessionParticipantsFrame"] | components["schemas"]["HistoryMessageFrame"] | components["schemas"]["UserMessageAckFrame"] | components["schemas"]["UserMessageNackFrame"] | components["schemas"]["ErrorFrame"] | components["schemas"]["TokenFrame"] | components["schemas"]["ActivityFrame"] | components["schemas"]["AttachmentProgressFrame"] | components["schemas"]["ToolCallFrame"] | components["schemas"]["ToolResultFrame"] | components["schemas"]["AssistantMessageFrame"] | components["schemas"]["DoneFrame"] | components["schemas"]["CancelledFrame"] | components["schemas"]["TurnMergedFrame"] | components["schemas"]["CancelResultFrame"] | components["schemas"]["ConfirmationRequiredFrame"] | components["schemas"]["ApprovalRequestFrame"] | components["schemas"]["ApprovalResolvedFrame"] | components["schemas"]["QuestionRequestFrame"] | components["schemas"]["QuestionResolvedFrame"] | components["schemas"]["QuestionAnswerRefusedFrame"] | components["schemas"]["TurnStateFrame"] | components["schemas"]["StandingInstructionFrame"] | components["schemas"]["SteerResultFrame"] | components["schemas"]["ContextClearedFrame"];
+        ServerFrame: components["schemas"]["ReadyFrame"] | components["schemas"]["AdmissionReadyFrame"] | components["schemas"]["RunnerReadyFrame"] | components["schemas"]["PongFrame"] | components["schemas"]["FullRefreshFrame"] | components["schemas"]["SessionRenamedFrame"] | components["schemas"]["SessionParticipantsFrame"] | components["schemas"]["HistoryMessageFrame"] | components["schemas"]["UserMessageAckFrame"] | components["schemas"]["UserMessageNackFrame"] | components["schemas"]["ErrorFrame"] | components["schemas"]["TokenFrame"] | components["schemas"]["ActivityFrame"] | components["schemas"]["AttachmentProgressFrame"] | components["schemas"]["ToolCallFrame"] | components["schemas"]["ToolResultFrame"] | components["schemas"]["AssistantMessageFrame"] | components["schemas"]["DoneFrame"] | components["schemas"]["CancelledFrame"] | components["schemas"]["TurnMergedFrame"] | components["schemas"]["FollowUpTakenFrame"] | components["schemas"]["CancelResultFrame"] | components["schemas"]["ConfirmationRequiredFrame"] | components["schemas"]["ApprovalRequestFrame"] | components["schemas"]["ApprovalResolvedFrame"] | components["schemas"]["QuestionRequestFrame"] | components["schemas"]["QuestionResolvedFrame"] | components["schemas"]["QuestionAnswerRefusedFrame"] | components["schemas"]["TurnStateFrame"] | components["schemas"]["StandingInstructionFrame"] | components["schemas"]["SteerResultFrame"] | components["schemas"]["ContextClearedFrame"];
         SessionParticipant: {
             email: string;
         };
@@ -388,6 +395,7 @@ export interface components {
         };
         ToolCallFrame: {
             approval?: ("allow" | "allow_session" | "deny" | "timeout" | "cancelled" | "unattended") | null;
+            approval_action?: string | null;
             args: {
                 [key: string]: components["schemas"]["JsonValue"];
             };
@@ -401,6 +409,7 @@ export interface components {
         };
         ToolPart: {
             approval?: string | null;
+            approval_action?: string | null;
             args?: {
                 [key: string]: components["schemas"]["JsonValue"];
             };
@@ -515,6 +524,7 @@ export type DataAppPreviewDirective = components['schemas']['DataAppPreviewDirec
 export type DataAppRefreshDirective = components['schemas']['DataAppRefreshDirective'];
 export type DoneFrame = components['schemas']['DoneFrame'];
 export type ErrorFrame = components['schemas']['ErrorFrame'];
+export type FollowUpTakenFrame = components['schemas']['FollowUpTakenFrame'];
 export type FullRefreshFrame = components['schemas']['FullRefreshFrame'];
 export type HistoryMessageFrame = components['schemas']['HistoryMessageFrame'];
 export type JsonValue = components['schemas']['JsonValue'];

@@ -15,6 +15,7 @@ Without agent chains this works only between your own agents; with them, also wi
 ## Where you see it
 
 - **In your conversation:** right after the handoff your agent says which agent got the job. When it is done, the result is posted there. If it could not be done, you see that too.
+- **With @:** where agent chains are on, type `@` in a chat and pick an agent under **Agents**, then write the request. Your agent hands the rest of the message to that agent and says so in one line; the result comes back as for any handoff. The first handoff to a new agent asks you to allow it, as above. The agent you are talking to is not on that list. A handoff that would loop back to an agent already working on it, or a mention of the agent itself, gets a warning instead.
 - **From an ordinary chat:** the result, and the card that asks you to allow a new pair of agents, go to your conversation with the agent that handed the work on. Your agent tells you so in the chat, with a link to that conversation.
 - **When your agent works on its own** (a routine or a task): the task waits for the other agent and continues by itself once the result is in. Meanwhile its run shows **Waiting** on the Agents page.
 - **From a team channel:** only you can ask your agent to hand work to your other agents. If someone else in the channel asks, your agent says it cannot, and the result of a handoff you started there goes to your private conversation with your agent, not to the channel.
@@ -30,6 +31,7 @@ Where your admin turned on agent chains, your agent can also hand work to an age
 - **Stop stops everything.** **Stop** on that line stops every agent still working in the chain, and the conversation says what was stopped.
 - **No loops.** An agent cannot hand work back to an agent already in the chain, and a chain has a limited number of agents.
 - **Details are in the agent panel.** Open the agent panel and choose **Handoffs** to see each step: who handed what to whom, when, and how it ended.
+- **From a terminal or Claude.** Where your admin turned this on, `agnes agent handoff chains` lists your chains with every step, `agnes agent handoff stop <chain>` stops one, and `agnes agent handoff allow <step>` or `deny <step>` answers a pair that waits for you. Allowing from the terminal needs your own full-surface personal token. In Claude, ask to see or stop your chains, or to refuse a waiting handoff; allowing is done on the card or in the terminal, never by Claude.
 
 Asking a question of one of your own agents works the same way: the answer is the result of the handoff. A question to someone else's agent goes through an Agent Channel instead; see [When your agent asks someone else's agent](/documentation/agent-exchanges).
 

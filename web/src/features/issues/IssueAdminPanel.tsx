@@ -17,6 +17,7 @@ export const UNLINK_REASON_MAX_LENGTH = 500
 
 export interface IssueAdminPanelProps {
   detail: IssueDetail
+  showResolve?: boolean
   onResolve: (note: string) => void
   resolving: boolean
   onUnlink: (reason: string) => void
@@ -226,6 +227,7 @@ function SessionAnalysisConversations({ detail }: Pick<IssueAdminPanelProps, 'de
 
 export function IssueAdminPanel({
   detail,
+  showResolve = true,
   onResolve,
   resolving,
   onUnlink,
@@ -237,14 +239,16 @@ export function IssueAdminPanel({
     <div className="tw:flex tw:flex-col tw:gap-6" key={detail.id}>
       <SessionAnalysisConversations detail={detail} />
       <ExternalTracker detail={detail} onUnlink={onUnlink} unlinking={unlinking} />
-      <ResolveBox
-        detail={detail}
-        onResolve={onResolve}
-        resolving={resolving}
-        keyReleased={detail.triage?.withdrawal != null}
-        onAwaitingReporter={onAwaitingReporter}
-        awaitingReporterPending={awaitingReporterPending}
-      />
+      {showResolve ? (
+        <ResolveBox
+          detail={detail}
+          onResolve={onResolve}
+          resolving={resolving}
+          keyReleased={detail.triage?.withdrawal != null}
+          onAwaitingReporter={onAwaitingReporter}
+          awaitingReporterPending={awaitingReporterPending}
+        />
+      ) : null}
     </div>
   )
 }

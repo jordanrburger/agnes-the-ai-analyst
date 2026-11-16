@@ -2,7 +2,7 @@ caddy = container "Caddy" "TLS termination, security headers and the reverse pro
     tags "Infrastructure"
 }
 
-spa = container "Web SPA" "React app running in the browser for every path web/pages marks spa: true, plus widget islands mounted in Jinja pages; built into the image and served by the api's SPA shell." "React, TypeScript, Vite" {
+spa = container "Web SPA" "React app running in the browser for every path web/pages marks spa: true, plus the Space map entry the Artifacts reader host links; built into the image and served by the api's SPA shell." "React, TypeScript, Vite" {
     !include ../l3/spa/components.dsl
 }
 
@@ -102,7 +102,7 @@ coordination = container "Coordination backend" "Leases, pub/sub, streams, TTL k
     tags "Infrastructure"
 }
 
-appState = container "App state" "Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, agents, tokens, artifacts and audit_log. Postgres is required for any role split; the DuckDB backend is frozen." "PostgreSQL | DuckDB" {
+appState = container "App state" "Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, agents, tokens, artifacts (with receipts of text edits and media conversions) and audit_log. Postgres is required for any role split; the DuckDB backend is frozen." "PostgreSQL | DuckDB" {
     tags "Datastore"
 }
 

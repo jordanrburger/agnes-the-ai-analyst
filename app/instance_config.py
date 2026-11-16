@@ -1395,6 +1395,12 @@ def get_simple_agents_list_enabled() -> bool:
     return bool(switch_value("simple_agents_list"))
 
 
+def get_new_version_notice_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("new_version_notice"))
+
+
 def get_inline_agent_output_enabled() -> bool:
     from app.switches import switch_value
 
@@ -3748,6 +3754,7 @@ _ARTIFACTS_LIMIT_DEFAULTS: dict[str, int] = {
     "max_filtered_runs_per_hour": 60,
     "max_filtered_runs_per_identity_per_hour": 300,
     "max_filtered_cache_bytes_per_artifact": 33554432,
+    "max_viewer_cache_bytes_per_reader": 33554432,
     "viewer_results_per_query": 5,
     "viewer_query_concurrency_per_reader": 4,
     "viewer_query_concurrency_total": 8,

@@ -76,7 +76,7 @@ import { useCitationPane } from './useCitationPane'
 import { useDeckPane } from './useDeckPane'
 import { useLibrarySaves } from './useLibrarySaves'
 import { useSessionFiles } from './useSessionFiles'
-import { FILE_PREVIEW } from '../../islands/deck-preview/events'
+import { FILE_PREVIEW } from '../../deck-preview/events'
 import { useLookNext } from '../../patterns/look'
 import { ArtifactsStrip } from './ArtifactsStrip'
 import { ChatLayout } from './ChatLayout'
@@ -195,7 +195,9 @@ export interface ChatPageProps {
   voice: Bootstrap['voice']
   agentPanel: boolean
   agentFirstPrompts?: boolean
+  handoffChains?: boolean
   quickChoices?: boolean
+  approvalAskAgain?: boolean
   onCreated: (chatId: string) => void
   onOpen: (chatId: string) => void
   onClearLink: () => void
@@ -311,7 +313,9 @@ export const ChatPage = ({
   voice,
   agentPanel,
   agentFirstPrompts = false,
+  handoffChains = false,
   quickChoices = false,
+  approvalAskAgain = false,
   onCreated,
   onOpen,
   onClearLink,
@@ -891,6 +895,11 @@ export const ChatPage = ({
 
   const suggest = {
     disabled: readOnly || paused,
+    disabledReason: readOnly
+      ? 'This conversation is read-only'
+      : paused
+        ? 'This agent is paused'
+        : undefined,
     onPick: (text: string, turnId: string | null) => {
       touched.current += 1
       seedRef.current = { text, turnId }
@@ -1320,6 +1329,7 @@ export const ChatPage = ({
     client,
     memory: userMemory?.on === true,
     quickChoices,
+    askAgain: approvalAskAgain,
     focusComposer: () => textareaRef.current?.focus(),
     onApproval: session.decide,
     onAnswer: session.answer,
@@ -1368,6 +1378,8 @@ export const ChatPage = ({
       history={history}
       api={api}
       canMentionPeople={admin}
+      canMentionAgents={handoffChains}
+      selfAgentId={agentId ?? landingAgent?.id ?? null}
       brand={brand}
       chatId={chatId}
       sessions={sessions.data ?? []}

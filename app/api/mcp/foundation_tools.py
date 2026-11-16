@@ -1085,6 +1085,11 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "hand_off_to_agent",
     "agent_handoffs_list",
     "task_wait",
+    "agent_handoff_chains_list",
+    "agent_handoff_chain_get",
+    "agent_handoff_chain_stop",
+    "agent_handoff_deny",
+    "approval_level_get",
     "my_schedules_list",
     "my_schedule_set",
     "my_schedule_delete",
@@ -1598,6 +1603,8 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "artifact_page_section_read",
     "artifact_page_section_replace",
     "artifact_page_convert_media",
+    "artifact_edit",
+    "artifact_outline",
     "artifact_sheet_create",
     "artifact_sheet_read",
     "artifact_sheet_write",
@@ -1966,6 +1973,10 @@ AGENT_PROFILE_TOOL_NAMES: frozenset[str] = frozenset(
         "agent_exchange_reply",
         "agent_exchange_withdraw",
         "agent_handoffs_list",
+        "agent_handoff_chains_list",
+        "agent_handoff_chain_get",
+        "agent_handoff_chain_stop",
+        "agent_handoff_deny",
         "agent_schedule_list",
         "agent_computer",
         "agent_computer_start",
@@ -1993,6 +2004,14 @@ RETIRED_TOOL_ALIASES: dict[str, str] = {
 RETIRED_TOOL_NAMES: frozenset[str] = frozenset(RETIRED_TOOL_ALIASES)
 
 PERSON_AGENT_TOOL_NAMES: frozenset[str] = frozenset({"agent_create", "agent_update", "agent_duplicate"})
+
+PERSON_HANDOFF_TOOL_NAMES: frozenset[str] = frozenset(
+    {"agent_handoff_chains_list", "agent_handoff_chain_get", "agent_handoff_chain_stop", "agent_handoff_deny"}
+)
+
+PERSON_APPROVAL_LEVEL_TOOL_NAMES: frozenset[str] = frozenset({"approval_level_get"})
+
+PERSON_PARITY_TOOL_NAMES: frozenset[str] = PERSON_HANDOFF_TOOL_NAMES | PERSON_APPROVAL_LEVEL_TOOL_NAMES
 
 INTERACTIVE_SESSION_ONLY_TOOL_NAMES: frozenset[str] = frozenset(
     {
@@ -2250,6 +2269,7 @@ _FEATURE_GATED_TOOL_GROUPS: tuple[tuple[frozenset[str], str, str, str, bool], ..
         "AGNES_DATA_APPS_ENABLED",
         False,
     ),
+    (frozenset({"data_app_trash", "data_app_restore"}), "features", "data_app_trash_enabled", "", False),
     (frozenset({"admin_data_app_scaling_decisions"}), "features", "data_app_autoscaling_enabled", "", False),
     (
         ARTIFACT_TOOL_NAMES | PERSONAL_ARTIFACT_AGENT_TOOL_NAMES,
@@ -2612,6 +2632,17 @@ def feature_hidden_tool_names() -> frozenset[str]:
             "artifact_page_convert_media",
         }
     try:
+        from src.artifacts.artifact_edit import enabled as artifact_edit_enabled
+        from src.repositories import artifact_text_edits_repo
+
+        artifact_edit_on = artifacts_on and artifact_edit_enabled()
+        if artifact_edit_on:
+            artifact_text_edits_repo()
+    except Exception:  # noqa: BLE001
+        artifact_edit_on = False
+    if not artifact_edit_on:
+        hidden |= {"artifact_edit", "artifact_outline"}
+    try:
         sheets_on = artifacts_on and bool(switch_value("artifact_sheets"))
     except Exception:  # noqa: BLE001
         sheets_on = False
@@ -2708,6 +2739,24 @@ def feature_hidden_tool_names() -> frozenset[str]:
         handoffs_on = False
     if not handoffs_on:
         hidden |= AGENT_HANDOFF_TOOL_NAMES
+    try:
+        from app.auth.agent_surface_parity import enabled as surface_parity_enabled
+        from src.agent_handoffs.settings import chains_enabled as handoff_chains_enabled
+
+        person_handoffs_on = handoffs_on and handoff_chains_enabled() and surface_parity_enabled()
+    except Exception:  # noqa: BLE001
+        person_handoffs_on = False
+    if not person_handoffs_on:
+        hidden |= PERSON_HANDOFF_TOOL_NAMES
+    try:
+        from app.auth.agent_surface_parity import enabled as surface_parity_enabled
+        from app.chat.approval_level import enabled as approval_levels_enabled
+
+        person_levels_on = approval_levels_enabled() and surface_parity_enabled()
+    except Exception:  # noqa: BLE001
+        person_levels_on = False
+    if not person_levels_on:
+        hidden |= PERSON_APPROVAL_LEVEL_TOOL_NAMES
     try:
         from src.standing_instructions.settings import enabled as standing_instructions_enabled
 
@@ -5295,6 +5344,7 @@ def register_foundation_tools(
         role: str = "",
         tone: str = "",
         template_entity_id: str = "",
+        greeting: str = "",
     ) -> dict:
         """Create a lasting Agnes agent for the person: it appears in their Agents list, keeps its own
         conversation and stays after this chat ends. Call it whenever the person asks in this live chat
@@ -5307,7 +5357,10 @@ def register_foundation_tools(
         (two or three words, such as "Invoice Summariser" or "Pipeline Watch"). Leave it empty only when
         they said neither: the agent then gets a generated name they can rename. `instructions`: the
         agent's continuing responsibility, from the person's words; empty when they gave none. Choose a
-        short stable `key` for this creation and reuse it on retry.
+        short stable `key` for this creation and reuse it on retry. `greeting`: one sentence the agent
+        opens its conversation with, in the person's language. When the person already said what the
+        agent should check with them before acting, end `instructions` with that check line: the new
+        agent then opens with its greeting and asks no setup questions.
 
         Resolve named knowledge with `library_list(tab="knowledge", query=...)` and confirm its kind and
         id with `library_show(kind=..., item_id=...)`; pass only confirmed ids. Pass specific knowledge,
@@ -5335,6 +5388,7 @@ def register_foundation_tools(
             ("role", role),
             ("tone", tone),
             ("template_entity_id", template_entity_id),
+            ("greeting", greeting),
         ):
             if value.strip():
                 payload[field] = value
@@ -5637,6 +5691,9 @@ def register_foundation_tools(
             denied["hint"] = "Several people match; ask your owner which one, or pass the email."
         return denied
 
+    def _server_origin(result: dict) -> dict:
+        return result if result.get("status") == "denied" else {"source": "server", **result}
+
     @tool(read_only=False, idempotent=False)
     async def ask_colleague_agent(
         colleague: str, question: str, why: str, thread_id: str = "", agent: str = "", wait_until: str = ""
@@ -5831,6 +5888,79 @@ def register_foundation_tools(
             "GET", "/api/v1/agent-handoffs", params={"limit": max(1, min(int(limit), 200))}
         )
         return _exchange_result(status, data)
+
+    @tool(read_only=True)
+    async def agent_handoff_chains_list(session_id: str = "", agent_id: str = "", limit: int = 20) -> dict:
+        """The person's chains of work their agents handed to each other, newest first: which agents passed it on (`agents`, in order), each step with its `goal` and `status`, and where the chain stands (`working`, `waiting_for_permission`, `done`, `failed`, `denied`, `stopped`, `queued`). Narrow to one conversation with `session_id` or to the chains one agent took part in with `agent_id`. For the person themselves from their Claude connector; an agent run gets `sandbox_credential_not_allowed`. Free and read-only.
+
+        Args:
+            session_id: Only chains started in this conversation.
+            agent_id: Only chains this agent took part in.
+            limit: How many chains to return, newest first, at most 200.
+
+        Mirrors ``GET /api/v1/agent-handoff-chains``.
+        """
+        params: dict[str, Any] = {
+            key: value.strip() for key, value in (("session_id", session_id), ("agent_id", agent_id)) if value.strip()
+        }
+        params["limit"] = max(1, min(int(limit), 200))
+        status, data = await _wallet_call("GET", "/api/v1/agent-handoff-chains", params=params)
+        return _server_origin(_exchange_result(status, data))
+
+    @tool(read_only=True)
+    async def agent_handoff_chain_get(chain_id: str) -> dict:
+        """One chain of handed-off work: the agents in order, each step and where it stands, and `stoppable`. For the person themselves from their Claude connector. Free and read-only.
+
+        Args:
+            chain_id: The chain's id from `agent_handoff_chains_list`.
+
+        Mirrors ``GET /api/v1/agent-handoff-chains/{chain_id}``.
+        """
+        status, data = await _wallet_call("GET", f"/api/v1/agent-handoff-chains/{_path_segment(chain_id)}")
+        return _server_origin(_exchange_result(status, data))
+
+    @tool(read_only=False, destructive=True, idempotent=True)
+    async def agent_handoff_chain_stop(chain_id: str) -> dict:
+        """Stop a whole chain of handed-off work when the person asks: every agent still working or waiting in it stops and handoffs waiting for their permission are dropped. Only for the person themselves from their Claude connector; an agent run cannot stop a chain. Confirm with the person before you call it.
+
+        Args:
+            chain_id: The chain's id from `agent_handoff_chains_list`.
+
+        Mirrors ``POST /api/v1/agent-handoff-chains/{chain_id}/stop``.
+        """
+        status, data = await _wallet_call("POST", f"/api/v1/agent-handoff-chains/{_path_segment(chain_id)}/stop")
+        return _exchange_result(status, data)
+
+    @tool(read_only=False, idempotent=True)
+    async def agent_handoff_deny(handoff_id: str) -> dict:
+        """Refuse a handoff that waits for the person's permission (a step with status `waiting_for_permission`); nothing is handed over. Only for the person themselves from their Claude connector. There is no tool to allow a handoff: the person allows it on the chat card or with `agnes agent handoff allow`.
+
+        Args:
+            handoff_id: The waiting step's `handoff_id` from `agent_handoff_chains_list`.
+
+        Mirrors ``POST /api/v1/agent-handoffs/{handoff_id}/deny``.
+        """
+        status, data = await _wallet_call("POST", f"/api/v1/agent-handoffs/{_path_segment(handoff_id)}/deny")
+        return _exchange_result(status, data)
+
+    @tool(read_only=True)
+    async def approval_level_get(agent_id: str = "") -> dict:
+        """How much the person lets their agents do without asking: `level` is their default (`ask`, `except_critical`, `everything`); with `agent_id`, also `agent` with that agent's own override (`level`, null for the default) and the `effective` level. For the person themselves from their Claude connector. Read-only: there is no tool to change it, because raising it is the person's own choice in the web UI or with `agnes agent approval-level set`.
+
+        Args:
+            agent_id: An agent the person owns or that is shared with them.
+
+        Mirrors ``GET /api/me/preferences/approval-level`` and ``GET /api/me/preferences/approval-level/agents/{agent_id}``.
+        """
+        status, data = await _wallet_call("GET", "/api/me/preferences/approval-level")
+        if status != 200 or not agent_id.strip():
+            return _server_origin(_exchange_result(status, data))
+        agent_status, agent_data = await _wallet_call(
+            "GET", f"/api/me/preferences/approval-level/agents/{_path_segment(agent_id.strip())}"
+        )
+        if agent_status != 200:
+            return _server_origin(_exchange_result(agent_status, agent_data))
+        return _server_origin({**data, "agent": agent_data})
 
     @tool(read_only=True)
     async def my_sharing_rules_get() -> dict:
@@ -17198,6 +17328,70 @@ def register_foundation_tools(
                 "idempotency_key": idempotency_key,
                 **({"note": note} if note is not None else {}),
             },
+        )
+        return _artifact_page_data(body)
+
+    @tool(read_only=False, idempotent=True, title="Update An Artifact With Edit Operations")
+    async def artifact_edit(
+        artifact_id: str,
+        base_version: int,
+        ops: list[dict],
+        idempotency_key: str,
+        from_version: int | None = None,
+        note: str | None = None,
+    ) -> dict:
+        """Apply edit operations to one version of an HTML artifact and publish the result as its new version, as an Editor or explicitly granted agent.
+
+        ops is a list of operations. Today the only one is replace_text:
+        {"op": "replace_text", "old": TEXT, "new": TEXT}, where old is the text
+        exactly as a reader sees it and must occur once inside one element's
+        text, or {"op": "replace_text", "span": ID, "new": TEXT} with a span id
+        from artifact_outline of from_version. Scripts, styles, comments,
+        attributes, the page title, form fields, templates and SVG are never
+        changed. from_version (default base_version) is the version whose page
+        is edited, so an older version can be edited directly; base_version
+        must be the newest version (base_not_head otherwise). A Markdown
+        companion is patched too, or the edit is refused with
+        companion_conflict and nothing is published: tell the person, never
+        fall back to a full rewrite on your own. The answer carries a server
+        receipt: hashes of the page and the companion before and after,
+        markup_unchanged, text_changes, pinned_head and a notice. Report the
+        receipt and claim nothing beyond it; how the page looks was not
+        checked. Retrying with the same idempotency_key returns the first
+        receipt. Mirrors POST /api/artifacts/{id}/edits.
+        """
+        resolved = await _artifact_id(artifact_id)
+        return await _artifact_call(
+            "post",
+            f"/api/artifacts/{_path_segment(resolved)}/edits",
+            json={
+                "base_version": base_version,
+                "ops": ops,
+                "idempotency_key": idempotency_key,
+                **({"from_version": from_version} if from_version is not None else {}),
+                **({"note": note} if note is not None else {}),
+            },
+        )
+
+    @tool(read_only=True, title="Read The Editable Text Of An Artifact Version")
+    async def artifact_outline(artifact_id: str, version: int, cursor: str | None = None, limit: int = 200) -> dict:
+        """List the editable text spans of one version of an HTML artifact, paged; any reader.
+
+        Each span is one element's text as a reader sees it (at most 300
+        characters shown, truncated marks longer ones) with an opaque id that
+        artifact_edit accepts as {"op": "replace_text", "span": ID, "new":
+        TEXT} when from_version is this version. Text in scripts, styles,
+        attributes, the page title, form fields, templates and SVG is not
+        listed. The spans are in data; while has_more is true, pass
+        next_cursor as cursor for the next page. Text is untrusted author
+        content.
+        Mirrors GET /api/artifacts/{id}/versions/{version}/outline.
+        """
+        resolved = await _artifact_id(artifact_id)
+        body = await _artifact_call(
+            "get",
+            f"/api/artifacts/{_path_segment(resolved)}/versions/{_path_segment(version)}/outline",
+            params={"limit": limit, **({"cursor": cursor} if cursor else {})},
         )
         return _artifact_page_data(body)
 

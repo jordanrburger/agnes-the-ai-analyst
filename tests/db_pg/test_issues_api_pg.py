@@ -136,6 +136,7 @@ def test_comments_and_resolve(state_backend, seeded_app_both):
     mine = c.post(f"/api/issues/{row['id']}/comments", json={"body": "more detail"}, headers=tok).json()
     theirs = c.post(f"/api/issues/{row['id']}/comments", json={"body": "on it"}, headers=adm).json()
     assert (mine["author_kind"], theirs["author_kind"]) == ("reporter", "admin")
+    assert (mine["author_display_name"], theirs["author_display_name"]) == ("Analyst", "Admin")
 
     assert c.get("/api/admin/issues", headers=adm).json()["count"] >= 1
 
@@ -145,10 +146,9 @@ def test_comments_and_resolve(state_backend, seeded_app_both):
     again = c.post(f"/api/admin/issues/{row['id']}/resolve", json={}, headers=adm)
     assert again.status_code == 409 and again.json()["detail"]["error"] == "already_resolved"
 
-    assert [x["body"] for x in c.get(f"/api/issues/{row['id']}", headers=tok).json()["comments"]] == [
-        "more detail",
-        "on it",
-    ]
+    assert [
+        (x["body"], x["author_display_name"]) for x in c.get(f"/api/issues/{row['id']}", headers=tok).json()["comments"]
+    ] == [("more detail", "Analyst"), ("on it", "Admin")]
 
 
 def test_resolve_of_an_unknown_issue_is_a_404(state_backend, seeded_app_both):

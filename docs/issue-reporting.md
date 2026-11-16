@@ -847,11 +847,12 @@ and `support_follow_up` (a reply on a closed ticket moved a resolved report to
 a follow-up ticket and reopened it; the reason names the new ticket). Admins
 see the same history in the `/admin/issues` drawer.
 These rows name the report's current responder and do not bump the version.
-A move whose actor is not an Agnes user (a decline carries the name of the
-person who declined in the support tracker) shows that name with
-`actor_source: support_tracker`; moves that came from the support tracker
-carry `from_support: true`. A report still waiting for triage has no responder
-to record a resolve against, so it gets no entry.
+A move whose actor is not an Agnes user shows that name with
+`actor_source: support_tracker` for a decline (the person who declined in the
+support tracker) or `issue_connector` for an Issue Connector's answer or
+escalation; moves that came from the support tracker carry
+`from_support: true`. A report still waiting for triage has no responder to
+record a resolve against, so it gets no entry.
 
 **Triage health.** `/admin/issues/triage` (admin; linked from the Issue reports
 page's menu while `issue_triage` is on) and `GET /api/admin/issue-triage/health`
@@ -1145,8 +1146,10 @@ send and the operator webhook.
 
 A poster is known by the connector's own user id (`issue_connector_people`).
 They are matched to a user here only when they sent an email whose domain is on
-the connector's `match_email_domains`, an active person has that email, and
-that person is not an admin. The match is made again on every call.
+the connector's `match_email_domains` and an active person has that email. The
+match is made again on every call. A matched admin acts through a connector as
+a non-admin: no admin right applies, and the Admin group does not make them a
+responder.
 
 | Poster | Report filed as | Comment written as |
 |---|---|---|
