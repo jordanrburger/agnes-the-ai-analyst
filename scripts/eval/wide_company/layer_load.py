@@ -10,6 +10,7 @@ import yaml
 
 from scripts.bench_memory.cbb_agnes import Driver
 from scripts.eval.checks import CheckRefused, connect
+from scripts.eval.company_build import provision_company
 from scripts.eval.lock import Lock, load_lock, verify_lock
 from scripts.eval.wide_company.cases import readable_by
 from scripts.eval.wide_company.layer import (
@@ -88,17 +89,18 @@ def load_tables(
     out = {}
     for name in tables:
         row = registered[name]
-        table_name = str(row.get("name") or name)
+        table_id = str(row["id"])
         driver.call(
             "PUT",
-            f"/api/admin/registry/{row['id']}",
+            f"/api/admin/registry/{table_id}",
             json={
+                "name": name,
                 "server_only": True,
-                "access_policy_sql": policy_sql(table_name),
+                "access_policy_sql": policy_sql(table_id),
                 "access_policy_note": "Test A: each row shows to Everyone or to its audience group",
             },
         )
-        out[name] = {"id": str(row["id"]), "name": table_name}
+        out[name] = {"id": table_id, "name": table_id}
     return out
 
 
@@ -140,18 +142,21 @@ def _database_env(instance_dir: Path) -> dict[str, str]:
     return wanted
 
 
-def load_memory(driver: Driver, items: Sequence[Mapping[str, Any]], instance_dir: Path) -> list[str]:
+def load_memory(driver: Driver, items: Sequence[Mapping[str, Any]], instance_dir: Path) -> tuple[dict[str, str], int]:
+    driver.configure({"corporate_memory_v2": {"enabled": True, "check_daily_budget_usd": 0}})
     domain_id = driver.ensure_domain(DOMAIN_SLUG, "Example Outfitters company knowledge for Test A")
     driver.grant(driver.groups()[EVERYONE_GROUP], "memory_domain", domain_id)
     os.environ.update(_database_env(instance_dir))
     from src.repositories import memory_items_repo
 
     listed = driver.call("GET", "/api/memory/items", params={"domain_id": domain_id, "status": "active", "limit": 100})
-    have = {str(item["title"]) for item in (listed or {}).get("items") or []}
+    have = {str(item["title"]): str(item["id"]) for item in (listed or {}).get("items") or []}
     repo = memory_items_repo()
-    ids = []
+    ids: dict[str, str] = {}
+    created_now = 0
     for item in items:
         if str(item["title"]) in have:
+            ids[str(item["title"])] = have[str(item["title"])]
             continue
         created = repo.create_item(
             item_id=new_item_id(),
@@ -164,8 +169,9 @@ def load_memory(driver: Driver, items: Sequence[Mapping[str, Any]], instance_dir
             proposal_id=None,
             created_by="test-a",
         )
-        ids.append(str(created["id"]))
-    return ids
+        ids[str(item["title"])] = str(created["id"])
+        created_now += 1
+    return ids, created_now
 
 
 def _visible_count(driver: Driver, token: str, table_name: str) -> int:
@@ -181,7 +187,7 @@ def verify_layer(
     driver: Driver,
     lock: Lock,
     tables: Mapping[str, Mapping[str, Any]],
-    items: Sequence[Mapping[str, Any]],
+    items: Mapping[str, str],
 ) -> dict[str, Any]:
     people = driver.people()
     users = {u["email"]: u for u in load_company()["users"]}
@@ -200,8 +206,8 @@ def verify_layer(
             got = _visible_count(driver, people[asker].pat, str(entry["name"]))
             if got != want:
                 wrong.append(f"{asker} sees {got} rows of {name}, not {want}")
-        titles = {str(i.get("title")) for i in driver.bundle_items(people[asker])}
-        absent = [str(i["title"]) for i in items if str(i["title"]) not in titles]
+        delivered = {str(i["id"]) for i in driver.bundle_items(people[asker])}
+        absent = [title for title, item_id in items.items() if item_id not in delivered]
         if absent:
             wrong.append(f"{asker}'s memory lacks {len(absent)} items, such as {absent[0]!r}")
     if wrong:
@@ -215,18 +221,20 @@ def load_layer(lock_path: Path, base_url: str, instance_dir: Path) -> dict[str, 
     if not has_layer(lock):
         raise CheckRefused(f"{lock.path} pins no data layer")
     driver, _ = connect(base_url, instance_dir)
+    provision_company(driver)
     source = layer_tables(lock)
     tables = load_tables(driver, source)
     package = share_tables(driver, tables)
     metrics = yaml.safe_load(lock.file("metrics").read_text(encoding="utf-8"))
     items = yaml.safe_load(lock.file("memory").read_text(encoding="utf-8"))
     metric_ids = load_metrics(driver, metrics, tables)
-    created = load_memory(driver, items, instance_dir)
-    checked = verify_layer(driver, lock, tables, items)
+    item_ids, created = load_memory(driver, items, instance_dir)
+    checked = verify_layer(driver, lock, tables, item_ids)
     return {
         "tables": {name: {**entry, "rows": len(source[name])} for name, entry in tables.items()},
         "package": package,
         "metrics": metric_ids,
-        "memory_items_created": len(created),
+        "memory_items": len(item_ids),
+        "memory_items_created": created,
         **checked,
     }
