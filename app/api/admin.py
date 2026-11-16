@@ -9214,12 +9214,12 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "whose only evidence was withdrawn."
             ),
         },
-        "recapture_supersedes": {
+        "keep_unchanged_capture": {
             "kind": "bool",
             "default": False,
             "hint": (
-                "When session analysis reads a conversation again at the same point and prompt, re-point or "
-                "withdraw the proposal evidence of the lessons it found before, and keep used lessons used."
+                "Keep the lessons already captured when session analysis reads an unchanged conversation again "
+                "at the same prompt, instead of replacing them with a reworded set."
             ),
         },
         "proposal_merge": {

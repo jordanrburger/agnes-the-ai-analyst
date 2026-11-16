@@ -2335,11 +2335,11 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="memory_recapture_supersedes",
+        name="memory_keep_unchanged_capture",
         purpose="rollout",
         issue=4330,
         introduced="2026-11-16",
-        config_keys=("corporate_memory_v2", "recapture_supersedes"),
+        config_keys=("corporate_memory_v2", "keep_unchanged_capture"),
         env_var="",
         kind="bool",
         default=False,
@@ -2347,12 +2347,12 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "When session analysis reads a conversation again at the same point and the same signals prompt, "
-            "for example after its facets are extracted again, the lessons it found before are treated as "
-            "replaced: proposal evidence they backed is re-pointed to the new wording or withdrawn, and lessons "
-            "the improvement loop already used stay used. Needs `corporate_memory_v2` on. Off: the new lessons "
-            "replace the old ones, proposal evidence keeps the old wording, and lessons already used come back "
-            "unused, as before."
+            "When session analysis reads a conversation again at the same signals prompt and the same point, for "
+            "example after a facet prompt change re-extracts it, the lessons already captured are kept as they "
+            "are: proposal evidence and what the improvement loop already used do not change. Personal notes are "
+            "still proposed from the re-read, and capture on request still replaces the lessons. Needs "
+            "`corporate_memory_v2` on. Off: the re-read replaces the lessons, proposal evidence keeps the old "
+            "wording and lessons already used come back unused, as before."
         ),
     ),
     Switch(

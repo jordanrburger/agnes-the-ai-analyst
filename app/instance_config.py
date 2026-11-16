@@ -4570,7 +4570,7 @@ def get_memory_config() -> dict | None:
         "trust_upstream_approval": bool(switch_value("memory_trust_upstream_approval")),
         "settle_unproven": bool(switch_value("memory_settle_unproven")),
         "check_fair_scoring": bool(switch_value("memory_check_fair_scoring")),
-        "recapture_supersedes": bool(switch_value("memory_recapture_supersedes")),
+        "keep_unchanged_capture": bool(switch_value("memory_keep_unchanged_capture")),
     }
 
 
