@@ -63,8 +63,6 @@
     /* Code-panel surface — near-black bg with cool-blue ink + warm
        yellow command accent. Used by `.code-block` (copyable install
        command), `.terminal-body`, expected-output blocks. */
-    --ds-code-bg: #0c1224;
-    --ds-code-ink: #d7e4ff;
 
     /* Light surface — page background, card surface, dim variant
        for inset panels. */
@@ -593,8 +591,6 @@
 
     /* Code/terminal chrome — warm near-black, deliberately NOT a
        brand color, so instructional code blocks stay quiet. */
-    --ds-code-bg: #1c1b1a;
-    --ds-code-ink: #e8e6e3;
 
     /* Status vocabularies — teal-leaning success, amber warn,
        red danger; info keeps the cool indigo family. */

@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import '../../styles.css'
 import { AskPalette } from '../../patterns/AskPalette'
 import { readAskContext, withAskContext, type AskContext } from '../../patterns/askContext'
 import { askInChat } from '../../patterns/askHandoff'
