@@ -211,6 +211,24 @@ def get_current_chat_loop() -> asyncio.AbstractEventLoop | None:
     return _current_loop
 
 
+def reclaim_paused_sandbox_from_thread(timeout: float = 60.0) -> bool:
+    manager, loop = _current_manager, _current_loop
+    if manager is None or loop is None or not loop.is_running():
+        return False
+    try:
+        if asyncio.get_running_loop() is loop:
+            return False
+    except RuntimeError:
+        pass
+    deadline = time.monotonic() + timeout
+    future = asyncio.run_coroutine_threadsafe(manager.reclaim_paused_sandbox_before(deadline), loop)
+    try:
+        return bool(future.result(timeout * 2))
+    except Exception:
+        logger.warning("host memory reclaim: freeing a paused chat sandbox failed", exc_info=True)
+        return False
+
+
 # Pricing lives in src/llm_pricing.py — model-aware and cache-aware. It
 # replaced two constants hardcoded to Sonnet 4.6's $3/$15, which mispriced
 # every other model this instance can be pinned to (a `claude-sonnet-5`
@@ -14525,6 +14543,12 @@ class ChatManager:
         Returns True when a slot was actually freed. Never raises.
         """
         async with self._reclaim_lock:
+            return await self._reclaim_oldest_paused_sandbox()
+
+    async def reclaim_paused_sandbox_before(self, deadline: float) -> bool:
+        async with self._reclaim_lock:
+            if time.monotonic() >= deadline:
+                return False
             return await self._reclaim_oldest_paused_sandbox()
 
     async def _reclaim_oldest_paused_sandbox(self) -> bool:
