@@ -2276,16 +2276,14 @@ async def get_issue(
 
 
 def _fill_author_names(comments: list[dict]) -> None:
-    unnamed = {str(c["author_id"]) for c in comments if c.get("author_id") and not c.get("author_display_name")}
+    unnamed = [c for c in comments if c["author_id"] and not c["author_display_name"]]
     if not unnamed:
         return
     from src.repositories import users_repo
 
-    info = users_repo().get_info_by_ids(sorted(unnamed))
-    for comment in comments:
-        if comment.get("author_display_name") or not comment.get("author_id"):
-            continue
-        name = str((info.get(str(comment["author_id"])) or {}).get("name") or "").strip()
+    info = users_repo().get_info_by_ids(sorted({c["author_id"] for c in unnamed}))
+    for comment in unnamed:
+        name = (info.get(comment["author_id"], {}).get("name") or "").strip()
         if name:
             comment["author_display_name"] = name
 

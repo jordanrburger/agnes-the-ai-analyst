@@ -8,9 +8,8 @@ from typing import Any
 
 from src.issue_responders import active_rubric, live_targets, reply_items_on, responds_to
 from src.issue_triage import (
+    CONNECTOR_MOVES,
     DEFAULT_RESPONDER_NAME,
-    MOVE_ANSWER_ROUTED,
-    MOVE_ANSWER_SOLVED,
     MOVE_FAILED,
     MOVE_REASSIGN,
     MOVE_TRIAGE,
@@ -35,7 +34,6 @@ from src.models.issue_triage import DEFAULT_RESPONDER_ID
 logger = logging.getLogger(__name__)
 
 TRIAGE_MOVES = (MOVE_TRIAGE, MOVE_UNSURE, MOVE_FAILED)
-CONNECTOR_MOVES = frozenset({MOVE_ANSWER_SOLVED, MOVE_ANSWER_ROUTED})
 TRIAGE_CONTEXT_KEYS = ("triage_responder", "passed_on_by", "passed_on_at", "reported_at")
 
 KIND = "issue_responder"
