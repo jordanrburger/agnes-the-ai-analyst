@@ -6,6 +6,8 @@ export interface SpaceFolderCardProps {
   seed: string
   titles: string[]
   cover?: string | null
+  label?: string
+  overlay?: ReactNode
   select?: ReactNode
   actions?: ReactNode
   selecting?: boolean
@@ -20,6 +22,8 @@ export function SpaceFolderCard({
   seed,
   titles,
   cover,
+  label,
+  overlay,
   select,
   actions,
   selecting = false,
@@ -47,9 +51,11 @@ export function SpaceFolderCard({
               <img src={sheet.cover} alt="" loading="lazy" decoding="async" />
             ) : (
               <>
-                <span className="page-sheet__heading" />
+                <span className="space-folder-card__sheet-title">
+                  {sheet.title || 'Untitled artifact'}
+                </span>
                 <span className="page-sheet__lines">
-                  {sheetLines(sheet.key, 6).map((width, line) => (
+                  {sheetLines(sheet.key, 4).map((width, line) => (
                     <span key={line} className="page-sheet__line" style={{ width: `${width}%` }} />
                   ))}
                 </span>
@@ -67,9 +73,11 @@ export function SpaceFolderCard({
       data-checked={checked ? '' : undefined}
     >
       <span className="space-folder-card__back" aria-hidden="true" />
+      {label && <span className="space-folder-card__label">{label}</span>}
       <div className="space-folder-card__pocket" aria-hidden="true">
         {pocket ? pocket(drawn) : drawn}
       </div>
+      {overlay && <div className="space-folder-card__overlay">{overlay}</div>}
       <div className="space-folder-card__front">{children}</div>
       {select && <span className="space-folder-card__select">{select}</span>}
       {actions && (

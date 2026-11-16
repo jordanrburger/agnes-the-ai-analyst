@@ -302,6 +302,10 @@ function KindMark({ row, size }: { row: ArtifactRowData; size: 18 | 24 | 28 | 32
 
 export function spaceFacts(row: ArtifactRowData): string | null {
   if (row.is_space) return artifactCount(row.space_member_count ?? 0, row.space_locked_count ?? 0)
+  return inSpaces(row)
+}
+
+export function inSpaces(row: ArtifactRowData): string | null {
   const spaces = row.spaces ?? []
   if (spaces.length === 0) return null
   if (spaces.length <= 2) return `In ${spaces.map((space) => space.title).join(' and ')}`
@@ -885,14 +889,17 @@ function GridPreview({
   row,
   ctx,
   preview,
+  where,
 }: {
   row: ArtifactRowData
   ctx: RowContext
   preview: ReactNode
+  where?: ReactNode
 }) {
   return (
     <div className="artifact-card__media">
       <PreviewLink row={row} ctx={ctx} preview={preview} />
+      {where && <span className="artifact-card__where">{where}</span>}
       <span className="artifact-card__select">
         <SelectCell row={row} ctx={ctx} />
       </span>
@@ -1061,28 +1068,29 @@ function CardMeta({ parts }: { parts: { key: string; node: ReactNode }[] }) {
   )
 }
 
-export function spaceContents(row: ArtifactRowData): string | null {
-  const names = row.space_preview ?? []
-  return names.length > 0 ? names.join(', ') : null
-}
-
 function CardContext({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
-  const place = spaceFacts(row)
-  const contents = row.is_space ? spaceContents(row) : null
+  const place = inSpaces(row)
+  const hasTags =
+    (seen(ctx, 'topics') && (row.all_topics ?? []).length > 0) ||
+    (seen(ctx, 'tags') && (row.my_tags ?? []).length > 0)
+  if (!place && !hasTags) return null
   return (
     <span className="card-context">
       {place && (
-        <span className="card-context__place" title={contents ? `${place}: ${contents}` : place}>
-          {!row.is_space && <FolderIcon aria-hidden size={13} className="card-context__icon" />}
-          <span className="card-context__text">
-            {place}
-            {contents && <span className="card-context__contents">{` · ${contents}`}</span>}
-          </span>
+        <span className="card-context__place" title={place}>
+          <FolderIcon aria-hidden size={13} className="card-context__icon" />
+          <span className="card-context__text">{place}</span>
         </span>
       )}
       <CardTags row={row} ctx={ctx} />
     </span>
   )
+}
+
+function folderLabel(row: ArtifactRowData): string {
+  const count = row.space_member_count ?? 0
+  if (count === 0) return 'Empty'
+  return pluralize(count, 'artifact')
 }
 
 function CardExtras({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
@@ -1106,6 +1114,8 @@ function SpaceCard({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
       seed={row.id}
       titles={row.space_preview ?? []}
       cover={coverImageUrl(row)}
+      label={folderLabel(row)}
+      overlay={<CardContext row={row} ctx={ctx} />}
       selecting={ctx.checked.size > 0}
       checked={ctx.checked.has(row.id)}
       select={<SelectCell row={row} ctx={ctx} />}
@@ -1124,7 +1134,6 @@ function SpaceCard({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
         showFlags={false}
       />
       <CardMeta parts={cardParts(row, ctx)} />
-      <CardContext row={row} ctx={ctx} />
       <CardExtras row={row} ctx={ctx} />
     </SpaceFolderCard>
   )
@@ -1209,11 +1218,15 @@ function CoverCard({
   const parts = cardParts(row, ctx)
   return (
     <div className="artifact-card" data-selecting={ctx.checked.size > 0 ? '' : undefined}>
-      <GridPreview row={row} ctx={ctx} preview={preview} />
+      <GridPreview
+        row={row}
+        ctx={ctx}
+        preview={preview}
+        where={<CardContext row={row} ctx={ctx} />}
+      />
       <div className="artifact-card__body">
         <TitleLine row={row} ctx={ctx} lead={<KindMark row={row} size={18} />} showFlags={false} />
         <CardMeta parts={parts} />
-        <CardContext row={row} ctx={ctx} />
         <CardExtras row={row} ctx={ctx} />
       </div>
     </div>

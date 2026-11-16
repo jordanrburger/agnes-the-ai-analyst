@@ -7,15 +7,15 @@
   layers icon, which already means saved views.
 
 - **Card sheets no longer repeat the name.** An artifact card's sheet shows the
-  summary, or an abstract page when there is none, since the name is right below;
-  sheets inside a space folder are unnamed and the folder lists what it holds.
+  summary, or an abstract page when there is none, since the name is right below.
 - **Calmer tags on grid cards.** Tags on cards are one quiet line with a tag icon
   instead of badges; topics still filter when clicked and your private labels
   show a lock.
 
-- **Every grid card is the same size.** Cards always show three lines (name, who
-  and when, then the space it's in and its tags on one line), and space folders
-  are sized to match, so rows line up whatever each card holds.
+- **Calmer, same-size grid cards.** Every card shows just its name and who and
+  when; the spaces it's in and its tags appear in a small pill over the preview on
+  hover (always shown on touch screens). Space folders name their first artifacts
+  on the sheets inside and show the artifact count on the folder tab.
 
 ### Fixed
 - **List pages keep their bottom margin.** The last row of cards on Artifacts and

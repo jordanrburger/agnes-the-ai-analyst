@@ -264,15 +264,60 @@
 }
 
 .card-context {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 14px;
+  gap: 12px;
   min-width: 0;
-  height: var(--lh-12-5, 18px);
+  max-width: 100%;
+  height: 26px;
+  padding: 0 9px;
   overflow: hidden;
-  color: var(--ds-text-muted);
-  font-size: var(--fs-12-5, 12.5px);
-  line-height: var(--lh-12-5, 18px);
+  border-radius: var(--ds-radius-md);
+  background: color-mix(in srgb, var(--ds-surface) 88%, transparent);
+  box-shadow: 0 0 0 1px var(--ds-border-light);
+  color: var(--ds-text-secondary);
+  font-size: var(--fs-12, 12px);
+  line-height: 18px;
+  backdrop-filter: blur(8px) saturate(140%);
+}
+
+.artifact-card__where {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  left: 10px;
+  z-index: 2;
+  display: flex;
+}
+
+.artifact-card__where,
+.space-folder-card__overlay {
+  opacity: 0;
+  transform: translateY(4px);
+  transition:
+    opacity 0.16s ease,
+    transform 0.2s ease;
+}
+
+.index-card:is(:hover, :focus-within) .artifact-card__where,
+.index-card:is(:hover, :focus-within) .space-folder-card__overlay {
+  opacity: 1;
+  transform: none;
+}
+
+@media (hover: none) {
+  .artifact-card__where,
+  .space-folder-card__overlay {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .artifact-card__where,
+  .space-folder-card__overlay {
+    transition: none;
+  }
 }
 
 .card-context__place {
@@ -294,10 +339,6 @@
   text-overflow: ellipsis;
 }
 
-.card-context__contents {
-  color: var(--ds-text-muted);
-}
-
 .card-tags {
   display: flex;
   flex: 0 0 auto;
@@ -305,9 +346,6 @@
   gap: 6px;
   min-width: 0;
   max-width: 60%;
-  color: var(--ds-text-muted);
-  font-size: var(--fs-12-5, 12.5px);
-  line-height: var(--lh-12-5, 18px);
 }
 
 .card-tags:only-child {
