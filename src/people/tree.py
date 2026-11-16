@@ -8,8 +8,10 @@ from src.directory.names import display_name
 from src.people.agent_units import inside_any, split_by_lead_visibility, unit_records
 from src.people.hidden import hidden_people
 from src.people.place import accountability_for
-from src.people.search import _is_active, _visible_agents, accounts_by_email, agent_status
-from src.people.status import not_reported_by_email, status_fields
+from src.directory.units import placed_unit, unit_branches
+from src.people import snapshot
+from src.people.search import _is_active, _starts_with, _visible_agents, accounts_by_email, agent_status
+from src.people.status import DEACTIVATED, NOT_REPORTED, not_reported_by_email, status_fields
 from src.people.text import fold
 from src.repositories import directory_repo, users_repo
 from src.service_accounts import is_person
@@ -19,6 +21,9 @@ PERSON = "person:"
 AGENT = "agent:"
 DEPTH_MAX = 64
 ROOTS_PAGE = 50
+REVEAL_PAGE = 200
+HIGHLIGHTS: tuple[str, ...] = ("my_unit", "leads", "agents", "needs_fixing")
+_FIX_ORDER = ("manager_cycle", "manager_not_listed", DEACTIVATED, NOT_REPORTED, "no_manager")
 _KIND_ORDER = {"person": 0, "agent": 1}
 
 
@@ -31,6 +36,14 @@ class TreeNodeNotFound(LookupError):
 
 class FocusOutsideRoot(ValueError):
     pass
+
+
+class HighlightRefused(Exception):
+    def __init__(self, code: str, status: int, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.status = status
+        self.message = message
 
 
 @dataclass
@@ -50,6 +63,7 @@ class _Graph:
     outside: int = 0
     rows: int = 0
     listed: int = 0
+    manager_hidden: set[str] = field(default_factory=set)
 
     def node(self, nid: str) -> dict[str, Any]:
         found = self.agents.get(nid)
@@ -126,6 +140,8 @@ def _person_nodes(
             reason[nid] = "manager_cycle"
         elif manager:
             wanted_parent[nid] = [PERSON + manager]
+            if manager in hidden:
+                graph.manager_hidden.add(nid)
         else:
             wanted_parent[nid] = []
             reason[nid] = "no_manager"
@@ -293,6 +309,115 @@ def _chain(graph: _Graph, nid: str) -> list[str]:
     return list(reversed(chain))
 
 
+def _placed_paths(graph: _Graph, caller_email: str | None) -> tuple[dict[str, list[str] | None], list[list[str]]]:
+    attributes = snapshot.load_many({"attributes": directory_repo().attributes_by_email})["attributes"]
+    branches = unit_branches(a.get("unit_path") for a in attributes.values())
+    paths: dict[str, list[str] | None] = {}
+    for nid in graph.ids:
+        if nid.startswith(PERSON):
+            paths[nid] = placed_unit(attributes.get(nid[len(PERSON) :]), branches)[0]
+        else:
+            paths[nid] = graph.agents[nid].get("unit_path")
+    caller_path, candidates = placed_unit(attributes.get(caller_email or ""), branches)
+    scopes = [list(c) for c in candidates] or ([caller_path] if caller_path else [])
+    return paths, scopes
+
+
+def _fix_reasons(graph: _Graph) -> dict[str, str]:
+    people = [nid for nid in graph.ids if nid.startswith(PERSON)]
+    emails = [nid[len(PERSON) :] for nid in people]
+    rows = [u for u in users_repo().list_by_emails_ci(emails) if is_person(u)]
+    accounts = accounts_by_email(rows)
+    stale = not_reported_by_email(emails)
+    found: dict[str, str] = {}
+    for nid, email in zip(people, emails, strict=True):
+        candidates: set[str] = set()
+        if graph.parent.get(nid) is None:
+            why = graph.reason.get(nid)
+            if why == "manager_not_listed" and nid not in graph.manager_hidden:
+                candidates.add(why)
+            elif why == "manager_cycle":
+                candidates.add(why)
+            elif why == "no_manager" and not graph.children.get(nid):
+                candidates.add(why)
+        status = status_fields(accounts.get(email), stale.get(email))["status"]
+        if status in (DEACTIVATED, NOT_REPORTED):
+            candidates.add(status)
+        for reason in _FIX_ORDER:
+            if reason in candidates:
+                found[nid] = reason
+                break
+    for nid in graph.agents:
+        if graph.parent.get(nid) is None and graph.reason.get(nid) == "accountable_not_listed":
+            found[nid] = "accountable_not_listed"
+    return found
+
+
+def _highlight(
+    graph: _Graph,
+    highlight: str | None,
+    unit: list[str] | None,
+    caller_email: str | None,
+) -> tuple[set[str], dict[str, str]]:
+    reasons: dict[str, str] = {}
+    if highlight is None and not unit:
+        return set(), reasons
+    paths: dict[str, list[str] | None] = {}
+    scopes: list[list[str]] = []
+    if highlight == "my_unit" or unit:
+        paths, scopes = _placed_paths(graph, caller_email)
+    if highlight == "my_unit" and not scopes:
+        raise HighlightRefused(
+            "reporting_lines_view_unavailable",
+            409,
+            "You are not in the directory yet, so there is no unit of yours to highlight; pick a unit instead.",
+        )
+    if highlight == "agents":
+        matches = {nid for nid in graph.ids if nid.startswith(AGENT)}
+    elif highlight == "leads":
+        managers = {PERSON + normalize_email(m) for m in directory_repo().managers()}
+        matches = {nid for nid in graph.ids if nid in managers}
+    elif highlight == "my_unit":
+        matches = {
+            nid
+            for nid in graph.ids
+            if nid.startswith(PERSON) and any(_starts_with(paths.get(nid), scope) for scope in scopes)
+        }
+    elif highlight == "needs_fixing":
+        reasons = _fix_reasons(graph)
+        matches = set(reasons)
+    else:
+        matches = set(graph.ids)
+    if unit:
+        matches = {nid for nid in matches if _starts_with(paths.get(nid), unit)}
+        reasons = {nid: why for nid, why in reasons.items() if nid in matches}
+    return matches, reasons
+
+
+def _count_below(graph: _Graph, starts: list[str], matches: set[str]) -> dict[str, int]:
+    walk: list[str] = []
+    stack = list(starts)
+    while stack:
+        nid = stack.pop()
+        walk.append(nid)
+        stack.extend(graph.children[nid])
+    below: dict[str, int] = {}
+    for nid in reversed(walk):
+        below[nid] = sum((1 if child in matches else 0) + below[child] for child in graph.children[nid])
+    return below
+
+
+def _in_tree_order(graph: _Graph, starts: list[str], matches: set[str]) -> list[str]:
+    ordered: list[str] = []
+    stack = list(reversed(starts))
+    while stack:
+        nid = stack.pop()
+        if nid in matches:
+            ordered.append(nid)
+        stack.extend(reversed(graph.children[nid]))
+    return ordered
+
+
 def reporting_lines(
     user: dict[str, Any],
     *,
@@ -303,9 +428,29 @@ def reporting_lines(
     agents_visible: bool,
     admin: bool,
     roots_offset: int = 0,
+    highlight: str | None = None,
+    unit: list[str] | None = None,
+    reveal: bool = False,
+    reveal_offset: int = 0,
+    fixer: bool = False,
 ) -> dict[str, Any]:
+    if highlight == "needs_fixing" and not fixer:
+        raise HighlightRefused(
+            "reporting_lines_highlight_forbidden",
+            403,
+            "Needs fixing is for admins with admin rights active; turn them on, or ask an admin to look.",
+        )
+    if highlight == "agents" and not agents_visible:
+        raise HighlightRefused(
+            "reporting_lines_agents_unavailable",
+            409,
+            "An agent session does not see agents in the reporting lines; ask as the person instead.",
+        )
+    include_agents = include_agents or highlight == "agents"
     graph = _build(user, include_agents=include_agents, agents_visible=agents_visible, admin=admin)
     if graph.listed == 0:
+        if highlight == "my_unit":
+            _highlight(graph, highlight, unit, normalize_email(user.get("email")) or None)
         return {
             "nodes": [],
             "root_ids": [],
@@ -315,6 +460,8 @@ def reporting_lines(
             "outside_directory_count": graph.outside,
             "directory_empty": graph.rows == 0,
             "viewer_outside_directory": False,
+            "highlight_total": 0,
+            "highlight_revealed": 0,
         }
     root_id = node_id(root)
     focus_id = node_id(focus)
@@ -326,14 +473,19 @@ def reporting_lines(
         raise TreeNodeNotFound("root", root)
     if focus and (focus_id is None or focus_id not in graph.ids):
         raise TreeNodeNotFound("focus", focus)
+    matches, reasons = _highlight(graph, highlight, unit, normalize_email(user.get("email")) or None)
     included: set[str] = set()
     if root_id:
         _measure(graph, [root_id], len(_chain(graph, root_id)) - 1)
+        scope = [root_id]
         starts = [root_id]
     else:
         _measure(graph, list(graph.roots), 0)
         graph.ensure(graph.roots)
-        starts = _top_order(graph, list(graph.roots))[roots_offset : roots_offset + ROOTS_PAGE]
+        scope = _top_order(graph, list(graph.roots))
+        starts = scope[roots_offset : roots_offset + ROOTS_PAGE]
+    below = _count_below(graph, scope, matches)
+    highlight_total = sum((1 if nid in matches else 0) + below[nid] for nid in scope)
 
     def expand(nid: str, levels: int) -> None:
         stack = [(nid, levels)]
@@ -361,6 +513,16 @@ def reporting_lines(
         if above is not None and focus_id != root_id:
             included.update(graph.children[above])
         expand(focus_id, 1)
+    revealed = 0
+    if reveal and matches:
+        for match in _in_tree_order(graph, scope, matches)[reveal_offset : reveal_offset + REVEAL_PAGE]:
+            chain = _chain(graph, match)
+            if root_id:
+                chain = chain[chain.index(root_id) :]
+            elif chain[0] not in starts:
+                starts.append(chain[0])
+            included.update(chain)
+            revealed += 1
     graph.ensure(included)
     top = [nid for nid in starts if nid in included] if root_id else _top_order(graph, starts)
     ordered: list[str] = []
@@ -388,6 +550,9 @@ def reporting_lines(
                 "children_count": len(kids),
                 "descendants_count": graph.descendants[nid],
                 "children_included": all(child in included for child in kids),
+                "highlight_match": nid in matches,
+                "highlight_below": below.get(nid, 0),
+                "fix_reason": reasons.get(nid),
             }
         )
     _with_attributes(nodes)
@@ -400,4 +565,6 @@ def reporting_lines(
         "outside_directory_count": graph.outside,
         "directory_empty": False,
         "viewer_outside_directory": viewer_outside,
+        "highlight_total": highlight_total,
+        "highlight_revealed": revealed,
     }

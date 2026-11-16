@@ -203,6 +203,27 @@ class ReportingLinesNode(BaseModel):
         description="On a person node with `include_agents=true`, how many ready agents they are accountable for that you may see, at any depth and under any agent, counted like the agents on their card (all of their own agents on your own node). Null without `include_agents` and on an agent node.",
     )
     agent: ReportingLinesAgent | None = None
+    highlight_match: bool = Field(
+        default=False, description="With `highlight` or `unit`, this node matches; false without either."
+    )
+    highlight_below: int = Field(
+        default=0,
+        description="With `highlight` or `unit`, how many matching nodes sit below this one at any depth, whether or not this answer includes them; 0 without either.",
+    )
+    fix_reason: (
+        Literal[
+            "manager_not_listed",
+            "manager_cycle",
+            "deactivated",
+            "not_reported",
+            "no_manager",
+            "accountable_not_listed",
+        ]
+        | None
+    ) = Field(
+        default=None,
+        description="With `highlight=needs_fixing`, why this node needs fixing: a manager the directory does not list (not one left out by `people.hidden_groups`), a manager loop, a deactivated account, a person the directory sync provider stopped reporting, a person alone at the top with no manager and nobody under them, or an agent whose accountable person is not in the directory. Null otherwise.",
+    )
 
 
 class ReportingLines(BaseModel):
@@ -224,6 +245,14 @@ class ReportingLines(BaseModel):
     viewer_outside_directory: bool = Field(
         default=False,
         description="You are not in the tree; a `focus` on yourself is then dropped and the answer starts at the top.",
+    )
+    highlight_total: int = Field(
+        default=0,
+        description="With `highlight` or `unit`, how many nodes match in the whole tree you may see, or under `root` when given.",
+    )
+    highlight_revealed: int = Field(
+        default=0,
+        description="With `reveal=true`, how many matches this answer opened the path to (at most 200; ask for the next ones with `reveal_offset`).",
     )
 
 

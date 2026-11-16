@@ -1340,3 +1340,110 @@ class TestAgentPlaceCycleGuard:
         assert repo.set_place(b, parent_agent_id=a, unit_path=None, owner_id="loop_owner") is False
         assert repo.set_place(b, parent_agent_id=b, unit_path=None, owner_id="loop_owner") is False
         assert repo.places([b])[b]["parent_agent_id"] is None
+
+
+class TestReportingLinesHighlights:
+    URL = "/api/directory/reporting-lines"
+
+    def _lines(self, client, token, **params):
+        response = client.get(self.URL, params=params, headers=_auth(token))
+        assert response.status_code == 200, response.text
+        body = response.json()
+        return body, {n["id"]: n for n in body["nodes"]}
+
+    def test_lenses_mark_matches_and_count_them_below(self, tmp_path, monkeypatch, pg_engine):
+        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+        _seed_directory(client, admin_token)
+        analyst = create_access_token("analyst1", "analyst@test.com")
+
+        body, nodes = self._lines(client, analyst, depth=5, highlight="leads")
+        assert nodes["person:admin@test.com"]["highlight_match"] is True
+        assert nodes["person:admin@test.com"]["highlight_below"] == 0
+        assert nodes["person:analyst@test.com"]["highlight_match"] is False
+        assert body["highlight_total"] == 1
+
+        body, nodes = self._lines(client, analyst, depth=0, unit="Finance / Treasury")
+        assert nodes["person:admin@test.com"]["highlight_match"] is False
+        assert nodes["person:admin@test.com"]["highlight_below"] == 1
+        assert body["highlight_total"] == 1
+
+        body, _ = self._lines(client, analyst, depth=0, highlight="leads", unit="Finance / Treasury")
+        assert body["highlight_total"] == 0
+
+        body, nodes = self._lines(client, analyst, depth=5, highlight="my_unit")
+        assert [i for i, n in nodes.items() if n["highlight_match"]] == ["person:analyst@test.com"]
+        counts = client.get("/api/directory/people", headers=_auth(analyst)).json()["view_counts"]
+        assert body["highlight_total"] == counts["my_unit"]
+
+        body, nodes = self._lines(client, analyst, depth=5)
+        assert body["highlight_total"] == 0
+        assert {n["highlight_match"] for n in nodes.values()} == {False}
+
+    def test_the_agents_lens_counts_only_agents_the_reader_may_see(self, tmp_path, monkeypatch, pg_engine):
+        from src.repositories import agents_repo
+
+        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+        _seed_directory(client, admin_token)
+        agents_repo().create(id="ag_own", owner_user_id="analyst1", name="Own", slug="own", status="ready")
+        petra = create_access_token("petra1", "petra@test.com")
+        analyst = create_access_token("analyst1", "analyst@test.com")
+
+        body, nodes = self._lines(client, petra, depth=0, highlight="agents")
+        assert (nodes["person:admin@test.com"]["highlight_below"], body["highlight_total"]) == (0, 0)
+
+        body, nodes = self._lines(client, analyst, depth=0, highlight="agents")
+        assert (nodes["person:admin@test.com"]["highlight_below"], body["highlight_total"]) == (1, 1)
+
+    def test_needs_fixing_names_the_reason_skips_hidden_managers_and_is_for_admins(
+        self, tmp_path, monkeypatch, pg_engine
+    ):
+        from src.repositories import user_group_members_repo, user_groups_repo
+
+        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+        _seed_directory(client, admin_token)
+        more = [
+            {"email": "lone@test.com"},
+            {"email": "orphan@test.com", "manager_email": "gone@test.com"},
+            {"email": "kid@test.com", "manager_email": "petra@test.com"},
+        ]
+        assert _import(client, admin_token, more, source="it").status_code == 200
+        guests = user_groups_repo().create(name="Guests", description="External guests", created_by="test")
+        user_group_members_repo().add_member("petra1", guests["id"], source="admin", added_by="test")
+        _set_switches(tmp_path, sections={"people": {"hidden_groups": ["Guests"]}})
+
+        body, nodes = self._lines(client, admin_token, depth=0, highlight="needs_fixing")
+        reasons = {i: n["fix_reason"] for i, n in nodes.items() if n["highlight_match"]}
+        assert reasons == {"person:lone@test.com": "no_manager", "person:orphan@test.com": "manager_not_listed"}
+        assert nodes["person:kid@test.com"]["highlight_match"] is False
+        assert body["highlight_total"] == 2
+
+        analyst = _auth(create_access_token("analyst1", "analyst@test.com"))
+        refused = client.get(self.URL, params={"highlight": "needs_fixing"}, headers=analyst)
+        assert refused.status_code == 403
+        assert refused.json()["detail"]["error"] == "reporting_lines_highlight_forbidden"
+        assert refused.json()["detail"]["message"]
+        loner = _auth(create_access_token("loner1", "loner@test.com"))
+        outside = client.get(self.URL, params={"highlight": "my_unit"}, headers=loner)
+        assert outside.status_code == 409
+        assert outside.json()["detail"]["error"] == "reporting_lines_view_unavailable"
+        assert outside.json()["detail"]["message"]
+        assert client.get(self.URL, params={"highlight": "nope"}, headers=analyst).status_code == 422
+
+    def test_reveal_opens_the_paths_to_matches_a_page_at_a_time(self, tmp_path, monkeypatch, pg_engine):
+        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+        _seed_directory(client, admin_token)
+        reports = [{"email": f"r{i}@test.com", "manager_email": "petra@test.com"} for i in range(3)]
+        assert _import(client, admin_token, reports, source="it").status_code == 200
+        analyst = create_access_token("analyst1", "analyst@test.com")
+
+        body, nodes = self._lines(client, analyst, depth=0, highlight="leads")
+        assert "person:petra@test.com" not in nodes
+        assert nodes["person:admin@test.com"]["highlight_below"] == 1
+
+        body, nodes = self._lines(client, analyst, depth=0, highlight="leads", reveal="true")
+        assert {"person:admin@test.com", "person:petra@test.com"} <= nodes.keys()
+        assert body["highlight_revealed"] == 2
+
+        body, nodes = self._lines(client, analyst, depth=0, highlight="leads", reveal="true", reveal_offset=1)
+        assert "person:petra@test.com" in nodes
+        assert body["highlight_revealed"] == 1
