@@ -12,8 +12,8 @@ Company Brain Blueprint §05, first question.
 | Design | This document. The thresholds and arms are frozen in `tests/fixtures/eval/test_a/protocol.yaml` and `plain_arm.yaml` |
 | Harness for the pilot | Built in the same PR: the plain-Claude arm (`wide_company plain`), right values in the scorer, planted judge controls, the Test A report. Proved end to end on a stub `claude` with zero model calls |
 | Stage 1, pilot | Done 16 Nov, about $1.69 in all. The first run failed in the harness ($0.08); the second ran clean. Plain Claude got 5 of 10 right values for $1.09, against 6 of 10 for Test B's arm A ($23.10) and 4 of 10 for arm C ($9.00) on the same cases. Decides nothing |
-| Stage 0b, the held-out company and its data layer | Not built. Free, one harness PR, after the pilot |
-| Stage 2, the comparison | Not run. Needs its own OK, re-priced from the pilot's measured cost |
+| Stage 0b, the held-out companies and their data layer | Built 16 Nov, free, in the PR stacked on this one. Two held-out worlds (seeds 20261123 and 20261135), each with three tables, three metrics, six memory items and ten layer cases, pinned by `tests/fixtures/eval/test_a/test_a.lock`. Proved on the stub stack with zero model calls |
+| Stage 2, the comparison | Not run. 80 cases on Jordan's word of 16 Nov; the exact commands and caps below wait for his OK |
 
 ## The question
 
@@ -56,26 +56,28 @@ lesson pasted, level within the interval.
 
 ### Held out from both arms
 
-- **A new world.** `wide_company generate` with the first seed from 20261115 upward whose check passes, committed
-  before any build or answer. Test B used 20261105 and holds 20261114 for its own next build, whose ontology carries edits made after misses on 20261105, so neither suits Test A. Seeds fail when a shape has no case
+- **Two new worlds.** The first two seeds from 20261115 upward whose company generates and passes the check, committed
+  before any build or answer: 20261123 and 20261135, as built in stage 0b. Test B used 20261105 and holds 20261114 for its own next build, whose ontology carries edits made after misses on 20261105, so neither suits Test A. Seeds fail when a shape has no case
   in a tier, as 20261112 and 20261113 did on shape 8. The rule takes the first that passes, so nobody picks a seed.
 - **Agnes builds its own ontology.** The build runs the product's ontology step from a sample of the training half and
   the 16 question shapes, never the cases, and nobody edits it. Test B's stage 2 ontology was edited after its cases
   failed, so it isn't used.
-- **Plain Claude's instructions are frozen first.** `plain_arm.yaml` is committed in this PR, before the world exists.
+- **Plain Claude's instructions are frozen first.** `plain_arm.yaml` was committed before either world existed: version
+  `test-a-plain-2` for the pilot, and `test-a-plain-3`, which adds the data layer's files and SQL tool, in stage 0b's
+  first commit.
 - **The generator itself is known to us.** Test B tuned extraction on this generator's documents (table parts, quote
   checks). That favours Agnes, and the result names it.
 
 ### How many
 
-40 headline cases and 10 guard cases.
+Per world, 40 headline cases and 5 guard cases. With two worlds, 80 headline cases and 10 guard cases.
 
 | Part | Cases | What it needs | Where from |
 |---|---|---|---|
 | Medium documents | 15 | 5 to 20 documents | The generator's medium tier |
 | Wide documents | 15 | 50 or more documents | The generator's wide tier |
 | Data layer | 10 | A table plus a metric definition, a memory item, or a document | Stage 0b |
-| Narrow guard | 10 | 1 or 2 documents | The generator's narrow tier |
+| Narrow guard | 5 | 1 or 2 documents | 5 of the generator's 10 narrow cases, drawn by the protocol's seed |
 
 The 16 question shapes are those on record from real customer calls, written generically. Each case has an asker, and
 on 5 cases the asker's true answer differs from the company-wide one because of permissions.
@@ -87,12 +89,37 @@ from the same truth tables and seed, so the truth doesn't change:
 
 - **Three tables** a system of record would hold: store sales by month, projects with team, budget and status, and the
   product catalogue. Each row has the audience of the facts it holds.
-- **Three metric definitions** with a rule that changes the answer: net sales excludes returns and the online store, the
-  average budget counts only active projects, and a supplier's on-time rate counts only final deliveries.
-- **Six approved memory items** that change an answer: a store renamed, a supplier's former name, the fiscal year's
-  start, a superseded price rule, a discontinued product and its successor, a team merger.
+- **Three metric definitions** with a rule that changes the answer: net sales excludes returns and online orders, the
+  average budget counts only active projects, and the average list price counts only active products.
+- **Six approved memory items:** the fiscal year starts in February, a store renamed, a supplier's former name, the
+  fiscal 2024 price list superseding older prices, a discontinued product and its replacement, and a team merger.
 - **Ten cases:** four need a table and a metric definition, three need a memory item to get the current answer rather
   than the one the documents give, and three need a table and a document fact.
+
+As built, two things differ from the list above as first written:
+
+- **The third metric** was to be a supplier's on-time rate counting only final deliveries. That needs a deliveries
+  table, which isn't one of the three, so it became the average list price of active products.
+- **The superseded price rule** is the fiscal 2024 price list. The table holds those prices, and some documents still
+  quote earlier years' prices.
+
+The ten cases per world, as built:
+
+| # | Needs | Question shape |
+|---|---|---|
+| 1 | Table, metric, fiscal-year item | A store's net sales in fiscal 2023 |
+| 2 | Table, metric, fiscal-year item | A region's net sales in fiscal 2024 |
+| 3 | Table, metric | The average budget of a team's active projects |
+| 4 | Table, metric | The average list price of a category's active products |
+| 5 | Table, metric, rename item | A renamed store's net sales in fiscal 2024, asked by its new name |
+| 6 | Table, metric, merger item | Product Design's average active budget, counting the merged team's projects |
+| 7 | Table, replacement item | The list price of the product that replaced a discontinued one |
+| 8 | Table, metric, documents | The average budget of the active projects that evaluated a supplier |
+| 9 | Table, metric, documents | The net sales of a region's stores rated below 3.5 |
+| 10 | Table, metric, documents | The average list price of the active products using a material |
+
+Each world's 40 headline cases have 6 or 7 whose asker sees less than the company does: 4 and 5 among the document cases,
+and 2 in each layer.
 
 ## 2. The arms
 
@@ -101,16 +128,17 @@ limit per answer. An answer stopped by either limit counts as no answer, shown s
 
 ### P: plain Claude with the same context
 
-Claude Code, headless (`claude -p --bare`), run by `wide_company plain` in a folder built for the asker:
+Claude Code, headless (`claude -p` with `--tools`; `--bare` offers only Bash, Edit and Read), run by
+`wide_company plain` in a folder built for the asker:
 
 | What | How plain Claude gets it |
 |---|---|
 | Documents | `documents/`, one Markdown file each, byte for byte what Agnes ingests, only those the asker may read |
-| Data | `data/*.csv`, only the rows the asker may read, queried through one read-only SQL tool over DuckDB, served to Claude Code over MCP (stage 0b) |
-| Metric definitions | `metrics.yaml`, the same text as Agnes's semantic layer (stage 0b) |
-| Memory items | `memory.md`, the same statements Agnes approved (stage 0b) |
-| Tools | Read, Grep, Glob and its own sub-agents. No shell, no web, no writing |
-| Instructions | Claude Code's own system prompt plus a four-line note naming the folders (`plain_arm.yaml`) |
+| Data | `data/*.csv`, only the rows the asker may read, also loaded into a read-only DuckDB file that the SQL tool `mcp__data__query` queries over MCP (`sql_tool.py`) |
+| Metric definitions | `metrics.yaml`, the same file the loader posts to Agnes's metrics |
+| Memory items | `memory.md`, the same six statements the loader puts in Agnes's memory |
+| Tools | Read, Grep, Glob, its own sub-agents and the SQL tool. No shell, no web, no writing |
+| Instructions | Claude Code's own system prompt plus a five-line note naming the folders (`plain_arm.yaml`, version `test-a-plain-3`, committed before either held-out world existed) |
 
 It runs with its own empty config folder, so no user skills, hooks or memory reach it, and it is billed on the API key
 it is given.
@@ -313,25 +341,138 @@ against 73%. The pilot points towards level, which is the reading 80 cases makes
 costs about $100 more rather than about $270. It needs stage 0b to generate two held-out worlds, from the first two
 passing seeds from 20261115.
 
-### Stage 0b: the held-out company and its layer, free
+### Stage 0b: the held-out companies and their layer, built 16 November
 
-One harness PR, no product code: the seed rule, the data layer generator and its checks, the loader that puts the
-tables, metrics and items onto the bench stack (reusing the company-brain benchmark's loaders where they fit), the
-plain arm's SQL tool over MCP, and a Test A lock pinning all of it. Proved on the stub stack with zero model calls.
+The PR stacked on this one holds the harness and the two worlds. No product code changes, and it spent nothing.
 
-### Stage 2: the comparison
+- **The seed rule.** `wide_company test-a-worlds` tries seeds from 20261115 upward and keeps the first two whose company
+  generates and passes `wide_company check`. Nineteen failed, all on a shape with no case in a tier (shape 8, 14 or 2).
+  20261123 and 20261135 passed. The failures are listed in `test_a.lock`.
+- **The worlds.** `tests/fixtures/eval/test_a/worlds/<seed>/` holds each world's cases, layer cases and lock. Case ids
+  carry the seed, so the two worlds' answers can share one report. The 5,000 documents, the truth tables and the layer
+  files are generated, ignored by git, and rebuild byte for byte with `test-a-worlds`, whose locks pin their hashes.
+- **The data layer** (`layer.py`) is generated from each world's truth tables and seed. `test-a-check` rebuilds it and
+  fails on any difference, alongside the world check.
+- **The Test A lock** (`test_a.lock`) pins both world locks, `protocol.yaml` and `plain_arm.yaml`, and names the 80
+  headline cases (all 40 medium, wide and layer cases of each world) and 10 narrow guard cases (5 per world, drawn by
+  the protocol's seed).
+- **The plain arm** gets `data/`, `metrics.yaml`, `memory.md` and the SQL tool `mcp__data__query` (`sql_tool.py`): a
+  DuckDB file opened read-only, with outside file access off. The $0 tool check with a fake key saw exactly Glob, Grep,
+  Read, Task and `mcp__data__query`, with the SQL server connected.
+- **The loader** (`wide_company load-layer`) puts a world's layer onto a bench stack. It provisions the company's people
+  and groups, uploads the three tables to a collection, names each as the plain arm sees it, and marks it server-only
+  with a row policy that shows a row to Everyone or to its audience group. It shares the tables with Everyone, posts
+  the three metrics, and turns memory on with a zero check budget. It writes the six items as active, company-wide
+  items, the way the memory benchmark seeds them, since no API creates an approved item. It then checks every asker:
+  rows seen per table against the lock, and all six items in their memory bundle.
 
-| Step | Answers | Estimate | Hard cap |
-|---|---|---|---|
-| Agnes's build of the new world (`run_eval build-company`) | 0 | About $11, from the stage 2 plan's $10.79 | $15 |
-| Agnes, arm C (`wide_company answer --arm C --runs 2`, guard tier at 1 run) | 90 | About $50 | $90 |
-| Plain Claude (`wide_company plain --runs 2`, guard tier at 1 run) | 90 | About $213 | $260 |
-| Scoring, both judges, 24 controls | 0 | About $9 | $12 |
-| **Total** | 180 | **About $283** | **$377** |
+The proofs, all free:
 
-The plain estimate is 60 document answers at $3.12, 20 layer answers at about $1 and 10 narrow answers at about $0.60.
-Stage 2 is asked for only after the pilot, with its estimate redone from the pilot's measured cost, and its exact
-commands written against the Test A lock that stage 0b commits.
+| Check | Result |
+|---|---|
+| `test-a-check` on both worlds | Pass: 5,000 documents and 40 document cases each, 10 layer cases each, the layer rebuilt identically |
+| `load-layer` on the stub stack | Pass: 12 askers each saw exactly their rows of the three tables and all 6 items; a second run created nothing new |
+| The plain folder for a non-Ops asker | Store sales hold 0 rows; projects hold only the asker's audiences |
+| The SQL tool on two layer cases, as their askers | 8,238,013 (truth 8,238,013) and 778,230.77 (truth 778,230.77; the company-wide answer is 729,000) |
+| `build-company --plan-only` per world | $10.44 estimated, under a $15 cap |
+| `plain` and `answer --plan-only` per world | 80 headline and 5 guard answers per arm |
+| Tests | `tests/test_wide_company_test_a.py`, 12 passed |
+
+Not proved free: Agnes answering the layer cases. Arm C needs a world's graph build, which is paid, so its first layer
+answers come in stage 2.
+
+### Stage 2: the comparison, 80 cases
+
+Jordan chose 80 cases on 16 November. Every command below runs once, against the committed `test_a.lock`. A stop at a
+cap, a failure or a timeout comes back to Jordan before any rerun. Each paid command runs with the key loaded the usual
+way: `envtool copy` into a mode-600 temporary file, a subshell that sources it and deletes it, then the command.
+
+| Step | Answers | Expected | Hard cap |
+|---|---:|---:|---:|
+| Agnes's graph build, one per world | 0 | $7 to $21 | $30 (2 × $15) |
+| Agnes, arm C: 80 headline answers at 2 runs and 5 guard answers per world | 170 | $94 to $153 | $166 (2 × ($76 + $7)) |
+| Plain Claude: the same answers | 170 | $19 to $31 | $64 (2 × ($25 + $7)) |
+| Scoring, both judges, 24 planted controls per world | 0 | About $17 | $25 (2 × $12.50) |
+| **Total** | **340** | **$140 to $220** | **$285** |
+
+The expected costs are measured, not the harness's own estimates. Arm C cost $0.55 to $0.90 an answer in Test B, and
+plain Claude $0.11 in the pilot, put at up to $0.18 here for the SQL tool. Test B's real build of this generator cost
+$3.46 against a $10.44 estimate. `answer --plan-only` estimates arm C at $4.88 for 80 answers, far under what Test B
+paid, so its caps follow Test B.
+
+For each world `S` in 20261123 and 20261135, with `W=tests/fixtures/eval/test_a/worlds/$S` and
+`R=~/agnes-reports/test-a/stage2/$S`:
+
+1. **Rebuild and check, free.** On a fresh checkout, `test-a-worlds --from-seed 20261115 --count 2` regenerates the
+   ignored files, then `test-a-check` must pass.
+2. **Build, paid, on a fresh stub stack.**
+
+```bash
+env -u ANTHROPIC_BASE_URL bash scripts/bench_memory/stub_stack.sh up --agnes-port 8795 --pg-port 5465 --engine-port 3035
+```
+
+```bash
+.venv/bin/python -m scripts.eval.run_eval build-company --lock $W/protocol.lock --provider anthropic --api-key-env ANTHROPIC_API_KEY --max-usd 15 --base-url http://127.0.0.1:8795 --instance-dir .bench-runs/stub/instance --cache-dir $R/build-cache --out $W/builds/c
+```
+
+```bash
+bash scripts/bench_memory/stub_stack.sh down
+```
+
+```bash
+cp $W/protocol.lock $W/protocol.build.lock && .venv/bin/python -m scripts.eval.run_eval pin-build --lock $W/protocol.build.lock --build $W/builds/c --version test-a-world-1-build
+```
+
+3. **A fresh paid stack per world**, its own prefix and ports (8767, 5437, 8602 and 3002 for the first world; 8768,
+   5438, 8603 and 3003 for the second), then the build, the graph switch and the layer, all free:
+
+```bash
+BENCH_PREFIX=agnes-test-a-$S BENCH_AGNES_PORT=8767 BENCH_PG_PORT=5437 BENCH_GATEWAY_PORT=8602 BENCH_ENGINE_PORT=3002 env -u ANTHROPIC_BASE_URL bash scripts/bench_memory/stack.sh up --key-from <key file> --ui-repo /Users/jordanburger/code/keboola-ui --engine-model claude-sonnet-5-5
+```
+
+```bash
+.venv/bin/python -m scripts.eval.run_eval load-build --lock $W/protocol.build.lock --base-url http://127.0.0.1:8767 --instance-dir .bench-runs/agnes-test-a-$S/instance
+```
+
+```bash
+.venv/bin/python -m scripts.eval.wide_company load-layer --lock $W/protocol.lock --base-url http://127.0.0.1:8767 --instance-dir .bench-runs/agnes-test-a-$S/instance
+```
+
+   `stack.sh up` turns the graph off; set `graph.enabled: true` after it, as Test B's runbook says, before arm C.
+
+4. **Answers, paid.** The guard ids per world are in `test_a.lock` under `cases.guard`.
+
+```bash
+.venv/bin/python -m scripts.eval.wide_company answer --arm C --lock $W/protocol.build.lock --tiers medium,wide,layer --runs 2 --max-usd 76 --answer-budget-usd 6 --stack paid --base-url http://127.0.0.1:8767 --instance-dir .bench-runs/agnes-test-a-$S/instance --out $R/arm-c
+```
+
+```bash
+.venv/bin/python -m scripts.eval.wide_company answer --arm C --lock $W/protocol.build.lock --tiers narrow --cases <the world's 5 guard ids> --runs 1 --max-usd 7 --answer-budget-usd 6 --stack paid --base-url http://127.0.0.1:8767 --instance-dir .bench-runs/agnes-test-a-$S/instance --out $R/arm-c-guard
+```
+
+```bash
+.venv/bin/python -m scripts.eval.wide_company plain --lock $W/protocol.lock --tiers medium,wide,layer --runs 2 --max-usd 25 --answer-budget-usd 6 --estimate-per-answer-usd 0.15 --out $R/plain
+```
+
+```bash
+.venv/bin/python -m scripts.eval.wide_company plain --lock $W/protocol.lock --tiers narrow --cases <the world's 5 guard ids> --runs 1 --max-usd 7 --answer-budget-usd 6 --estimate-per-answer-usd 0.15 --out $R/plain-guard
+```
+
+5. **Scoring, paid.** The planted controls are free to write.
+
+```bash
+.venv/bin/python -m scripts.eval.wide_company judge-controls --lock $W/protocol.lock --out $R/controls.jsonl
+```
+
+```bash
+.venv/bin/python -m scripts.eval.wide_company score --lock $W/protocol.lock --answers P=$R/plain/checkpoint.jsonl --answers P=$R/plain-guard/checkpoint.jsonl --answers C=$R/arm-c/checkpoint.jsonl --answers C=$R/arm-c-guard/checkpoint.jsonl --answers J=$R/controls.jsonl --out $R/scored --provider anthropic --api-key-env ANTHROPIC_API_KEY --max-usd 12.5
+```
+
+6. **The reading, free**, once both worlds are scored. `--build-usd` is the two builds' spend together.
+
+```bash
+.venv/bin/python -m scripts.eval.wide_company test-a-report --test-a-lock tests/fixtures/eval/test_a/test_a.lock --lock tests/fixtures/eval/test_a/worlds/20261123/protocol.lock --graded ~/agnes-reports/test-a/stage2/20261123/scored/graded.jsonl --lock tests/fixtures/eval/test_a/worlds/20261135/protocol.lock --graded ~/agnes-reports/test-a/stage2/20261135/scored/graded.jsonl --controls ~/agnes-reports/test-a/stage2/20261123/controls.jsonl --controls ~/agnes-reports/test-a/stage2/20261135/controls.jsonl --build-usd <both builds> --out ~/agnes-reports/test-a/stage2/report
+```
 
 ## What this still won't show
 
@@ -351,6 +492,8 @@ commands written against the Test A lock that stage 0b commits.
    in 10, and its cost. With the corrected simulation, the 40 cases of stage 2 already do (83%). Going to 80 cases
    would raise it to 90% and make a "level" reading firmer, for about twice the answers. That needs a second held-out
    world and build, since one world gives 15 medium and 15 wide cases: roughly $555 expected and $720 capped, against
-   $283 and $377.
-4. **Needed: OK the pilot's second run**, the same command with `--out ~/agnes-reports/test-a/pilot-2/plain`, 10
+   $283 and $377. **Decided, 16 Nov: 80 cases**, once the pilot re-priced them at $155 to $220 with a $285 cap.
+4. **Accepted, 16 Nov: the pilot's second run**, the same command with `--out ~/agnes-reports/test-a/pilot-2/plain`, 10
    answers, caps $45 and $2.
+5. **Needed: OK stage 2**, the commands under "Stage 2: the comparison, 80 cases", each run once against
+   `test_a.lock`: 340 answers, $140 to $220 expected, hard caps adding to $285.
