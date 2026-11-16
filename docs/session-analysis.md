@@ -578,6 +578,35 @@ to the rule that produced it rather than being a black box:
    response failed to parse) is treated as failure, never as success by
    default.
 
+## Checking facet quality against a check set
+
+A check set is a few dozen conversations whose correct facets a person has
+confirmed. The labels live on the instance, as tags on each session's
+annotation (`agnes admin sessions annotate`), never in git or in a file
+shared elsewhere, because they describe real people's conversations:
+
+| Tag | Values |
+|---|---|
+| `checkset:facets-v1` | marks the conversation as part of the set |
+| `expect-verdict:<value>` | `succeeded`, `failed` or `correct_refusal` |
+| `expect-failure:<value>` | a failure type, or `none` |
+| `expect-signal:<value>` | an organisation signal kind, or `none`; one tag per kind |
+| `expect-topic:<value>` | the first 8 characters of the Topic id, or `none` |
+
+`scripts/dev/session_facets_checkset_score.py --profile <profile>` scores the
+facets the instance has stored against those labels and prints agreement per
+facet: the verdict, the Correct Refusal mark once it has been checked, the
+failure type (counted over the conversations expected to fail), whether any
+signal was found, the exact set of signal kinds, and the Topic. `--run
+<file.jsonl>` scores a facet run made elsewhere instead, such as the same
+conversations extracted on a candidate model, and reports its cost per
+conversation when the lines carry `cost_usd`. The script only reads, and it
+prints session ids and facet values, never conversation text. A run made
+outside the instance cannot be placed in a Topic, so it is scored on the
+other facets only. The sessions listing looks back at most a year, so a
+labelled conversation drops out of the set once it both arrived and started
+more than a year ago.
+
 ## Cost and the backfill estimate
 
 Every facet extraction call is tagged `workload="session_analysis"`,
