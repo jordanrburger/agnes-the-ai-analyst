@@ -2381,6 +2381,29 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="memory_question_offers",
+        purpose="rollout",
+        issue=3258,
+        introduced="2026-11-16",
+        config_keys=("corporate_memory_v2", "question_offers"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Offers an Open Knowledge Question to a person in web chat when their conversation is on the same "
+            "topic, as a line under a finished answer: the question text only, with Answer and Not me. At most "
+            "one offer per conversation and three asks per person in seven days, never in agent, API, "
+            "scheduled, shared, channel or private conversations, and never a question the person asked, one "
+            "outside their memory domains or one meant for a team they are not in. An answer becomes a taught "
+            "signal and goes through proposal, check and approval; Not me stops that question for them. Each "
+            "person can turn offers off in Settings, Memory. Loop health counts offers, answers and Not me. "
+            "Needs `corporate_memory_v2` on. Postgres-only. Makes no LLM calls. Off: no offers are made."
+        ),
+    ),
+    Switch(
         name="memory_impact_honest_numbers",
         purpose="rollout",
         issue=3258,

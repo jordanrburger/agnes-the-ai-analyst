@@ -1246,6 +1246,31 @@ class TestMemoryOpenQuestionsSmoke:
         assert c.get(base, headers=_analyst_headers(seeded_app_both)).status_code == 403
 
 
+class TestMemoryQuestionOffersSmoke:
+    def test_every_route_answers_on_both_backends(self, seeded_app_both, monkeypatch):
+        from app import switches
+
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        pref = "/api/me/preferences/question-offers"
+        assert c.get(pref, headers=h).status_code == 404
+        real = switches.switch_value
+        on = {"corporate_memory_v2", "memory_question_offers"}
+        monkeypatch.setattr(switches, "switch_value", lambda name: name in on or real(name))
+        responses = [
+            c.get(pref, headers=h),
+            c.put(pref, json={"question_offers": False}, headers=h),
+            c.post("/api/question-offers/ask_x/answer", json={"answer": "yes"}, headers=h),
+            c.post("/api/question-offers/ask_x/not-me", headers=h),
+        ]
+        if seeded_app_both["backend"] == "duckdb":
+            assert [r.status_code for r in responses] == [501] * 4, [r.text for r in responses]
+            return
+        assert [r.status_code for r in responses] == [200, 200, 404, 404], [r.text for r in responses]
+        assert responses[0].json() == {"question_offers": True}
+        assert c.get(pref, headers=h).json() == {"question_offers": False}
+        assert c.get("/api/chat/nope/question-offer", headers=h).status_code in (403, 404)
+
+
 class TestMemorySourceGapsSmoke:
     def test_every_route_answers_on_both_backends(self, seeded_app_both, monkeypatch):
         from app import switches

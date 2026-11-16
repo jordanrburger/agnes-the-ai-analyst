@@ -9230,6 +9230,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "how many people asked, offer duplicates for merging, and let admins resolve or dismiss gaps."
             ),
         },
+        "question_offers": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Offer an open knowledge question under a finished chat answer when the conversation is on its topic: "
+                "Answer or Not me, once per conversation and three times a week at most per person."
+            ),
+        },
         "impact_honest_numbers": {
             "kind": "bool",
             "default": False,

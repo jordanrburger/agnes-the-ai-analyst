@@ -145,6 +145,8 @@ class OpenQuestion:
     suggested_domain_id: str | None = None
     is_question: bool = True
     linked_gaps: list[tuple[str, str]] = field(default_factory=list)
+    asker_ids: frozenset[str] = frozenset()
+    audience_hints: frozenset[str | None] = frozenset()
 
     @property
     def member_keys(self) -> list[str]:
@@ -362,6 +364,8 @@ def _group(
         split=wordings[0].split if len(wordings) == 1 else False,
         domain_id=domains[0]["domain_id"] if domains else None,
         threads=threads,
+        asker_ids=frozenset(users),
+        audience_hints=frozenset(s.get("audience_hint") for s in signals),
     )
 
 
@@ -492,6 +496,10 @@ def list_domain_questions(domain_ids: set[str] | None, *, limit: int) -> list[Op
         and (domain_ids is None or g.domain_id in domain_ids)
     ]
     return groups[:limit]
+
+
+def open_groups() -> list[OpenQuestion]:
+    return [g for g in _all_groups() if g.status == QUESTION_OPEN]
 
 
 def count_open_questions() -> int:

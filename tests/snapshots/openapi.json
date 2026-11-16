@@ -35196,6 +35196,11 @@
             "title": "Pin To Home",
             "type": "boolean"
           },
+          "question_offers": {
+            "default": false,
+            "title": "Question Offers",
+            "type": "boolean"
+          },
           "quick_choices": {
             "title": "Quick Choices",
             "type": "boolean"
@@ -103653,6 +103658,17 @@
             "title": "Proposals Open",
             "type": "integer"
           },
+          "question_offers": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QuestionOffersOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Open knowledge questions offered in chat in the window and what became of them; null while the memory_question_offers switch is off."
+          },
           "review_work": {
             "anyOf": [
               {
@@ -108004,6 +108020,146 @@
           "data"
         ],
         "title": "QuestionListOut",
+        "type": "object"
+      },
+      "QuestionOfferAnswerIn": {
+        "properties": {
+          "answer": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Answer",
+            "type": "string"
+          }
+        },
+        "required": [
+          "answer"
+        ],
+        "title": "QuestionOfferAnswerIn",
+        "type": "object"
+      },
+      "QuestionOfferEnvelope": {
+        "properties": {
+          "offer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QuestionOfferOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "QuestionOfferEnvelope",
+        "type": "object"
+      },
+      "QuestionOfferOut": {
+        "description": "An open knowledge question offered under a finished answer. Only the question's text is shown, never who\nasked it or where.",
+        "properties": {
+          "ask_id": {
+            "title": "Ask Id",
+            "type": "string"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "enum": [
+                  "answered",
+                  "not_me",
+                  "dismissed",
+                  "expired"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          },
+          "turn_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The turn the offer was made after.",
+            "title": "Turn Id"
+          }
+        },
+        "required": [
+          "ask_id",
+          "question"
+        ],
+        "title": "QuestionOfferOut",
+        "type": "object"
+      },
+      "QuestionOfferRequest": {
+        "properties": {
+          "turn_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Turn Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "turn_id"
+        ],
+        "title": "QuestionOfferRequest",
+        "type": "object"
+      },
+      "QuestionOffers": {
+        "description": "Whether Agnes may offer the caller open knowledge questions colleagues raised, under a finished chat answer. `true` until they turn it off.",
+        "properties": {
+          "question_offers": {
+            "title": "Question Offers",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "question_offers"
+        ],
+        "title": "QuestionOffers",
+        "type": "object"
+      },
+      "QuestionOffersOut": {
+        "properties": {
+          "answered": {
+            "description": "Of those, answered by the person they were offered to.",
+            "title": "Answered",
+            "type": "integer"
+          },
+          "asked": {
+            "description": "Open knowledge questions offered in chat in the window.",
+            "title": "Asked",
+            "type": "integer"
+          },
+          "not_me": {
+            "description": "Of those, the person said the question is not for them.",
+            "title": "Not Me",
+            "type": "integer"
+          },
+          "unanswered": {
+            "description": "Of those, neither answered nor declined.",
+            "title": "Unanswered",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "asked",
+          "answered",
+          "not_me",
+          "unanswered"
+        ],
+        "title": "QuestionOffersOut",
         "type": "object"
       },
       "QuestionOut": {
@@ -157072,7 +157228,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.46.0"
+    "version": "2026.47.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -220150,6 +220306,144 @@
         ]
       }
     },
+    "/api/chat/{chat_id}/question-offer": {
+      "get": {
+        "description": "The open knowledge question offered in the caller's own conversation, if one was. `offer` is null when none\nwas. Needs `memory_question_offers` on (`404 question_offers_disabled` otherwise).",
+        "operationId": "get_question_offer_api_chat__chat_id__question_offer_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuestionOfferEnvelope"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Question Offer",
+        "tags": [
+          "memory"
+        ]
+      },
+      "post": {
+        "description": "After a turn finished in the caller's own web conversation, offer one open knowledge question it is on the\ntopic of, if any.\n\nThe turn must be the conversation's latest and have ended with an answer. A conversation gets one offer at most;\nasking again returns the same one. Nothing is offered in a conversation that is shared, in a channel, private,\nstarted without memory, delegated or created by an agent run or an API caller, to a person who turned offers off,\nor past three asks in seven days. A question is offered only to someone it is meant for: not its own askers, inside\ntheir memory domains, and for a team's question a member of a group one of its askers is in. The question matches\nwhen the conversation's Conversation Topic is the question's, or its wording is close to the person's message.\n`offer` is null when nothing was offered.",
+        "operationId": "make_question_offer_api_chat__chat_id__question_offer_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuestionOfferRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuestionOfferEnvelope"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Make Question Offer",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
     "/api/chat/{session_id}/fork": {
       "post": {
         "description": "Fork a co-session into a private session for the calling participant.\n\nCopies the full co-session transcript (governed by the caller's own grants).\nOnly available to live (left_at IS NULL) participants.",
@@ -243431,6 +243725,126 @@
         ]
       }
     },
+    "/api/me/preferences/question-offers": {
+      "get": {
+        "description": "Whether Agnes may offer the caller open knowledge questions in chat. On until they turn it off.",
+        "operationId": "get_question_offers_api_me_preferences_question_offers_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuestionOffers"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Question Offers",
+        "tags": [
+          "me-preferences"
+        ]
+      },
+      "put": {
+        "description": "Turn offers of open knowledge questions in chat on or off for the caller. Offers already shown stay answerable.",
+        "operationId": "set_question_offers_api_me_preferences_question_offers_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuestionOffers"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuestionOffers"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Question Offers",
+        "tags": [
+          "me-preferences"
+        ]
+      }
+    },
     "/api/me/product-events": {
       "post": {
         "description": "Record one tool call a local MCP client served itself. The server stamps\nthe time, the person and the section; the tool must be one the MCP server\nor the local bridge offers, an unknown error type becomes `other`, the\nduration is capped at one hour and the client name and version are\nnormalised. A client-reported call never counts toward an active person.\n2000 per user per hour.",
@@ -250634,6 +251048,146 @@
         "summary": "Hybrid Query",
         "tags": [
           "query"
+        ]
+      }
+    },
+    "/api/question-offers/{ask_id}/answer": {
+      "post": {
+        "description": "Answer an open knowledge question offered to the caller. The answer is recorded as a taught memory signal\ntied to the question and goes through proposal, check and approval; nothing is written to memory here.\n`404 ask_not_found` for an offer that is not the caller's, `409 ask_settled` once it was answered or declined,\n`409 question_decided` when someone else answered the question first.",
+        "operationId": "answer_question_offer_api_question_offers__ask_id__answer_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ask_id",
+            "required": true,
+            "schema": {
+              "title": "Ask Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuestionOfferAnswerIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuestionOfferEnvelope"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Answer Question Offer",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/question-offers/{ask_id}/not-me": {
+      "post": {
+        "description": "Say an offered open knowledge question is not for the caller. It is never offered to them again.",
+        "operationId": "decline_question_offer_api_question_offers__ask_id__not_me_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ask_id",
+            "required": true,
+            "schema": {
+              "title": "Ask Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuestionOfferEnvelope"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Decline Question Offer",
+        "tags": [
+          "memory"
         ]
       }
     },

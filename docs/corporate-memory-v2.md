@@ -1503,6 +1503,52 @@ dismiss <id> [--note …] | reopen <id>`. Audit actions:
 `memory.open_question_reopened`; the list and the single question are
 audited as `memory.signals_browse`.
 
+#### Offered in chat (`memory_question_offers`)
+
+Behind the rollout switch `memory_question_offers` (off by default, needs
+`corporate_memory_v2`, Postgres-only, no LLM calls), an open question is
+offered to a person who may know the answer, in their own web chat, as a line
+under a finished answer: "Colleagues have asked: *question* Do you know?" with
+**Answer** and **Not me**. The server picks the question and renders the line;
+the question text never enters the assistant's context, because it was
+written from another person's conversation.
+
+- **When.** After a turn of the person's own web conversation ends with an
+  answer (`POST /api/chat/{chat_id}/question-offer` with the turn id, called by
+  the web chat). Never in a conversation that is shared, in a channel, private
+  (`private_since`), started without memory, delegated, an agent thread, an
+  authoring profile, or created by an agent run, the API or a schedule; only
+  `effective_origin == "session"` on the web surface. The turn must be the
+  conversation's latest and end with an assistant message.
+- **Which question.** `src/corporate_memory/question_asks.py::eligible_for`:
+  open groups that ask rather than state an absence, not asked by this person,
+  inside their memory domains (`audience_for(user).domain_ids`) when the
+  question has a confirmed domain, and by `audience_hint`: an org-wide (or
+  unhinted) question reaches anyone, a `team` one only a member of a group one
+  of its askers is in, a `personal` one nobody. It matches when the
+  conversation's Conversation Topic is one of the question's, or the person's
+  message is close to the question's wording (bge-small cosine of at least
+  0.62; lexical overlap of at least 0.3 without embeddings).
+- **Limits.** One offer per conversation (a unique index on
+  `memory_question_asks.chat_id`), three asks per person in seven days counted
+  across chat and the inbox, never a question the person asked in the last
+  seven days or ever said **Not me** to, and none for a person who turned
+  offers off (`user_preferences.question_offers`,
+  `PUT /api/me/preferences/question-offers`, Settings → Memory).
+- **Answer** goes through `answer_open_question` exactly like an admin's
+  answer: a confirmed `user_taught` signal with origin `open_question`, then a
+  proposal, its checks and the approval policy. Nothing is applied directly.
+  **Not me** records the decline; ignoring the line records nothing.
+- **The ledger** is `memory_question_asks`, one row per ask with its channel
+  (`chat` or `inbox`), so the inbox asks of TEAG-2089 share the weekly cap and
+  the exclusions. Loop health (`GET /api/memory/pipeline`, `agnes admin memory
+  pipeline`) reports `question_offers`: asked, answered, not me and
+  unanswered in the window, null while the switch is off.
+
+Audit actions: `memory.question_offer_requested` (params say whether one was
+offered), `memory.question_offer_answered`, `memory.question_offer_declined`,
+`user.question_offers.update`.
+
 ### Other additions
 
 - `GET /api/memory/proposals?action=<create|update|retire|resolve_conflict>`

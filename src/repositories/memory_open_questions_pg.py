@@ -24,6 +24,7 @@ def question_key_sql(column: str) -> str:
 
 _SIGNALS = (
     "SELECT ms.source, ms.thread_id, ms.user_id, ms.subject, ms.conversation_end, ms.created_at, ms.prompt_version, "
+    "ms.audience_hint, "
     f"{question_key_sql('ms.subject')} AS k FROM memory_signals ms "
     "WHERE ms.signal_kind = 'knowledge_missing' AND ms.prompt_version <= :pv AND ms.withdrawn_at IS NULL "
     "AND ms.owner_user_id IS NULL "
@@ -54,7 +55,8 @@ _GROUPS = sa.text(
     "FROM d ORDER BY d.distinct_users DESC, d.last_seen_at DESC, d.question_id"
 )
 _MEMBERSHIP = sa.text(
-    f"WITH s AS ({_SIGNALS}) SELECT s.k, s.user_id, s.source || '/' || s.thread_id AS thread, s.created_at, "
+    f"WITH s AS ({_SIGNALS}) SELECT s.k, s.user_id, s.audience_hint, s.source || '/' || s.thread_id AS thread, "
+    "s.created_at, "
     "p.topic_id, p.topic_name FROM s "
     "LEFT JOIN session_conversation_paths p ON p.source = s.source AND p.thread_id = s.thread_id"
 )

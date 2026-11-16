@@ -802,6 +802,21 @@ Everything else is unchanged: a configured agent, a scoped agent, a
 co-session and a profiled session keep their overlay, and with the switch
 off the archive and the tool listing are what they were.
 
+### Open knowledge questions offered under an answer
+
+Off by default (`memory_question_offers`, needs `corporate_memory_v2`), web
+chat only, both providers. Nothing changes in the runtime: no turn note, no
+rules file, no tool. After a turn ends with an answer, the web chat calls
+`POST /api/chat/{chat_id}/question-offer` with the turn id; the server decides
+whether to offer one open knowledge question and the page renders it as a
+card under the answer (`web/src/features/chat/QuestionOfferCard.tsx`). The
+question text is written from other people's conversations, so it is kept out
+of the assistant's context on purpose. The server refuses anything that is not
+the caller's own plain web conversation (shared, channel, private, memory off,
+delegated, agent thread, profile, agent run, API or schedule origin). Who is
+offered what, the limits and the answer path:
+[`corporate-memory-v2.md`](corporate-memory-v2.md) → *Offered in chat*.
+
 ### Chat uploads
 
 `POST /api/chat/uploads` writes what the user attaches — the composer's
