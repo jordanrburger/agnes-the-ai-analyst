@@ -124,6 +124,7 @@ class DataAppsPgRepository:
         self,
         *,
         owner_user_id: str | None = None,
+        owner_user_ids: builtins.list[str] | None = None,
         state: str | None = None,
         include_drafts: bool = True,
         ids: builtins.list[str] | None = None,
@@ -143,6 +144,9 @@ class DataAppsPgRepository:
         if owner_user_id is not None:
             clauses.append("owner_user_id = :owner_user_id")
             params["owner_user_id"] = owner_user_id
+        if owner_user_ids is not None:
+            clauses.append("owner_user_id = ANY(:owner_user_ids)")
+            params["owner_user_ids"] = builtins.list(owner_user_ids)
         if state is not None:
             clauses.append("state = :state")
             params["state"] = state

@@ -5303,7 +5303,7 @@ else `null` (show the email). Help Records' `helper` and `helped` and a Capabili
 `name` when the person's own account name is the one shown.
 `GET /unit?name=` answers one unit: its path, the units directly below it, `member_count` (people in it or
 below, the count the Units tree shows), `direct_member_count` and `direct_members` (only the people whose own
-unit it is); it names no lead, because the imported directory records none for a unit of people; `name` may be a path with ` / ` between levels (a
+unit it is); with the People section off it names no lead, because the imported directory records none for a unit of people; with it on the answer is also the unit's home (below); `name` may be a path with ` / ` between levels (a
 name that itself contains ` / ` is tried as a literal unit name first), and a bare name found in
 several branches answers `409 directory_unit_ambiguous` with the paths. A person imported with a
 unit but no path is counted and listed where the Units tree puts them: under the only branch with
@@ -5311,6 +5311,20 @@ that name, else in the deepest unit its branches share, else in no unit. 404 for
 `directory` switch is off. Audited as
 `directory.person_read` and `directory.unit_read`. CLI: `agnes directory person [email]` and
 `agnes directory unit <name>`.
+
+With the `people` switch on, `GET /unit` also answers the home of everyone in the unit or below it: `lead`
+(`{person, why, candidates}`: derived, never stored, as the person placed exactly in the unit whose manager
+is outside it, the one with the most reports inside the unit when several, and `person: null` with the
+tied `candidates` when they tie; null when nobody qualifies), `agent_count` and `agents` (ready agents you
+may see whose unit is this one or below it, the same agents the Units tree counts for you),
+`responsibilities` (their Job Description lines, each with its person, the first 100, `responsibility_count`
+all of them), `operations` (`{questions, people_asked, median_answer_seconds}` for the agent questions
+addressed to them in the last 7 days), `coverage` (gaps `{reason, detail, person, agent}`: `agent_no_backup`,
+`owner_deactivated` for an admin with admin rights active, `no_backup` for a person whose Responsibilities
+have no backup, `only_holder` for the only person holding a topic) and `owned` (artifacts, data apps, Metric
+Owner metrics, decision and curated domains they own that you may open, with `href`; `owned_hidden_count`
+counts the artifacts and data apps you may not). With the switch off these fields are absent. The CLI
+`agnes directory unit` and the MCP tool `directory_unit` show them.
 
 - /api/directory/person
 - /api/directory/unit
@@ -5331,7 +5345,7 @@ Responsibility, case and accents ignored;
 people whose Responsibility matched come first with `matched_responsibility` naming the line. Everyone
 in the directory is listed plus every active account it does not know (`in_directory: false`).
 `view=my_unit` keeps the caller's unit and below (`view_unavailable: not_in_directory` when the
-directory does not know the caller), `view=leads` keeps the people someone reports to, `unit` (a path with
+directory does not know the caller), `view=leads` keeps the people someone reports to, `view=operations` keeps the people agents asked in the last 7 days, most questions first, each with `operations_count`, `view=coverage` keeps the people and agents with a gap, each with `coverage_reason` (and `coverage_detail`; `view_counts.coverage` is counted only while this view is asked for), `unit` (a path with
 ` / ` between levels) keeps one unit and below. `include_agents=true` adds the agents the caller may run or
 owns (never another person's drafts) with their accountable person, parent agent, unit and trust words.
 An agent session, which is a restriction of its person, gets no agent rows and `agent_count` 0.
@@ -5429,6 +5443,12 @@ Audited as `directory.people_read`, `directory.units_read`, `directory.reporting
 directory search`, `agnes directory units`, `agnes directory reporting-lines [--focus EMAIL] [--root
 ID] [--depth N] [--agents] [--roots-offset N] [--json]`, `agnes directory route TOPIC [--json]`, `agnes directory
 job-description show|set`; MCP adds `directory_reporting_lines` and `directory_route`.
+`highlight=my_unit|leads|agents|needs_fixing|operations|coverage` marks one view on the tree (`highlight_match`,
+`highlight_below`, `highlight_total`, `reveal`). `operations` marks the people agents asked in the last 7
+days and puts the count on the node (`operations_count`); `coverage` marks agents without a backup, people
+whose Responsibilities have no backup and people who are the only holder of a topic, with `coverage_reason`
+on the node, and places the agents the caller may see. Both are for every signed-in person and name only
+what the caller may see.
 
 - /api/directory/people
 - /api/directory/units

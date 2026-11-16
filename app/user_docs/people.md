@@ -33,7 +33,7 @@ An old link such as `/people/units`, `/people?view=units&unit=…` or a focus-vi
 link lands in the right tab.
 
 Both tabs share one row of views: **Everyone**, **My unit**, **Leads**,
-**Agents** and, for an admin with admin rights active, **Needs fixing**; on the
+**Agents**, **Operations**, **Coverage** and, for an admin with admin rights active, **Needs fixing**; on the
 List and the Org chart alike it sits on one line with the search, the view's line under it. On the
 List a view keeps only those people; on the Org chart it opens the way to them. Hover a view to
 see what it holds; the line under the views says what the chosen one shows and what changed. A **Unit** filter (in **Filter**) narrows either tab
@@ -65,6 +65,14 @@ account is deactivated, whom directory sync stopped reporting, or who are alone
 at the top with no manager and nobody under them, and agents whose accountable
 person is not in the directory; each card says why. A manager left out on
 purpose by the People settings does not count.
+
+**Operations** marks the people agents asked in the last 7 days: a card says "12
+questions this week" and is tinted darker the more it got (on the List it keeps
+those people, most questions first). **Coverage** marks the gaps in who covers
+whom: an agent without a backup, an agent whose owner is no longer active (admins
+only), a person whose Responsibilities have no backup, and a person who is the
+only one holding a topic; each card says which. Both are for everyone and show
+only agents and Capabilities you may see.
 
 **Expand all** and **Collapse all** (which returns to your line) sit above the
 chart with **Display**, which sets how many levels open (2 to 5, 3 by default)
@@ -99,6 +107,20 @@ The chart is one stop for the Tab key and the arrow keys follow the drawing: Up
 goes to the person's manager, Down to the first person who reports to them (it
 opens a closed card first), Left and Right move between colleagues who share a
 manager, Shift+Up closes an open card and Enter opens the person's panel.
+
+### The unit panel
+
+A unit in a person's or an agent's panel opens the unit's panel instead of
+filtering. It shows the unit's **lead** (the person placed in the unit whose
+manager is outside it; with several, the one with the most reports inside it,
+and when they tie it says it is unclear and names them), how many people and
+agents are in it or below it, the **Responsibilities** from their Job
+Descriptions, **Operations** (agent questions to them in the last 7 days and the
+median time to an answer), **Coverage gaps**, the people, sub-units and agents,
+and what they **own** that you may open (artifacts, data apps, Metric Owner
+metrics, decision and curated domains); what you may not open is only counted.
+A click on a row moves the panel to that person, agent or unit, and **Filter by
+this unit** sets the Unit filter. The open unit is part of the address.
 
 ### The person panel
 
@@ -395,6 +417,9 @@ should I ask about this" from them:
 ```bash
 agnes directory search "refunds"
 agnes directory units
+agnes directory unit "Finance / Treasury"
+agnes directory search --view coverage
+agnes directory reporting-lines --highlight operations
 agnes directory person someone@example.com
 agnes directory route "refunds"
 agnes directory job-description show

@@ -140,6 +140,7 @@ class DataAppsRepository:
         self,
         *,
         owner_user_id: str | None = None,
+        owner_user_ids: builtins.list[str] | None = None,
         state: str | None = None,
         include_drafts: bool = True,
         ids: builtins.list[str] | None = None,
@@ -159,6 +160,11 @@ class DataAppsRepository:
         if owner_user_id is not None:
             clauses.append("owner_user_id = ?")
             params.append(owner_user_id)
+        if owner_user_ids is not None:
+            if not owner_user_ids:
+                return []
+            clauses.append(f"owner_user_id IN ({', '.join('?' for _ in owner_user_ids)})")
+            params.extend(owner_user_ids)
         if state is not None:
             clauses.append("state = ?")
             params.append(state)

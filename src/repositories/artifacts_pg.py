@@ -1136,6 +1136,25 @@ class ArtifactsPgRepository:
             rows = conn.execute(sa.text(sql), {"uid": user_id, "groups": list(group_ids)}).all()
         return [r[0] for r in rows]
 
+    def owned_by(self, owner_user_ids: list[str]) -> list[dict[str, Any]]:
+        ids = sorted({o for o in owner_user_ids if o})
+        if not ids:
+            return []
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT p.id, p.title, p.owner_user_id FROM artifacts p "
+                        "WHERE p.owner_user_id = ANY(:ids) AND p.status <> 'trashed' AND p.import_state IS NULL "
+                        "ORDER BY lower(p.title), p.id"
+                    ),
+                    {"ids": ids},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
     def live_ids_for_principal(
         self, artifact_ids: list[str], agent_id: str | None, owner_user_id: str | None
     ) -> list[str]:

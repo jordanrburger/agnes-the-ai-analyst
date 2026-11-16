@@ -63,6 +63,8 @@ class _Graph:
     rows: int = 0
     listed: int = 0
     manager_hidden: set[str] = field(default_factory=set)
+    operations: dict[str, int] = field(default_factory=dict)
+    details: dict[str, str] = field(default_factory=dict)
 
     def node(self, nid: str) -> dict[str, Any]:
         found = self.agents.get(nid)
@@ -355,12 +357,47 @@ def _fix_reasons(graph: _Graph, within: set[str] | None) -> dict[str, str]:
     return found
 
 
+def _operations(graph: _Graph) -> set[str]:
+    from src.people.coverage import window_start
+    from src.repositories import agent_questions_repo
+
+    received = agent_questions_repo().received_since(window_start())["by_user"]
+    infos = users_repo().get_info_by_ids(sorted(received)) if received else {}
+    for user_id, count in received.items():
+        info = infos.get(user_id)
+        email = normalize_email((info or {}).get("email"))
+        if info and info.get("active") and email and PERSON + email in graph.ids:
+            graph.operations[PERSON + email] = graph.operations.get(PERSON + email, 0) + count
+    return set(graph.operations)
+
+
+def _coverage(graph: _Graph, caller_id: str, admin: bool, agents_visible: bool, reasons: dict[str, str]) -> set[str]:
+    from src.people.coverage import gaps_for
+
+    found = gaps_for(caller_id, admin=admin, agents_visible=agents_visible)
+    for agent_id, code in found.agents.items():
+        if AGENT + agent_id in graph.ids:
+            reasons[AGENT + agent_id] = code
+    infos = users_repo().get_info_by_ids(sorted(found.people)) if found.people else {}
+    for user_id, items in found.people.items():
+        email = normalize_email((infos.get(user_id) or {}).get("email"))
+        if email and PERSON + email in graph.ids:
+            reasons[PERSON + email] = items[0][0]
+            if items[0][1]:
+                graph.details[PERSON + email] = items[0][1]
+    return set(reasons)
+
+
 def _highlight(
     graph: _Graph,
     highlight: str | None,
     unit: list[str] | None,
     caller_email: str | None,
     within: set[str] | None = None,
+    *,
+    caller_id: str = "",
+    admin: bool = False,
+    agents_visible: bool = False,
 ) -> tuple[set[str], dict[str, str]]:
     reasons: dict[str, str] = {}
     if highlight is None and not unit:
@@ -385,11 +422,16 @@ def _highlight(
     elif highlight == "needs_fixing":
         reasons = _fix_reasons(graph, within)
         matches = set(reasons)
+    elif highlight == "operations":
+        matches = _operations(graph)
+    elif highlight == "coverage":
+        matches = _coverage(graph, caller_id, admin, agents_visible, reasons)
     else:
         matches = {nid for nid in graph.ids if nid.startswith(PERSON)}
     if unit:
         matches = {nid for nid in matches if _in_scope(placed[nid], [unit])}
         reasons = {nid: why for nid, why in reasons.items() if nid in matches}
+        graph.operations = {nid: n for nid, n in graph.operations.items() if nid in matches}
     return matches, reasons
 
 
@@ -453,7 +495,7 @@ def reporting_lines(
             409,
             "An agent session does not see agents in the reporting lines; ask as the person instead.",
         )
-    include_agents = include_agents or highlight == "agents"
+    include_agents = include_agents or highlight in ("agents", "coverage")
     graph = _build(user, include_agents=include_agents, agents_visible=agents_visible, admin=admin)
     if graph.listed == 0:
         if highlight == "my_unit":
@@ -481,7 +523,16 @@ def reporting_lines(
     if focus and (focus_id is None or focus_id not in graph.ids):
         raise TreeNodeNotFound("focus", focus)
     within = set(_walk(graph, [root_id])) if root_id else None
-    matches, reasons = _highlight(graph, highlight, unit, normalize_email(user.get("email")) or None, within)
+    matches, reasons = _highlight(
+        graph,
+        highlight,
+        unit,
+        normalize_email(user.get("email")) or None,
+        within,
+        caller_id=str(user.get("id") or ""),
+        admin=admin,
+        agents_visible=agents_visible,
+    )
     included: set[str] = set()
     if root_id:
         _measure(graph, [root_id], len(_chain(graph, root_id)) - 1)
@@ -561,7 +612,10 @@ def reporting_lines(
                 "children_included": all(child in included for child in kids),
                 "highlight_match": nid in matches,
                 "highlight_below": below.get(nid, 0),
-                "fix_reason": reasons.get(nid),
+                "fix_reason": reasons.get(nid) if highlight == "needs_fixing" else None,
+                "operations_count": graph.operations.get(nid) if highlight == "operations" else None,
+                "coverage_reason": reasons.get(nid) if highlight == "coverage" else None,
+                "coverage_detail": graph.details.get(nid) if highlight == "coverage" else None,
             }
         )
     _with_attributes(nodes)

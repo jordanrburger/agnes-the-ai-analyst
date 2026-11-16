@@ -1582,3 +1582,141 @@ class TestRouteAndColleagues:
         assert card["colleagues"][0]["title"] == "Controller"
         boss = client.get("/api/directory/person", params={"email": "admin@test.com"}, headers=petra).json()
         assert boss["colleagues"] == []
+
+
+class TestUnitHomeAndLenses:
+    UNIT = "/api/directory/unit"
+    LINES = "/api/directory/reporting-lines"
+
+    def _world(self, tmp_path, monkeypatch, pg_engine):
+        from src.repositories import agents_repo, users_repo
+
+        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+        _seed_directory(client, admin_token)
+        users_repo().create(id="sam1", email="sam@test.com", name="Sam")
+        users_repo().create(id="uma1", email="uma@test.com", name="Uma")
+        assert (
+            _import(
+                client,
+                admin_token,
+                [
+                    {"email": "sam@test.com", "unit_path": ["Sales"], "manager_email": "admin@test.com"},
+                    {"email": "uma@test.com", "unit_path": ["Sales"], "manager_email": "admin@test.com"},
+                ],
+                source="crm",
+            ).status_code
+            == 200
+        )
+        agents_repo().create(id="ag_fin", owner_user_id="petra1", name="Ledger", slug="ledger", status="ready")
+        return client, admin_token, create_access_token("analyst1", "analyst@test.com")
+
+    def _ask(self, pg_engine, question_id, agent_id, addressee, *, answered):
+        import sqlalchemy as sa
+
+        with pg_engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO agent_tasks (id, agent_id, owner_user_id, subject_id, subject_label, "
+                    "topic_session_id, origin_prompt) VALUES (:t, :agent, 'petra1', :t, :t, :t, 'p')"
+                ),
+                {"t": f"task_{question_id}", "agent": agent_id},
+            )
+            conn.execute(
+                sa.text(
+                    "INSERT INTO agent_questions (id, task_id, agent_id, asked_by_run_id, addressee_user_id, "
+                    "question_text, tried_text, state, asked_at, remind_at, expires_at, answered_at) VALUES "
+                    "(:q, :t, :agent, :r, :a, 'q', 't', :state, now() - interval '2 hours', now(), "
+                    "now() + interval '1 day', CASE WHEN :answered THEN now() - interval '1 hour' END)"
+                ),
+                {
+                    "q": question_id,
+                    "t": f"task_{question_id}",
+                    "agent": agent_id,
+                    "r": f"run_{question_id}",
+                    "a": addressee,
+                    "state": "answered" if answered else "open",
+                    "answered": answered,
+                },
+            )
+
+    def test_the_lead_is_derived_from_managers_and_a_tie_names_the_candidates(self, tmp_path, monkeypatch, pg_engine):
+        client, _admin, analyst = self._world(tmp_path, monkeypatch, pg_engine)
+
+        finance = client.get(self.UNIT, params={"name": "Finance"}, headers=_auth(analyst)).json()
+        assert finance["lead"]["person"]["email"] == "admin@test.com"
+        treasury = client.get(self.UNIT, params={"name": "Finance / Treasury"}, headers=_auth(analyst)).json()
+        assert treasury["lead"]["person"]["email"] == "petra@test.com"
+        sales = client.get(self.UNIT, params={"name": "Sales"}, headers=_auth(analyst)).json()
+        assert sales["lead"]["person"] is None
+        assert [c["email"] for c in sales["lead"]["candidates"]] == ["sam@test.com", "uma@test.com"]
+
+    def test_the_unit_home_carries_agents_responsibilities_operations_and_gaps(
+        self, tmp_path, monkeypatch, pg_engine, caplog
+    ):
+        client, _admin, analyst = self._world(tmp_path, monkeypatch, pg_engine)
+        petra = create_access_token("petra1", "petra@test.com")
+        assert (
+            client.put(
+                "/api/directory/me/job-description",
+                json={"text": "", "responsibilities": [{"text": "Treasury forecasts"}]},
+                headers=_auth(petra),
+            ).status_code
+            == 200
+        )
+        self._ask(pg_engine, "q_open", "ag_fin", "petra1", answered=False)
+        self._ask(pg_engine, "q_done", "ag_fin", "petra1", answered=True)
+
+        home = client.get(self.UNIT, params={"name": "Finance / Treasury"}, headers=_auth(petra)).json()
+        assert [a["id"] for a in home["agents"]] == ["ag_fin"] and home["agent_count"] == 1
+        assert [(r["person"]["email"], r["text"]) for r in home["responsibilities"]] == [
+            ("petra@test.com", "Treasury forecasts")
+        ]
+        assert home["operations"]["questions"] == 2 and home["operations"]["median_answer_seconds"] == pytest.approx(
+            3600, abs=5
+        )
+        reasons = {
+            (g["reason"], (g["person"] or {}).get("email"), (g["agent"] or {}).get("id")) for g in home["coverage"]
+        }
+        assert ("agent_no_backup", None, "ag_fin") in reasons
+        assert ("no_backup", "petra@test.com", None) in reasons
+        assert home["owned"] == [] and home["owned_hidden_count"] == 0
+        assert "of a unit failed" not in caplog.text
+
+    def test_the_unit_home_is_absent_while_people_is_off(self, tmp_path, monkeypatch, pg_engine):
+        client, _admin, analyst = self._world(tmp_path, monkeypatch, pg_engine)
+        _set_people_switches(tmp_path, people=False)
+        body = client.get(self.UNIT, params={"name": "Finance"}, headers=_auth(analyst)).json()
+        assert "lead" not in body and "coverage" not in body
+
+    def test_the_operations_and_coverage_lenses_mark_and_the_list_filters(self, tmp_path, monkeypatch, pg_engine):
+        client, admin_token, analyst = self._world(tmp_path, monkeypatch, pg_engine)
+        petra = create_access_token("petra1", "petra@test.com")
+        assert (
+            client.put(
+                "/api/directory/me/job-description",
+                json={"text": "", "responsibilities": [{"text": "Treasury forecasts"}]},
+                headers=_auth(petra),
+            ).status_code
+            == 200
+        )
+        self._ask(pg_engine, "q1", "ag_fin", "petra1", answered=False)
+
+        response = client.get(self.LINES, params={"depth": 5, "highlight": "operations"}, headers=_auth(analyst))
+        body = response.json()
+        nodes = {n["id"]: n for n in body["nodes"]}
+        assert nodes["person:petra@test.com"]["operations_count"] == 1
+        assert nodes["person:petra@test.com"]["highlight_match"] is True
+        assert body["highlight_total"] == 1
+
+        response = client.get(self.LINES, params={"depth": 5, "highlight": "coverage"}, headers=_auth(petra))
+        body = response.json()
+        nodes = {n["id"]: n for n in body["nodes"]}
+        assert nodes["person:petra@test.com"]["coverage_reason"] == "no_backup"
+        assert nodes["agent:ag_fin"]["coverage_reason"] == "agent_no_backup"
+
+        listed = client.get("/api/directory/people", params={"view": "operations"}, headers=_auth(analyst)).json()
+        assert [(r["key"], r["operations_count"]) for r in listed["data"]] == [("petra@test.com", 1)]
+        assert listed["view_counts"]["operations"] == 1
+        covered = client.get("/api/directory/people", params={"view": "coverage"}, headers=_auth(petra)).json()
+        assert {r["key"] for r in covered["data"]} == {"petra@test.com", "ag_fin"}
+        assert covered["view_counts"]["coverage"] == 2

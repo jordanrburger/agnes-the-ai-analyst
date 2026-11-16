@@ -23151,7 +23151,7 @@ export interface paths {
         };
         /**
          * Get Directory Unit
-         * @description One unit of the company: its place in the tree, the units directly below it, how many people sit in it or below it (`member_count`, the count the Units tree shows), how many have it as their own unit (`direct_member_count`) and those people (`direct_members`; the people of the sub-units are not listed). It names no lead: a unit's people are placed by the imported directory, which records no lead for a unit of people. `name` is the unit's name, or its path from the top with ` / ` between the levels (`Engineering / Operations`) when the same name exists in more than one branch; a bare name that matches several branches answers `409 directory_unit_ambiguous` with the paths to choose from. A name that itself contains ` / ` is tried as a literal unit name first. A person imported with a unit but no path is counted and listed where the People section's Units tree puts them: under the only branch with that name, else in the deepest unit its branches share, else in no unit. A name no imported row carries answers 404. It describes the organization; it grants nothing. With the People section on, `direct_members`, `direct_member_count`, `member_count` and `sub_units` leave out the members of groups the admin keeps out of the People listing (`people.hidden_groups`). With the People section on, each of `direct_members` carries `status` (`active`, `deactivated` or `not_reported`, with `not_reported_by` and `not_reported_since`) as on a person card. While the directory is switched off on the instance it answers `409 directory_disabled`.
+         * @description One unit of the company: its place in the tree, the units directly below it, how many people sit in it or below it (`member_count`, the count the Units tree shows), how many have it as their own unit (`direct_member_count`) and those people (`direct_members`; the people of the sub-units are not listed). The directory records no lead for a unit of people; with the People section on the answer derives one (`lead`). `name` is the unit's name, or its path from the top with ` / ` between the levels (`Engineering / Operations`) when the same name exists in more than one branch; a bare name that matches several branches answers `409 directory_unit_ambiguous` with the paths to choose from. A name that itself contains ` / ` is tried as a literal unit name first. A person imported with a unit but no path is counted and listed where the People section's Units tree puts them: under the only branch with that name, else in the deepest unit its branches share, else in no unit. A name no imported row carries answers 404. It describes the organization; it grants nothing. With the People section on, `direct_members`, `direct_member_count`, `member_count` and `sub_units` leave out the members of groups the admin keeps out of the People listing (`people.hidden_groups`). With the People section on, each of `direct_members` carries `status` (`active`, `deactivated` or `not_reported`, with `not_reported_by` and `not_reported_since`) as on a person card. With the People section on the answer also carries the unit's home, everyone in the unit or below it: `lead` (derived: the person placed in the unit whose manager is outside it, the one with most reports inside it when several, `person: null` with `candidates` on a tie), `agent_count` and `agents` (ready agents you may see whose unit is this one or below it), `responsibilities` (from the Job Descriptions, the first 100, `responsibility_count` all), `operations` (agent questions addressed to them in the last 7 days and the median answer time), `coverage` (agents without a backup, agents whose owner is deactivated for admins with admin rights active, people whose Responsibilities have no backup, topics only one person holds) and `owned` (artifacts, data apps, Metric Owner metrics, decision and curated domains they own that you may open; `owned_hidden_count` counts the artifacts and data apps you may not). While the directory is switched off on the instance it answers `409 directory_disabled`.
          */
         get: operations["get_directory_unit_api_directory_unit_get"];
         put?: never;
@@ -62078,6 +62078,21 @@ export interface components {
         /** DirectoryUnit */
         DirectoryUnit: {
             /**
+             * Agent Count
+             * @description With the People section on: ready agents you may see whose unit is this one or below it.
+             */
+            agent_count?: number | null;
+            /**
+             * Agents
+             * @description With the People section on: those agents.
+             */
+            agents?: components["schemas"]["UnitAgent"][] | null;
+            /**
+             * Coverage
+             * @description With the People section on: gaps in who covers the unit: agents without a backup, agents whose owner is deactivated (admins with admin rights active), people whose Responsibilities have no backup, and topics only one person holds.
+             */
+            coverage?: components["schemas"]["UnitCoverageGap"][] | null;
+            /**
              * Direct Member Count
              * @description The people whose own unit this is, as many as `direct_members` lists.
              */
@@ -62087,11 +62102,35 @@ export interface components {
              * @description The people whose own unit this is; the people of the sub-units are not listed.
              */
             direct_members: components["schemas"]["DirectoryPersonCard"][];
+            /** @description With the People section on: the unit's derived lead, the person placed in the unit whose manager is outside it (the one with most reports inside it when several; `person` is null and `candidates` lists them on a tie). Null when nobody qualifies. */
+            lead?: components["schemas"]["UnitLead"] | null;
             /**
              * Member Count
              * @description Everyone in this unit or below it, the same count the Units tree shows.
              */
             member_count: number;
+            /** @description With the People section on: agent questions addressed to the unit's people in the last 7 days. */
+            operations?: components["schemas"]["UnitOperations"] | null;
+            /**
+             * Owned
+             * @description With the People section on: artifacts, data apps, Metric Owner metrics, decision and curated domains the unit's people own and you may open.
+             */
+            owned?: components["schemas"]["UnitOwnedItem"][] | null;
+            /**
+             * Owned Hidden Count
+             * @description With the People section on: artifacts and data apps they own that you may not open, counted and not named.
+             */
+            owned_hidden_count?: number | null;
+            /**
+             * Responsibilities
+             * @description With the People section on: the Responsibilities from the Job Descriptions of everyone in the unit or below it.
+             */
+            responsibilities?: components["schemas"]["UnitResponsibility"][] | null;
+            /**
+             * Responsibility Count
+             * @description With the People section on: all Responsibilities of the unit's people (`responsibilities` holds the first 100).
+             */
+            responsibility_count?: number | null;
             /**
              * Sub Units
              * @description The units directly below this one, from the paths of its members.
@@ -78345,6 +78384,16 @@ export interface components {
              * @description Their confirmed, declared and stale Capabilities you may see, confirmed first, at most five.
              */
             capabilities?: components["schemas"]["CapabilityOut"][];
+            /**
+             * Coverage Detail
+             * @description With `coverage_reason=only_holder`, the Capability only they hold.
+             */
+            coverage_detail?: string | null;
+            /**
+             * Coverage Reason
+             * @description With `view=coverage`, the gap; see `coverage_reason` of the reporting lines.
+             */
+            coverage_reason?: ("agent_no_backup" | "owner_deactivated" | "no_backup" | "only_holder") | null;
             /** Email */
             email?: string | null;
             /** In Directory */
@@ -78383,6 +78432,11 @@ export interface components {
              */
             not_reported_since?: string | null;
             /**
+             * Operations Count
+             * @description With `view=operations`, how many agent questions were addressed to them in the last 7 days.
+             */
+            operations_count?: number | null;
+            /**
              * Responsibilities
              * @description A person's Job Description Responsibilities, or an agent's Responsibilities with who proposed and who approved each.
              */
@@ -78406,12 +78460,19 @@ export interface components {
         PeopleViewCounts: {
             /** Agents */
             agents: number;
+            /**
+             * Coverage
+             * @description Only counted while `view=coverage`; null in every other view.
+             */
+            coverage?: number | null;
             /** Everyone */
             everyone: number;
             /** Leads */
             leads: number;
             /** My Unit */
             my_unit?: number | null;
+            /** Operations */
+            operations?: number | null;
         };
         /**
          * PerUserSecretCoverage
@@ -81791,6 +81852,16 @@ export interface components {
              */
             children_included: boolean;
             /**
+             * Coverage Detail
+             * @description With `coverage_reason=only_holder`, the Capability only this person holds.
+             */
+            coverage_detail?: string | null;
+            /**
+             * Coverage Reason
+             * @description With `highlight=coverage`, the gap: an agent without a backup (`agent_no_backup`) or whose owner is deactivated (`owner_deactivated`, admins with admin rights active), a person whose Responsibilities have no backup (`no_backup`), or the only person holding a topic (`only_holder`). Null otherwise.
+             */
+            coverage_reason?: ("agent_no_backup" | "owner_deactivated" | "no_backup" | "only_holder") | null;
+            /**
              * Descendants Count
              * @description Everyone below it, at any depth.
              */
@@ -81850,6 +81921,11 @@ export interface components {
              * @description With `status: not_reported`, when the provider stopped reporting them.
              */
             not_reported_since?: string | null;
+            /**
+             * Operations Count
+             * @description With `highlight=operations`, how many agent questions were addressed to this person in the last 7 days. Null otherwise.
+             */
+            operations_count?: number | null;
             /**
              * Parent Id
              * @description Whom this node reports to (a person) or sits under (an agent); null at the top.
@@ -93183,6 +93259,37 @@ export interface components {
             /** Reason */
             reason?: string | null;
         };
+        /** UnitAgent */
+        UnitAgent: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            owner?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
+            /** Role */
+            role?: string | null;
+        };
+        /** UnitCoverageGap */
+        UnitCoverageGap: {
+            agent?: components["schemas"]["AgentRefOut"] | null;
+            /** Detail */
+            detail?: string | null;
+            person?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "agent_no_backup" | "owner_deactivated" | "no_backup" | "only_holder";
+        };
+        /** UnitLead */
+        UnitLead: {
+            /** Candidates */
+            candidates?: components["schemas"]["app__api__people_models__PersonRefOut"][];
+            /** @description The unit's lead, or null when several people tie (see `candidates`). */
+            person?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
+            /** Why */
+            why: string;
+        };
         /** UnitNode */
         UnitNode: {
             /** @description The person who answers for an Agent-led Unit: its lead agent's owner; null on a unit of people. */
@@ -93217,6 +93324,45 @@ export interface components {
             unit_id?: string | null;
             /** Unit Path */
             unit_path: string[];
+        };
+        /** UnitOperations */
+        UnitOperations: {
+            /**
+             * Median Answer Seconds
+             * @description Median time from asking to answer for the answered ones; null when none were.
+             */
+            median_answer_seconds?: number | null;
+            /** People Asked */
+            people_asked: number;
+            /**
+             * Questions
+             * @description Agent questions addressed to the unit's people in the last 7 days.
+             */
+            questions: number;
+        };
+        /** UnitOwnedItem */
+        UnitOwnedItem: {
+            /** Href */
+            href?: string | null;
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "artifact" | "data_app" | "metric" | "decision_domain" | "curated_domain";
+            /** Name */
+            name: string;
+        };
+        /** UnitResponsibility */
+        UnitResponsibility: {
+            /** Cadence */
+            cadence?: string | null;
+            /** Note */
+            note?: string | null;
+            person: components["schemas"]["app__api__people_models__PersonRefOut"];
+            /** Text */
+            text: string;
         };
         /** UnitTree */
         UnitTree: {
@@ -147154,8 +147300,8 @@ export interface operations {
             query?: {
                 /** @description Words to find in a name, title, unit or Responsibility. */
                 q?: string;
-                /** @description `my_unit` keeps your own unit and below it; `leads` keeps managers; `agents` keeps the agents you may run or own. */
-                view?: "everyone" | "my_unit" | "leads" | "agents";
+                /** @description `my_unit` keeps your own unit and below it; `leads` keeps managers; `agents` keeps the agents you may run or own; `operations` keeps people who were asked by agents in the last 7 days, most questions first; `coverage` keeps the people and agents with a gap in who covers them. */
+                view?: "everyone" | "my_unit" | "leads" | "agents" | "operations" | "coverage";
                 /** @description A unit path with ` / ` between the levels. */
                 unit?: string;
                 /** @description Also list the agents you may run or own. */
@@ -147322,8 +147468,8 @@ export interface operations {
                 include_agents?: boolean;
                 /** @description Without `root`, skip this many nodes at the top of the company; each answer holds at most 50 of them. */
                 roots_offset?: number;
-                /** @description Mark the nodes of one view and count them under every node: `my_unit` (people in your unit and below, as the people search counts them), `leads` (people someone reports to), `agents` (the agents you may see; places agents), `needs_fixing` (admins with admin rights active: directory problems an admin can fix). */
-                highlight?: ("my_unit" | "leads" | "agents" | "needs_fixing") | null;
+                /** @description Mark the nodes of one view and count them under every node: `my_unit` (people in your unit and below, as the people search counts them), `leads` (people someone reports to), `agents` (the agents you may see; places agents), `needs_fixing` (admins with admin rights active: directory problems an admin can fix), `operations` (people agents asked in the last 7 days; each node carries `operations_count`), `coverage` (agents without a backup, people whose Responsibilities have no backup or who are the only holder of a topic; each node carries `coverage_reason`; places the agents you may see). */
+                highlight?: ("my_unit" | "leads" | "agents" | "needs_fixing" | "operations" | "coverage") | null;
                 /** @description A unit path with ` / ` between the levels: narrows `highlight` to that unit and below, or, without `highlight`, marks that unit's nodes. */
                 unit?: string;
                 /** @description Also include the path from the start to each match, 200 matches at a time in tree order. */
