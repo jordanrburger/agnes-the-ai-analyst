@@ -23071,7 +23071,7 @@ export interface paths {
         };
         /**
          * Get Reporting Lines
-         * @description Reporting Lines as one tree, served a branch at a time. Each node is a person or an agent with a stable `id`, its display name, title, unit, `parent_id`, how many direct reports it has (`children_count`), how many people and agents sit below it at any depth (`descendants_count`) and whether this answer includes all of its direct reports (`children_included`). The tree holds the people in the directory; someone with an account but no directory row is not a node and is counted in `outside_directory_count`. Without `root` the answer starts at the top of the company: everyone without a manager, with a manager the directory does not list, or in a manager loop (their own manager included), each with `root_reason`; nobody in the directory is lost and nothing loops. The top comes 50 at a time, largest branch first, with `roots_total`; ask for the next ones with `roots_offset`. An empty directory answers `directory_empty: true` and no nodes. `viewer_outside_directory` says the caller is not in the tree; a `focus` on the caller is then ignored instead of answering 404. `depth` levels below the start are included. `focus` adds the chain from the start down to that person, their peers and their direct reports, so one call opens "where do I sit". Expand a branch with `root` set to its node and `depth=1`. `include_agents=true` places the agents you may run or own under the agent they sit under, else under the person accountable for them, with the same naming rules as search; an agent session gets no agent nodes. Members of the groups named in `people.hidden_groups` are left out. Each person node carries `status`, `not_reported_by` and `not_reported_since` as in search (`active`, `deactivated`, `not_reported`) and `has_photo`, true when a photo can exist for them, so the page asks for a photo only for those; an agent node has `status` null and `has_photo` false. An unknown `root` or `focus` answers `404 reporting_lines_node_not_found`; a `focus` outside `root` answers `422 reporting_lines_focus_outside_root`. It describes the organization and grants nothing. While the People section is switched off it answers `409 people_disabled`.
+         * @description Reporting Lines as one tree, served a branch at a time. Each node is a person or an agent with a stable `id`, its display name, title, unit, `parent_id`, how many direct reports it has (`children_count`), how many people and agents sit below it at any depth (`descendants_count`) and whether this answer includes all of its direct reports (`children_included`). The tree holds the people in the directory; someone with an account but no directory row is not a node and is counted in `outside_directory_count`. Without `root` the answer starts at the top of the company: everyone without a manager, with a manager the directory does not list, or in a manager loop (their own manager included), each with `root_reason`; nobody in the directory is lost and nothing loops. The top comes 50 at a time, largest branch first, with `roots_total`; ask for the next ones with `roots_offset`. An empty directory answers `directory_empty: true` and no nodes. `viewer_outside_directory` says the caller is not in the tree; a `focus` on the caller is then ignored instead of answering 404. `depth` levels below the start are included. `focus` adds the chain from the start down to that person, their peers and their direct reports, so one call opens "where do I sit". Expand a branch with `root` set to its node and `depth=1`. `include_agents=true` places the agents you may run or own under the agent they sit under, else under the person accountable for them, with the same naming rules as search; an agent session gets no agent nodes. Members of the groups named in `people.hidden_groups` are left out. Each person node carries `status`, `not_reported_by` and `not_reported_since` as in search (`active`, `deactivated`, `not_reported`) and `has_photo`, true when a photo can exist for them, so the page asks for a photo only for those; an agent node has `status` null and `has_photo` false. `highlight` marks one view's nodes (`highlight_match`), counts them under every node (`highlight_below`, whether or not the branch is open) and in the tree (`highlight_total`); `unit` narrows it to a unit and below, or alone marks that unit's nodes; `needs_fixing` adds `fix_reason` and is refused with `403 reporting_lines_highlight_forbidden` without admin rights active, `agents` from an agent session answers `409 reporting_lines_agents_unavailable` and `my_unit` for someone the directory does not place answers `409 reporting_lines_view_unavailable`; `reveal=true` also opens the path to each match, 200 at a time (`highlight_revealed`, `reveal_offset`). An unknown `root` or `focus` answers `404 reporting_lines_node_not_found`; a `focus` outside `root` answers `422 reporting_lines_focus_outside_root`. It describes the organization and grants nothing. While the People section is switched off it answers `409 people_disabled`.
          */
         get: operations["get_reporting_lines_api_directory_reporting_lines_get"];
         put?: never;
@@ -81647,6 +81647,18 @@ export interface components {
             /** Focus Id */
             focus_id?: string | null;
             /**
+             * Highlight Revealed
+             * @description With `reveal=true`, how many matches this answer opened the path to (at most 200; ask for the next ones with `reveal_offset`).
+             * @default 0
+             */
+            highlight_revealed: number;
+            /**
+             * Highlight Total
+             * @description With `highlight` or `unit`, how many nodes match in the whole tree you may see, or under `root` when given.
+             * @default 0
+             */
+            highlight_total: number;
+            /**
              * Nodes
              * @description The nodes of this answer, each after its parent, siblings in name order.
              */
@@ -81718,11 +81730,28 @@ export interface components {
             /** Email */
             email?: string | null;
             /**
+             * Fix Reason
+             * @description With `highlight=needs_fixing`, why this node needs fixing: a manager the directory does not list (not one left out by `people.hidden_groups`), a manager loop, a deactivated account, a person the directory sync provider stopped reporting, a person alone at the top with no manager and nobody under them, or an agent whose accountable person is not in the directory. Null otherwise.
+             */
+            fix_reason?: ("manager_not_listed" | "manager_cycle" | "deactivated" | "not_reported" | "no_manager" | "accountable_not_listed") | null;
+            /**
              * Has Photo
              * @description Whether a photo can exist for this person: directory sync is on, an identity provider that holds photos (Microsoft Entra ID or Google Workspace) reports them, and no check in the last 24 hours found none. False on an agent node and on anyone only an import or an admin edit knows, so ask for `/api/directory/people/{person}/photo` only when it is true.
              * @default false
              */
             has_photo: boolean;
+            /**
+             * Highlight Below
+             * @description With `highlight` or `unit`, how many matching nodes sit below this one at any depth, whether or not this answer includes them; 0 without either.
+             * @default 0
+             */
+            highlight_below: number;
+            /**
+             * Highlight Match
+             * @description With `highlight` or `unit`, this node matches; false without either.
+             * @default false
+             */
+            highlight_match: boolean;
             /**
              * Id
              * @description `person:<email>` or `agent:<id>`; stable across calls, and accepted as `root` or `focus`.
@@ -147171,6 +147200,14 @@ export interface operations {
                 include_agents?: boolean;
                 /** @description Without `root`, skip this many nodes at the top of the company; each answer holds at most 50 of them. */
                 roots_offset?: number;
+                /** @description Mark the nodes of one view and count them under every node: `my_unit` (people in your unit and below, as the people search counts them), `leads` (people someone reports to), `agents` (the agents you may see; places agents), `needs_fixing` (admins with admin rights active: directory problems an admin can fix). */
+                highlight?: ("my_unit" | "leads" | "agents" | "needs_fixing") | null;
+                /** @description A unit path with ` / ` between the levels: narrows `highlight` to that unit and below, or, without `highlight`, marks that unit's nodes. */
+                unit?: string;
+                /** @description Also include the path from the start to each match, 200 matches at a time in tree order. */
+                reveal?: boolean;
+                /** @description With `reveal`, skip this many matches. */
+                reveal_offset?: number;
             };
             header?: {
                 authorization?: string | null;

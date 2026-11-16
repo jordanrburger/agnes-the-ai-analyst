@@ -251,8 +251,26 @@ def _line_node(node: dict, focus_id: str | None) -> str:
     }.get(node.get("root_reason") or "")
     if reason:
         parts.append(reason)
+    fix = _FIX_REASONS.get(node.get("fix_reason") or "")
+    if fix:
+        parts.append(f"needs fixing: {fix}")
+    matching = node.get("highlight_below") or 0
+    if matching:
+        parts.append(f"{matching:,} matching below")
     marker = "> " if node.get("id") == focus_id else ""
+    if node.get("highlight_match"):
+        marker += "* "
     return marker + " · ".join(parts)
+
+
+_FIX_REASONS = {
+    "manager_not_listed": "manager not in the directory",
+    "manager_cycle": "manager loop",
+    "deactivated": "account deactivated",
+    "not_reported": "no longer reported by directory sync",
+    "no_manager": "no manager and nobody under them",
+    "accountable_not_listed": "accountable person not in the directory",
+}
 
 
 @directory_app.command("reporting-lines")
@@ -264,6 +282,16 @@ def reporting_lines(
     roots_offset: int = typer.Option(
         0, "--roots-offset", min=0, help="Skip this many people at the top of the company (50 are shown at a time)"
     ),
+    highlight: str | None = typer.Option(
+        None,
+        "--highlight",
+        help="Mark one view and count it under every line: my_unit, leads, agents or needs_fixing (admins)",
+    ),
+    unit: str | None = typer.Option(
+        None, "--unit", help="Narrow the view to one unit and below (levels joined with ' / '); alone, mark that unit"
+    ),
+    reveal: bool = typer.Option(False, "--reveal", help="Also open the line down to each match, 200 at a time"),
+    reveal_offset: int = typer.Option(0, "--reveal-offset", min=0, help="With --reveal, skip this many matches"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ) -> None:
     """Show who reports to whom, from the top of the company or one person.
@@ -282,6 +310,14 @@ def reporting_lines(
         params["include_agents"] = "true"
     if roots_offset:
         params["roots_offset"] = roots_offset
+    if highlight:
+        params["highlight"] = highlight
+    if unit:
+        params["unit"] = unit
+    if reveal:
+        params["reveal"] = "true"
+    if reveal_offset:
+        params["reveal_offset"] = reveal_offset
     resp = api_get("/api/directory/reporting-lines", params=params)
     if resp.status_code == 422 and root and focus:
         typer.echo(
@@ -304,6 +340,14 @@ def reporting_lines(
             typer.echo("  " * (node.get("level", 0) - top) + _line_node(node, body.get("focus_id")))
         shown = len(nodes)
         typer.echo(f"({shown:,} of {body.get('total', shown):,} shown)")
+        if highlight or unit:
+            matched = body.get("highlight_total") or 0
+            typer.echo(f"{matched:,} match{'' if matched == 1 else 'es'} (marked *)")
+            opened = body.get("highlight_revealed") or 0
+            if reveal and reveal_offset + opened < matched:
+                typer.echo(
+                    f"{matched - reveal_offset - opened:,} more to open: add --reveal-offset {reveal_offset + opened}"
+                )
         tops = body.get("roots_total") or 0
         after = min(tops, roots_offset + 50)
         if not root and after < tops:

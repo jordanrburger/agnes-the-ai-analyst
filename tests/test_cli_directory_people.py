@@ -108,3 +108,40 @@ def test_a_person_who_is_not_active_carries_a_label_in_every_view_and_json_keeps
     assert "No longer active" in _run(monkeypatch, "api_get", Reply(200, lines), ["reporting-lines"]).output
     raw = json.loads(_run(monkeypatch, "api_get", Reply(200, quiet), ["person", "--json"]).output)
     assert raw["status"] == "not_reported" and raw["not_reported_by"] == "Okta"
+
+
+def test_reporting_lines_passes_the_lens_and_marks_matches(monkeypatch):
+    body = {
+        "nodes": [
+            {"id": "person:a@x.com", "name": "Ann", "level": 0, "highlight_match": True, "highlight_below": 0},
+            {
+                "id": "person:b@x.com",
+                "name": "Bob",
+                "level": 1,
+                "highlight_match": False,
+                "highlight_below": 3,
+                "fix_reason": None,
+            },
+        ],
+        "total": 2,
+        "highlight_total": 4,
+        "highlight_revealed": 0,
+    }
+    sent: dict = {}
+
+    def fake(path, params=None, **kwargs):
+        sent.update(params or {})
+        return Reply(200, body)
+
+    monkeypatch.setattr("cli.commands.directory.api_get", fake)
+    args = ["reporting-lines", "--highlight", "leads", "--unit", "Eng / Platform", "--reveal", "--reveal-offset", "200"]
+    out = CliRunner().invoke(directory_app, args).output
+    assert sent["highlight"] == "leads"
+    assert sent["unit"] == "Eng / Platform"
+    assert sent["reveal"] == "true"
+    assert sent["reveal_offset"] == 200
+    assert "* Ann" in out
+    assert "3 matching below" in out
+    assert "4 match" in out
+    as_json = CliRunner().invoke(directory_app, [*args, "--json"]).output
+    assert json.loads(as_json)["nodes"][1]["highlight_below"] == 3
