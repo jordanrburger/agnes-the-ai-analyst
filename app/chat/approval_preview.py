@@ -161,6 +161,7 @@ PREVIEWED_ARGUMENTS: dict[str, frozenset[str]] = {
             "html",
             "markdown",
             "markdown_source",
+            "parts",
             "title",
             "note",
             "design_system",
@@ -794,6 +795,25 @@ def _version_dry_run(
     return (checked if isinstance(checked, dict) else None), list(dict.fromkeys(out))
 
 
+def _composed_payload(parts: dict, title: str | None, artifact: dict | None) -> tuple[dict, list[str]]:
+    from src.artifacts import composed as model
+    from src.artifacts.composed_publish import ComposedArtifacts, require_enabled
+    from src.artifacts.errors import ArtifactError
+    from src.artifacts.service import service
+
+    try:
+        require_enabled()
+        composed = ComposedArtifacts(service())
+        effective = title or (artifact or {}).get("title") or "Untitled artifact"
+        built = composed.build(composed.canonical(model.parse_parts(parts)), str(effective))
+    except ArtifactError as exc:
+        return {}, [_plain_refusal(exc.message)]
+    except Exception:
+        logger.debug("artifact approval preview: composed parts failed", exc_info=True)
+        return {}, ["the parts could not be checked — review them before allowing"]
+    return {"html": built.html, "markdown_source": built.markdown}, []
+
+
 def _inherited_bundle(base_row: dict | None) -> tuple[list[dict] | None, list[str]]:
     """The bundle a version published WITHOUT ``queries`` carries — its base
     version's, through the service's own :meth:`_inherited_queries` (the
@@ -1065,6 +1085,9 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
             return value if isinstance(value, str) else None
 
         payload = _artifact_content_payload(_str("html"), _str("markdown"), _str("markdown_source"))
+        composed_refusals: list[str] = []
+        if isinstance(args.get("parts"), dict):
+            payload, composed_refusals = _composed_payload(args["parts"], _str("title"), artifact)
         content = None
         fmt = None
         if payload.get("html"):
@@ -1123,7 +1146,7 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
             viewer=_viewer(user),
             artifact_id=str(artifact["id"]) if artifact else None,
         )
-        preview["refusals"] = list(dict.fromkeys(base_refusals + preview["refusals"]))
+        preview["refusals"] = list(dict.fromkeys(base_refusals + composed_refusals + preview["refusals"]))
         head_row = _head_version_row(str(artifact["id"]), head) if artifact else None
         explicit_title = args.get("title") if isinstance(args.get("title"), str) and args["title"].strip() else None
         if checked is not None:

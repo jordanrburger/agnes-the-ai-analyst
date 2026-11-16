@@ -350,6 +350,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "artifact_diff",
         "artifact_events",
         "artifact_outline",
+        "artifact_part_read",
         "artifact_facets",
         "artifact_follow_list",
         "artifact_recent",
