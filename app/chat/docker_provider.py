@@ -685,6 +685,8 @@ class DockerSandboxProvider:
         except SandboxRunnerError as exc:
             if exc.status_code == 503 and exc.detail == "sandbox_capacity_exceeded":
                 raise SandboxCapacityError("docker_max_total_sandboxes reached") from exc
+            if exc.status_code == 503 and exc.detail == "host_memory_capacity_exceeded":
+                raise SandboxCapacityError("host memory admission is full") from exc
             if exc.status_code == 503 and exc.detail == "sandbox_metadata_reachable":
                 raise RuntimeError(
                     "refusing to start a chat sandbox: the cloud metadata server stayed reachable from it "

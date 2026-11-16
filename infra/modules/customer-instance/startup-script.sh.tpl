@@ -156,6 +156,27 @@ agnes_auto_scheduler_mem_limit_gb() {
     echo 2
 }
 
+agnes_pg_sizing_basis_mb() {
+    local ram_mb="$1" limit="$2" digits unit limit_mb
+    if [ -z "$limit" ]; then
+        echo "$ram_mb"
+        return 0
+    fi
+    digits=$(printf '%s' "$limit" | tr -d 'a-zA-Z')
+    unit=$(printf '%s' "$limit" | tr -d '0-9' | tr 'A-Z' 'a-z' | cut -c1)
+    case "$unit" in
+        k) limit_mb=$(( digits / 1024 )) ;;
+        m) limit_mb="$digits" ;;
+        g) limit_mb=$(( digits * 1024 )) ;;
+        *) limit_mb=$(( digits / 1048576 )) ;;
+    esac
+    if [ "$limit_mb" -lt "$ram_mb" ]; then
+        echo "$limit_mb"
+    else
+        echo "$ram_mb"
+    fi
+}
+
 # Postgres tuning — MiB integers (the caller adds the MB/m unit suffix).
 agnes_pg_shared_buffers_mb() {
     local ram_mb="$1"
@@ -259,12 +280,13 @@ RESOLVED_EXTRACTION_WORKER_REPLICAS="${extraction_worker_replicas}"
 # further down. ALTER SYSTEM values set by hand on a running instance
 # (postgresql.auto.conf) take precedence over these -c flags — see
 # docs/DEPLOYMENT.md ("Sizing the Postgres side-car") for how to clear them.
-AGNES_PG_SHARED_BUFFERS="$(agnes_pg_shared_buffers_mb "$AGNES_TOTAL_MEM_MB")MB"
+AGNES_PG_BASIS_MB="$(agnes_pg_sizing_basis_mb "$AGNES_TOTAL_MEM_MB" "${postgres_mem_limit}")"
+AGNES_PG_SHARED_BUFFERS="$(agnes_pg_shared_buffers_mb "$AGNES_PG_BASIS_MB")MB"
 AGNES_PG_EFFECTIVE_CACHE_SIZE="$(agnes_pg_effective_cache_size_mb "$AGNES_TOTAL_MEM_MB")MB"
 AGNES_PG_WORK_MEM="$(agnes_pg_work_mem_mb "$AGNES_TOTAL_MEM_MB")MB"
-AGNES_PG_MAINTENANCE_WORK_MEM="$(agnes_pg_maintenance_work_mem_mb "$AGNES_TOTAL_MEM_MB")MB"
+AGNES_PG_MAINTENANCE_WORK_MEM="$(agnes_pg_maintenance_work_mem_mb "$AGNES_PG_BASIS_MB")MB"
 AGNES_PG_MAX_PARALLEL_WORKERS_PER_GATHER="$(agnes_pg_max_parallel_workers_per_gather "$AGNES_NPROC")"
-AGNES_PG_SHM_SIZE="$(agnes_pg_shm_size_mb "$AGNES_TOTAL_MEM_MB")m"
+AGNES_PG_SHM_SIZE="$(agnes_pg_shm_size_mb "$AGNES_PG_BASIS_MB")m"
 # Sized from the replica count, not RAM — see agnes_pg_max_connections above.
 AGNES_PG_MAX_CONNECTIONS="$(agnes_pg_max_connections "$RESOLVED_EXTRACTION_WORKER_REPLICAS")"
 AGNES_EXTRACTION_WORKER_PG_POOL_SIZE="$(agnes_pg_extraction_worker_pool_size)"

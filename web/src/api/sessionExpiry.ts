@@ -1,5 +1,6 @@
 import type { Middleware } from 'openapi-fetch'
 import { loginHref } from '../routeGate'
+import { noticeVersion } from './newVersion'
 
 type Leave = (href: string) => void
 
@@ -36,5 +37,6 @@ export async function sessionFetch(
     response,
     new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined)),
   )
+  noticeVersion(response)
   return response
 }
