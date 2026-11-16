@@ -131,7 +131,11 @@ analysts fed by `agnes.query` and `agnes.search_collection`, a compliance agent
 whose `switch` ends the run, a `rework` block with an `agent(...) or person(...)`
 hand-off and a borrowed reviewer agent (`owner:` binding), a `human` step,
 `jira.create_issue`, and `email.send` in the sender's name followed by
-`email.find_replies`. Use only the parts whose actions `workflow_dsl` lists.
+`email.find_replies`. It starts from a form naming the campaign, and the Slack
+hand-off, the Jira issue and the email each carry `dedupe_by:
+$run.input.campaign_id`: dedupe keys belong to the step, so starting a campaign
+again sends only what was not sent yet. Use only the parts whose actions
+`workflow_dsl` lists.
 `by` dedupes each item of the list it is given; it keys on the whole item, so
 it drops comments that are unchanged and treats an edited comment as new.
 

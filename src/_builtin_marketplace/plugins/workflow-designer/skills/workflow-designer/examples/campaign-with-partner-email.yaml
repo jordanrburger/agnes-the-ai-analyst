@@ -71,6 +71,7 @@ do:
                         call: slack.post_message
                         input: {channel: $bindings.channel, text: $draft.output.brief}
                         approval: agent($bindings.reviewer) or person($bindings.owner)
+                        dedupe_by: $run.input.campaign_id
             - branch_call:
                 human: $bindings.owner
                 task: "Call the branch and note what they answered about the campaign."
@@ -79,16 +80,22 @@ do:
                 call: jira.create_issue
                 input: {project: $bindings.tracker, summary: "Campaign follow-up", description: $branch_call.output.answer}
                 approval: none
+                dedupe_by: $run.input.campaign_id
             - mail:
                 call: email.send
                 input: {to: [$bindings.partner], subject: $draft.output.subject, body: $draft.output.body}
                 approval: [agent($bindings.cos), person($bindings.sender_person)]
                 dedupe_by: $run.input.campaign_id
-            - wait_for_reply:
-                human: $bindings.sender_person
-                task: "Has the partner replied? Check the mailbox, then answer."
-                output_schema: {checked: bool}
-            - replies:
-                call: email.find_replies
-                input: {send: $mail.output}
+            - reply_check:
+                switch:
+                  - when: $mail.output.message_id
+                    do:
+                      - wait_for_reply:
+                          human: $bindings.sender_person
+                          task: "Has the partner replied? Check the mailbox, then answer."
+                          output_schema: {checked: bool}
+                      - replies:
+                          call: email.find_replies
+                          input: {send: $mail.output}
+                  - default: end
         - default: end
