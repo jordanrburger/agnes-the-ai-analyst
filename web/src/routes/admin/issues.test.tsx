@@ -577,6 +577,7 @@ describe('AdminIssuesPage responder controls', () => {
     await toastShown('Moved #42 to Coordinators.')
     expect(posted.reassign).toEqual({ to: 'default', reason: 'misrouted', version: 3 })
     await within(panel).findByText('Team: Coordinators')
+    expect(within(panel).getByLabelText('Reason')).toHaveValue('')
     await within(rowOf('Export button does nothing')).findByText('Coordinators')
 
     await userEvent.click(within(panel).getByRole('button', { name: 'Resolve' }))

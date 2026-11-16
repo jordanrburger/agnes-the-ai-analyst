@@ -333,7 +333,7 @@ export function IssueResponderPanel({
   trackedNotice = false,
 }: IssueResponderPanelProps) {
   return (
-    <div className="tw:flex tw:flex-col tw:gap-6" key={detail.id}>
+    <div className="tw:flex tw:flex-col tw:gap-6" key={detail.id + ':' + triage.version}>
       <section className="tw:flex tw:flex-col tw:gap-3" id="iss-responder" style={PANEL}>
         <h3 className="tw:text-sm tw:font-semibold">Triage</h3>
         {triage.withdrawal ? <WithdrawalState withdrawal={triage.withdrawal} /> : null}
