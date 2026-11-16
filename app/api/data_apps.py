@@ -4530,26 +4530,24 @@ async def get_data_app_readiness(slug: str, request: Request, response: Response
     # Subdomain-mode poll: let THIS app's own origin read the answer.
     response.headers.update(_readiness_cors_headers(request, slug))
 
+    state, ready = await run_in_threadpool(settle_readiness, row)
+    return {"state": state, "ready": ready}
+
+
+def settle_readiness(row: dict) -> tuple[str, bool]:
     state = row["state"]
     ready = False
     if state in ("running", "deploying"):
         try:
-            # Offloaded like every other sidecar call: this endpoint is the
-            # one the holding page polls on a cadence, so a slow-to-answer
-            # runner would otherwise stall the loop once per poll, per waking
-            # app.
-            status = await run_in_threadpool(_runner().status, slug)
-            ready = bool(status.get("ready"))
+            ready = bool(_runner().status(row["slug"]).get("ready"))
         except (RunnerUnavailable, RunnerError):
             ready = False
-
     if state == "deploying" and ready:
         data_apps_repo().set_state(row["id"], "running")
         state = "running"
     if ready:
-        await run_in_threadpool(_finish_pending_deployment, row)
-
-    return {"state": state, "ready": ready}
+        _finish_pending_deployment(row)
+    return state, ready
 
 
 # Actions apps-runner may report through `record_runner_event` below — a
