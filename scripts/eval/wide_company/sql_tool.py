@@ -3,10 +3,13 @@ from __future__ import annotations
 import csv
 import io
 import sys
+from pathlib import Path
 from typing import Any
 
 import duckdb
 from mcp.server.mcpserver import MCPServer
+
+REPO_ROOT = str(Path(__file__).resolve().parents[3])
 
 SERVER_NAME = "data"
 TOOL_NAME = "query"
@@ -14,7 +17,11 @@ MAX_ROWS = 200
 
 
 def connect(path: str) -> duckdb.DuckDBPyConnection:
-    conn = duckdb.connect(path, read_only=True)
+    if REPO_ROOT not in sys.path:
+        sys.path.insert(0, REPO_ROOT)
+    from src.duckdb_conn import _open_duckdb
+
+    conn = _open_duckdb(path, read_only=True)
     conn.execute("SET enable_external_access = false")
     conn.execute("SET lock_configuration = true")
     return conn

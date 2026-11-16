@@ -198,7 +198,7 @@ def _layer_digest(lock: Lock) -> str:
 
 
 def _write_layer(lock: Lock, readable: frozenset[str], workspace: Path) -> int:
-    import duckdb
+    from src.duckdb_conn import _open_duckdb
 
     data = workspace / "data"
     data.mkdir()
@@ -208,7 +208,7 @@ def _write_layer(lock: Lock, readable: frozenset[str], workspace: Path) -> int:
         visible = visible_rows(table, readable)
         rows += len(visible)
         (data / f"{name}.csv").write_text(table_csv(visible, columns), encoding="utf-8")
-    conn = duckdb.connect(str(workspace / DATABASE_FILE))
+    conn = _open_duckdb(str(workspace / DATABASE_FILE))
     try:
         for path in sorted(data.glob("*.csv")):
             conn.execute(f"CREATE TABLE {path.stem} AS SELECT * FROM read_csv_auto(?, header = true)", [str(path)])
