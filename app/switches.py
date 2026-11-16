@@ -2252,7 +2252,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="memory_keep_quoted_evidence",
         purpose="rollout",
-        issue=4475,
+        issue=7601,
         introduced="2026-11-16",
         config_keys=("features", "memory_keep_quoted_evidence"),
         env_var="",
