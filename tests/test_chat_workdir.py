@@ -1192,6 +1192,32 @@ def test_session_marketplace_refresh_refuses_links_before_replacing_files(tmp_pa
         assert not list((session / ".claude").glob(".marketplace-*"))
 
 
+def test_session_marketplace_refresh_follows_the_configured_size_limit(tmp_path, monkeypatch):
+    from app.chat.session_context import refresh_session_marketplace
+
+    workspace = tmp_path / "workspace"
+    session = tmp_path / "session"
+    (workspace / ".claude/agnes-marketplace").mkdir(parents=True)
+    (session / ".claude").mkdir(parents=True)
+    big = b"x" * (17 * 1024 * 1024)
+    (workspace / ".claude/agnes-marketplace/knowledge.sqlite").write_bytes(big)
+    settings: dict[str, int] = {}
+    monkeypatch.setattr(
+        "app.instance_config.get_value",
+        lambda *keys, default=None: (
+            settings.get(keys[-1], default) if keys[:2] == ("chat", "marketplace_delivery") else default
+        ),
+    )
+    with pytest.raises(ValueError, match="max_file_bytes=16777216"):
+        refresh_session_marketplace(session, workspace)
+    assert not (session / ".claude/agnes-marketplace").exists()
+    assert not list((session / ".claude").glob(".marketplace-*"))
+
+    settings["max_file_bytes"] = 32 * 1024 * 1024
+    refresh_session_marketplace(session, workspace)
+    assert (session / ".claude/agnes-marketplace/knowledge.sqlite").read_bytes() == big
+
+
 @pytest.mark.parametrize("profile_name", [None, "agent-builder"])
 @pytest.mark.parametrize("reconcile_marketplace", [True, False])
 def test_agent_marketplace_delivery_uses_live_selected_scope(
