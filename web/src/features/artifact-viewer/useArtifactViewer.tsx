@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import type { ApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
 import {
+  AppLink,
   ArtifactFrame,
   AskAgnesButton,
   copyText,
