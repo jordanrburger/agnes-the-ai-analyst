@@ -207,7 +207,13 @@ def _span(document: str, scan: TextScan, index: int, span: str) -> _Match:
     return _Match(index, node, lead, start, stop)
 
 
-def outline(document: str, offset: int, limit: int) -> dict[str, Any]:
+def outline(document: str, cursor: str | None, limit: int) -> dict[str, Any]:
+    from app.cursor import decode_cursor, encode_cursor
+
+    try:
+        offset = decode_cursor(cursor)
+    except ValueError as exc:
+        raise ArtifactError("invalid_cursor", 400, "the cursor is not one this outline issued") from exc
     scan = _scan(document)
     digest = hashlib.sha256(document.encode("utf-8")).hexdigest()
     spans: list[dict[str, Any]] = []
@@ -228,12 +234,13 @@ def outline(document: str, offset: int, limit: int) -> dict[str, Any]:
             )
         total += 1
     after = offset + len(spans)
+    more = after < total
     return {
         "html_sha256": digest,
         "total_spans": total,
-        "offset": offset,
-        "spans": spans,
-        "next_offset": after if after < total else None,
+        "data": spans,
+        "has_more": more,
+        "next_cursor": encode_cursor(after) if more else None,
     }
 
 

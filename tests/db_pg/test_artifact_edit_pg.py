@@ -123,7 +123,7 @@ def test_the_route_publishes_only_the_text_change_and_is_gone_when_the_switch_is
     assert empty.status_code == 422
     spans = c.get(f"/api/artifacts/{aid}/versions/2/outline", headers=tok)
     assert spans.status_code == 200, spans.text
-    assert [span["text"] for span in spans.json()["spans"]] == ["Q3 revenue", "EMEA total: 4.3M"]
+    assert [span["text"] for span in spans.json()["data"]] == ["Q3 revenue", "EMEA total: 4.3M"]
     _switch(monkeypatch, on=False)
     off = c.post(url, json={"base_version": 2, "ops": EDIT, "idempotency_key": "route-3"}, headers=tok)
     assert off.status_code == 404
@@ -514,13 +514,17 @@ def test_paging_an_outline_charges_the_export_allowance_once_per_version(state_b
     c, tok = _env(state_backend, seeded_app_both, monkeypatch)
     aid = _create(c, tok)
 
-    pages = [
-        c.get(f"/api/artifacts/{aid}/versions/1/outline", params={"offset": n, "limit": 1}, headers=tok)
-        for n in range(2)
-    ]
+    url = f"/api/artifacts/{aid}/versions/1/outline"
+    first = c.get(url, params={"limit": 1}, headers=tok)
+    second = c.get(url, params={"limit": 1, "cursor": first.json()["next_cursor"]}, headers=tok)
+    junk = c.get(url, params={"limit": 1, "cursor": "not-a-cursor"}, headers=tok)
 
-    assert [page.status_code for page in pages] == [200, 200]
-    assert [span["text"] for page in pages for span in page.json()["spans"]] == ["Q3 revenue", "EMEA total: 4.1M"]
+    assert [first.status_code, second.status_code, junk.status_code] == [200, 200, 400]
+    assert (first.json()["has_more"], second.json()["has_more"], second.json()["next_cursor"]) == (True, False, None)
+    assert [span["text"] for page in (first, second) for span in page.json()["data"]] == [
+        "Q3 revenue",
+        "EMEA total: 4.1M",
+    ]
     charged = _one(
         "SELECT coalesce(sum(value), 0) FROM artifact_counters WHERE scope = 'exports' AND key LIKE :k", k=f"{aid}:%"
     )

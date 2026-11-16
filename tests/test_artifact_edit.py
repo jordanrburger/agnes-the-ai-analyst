@@ -164,7 +164,7 @@ def test_values_that_cannot_be_stored_or_ops_that_do_not_exist_are_refused_befor
 
 def test_outline_spans_edit_their_own_version_and_are_refused_on_another():
     document = "<html><head><title>T</title></head><body><h1> Q3 report </h1>\n<p>EMEA &amp; APAC</p></body></html>"
-    spans = outline(document, 0, 10)["spans"]
+    spans = outline(document, None, 10)["data"]
 
     edited = plan(document, None, [Replacement(new="Q4 report", span=spans[0]["id"])])
     stale = document.replace("Q3", "Q2")
