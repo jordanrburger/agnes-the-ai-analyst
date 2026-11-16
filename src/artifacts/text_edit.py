@@ -94,8 +94,10 @@ def validate(
         raise _invalid(f"An idempotency_key of 1 to {MAX_KEY_CHARS} characters is required")
     _storable(idempotency_key, "The idempotency_key")
     if note is not None:
-        if not isinstance(note, str):
-            raise _invalid("The note must be text")
+        from src.artifacts.service import MAX_NOTE_CHARS
+
+        if not isinstance(note, str) or len(note) > MAX_NOTE_CHARS:
+            raise _invalid(f"The note must be text of at most {MAX_NOTE_CHARS} characters")
         _storable(note, "The note")
     if isinstance(base_version, bool) or not isinstance(base_version, int) or base_version < 1:
         raise _invalid("base_version must be a version number from 1")
@@ -140,20 +142,23 @@ def _not_found(index: int, old: str, document: str, scan: TextScan) -> ArtifactE
             f"Replacement {index + 1}: the text runs across markup (a tag or a comment); "
             "a text edit changes the text of one element at a time"
         )
+        hint = "split it into one replacement per element, for example around bold or linked words"
     elif old in document or escape_text(old) in document:
         reason = "not_editable_here"
         message = (
             f"Replacement {index + 1}: the text appears only where a text edit cannot change it: in markup, "
             "an attribute, a script, a style, a comment, the page title, a form field, a template or an SVG"
         )
+        hint = "tell the person this text cannot be changed by a text edit"
     else:
         reason = "missing"
         message = f"Replacement {index + 1}: the text was not found on the page"
+        hint = "copy the text exactly as the page shows it, including spaces and punctuation"
     return ArtifactError(
         "text_not_found",
         409,
         message,
-        hint="copy the text exactly as the page shows it, including spaces and punctuation",
+        hint=hint,
         extra={"replacement": index, "reason": reason},
     )
 
