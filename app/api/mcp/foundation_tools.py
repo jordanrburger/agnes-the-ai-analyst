@@ -2271,6 +2271,7 @@ _FEATURE_GATED_TOOL_GROUPS: tuple[tuple[frozenset[str], str, str, str, bool], ..
         "AGNES_DATA_APPS_ENABLED",
         False,
     ),
+    (frozenset({"data_app_trash", "data_app_restore"}), "features", "data_app_trash_enabled", "", False),
     (frozenset({"admin_data_app_scaling_decisions"}), "features", "data_app_autoscaling_enabled", "", False),
     (
         ARTIFACT_TOOL_NAMES | PERSONAL_ARTIFACT_AGENT_TOOL_NAMES,
