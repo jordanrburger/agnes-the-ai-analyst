@@ -2347,9 +2347,11 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "When session analysis reads a conversation again at the same signals prompt and the same point, for "
-            "example after a facet prompt change re-extracts it, the lessons already captured are kept as they "
-            "are: proposal evidence and what the improvement loop already used do not change. Personal notes are "
+            "When session analysis reads a chat conversation again at the same signals prompt and the same point, "
+            "for example after a facet prompt change re-extracts it, the lessons already captured are kept as they "
+            "are: proposal evidence and what the improvement loop already used do not change. Uploaded and "
+            "telemetry sessions, whose content can change without their end moving, are captured again as "
+            "before. Personal notes are "
             "still proposed from the re-read, and capture on request still replaces the lessons. Needs "
             "`corporate_memory_v2` on. Off: the re-read replaces the lessons, proposal evidence keeps the old "
             "wording and lessons already used come back unused, as before."

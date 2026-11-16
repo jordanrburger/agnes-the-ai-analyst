@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from src.corporate_memory.scope import MemoryReader
-from src.corporate_memory.usage import ANALYST_SOURCE
+from src.corporate_memory.usage import ANALYST_SOURCE, CHAT_SOURCE
 
 import logging
 import time
@@ -430,6 +430,8 @@ def capture_signals(
 def _keeps_unchanged_capture(repo: Any, record: ConversationRecord, prompt_version: int) -> bool:
     config = get_memory_config()
     if not (config and config.get("keep_unchanged_capture")) or record.conversation_end is None:
+        return False
+    if record.source != CHAT_SOURCE:
         return False
     return bool(
         repo.captured_at_end(

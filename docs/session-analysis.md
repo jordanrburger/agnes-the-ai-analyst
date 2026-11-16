@@ -1093,10 +1093,13 @@ captures it again at the same end and version, which replaces the stored signals
 without settling the evidence they backed, so proposals keep evidence whose
 wording no stored signal holds and used lessons come back unused. With
 `memory_keep_unchanged_capture` (`corporate_memory_v2.keep_unchanged_capture`)
-on, a capture that is not an explicit recapture keeps the stored signals of a
+on, a capture of a chat conversation that is not an explicit recapture keeps the
+stored signals of a
 completed capture at the same end and version: nothing is replaced, and the
 signal pass is not called unless personal capture applies to the conversation,
-whose notes are still proposed. Personal notes already written are not written twice. It answers
+whose notes are still proposed. An analyst session is captured again as before,
+because late telemetry turns or a richer upload change its content without moving
+its end. Personal notes already written are not written twice. It answers
 with the capture status and how many memory signals the stored row held, never
 content: `stored`; `unchanged` when nothing was written, because the capture failed
 or ran out of time and the stored set was kept (a finished capture is never marked
