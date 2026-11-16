@@ -1230,7 +1230,11 @@ class ArtifactsService:
         ctx.take_version()
         with self.repo.engine.begin() as conn:
             ctx.fence(conn)
-            number = self.repo.claim_version_number(conn, artifact_id, int(imported.original_number))
+            number = (
+                self.repo.claim_version_number(conn, artifact_id, int(imported.original_number))
+                if imported.keep_number
+                else self.repo.allocate_version_number(conn, artifact_id)
+            )
             prefix = f"artifacts/{artifact_id}/v{number}/{uuid4().hex}"
             html_key = f"{prefix}/index.html"
             source_key = f"{prefix}/{source_name}" if source_name else None

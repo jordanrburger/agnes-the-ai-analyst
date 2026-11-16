@@ -891,6 +891,58 @@ def test_a_resumed_import_keeps_the_source_number_under_a_fresh_key_and_every_li
     assert stale_key not in fake_store.objects
 
 
+def test_an_import_resumed_from_a_renumbered_start_keeps_renumbering_without_a_collision(
+    state_backend, seeded_app_both, monkeypatch, fake_store
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    from src.artifacts.service import ArtifactsService
+    from src.repositories.artifacts_pg import ArtifactsPgRepository
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid = c.post("/api/artifacts", json={"markdown": "# One"}, headers=tok).json()["id"]
+    two = c.post(f"/api/artifacts/{aid}/versions", json={"markdown": "# Two", "base_version": 1}, headers=tok)
+    assert two.status_code == 201, two.text
+    assert c.post(f"/api/artifacts/{aid}/comments", json={"body": "On two", "version": 2}, headers=tok).status_code == 201
+    new = _post(c, tok, _export(c, tok, aid)).json()["artifact_id"]
+    svc = _service()
+    with svc.repo.engine.begin() as conn:
+        svc.repo.allocate_version_number(conn, new)
+    real_write = ArtifactsService._write_version
+    real_claim = ArtifactsPgRepository.claim_version_number
+    state = {"old_code": True, "writes": 0}
+
+    def old_claim(self, conn, artifact_id, number):
+        if state["old_code"]:
+            return self.allocate_version_number(conn, artifact_id)
+        return real_claim(self, conn, artifact_id, number)
+
+    def crash_after_the_first(self, **kwargs):
+        if state["old_code"] and kwargs.get("import_ctx") is not None:
+            state["writes"] += 1
+            if state["writes"] == 2:
+                raise ImportAborted("lease_lost", "lost")
+        return real_write(self, **kwargs)
+
+    monkeypatch.setattr(ArtifactsPgRepository, "claim_version_number", old_claim)
+    monkeypatch.setattr(ArtifactsService, "_write_version", crash_after_the_first)
+    assert _run(new)["status"] == "abandoned"
+    assert _one("SELECT import_progress -> 'versions' FROM artifacts WHERE id = :id", id=new) == {"1": 2}
+    state["old_code"] = False
+    _sql("UPDATE artifacts SET import_lease_until = now() - interval '1 minute' WHERE id = :id", id=new)
+
+    assert _run(new)["status"] == "complete"
+    rows = _sql(
+        "SELECT number, base_version, imported_original_id FROM artifact_versions WHERE artifact_id = :id", id=new
+    )
+    assert sorted((r["imported_original_id"], r["number"], r["base_version"]) for r in rows) == [
+        ("1", 2, None),
+        ("2", 3, 2),
+    ]
+    assert _one("SELECT head_version FROM artifacts WHERE id = :id", id=new) == 3
+    assert _one("SELECT version_number FROM artifact_comment_threads WHERE artifact_id = :id", id=new) == 3
+
+
 def test_the_deletion_outbox_never_removes_an_object_a_live_row_references(
     state_backend, seeded_app_both, monkeypatch, fake_store
 ):

@@ -8930,7 +8930,9 @@ only.
   request model, settings payload or CLI flag). The stored sha256 must equal the manifest's.
   Versions keep their source numbers, gaps included, so `/v/<n>` links and references
   stay valid; the version counter moves past the highest one, and an archive version
-  number above 999999 is refused as `422 archive_invalid`. Page revisions get new
+  number above 999999 is refused as `422 archive_invalid`. An import whose recorded progress
+  already maps a version to another number (one started by an older release) keeps
+  numbering its remaining versions in order, so a resume never collides. Page revisions get new
   numbers per Page in original order, and their comment and decision references and Page
   heads are remapped. A reference to a version the source had
   deleted is listed in the report (`dropped_references`); a comment that pointed at one is

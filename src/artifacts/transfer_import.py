@@ -1043,6 +1043,7 @@ class _Replay:
         return self.reader.read(version.files.queries, text=True)
 
     def versions(self) -> None:
+        keep_numbers = all(source == written for source, written in self.vmap.items())
         for version in sorted(self.manifest.home_revisions(), key=lambda v: v.number):
             if version.number in self.vmap:
                 continue
@@ -1061,6 +1062,7 @@ class _Replay:
                 created_at=_claim_time(version.finalized_at or version.reserved_at, version.provenance),
                 summary_source=version.summary_source if version.summary_source in SUMMARY_SOURCES else None,
                 queries_evidence=evidence,
+                keep_number=keep_numbers,
             )
             written = self.svc._write_version(
                 artifact_id=self.artifact_id,
