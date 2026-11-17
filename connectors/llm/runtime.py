@@ -132,11 +132,11 @@ def _anthropic_model(model: str, client: Any) -> Any:
     return AnthropicModel(model, provider=AnthropicProvider(anthropic_client=client))
 
 
-def _google_model(model: str, client: Any) -> Any:
+def _google_model(model: str, client: Any, settings: Any = None) -> Any:
     from pydantic_ai.models.google import GoogleModel
     from pydantic_ai.providers.google import GoogleProvider
 
-    return GoogleModel(model, provider=GoogleProvider(client=client))
+    return GoogleModel(model, provider=GoogleProvider(client=client), settings=settings)
 
 
 def _build_anthropic(spec: ModelSpec, timeout: float | None) -> Any:
@@ -157,7 +157,7 @@ def _build_anthropic(spec: ModelSpec, timeout: float | None) -> Any:
 
 
 def _build_vertex(spec: ModelSpec, timeout: float | None) -> Any:
-    from .vertex_provider import MULTI_REGIONS, vertex_api_base, vertex_region_for_model
+    from .vertex_provider import create_async_vertex_client, vertex_region_for_model
 
     if spec.vertex is None or not all(spec.vertex):
         raise ValueError("The vertex provider needs a project_id and a region")
@@ -169,13 +169,10 @@ def _build_vertex(spec: ModelSpec, timeout: float | None) -> Any:
         gemini_client = genai.Client(
             vertexai=True, project=project_id, location=region, http_options=_google_http_options(timeout)
         )
-        return _google_model(spec.model, gemini_client)
-    import anthropic
+        from src.llm_vertex_labels import google_model_settings
 
-    options = _client_options(timeout)
-    if region.strip().lower() in MULTI_REGIONS:
-        options["base_url"] = f"{vertex_api_base(region)}/v1"
-    claude_client = anthropic.AsyncAnthropicVertex(project_id=project_id, region=region, **options)
+        return _google_model(spec.model, gemini_client, settings=google_model_settings())
+    claude_client = create_async_vertex_client(project_id=project_id, region=region, **_client_options(timeout))
     return _anthropic_model(spec.wire_model, claude_client)
 
 

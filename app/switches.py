@@ -6808,6 +6808,28 @@ SWITCHES: tuple[Switch, ...] = (
             "every request."
         ),
     ),
+    Switch(
+        name="vertex_request_labels",
+        purpose="rollout",
+        issue=7621,
+        introduced="2026-11-17",
+        config_keys=("features", "vertex_request_labels"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="operations",
+        editable=True,
+        description=(
+            "Vertex billing labels: every Claude call to Vertex AI, from the chat broker and from server-side "
+            "clients, carries the X-Vertex-AI-Labels header with agnes_instance (product_events.instance_slug, "
+            "else the public URL host) and agnes_workload, plus the static labels in ai.vertex.request_labels, "
+            "and Gemini calls on Vertex carry the same labels in the request body, so the Cloud Billing export "
+            "splits one Vertex project's spend per instance. A label that breaks Vertex's rules is cleaned or "
+            "dropped, never sent. Off: Vertex requests go out exactly as before. The broker drops a sandbox's "
+            "own X-Vertex-AI-Labels header either way. Read on every call."
+        ),
+    ),
 )
 
 _BY_NAME: dict[str, Switch] = {s.name: s for s in SWITCHES}

@@ -253,7 +253,7 @@ requires-dist = [
     { name = "aiohttp", marker = "extra == 'dev'", specifier = ">=3.14.4" },
     { name = "aiohttp", marker = "extra == 'slack-socket'", specifier = ">=3.14.4" },
     { name = "alembic", marker = "extra == 'server'", specifier = ">=1.13" },
-    { name = "anthropic", extras = ["vertex"], specifier = ">=1.12.1,<3" },
+    { name = "anthropic", extras = ["vertex"], specifier = ">=2.3.0,<3" },
     { name = "argon2-cffi", marker = "extra == 'server'", specifier = ">=23.1.0" },
     { name = "authlib", marker = "extra == 'server'", specifier = ">=1.6.12" },
     { name = "beautifulsoup4", marker = "extra == 'dev'", specifier = ">=4.12" },
@@ -363,7 +363,7 @@ provides-extras = ["server", "embeddings", "session-analysis", "docling", "slack
 [package.metadata.requires-dev]
 dev = [
     { name = "aiohttp", specifier = ">=3.14.4" },
-    { name = "anthropic", extras = ["vertex"], specifier = ">=1.12.1,<3" },
+    { name = "anthropic", extras = ["vertex"], specifier = ">=2.3.0,<3" },
     { name = "boto3", specifier = ">=1.34" },
     { name = "faker", specifier = ">=24.0.0" },
     { name = "fakeredis", specifier = ">=2.20" },

@@ -176,7 +176,14 @@ def resolve_vertex_settings(vertex_cfg: dict | None) -> tuple[str, str]:
     return project_id, region
 
 
-def create_vertex_client(*, project_id: str, region: str, timeout: float | None = None):
+def _vertex_client_kwargs(project_id: str, region: str, options: dict[str, Any], middleware: Any) -> dict[str, Any]:
+    kwargs: dict[str, Any] = {**options, "project_id": project_id, "region": region, "middleware": [middleware]}
+    if (region or "").strip().lower() in MULTI_REGIONS:
+        kwargs["base_url"] = f"{vertex_api_base(region)}/v1"
+    return kwargs
+
+
+def create_vertex_client(*, project_id: str, region: str, timeout: float | None = None, max_retries: int | None = None):
     """Raw ``anthropic.AnthropicVertex`` client for non-extractor call-sites
 
     (auto-title, vision OCR, readiness probes). Credentials come from
@@ -184,15 +191,22 @@ def create_vertex_client(*, project_id: str, region: str, timeout: float | None 
     """
     import anthropic  # deferred — see module __getattr__
 
-    kwargs: dict[str, Any] = {"project_id": project_id, "region": region}
+    options: dict[str, Any] = {}
     if timeout is not None:
-        kwargs["timeout"] = timeout
-    # The pinned SDK builds the `.rep` host for `us` but not for `eu`, where it
-    # still composes `eu-aiplatform.googleapis.com`. Pin both from one place
-    # rather than rely on which multi-regions a given SDK version knows.
-    if (region or "").strip().lower() in MULTI_REGIONS:
-        kwargs["base_url"] = f"{vertex_api_base(region)}/v1"
-    return anthropic.AnthropicVertex(**kwargs)
+        options["timeout"] = timeout
+    if max_retries is not None:
+        options["max_retries"] = max_retries
+    from src.llm_vertex_labels import sync_middleware
+
+    return anthropic.AnthropicVertex(**_vertex_client_kwargs(project_id, region, options, sync_middleware))
+
+
+def create_async_vertex_client(*, project_id: str, region: str, **options: Any):
+    import anthropic
+
+    from src.llm_vertex_labels import async_middleware
+
+    return anthropic.AsyncAnthropicVertex(**_vertex_client_kwargs(project_id, region, options, async_middleware))
 
 
 def _is_google_auth_error(exc: BaseException) -> bool:

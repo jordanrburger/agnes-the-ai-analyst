@@ -1043,6 +1043,50 @@ intents; pruning physical call records leaves their intents available to identif
 incomplete accounting. Exports preserve known transcript usage and mark missing
 cost evidence as partial or unavailable instead of replacing it with zero.
 
+### Vertex billing labels
+
+The ledger prices calls from token counts; Google's own bill is the other half.
+With the `vertex_request_labels` switch on, every Claude call an instance
+sends to Vertex AI carries the `X-Vertex-AI-Labels` header (base64 of a JSON
+object, the only form Vertex accepts for Anthropic models on `rawPredict` and
+`streamRawPredict`; a `labels` field in the body is rejected), and every
+Gemini call through `genai.Client(vertexai=True)` carries the same labels in
+the request body. Vertex copies them into the `labels` column of the Cloud
+Billing export, so one Vertex project shared by several instances can still be
+split per instance:
+
+| Label | Value |
+|---|---|
+| `agnes_instance` | `product_events.instance_slug`, else the host of the public URL; `ai.vertex.request_labels.agnes_instance` replaces it |
+| `agnes_workload` | the workload of the bound `LlmCallContext` (`chat`, `extraction`, `ocr`, ...); left out when none is bound |
+| anything in `ai.vertex.request_labels` | the static value set there |
+
+`src/llm_vertex_labels.py` builds the labels and holds every key and value to
+Vertex's rules (lowercase ASCII letters, digits, `_` and `-`, at most 63
+characters, a key starting with a letter, at most 32 labels): a character
+outside them becomes `-` (`_` in a key), and a label left with no valid key or
+value is dropped, because Vertex answers an invalid header with a 400 that
+would fail the call. The switch and the map are read on every call, so turning
+labels on or changing a value needs no restart. The broker drops a header of
+that name sent by a sandbox whether or not the switch is on, so a label always
+comes from the instance.
+
+Google allows each label key at most 1,000 distinct values over the billing
+account's lifetime, which is why no label carries a user, session, agent or
+turn id; those stay in `llm_calls`. Provisioned Throughput and batch
+predictions ignore labels.
+
+Calls that stay unlabelled: the OpenAI-compatible Vertex endpoint
+(`.../endpoints/openapi`, used for non-Claude chat models on a named Vertex
+provider through `app/api/broker_openai.py`), for which Google documents no
+label support, and anything not on Vertex.
+
+`tests/test_llm_vertex_labels.py` refuses a new `AnthropicVertex` /
+`AsyncAnthropicVertex` construction, a Vertex URL helper or a
+`vertexai=True` client outside the labelled call sites; a new Claude client is
+built with `connectors.llm.vertex_provider.create_vertex_client` or
+`create_async_vertex_client`, which attach the label middleware.
+
 ## Web journey metrics — client-measured, no content, no user id
 
 Phase 1 of #2951: the browser measures four web-chat journeys and posts

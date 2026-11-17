@@ -32,10 +32,12 @@ def build_messages_client(
     if max_retries is not None:
         options["max_retries"] = max_retries
     if credentials.vertex is not None:
-        from connectors.llm.vertex_provider import to_vertex_model_id, vertex_region_for_model
+        from connectors.llm.vertex_provider import create_vertex_client, to_vertex_model_id, vertex_region_for_model
 
         region = vertex_region_for_model(model, credentials.vertex[1])
-        vertex_client = anthropic.AnthropicVertex(project_id=credentials.vertex[0], region=region, **options)
+        vertex_client = create_vertex_client(
+            project_id=credentials.vertex[0], region=region, timeout=timeout, max_retries=max_retries
+        )
         return vertex_client, to_vertex_model_id(model)
     if credentials.auth_token:
         token_client = anthropic.Anthropic(
