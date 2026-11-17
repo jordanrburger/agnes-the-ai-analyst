@@ -20,6 +20,16 @@ import { PanelCard } from './PanelCard'
 const allowedOn = (at: string | null | undefined) =>
   at ? `Allowed ${shortDate(new Date(at))} by you` : 'Allowed by you'
 
+const withOwner = (text: string, owner: string | null | undefined) => {
+  const meta = ownerMeta(owner)
+  return meta ? `${meta} · ${text}` : text
+}
+
+const ownedName = (name: string, owner: string | null | undefined) => {
+  const meta = ownerMeta(owner)
+  return meta ? `${name} (${meta})` : name
+}
+
 export function HandsOffToCard({
   api,
   agentId,
@@ -100,9 +110,8 @@ export function HandsOffToCard({
               <ListRow
                 key={request.handoff_id}
                 mark={<AgentAvatar seed={request.to_agent_id} size={24} state="attention" />}
-                title={`Wants to hand off to ${request.to_agent}`}
+                title={`Wants to hand off to ${ownedName(request.to_agent, request.to_agent_owner)}`}
                 sub={request.goal}
-                meta={ownerMeta(request.to_agent_owner)}
                 clamp={2}
                 interactive={false}
                 action={
@@ -137,8 +146,7 @@ export function HandsOffToCard({
                   key={pair.to_agent_id}
                   mark={<AgentAvatar seed={pair.to_agent_id} size={24} />}
                   title={pair.to_agent}
-                  sub={allowedOn(pair.allowed_at)}
-                  meta={ownerMeta(pair.to_agent_owner)}
+                  sub={withOwner(allowedOn(pair.allowed_at), pair.to_agent_owner)}
                   interactive={false}
                   action={
                     <IconButton
