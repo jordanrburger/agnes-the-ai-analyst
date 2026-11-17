@@ -212,7 +212,8 @@ once seen, more load only repeats it.
 `otlp_ingest.py` measures the session telemetry receiver (`POST /api/otlp/v1/logs` and
 `/traces`) the way Claude Code's OpenTelemetry exporter loads it: OTLP http/protobuf
 bodies that take the real ingest path and land as sessions. Only ever against a
-disposable test instance; the script refuses any host other than `localhost`
+disposable test instance; `--base-url` must be an origin only (no path, query or
+credentials); the script refuses any host other than `localhost`
 unless `--i-know-this-is-not-production` is given,
 requires `--allow-host` to equal the target host, and waits 5 s after printing the
 target.
@@ -279,7 +280,8 @@ underscores); the command line wins.
   and `interaction` spans, with increasing `event.sequence` and timestamps, the
   resource and scope names of a captured Claude Code export, `X-Agnes-Folder`, and
   tool ids shared between a session's logs and traces as the real exporter sends
-  them. Body size and records per batch are log-normal from
+  them (at most `--max-untraced-tools` per virtual user wait for their trace; the
+  run row counts what overflowed). Body size and records per batch are log-normal from
   `--body-median-bytes`/`--body-p95-bytes` and `--records-median`/`--records-p95`;
   the defaults are a guess from captured fixtures, so set them from production
   before reading a ceiling off the result. `--gzip` is off by default, as the
@@ -290,11 +292,16 @@ underscores); the command line wins.
   rate; an attempt counts in the window it was sent in, its answer in the window it
   arrived in; empty windows are written too, windows after the last step are
   `phase: drain`, and the last window carries its real length), then a `run` row and
-  one `step_summary` row per step; the same per-step table is printed. The exit code
-  is `2` when a step's share of `429`/`503` answers exceeds `--max-refused-share`.
-  Ctrl-C (or SIGTERM) stops new arrivals, cancels open requests and counts their
-  batches as `interrupted`, writes the windows and summaries with `interrupted: true`,
-  and exits `130`.
+  one `step_summary` row per step; the same per-step table is printed. Window
+  latencies are exact; step latencies come from 1 % log buckets, so a step
+  percentile is the bucket's upper bound, at most 1 % above the true value
+  (`latency_ms.exact` says which). Each step runs for its full configured length,
+  even when its last arrival comes earlier. The exit code is `3` when the run is not
+  a measurement (any `4xx` other than `429`, or a client-side error such as a bad
+  token), and otherwise `2` when a step's share of `429`/`503` answers exceeds
+  `--max-refused-share`. Ctrl-C (or SIGTERM) stops new arrivals, cancels open
+  requests and counts their batches as `interrupted`, writes the remaining windows,
+  then the run and step-summary rows with `interrupted: true`, and exits `130`.
 - **Server side.** `GET /api/admin/telemetry/health` and
   `GET /api/admin/telemetry/ingest` show what landed and what waits in the inbox;
   requests carry the user agent `agnes-otlp-loadgen/1` (`--user-agent`), so access
