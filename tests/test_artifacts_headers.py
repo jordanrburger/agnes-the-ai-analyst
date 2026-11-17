@@ -584,7 +584,12 @@ def test_ask_helper_script_is_allowlisted(reader_client):
     assert "ask-select" in response.text
 
 
-def test_a_missing_design_system_stylesheet_falls_back_instead_of_404(reader_client):
+def test_a_missing_design_system_stylesheet_falls_back_instead_of_404(reader_client, monkeypatch):
+    class _NoDesignSystems:
+        def get(self, ref):
+            return None
+
+    monkeypatch.setattr("src.repositories.design_systems_repo", lambda: _NoDesignSystems())
     response = reader_client.get("/ds/ds_not_on_this_instance/css?v=2")
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/css")
