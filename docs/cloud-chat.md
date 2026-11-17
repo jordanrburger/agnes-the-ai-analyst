@@ -3175,7 +3175,23 @@ limits. Metadata search does not grant permission to invoke its results.
 Cold resume refreshes the catalog rather than trusting workspace schemas.
 The transport has one owned lifetime and closes before Stop or retirement
 can report a settled final boundary. Ordinary executors and configurations
-without foundation HTTP retain their existing MCP setup.
+without foundation HTTP retain their existing MCP setup. The fixed executor
+keeps every other MCP server the session is configured with, such as the
+computer's `browser` server, as a direct MCP server, because foundation does
+not reach those.
+
+The Copilot gate (`CopilotBridge.pre_tool` in `app/chat/copilot_runtime.py`)
+recognises the MCP servers the session was configured with
+(`CopilotBridge.known_servers()`: the servers handed to the SDK session, plus
+`agnes-foundation` while its tools are reached lazily), not a fixed list. A
+tool of any other server is denied with "Tool is not authorized for this
+session". A recognised tool takes the same `ApprovalGate.check` decision as on
+the Claude Agent SDK harness, so the `browser` server's read tools run without
+a card and its other tools ask for approval. The SDK reports a tool as
+`<server>-<tool>`; the longest configured server name wins, and the call must
+still pair with an execution the SDK attributed to that same server, so a
+misread name is denied as unpaired. The Claude-only in-process servers
+(`agnes-delegation`, `agnes-wallet`) are not configured for Copilot sessions.
 
 The packaged core definitions are checked with
 `python3 scripts/generate_copilot_core_tools.py --root . --output app/chat/copilot_core_tools.json --check`. Generation runs

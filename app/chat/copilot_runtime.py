@@ -10,7 +10,7 @@ import signal
 import sys
 import time
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from contextlib import AsyncExitStack, suppress
 from pathlib import Path
 from typing import Any
@@ -36,7 +36,7 @@ _PAIRING_WAIT_SECONDS = 2.0
 _DEFAULT_BACKGROUND_FRACTION = 0.8
 _MAX_QUESTIONS = 4
 _MAX_QUESTION_OPTIONS = 4
-_SERVERS = ("agnes-foundation", "agnes")
+_AGNES_SERVERS = ("agnes-foundation", "agnes")
 _ROUTING_TOOL = "request_model_tier"
 _ROUTING_TIERS = {"light": 0, "standard": 1, "heavy": 2}
 _ROUTING_REASONS = frozenset({"routine", "analysis", "reasoning", "verification", "recovery"})
@@ -76,17 +76,20 @@ _BUDGET_REFUSAL_MESSAGES = {
 }
 
 
-def canonical_tool(name: str, server: str | None = None, tool: str | None = None) -> str | None:
+def canonical_tool(
+    name: str, server: str | None = None, tool: str | None = None, *, servers: Iterable[str] = ()
+) -> str | None:
+    known = frozenset(servers)
     if server is not None:
-        if server in _SERVERS and tool and re.fullmatch(r"[A-Za-z0-9_-]+", tool):
+        if server in known and tool and re.fullmatch(r"[A-Za-z0-9_-]+", tool):
             return f"mcp__{server}__{tool}"
         return None
     if name in _NATIVE_TOOLS:
         return _NATIVE_TOOLS[name]
-    for source in _SERVERS:
+    for source in sorted(known, key=len, reverse=True):
         for prefix in (f"mcp__{source}__", f"{source}-"):
             if name.startswith(prefix):
-                return canonical_tool("", source, name[len(prefix) :])
+                return canonical_tool("", source, name[len(prefix) :], servers=known)
     return None
 
 
@@ -418,6 +421,7 @@ class CopilotBridge:
         self.model = ""
         self.wire = _ANTHROPIC_WIRE
         self.effort = ""
+        self.mcp_servers: frozenset[str] = frozenset()
         self.tools: dict[str, str] = {}
         self.completed_tools: set[str] = set()
         self.call_inputs: dict[str, str] = {}
@@ -456,6 +460,9 @@ class CopilotBridge:
         from app.chat import runner
 
         return runner._agnes_mcp_servers()
+
+    def known_servers(self) -> frozenset[str]:
+        return self.mcp_servers | ({"agnes-foundation"} if self.lazy_tools is not None else frozenset())
 
     def action_mode(self) -> bool:
         from app.chat import runner
@@ -636,7 +643,7 @@ class CopilotBridge:
             root = root and not data.get("agentId") and not data.get("parentAgentId")
             root = root and self.native_session_id is not None and data.get("sessionId") == self.native_session_id
             return {"permissionDecision": "allow" if self.routing_active() and root else "deny"}
-        name = canonical_tool(str(data.get("toolName", "")))
+        name = canonical_tool(str(data.get("toolName", "")), servers=self.known_servers())
         if name in {"BackgroundRun", "BackgroundRunUpdate"}:
             root = isinstance(context, dict) and context.get("agent_id", context.get("agentId")) is None
             if (
@@ -1175,7 +1182,12 @@ class CopilotBridge:
         if kind == "tool.execution_start":
             tool_id = data.get("toolCallId", "")
             name = (
-                canonical_tool(data.get("toolName", ""), data.get("mcpServerName"), data.get("mcpToolName"))
+                canonical_tool(
+                    data.get("toolName", ""),
+                    data.get("mcpServerName"),
+                    data.get("mcpToolName"),
+                    servers=self.known_servers(),
+                )
                 or "unauthorized_tool"
             )
             self.tools[tool_id] = name
@@ -1565,8 +1577,11 @@ def _session_options(
         bridge.lazy_tools.base_tools = list(options["tools"])
         options["tools"] = bridge.lazy_tools.definitions()
         options["available_tools"] = ["custom:*", "builtin:skill"]
-        options["mcp_servers"] = {}
+        options["mcp_servers"] = {name: config for name, config in servers.items() if name not in _AGNES_SERVERS}
+        if options["mcp_servers"]:
+            options["available_tools"].append("mcp:*")
         options["tool_search"] = {"enabled": False}
+    bridge.mcp_servers = frozenset(options["mcp_servers"])
     prompt = [
         runner._NEXT_ACTIONS_CONTRACT,
         (

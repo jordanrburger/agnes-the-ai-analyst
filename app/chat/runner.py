@@ -608,7 +608,11 @@ _PROFILE_KEY_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _LOGINS_EXTENSION_SOURCE = "/usr/local/lib/agnes-vault-extension"
 _LOGINS_EXTENSION_DIR = ".agnes-vault-extension"
 _LOGINS_BROWSER_CONFIG = ".agnes-browser-config.json"
-_BROWSER_EXECUTABLE_GLOBS = ("chromium-*/chrome-linux64/chrome", "chromium-*/chrome-linux/chrome")
+_BROWSER_EXECUTABLE_GLOBS = (
+    "chromium-*/chrome-linux64/chrome",
+    "chromium-*/chrome-linux-arm64/chrome",
+    "chromium-*/chrome-linux/chrome",
+)
 _BROWSER_MCP_COMMANDS = ("playwright-mcp", "mcp-server-playwright")
 _READ_ONLY_BROWSER_MCP_TOOLS = frozenset(
     {
