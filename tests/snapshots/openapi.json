@@ -6570,6 +6570,17 @@
             "title": "From Agent",
             "type": "string"
           },
+          "other_owner": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Other Owner"
+          },
           "state": {
             "title": "State",
             "type": "string"
@@ -70764,6 +70775,24 @@
         "title": "HandoffBody",
         "type": "object"
       },
+      "HandoffCandidateOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "HandoffCandidateOut",
+        "type": "object"
+      },
       "HandoffListOut": {
         "properties": {
           "data": {
@@ -70820,6 +70849,169 @@
           "message"
         ],
         "title": "HandoffOut",
+        "type": "object"
+      },
+      "HandoffPairOut": {
+        "properties": {
+          "allowed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allowed At"
+          },
+          "from_agent": {
+            "title": "From Agent",
+            "type": "string"
+          },
+          "from_agent_id": {
+            "title": "From Agent Id",
+            "type": "string"
+          },
+          "to_agent": {
+            "title": "To Agent",
+            "type": "string"
+          },
+          "to_agent_id": {
+            "title": "To Agent Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from_agent_id",
+          "from_agent",
+          "to_agent_id",
+          "to_agent"
+        ],
+        "title": "HandoffPairOut",
+        "type": "object"
+      },
+      "HandoffPermissionAllowOut": {
+        "properties": {
+          "allowed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allowed At"
+          },
+          "from_agent": {
+            "title": "From Agent",
+            "type": "string"
+          },
+          "from_agent_id": {
+            "title": "From Agent Id",
+            "type": "string"
+          },
+          "started": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Started",
+            "type": "array"
+          },
+          "to_agent": {
+            "title": "To Agent",
+            "type": "string"
+          },
+          "to_agent_id": {
+            "title": "To Agent Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from_agent_id",
+          "from_agent",
+          "to_agent_id",
+          "to_agent",
+          "started"
+        ],
+        "title": "HandoffPermissionAllowOut",
+        "type": "object"
+      },
+      "HandoffPermissionBody": {
+        "properties": {
+          "from_agent": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "From Agent",
+            "type": "string"
+          },
+          "to_agent": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "To Agent",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from_agent",
+          "to_agent"
+        ],
+        "title": "HandoffPermissionBody",
+        "type": "object"
+      },
+      "HandoffPermissionListOut": {
+        "properties": {
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/HandoffCandidateOut"
+            },
+            "title": "Candidates",
+            "type": "array"
+          },
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/HandoffPairOut"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "waiting": {
+            "items": {
+              "$ref": "#/components/schemas/HandoffWaitingOut"
+            },
+            "title": "Waiting",
+            "type": "array"
+          }
+        },
+        "required": [
+          "data",
+          "waiting",
+          "candidates"
+        ],
+        "title": "HandoffPermissionListOut",
+        "type": "object"
+      },
+      "HandoffPermissionRevokeOut": {
+        "properties": {
+          "from_agent_id": {
+            "title": "From Agent Id",
+            "type": "string"
+          },
+          "revoked": {
+            "title": "Revoked",
+            "type": "boolean"
+          },
+          "to_agent_id": {
+            "title": "To Agent Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from_agent_id",
+          "to_agent_id",
+          "revoked"
+        ],
+        "title": "HandoffPermissionRevokeOut",
         "type": "object"
       },
       "HandoffView": {
@@ -70921,6 +71113,65 @@
           "status_text"
         ],
         "title": "HandoffView",
+        "type": "object"
+      },
+      "HandoffWaitingOut": {
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "from_agent": {
+            "title": "From Agent",
+            "type": "string"
+          },
+          "from_agent_id": {
+            "title": "From Agent Id",
+            "type": "string"
+          },
+          "goal": {
+            "title": "Goal",
+            "type": "string"
+          },
+          "handoff_id": {
+            "title": "Handoff Id",
+            "type": "string"
+          },
+          "origin": {
+            "enum": [
+              "chat",
+              "channel",
+              "unattended"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
+          "to_agent": {
+            "title": "To Agent",
+            "type": "string"
+          },
+          "to_agent_id": {
+            "title": "To Agent Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "handoff_id",
+          "from_agent_id",
+          "from_agent",
+          "to_agent_id",
+          "to_agent",
+          "goal",
+          "origin"
+        ],
+        "title": "HandoffWaitingOut",
         "type": "object"
       },
       "HarnessConnectionOut": {
@@ -262033,6 +262284,218 @@
         ]
       }
     },
+    "/api/v1/agent-handoff-permissions": {
+      "get": {
+        "description": "The pairs of agents you allowed to hand work to each other (`data`, each with `allowed_at`), and handoffs waiting for you to allow them (`waiting`). With `agent_id` (an agent you may use, by id or slug), only the pairs where that agent hands work on, plus `candidates`: the agents it may still be allowed to hand work to, which are other agents of the same owner that you may use. A permission is yours alone and is dropped when the handing agent changes owner. `404 handoff_agent_not_found` for an agent you cannot use. With `agent_surface_parity` on, the person may also use the CLI token or their Claude connector; an agent run never can. Needs `agent_handoffs`.",
+        "operationId": "list_handoff_permissions_api_v1_agent_handoff_permissions_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "agent_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Agent Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandoffPermissionListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Handoff Permissions",
+        "tags": [
+          "agent-handoffs"
+        ]
+      },
+      "post": {
+        "description": "Allow, ahead of time, one agent (`from_agent`, id or slug) to hand work to another (`to_agent`), so its handoffs to it, unattended ones included, start without asking. The other agent must be another agent of the same owner that you may use (`403 handoff_agent_not_yours`, `404 handoff_agent_not_found`, `422 handoff_to_self`); without `agent_handoff_chains` only the handing agent's owner can allow (`403 handoff_owner_only`). Handoffs between the two that wait for you start now (`started`). Needs a web session or a full-surface personal token (`agnes agent handoff-permission allow`); a Claude connector, a CLI login token and an agent run cannot allow. Needs `agent_handoffs`.",
+        "operationId": "allow_handoff_pair_api_v1_agent_handoff_permissions_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HandoffPermissionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandoffPermissionAllowOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Allow Handoff Pair",
+        "tags": [
+          "agent-handoffs"
+        ]
+      }
+    },
+    "/api/v1/agent-handoff-permissions/{from_agent_id}/{to_agent_id}": {
+      "delete": {
+        "description": "Take back your permission for one agent to hand work to another: its next handoff to it asks you again, and an unattended run waits for your answer. `404 handoff_permission_not_found` when there is none. With `agent_surface_parity` on, the person may also use the CLI token or their Claude connector; an agent run never can. Needs `agent_handoffs`.",
+        "operationId": "revoke_handoff_pair_api_v1_agent_handoff_permissions__from_agent_id___to_agent_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "from_agent_id",
+            "required": true,
+            "schema": {
+              "title": "From Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "to_agent_id",
+            "required": true,
+            "schema": {
+              "title": "To Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandoffPermissionRevokeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Revoke Handoff Pair",
+        "tags": [
+          "agent-handoffs"
+        ]
+      }
+    },
     "/api/v1/agent-handoffs": {
       "get": {
         "description": "Work handed between one person's agents, newest first, with where each stands (`status`: `queued`, `working`, `retrying`, `done` with the `result`, `failed`, `waiting_for_permission`, `denied`) and the conversation the result goes to. From an agent's run: the handoffs this agent made or got, for its owner only. With a person's own sign-in: all handoffs between their agents.",
@@ -262101,7 +262564,7 @@
         ]
       },
       "post": {
-        "description": "Hand work to another agent and carry on, from a run of the handing agent. The other agent is one of the same owner, or, with `agent_handoff_chains` on, any agent the person the run works for may use. `agent` is the other agent's slug, id or name; `goal` says what to do and what done looks like; `context` is what it needs to know. The other agent works on it in the background as a task, as the owner, and its result is posted into the conversation where it was handed off (the owner's private conversation with the handing agent when that was a channel). From a run that holds a task, or an unattended run, the task waits for the result and continues with it (`waiting: true`): stop the run. Only the owner can hand work off: a turn someone else started is refused (`403 handoff_owner_only`). `404 handoff_agent_not_found` (with `candidates`), `403 handoff_agent_not_yours`, `422 handoff_to_self|goal_required|goal_too_long`, `409 handoff_agent_unavailable|handoff_depth_exceeded|handoff_from_answer_run`, `429 handoff_limit_open|handoff_daily_limit|handoff_budget_exhausted`. With `agent_handoff_chains` on: the target may be any agent the person may use, handed-off work may be handed on, a first handoff between two agents answers `status: needs_permission` until the person allows it, and `409 handoff_loop|handoff_chain_too_long|handoff_chain_stopped`.",
+        "description": "Hand work to another agent and carry on, from a run of the handing agent. The other agent is one of the same owner, or, with `agent_handoff_chains` on, any agent the person the run works for may use. `agent` is the other agent's slug, id or name; `goal` says what to do and what done looks like; `context` is what it needs to know. The other agent works on it in the background as a task, as the owner, and its result is posted into the conversation where it was handed off (the owner's private conversation with the handing agent when that was a channel). From a run that holds a task, or an unattended run, the task waits for the result and continues with it (`waiting: true`): stop the run. An unattended run (scheduled, webhook, API or task) hands off only between two agents the person allowed: without that permission it answers `409 handoff_needs_permission` with the `handoff_id`, `waiting` and a `message`, the person is asked to allow it, and a waiting task continues once they decide. Only the owner can hand work off: a turn someone else started is refused (`403 handoff_owner_only`). `404 handoff_agent_not_found` (with `candidates`), `403 handoff_agent_not_yours`, `422 handoff_to_self|goal_required|goal_too_long`, `409 handoff_agent_unavailable|handoff_depth_exceeded|handoff_from_answer_run`, `429 handoff_limit_open|handoff_daily_limit|handoff_budget_exhausted`. With `agent_handoff_chains` on: the target may be another agent of the handing agent's own owner that the person may use, handed-off work may be handed on, a first handoff between two agents answers `status: needs_permission` until the person allows it, and `409 handoff_loop|handoff_chain_too_long|handoff_chain_stopped`.",
         "operationId": "hand_off_api_v1_agent_handoffs_post",
         "parameters": [
           {
@@ -262167,7 +262630,7 @@
     },
     "/api/v1/agent-handoffs/{handoff_id}/allow": {
       "post": {
-        "description": "Allow, once, an agent to hand work to another agent you use; this handoff starts now and later ones between the same two agents start without asking. Only the person the handoff works for, with their own sign-in; anyone else gets `404 handoff_not_found`. A handoff already decided answers `changed: false`. `409 handoff_agent_unavailable` when you can no longer use the receiving agent. Needs a web session or a full-surface personal token (`agnes agent handoff allow`); a Claude connector, a CLI login token and an agent run cannot allow. Needs `agent_handoff_chains`.",
+        "description": "Allow, once, an agent to hand work to another agent you use; this handoff starts now and later ones between the same two agents start without asking. Only the person the handoff works for, with their own sign-in; anyone else gets `404 handoff_not_found`. A handoff already decided answers `changed: false`. `409 handoff_agent_unavailable` when you can no longer use the receiving agent. Needs a web session or a full-surface personal token (`agnes agent handoff allow`); a Claude connector, a CLI login token and an agent run cannot allow.",
         "operationId": "allow_handoff_api_v1_agent_handoffs__handoff_id__allow_post",
         "parameters": [
           {
@@ -262232,7 +262695,7 @@
     },
     "/api/v1/agent-handoffs/{handoff_id}/deny": {
       "post": {
-        "description": "Refuse a handoff that waits for your permission; nothing is handed over, and an agent task waiting for it continues without it. Only the person the handoff works for; anyone else gets `404 handoff_not_found`. With `agent_surface_parity` on, the person may also use the CLI token or their Claude connector; an agent run never can. Needs `agent_handoff_chains`.",
+        "description": "Refuse a handoff that waits for your permission; nothing is handed over, and an agent task waiting for it continues without it. Only the person the handoff works for; anyone else gets `404 handoff_not_found`. With `agent_surface_parity` on, the person may also use the CLI token or their Claude connector; an agent run never can.",
         "operationId": "deny_handoff_api_v1_agent_handoffs__handoff_id__deny_post",
         "parameters": [
           {
