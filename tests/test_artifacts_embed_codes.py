@@ -358,6 +358,7 @@ def _assert_plain_embed(response) -> None:
     assert b"ask-helper.js" not in response.content
     assert b"agnes-artifact.js" not in response.content
     assert b"review-helper.js" not in response.content
+    assert b"passage.js" not in response.content
     assert b"data-token" not in response.content
 
 
@@ -787,6 +788,7 @@ def test_view_code_renders_live_data_and_counts_as_a_read(hosts, live_artifact, 
         f'<script src="/_static/review-helper.js" data-origin="{MAIN_URL}" data-mode="viewer"></script>'.encode()
         in body
     )
+    assert b'<script src="/_static/passage.js"></script>' in body
     csp = response.headers["content-security-policy"]
     assert "allow-same-origin" not in csp
     assert f"connect-src https://{HOST}" in csp

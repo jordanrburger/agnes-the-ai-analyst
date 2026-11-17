@@ -308,6 +308,7 @@ def test_a_page_comparison_embed_has_no_read_or_measurement(client, world, readi
     assert _connect_src(response) == "connect-src 'none'"
     assert "review-helper.js" not in response.text and "engagement.js" not in response.text
     assert "view-bridge.js" not in response.text and "present.js" not in response.text
+    assert "passage.js" not in response.text
     assert _reads(reading, world) == [] and _visits(reading, world) == []
 
 
@@ -322,6 +323,7 @@ def test_a_page_view_frame_carries_the_bridge_the_presenter_and_its_page(client,
     bridge = f'<script src="/_static/view-bridge.js" data-origin="{MAIN_URL}" data-reader="https://{HOST}"></script>'
     assert bridge in response.text
     assert '<script src="/_static/slide-model.js"' in response.text and 'data-entry="parent"' in response.text
+    assert response.text.index('<script src="/_static/passage.js"></script>') < response.text.index("journal draft")
 
 
 def test_a_page_view_as_code_is_neither_read_nor_measured(client, world, reading):

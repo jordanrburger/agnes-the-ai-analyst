@@ -11,6 +11,16 @@
   var copyUrl = root.getAttribute("data-copy-url") || window.location.href;
   var title = root.getAttribute("data-title") || document.title;
   var toastTimer = 0;
+  var PASSAGE_RE = /^(?:[A-Za-z0-9!$&'()*+,\-./:;=?@_~%]{0,512}&)?agnes-passage=[A-Za-z0-9!'()*\-._~%]{1,4100}$/;
+  var PASSAGE_MAX = 4200;
+
+  function passageHash(hash) {
+    var raw = String(hash || "").replace(/^#/, "");
+    return raw.length <= PASSAGE_MAX && PASSAGE_RE.test(raw) ? "#" + raw : "";
+  }
+
+  var passage = frame ? passageHash(window.location.hash) : "";
+  if (passage) { frame.setAttribute("src", String(frame.getAttribute("src") || "").split("#")[0] + passage); }
 
   if (window.AgnesWhen && window.AgnesWhen.hydrate) { window.AgnesWhen.hydrate(root); }
 

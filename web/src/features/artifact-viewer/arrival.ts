@@ -85,8 +85,17 @@ export function sectionHash(hash: string): string {
   return `#${raw}`
 }
 
+const PASSAGE_RE =
+  /^(?:[A-Za-z0-9!$&'()*+,\-./:;=?@_~%]{0,512}&)?agnes-passage=[A-Za-z0-9!'()*\-._~%]{1,4100}$/
+const PASSAGE_MAX = 4200
+
+export function passageHash(hash: string): string {
+  const raw = hash.replace(/^#/, '')
+  return raw.length <= PASSAGE_MAX && PASSAGE_RE.test(raw) ? `#${raw}` : ''
+}
+
 export function documentHash(hash: string): string {
-  return hashKey(hash).startsWith('pd-') ? '' : sectionHash(hash)
+  return passageHash(hash) || (hashKey(hash).startsWith('pd-') ? '' : sectionHash(hash))
 }
 
 export function reviewHref(reviewUrl: string, version?: number | null): string {

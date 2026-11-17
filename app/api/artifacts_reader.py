@@ -3747,7 +3747,7 @@ def version_embed(
     if readable is None:
         return _embed_gate_response(request, share_id, "unavailable")
     stream = _delivered(_linked(readable, ctx.artifact, _version_source(ctx, number)), ctx, number)
-    head = _ai_snippet(ctx, number)
+    head = (_passage_snippet() if mode == "view" else b"") + _ai_snippet(ctx, number)
     if inert == "1" and scheme in pages.PREVIEW_SCHEMES:
         head = (pages.preview_scheme_script_tag(scheme) + "\n").encode("utf-8") + head
     body = _with_head_snippet(stream, head)
@@ -3887,6 +3887,8 @@ def page_version_embed(
         page_number,
         page_id,
     )
+    if mode == "view":
+        body = _with_head_snippet(body, _passage_snippet())
     diff_tail = _page_embed_diff_tail(ctx, page_id, row, vs)
     if diff_tail:
         body = _chain(body, diff_tail)
@@ -4562,7 +4564,9 @@ def guest_frame(
                 + _engagement_tail(ctx, request, page_number, page_id=ref.canonical_id)
                 + helper
             )
-            return _document_response(stream, request=request, tail=tail, frame=True, embeds=plan)
+            return _document_response(
+                stream, request=request, tail=tail, frame=True, head=_passage_snippet(), embeds=plan
+            )
     head = pub.get("head_version")
     number = v if v is not None else head
     if number is None:
@@ -4580,7 +4584,12 @@ def guest_frame(
         + helper
     )
     return _document_response(
-        stream, request=request, tail=tail, frame=True, head=_ai_snippet(ctx, int(number)), embeds=plan
+        stream,
+        request=request,
+        tail=tail,
+        frame=True,
+        head=_passage_snippet() + _ai_snippet(ctx, int(number)),
+        embeds=plan,
     )
 
 

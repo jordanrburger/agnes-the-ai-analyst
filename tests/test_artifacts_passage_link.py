@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from urllib.parse import quote
 
-from tests._passage_js import run_passage
+from tests._passage_js import guest_frame_src, run_passage
 
 TEXT = "Intro line. Revenue grew 11% in Q3. Costs fell. Revenue grew 11% in Q3. Outro."
 
@@ -43,3 +43,21 @@ def test_a_long_passage_is_cut_and_every_link_fits_what_sign_in_and_unlock_carry
         assert passage_fragment(carried, share) == fragment, hash_
         spec = run_passage("P.split(hash).spec", hash=built)
         assert spec["exact"] and long_cjk["exact"].startswith(spec["exact"]), hash_
+
+
+def test_the_guest_reader_hands_a_passage_link_to_its_frame_and_nothing_else():
+    frame = "/p/s1/guest/frame?v=2"
+    built = run_passage(
+        "P.withPassage(hash, spec)", hash="#tab=2", spec={"exact": "Costs fell.", "prefix": "", "suffix": ""}
+    )
+    assert guest_frame_src(built, frame) == frame + built
+    assert guest_frame_src(built, frame + "#old") == frame + built
+    for kept in (
+        "",
+        "#totals",
+        "#present=2",
+        "#agnes-passage=",
+        '#agnes-passage={"exact":"x"}',
+        "#" + "a" * 600 + "&agnes-passage=x",
+    ):
+        assert guest_frame_src(kept, frame) == frame, kept

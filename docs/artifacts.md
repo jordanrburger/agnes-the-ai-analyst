@@ -4492,7 +4492,14 @@ characters once re-encoded with a 128-character share id). An authored fragment 
 the link was copied is kept in front of it, `#<authored>&agnes-passage=…`, when it is at most
 512 URL-safe characters; otherwise it is left out. Opening the link is resolved by `passage.js`, spliced into the
 head of every reader document (`/p/{s}`, `/v/{n}`, Pages; never `/raw`, `/review/frame` or an
-embed) independently of the menu, so it works with `reader_menu` off. It runs before the
+embed) independently of the menu, so it works with `reader_menu` off. The two viewers behind
+`artifact_viewer` read the same link: the guest reader's frame (`/p/{s}/guest/frame`) and the
+signed-in viewer's reading frame (the `view=1` version and Page embeds; never a compare or ask
+embed) carry `passage.js` too, and the outer page hands the frame a fragment only when it holds
+an `agnes-passage=` envelope that passes the same character and length bounds as the sign-in
+carry (`guest-reader.js`, `documentHash` in the viewer); any other fragment keeps its old
+handling. A signed-in reader redirected from the reader host into the viewer keeps the
+fragment, since the redirect names none. It runs before the
 author's scripts, puts the authored fragment back with `history.replaceState` (falling back
 to `location.replace`) so the author's own routing never sees the envelope, then waits up to
 six seconds for the passage to render, scrolls it to the centre and highlights it with the

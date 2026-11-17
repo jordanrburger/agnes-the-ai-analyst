@@ -96,6 +96,19 @@ describe('documentHash', () => {
       expect(documentHash(own)).toBe('')
     expect(documentHash('#a"><script>')).toBe('')
   })
+
+  it('passes a passage link to the document and rejects a malformed or oversized one', () => {
+    const spec = JSON.stringify({ exact: 'Costs fell.', prefix: '', suffix: '' })
+    const passage = `agnes-passage=${encodeURIComponent(spec)}`
+    expect(documentHash(`#${passage}`)).toBe(`#${passage}`)
+    expect(documentHash(`#tab=2&${passage}`)).toBe(`#tab=2&${passage}`)
+    expect(documentHash('#agnes-passage=')).toBe('')
+    expect(documentHash('#agnes-passage={"exact":"x"}')).toBe('')
+    expect(documentHash('#agnes-passage=%22x%22<script>')).toBe('')
+    expect(documentHash(`#x"><b>&${passage}`)).toBe('')
+    expect(documentHash(`#${'a'.repeat(600)}&${passage}`)).toBe('')
+    expect(documentHash(`#agnes-passage=${'a'.repeat(4101)}`)).toBe('')
+  })
 })
 
 describe('utmTags', () => {
