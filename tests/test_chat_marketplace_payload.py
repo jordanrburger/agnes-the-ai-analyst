@@ -708,9 +708,7 @@ def test_store_bundle_and_root_skill_shapes_are_shadowed_in_the_installed_tree(
 
 
 
-def test_copilot_loads_the_plugin_whose_skill_the_menu_offers(
-    db_conn, tmp_path, monkeypatch
-):
+def test_copilot_loads_the_plugin_whose_skill_the_menu_offers(db_conn, tmp_path):
     from app.chat import skills_catalog
     from app.chat.copilot_runtime import _marketplace_skill_roots
 
@@ -720,9 +718,6 @@ def test_copilot_loads_the_plugin_whose_skill_the_menu_offers(
         _resolved("ai-kit", "a-reports", first),
         _resolved("ai-kit", "z-reports", second),
     ]
-    monkeypatch.setattr(
-        skills_catalog, "resolve_user_marketplace", lambda conn, user: plugins
-    )
     workdir = tmp_path / "work"
 
     export_marketplace_tree(
@@ -732,18 +727,15 @@ def test_copilot_loads_the_plugin_whose_skill_the_menu_offers(
         plugins=plugins,
         skills_only=True,
     )
-    menu = skills_catalog.list_marketplace_skills(
-        db_conn, {"id": "u"}, delivery=skills_catalog.DELIVERY_SKILLS
-    )
+    winners = skills_catalog.marketplace_skill_winners(plugins, delivery=skills_catalog.DELIVERY_SKILLS)
     roots = _marketplace_skill_roots(workdir)
 
-    assert [e["description"] for e in menu if e["name"] == "monthly-report"] == [
-        "from-z"
-    ]
-    assert [
-        (root / "SKILL.md").read_text(encoding="utf-8").splitlines()[2]
-        for root in roots
-    ] == ["description: from-z"]
+    assert [(w["name"], w["description"]) for w in winners] == [("monthly-report", "from-z")]
+    assert len(roots) == 1
+    assert (roots[0] / "SKILL.md").read_text(encoding="utf-8").startswith(
+        winners[0]["skill_md"].read_text(encoding="utf-8")
+    )
+
 
 def test_both_delivery_modes_agree_on_every_shape(db_conn, tmp_path):
     plugins = _foreign_shape_plugins(tmp_path)
