@@ -78,6 +78,7 @@ def _instance_name() -> str | None:
 def _is_loopback(host: str) -> bool:
     import ipaddress
 
+    host = host.rstrip(".")
     if host == "localhost" or host.endswith(".localhost"):
         return True
     try:

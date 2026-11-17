@@ -40,11 +40,85 @@ ALLOWED: dict[tuple[str, str, str], str] = {
 }
 
 
+TRACKED = CLIENT_CONSTRUCTORS | RAW_VERTEX_URLS | {GENAI_CLIENT}
+
+
+def _is_genai_module(node: ast.AST, modules: set[str]) -> bool:
+    if isinstance(node, ast.Name):
+        return node.id == "genai" or node.id in modules
+    return (
+        isinstance(node, ast.Attribute)
+        and node.attr == "genai"
+        and isinstance(node.value, ast.Name)
+        and node.value.id == "google"
+    )
+
+
+def _canonical(node: ast.AST, aliases: dict[str, set[str]], modules: set[str]) -> set[str]:
+    if isinstance(node, ast.Name):
+        return aliases.get(node.id, set()) | ({node.id} & TRACKED)
+    if isinstance(node, ast.Attribute):
+        if node.attr in CLIENT_CONSTRUCTORS | RAW_VERTEX_URLS:
+            return {node.attr}
+        if node.attr == "Client" and _is_genai_module(node.value, modules):
+            return {GENAI_CLIENT}
+    return set()
+
+
+def _assignment_pairs(tree: ast.AST) -> list[tuple[str, ast.AST]]:
+    pairs: list[tuple[str, ast.AST]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            targets, value = node.targets, node.value
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            targets, value = [node.target], node.value
+        else:
+            continue
+        for target in targets:
+            if isinstance(target, ast.Name):
+                pairs.append((target.id, value))
+            elif isinstance(target, ast.Tuple) and isinstance(value, ast.Tuple):
+                pairs.extend(
+                    (element.id, source)
+                    for element, source in zip(target.elts, value.elts, strict=False)
+                    if isinstance(element, ast.Name)
+                )
+    return pairs
+
+
+def _bindings(tree: ast.AST) -> tuple[dict[str, set[str]], set[str]]:
+    aliases: dict[str, set[str]] = {}
+    modules: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                bound = alias.asname or alias.name
+                if alias.name in CLIENT_CONSTRUCTORS | RAW_VERTEX_URLS:
+                    aliases.setdefault(bound, set()).add(alias.name)
+                elif alias.name == "Client" and (node.module or "").endswith("genai"):
+                    aliases.setdefault(bound, set()).add(GENAI_CLIENT)
+                elif alias.name == "genai" and node.module == "google":
+                    modules.add(bound)
+        elif isinstance(node, ast.Import):
+            modules.update(alias.asname for alias in node.names if alias.name == "google.genai" and alias.asname)
+    pairs = _assignment_pairs(tree)
+    changed = True
+    while changed:
+        changed = False
+        for target, value in pairs:
+            new = _canonical(value, aliases, modules) - aliases.get(target, set())
+            if new:
+                aliases.setdefault(target, set()).update(new)
+                changed = True
+    return aliases, modules
+
+
 class _VertexSites(ast.NodeVisitor):
-    def __init__(self, docstrings: set[int], aliases: dict[str, str]) -> None:
+    def __init__(self, docstrings: set[int], aliases: dict[str, set[str]], modules: set[str]) -> None:
         self.docstrings = docstrings
-        self.scope = [MODULE]
         self.aliases = aliases
+        self.modules = modules
+        self.scope = [MODULE]
         self.found: set[tuple[str, str]] = set()
 
     def _add(self, site: str) -> None:
@@ -61,24 +135,18 @@ class _VertexSites(ast.NodeVisitor):
     visit_AsyncFunctionDef = _visit_function
 
     def visit_Attribute(self, node: ast.Attribute) -> None:
-        if node.attr in CLIENT_CONSTRUCTORS | RAW_VERTEX_URLS:
-            self._add(node.attr)
-        elif node.attr == "Client" and isinstance(node.value, ast.Name) and node.value.id == "genai":
-            self._add(GENAI_CLIENT)
+        for site in _canonical(node, self.aliases, self.modules):
+            self._add(site)
         self.generic_visit(node)
 
     def visit_Name(self, node: ast.Name) -> None:
-        name = self.aliases.get(node.id, node.id)
-        if name in CLIENT_CONSTRUCTORS | RAW_VERTEX_URLS | {GENAI_CLIENT}:
-            self._add(name)
+        for site in _canonical(node, self.aliases, self.modules):
+            self._add(site)
 
     def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
         for alias in node.names:
-            if alias.name in CLIENT_CONSTRUCTORS | RAW_VERTEX_URLS:
-                self._add(alias.name)
-            elif alias.name == "Client" and (node.module or "").endswith("genai"):
-                self._add(GENAI_CLIENT)
-                self.aliases[alias.asname or alias.name] = GENAI_CLIENT
+            for site in self.aliases.get(alias.asname or alias.name, set()):
+                self._add(site)
 
     def visit_Constant(self, node: ast.Constant) -> None:
         if not isinstance(node.value, str) or id(node) in self.docstrings:
@@ -110,44 +178,9 @@ def _docstring_nodes(tree: ast.AST) -> set[int]:
     }
 
 
-def _reference_name(node: ast.AST) -> str | None:
-    if isinstance(node, ast.Name):
-        return node.id
-    if isinstance(node, ast.Attribute):
-        return node.attr
-    return None
-
-
-def _import_aliases(tree: ast.AST) -> dict[str, str]:
-    tracked = CLIENT_CONSTRUCTORS | RAW_VERTEX_URLS | {GENAI_CLIENT}
-    aliases = {
-        alias.asname: alias.name
-        for node in ast.walk(tree)
-        if isinstance(node, ast.ImportFrom)
-        for alias in node.names
-        if alias.asname and alias.name in tracked
-    }
-    assignments = [
-        (target.id, _reference_name(node.value))
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Assign)
-        for target in node.targets
-        if isinstance(target, ast.Name)
-    ]
-    changed = True
-    while changed:
-        changed = False
-        for target, source in assignments:
-            canonical = aliases.get(source or "", source)
-            if canonical in tracked and aliases.get(target) != canonical:
-                aliases[target] = canonical
-                changed = True
-    return aliases
-
-
 def _vertex_sites(path: Path) -> set[tuple[str, str]]:
     tree = ast.parse(path.read_text(encoding="utf-8"))
-    visitor = _VertexSites(_docstring_nodes(tree), _import_aliases(tree))
+    visitor = _VertexSites(_docstring_nodes(tree), *_bindings(tree))
     visitor.visit(tree)
     return visitor.found
 

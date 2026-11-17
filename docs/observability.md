@@ -1067,7 +1067,9 @@ characters, a key starting with a letter, at most 32 labels): a character
 outside them becomes `-` (`_` in a key), and a label left with no valid key or
 value is dropped, because Vertex answers an invalid header with a 400 that
 would fail the call. The switch and the map are read on every call, so turning
-labels on or changing a value needs no restart. The broker drops a header of
+labels on or changing a value in Instance settings or through the
+server-config API (the writable overlay) needs no restart; an edit to the
+static `instance.yaml` base takes effect on the next reload or restart. The broker drops a header of
 that name sent by a sandbox whether or not the switch is on, so a label always
 comes from the instance.
 
