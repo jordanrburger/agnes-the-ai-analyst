@@ -43,7 +43,7 @@ export function boundAppHref(slug: string): string {
 
 export function scopeWords(scope: string): string {
   if (scope === READ_DATA_SCOPE) return 'Read data'
-  if (scope === SHAREPOINT_SITES_SCOPE) return 'Register SharePoint sites'
+  if (scope.startsWith(SHAREPOINT_SITES_SCOPE)) return 'Register SharePoint sites'
   return scope
 }
 

@@ -51,7 +51,7 @@ def registration(seeded_app_both, monkeypatch):
         pytest.skip("service accounts are Postgres-only")
     from app import switches
     from app.api.tokens import CreateTokenRequest, mint_pat
-    from app.auth.token_scopes import SHAREPOINT_SITES_SCOPE
+    from app.auth.token_scopes import sharepoint_sites_scope
     from src.repositories import user_groups_repo, users_repo
 
     real = switches.switch_value
@@ -71,7 +71,9 @@ def registration(seeded_app_both, monkeypatch):
     for account in ("registrar-bot", "stranger-bot"):
         users_repo().create_service_account(id=account, email=f"{account}@service.local", name=account)
         request = CreateTokenRequest(name=account)
-        tokens[account] = mint_pat(account, f"{account}@service.local", request, scopes=[SHAREPOINT_SITES_SCOPE]).token
+        tokens[account] = mint_pat(
+            account, f"{account}@service.local", request, scopes=[sharepoint_sites_scope(connection_id)]
+        ).token
     set_up = client.put(
         f"/api/admin/sharepoint/connections/{connection_id}/site-registration",
         json={"service_account_ids": ["registrar-bot"], "group_ids": [group["id"]]},
@@ -129,7 +131,8 @@ def test_remove_purges_the_site(registration, monkeypatch):
         corpus_id=collection_id, filename="a.md", sha256="0" * 64, file_type="md", size_bytes=1, storage_path=None
     )
 
-    removed = client.delete(SITES.format(cid), params={"site_url": SITE_URL + "/"}, headers=headers)
+    library_url = "contoso.sharepoint.com/sites/Proj/Shared%20Documents/Forms/AllItems.aspx"
+    removed = client.delete(SITES.format(cid), params={"site_url": library_url}, headers=headers)
     assert removed.status_code == 200, removed.text
     assert removed.json()["files_purged"] == 1
     assert corpus_files_repo().get(file_id) is None
@@ -169,6 +172,10 @@ def test_crawl_purges_only_a_confirmed_revoked_grant(registration, monkeypatch):
             "/v1.0/sites/contoso.sharepoint.com:/sites/Other": 404,
         },
     )
+    wizard_scope = {"source_scope_id": "b!wizard-drive", "collection_id": "c-wizard"}
+    errors = [{"scope": "s-proj"}, {"scope": "s-other"}]
+    mixed = asyncio.run(site_registration.check_revoked_after_crawl(connection, [*failed, wizard_scope], errors))
+    assert mixed is not None and mixed.purged == [] and len(mixed.held) == 2
     held = asyncio.run(site_registration.purge_revoked_sites(connection, failed, scopes_attempted=2))
     assert held is not None
     assert held.purged == [] and len(held.held) == 2
@@ -194,3 +201,41 @@ def test_registration_needs_a_preset_group(registration, monkeypatch):
     refused = client.post(SITES.format(cid), json={"site_url": SITE_URL}, headers=registration["registrar"])
     assert refused.status_code == 409 and refused.json()["detail"]["error"] == "no_preset_groups"
     assert client.get(SITES.format(cid), headers=registration["registrar"]).json()["items"] == []
+
+
+def test_registrar_token_is_bound_to_its_connection(registration, monkeypatch):
+    _graph(monkeypatch)
+    client, admin = registration["client"], registration["admin"]
+    other = client.post(
+        "/api/admin/source-connections",
+        json={"name": "sp-other", "source_type": "sharepoint", "config": {"tenant_id": "t", "client_id": "c"}},
+        headers=admin,
+    ).json()["id"]
+    named = client.put(
+        f"/api/admin/sharepoint/connections/{other}/site-registration",
+        json={"service_account_ids": ["registrar-bot"], "group_ids": [registration["group_id"]]},
+        headers=admin,
+    )
+    assert named.status_code == 200
+    headers = registration["registrar"]
+    assert client.get(SITES.format(registration["connection_id"]), headers=headers).status_code == 200
+    assert client.get(SITES.format(other), headers=headers).status_code in (401, 403)
+    refused = client.post(SITES.format(other), json={"site_url": SITE_URL}, headers=headers)
+    assert refused.status_code in (401, 403)
+
+
+def test_next_crawl_drops_cursors_a_running_crawl_restored(registration, monkeypatch):
+    from connectors.sharepoint import site_registration
+    from connectors.sharepoint.crawler import load_state, save_state
+
+    _graph(monkeypatch)
+    client, cid, headers = registration["client"], registration["connection_id"], registration["registrar"]
+    client.post(SITES.format(cid), json={"site_url": SITE_URL}, headers=headers)
+    stale = load_state(cid)
+    stale.setdefault("delta_links", {})["b!drive-s-proj"] = "https://graph.example/delta?token=1"
+    save_state(cid, stale)
+    assert client.delete(SITES.format(cid), params={"site_id": "s-proj"}, headers=headers).status_code == 200
+    assert "b!drive-s-proj" not in (load_state(cid).get("delta_links") or {})
+    save_state(cid, stale)
+    site_registration.sweep_purged_leftovers(cid)
+    assert "b!drive-s-proj" not in (load_state(cid).get("delta_links") or {})

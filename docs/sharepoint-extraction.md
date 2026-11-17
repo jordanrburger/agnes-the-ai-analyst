@@ -592,7 +592,8 @@ instead, with a token that can only manage one connection's sites. Behind
    (`{"service_account_id": "...", "expires_in_days": 90}`), which needs an
    interactive admin session like every route that mints a durable token, so
    `agnes admin sharepoint site token` works only from a session, not a PAT.
-   The token carries only `write:sharepoint-sites` and is refused everywhere
+   The token carries only `write:sharepoint-sites:<connection-id>`, works on
+   that one connection's sites routes, and is refused everywhere
    else.
 
 **What the token does.** All three routes also accept an admin.

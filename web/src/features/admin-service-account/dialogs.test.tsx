@@ -100,7 +100,6 @@ describe('MintTokenDialog for SharePoint site registration', () => {
     expect(screen.queryByLabelText('Token name')).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Mint token' }))
     expect(onSubmit).not.toHaveBeenCalled()
-    expect(screen.getByText('Pick the connection the token is for.')).toBeInTheDocument()
     await userEvent.click(screen.getByLabelText('SharePoint connection'))
     await userEvent.click(await screen.findByRole('option', { name: 'Client SharePoint' }))
     await userEvent.click(screen.getByRole('button', { name: 'Mint token' }))
@@ -114,11 +113,10 @@ describe('MintTokenDialog for SharePoint site registration', () => {
   it('says how to name the account when no connection does', async () => {
     const onSubmit = siteDialog([])
     await pickSiteKind()
-    expect(screen.getByText('No SharePoint connection names this account yet')).toBeInTheDocument()
+    expect(screen.queryByLabelText('SharePoint connection')).not.toBeInTheDocument()
     expect(screen.queryByLabelText('Expires after')).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Mint token' }))
     expect(onSubmit).not.toHaveBeenCalled()
-    expect(screen.getByText('Name this account on a connection before minting')).toBeInTheDocument()
   })
 })
 

@@ -8541,13 +8541,10 @@ async def _plan_or_run_inline(
         try:
             targets = await _drive_targets(transport, scope)
         except (CrawlError, SharePointGraphError) as exc:
-            # One scope's misconfiguration (or a Graph outage) is exactly
-            # the case the inline path's own per-scope isolation already
-            # handles (`scope_errors`) — a half-built plan missing one
-            # scope's coverage would be worse than falling all the way back.
             recorder.finish_planning_as_inline_fallback(reason=f"scope resolution failed: {exc}")
             return await _inline()
         targets_of_scope[str(scope.get("source_scope_id"))] = list(targets)
+        site_registration.remember_site_drive_ids(connection_id, scope, targets)
         for target in targets:
             all_targets.append(target)
             scope_of_state_key[target.state_key] = scope

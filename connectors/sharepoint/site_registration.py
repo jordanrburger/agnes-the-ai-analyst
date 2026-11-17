@@ -3,14 +3,14 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, List, Optional, Sequence
 
 logger = logging.getLogger(__name__)
 
 SWITCH = "sharepoint_site_registration"
 CONFIG_KEY = "site_registration"
 SCOPE_MARKER = "registration"
-LEDGER_KEY = "purged_site_collections"
+LEDGER_KEY = "purged"
 LEDGER_DAYS = 7
 REVOKED_STATUSES = frozenset({403, 404})
 _PURGE_BATCH = 200
@@ -140,45 +140,44 @@ def _owned_by(key: str, drive_ids: Sequence[str]) -> bool:
     return any(key == drive_id or key.startswith(f"{drive_id}:") for drive_id in drive_ids)
 
 
-def _forget_site_state(connection_id: str, drive_ids: Sequence[str], collection_id: str) -> None:
+def _drop_drive_state(connection_id: str, drive_ids: Sequence[str]) -> None:
     from connectors.sharepoint import state_store
     from connectors.sharepoint.crawler import _state_lock, load_state, save_state
 
-    now = datetime.now(UTC)
+    if not drive_ids:
+        return
     with _state_lock:
         state = load_state(connection_id)
-        if drive_ids:
-            links = state.get("delta_links")
-            if isinstance(links, dict):
-                for key in [k for k in links if _owned_by(str(k), drive_ids)]:
-                    links.pop(key, None)
-            for queue in ("failed_items", "empty_items"):
-                items = state.get(queue)
-                if isinstance(items, dict):
-                    for key in [
-                        k
-                        for k, entry in items.items()
-                        if isinstance(entry, dict) and _owned_by(str(entry.get("state_key") or ""), drive_ids)
-                    ]:
-                        items.pop(key, None)
+        changed = False
+        links = state.get("delta_links")
+        if isinstance(links, dict):
+            for key in [k for k in links if _owned_by(str(k), drive_ids)]:
+                links.pop(key, None)
+                changed = True
+        for queue in ("failed_items", "empty_items"):
+            items = state.get(queue)
+            if isinstance(items, dict):
+                for key in [
+                    k
+                    for k, entry in items.items()
+                    if isinstance(entry, dict) and _owned_by(str(entry.get("state_key") or ""), drive_ids)
+                ]:
+                    items.pop(key, None)
+                    changed = True
+        if changed or state.get("shard_plan") is not None:
             state.pop("shard_plan", None)
-        ledger = [entry for entry in _ledger(state, now) if entry.get("collection_id") != collection_id]
-        ledger.append({"collection_id": collection_id, "purged_at": now.isoformat()})
-        state[LEDGER_KEY] = ledger
-        save_state(connection_id, state)
-    if drive_ids:
-        for kind in state_store.list_kinds(connection_id, "crawl:"):
-            if _owned_by(kind[len("crawl:") :], drive_ids):
-                state_store.delete(kind, connection_id)
+            save_state(connection_id, state)
+    for kind in state_store.list_kinds(connection_id, "crawl:"):
+        if _owned_by(kind[len("crawl:") :], drive_ids):
+            state_store.delete(kind, connection_id)
 
 
-def _ledger(state: Dict[str, Any], now: datetime) -> List[Dict[str, Any]]:
-    raw = state.get(LEDGER_KEY)
-    if not isinstance(raw, list):
+def _fresh(entries: Any, now: datetime) -> List[Dict[str, Any]]:
+    if not isinstance(entries, list):
         return []
     cutoff = now - timedelta(days=LEDGER_DAYS)
     kept = []
-    for entry in raw:
+    for entry in entries:
         if not isinstance(entry, dict) or not entry.get("collection_id"):
             continue
         try:
@@ -192,20 +191,51 @@ def _ledger(state: Dict[str, Any], now: datetime) -> List[Dict[str, Any]]:
     return kept
 
 
-def sweep_purged_leftovers(connection_id: str) -> int:
-    from connectors.sharepoint.crawler import _state_lock, load_state, save_state
+def _ledger(connection: Dict[str, Any], now: datetime) -> List[Dict[str, Any]]:
+    raw = (connection.get("config") or {}).get(CONFIG_KEY)
+    return _fresh(raw.get(LEDGER_KEY) if isinstance(raw, dict) else None, now)
 
-    now = datetime.now(UTC)
-    with _state_lock:
-        state = load_state(connection_id)
-        raw = state.get(LEDGER_KEY)
-        ledger = _ledger(state, now)
-        if raw is not None and raw != ledger:
-            state[LEDGER_KEY] = ledger
-            save_state(connection_id, state)
+
+def _write_ledger(connection_id: str, change: Callable[[List[Dict[str, Any]]], List[Dict[str, Any]]]) -> None:
+    from src.repositories import source_connections_repo
+
+    def _apply(current: Any) -> Optional[Dict[str, Any]]:
+        registration = dict(current) if isinstance(current, dict) else {}
+        before = registration.get(LEDGER_KEY)
+        after = change(_fresh(before, datetime.now(UTC)))
+        if after == (before if isinstance(before, list) else []):
+            return None
+        registration[LEDGER_KEY] = after
+        return registration
+
+    source_connections_repo().config_transform_key(connection_id, CONFIG_KEY, _apply)
+
+
+def _record_purge(connection_id: str, entry: Dict[str, Any]) -> None:
+    _write_ledger(
+        connection_id,
+        lambda entries: [*[e for e in entries if e.get("collection_id") != entry["collection_id"]], entry],
+    )
+
+
+def sweep_purged_leftovers(connection_id: str) -> int:
+    from src.repositories import source_connections_repo
+
+    _write_ledger(connection_id, lambda entries: entries)
+    connection = source_connections_repo().get(connection_id) or {}
+    ledger = _ledger(connection, datetime.now(UTC))
+    if not ledger:
+        return 0
+    live = {
+        str(s.get("source_scope_id"))
+        for s in (connection.get("config") or {}).get("scopes") or []
+        if isinstance(s, dict)
+    }
     swept = 0
     for entry in ledger:
         try:
+            if str(entry.get("source_scope_id")) not in live:
+                _drop_drive_state(connection_id, list(entry.get("drive_ids") or []))
             swept += purge_collection_files(str(entry["collection_id"]), trigger="sharepoint_site_purge_sweep")
         except Exception:
             logger.warning("sharepoint site purge: leftover sweep failed for %s", entry["collection_id"], exc_info=True)
@@ -261,7 +291,16 @@ def purge_site(connection_id: str, source_scope_id: str, *, trigger: str) -> Opt
         corpora.soft_delete(collection_id)
     _schedule_derived_purge(collection_id)
     drive_ids = list((scope.get(SCOPE_MARKER) or {}).get("drive_ids") or [])
-    _forget_site_state(connection_id, drive_ids, collection_id)
+    _drop_drive_state(connection_id, drive_ids)
+    _record_purge(
+        connection_id,
+        {
+            "collection_id": collection_id,
+            "source_scope_id": source_scope_id,
+            "drive_ids": drive_ids,
+            "purged_at": datetime.now(UTC).isoformat(),
+        },
+    )
     result.files_purged = purge_collection_files(collection_id, trigger=trigger)
     return result
 
@@ -387,11 +426,12 @@ async def check_revoked_after_crawl(
     connection: Dict[str, Any], scopes: Sequence[Dict[str, Any]], scope_errors: Sequence[Dict[str, Any]]
 ) -> Optional[RevokedCheck]:
     failed_ids = {str(e.get("scope")) for e in scope_errors if isinstance(e, dict)}
-    failed = [s for s in scopes if is_registered(s) and str(s.get("source_scope_id")) in failed_ids]
+    registered = [s for s in scopes if is_registered(s)]
+    failed = [s for s in registered if str(s.get("source_scope_id")) in failed_ids]
     if not failed:
         return None
     try:
-        return await purge_revoked_sites(connection, failed, scopes_attempted=len(scopes))
+        return await purge_revoked_sites(connection, failed, scopes_attempted=len(registered))
     except Exception:
         logger.warning("sharepoint crawl: revoked-site check failed for %s", connection.get("id"), exc_info=True)
         return None

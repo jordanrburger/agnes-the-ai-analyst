@@ -77,7 +77,7 @@ export function serviceAccountApi(api: ApiClient) {
           token: minted.token,
           expires_at: minted.expires_at ?? null,
           created_at: '',
-          scopes: [SHAREPOINT_SITES_SCOPE],
+          scopes: [`${SHAREPOINT_SITES_SCOPE}:${request.connectionId}`],
         }
       }
       return unwrap(

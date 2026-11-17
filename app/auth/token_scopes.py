@@ -60,14 +60,12 @@ def _on_issue_connector_surface(method: str, path: str) -> bool:
     return path.startswith(ISSUE_CONNECTOR_PATH_PREFIX)
 
 
-def _on_sharepoint_sites_surface(method: str, path: str) -> bool:
-    connection_id, _, rest = path.removeprefix(SHAREPOINT_SITES_PATH_PREFIX).partition("/")
-    return (
-        path.startswith(SHAREPOINT_SITES_PATH_PREFIX)
-        and bool(connection_id)
-        and rest == "sites"
-        and method in {"GET", "POST", "DELETE"}
-    )
+def sharepoint_sites_scope(connection_id: str) -> str:
+    return f"{SHAREPOINT_SITES_SCOPE}:{connection_id}"
+
+
+def _on_sharepoint_sites_surface(connection_id: str, method: str, path: str) -> bool:
+    return path == f"{SHAREPOINT_SITES_PATH_PREFIX}{connection_id}/sites" and method in {"GET", "POST", "DELETE"}
 
 
 _SURFACES: dict[str, Callable[[str, str], bool]] = {
@@ -77,7 +75,6 @@ _SURFACES: dict[str, Callable[[str, str], bool]] = {
     SERVICE_PROBLEMS_SCOPE: _on_service_problems_surface,
     ACCESS_POLICIES_SCOPE: _on_access_policies_surface,
     ISSUE_CONNECTOR_SCOPE: _on_issue_connector_surface,
-    SHAREPOINT_SITES_SCOPE: _on_sharepoint_sites_surface,
 }
 
 
@@ -96,6 +93,11 @@ def _surface_of(scope_id: object) -> Callable[[str, str], bool] | None:
     if text.startswith(DATA_APP_SCOPE_PREFIX):
         slug = text[len(DATA_APP_SCOPE_PREFIX) :]
         return (lambda method, path: _on_data_app_surface(slug, method, path)) if slug else None
+    if text.startswith(SHAREPOINT_SITES_SCOPE + ":"):
+        connection_id = text[len(SHAREPOINT_SITES_SCOPE) + 1 :]
+        if not connection_id or "/" in connection_id:
+            return None
+        return lambda method, path: _on_sharepoint_sites_surface(connection_id, method, path)
     return _SURFACES.get(text)
 
 
@@ -112,7 +114,7 @@ class InvalidTokenScope(ValueError):
             super().__init__(
                 f"{scope_id!r} is given only by Agnes to an Issue Connector's token: use {READ_DATA_SCOPE}"
             )
-        elif scope_id == SHAREPOINT_SITES_SCOPE:
+        elif str(scope_id).startswith(SHAREPOINT_SITES_SCOPE):
             super().__init__(
                 f"{scope_id!r} is given only by Agnes to a SharePoint site registrar's token: use {READ_DATA_SCOPE}"
             )

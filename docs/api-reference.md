@@ -2797,7 +2797,7 @@ card in place. No new data and no new authority — same admin gate as the page.
 Behind `features.sharepoint_site_registration` (off: `404
 site_registration_disabled`). Callable by an admin, or by a Site registrar: a
 service account the connection names in `config.site_registration` whose
-token carries the server-minted `write:sharepoint-sites` scope. Any other
+token carries the server-minted `write:sharepoint-sites:<connection-id>` scope for that connection. Any other
 service-account token answers `403 not_a_site_registrar`; a token with this
 scope is refused on every other route.
 
@@ -2826,7 +2826,7 @@ Admin set-up, both under the SharePoint admin router:
   sharepoint site registration`.
 - `POST /api/admin/sharepoint/connections/{connection_id}/site-registration/tokens`
   — body `{service_account_id, expires_in_days?}`; mints a token with only
-  `write:sharepoint-sites`, returned once. Interactive admin session only; `409
+  `write:sharepoint-sites:<connection-id>`, returned once. Interactive admin session only; `409
   not_a_site_registrar` for an account the connection does not name. CLI:
   `agnes admin sharepoint site token`.
 

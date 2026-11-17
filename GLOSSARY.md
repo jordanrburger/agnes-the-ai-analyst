@@ -302,11 +302,11 @@ The part of a Connection, a drive or a folder, whose Documents Document Intake b
 _Avoid_: Source scope, mapping
 
 **Token scope**:
-A limit on one Service account's token, such as `read:data`, so the token reaches only the routes its token scopes name, and never more than the account's own grants. An admin puts `read:data` on a token they mint; Agnes puts the App's own scope and the account's Job rights on the token of a Job run, and `write:sharepoint-sites` on the token it mints for a Site registrar.
+A limit on one Service account's token, such as `read:data`, so the token reaches only the routes its token scopes name, and never more than the account's own grants. An admin puts `read:data` on a token they mint; Agnes puts the App's own scope and the account's Job rights on the token of a Job run, and `write:sharepoint-sites:<connection-id>` on the token it mints for a Site registrar.
 _Avoid_: Permission, role, token role, grant
 
 **Site registrar**:
-A Service account a SharePoint Connection names so that its token, carrying the `write:sharepoint-sites` token scope, can add, remove and list that Connection's sites by URL and do nothing else. Each site it adds becomes a Scope with its own Collection, granted to the groups the Connection presets; each site it removes is purged.
+A Service account a SharePoint Connection names so that its token, carrying the `write:sharepoint-sites:<connection-id>` token scope, can add, remove and list that Connection's sites by URL and do nothing else. Each site it adds becomes a Scope with its own Collection, granted to the groups the Connection presets; each site it removes is purged.
 _Avoid_: Site onboarding token, site writer
 
 **Permission Zone**:

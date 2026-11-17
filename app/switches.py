@@ -295,7 +295,7 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "SharePoint site registration: a service account named on a SharePoint connection, with a token "
-            "carrying write:sharepoint-sites, adds, removes and lists that connection's sites by URL "
+            "carrying write:sharepoint-sites:<connection-id>, adds, removes and lists that connection's sites by URL "
             "(GET/POST/DELETE /api/sharepoint/connections/{id}/sites, `agnes admin sharepoint site`). Each site "
             "gets its own collection, named after the site and granted to the connection's preset groups (none "
             "set: 409 no_preset_groups), and the next scheduled crawl picks it up. Removing a site, or Graph confirming the app's grant on a registered site is gone "

@@ -11,7 +11,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db, get_current_user, require_session_token
-from app.auth.token_scopes import SHAREPOINT_SITES_SCOPE
+from app.auth.token_scopes import SHAREPOINT_SITES_SCOPE, sharepoint_sites_scope
 from app.resource_types import ResourceType
 from connectors.sharepoint import site_registration
 from connectors.sharepoint.graph_client import SharePointGraphError, get_site_by_path, list_drives
@@ -68,7 +68,7 @@ def require_site_registrar(
     if isinstance(user, dict) and is_service_account(user):
         row = source_connections_repo().get(connection_id)
         allowed = (
-            SHAREPOINT_SITES_SCOPE in (user.get("token_scopes") or ())
+            sharepoint_sites_scope(connection_id) in (user.get("token_scopes") or ())
             and row is not None
             and row.get("source_type") == "sharepoint"
             and user["id"] in site_registration.registration_config(row)["service_account_ids"]
@@ -92,6 +92,20 @@ def _require_sharepoint_enabled_without_admin() -> None:
 
     if not feature_enabled("sharepoint", "enabled", env_var="AGNES_SHAREPOINT_ENABLED", default=False):
         raise _error(409, "feature_disabled", "SharePoint is not enabled on this instance.")
+
+
+def _site_key(url: Optional[str], *, strict: bool) -> Optional[tuple[str, str]]:
+    from app.api.admin_sharepoint import _parse_site_url
+
+    if not url:
+        return None
+    try:
+        host, path = _parse_site_url(url)
+    except HTTPException:
+        if strict:
+            raise
+        return None
+    return host, path.lower()
 
 
 def _caller_id(user: Any) -> Optional[str]:
@@ -201,8 +215,9 @@ def _register(
 
     source_connections_repo().config_transform_key(connection_id, "scopes", _with_site)
     scope = created["scope"]
-    if created.get("new"):
+    if created.get("new") or site_registration.is_registered(scope):
         _grant_preset_groups(group_ids, scope["collection_id"], caller_id)
+    if created.get("new"):
         logger.info(
             "sharepoint connection %s: site %s registered -> collection %s",
             connection_id,
@@ -253,16 +268,15 @@ def remove_site(
     facts and collection. No Graph call, so it works after the grant is gone."""
     if not site_id and not site_url:
         raise _error(400, "site_required", "Name the site with site_id or site_url.")
-    wanted_url = (site_url or "").strip().rstrip("/").lower()
+    wanted = _site_key(site_url, strict=True) if site_url else None
     match = next(
         (
             s
             for s in site_registration.registered_sites(row)
             if (site_id and s.get("source_scope_id") == site_id)
             or (
-                wanted_url
-                and str((s.get(site_registration.SCOPE_MARKER) or {}).get("site_url") or "").rstrip("/").lower()
-                == wanted_url
+                wanted is not None
+                and _site_key((s.get(site_registration.SCOPE_MARKER) or {}).get("site_url"), strict=False) == wanted
             )
         ),
         None,
@@ -334,7 +348,9 @@ def set_site_registration(
     the groups apply to sites registered from now on."""
     from src.repositories import source_connections_repo, user_groups_repo, users_repo
 
-    _registration_connection(connection_id, admin)
+    row = _registration_connection(connection_id, admin)
+    current = (row.get("config") or {}).get(site_registration.CONFIG_KEY)
+    purged = current.get(site_registration.LEDGER_KEY) if isinstance(current, dict) else None
     account_ids = _unique(body.service_account_ids)
     group_ids = _unique(body.group_ids)
     users = users_repo()
@@ -354,7 +370,7 @@ def set_site_registration(
         raise HTTPException(status_code=400, detail={"error": "invalid_group_id", "group_ids": unknown})
     source_connections_repo().config_patch(
         connection_id,
-        {"site_registration": {"service_account_ids": account_ids, "group_ids": group_ids}},
+        {"site_registration": {"service_account_ids": account_ids, "group_ids": group_ids, "purged": purged or []}},
     )
     return SiteRegistrationOut(service_account_ids=account_ids, group_ids=group_ids)
 
@@ -388,14 +404,15 @@ def mint_site_registrar_token(
         name=f"SharePoint site registration: {row.get('name') or connection_id}",
         expires_in_days=body.expires_in_days or default_token_ttl_days(),
     )
-    minted = mint_pat(account["id"], account["email"], request, scopes=[SHAREPOINT_SITES_SCOPE])
+    scope = sharepoint_sites_scope(connection_id)
+    minted = mint_pat(account["id"], account["email"], request, scopes=[scope])
     log_safe(
         user_id=admin["id"],
         action="token.create",
         resource=f"token:{minted.id}",
         params={
             "name": request.name,
-            "scopes": [SHAREPOINT_SITES_SCOPE],
+            "scopes": [scope],
             "for_user_id": account["id"],
             "connection_id": connection_id,
         },
