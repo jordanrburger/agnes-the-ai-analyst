@@ -63,11 +63,24 @@ _NATIVE_TOOLS = {
     "view_image": "Read",
     "ask_user": "AskUserQuestion",
     "skill": "Skill",
+    "task": "Task",
     "tool_search_tool": "ToolSearch",
     "agnes_tools_search": "ToolSearch",
     "agnes_background_run": "BackgroundRun",
     "agnes_background_update": "BackgroundRunUpdate",
 }
+_BUILTIN_SUBAGENTS = frozenset({"general-purpose", "explore"})
+_EXCLUDED_BUILTIN_SUBAGENTS = ["task", "code-review", "research", "security-review"]
+_SUBAGENT_TOOLS = {
+    "Bash": "bash",
+    "Read": "view_image",
+    "AskUserQuestion": "ask_user",
+    "Skill": "skill",
+    "ToolSearch": "tool_search_tool",
+}
+_PLUGIN_AGENT_PART = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+_MAX_PLUGIN_AGENTS = 64
+_MAX_PLUGIN_AGENT_PROMPT = 100_000
 _BUDGET_REFUSAL_MESSAGES = {
     "budget_exhausted": (
         "This agent has used up its monthly token budget, so it cannot answer until the next month. "
@@ -298,7 +311,16 @@ def _model_request_handler(bridge: Any) -> Any:
             message = "The model request is outside this turn's authorized provider and model"
             if allowed and ((inference and bridge.routing_enabled) or bridge.fast_conversation):
                 allowed = (
-                    context is not None and hasattr(context, "parent_agent_id") and context.parent_agent_id is None
+                    context is not None
+                    and hasattr(context, "parent_agent_id")
+                    and (
+                        context.parent_agent_id is None
+                        or (
+                            not bridge.fast_conversation
+                            and bool(bridge.subagent_types)
+                            and context.parent_agent_id == bridge.native_session_id
+                        )
+                    )
                 )
                 allowed = allowed and bridge.native_session_id is not None
                 allowed = allowed and getattr(context, "session_id", None) == bridge.native_session_id
@@ -371,7 +393,7 @@ def _model_request_handler(bridge: Any) -> Any:
                     and bridge.native_session_id == native_session_id
                     and getattr(context, "session_id", None) == native_session_id
                     and hasattr(context, "parent_agent_id")
-                    and context.parent_agent_id is None
+                    and context.parent_agent_id in (None, native_session_id)
                     and cancel_event is not None
                     and not cancel_event.is_set()
                     and not bridge.stop_signal.stop_requested.is_set()
@@ -418,6 +440,8 @@ class CopilotBridge:
         self.fast_conversation = fast_conversation
         self.context_fingerprint = ""
         self.background_runs = False
+        self.subagent_types: frozenset[str] = frozenset()
+        self.subagent_denials: dict[str, frozenset[str]] = {}
         self.lazy_tools: Any = None
         self.finished = asyncio.Event()
         self.active = False
@@ -679,6 +703,21 @@ class CopilotBridge:
                 or data.get("sessionId") != self.native_session_id
             ):
                 return {"permissionDecision": "deny", "permissionDecisionReason": "The bound conversation is required"}
+        if name == "Task":
+            refusal = self.subagent_refusal(data)
+            if refusal:
+                return {"permissionDecision": "deny", "permissionDecisionReason": refusal}
+        child = bool(data.get("agentId") or data.get("parentAgentId"))
+        rules = self.subagent_denials.get(str(data.get("agentType"))) if child else None
+        if (
+            name is not None
+            and child
+            and (
+                data.get("agentType") not in self.subagent_types
+                or (not name.startswith("mcp__") and _disallowed(name, rules))
+            )
+        ):
+            return {"permissionDecision": "deny", "permissionDecisionReason": "This subagent may not use this tool"}
         if data.get("toolName") == "agnes_tools_search" and self.lazy_tools is None:
             return {"permissionDecision": "deny", "permissionDecisionReason": "Tool discovery is unavailable"}
         if self.lazy_tools is not None and (
@@ -729,6 +768,8 @@ class CopilotBridge:
                     "permissionDecisionReason": "The tool call cannot be uniquely paired with its registered execution",
                 }
             self.claimed_calls.add(tool_id)
+            if _disallowed(name, rules):
+                return {"permissionDecision": "deny", "permissionDecisionReason": "This subagent may not use this tool"}
         allowed = await self.pre_tool_hooks(name, args)
         if allowed["permissionDecision"] == "deny":
             return allowed
@@ -789,6 +830,21 @@ class CopilotBridge:
             env = {}
         hooked = await self.plugin_hooks.run("SessionStart", source, self.hook_fields(source=source), env)
         return {"additionalContext": hooked.context} if hooked.context else None
+
+    def subagent_refusal(self, data: dict) -> str:
+        args = data.get("toolArgs")
+        args = args if isinstance(args, dict) else {}
+        if data.get("agentId") or data.get("parentAgentId") or data.get("sessionId") != self.native_session_id:
+            return "A subagent cannot start another subagent"
+        if args.get("agent_type") not in self.subagent_types:
+            return "This subagent is not available in this session"
+        if args.get("mode", "sync") != "sync":
+            return "Subagents run in sync mode only"
+        if args.get("model", self.model) != self.model or args.get("reasoning_effort", self.effort) != self.effort:
+            return "A subagent runs on this conversation's model"
+        if args.get("context_tier", "default") != "default":
+            return "A subagent runs on this conversation's model"
+        return ""
 
     def permission_key(self, name: str, args: dict) -> str:
         return name + ":" + json.dumps(args, sort_keys=True, separators=(",", ":"))
@@ -1289,12 +1345,19 @@ class CopilotBridge:
             if tool_id and name != "unauthorized_tool":
                 self.call_inputs[tool_id] = self.permission_key(name, data.get("arguments") or {})
                 self.wake_pairing()
+            args = data.get("arguments", {})
+            if name == "Task" and isinstance(args, dict):
+                args = {
+                    "subagent_type": args.get("agent_type"),
+                    "description": args.get("description"),
+                    "prompt": args.get("prompt"),
+                }
             self.emit(
                 {
                     "type": "tool_call",
                     "tool_use_id": tool_id,
                     "tool": name,
-                    "args": data.get("arguments", {}),
+                    "args": args,
                     "emitted_at": time.monotonic(),
                 }
             )
@@ -1492,6 +1555,7 @@ def _session_options(
     background_fraction: float = _DEFAULT_BACKGROUND_FRACTION,
     background_runs: bool = False,
     context_files: tuple[str, str, list[str]] | None = None,
+    agent_files: list[dict] | None = None,
     wire: str = _ANTHROPIC_WIRE,
 ) -> tuple[dict[str, Any], str]:
     from copilot import Tool
@@ -1651,6 +1715,7 @@ def _session_options(
         "coauthor_enabled": False,
         "manage_schedule_enabled": False,
         "custom_agents": [],
+        "excluded_builtin_agents": list(_EXCLUDED_BUILTIN_SUBAGENTS),
         "agent_directories": [],
         "plugin_directories": [],
         "instruction_directories": [],
@@ -1696,6 +1761,14 @@ def _session_options(
             options["available_tools"].append("mcp:*")
         options["tool_search"] = {"enabled": False}
     bridge.mcp_servers = frozenset(options["mcp_servers"])
+    bridge.subagent_types = frozenset()
+    bridge.subagent_denials = {}
+    if not action_mode and not bridge.fast_conversation:
+        files = _marketplace_agent_files(workdir) if agent_files is None else agent_files
+        bridge.subagent_denials = {entry["name"]: _disallowed_rules(entry.get("disallowed_tools")) for entry in files}
+        options["custom_agents"] = _custom_agents(files, bridge.subagent_denials, bridge.mcp_servers)
+        options["available_tools"].append("builtin:task")
+        bridge.subagent_types = _BUILTIN_SUBAGENTS | {agent["name"] for agent in options["custom_agents"]}
     prompt = [
         runner._NEXT_ACTIONS_CONTRACT,
         (
@@ -1749,6 +1822,8 @@ def _session_options(
                 "system": options["system_message"],
                 "servers": servers,
                 "skills": options["skill_directories"],
+                "agents": options["custom_agents"],
+                "agent_denials": {name: sorted(rules) for name, rules in bridge.subagent_denials.items()},
                 **({"wire": wire} if wire != _ANTHROPIC_WIRE else {}),
             },
             sort_keys=True,
@@ -1805,13 +1880,107 @@ def _marketplace_skill_roots(workdir: Path) -> list[Path]:
     )
 
 
+def _marketplace_agent_files(workdir: Path) -> list[dict]:
+    from app.chat.marketplace_payload import MARKETPLACE_TREE_SUBDIR, PLUGIN_ROOT_TOKEN
+    from src.plugin_components import plugin_agent_entries
+    from src.frontmatter import frontmatter_body_offset, parse_frontmatter
+
+    plugins = workdir / MARKETPLACE_TREE_SUBDIR / "plugins"
+    roots = _context_roots(workdir)
+    if (
+        not plugins.is_dir()
+        or plugins.is_symlink()
+        or not any(plugins.resolve().is_relative_to(root) for root in roots)
+    ):
+        return []
+    tree = plugins.parent
+    try:
+        listed = json.loads(_read_context(tree / ".claude-plugin" / "marketplace.json", tree) or "{}")
+    except ValueError:
+        return []
+    entries = listed.get("plugins") if isinstance(listed, dict) else None
+    names = {
+        entry["source"].removeprefix("./plugins/"): entry["name"]
+        for entry in (entries if isinstance(entries, list) else [])
+        if isinstance(entry, dict) and isinstance(entry.get("source"), str) and isinstance(entry.get("name"), str)
+    }
+    agents: dict[str, dict] = {}
+    for plugin_dir in sorted(path for path in plugins.iterdir() if path.is_dir() and not path.is_symlink()):
+        plugin = names.get(plugin_dir.name)
+        if not isinstance(plugin, str) or not _PLUGIN_AGENT_PART.fullmatch(plugin):
+            continue
+        for name, agent_md in plugin_agent_entries(plugin_dir):
+            if agent_md.is_symlink() or not _PLUGIN_AGENT_PART.fullmatch(name):
+                continue
+            text = _read_context(agent_md, plugin_dir, _MAX_PLUGIN_AGENT_PROMPT)
+            body = text[frontmatter_body_offset(text) :].strip()
+            if not body:
+                continue
+            front = parse_frontmatter(text)
+            root = f"{MARKETPLACE_TREE_SUBDIR}/plugins/{plugin_dir.name}"
+            qualified = f"{plugin}:{name}"
+            agents.pop(qualified, None)
+            agents[qualified] = {
+                "name": qualified,
+                "description": (front.get("description") or "").strip() or qualified,
+                "prompt": body.replace(PLUGIN_ROOT_TOKEN, root),
+                "tools": front.get("tools"),
+                "disallowed_tools": front.get("disallowedTools"),
+            }
+    return list(agents.values())[:_MAX_PLUGIN_AGENTS]
+
+
+def _tool_names(value: Any) -> list[str]:
+    if not isinstance(value, str):
+        return []
+    return [part for part in re.split(r"[\s,\[\]'\"]+", re.sub(r"\([^)]*\)", "", value)) if part]
+
+
+def _disallowed_rules(value: Any) -> frozenset[str]:
+    rules = frozenset(_tool_names(value))
+    return frozenset() if "*" in rules else rules
+
+
+def _disallowed(name: str, rules: frozenset[str] | None) -> bool:
+    if not rules:
+        return False
+    if name in rules:
+        return True
+    server = name.split("__")[1] if name.startswith("mcp__") else None
+    return server is not None and bool({"mcp__*", f"mcp__{server}", f"mcp__{server}__*"} & rules)
+
+
+def _subagent_tool(name: str, servers: frozenset[str]) -> str | None:
+    if name in _SUBAGENT_TOOLS:
+        return _SUBAGENT_TOOLS[name]
+    server, _, tool = name.removeprefix("mcp__").partition("__")
+    if name.startswith("mcp__") and server in servers and re.fullmatch(r"[A-Za-z0-9_-]+", tool):
+        return f"{server}-{tool}"
+    return None
+
+
+def _custom_agents(files: list[dict], denials: dict[str, frozenset[str]], servers: frozenset[str]) -> list[dict]:
+    agents = []
+    for entry in files:
+        agent = {"name": entry["name"], "description": entry["description"], "prompt": entry["prompt"]}
+        allowed = _tool_names(entry.get("tools"))
+        if entry.get("tools") is not None and "*" not in allowed:
+            tools = {
+                _subagent_tool(name, servers) for name in allowed if not _disallowed(name, denials.get(entry["name"]))
+            }
+            agent["tools"] = sorted(name for name in tools if name is not None)
+        agents.append(agent)
+    return agents
+
+
 async def _async_session_options(
     bridge: CopilotBridge, workdir: Path, policy: tuple[str, str | None], **options: Any
 ) -> tuple[dict[str, Any], str]:
     context_files = await asyncio.to_thread(
         _session_context_files, bridge, workdir, include_restore=options["include_restore"]
     )
-    return _session_options(bridge, workdir, policy, context_files=context_files, **options)
+    agent_files = await asyncio.to_thread(_marketplace_agent_files, workdir)
+    return _session_options(bridge, workdir, policy, context_files=context_files, agent_files=agent_files, **options)
 
 
 def _control(frame: dict, gate: Any, question_gate: Any) -> bool:

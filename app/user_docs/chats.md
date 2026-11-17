@@ -118,6 +118,13 @@ to a stronger tier within that answer. An explicitly chosen agent model takes
 precedence. Shared conversations and unattended work use their existing model
 selection.
 
+With the Copilot engine enabled, the assistant can hand a piece of work to a
+subagent, as it does on the default engine, including the agents the plugins
+in your stack ship. The step shows as **Delegating to a subagent**, the
+subagent's own steps show below it, and a step that needs your approval asks
+you the same way. **Stop** ends the subagent too. A subagent runs on the
+conversation's model. A lightweight conversation does not use subagents.
+
 ### Choosing the model yourself
 
 When your administrator allows a model choice, the message box shows the

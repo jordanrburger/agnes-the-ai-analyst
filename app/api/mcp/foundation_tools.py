@@ -18995,7 +18995,7 @@ def register_foundation_tools(
         everyone_ends_at: str | None = None,
         public_link_ends_at: str | None = None,
     ) -> dict:
-        """Change an artifact's settings — People & access, Lifecycle and Ask Agnes on the detail page; Editors.
+        """Mark an artifact final or reopen it as a draft, or change its other settings — title, People & access, comments, expiry and Ask Agnes; Editors.
 
         Only the fields you pass change; with none, this just reads the
         artifact (``artifact_get``). ``visibility`` is owner-only and is its

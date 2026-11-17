@@ -877,6 +877,7 @@ export function useArtifactViewer(
   const presentingRef = useRef(presenting)
   presentingRef.current = presenting
   const bridgeSeen = useRef(false)
+  const [designFallback, setDesignFallback] = useState(false)
   const pendingPresent = useRef<{ req: string; gen: number; timer: number } | null>(null)
   const stopTimer = useRef<number | null>(null)
   const [stopStuck, setStopStuck] = useState(false)
@@ -1068,6 +1069,7 @@ export function useArtifactViewer(
     if (node !== frameRef.current) return
     frameGen.current += 1
     bridgeSeen.current = false
+    setDesignFallback(false)
     clearPending()
     if (presentingRef.current) setPresenting(false)
     sendToFrame(node, { type: 'pub-nav-ready' })
@@ -1090,6 +1092,9 @@ export function useArtifactViewer(
       case 'pub-data-progress':
       case 'pub-data-disconnected':
         liveRef.current?.hint(msg.type)
+        return true
+      case 'pub-design-fallback':
+        setDesignFallback(true)
         return true
       case 'pub-present-state':
         onPresentState(msg)
@@ -1270,6 +1275,7 @@ export function useArtifactViewer(
             reader={!at(a.viewer?.level, 'manage')}
             publicLinks={bootstrap.artifacts?.public_links !== false}
             instanceName={bootstrap.instance.name}
+            designFallback={designFallback}
             data={
               <DataMark
                 state={live.state}
