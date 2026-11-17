@@ -201,6 +201,34 @@ class TestListMarketplaceSkills:
         out = list_marketplace_skills(db_conn, {"id": "u1"})
         assert out == [{"name": "my-skill", "description": "Does a thing.", "source": "marketplace"}]
 
+    def test_copilot_loads_the_duplicate_skill_the_menu_offers(self, db_conn, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        from app.chat.copilot_runtime import _marketplace_skill_roots
+        from app.chat.marketplace_payload import export_marketplace_tree
+        from app.chat.skills_catalog import DELIVERY_SKILLS
+        from app.utils import get_marketplaces_dir
+
+        _register_marketplace(
+            db_conn, id="mkt", plugins=[{"name": "a-reports", "version": "1.0"}, {"name": "z-reports", "version": "1.0"}]
+        )
+        _make_user(db_conn, user_id="u1", email="u1@x")
+        for plugin in ("a-reports", "z-reports"):
+            _grant_and_subscribe(db_conn, user_id="u1", marketplace="mkt", plugin=plugin)
+            _write_skill_md(
+                get_marketplaces_dir() / "mkt" / "plugins" / plugin / "skills" / "monthly-report" / "SKILL.md",
+                name="monthly-report",
+                description=f"from {plugin}",
+            )
+        workdir = tmp_path / "work"
+
+        menu = list_marketplace_skills(db_conn, {"id": "u1"}, delivery=DELIVERY_SKILLS)
+        export_marketplace_tree(db_conn, {"id": "u1"}, workdir / ".claude" / "agnes-marketplace", skills_only=True)
+        roots = _marketplace_skill_roots(workdir)
+
+        assert [s["name"] for s in menu] == ["monthly-report"]
+        assert len(roots) == 1
+        assert f"description: {menu[0]['description']}\n" in (roots[0] / "SKILL.md").read_text(encoding="utf-8")
+
     def test_root_level_skill_md_convention(self, db_conn, tmp_path, monkeypatch):
         """Single-skill plugins (e.g. the built-in marketplace) ship SKILL.md
         directly at the plugin root, not under skills/<name>/."""

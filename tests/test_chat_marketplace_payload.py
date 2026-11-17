@@ -708,35 +708,6 @@ def test_store_bundle_and_root_skill_shapes_are_shadowed_in_the_installed_tree(
 
 
 
-def test_copilot_loads_the_plugin_whose_skill_the_menu_offers(db_conn, tmp_path):
-    from app.chat import skills_catalog
-    from app.chat.copilot_runtime import _marketplace_skill_roots
-
-    first = _skill_plugin(tmp_path / "src", "a-reports", "monthly-report", "from-a")
-    second = _skill_plugin(tmp_path / "src", "z-reports", "monthly-report", "from-z")
-    plugins = [
-        _resolved("ai-kit", "a-reports", first),
-        _resolved("ai-kit", "z-reports", second),
-    ]
-    workdir = tmp_path / "work"
-
-    export_marketplace_tree(
-        db_conn,
-        {"id": "u"},
-        workdir / ".claude" / "agnes-marketplace",
-        plugins=plugins,
-        skills_only=True,
-    )
-    winners = skills_catalog.marketplace_skill_winners(plugins, delivery=skills_catalog.DELIVERY_SKILLS)
-    roots = _marketplace_skill_roots(workdir)
-
-    assert [(w["name"], w["description"]) for w in winners] == [("monthly-report", "from-z")]
-    assert len(roots) == 1
-    assert (roots[0] / "SKILL.md").read_text(encoding="utf-8").startswith(
-        winners[0]["skill_md"].read_text(encoding="utf-8")
-    )
-
-
 def test_both_delivery_modes_agree_on_every_shape(db_conn, tmp_path):
     plugins = _foreign_shape_plugins(tmp_path)
     dest = tmp_path / "tree"
