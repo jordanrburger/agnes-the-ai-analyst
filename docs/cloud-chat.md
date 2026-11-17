@@ -1032,6 +1032,16 @@ auto-allowed: with no one able to approve the exit the agent would be
 trapped in a mode it could never leave, and auto-allowing the exit would be
 the very hole this closes.
 
+**A denial with a change.** An `approval_decision` frame with `decision:
+"deny"` may carry `change`, what the person wants instead (up to 4 000
+characters; the WebSocket keeps it only with the `quick_choices` rollout on).
+The gate puts it in the deny reason the agent reads: for a plan the agent
+revises the plan, for any other call the agent is told the call was not
+performed and to change it the way the person asked. Both harnesses pass it
+through the same gate, so on `copilot` the change reaches the model through
+the pre-tool hook's deny reason, as it does through the PreToolUse hook on
+`claude-code`.
+
 The gate is armed on every surface. Whether a given request can be
 answered is decided per request, at the manager's fan-out, from the
 sinks attached at that moment — the web WebSocket's `GapReplayGate` is

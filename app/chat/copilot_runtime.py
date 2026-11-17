@@ -1652,6 +1652,23 @@ async def _async_session_options(
     return _session_options(bridge, workdir, policy, context_files=context_files, **options)
 
 
+def _control(frame: dict, gate: Any, question_gate: Any) -> bool:
+    from app.chat import runner
+
+    kind = frame.get("type")
+    if kind == "approval_decision":
+        if gate is not None:
+            gate.resolve(
+                str(frame.get("request_id", "")), str(frame.get("decision", "")), str(frame.get("change") or "")
+            )
+        return True
+    if kind == "question_answer":
+        if question_gate is not None:
+            question_gate.resolve(str(frame.get("request_id", "")), runner._question_outcome(frame))
+        return True
+    return False
+
+
 async def copilot_agent_loop(
     queue: asyncio.Queue[dict],
     workdir: Path,
@@ -1680,16 +1697,7 @@ async def copilot_agent_loop(
     dropped: set[str | None] = set()
 
     def control(frame: dict) -> bool:
-        kind = frame.get("type")
-        if kind == "approval_decision":
-            if gate is not None:
-                gate.resolve(str(frame.get("request_id", "")), str(frame.get("decision", "")))
-            return True
-        if kind == "question_answer":
-            if question_gate is not None:
-                question_gate.resolve(str(frame.get("request_id", "")), runner._question_outcome(frame))
-            return True
-        return False
+        return _control(frame, gate, question_gate)
 
     from copilot import CopilotClient, RuntimeConnection
 
