@@ -1003,13 +1003,7 @@ def test_fleet_response_carries_the_instance_wide_cumulative_llm_usage_totals(tm
         subjects_created=0,
         subjects_deleted=0,
         review_items=[],
-        # `llm_usage_rollup()` (the instance-wide rollup this tile reuses
-        # unchanged) prices via its own sampled rate card, which knows
-        # "claude-sonnet-4" but not the newer "claude-haiku-4-5" id the
-        # per-connection rollup's `src.llm_pricing` table carries — either
-        # is fine here since this test only pins that the CUMULATIVE tile
-        # rides on the fleet response, not which model it names.
-        llm_usage={"input_tokens": 1000, "output_tokens": 100, "models": ["claude-sonnet-4"]},
+        llm_usage={"input_tokens": 1000, "output_tokens": 100, "models": ["claude-haiku-5-5"]},
     )
 
     body = client.get(f"{FLEET_URL}?all=1", headers=_auth(token)).json()

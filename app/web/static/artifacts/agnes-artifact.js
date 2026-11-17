@@ -784,6 +784,12 @@
     share: share
   };
 
+  if (window.Agnes && window.Agnes.composed === true && typeof window.Agnes.data !== "function") {
+    Agnes.dataset = window.Agnes.dataset;
+    Agnes.datasets = window.Agnes.datasets;
+    Agnes.composed = true;
+    window.Agnes = Agnes;
+  }
   window.Agnes = window.Agnes || Agnes;
   if (typeof document.addEventListener === "function") {
     document.addEventListener("visibilitychange", function () {

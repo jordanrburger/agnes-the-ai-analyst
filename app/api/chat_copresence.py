@@ -269,11 +269,9 @@ def join_ticket(
     if not any(p.user_email == user["email"] and p.left_at is None for p in parts):
         raise HTTPException(403, "not a live participant")
     session_audience.refuse_if_private(session_id, user["id"])
-    from app.api.chat import _issue_ticket
+    from app.api.chat import _issue_ticket_for
 
-    from app.auth.critical_actions import is_person_credential
-
-    ticket = _issue_ticket(session_id, user["email"], by_person=is_person_credential(request, user))
+    ticket = _issue_ticket_for(request, session_id, user)
     from app.chat.audit import write_audit
 
     write_audit(

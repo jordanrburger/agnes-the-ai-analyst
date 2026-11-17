@@ -38,7 +38,7 @@ tasks, so an Admin does it.
 
 ## Answering an offer
 
-If you are offered an artifact, open the offer from your Inbox (it works even if you cannot open the artifact yet) or from the banner on the artifact page (when you can already open it), and choose **Accept** or **Decline**. Or use:
+If you are offered an artifact, open the offer from your Inbox (it works even if you cannot open the artifact yet) or from the banner on the artifact page (when you can already open it), and choose **Accept** or **Decline**. The offer email names these places too, in case a mail filter removes its link. Or use:
 
 ```
 agnes artifact transfer list

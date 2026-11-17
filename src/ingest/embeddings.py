@@ -180,7 +180,7 @@ def embed_texts(texts: list[str]) -> list[list[float]] | None:
 def _encode(model, texts: list[str]):
     on_mps = getattr(getattr(model, "device", None), "type", None) == "mps"
     with _mps_encode_lock if on_mps else nullcontext():
-        return model.encode(texts, normalize_embeddings=True)
+        return model.encode(texts, normalize_embeddings=True, show_progress_bar=False)
 
 
 def embed_query(text: str) -> list[float] | None:

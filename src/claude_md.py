@@ -327,9 +327,9 @@ def _graph_enabled() -> bool:
     tools; the tools themselves (`graph_repo()`) enforce per-caller
     visibility on every call regardless of what this file says.
     """
-    from app.instance_config import feature_enabled_with_legacy
+    from app.instance_config import graph_guidance_enabled
 
-    return feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False)
+    return graph_guidance_enabled()
 
 
 def _marketplaces_for_user(conn: duckdb.DuckDBPyConnection | None, user: Any) -> list[dict[str, Any]]:

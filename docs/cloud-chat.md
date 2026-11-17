@@ -487,6 +487,17 @@ contract `10` or newer; startup refuses an unsupported or incomplete selection. 
 The seam governs the native sandbox runner on the `docker` provider; the
 kai-agent engine owns its own agent loop.
 
+Questions to the person behave the same on both harnesses. The `copilot`
+adapter replaces the Copilot SDK's built-in `ask_user` (one question with
+plain choices) with its own `ask_user` tool that takes the
+`AskUserQuestion` shape: one to four `questions`, each with a `header`,
+`multiSelect` and two to four `options` carrying a `label` and a
+`description`. Its handler runs the same `QuestionGate` (*Question gate* below),
+so the web card, the answers and the model-facing texts for a dismissal,
+an unattended session and a timeout are the Claude harness's. A dismissal
+lets the turn continue; a timeout ends it through the gate as it does
+there. Action-mode sessions get no question tool on either harness.
+
 Provider and harness selection require a restart. A running manager keeps
 its loaded `ChatConfig` until restart, even when an admin has saved another
 selection. Workers without a local manager load the same writable overlay;
@@ -801,6 +812,21 @@ sees neither.
 Everything else is unchanged: a configured agent, a scoped agent, a
 co-session and a profiled session keep their overlay, and with the switch
 off the archive and the tool listing are what they were.
+
+### Open knowledge questions offered under an answer
+
+Off by default (`memory_question_offers`, needs `corporate_memory_v2`), web
+chat only, both providers. Nothing changes in the runtime: no turn note, no
+rules file, no tool. After a turn ends with an answer, the web chat calls
+`POST /api/chat/{chat_id}/question-offer` with the turn id; the server decides
+whether to offer one open knowledge question and the page renders it as a
+card under the answer (`web/src/features/chat/QuestionOfferCard.tsx`). The
+question text is written from other people's conversations, so it is kept out
+of the assistant's context on purpose. The server refuses anything that is not
+the caller's own plain web conversation (shared, channel, private, memory off,
+delegated, agent thread, profile, agent run, API or schedule origin). Who is
+offered what, the limits and the answer path:
+[`corporate-memory-v2.md`](corporate-memory-v2.md) → *Offered in chat*.
 
 ### Chat uploads
 

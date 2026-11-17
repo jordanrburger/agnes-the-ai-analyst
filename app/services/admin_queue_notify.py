@@ -242,7 +242,9 @@ def _verification_card(row: dict) -> dict:
 
 
 def _share_card(row: dict) -> dict:
-    name = row.get("group_name")
+    from app.auth.group_sources import group_labels
+
+    name = group_labels.group_label(row.get("group_name"))
     group = "a group" if not name else name if name == "Everyone" else f"“{name}”"
     template = row.get("resource_type") == "store_entity"
     return {
@@ -386,6 +388,7 @@ _OUTCOMES: dict[str, dict[str, Callable[[str | None], str]]] = {
     "issue_reports": {
         "resolved": lambda actor: _by("Resolved", actor),
         "linked": lambda actor: "Sent to the support tracker",
+        "held": lambda actor: "Waiting for an automated answer",
     },
     "semantic_findings": {
         "applied": lambda actor: _by("Approved", actor),

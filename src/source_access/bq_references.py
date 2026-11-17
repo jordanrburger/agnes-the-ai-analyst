@@ -19,9 +19,16 @@ logger = logging.getLogger(__name__)
 INCOMPLETE_REFERENCE_COUNT = 50
 
 UNVERIFIED_HINT = (
-    "BigQuery did not report which tables this statement reads (a script, dynamic SQL, or more than "
-    f"{INCOMPLETE_REFERENCE_COUNT - 1} tables), so Agnes does not run it under the service identity while some "
-    "BigQuery tables read as each person. Rewrite it as a single SELECT over registered tables."
+    "BigQuery did not give Agnes a complete list of the tables this statement reads (for example, it reads more "
+    f"than {INCOMPLETE_REFERENCE_COUNT - 1} tables), so Agnes does not run it under the service identity while "
+    "some BigQuery tables read as each person. Rewrite it as a single SELECT over fewer registered tables."
+)
+
+UNREPORTED_HINT = (
+    "BigQuery reported no tables for this statement, so Agnes does not run it under the service identity while "
+    "some BigQuery tables read as each person. If it reads a view over a view in a linked dataset, BigQuery does "
+    "not report that view's source tables: an admin can make the view read its source tables directly, or have "
+    "the share expose the table rather than a view."
 )
 
 UNPARSED_HINT = (
@@ -123,7 +130,7 @@ class ReferenceVerdict:
     service: tuple[str, ...] = ()
     passthrough: tuple[str, ...] = ()
     unregistered: tuple[str, ...] = ()
-    unverified: bool = False
+    unverified: str | None = None
 
     def merged(self, other: ReferenceVerdict) -> ReferenceVerdict:
         return ReferenceVerdict(
@@ -547,8 +554,10 @@ class RegistryTargets:
     ) -> ReferenceVerdict:
         refs = dry_run.referenced
         statement_type = (dry_run.statement_type or "").upper()
+        if refs == () and statement_type == "SELECT":
+            return ReferenceVerdict(unverified="no tables reported")
         if not refs or len(refs) >= INCOMPLETE_REFERENCE_COUNT or statement_type != "SELECT":
-            return ReferenceVerdict(unverified=True)
+            return ReferenceVerdict(unverified="incomplete table list")
         service: set[str] = set()
         passthrough: set[str] = set()
         unregistered: set[str] = set()
@@ -631,7 +640,9 @@ def _refuse(user: Any, verdict: ReferenceVerdict) -> None:
             **named,
         )
     if verdict.unverified:
-        raise SourceAccessRefusal("passthrough_path_unsupported", hint=UNVERIFIED_HINT, user_id=acting_user_id(user))
+        logger.info("service BigQuery statement refused: the dry run gave %s", verdict.unverified)
+        hint = UNREPORTED_HINT if verdict.unverified == "no tables reported" else UNVERIFIED_HINT
+        raise SourceAccessRefusal("passthrough_path_unsupported", hint=hint, user_id=acting_user_id(user))
 
 
 def classify_statement(

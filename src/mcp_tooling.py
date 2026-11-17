@@ -33,6 +33,9 @@ import pydantic_core
 from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 from mcp.types import CallToolResult, ContentBlock, ImageContent, TextContent
 
+from src.group_refs import AmbiguousGroup, match_group
+from src.group_refs import describe as describe_groups
+
 DEFAULT_MAX_OUTPUT_CHARS = 100_000
 MAX_OUTPUT_CHARS_ENV = "AGNES_MCP_MAX_OUTPUT_CHARS"
 
@@ -554,7 +557,10 @@ def protect_graph_content(payload: dict) -> dict:
     for field in ("rows", "groups"):
         if isinstance(payload.get(field), list):
             protected[field] = [
-                {**entry, **{key: _fence_strings(entry[key]) for key in ("aliases", "group") if entry.get(key)}}
+                {
+                    **entry,
+                    **{key: _fence_strings(entry[key]) for key in ("aliases", "group", "attributes") if entry.get(key)},
+                }
                 for entry in payload[field]
             ]
     if isinstance(payload.get("facets"), dict):
@@ -631,6 +637,10 @@ def compact_aggregate_result(
                 )
         return wire_size(finish(candidate)) <= effective
 
+    while not fits() and len(rows) > 1:
+        rows.pop()
+    while not fits() and len(groups) > 1:
+        groups.pop()
     while not fits() and rows:
         rows.pop()
     while not fits() and groups:
@@ -1183,11 +1193,31 @@ def summarize_docstring(doc: str | None) -> tuple[str, bool]:
 # Shared by both MCP surfaces (HTTP foundation + CLI stdio) so a tool cannot be
 # titled two different ways depending on how you connected.
 TITLE_OVERRIDES: dict[str, str] = {
+    "artifact_render": "Create A Browser Render Of A Page",
+    "monitoring_sets": "List Indicator Sets",
+    "monitoring_set_get": "Read An Indicator Set",
+    "monitoring_set_save": "Update An Indicator Set",
+    "monitoring_set_delete": "Delete An Indicator Set",
+    "monitoring_indicator_save": "Update A Monitored Indicator",
+    "monitoring_indicator_delete": "Delete A Monitored Indicator",
+    "monitoring_selection": "Read Followed Indicators",
+    "monitoring_follow": "Update Followed Indicators",
+    "monitoring_brief": "Read Indicator Assessments",
+    "monitoring_evaluate": "Run An Indicator Evaluation",
+    "monitoring_evaluation": "Read An Indicator Evaluation",
+    "monitoring_findings": "List Indicator Findings",
+    "monitoring_acknowledge": "Update Finding Acknowledgement",
+    "monitoring_snooze": "Update Finding Snooze",
+    "monitoring_delivered": "Update Finding Delivery Receipts",
     "connection_offer": "Show A Connection Card In Chat",
     "connections_list": "List Connections For This Chat",
     "artifact_space_curate": "Update Space Organization",
     "artifact_space_map": "Read Space Map",
     "artifact_page_convert_media": "Update Inline Media Of An Artifact Page",
+    "artifact_edit": "Update An Artifact With Edit Operations",
+    "artifact_outline": "Read The Editable Text Of An Artifact Version",
+    "artifact_part_read": "Read One Part Of A Composed Artifact Version",
+    "artifact_lock": "Update The Look Lock Of A Composed Artifact",
     "artifact_page_reserve_ids": "Get Reserved Ids For New Artifact Pages",
     "workflow_activate": "Activate A Workflow",
     "workflow_restore": "Restore A Workflow Version",
@@ -1288,6 +1318,11 @@ TITLE_OVERRIDES: dict[str, str] = {
     "agent_exchange_withdraw": "Withdraw A Question I Asked Another Person's Agent",
     "hand_off_to_agent": "Hand Work To Another Of My Owner's Agents",
     "agent_handoffs_list": "List Work Handed Between My Owner's Agents",
+    "agent_handoff_chains_list": "List My Chains Of Handed-Off Agent Work",
+    "agent_handoff_chain_get": "Show One Chain Of Handed-Off Agent Work",
+    "agent_handoff_chain_stop": "Stop A Chain Of Handed-Off Agent Work",
+    "agent_handoff_deny": "Decline A Handoff Waiting For My Permission",
+    "approval_level_get": "Get How Much My Agents May Do Without Asking",
     "ask_contact": "Ask A Contact A Question About My Task",
     "task_wait": "Pause My Task Until A Later Time",
     "my_schedules_list": "List My Agent's Own Schedules",
@@ -1299,6 +1334,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "my_settings_undo": "Apply The Previous Version Of My Agent's Setup",
     "agent_settings_update": "Update An Agent's Settings For Its Owner",
     "agent_settings_undo": "Restore An Agent's Settings Before A Change Made In This Chat",
+    "agent_creation_undo": "Delete An Agent Just Made In This Chat",
     "agent_settings_get": "Read An Agent's Settings And What Each Accepts",
     "agent_responsibilities_propose": "Propose What This Agent Answers For",
     "capability_propose": "Propose A Capability Of This Agent",
@@ -1414,6 +1450,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "resolve_assigned_issue": "Close Assigned Issue Report",
     "issue_reassign": "Reassign Issue Report",
     "issue_await_reporter": "Mark Issue Report Waiting on Reporter",
+    "issue_escalate": "Ask for a Person on Issue Report",
     "assigned_issue_awaiting_reporter": "Mark Assigned Issue Report Waiting on Reporter",
     "issue_mark_duplicate": "Mark Issue Report as Duplicate",
     # An agent run's generated output files (TEAG-234) — "files" and
@@ -1737,19 +1774,29 @@ def require_path_segment(value: object, label: str = "value") -> str:
 
 def resolve_share_group_ids(names: list[str], available: list[dict]) -> list[str]:
     by_id = {g["id"] for g in available}
-    by_name = {g["name"].lower(): g["id"] for g in available}
     resolved: list[str] = []
     unknown: list[str] = []
+    ambiguous: list[str] = []
+    clashing: dict[str, Mapping[str, Any]] = {}
     for raw in names:
-        if raw in by_id:
-            resolved.append(raw)
-        elif raw.strip().lower() == _EVERYONE_SENTINEL and _EVERYONE_SENTINEL in by_id:
+        if raw.strip().lower() == _EVERYONE_SENTINEL and _EVERYONE_SENTINEL in by_id:
             resolved.append(_EVERYONE_SENTINEL)
-        elif raw.lower() in by_name:
-            resolved.append(by_name[raw.lower()])
-        else:
+            continue
+        try:
+            match = match_group(raw, available)
+        except AmbiguousGroup as exc:
+            ambiguous.append(raw)
+            clashing.update({str(g["id"]): g for g in exc.matches})
+            continue
+        if match is None:
             unknown.append(raw)
+        else:
+            resolved.append(match)
+    if ambiguous:
+        raise ValueError(
+            f"group name(s) {ambiguous} match more than one group; use an id instead: "
+            f"{describe_groups(clashing.values())}"
+        )
     if unknown:
-        known = ", ".join(f"{g['name']} (id {g['id']})" for g in sorted(available, key=lambda g: g["name"]))
-        raise ValueError(f"unknown group(s) {unknown}; use one of these names or ids: {known}")
+        raise ValueError(f"unknown group(s) {unknown}; use one of these names or ids: {describe_groups(available)}")
     return resolved

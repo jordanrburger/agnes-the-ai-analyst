@@ -337,7 +337,11 @@ def admin_level_narrowed(user: Any) -> bool:
     return _is_admin(user) and _credential_surface(user) != "all"
 
 
-def _insufficient_level(user: Any, required: str) -> HTTPException:
+_OWNER_ONLY_MESSAGE = "Only the artifact's owner can do this."
+_OWNER_ONLY_HINT = "Ask the artifact's owner to do it."
+
+
+def _insufficient_level(user: Any, required: str, message: str | None = None, hint: str | None = None) -> HTTPException:
     if admin_level_withheld(user):
         from app.auth.super_admin import super_admin_refusal
 
@@ -351,7 +355,14 @@ def _insufficient_level(user: Any, required: str) -> HTTPException:
             status_code=403,
             detail={"error": "insufficient_level", "required": required, "message": NARROWED_ADMIN_MESSAGE},
         )
-    return HTTPException(status_code=403, detail={"error": "insufficient_level", "required": required})
+    if required == "owner":
+        message, hint = message or _OWNER_ONLY_MESSAGE, hint or _OWNER_ONLY_HINT
+    detail: dict[str, Any] = {"error": "insufficient_level", "required": required}
+    if message:
+        detail["message"] = message
+    if hint:
+        detail["hint"] = hint
+    return HTTPException(status_code=403, detail=detail)
 
 
 def _live_level(user: Any, artifact: dict) -> str | None:
@@ -496,7 +507,7 @@ def audience_ok(artifact: dict, group_ids: list[str] | None = None, user_ids: li
     return audience_covers(artifact, group_ids, grant_user_ids=user_ids)
 
 
-def require_artifact_level(required: str):
+def require_artifact_level(required: str, *, message: str | None = None, hint: str | None = None):
     """Dependency factory: ``(user, artifact, level)`` or 404/403.
 
     404 (never 403) when the caller cannot see the artifact at all — the
@@ -510,7 +521,7 @@ def require_artifact_level(required: str):
         if pub is None or level is None:
             raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
         if not at_least(level, required):
-            raise _insufficient_level(user, required)
+            raise _insufficient_level(user, required, message, hint)
         return user, pub, level
 
     _dep.__qualname__ = f"require_artifact_level.<locals>._dep[{required}]"

@@ -59,11 +59,14 @@ from cli.commands.admin_usage import app as admin_usage_app
 from cli.commands.admin_user_memory import admin_user_app
 from cli.commands.admin_voice import admin_voice_secret_app
 from cli.commands.admin_wallet import admin_wallet_app
+from cli.commands.agent_connection import access_request_app
 from cli.commands.channel import admin_channel_app
 from cli.commands.db import db_app as admin_db_app
 from cli.commands.memory_admin import memory_admin_app
 from cli.lib.local_state import require_local_state
 from cli.lib.user_input import not_utf8, read_user_file, read_user_text_or_stdin, unreadable
+from src.group_refs import AmbiguousGroup, match_group
+from src.group_refs import describe as describe_groups
 
 
 def column_metadata_repo():
@@ -353,6 +356,12 @@ admin_app.add_typer(
     admin_connection_app,
     name="connection",
     help="Manage named source connections, such as several Keboola projects.",
+    rich_help_panel=_SECTION_DATA,
+)
+admin_app.add_typer(
+    access_request_app,
+    name="connection-access",
+    help="Decide people's requests for access to a connection.",
     rich_help_panel=_SECTION_DATA,
 )
 admin_app.add_typer(
@@ -2117,13 +2126,30 @@ def _print_rows(rows: list, columns: list[tuple[str, str, int]]) -> None:
 
 def _resolve_group_id(ref: str) -> str:
     """Accept group id (UUID-ish) or name; look up via /api/admin/groups."""
+    groups = [{"id": g["id"], "key": g["name"], "name": g.get("display_name") or g["name"]} for g in _admin_groups()]
+    try:
+        match = match_group(ref, groups)
+    except AmbiguousGroup as exc:
+        typer.echo(f"Group name {ref} matches more than one group; use an id: {describe_groups(exc.matches)}", err=True)
+        raise typer.Exit(1) from None
+    if match is None:
+        typer.echo(f"Group not found: {ref}", err=True)
+        raise typer.Exit(1)
+    return match
+
+
+def _admin_groups() -> list[dict]:
     resp = api_get("/api/admin/groups")
     if resp.status_code != 200:
         _fail(resp, prefix="Could not list groups")
-    for g in resp.json():
-        if g["id"] == ref or g["name"] == ref:
+    return resp.json()
+
+
+def _group_id_by_key(key: str) -> str:
+    for g in _admin_groups():
+        if g["name"] == key:
             return g["id"]
-    typer.echo(f"Group not found: {ref}", err=True)
+    typer.echo(f"Group not found: {key}", err=True)
     raise typer.Exit(1)
 
 
@@ -2168,7 +2194,8 @@ def group_list(as_json: bool = typer.Option(False, "--json")):
     _print_rows(
         rows,
         [
-            ("name", "NAME", 24),
+            ("display_name", "NAME", 24),
+            ("name", "KEY", 24),
             ("description", "DESCRIPTION", 40),
             ("is_system", "SYSTEM", 7),
             ("member_count", "MEMBERS", 8),
@@ -2351,7 +2378,7 @@ def grant_everyone(
     # whatever is sent here is discarded. Send the seeded group's id anyway
     # rather than a placeholder, so a server that has not yet been upgraded
     # writes a grant on the group — the same reach, one release earlier.
-    gid = _resolve_group_id("Everyone")
+    gid = _group_id_by_key("Everyone")
     resp = api_post(
         "/api/admin/grants",
         json={

@@ -1,4 +1,4 @@
-import type { ConnectionCard } from './api'
+import type { ConnectionCard, ConnectionOffer } from './api'
 
 const agentName = (card: ConnectionCard) => card.agent_name ?? 'This agent'
 
@@ -39,5 +39,19 @@ export const cardDetail = (card: ConnectionCard): string => {
       return card.admin
         ? 'Add it in MCP sources, then come back to this chat.'
         : 'Only an admin can add a new connection.'
+  }
+}
+
+export const offerState = (offer: ConnectionOffer, agentName: string): string => {
+  if (offer.attached) return `${agentName} already uses it`
+  switch (offer.state) {
+    case 'connected':
+      return 'Connected'
+    case 'sign_in_needed':
+      return 'Sign in with your own account'
+    case 'no_access':
+      return 'Needs an admin’s OK'
+    case 'requested':
+      return 'Access requested'
   }
 }

@@ -1,0 +1,358 @@
+from __future__ import annotations
+
+import re
+
+import pytest
+
+from src.artifacts.errors import ArtifactError
+from tests.db_pg.test_artifact_import_pg import (  # noqa: F401
+    _artifacts_env,
+    _auth,
+    _one,
+    _pg,
+    _service,
+    fake_store,
+)
+
+pytestmark = pytest.mark.pg_only
+
+OWNER = {"id": "analyst1", "agent_id": None, "level": "owner"}
+PARTS = {
+    "design": {"css": ".lead{font-size:1.25em}"},
+    "behaviour": "document.getElementById('total').textContent = String(Agnes.dataset('phases').length);",
+    "content": (
+        '<section><h1>Delivery plan</h1><p class="lead">The pilot takes six weeks.</p><p id="total">0</p>'
+        '<agnes-chart data="phases" type="bar" x="phase" y="weeks" label="Phases"></agnes-chart></section>'
+    ),
+    "data": {"phases": [{"phase": "Discovery", "weeks": 2}, {"phase": "Build", "weeks": 3}]},
+}
+DATASET_OR_TABLE = re.compile(
+    r'<script type="application/json" data-agnes-dataset="[^"]+">.*?</script>|'
+    r'<details class="agnes-dataset-table".*?</details>',
+    re.S,
+)
+
+
+@pytest.fixture
+def store(request):
+    return request.getfixturevalue("fake_store")
+
+
+def _switch(monkeypatch, on: bool = True) -> None:
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(
+        switches,
+        "switch_value",
+        lambda name: on if name == "artifact_content_and_design_separation" else real(name),
+    )
+
+
+def _env(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    _switch(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    made = c.post("/api/artifacts", json={"title": "Plan", "parts": PARTS}, headers=tok)
+    assert made.status_code == 201, made.text
+    return c, tok, made.json()["id"]
+
+
+def _edit(aid: str, ops, *, key: str, base: int | None = None, source: int | None = None, take=None):
+    from src.artifacts.artifact_edit import ArtifactEditor
+
+    head = _one("SELECT max(number) FROM artifact_versions WHERE artifact_id = :a AND state = 'live'", a=aid)
+    return ArtifactEditor(_service()).edit(
+        actor=OWNER,
+        artifact_id=aid,
+        base_version=base or head,
+        from_version=source,
+        ops=ops,
+        idempotency_key=key,
+        take=take,
+    )
+
+
+def _page(aid: str, number: int, column: str = "html_key") -> str:
+    row = _service().repo.get_version(aid, number)
+    return _service().store.get_bytes(row[column]).decode("utf-8")
+
+
+def _live(aid: str) -> int:
+    return _one("SELECT count(*) FROM artifact_versions WHERE artifact_id = :a AND state = 'live'", a=aid)
+
+
+def test_a_dataset_change_publishes_a_new_version_whose_page_differs_only_in_that_dataset(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _, _, aid = _env(state_backend, seeded_app_both, monkeypatch)
+
+    result = _edit(aid, [{"op": "set_data", "dataset": "phases", "json_pointer": "/1/weeks", "value": 7}], key="d")
+
+    receipt = result["receipt"]
+    assert result["published_version"] == 2 and receipt["kind"] == "composed"
+    assert receipt["design_unchanged"] and receipt["behaviour_unchanged"] and receipt["structure_unchanged"]
+    assert receipt["data_changed"] == ["phases"] and not receipt["parts"]["content"]["changed"]
+    before, after = _page(aid, 1), _page(aid, 2)
+    assert before != after and DATASET_OR_TABLE.sub("", before) == DATASET_OR_TABLE.sub("", after)
+    assert '{"phase":"Build","weeks":7}' in after
+    reading = _page(aid, 2, "source_key")
+    assert "## Datasets" in reading and '"weeks":7' in reading and "| Build | 7 |" in reading
+
+
+def test_the_look_lock_refuses_every_path_that_changes_design_or_behaviour(state_backend, seeded_app_both, monkeypatch):
+    from src.artifacts.composed_publish import ComposedArtifacts
+
+    c, tok, aid = _env(state_backend, seeded_app_both, monkeypatch)
+    _edit(aid, [{"op": "patch_part", "part": "design", "old": "1.25em", "new": "1.4em"}], key="restyle")
+    ComposedArtifacts(_service()).set_lock(actor=OWNER, artifact_id=aid, locked=True)
+    attempts = [
+        ([{"op": "patch_part", "part": "behaviour", "old": "length", "new": "length + 1"}], None, None),
+        ([], None, {"design": 1}),
+        ([{"op": "set_text", "block_id": "b2", "text": "Plan"}], 1, None),
+    ]
+    for index, (ops, source, take) in enumerate(attempts):
+        with pytest.raises(ArtifactError) as refused:
+            _edit(aid, ops, key=f"locked-{index}", source=source, take=take)
+        assert refused.value.code == "look_locked"
+    whole = c.post(f"/api/artifacts/{aid}/versions", json={"base_version": 2, "html": "<p>x</p>"}, headers=tok)
+    other = {**PARTS, "design": {"css": "body{color:red}"}}
+    parts = c.post(f"/api/artifacts/{aid}/versions", json={"base_version": 2, "parts": other}, headers=tok)
+    assert [whole.status_code, parts.status_code] == [409, 409]
+    assert whole.json()["detail"]["error"] == parts.json()["detail"]["error"] == "look_locked"
+    assert _live(aid) == 2
+    assert _one("SELECT count(*) FROM artifact_versions WHERE artifact_id = :a AND state <> 'live'", a=aid) == 0
+    with pytest.raises(ArtifactError) as pinned:
+        _service().set_head(actor=OWNER, artifact_id=aid, mode="pinned", number=1)
+    assert pinned.value.code == "look_locked"
+    assert _one("SELECT head_version FROM artifacts WHERE id = :a", a=aid) == 2
+    text = _edit(aid, [{"op": "set_text", "block_id": "b3", "text": "Eight weeks."}], key="words")
+    assert text["published_version"] == 3 and text["receipt"]["design_unchanged"]
+
+
+def test_an_editor_who_is_not_the_owner_is_told_in_words_that_only_the_owner_locks_the_look(
+    state_backend, seeded_app_both, monkeypatch
+):
+    from app.auth.jwt import create_access_token
+    from src.repositories import users_repo
+
+    c, tok, aid = _env(state_backend, seeded_app_both, monkeypatch)
+    users_repo().create(id="editor1", email="editor1@test.com", name="Editor One")
+    shared = c.put(
+        f"/api/sharing/artifact/{aid}", json={"users": [{"email": "editor1@test.com", "level": "manage"}]}, headers=tok
+    )
+    assert shared.status_code in (200, 202), shared.text
+    editor = _auth(create_access_token("editor1", "editor1@test.com"))
+
+    for locked in (True, False):
+        refused = c.put(f"/api/artifacts/{aid}/look-lock", json={"locked": locked}, headers=editor)
+        assert refused.status_code == 403, refused.text
+        detail = refused.json()["detail"]
+        assert detail["error"] == "insufficient_level"
+        assert detail["message"] == "Only the artifact's owner can lock or unlock its look."
+        assert detail["hint"] == "Ask the artifact's owner to lock or unlock it."
+    rotate = c.post(f"/api/artifacts/{aid}/rotate-link", headers=editor)
+    assert rotate.status_code == 403
+    assert rotate.json()["detail"]["message"] == "Only the artifact's owner can do this."
+
+
+def test_take_is_refused_when_the_taken_script_needs_what_the_content_no_longer_has(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _, _, aid = _env(state_backend, seeded_app_both, monkeypatch)
+    _edit(aid, [{"op": "patch_part", "part": "behaviour", "old": "'phases'", "new": "'plan'"}], key="b")
+
+    with pytest.raises(ArtifactError) as refused:
+        _edit(aid, [{"op": "delete_block", "block_id": "total"}], key="t", take={"behaviour": 1})
+
+    assert refused.value.code == "take_incompatible"
+    assert refused.value.extra["missing_block_ids"] == ["total"]
+    with pytest.raises(ArtifactError) as schema:
+        _edit(
+            aid,
+            [{"op": "put_data", "dataset": "phases", "json": [{"stage": "A"}]}],
+            key="s",
+            take={"behaviour": 1},
+        )
+    assert schema.value.extra["changed_dataset_schemas"] == ["phases"]
+    assert _edit(aid, [], key="ok", take={"behaviour": 1})["receipt"]["taken"] == {"behaviour": 1}
+    adapted = _edit(
+        aid,
+        [
+            {"op": "set_block", "block_id": "total", "html": '<p id="sum">0</p>'},
+            {"op": "patch_part", "part": "behaviour", "old": "'total'", "new": "'sum'"},
+        ],
+        key="adapt",
+        take={"behaviour": 1},
+    )
+    assert adapted["receipt"]["taken"] == {"behaviour": 1}
+
+
+def test_a_finalize_that_fails_after_the_parts_were_uploaded_leaves_no_version_and_no_parts(
+    state_backend, seeded_app_both, monkeypatch, store
+):
+    import sqlalchemy as sa
+
+    from src.artifacts.composed_publish import is_part_key
+    from src.repositories.artifact_parts_pg import ArtifactPartsPgRepository
+
+    _, _, aid = _env(state_backend, seeded_app_both, monkeypatch)
+    parts_before = {key for key in store.objects if is_part_key(key)}
+    real = ArtifactPartsPgRepository.record_version
+
+    def broken(*_args, **_kwargs):
+        raise sa.exc.OperationalError("statement", {}, Exception("canceling statement due to statement timeout"))
+
+    monkeypatch.setattr(ArtifactPartsPgRepository, "record_version", staticmethod(broken))
+    with pytest.raises((ArtifactError, sa.exc.OperationalError)):
+        _edit(aid, [{"op": "set_text", "block_id": "b3", "text": "Nine weeks."}], key="fail")
+
+    assert _live(aid) == 1
+    assert _one("SELECT count(*) FROM artifact_versions WHERE artifact_id = :a AND state <> 'live'", a=aid) == 0
+    assert {key for key in store.objects if is_part_key(key)} == parts_before
+    monkeypatch.setattr(ArtifactPartsPgRepository, "record_version", staticmethod(real))
+    assert _edit(aid, [{"op": "set_text", "block_id": "b3", "text": "Nine weeks."}], key="fail")["published_version"]
+
+
+def test_a_stale_base_is_refused_and_unreferenced_parts_are_collected(
+    state_backend, seeded_app_both, monkeypatch, store
+):
+    from src.artifacts.composed_publish import is_part_key, sweep_parts
+
+    _, _, aid = _env(state_backend, seeded_app_both, monkeypatch)
+    _edit(aid, [{"op": "set_text", "block_id": "b3", "text": "Seven weeks."}], key="first", base=1)
+
+    with pytest.raises(ArtifactError) as stale:
+        _edit(aid, [{"op": "set_text", "block_id": "b3", "text": "Eight weeks."}], key="second", base=1)
+
+    assert stale.value.code == "base_not_head"
+    old_content = _one(
+        "SELECT sha256 FROM artifact_version_parts WHERE artifact_id = :a AND number = 1 AND role = 'content'", a=aid
+    )
+    _service().delete_live_version(actor=OWNER, artifact_id=aid, number=1)
+    sweep_parts(store=store, grace_seconds=0)
+    remaining = {key.rsplit("/", 1)[1] for key in store.objects if is_part_key(key)}
+    assert old_content not in remaining
+    assert _one("SELECT count(*) FROM artifact_parts WHERE artifact_id = :a AND sha256 = :s", a=aid, s=old_content) == 0
+    assert _page(aid, 2) and _edit(aid, [{"op": "set_text", "block_id": "b2", "text": "Plan"}], key="after")
+
+
+def test_with_the_switch_off_composed_writes_are_refused_and_published_versions_still_serve(
+    state_backend, seeded_app_both, monkeypatch
+):
+    c, tok, aid = _env(state_backend, seeded_app_both, monkeypatch)
+    _switch(monkeypatch, on=False)
+
+    created = c.post("/api/artifacts", json={"parts": PARTS}, headers=tok)
+    updated = c.post(f"/api/artifacts/{aid}/versions", json={"base_version": 1, "parts": PARTS}, headers=tok)
+    locked = c.put(f"/api/artifacts/{aid}/look-lock", json={"locked": True}, headers=tok)
+    part = c.get(f"/api/artifacts/{aid}/versions/1/parts/content", headers=tok)
+
+    for response in (created, updated, locked, part):
+        assert response.status_code == 404
+        assert response.json()["detail"]["error"] == "artifact_content_and_design_separation_disabled"
+    assert "Delivery plan" in _service().read_html_text(aid, 1)
+    assert "## Datasets" in _service().read_source(aid, 1)[1]
+
+
+def test_a_reused_part_whose_blob_is_gone_is_restored_and_a_failed_update_leaves_no_reservation(
+    state_backend, seeded_app_both, monkeypatch, store
+):
+    import sqlalchemy as sa
+
+    from src.artifacts.composed_publish import ComposedArtifacts, part_key
+    from src.repositories.artifact_parts_pg import ArtifactPartsPgRepository
+
+    c, tok, aid = _env(state_backend, seeded_app_both, monkeypatch)
+    design = _one(
+        "SELECT sha256 FROM artifact_version_parts WHERE artifact_id = :a AND number = 1 AND role = 'design'", a=aid
+    )
+    _edit(aid, [{"op": "patch_part", "part": "design", "old": "1.25em", "new": "1.4em"}], key="away")
+    _service().delete_live_version(actor=OWNER, artifact_id=aid, number=1)
+    store.delete_object(part_key(aid, design))
+
+    _edit(aid, [{"op": "patch_part", "part": "design", "old": "1.4em", "new": "1.25em"}], key="back")
+
+    assert part_key(aid, design) in store.objects
+    real = ArtifactPartsPgRepository.record_version
+
+    def broken(*_args, **_kwargs):
+        raise sa.exc.OperationalError("statement", {}, Exception("canceling statement due to statement timeout"))
+
+    monkeypatch.setattr(ArtifactPartsPgRepository, "record_version", staticmethod(broken))
+    changed = {**PARTS, "content": PARTS["content"].replace("six", "seven")}
+    with pytest.raises((ArtifactError, sa.exc.OperationalError)):
+        ComposedArtifacts(_service()).update(
+            actor=OWNER, artifact_id=aid, raw_parts=changed, base_version=3, title=None, note=None
+        )
+    assert _one("SELECT count(*) FROM artifact_versions WHERE artifact_id = :a AND state <> 'live'", a=aid) == 0
+    monkeypatch.setattr(ArtifactPartsPgRepository, "record_version", staticmethod(real))
+    retried = c.post(f"/api/artifacts/{aid}/versions", json={"base_version": 3, "parts": changed}, headers=tok)
+    assert retried.status_code == 201, retried.text
+
+
+def test_imported_parts_are_kept_only_when_they_compile_to_the_imported_page(
+    state_backend, seeded_app_both, monkeypatch, store
+):
+    from src.artifacts.composed_publish import ComposedArtifacts, part_key
+
+    _, _, aid = _env(state_backend, seeded_app_both, monkeypatch)
+    rows = _sql_rows(aid)
+    blobs = {
+        (f"data-{row['name']}" if row["role"] == "data" else row["role"]): store.objects[part_key(aid, row["sha256"])]
+        for row in rows
+    }
+    page = _service().repo.get_version(aid, 1)
+    composed = ComposedArtifacts(_service())
+
+    assert composed._imported_build(blobs, page["html_sha256"], page["title"]) is not None
+    tampered = {**blobs, "design": b'{"bundle":null,"css":"body{color:red}","system":null}'}
+    assert composed._imported_build(tampered, page["html_sha256"], page["title"]) is None
+
+
+def _sql_rows(aid: str) -> list[dict]:
+    from tests.db_pg.test_artifact_import_pg import _sql
+
+    return _sql("SELECT role, name, sha256 FROM artifact_version_parts WHERE artifact_id = :a AND number = 1", a=aid)
+
+
+def test_a_create_without_a_cover_stores_its_parts_once_under_the_created_artifact(
+    state_backend, seeded_app_both, monkeypatch, store
+):
+    from src.artifacts.composed_publish import is_part_key
+
+    uploads: list[str] = []
+    real_put = store.put_bytes
+
+    def recording_put(key, data, md5):
+        if is_part_key(key):
+            uploads.append(key)
+        return real_put(key, data, md5)
+
+    monkeypatch.setattr(store, "put_bytes", recording_put)
+    _, _, aid = _env(state_backend, seeded_app_both, monkeypatch)
+
+    stored = [key for key in store.objects if is_part_key(key)]
+    rows = _one("SELECT count(*) FROM artifact_parts WHERE artifact_id = :a", a=aid)
+    assert stored and all(key.startswith(f"artifacts/{aid}/parts/") for key in stored)
+    assert len(stored) == rows and sorted(uploads) == sorted(stored)
+
+
+def test_a_staged_blob_removed_before_finalize_is_restored(state_backend, seeded_app_both, monkeypatch, store):
+    from src.artifacts.composed_publish import ComposedArtifacts, is_part_key
+
+    _, _, aid = _env(state_backend, seeded_app_both, monkeypatch)
+    real_put = store.put_bytes
+    lost: set[str] = set()
+
+    def put_lost_once(key, data, md5):
+        if is_part_key(key) and key not in lost:
+            lost.add(key)
+            return None
+        return real_put(key, data, md5)
+
+    monkeypatch.setattr(store, "put_bytes", put_lost_once)
+    _edit(aid, [{"op": "set_text", "block_id": "b3", "text": "Eleven weeks."}], key="lost")
+
+    loaded = ComposedArtifacts(_service()).load(aid, 2)
+    assert loaded is not None and "Eleven weeks." in loaded.parts.content

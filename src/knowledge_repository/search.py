@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -18,11 +19,12 @@ _MAX_PATH_CHARS = 1024
 
 
 class RepositoryReadError(Exception):
-    def __init__(self, code: str, status: int, message: str) -> None:
+    def __init__(self, code: str, status: int, message: str, extra: dict[str, Any] | None = None) -> None:
         super().__init__(code)
         self.code = code
         self.status = status
         self.message = message
+        self.extra = extra or {}
 
 
 def _index() -> Any:
@@ -42,9 +44,15 @@ def _snippet(text: str, query: str) -> str:
 
 
 class _LiveLabels:
-    def __init__(self, user_id: str, principals: tuple[str, ...] | None = None) -> None:
+    def __init__(
+        self,
+        user_id: str,
+        principals: tuple[str, ...] | None = None,
+        narrow: Callable[[str, tuple[str, ...]], tuple[str, ...]] | None = None,
+    ) -> None:
         self.user_id = user_id
         self.principals = principals
+        self.narrow = narrow
         self.head = storage.head(user_id)
         self.blobs = storage.tree_blobs(user_id, self.head) if self.head else {}
         entry = self.blobs.get(privacy.POLICY_PATH)
@@ -66,8 +74,12 @@ class _LiveLabels:
             self._seen[path] = (
                 label.visibility == "normal"
                 and not label.local_only
-                and (self.principals is None or bool(privacy.scope_admits(label.federation_scope, self.principals)))
+                and (self.principals is None or bool(self.admits(path, label)))
             )
+
+    def admits(self, path: str, label: privacy.Label) -> tuple[str, ...]:
+        admitted = privacy.scope_admits(label.federation_scope, self.principals or ())
+        return self.narrow(path, admitted) if self.narrow is not None else admitted
 
     def normal(self, path: str) -> bool:
         if path not in self._seen:

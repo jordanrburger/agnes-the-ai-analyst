@@ -208,6 +208,7 @@ _QUEUED_SCAN_LIMIT = 500
 #: longer/emptier — collapse those to `"other"` rather than let an unbounded
 #: string become a label value.
 _MAX_REASON_LEN = 64
+_MAX_SHAREPOINT_CONNECTION_LABELS = 20
 
 metrics_collector_errors_total = Counter(
     "agnes_metrics_collector_errors_total",
@@ -702,6 +703,120 @@ class _CoordinationReadinessCollector:
 # _QueuedJobsCollector's registration; the same guarantee applies here (no
 # ping()/DB/readiness read happens until a real /metrics scrape).
 REGISTRY.register(_CoordinationReadinessCollector())
+
+
+def _oldest_sync_age_by_connection(rows: list[dict[str, Any]], column: str, now: datetime) -> dict[str, float]:
+    ages: dict[str, float] = {}
+    for row in rows:
+        at = row.get(column)
+        if at is None:
+            continue
+        if at.tzinfo is None:
+            at = at.replace(tzinfo=timezone.utc)
+        cid = str(row["connection_id"])
+        ages[cid] = max(ages.get(cid, 0.0), (now - at).total_seconds())
+    return ages
+
+
+def _never_synced_by_connection(rows: list[dict[str, Any]], column: str) -> dict[str, float]:
+    flags: dict[str, float] = {}
+    for row in rows:
+        cid = str(row["connection_id"])
+        flags[cid] = max(flags.get(cid, 0.0), 1.0 if row.get(column) is None else 0.0)
+    return flags
+
+
+def _crawl_stalled_by_connection(runs: list[dict[str, Any]]) -> dict[str, float]:
+    from app.web.source_state import crawl_liveness_status
+
+    stalled: dict[str, float] = {}
+    for run in runs:
+        cid = str(run["connection_id"])
+        stalled[cid] = max(stalled.get(cid, 0.0), 1.0 if crawl_liveness_status(run) == "stalled" else 0.0)
+    return stalled
+
+
+def _bounded_connections(values: dict[str, float]) -> dict[str, float]:
+    ranked = sorted(values.items(), key=lambda item: (-item[1], item[0]))
+    bounded = dict(ranked[:_MAX_SHAREPOINT_CONNECTION_LABELS])
+    rest = [value for _, value in ranked[_MAX_SHAREPOINT_CONNECTION_LABELS:]]
+    if rest:
+        bounded["other"] = max(rest)
+    return bounded
+
+
+def _connection_gauge(name: str, documentation: str, values: dict[str, float]) -> GaugeMetricFamily:
+    family = GaugeMetricFamily(name, documentation, labels=["connection_id"])
+    for cid, value in sorted(_bounded_connections(values).items()):
+        family.add_metric([cid], value)
+    return family
+
+
+class _SharePointSyncCollector:
+    def collect(self):
+        try:
+            families = self._families()
+        except Exception:
+            logger.exception("metrics: sharepoint sync collector failed (non-fatal)")
+            _bump_collector_error("sharepoint_sync")
+            return
+        yield from families
+
+    def _families(self) -> list[GaugeMetricFamily]:
+        from app.switches import switch_value
+        from src.repositories import extraction_runs_repo, sharepoint_drive_sync_repo
+        from src.sharepoint_access import read_model
+
+        if not switch_value("sharepoint"):
+            return []
+        drives = sharepoint_drive_sync_repo().sync_ages()
+        runs = extraction_runs_repo().list_running()
+        now = datetime.now(timezone.utc)
+        families = []
+        if read_model.current() == "document":
+            families.append(
+                _connection_gauge(
+                    "agnes_sharepoint_content_stale_seconds",
+                    "Seconds since the least recently synced content-managed drive of a SharePoint connection "
+                    "committed a content round. A healthy drive commits at least every few minutes, because the "
+                    "freshness dispatch polls every managed drive. Global value: use max(), never sum().",
+                    _oldest_sync_age_by_connection(drives, "content_synced_at", now),
+                )
+            )
+            families.append(
+                _connection_gauge(
+                    "agnes_sharepoint_content_unsynced",
+                    "1 when a content-managed drive of a SharePoint connection has not committed its first content "
+                    "round yet, else 0. Normal for minutes after a drive becomes managed; hours mean the first "
+                    "round is stuck.",
+                    _never_synced_by_connection(drives, "content_synced_at"),
+                )
+            )
+        families.append(
+            _connection_gauge(
+                "agnes_sharepoint_acl_stale_seconds",
+                "Seconds since the least recently read managed drive of a SharePoint connection read its "
+                "permission changes, or since its last successful permission walk when it never read them. Global value: use "
+                "max(), never sum().",
+                _oldest_sync_age_by_connection(
+                    [{**d, "acl_read_at": d.get("acl_read_at") or d.get("delta_synced_at")} for d in drives],
+                    "acl_read_at",
+                    now,
+                ),
+            )
+        )
+        families.append(
+            _connection_gauge(
+                "agnes_sharepoint_crawl_stalled",
+                "1 when a running crawl of a SharePoint connection, or one of its shards, wrote no checkpoint "
+                "for longer than extraction.stall_after_s, else 0. Absent when no crawl runs.",
+                _crawl_stalled_by_connection(runs),
+            )
+        )
+        return families
+
+
+REGISTRY.register(_SharePointSyncCollector())
 
 
 # No auth dependency — mirrors app/api/health_probes.py's unauthenticated LB
