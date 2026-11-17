@@ -67,6 +67,14 @@ const parsedCommand = (command: string): JsonValue | undefined => {
   }
 }
 
+const WRAPPED_COMMAND = /^[\w.-]+\(([\s\S]*)\)$/
+
+const commandArgs = (command: string): Record<string, JsonValue> | undefined => {
+  const wrapped = WRAPPED_COMMAND.exec(command.trim())
+  const value = parsedCommand(wrapped?.[1] ?? command)
+  return isRecord(value) ? value : undefined
+}
+
 const labelOf = (key: string) => {
   const words = key.replace(/[_-]+/g, ' ').trim()
   return words.charAt(0).toUpperCase() + words.slice(1)
@@ -99,10 +107,11 @@ const questionFor = (card: ApprovalCard, brand: string, preview: ApprovalPreview
 }
 
 export const approvalView = (card: ApprovalCard, brand: string): ApprovalView => {
-  const preview = card.plan ? null : describePreview(card.preview, brand)
+  const args = commandArgs(card.command)
+  const preview = card.plan ? null : describePreview(card.preview, brand, args)
   const buttons = preview
     ? { allowLabel: preview.allowLabel, denyLabel: preview.denyLabel, danger: preview.danger }
-    : approvalButtons(card.plan ? 'plan' : plainToolName(card.tool))
+    : approvalButtons(card.plan ? 'plan' : plainToolName(card.tool), undefined, args)
   const facts = card.plan || preview ? [] : argFacts(card.command)
   const code = card.plan || preview || facts.length > 0 ? '' : commandText(card.command)
   return {
