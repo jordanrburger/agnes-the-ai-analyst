@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import httpx
@@ -595,6 +595,14 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(fi
                     "_limits",
                     lambda *args, **kwargs: unlocked_external_call(original_limits, *args, **kwargs),
                 )
+                admitted_at = datetime.now(UTC).replace(microsecond=0)
+
+                class AdmissionClock(datetime):
+                    @classmethod
+                    def now(cls, tz=None):
+                        return admitted_at
+
+                admission.setattr(copilot_background_runs, "datetime", AdmissionClock)
                 receipt = await client.post(
                     background_path,
                     json={
@@ -612,10 +620,9 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(fi
             assert receipt.status_code == 200, receipt.text
             admitted = receipt.json()
             assert (admitted["status"], admitted["budget_usd"], admitted["replayed"]) == ("admitted", 0.09, False)
-            remaining = datetime.fromisoformat(admitted["deadline_at"]) - datetime.now(UTC)
-            limited = boundary in ("current", "routed")
-            assert remaining.total_seconds() <= (120 if limited else 600)
-            assert remaining.total_seconds() > (60 if limited else 500)
+            assert datetime.fromisoformat(admitted["deadline_at"]) == admitted_at + timedelta(
+                seconds=120 if boundary in ("current", "routed") else 600
+            )
             if boundary == "default":
                 owner_job = await client.get(
                     "/api/v1/jobs/" + admitted["job_id"],
@@ -888,8 +895,6 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(fi
                         "reason": None,
                     }
                     if boundary == "default":
-                        from datetime import timedelta
-
                         from app.chat import copilot_background_runs
                         from src.repositories import chat_message_repo
 
