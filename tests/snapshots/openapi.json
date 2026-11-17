@@ -157303,6 +157303,145 @@
         "title": "WorkflowTaskList",
         "type": "object"
       },
+      "WorkflowTemplateDetailOut": {
+        "properties": {
+          "actions": {
+            "description": "The actions the template uses, by their contract titles.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Actions",
+            "type": "array"
+          },
+          "available": {
+            "description": "True when nothing it uses is off here.",
+            "title": "Available",
+            "type": "boolean"
+          },
+          "definition": {
+            "additionalProperties": true,
+            "title": "Definition",
+            "type": "object"
+          },
+          "department": {
+            "title": "Department",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "missing": {
+            "description": "The actions and workflow features it uses that are off on this instance.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "yaml": {
+            "title": "Yaml",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "department",
+          "summary",
+          "actions",
+          "missing",
+          "available",
+          "definition",
+          "yaml"
+        ],
+        "title": "WorkflowTemplateDetailOut",
+        "type": "object"
+      },
+      "WorkflowTemplateListOut": {
+        "properties": {
+          "departments": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Departments",
+            "type": "array"
+          },
+          "templates": {
+            "items": {
+              "$ref": "#/components/schemas/WorkflowTemplateOut"
+            },
+            "title": "Templates",
+            "type": "array"
+          }
+        },
+        "required": [
+          "templates",
+          "departments"
+        ],
+        "title": "WorkflowTemplateListOut",
+        "type": "object"
+      },
+      "WorkflowTemplateOut": {
+        "properties": {
+          "actions": {
+            "description": "The actions the template uses, by their contract titles.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Actions",
+            "type": "array"
+          },
+          "available": {
+            "description": "True when nothing it uses is off here.",
+            "title": "Available",
+            "type": "boolean"
+          },
+          "department": {
+            "title": "Department",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "missing": {
+            "description": "The actions and workflow features it uses that are off on this instance.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "department",
+          "summary",
+          "actions",
+          "missing",
+          "available"
+        ],
+        "title": "WorkflowTemplateOut",
+        "type": "object"
+      },
       "WorkflowVersionOut": {
         "properties": {
           "contract_drift": {
@@ -292511,6 +292650,146 @@
           }
         },
         "summary": "Get Dsl",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflows/templates": {
+      "get": {
+        "description": "The curated workflow templates, grouped by department: starting points the designer adapts to a case.",
+        "operationId": "list_workflow_templates_api_workflows_templates_get",
+        "parameters": [
+          {
+            "description": "Only this department's templates.",
+            "in": "query",
+            "name": "department",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this department's templates.",
+              "title": "Department"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowTemplateListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Workflow Templates",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflows/templates/{template_id}": {
+      "get": {
+        "description": "One curated workflow template with its definition, as data and as YAML. Nothing is saved.",
+        "operationId": "get_workflow_template_api_workflows_templates__template_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "template_id",
+            "required": true,
+            "schema": {
+              "title": "Template Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowTemplateDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Workflow Template",
         "tags": [
           "workflows"
         ]

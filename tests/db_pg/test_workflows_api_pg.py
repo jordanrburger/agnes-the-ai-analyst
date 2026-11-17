@@ -50,6 +50,8 @@ def test_every_workflow_route_answers_404_while_the_switch_is_off(state_backend,
     switch["on"] = False
     for method, path, body in (
         ("get", "/api/workflows/dsl", None),
+        ("get", "/api/workflows/templates", None),
+        ("get", "/api/workflows/templates/weekly-cloud-cost-check", None),
         ("post", "/api/workflows/validate", {"yaml": _yaml()}),
         ("get", "/api/workflows", None),
         ("post", "/api/workflows", {"yaml": _yaml()}),
@@ -68,6 +70,20 @@ def test_the_mcp_tools_are_hidden_while_the_switch_is_off(state_backend, seeded_
     assert WORKFLOW_TOOL_NAMES <= feature_hidden_tool_names()
     switch["on"] = True
     assert not WORKFLOW_TOOL_NAMES & feature_hidden_tool_names()
+
+
+@pytest.mark.pg_only
+def test_the_template_gallery_lists_by_department_and_reads_one_template(state_backend, seeded_app_both, switch):
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    listed = c.get("/api/workflows/templates", headers=tok).json()
+    assert 10 <= len(listed["templates"]) <= 15 and listed["departments"][0] == "Finance"
+    finance = c.get("/api/workflows/templates", params={"department": "finance"}, headers=tok).json()
+    assert {t["department"] for t in finance["templates"]} == {"Finance"}
+    one = c.get("/api/workflows/templates/release-notes-draft", headers=tok).json()
+    assert one["definition"]["workflow"] == "release-notes-draft" and "rework:" in one["yaml"]
+    for missing in ("no-such-template", "..%2Fsecrets"):
+        r = c.get(f"/api/workflows/templates/{missing}", headers=tok)
+        assert r.status_code == 404, missing
 
 
 @pytest.mark.pg_only

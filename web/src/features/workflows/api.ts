@@ -33,6 +33,8 @@ import type {
   WorkflowReconcileOutcome,
   WorkflowRestored,
   WorkflowShow,
+  WorkflowTemplateDetail,
+  WorkflowTemplateList,
 } from './types'
 
 export interface WorkflowList {
@@ -53,6 +55,13 @@ export interface PersonMatch {
 
 export function workflowsApi(api: ApiClient) {
   return {
+    templates: (): Promise<WorkflowTemplateList> => unwrap(api.GET('/api/workflows/templates')),
+    template: (id: string): Promise<WorkflowTemplateDetail> =>
+      unwrap(
+        api.GET('/api/workflows/templates/{template_id}', {
+          params: { path: { template_id: id } },
+        }),
+      ),
     list: async (): Promise<WorkflowList> => {
       const { data, truncated } = await unwrap(api.GET('/api/workflows'))
       return { rows: data, truncated: truncated === true }

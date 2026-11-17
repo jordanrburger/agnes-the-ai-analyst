@@ -160,6 +160,36 @@ workflow does anything useful.
    names one of the owner's agents.
 4. Apply the answers to `draft`, check it with `workflow_validate` and only then save it with `workflow_create`.
 
+## Templates
+
+A curated gallery of workflow templates (PRD slice W91, decision D23): starting points a person picks and the
+designer agent adapts to the case, never workflows that run as shipped. Each template is one file in the
+`workflow-designer` skill, `templates/<id>.yaml`, with a `template` block (`title`, `department`, `summary`) and a
+`definition` in the workflow language. Its bindings are placeholders (`your-...`, `example.com`) and its queries name
+placeholder tables, so a template saved unchanged fails readiness until those are replaced. The id is the file name
+(lower case letters, digits and dashes). Departments come in a fixed order (`DEPARTMENTS` in
+`src/workflows/templates.py`); a template in another department sorts last.
+
+The templates ship in the image with the skill, the same on every instance, and are generic: no customer names,
+tables or addresses. The set is 10 to 15 templates. `src/workflows/templates.py` reads them once per process.
+`GET /api/workflows/templates` lists them with the actions each uses (by contract title), `missing` (what it uses
+that is off on this instance: data reads, email, Jira, web pages, a phone call, or rework loops) and `available`
+(true when nothing is missing). `GET /api/workflows/templates/{id}`
+returns one with its `definition` and its YAML. Both need what `/api/workflows/dsl` needs. CLI
+`agnes workflow templates` and `agnes workflow template <id>`, MCP `workflow_templates` and
+`workflow_template_get`.
+
+`/workflows` has **New workflow**: a dialog whose first choice is "Describe it yourself" and whose other choices are
+the templates by department, with a search. A chosen template shows what it does, when it starts, its steps and
+the services it uses, and what is not available on this instance. **Start in chat** opens a new chat with a
+prepared first message ("Make me a workflow from the template … (template id …)", plus anything the person typed)
+in the composer; the person sends it. The designer skill reads the template with `workflow_template_get`, says
+which one it starts from and interviews for the rest, as for any new workflow.
+
+Adding a template: add the file, keep it valid with every workflow feature on, and keep the count within 10 to
+15. `tests/test_workflows_validator.py` validates every template with all features on and checks its department,
+id and the count.
+
 ## Action contracts
 
 A tool is admitted to `call` only through a reviewed contract that states its

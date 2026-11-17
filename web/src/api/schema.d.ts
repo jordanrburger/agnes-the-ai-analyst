@@ -24575,6 +24575,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workflows/templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_workflow_templates_api_workflows_templates_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflows/templates/{template_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_workflow_template_api_workflows_templates__template_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workflows/validate": {
         parameters: {
             query?: never;
@@ -49342,6 +49374,32 @@ export interface components {
         };
         WorkflowTaskList: {
             data: components["schemas"]["WorkflowTaskItem"][];
+        };
+        WorkflowTemplateDetailOut: {
+            actions: string[];
+            available: boolean;
+            definition: {
+                [key: string]: unknown;
+            };
+            department: string;
+            id: string;
+            missing: string[];
+            summary: string;
+            title: string;
+            yaml: string;
+        };
+        WorkflowTemplateListOut: {
+            departments: string[];
+            templates: components["schemas"]["WorkflowTemplateOut"][];
+        };
+        WorkflowTemplateOut: {
+            actions: string[];
+            available: boolean;
+            department: string;
+            id: string;
+            missing: string[];
+            summary: string;
+            title: string;
         };
         WorkflowVersionOut: {
             contract_drift: components["schemas"]["DriftOut"][];
@@ -131658,6 +131716,92 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DslOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_workflow_templates_api_workflows_templates_get: {
+        parameters: {
+            query?: {
+                department?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowTemplateListOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_workflow_template_api_workflows_templates__template_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                template_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowTemplateDetailOut"];
                 };
             };
             401: {

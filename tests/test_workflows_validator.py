@@ -682,6 +682,35 @@ def test_every_shipped_example_validates_without_warnings(monkeypatch):
         assert result.warnings == [], (path.name, [i.public() for i in result.warnings])
 
 
+def test_every_gallery_template_validates_without_warnings_in_a_known_department(monkeypatch):
+    monkeypatch.setattr(
+        "app.switches.switch_value",
+        lambda name: name
+        in {
+            "agent_workflows",
+            "workflow_data_reads",
+            "workflow_jira_actions",
+            "workflow_email_send",
+            "workflow_rework_loops",
+            "workflow_web_reads",
+        },
+    )
+    monkeypatch.setattr("app.instance_config.get_workflow_jira_actions_enabled", lambda: True, raising=False)
+    from src.workflows.templates import DEPARTMENTS, TEMPLATE_ID, templates_dir
+
+    import yaml
+
+    paths = sorted(templates_dir().glob("*.yaml"))
+    assert 10 <= len(paths) <= 15
+    for path in paths:
+        document = yaml.safe_load(path.read_text(encoding="utf-8"))
+        assert TEMPLATE_ID.match(path.stem) and document["definition"]["workflow"] == path.stem, path.name
+        assert document["template"]["department"] in DEPARTMENTS, path.name
+        result = validate_definition(document["definition"])
+        assert result.valid, (path.name, [i.public() for i in result.errors])
+        assert result.warnings == [], (path.name, [i.public() for i in result.warnings])
+
+
 def test_a_bare_manual_trigger_is_accepted_and_normalized():
     raw = _base()
     raw["trigger"] = "manual"
