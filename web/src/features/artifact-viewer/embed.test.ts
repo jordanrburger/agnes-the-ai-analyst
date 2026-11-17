@@ -51,7 +51,10 @@ describe('embedSrc', () => {
       'http://reader.example.com/p/s1/pages/ap_1/v/2/embed?c=code&view=1#tab=2&agnes-passage=%7B%22exact%22%3A%22Costs%22%7D',
     )
     expect(
-      await embedSrc(api, artifact, 2, null, { reading: true, hash: documentHash('#agnes-passage=<x>') }),
+      await embedSrc(api, artifact, 2, null, {
+        reading: true,
+        hash: documentHash('#agnes-passage=<x>'),
+      }),
     ).toBe('http://reader.example.com/p/s1/v/2/embed?c=code&view=1')
   })
 })
