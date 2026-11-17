@@ -14860,7 +14860,7 @@ def update_server_config(
     request: ServerConfigUpdateRequest,
     background: BackgroundTasks,
     user: dict = Depends(require_super_admin),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+    conn: duckdb.DuckDBPyConnection | None = Depends(_get_db),
 ):
     """Patch instance.yaml from the /admin/server-config editor.
 

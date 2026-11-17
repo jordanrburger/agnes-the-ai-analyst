@@ -5412,6 +5412,11 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "The operator's provisioning call configured the ops export destination and Storage token.",
     ),
+    "llm.provisioned": AuditEvent(
+        "llm.provisioned",
+        "mutation",
+        "The operator's provisioning call pointed chat and the main AI provider at a Vertex project.",
+    ),
     "ops_export.status.read": AuditEvent(
         "ops_export.status.read",
         "read",

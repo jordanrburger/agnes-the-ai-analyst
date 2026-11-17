@@ -57,6 +57,13 @@ class TestAuthSmoke:
         )
         assert r.status_code in (403, 409), r.text
 
+    def test_llm_provision_refuses_without_the_bootstrap_token(self, seeded_app_both):
+        r = seeded_app_both["client"].post(
+            "/auth/llm/provision",
+            json={"provider": "vertex", "vertex": {"project_id": "agnes-fleet-vertex", "region": "eu"}},
+        )
+        assert r.status_code == 403, r.text
+
     def test_password_login_returns_token(self, seeded_app_both):
         """Password login endpoint is reachable (401 expected — no password set)."""
         r = seeded_app_both["client"].post(

@@ -1557,6 +1557,7 @@ POSTURE: dict[str, str] = {
     "PUT /api/admin/ops-export/token": "ops_export.token.set",
     "DELETE /api/admin/ops-export/token": "ops_export.token.clear",
     "POST /auth/ops-export/provision": "ops_export.provisioned",
+    "POST /auth/llm/provision": "llm.provisioned",
     # -- app.api.admin_otlp_headers (the OTLP trace collector's vault headers) --
     "PUT /api/admin/observability/otlp-headers": "observability.otlp_headers.set",
     "DELETE /api/admin/observability/otlp-headers": "observability.otlp_headers.clear",
