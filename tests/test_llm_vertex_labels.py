@@ -14,6 +14,7 @@ VERTEX_HOST = "aiplatform"
 GOOGLE_API_DOMAIN = "googleapis.com"
 VERTEX_URL_LITERAL = "Vertex URL literal"
 VERTEX_GENAI = "genai.Client(vertexai=True)"
+VERTEX_KEYWORDS = {"vertexai", "enterprise"}
 
 MODULE = "<module>"
 
@@ -24,6 +25,7 @@ ALLOWED: dict[tuple[str, str, str], str] = {
     ("connectors/llm/vertex_provider.py", "vertex_api_base", VERTEX_URL_LITERAL): "the one place hosts are built",
     ("connectors/llm/vertex_provider.py", "_vertex_client_kwargs", "vertex_api_base"): "multi-region base URL",
     ("connectors/llm/runtime.py", "_build_vertex", VERTEX_GENAI): "Gemini on Vertex runs as VertexLabelledGoogleModel",
+    ("connectors/llm/runtime.py", "_build_google", VERTEX_GENAI): "labels follow the client's actual vertexai flag",
     ("app/api/broker_vertex.py", MODULE, "vertex_api_base"): "import",
     ("app/api/broker_vertex.py", MODULE, "vertex_upstream_base"): "definition",
     ("app/api/broker_vertex.py", "vertex_upstream_base", "vertex_api_base"): "delegates to the shared host builder",
@@ -36,10 +38,10 @@ ALLOWED: dict[tuple[str, str, str], str] = {
 
 
 class _VertexSites(ast.NodeVisitor):
-    def __init__(self, docstrings: set[int]) -> None:
+    def __init__(self, docstrings: set[int], aliases: dict[str, str]) -> None:
         self.docstrings = docstrings
         self.scope = [MODULE]
-        self.aliases: dict[str, str] = {}
+        self.aliases = aliases
         self.found: set[tuple[str, str]] = set()
 
     def _add(self, site: str) -> None:
@@ -69,21 +71,20 @@ class _VertexSites(ast.NodeVisitor):
         for alias in node.names:
             if alias.name in CLIENT_CONSTRUCTORS | RAW_VERTEX_URLS:
                 self._add(alias.name)
-                self.aliases[alias.asname or alias.name] = alias.name
 
     def visit_Constant(self, node: ast.Constant) -> None:
         if not isinstance(node.value, str) or id(node) in self.docstrings:
             return
         if node.value in CLIENT_CONSTRUCTORS:
             self._add(node.value)
-        elif node.value == "vertexai":
+        elif node.value in VERTEX_KEYWORDS:
             self._add(VERTEX_GENAI)
         elif VERTEX_HOST in node.value and GOOGLE_API_DOMAIN in node.value:
             self._add(VERTEX_URL_LITERAL)
 
     def visit_Call(self, node: ast.Call) -> None:
         if any(
-            kw.arg == "vertexai" and not (isinstance(kw.value, ast.Constant) and kw.value.value is False)
+            kw.arg in VERTEX_KEYWORDS and not (isinstance(kw.value, ast.Constant) and kw.value.value is False)
             for kw in node.keywords
         ):
             self._add(VERTEX_GENAI)
@@ -101,9 +102,19 @@ def _docstring_nodes(tree: ast.AST) -> set[int]:
     }
 
 
+def _import_aliases(tree: ast.AST) -> dict[str, str]:
+    return {
+        alias.asname: alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom)
+        for alias in node.names
+        if alias.asname and alias.name in CLIENT_CONSTRUCTORS | RAW_VERTEX_URLS
+    }
+
+
 def _vertex_sites(path: Path) -> set[tuple[str, str]]:
     tree = ast.parse(path.read_text(encoding="utf-8"))
-    visitor = _VertexSites(_docstring_nodes(tree))
+    visitor = _VertexSites(_docstring_nodes(tree), _import_aliases(tree))
     visitor.visit(tree)
     return visitor.found
 

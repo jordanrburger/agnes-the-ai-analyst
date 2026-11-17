@@ -194,7 +194,7 @@ def _build_google(spec: ModelSpec, timeout: float | None) -> Any:
     if not spec.api_key:
         raise ValueError("The google provider needs an API key")
     client = genai.Client(api_key=spec.api_key, http_options=_google_http_options(timeout))
-    return _google_model(spec.model, client)
+    return _google_model(spec.model, client, vertex_labels=bool(getattr(client, "vertexai", False)))
 
 
 def _build_openai(spec: ModelSpec, timeout: float | None) -> Any:
