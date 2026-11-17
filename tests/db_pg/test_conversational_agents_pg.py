@@ -542,3 +542,22 @@ def test_unknown_check_before_is_refused_and_absent_keeps_the_question(creation_
     assert asked.status_code == 201, asked.text
     messages = chat_message_repo().list_recent_messages(asked.json()["conversation_id"])
     assert len(messages) == 1 and "check with you before acting" in messages[0].content
+
+
+def test_check_before_keeps_the_template_job(creation_world):
+    from src.agent_chat_setup.check_before import check_before_line, with_check_before_removed
+    from src.repositories import agents_repo
+
+    made = _create(
+        creation_world,
+        _live_turn(creation_world),
+        key="template-check",
+        name="Sql Helper",
+        instructions=None,
+        template_entity_id="builtin:sql-helper",
+        check_before="deletes",
+    )
+    assert made.status_code == 201, made.text
+    prompt = agents_repo().get_by_id(made.json()["agent_id"])["system_prompt"]
+    assert prompt.endswith(check_before_line("deletes"))
+    assert with_check_before_removed(prompt).strip()

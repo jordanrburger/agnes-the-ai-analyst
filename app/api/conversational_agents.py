@@ -141,10 +141,15 @@ def _require_known_check_before(body: ConversationalAgentRequest) -> None:
         )
 
 
-def _instructions_with_check(body: ConversationalAgentRequest) -> dict[str, str]:
-    if body.check_before is None:
-        return {}
-    return {"instructions": with_check_before(body.instructions or "", body.check_before)}
+def _with_requested_check(agent: dict[str, Any], check_before: str | None) -> dict[str, Any]:
+    if check_before is None:
+        return agent
+    current = str(agent.get("system_prompt") or "")
+    wanted = with_check_before(current, check_before)
+    if wanted == current:
+        return agent
+    agents_repo().update(agent["id"], system_prompt=wanted)
+    return agents_repo().get_by_id(agent["id"]) or agent
 
 
 def _require_name_for_stated_purpose(body: ConversationalAgentRequest) -> None:
@@ -363,10 +368,7 @@ def create_from_conversation(
         else:
             source_policy = _inherited_policy(witness["agent_id"], body.connections)
             payload = CreateAgentRequest(
-                **{
-                    **body.model_dump(exclude={"key", "name", "check_before"}, exclude_unset=True),
-                    **_instructions_with_check(body),
-                },
+                **body.model_dump(exclude={"key", "name", "check_before"}, exclude_unset=True),
                 name=body.name or generated_agent_name(operation),
                 slug=slug,
                 status="draft",
@@ -384,6 +386,7 @@ def create_from_conversation(
                     owner_id, witness["agent_id"], authenticated, knowledge, plugins, connections
                 ),
             )
+        created = _with_requested_check(created, body.check_before)
         _hold_lease(
             replay,
             key,
