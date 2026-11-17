@@ -124,7 +124,7 @@ body:has(.view-as-banner) .viewer-page {
   left: 4px;
   width: 2px;
   background: transparent;
-  transition: background-color var(--ds-duration-fast, 120ms) ease;
+  transition: background-color var(--ds-motion-fast) var(--ds-ease-standard);
 }
 
 .viewer-page__resize:hover::after {
