@@ -8,6 +8,7 @@ import pytest
 
 from app.chat import runner
 from app.chat.copilot_runtime import CopilotBridge, _control, canonical_tool
+from app.chat.copilot_view_image import capabilities
 from app.chat.runner import ApprovalGate, QuestionGate, TurnStopSignal
 
 
@@ -473,7 +474,9 @@ def test_copilot_lazy_foundation_options_preserve_other_modes(tmp_path, monkeypa
         expected = {"normal": {"agnes", "agnes-foundation", "browser"}, "foundation_disabled": {"agnes", "browser"}}
         assert set(options["mcp_servers"]) == expected.get(mode, {"agnes"})
         assert bridge.known_servers() == set(options["mcp_servers"])
-        assert [tool.name for tool in options["tools"]] == ([] if mode == "action" else ["bash", "ask_user"])
+        assert [tool.name for tool in options["tools"]] == (
+            [] if mode == "action" else ["bash", "ask_user", "view_image"]
+        )
 
 
 @pytest.mark.anyio
@@ -2286,7 +2289,12 @@ async def test_copilot_prepares_idle_without_a_question_and_revalidates_dispatch
             assert model_updates == []
         if case == "effort_change":
             assert [kind for kind, _ in opened] == ["create", "resume"]
-            assert model_updates == [("claude-haiku-5-5", {"reasoning_effort": "high"})]
+            assert model_updates == [
+                (
+                    "claude-haiku-5-5",
+                    {"reasoning_effort": "high", "model_capabilities": capabilities("claude-haiku-5-5", "anthropic")},
+                )
+            ]
         if case == "legacy_large":
             assert [kind for kind, _ in opened] == ["resume", "resume"]
         if case in {"metadata_unavailable", "metadata_malformed", "fixed_context"}:
@@ -2864,7 +2872,7 @@ async def test_copilot_fast_role_checks_native_identity_without_inline_routing(t
         bridge, tmp_path, (bridge.model, bridge.effort), include_restore=False, context="fast"
     )
     assert "custom:request_model_tier" not in options["available_tools"]
-    assert [tool.name for tool in options["tools"]] == ["bash", "ask_user"]
+    assert [tool.name for tool in options["tools"]] == ["bash", "ask_user", "view_image"]
     with pytest.raises(ValueError, match="fixed"):
         bridge.begin("mutation", "claude-opus-5-5", "high")
     context = SimpleNamespace(
@@ -2900,3 +2908,46 @@ async def test_copilot_fast_role_checks_native_identity_without_inline_routing(t
         context.agent_id = "other-agent"
         assert (await handler.send_request(count, context)).status_code == 403
         assert len(forwarded) == 1
+
+
+@pytest.mark.anyio
+async def test_copilot_view_image_shows_workspace_images_only(tmp_path, monkeypatch):
+    import base64
+    import io
+
+    from PIL import Image
+
+    from app.chat.copilot_view_image import harness_text
+
+    monkeypatch.setenv("AGNES_ACTION_MODE", "0")
+    workdir = tmp_path / "work"
+    (workdir / "uploads").mkdir(parents=True)
+    buffer = io.BytesIO()
+    Image.new("RGB", (40, 20), (200, 30, 30)).save(buffer, format="PNG")
+    (workdir / "uploads" / "shot.png").write_bytes(buffer.getvalue())
+    Image.new("RGB", (3000, 1500), (10, 200, 10)).save(workdir / "uploads" / "big.png", format="PNG")
+    (workdir / "uploads" / "notes.txt").write_text("not an image")
+    (tmp_path / "secret.png").write_bytes(buffer.getvalue())
+    (workdir / "uploads" / "link.png").symlink_to(tmp_path / "secret.png")
+    bridge = CopilotBridge(lambda frame: None, workdir, None, None, TurnStopSignal(), 3)
+    bridge.begin("image-turn", "claude-haiku-5-5", "low")
+
+    def view(path):
+        return bridge.view_image(SimpleNamespace(arguments={"path": path}))
+
+    shown = await view("uploads/shot.png")
+    assert shown.result_type == "success"
+    assert [(item.mime_type, item.type) for item in shown.binary_results_for_llm] == [("image/png", "image")]
+    assert base64.b64decode(shown.binary_results_for_llm[0].data) == buffer.getvalue()
+    reduced = await view("uploads/big.png")
+    with Image.open(io.BytesIO(base64.b64decode(reduced.binary_results_for_llm[0].data))) as image:
+        assert max(image.size) <= 1568
+    for path in ("uploads/link.png", "../secret.png", str(tmp_path / "secret.png"), "uploads/notes.txt", "missing.png"):
+        refused = await view(path)
+        assert refused.result_type == "failure" and not refused.binary_results_for_llm
+    bridge.begin("text-only-turn", "text-model-1", None, wire="openai_completions")
+    blind = await view("uploads/shot.png")
+    assert blind.result_type == "failure" and "cannot view images" in blind.text_result_for_llm
+    assert canonical_tool("view_image") == "Read"
+    line = "[Attached image: uploads/shot.png — open it with the Read tool before answering.]"
+    assert "Read" not in harness_text(line) and "view_image" in harness_text(line)
