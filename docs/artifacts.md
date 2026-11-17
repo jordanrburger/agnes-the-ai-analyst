@@ -5471,17 +5471,15 @@ component's HTML/CSS is validated to carry **no executable content** —
 `<script`, `on*=` handlers, `javascript:`, `<iframe`, `<object`,
 `expression(` are all rejected (`422 component_executable`) — since
 components render inside author documents on the sandboxed reader host.
-Fonts are restricted to the configured allowlist
-(`artifacts.design_systems.font_hosts`, default
-`fonts.googleapis.com`), except for one built-in exception: a
-`fonts[].href` of `/_static/fonts/fonts.css` — Agnes's own bundled,
-self-hosted stylesheet (see [Fonts](#fonts) below) — always validates,
-since it is Agnes's own byte on the reader host and not a third-party font
-provider. An allowed external href is stored but never emitted: the starter,
-the style guide, the Systems tab preview and a published page all leave it
-(and its `preconnect`) out, so what you preview is what readers get, and
-validation returns a warning that names each family in it and whether Agnes
-bundles it. A family Agnes does not bundle is not shown: Markdown pages fall back to Inter and HTML artifacts to the next family in their font stack. Limits: `artifacts.design_systems.*` in
+Fonts are local: `fonts[]` accepts only `{"href": "/_static/fonts/fonts.css"}`,
+Agnes's own bundled, self-hosted stylesheet (see [Fonts](#fonts) below). Any
+other href, a Google Fonts link included, is refused with a `422` finding at
+`/bundle/fonts/<i>/href`: the reader's CSP blocks external stylesheets and
+fonts, so a reader's IP address never reaches a third-party font provider. A
+family Agnes does not bundle goes in as a `data:` URI `@font-face` in the
+artifact's own CSS (or a component's, within `max_component_bytes`). A version saved before this rule with an external href keeps it
+in storage; the starter, the style guide, the Systems tab preview and a
+published page never emitted it and still do not. Limits: `artifacts.design_systems.*` in
 `config/instance.yaml.example` (bundle size, tokens, components, versions
 per owner, versions per day, etc.) — set in `instance.yaml` (see
 [Limits and usage](#limits-and-usage)).
@@ -5530,8 +5528,7 @@ Plex Sans, Inter, JetBrains Mono, Lato, Lora, Manrope, Merriweather,
 Montserrat, Nunito, Open Sans, Playfair Display, Poppins, Raleway, Roboto,
 Source Sans 3, Source Serif 4, Work Sans — each
 under the SIL Open Font License 1.1, with `OFL.txt` alongside its `.woff2`
-files) — no request to a third-party font provider on open, and no
-`font_hosts` entry required. An artifact or a design system's starter/style
+files) — no request to a third-party font provider on open. An artifact or a design system's starter/style
 guide loads them with a plain stylesheet link:
 
 ```html

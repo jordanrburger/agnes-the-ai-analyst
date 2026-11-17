@@ -156,6 +156,46 @@ def test_an_editor_who_is_not_the_owner_is_told_in_words_that_only_the_owner_loc
     assert rotate.json()["detail"]["message"] == "Only the artifact's owner can do this."
 
 
+def test_artifact_lock_by_an_editor_answers_the_agent_in_a_sentence_with_the_hint(
+    state_backend, seeded_app_both, monkeypatch
+):
+    import asyncio
+
+    import httpx
+
+    import app.api.mcp_http as mcp_mod
+    from app.auth.jwt import create_access_token
+    from src.repositories import users_repo
+
+    pytest.importorskip("mcp", reason="mcp package not installed")
+    c, tok, aid = _env(state_backend, seeded_app_both, monkeypatch)
+    users_repo().create(id="editor1", email="editor1@test.com", name="Editor One")
+    shared = c.put(
+        f"/api/sharing/artifact/{aid}", json={"users": [{"email": "editor1@test.com", "level": "manage"}]}, headers=tok
+    )
+    assert shared.status_code in (200, 202), shared.text
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        lambda *a, **k: real_client(transport=httpx.ASGITransport(app=c.app), base_url="http://t"),
+    )
+
+    token = mcp_mod._current_token.set(create_access_token("editor1", "editor1@test.com"))
+    try:
+        with pytest.raises(httpx.HTTPStatusError) as refused:
+            asyncio.run(mcp_mod.artifact_lock(artifact_id=aid, locked=True))
+    finally:
+        mcp_mod._current_token.reset(token)
+
+    text = str(refused.value)
+    assert text.startswith(
+        "403 Forbidden — Only the artifact's owner can lock or unlock its look. "
+        "Hint: Ask the artifact's owner to lock or unlock it. (insufficient_level)"
+    )
+    assert '"message"' not in text and '"hint"' not in text
+
+
 def test_take_is_refused_when_the_taken_script_needs_what_the_content_no_longer_has(
     state_backend, seeded_app_both, monkeypatch
 ):
@@ -308,6 +348,114 @@ def test_imported_parts_are_kept_only_when_they_compile_to_the_imported_page(
     assert composed._imported_build(blobs, page["html_sha256"], page["title"]) is not None
     tampered = {**blobs, "design": b'{"bundle":null,"css":"body{color:red}","system":null}'}
     assert composed._imported_build(tampered, page["html_sha256"], page["title"]) is None
+
+
+GOOGLE_FONT = "https://fonts.googleapis.com/css2?family=Inter&display=swap"
+
+
+def _bundled_parts() -> dict:
+    import json
+
+    import app.api.design_systems as ds_api
+
+    bundle = json.loads((ds_api.EXAMPLE_DESIGN_SYSTEMS_DIR / "tech-docs.json").read_text())["bundle"]
+    bundle = json.loads(json.dumps(bundle, sort_keys=True))
+    return {**PARTS, "design": {"bundle": bundle, "css": PARTS["design"]["css"]}}
+
+
+def test_an_import_keeps_composed_parts_whose_bundle_lists_an_external_font(
+    state_backend, seeded_app_both, monkeypatch, store
+):
+    import json
+
+    from src.artifacts.composed_publish import ComposedArtifacts, part_key
+
+    _pg(state_backend)
+    _switch(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    made = c.post("/api/artifacts", json={"title": "Plan", "parts": _bundled_parts()}, headers=tok)
+    assert made.status_code == 201, made.text
+    aid = made.json()["id"]
+    blobs = {
+        (f"data-{row['name']}" if row["role"] == "data" else row["role"]): store.objects[part_key(aid, row["sha256"])]
+        for row in _sql_rows(aid)
+    }
+    design = json.loads(blobs["design"].decode("utf-8"))
+    design["bundle"]["fonts"].append({"href": GOOGLE_FONT})
+    legacy = {**blobs, "design": json.dumps(design).encode("utf-8")}
+    page = _service().repo.get_version(aid, 1)
+    composed = ComposedArtifacts(_service())
+    assert composed._imported_build(blobs, page["html_sha256"], page["title"]) is not None
+
+    built = composed._imported_build(legacy, page["html_sha256"], page["title"])
+
+    assert built is not None
+    assert "fonts.googleapis.com" not in built.html
+
+
+def test_complete_parts_whose_bundle_lists_an_external_font_publish_a_new_version(
+    state_backend, seeded_app_both, monkeypatch
+):
+    import copy
+
+    _pg(state_backend)
+    _switch(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    parts = _bundled_parts()
+    made = c.post("/api/artifacts", json={"title": "Plan", "parts": parts}, headers=tok)
+    assert made.status_code == 201, made.text
+    aid = made.json()["id"]
+    resent = copy.deepcopy(parts)
+    resent["design"]["bundle"]["fonts"].append({"href": GOOGLE_FONT})
+    resent["content"] = parts["content"].replace("six weeks", "seven weeks")
+
+    r = c.post(f"/api/artifacts/{aid}/versions", json={"base_version": 1, "parts": resent}, headers=tok)
+
+    assert r.status_code == 201, r.text
+    page = _page(aid, 2)
+    assert "seven weeks" in page and "fonts.googleapis.com" not in page
+    assert page.count('href="/_static/fonts/fonts.css"') == 1
+
+
+def test_a_repeated_bundled_font_link_is_kept_so_the_page_and_its_import_do_not_change(
+    state_backend, seeded_app_both, monkeypatch, store
+):
+    import hashlib
+    import json
+
+    from src.artifacts import composed as model
+    from src.artifacts.composed_publish import ComposedArtifacts, part_key
+
+    _pg(state_backend)
+    _switch(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    parts = _bundled_parts()
+    parts["design"]["bundle"]["fonts"] = [{"href": "/_static/fonts/fonts.css"}] * 2
+    made = c.post("/api/artifacts", json={"title": "Plan", "parts": parts}, headers=tok)
+    assert made.status_code == 201, made.text
+    aid = made.json()["id"]
+    assert _page(aid, 1).count('href="/_static/fonts/fonts.css"') == 2
+    blobs = {
+        (f"data-{row['name']}" if row["role"] == "data" else row["role"]): store.objects[part_key(aid, row["sha256"])]
+        for row in _sql_rows(aid)
+    }
+    page = _service().repo.get_version(aid, 1)
+    composed = ComposedArtifacts(_service())
+    assert composed._imported_build(blobs, page["html_sha256"], page["title"]) is not None
+
+    design = json.loads(blobs["design"].decode("utf-8"))
+    design["bundle"]["fonts"] = [{"href": "/_static/fonts/fonts.css"}] * 3
+    stored = model.Parts(
+        design=design,
+        behaviour=blobs["behaviour"].decode("utf-8"),
+        content=blobs["content"].decode("utf-8"),
+        data={label[len("data-") :]: json.loads(raw) for label, raw in blobs.items() if label.startswith("data-")},
+    )
+    resolved = model.resolve_design(design, _service().design_systems, _service().store)
+    legacy_sha = hashlib.sha256(model.compile_html(stored, page["title"], resolved).encode("utf-8")).hexdigest()
+    legacy = {**blobs, "design": json.dumps(design).encode("utf-8")}
+
+    assert composed._imported_build(legacy, legacy_sha, page["title"]) is not None
 
 
 def _sql_rows(aid: str) -> list[dict]:

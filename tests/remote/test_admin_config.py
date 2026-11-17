@@ -453,6 +453,7 @@ SWEEP: dict[str, SweptFlag] = {
     "artifact_reader_version": SweptFlag(("features", "artifact_reader_version")),
     "jobs_retention": SweptFlag(("features", "jobs_retention")),
     "telemetry_identity_hints": SweptFlag(("features", "telemetry_identity_hints")),
+    "vertex_request_labels": SweptFlag(("features", "vertex_request_labels")),
     "service_accounts_v2": SweptFlag(
         ("features", "service_accounts_v2"),
         (
@@ -568,6 +569,9 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "memory_impact_honest_numbers": SweptFlag(
         ("corporate_memory_v2", "impact_honest_numbers"), inert_while_off=("corporate_memory_v2",)
+    ),
+    "memory_question_routing": SweptFlag(
+        ("corporate_memory_v2", "question_routing"), inert_while_off=("corporate_memory_v2",)
     ),
     "memory_curator_routing": SweptFlag(
         ("corporate_memory_v2", "curator_routing"), inert_while_off=("corporate_memory_v2",)

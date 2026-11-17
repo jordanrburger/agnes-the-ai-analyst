@@ -842,6 +842,18 @@ def _admin_queue_notifications_schedule() -> "str | None":
     return "every 5m"
 
 
+def _memory_question_asks_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no memory-question-asks row")
+        return None
+    return "cron 0 8 * * *"
+
+
 def _sharepoint_crawl_watch_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
@@ -1395,6 +1407,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "admin-queue-notifications": {
         "kind": "admin-queue-notifications",
         "idempotency_key": "admin-queue-notifications",
+    },
+    "memory-question-asks": {
+        "kind": "memory-question-asks",
+        "idempotency_key": "memory-question-asks",
     },
     "sharepoint-origin-classify": {
         "kind": "sharepoint-origin-classify",
@@ -2282,6 +2298,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["admin-queue-notifications"],
+            )
+        )
+
+    question_asks_sched = _memory_question_asks_schedule()
+    if question_asks_sched is not None:
+        jobs.append(
+            (
+                "memory-question-asks",
+                question_asks_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["memory-question-asks"],
             )
         )
 
