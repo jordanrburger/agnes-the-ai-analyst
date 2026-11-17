@@ -10101,6 +10101,34 @@ class ChatManager:
             return text
         return f"{seed}\n\n{text}" if seed else text
 
+    async def _plugin_command_text(self, live: LiveSession, text: str) -> str:
+        from app.chat.plugin_commands import split_typed_text
+        from app.chat.skills_catalog import DELIVERY_SKILLS, marketplace_delivery
+
+        if (
+            not split_typed_text(text)[1].lstrip().startswith("/")
+            or marketplace_delivery(self._config) != DELIVERY_SKILLS
+            or self._is_kai_session(live) is True
+        ):
+            return text
+        try:
+            prompt = await asyncio.to_thread(self._plugin_command_prompt, live.chat_id, text)
+        except Exception:
+            logger.warning("plugin command expansion failed for %s", live.chat_id, exc_info=True)
+            return text
+        return prompt or text
+
+    def _plugin_command_prompt(self, chat_id: str, text: str) -> str | None:
+        from app.chat.plugin_commands import plugin_command_prompt
+
+        session = self._repo.get_session(chat_id)
+        if session is None or is_action_mode_session(session):
+            return None
+        user = self._workdir_mgr.session_marketplace_user(session)
+        if user is None:
+            return None
+        return plugin_command_prompt(None, user, text)
+
     async def _require_current_session_plugins(self, live: LiveSession) -> None:
         if self._is_kai_session(live) is True:
             return
@@ -10238,6 +10266,7 @@ class ChatManager:
                     message_id = claimed.message_id
                     sender_email = claimed.sender_email
                 mark_delivery("pending_claim_complete")
+                text = await self._plugin_command_text(live, text)
                 artifact_states = await self._fresh_artifact_states(live, artifact_states)
                 text, states_to_tell = self._with_artifact_state_note(live, text, artifact_states)
                 text, posts_consumed_upto = await self._with_agent_posts_note(live, text)

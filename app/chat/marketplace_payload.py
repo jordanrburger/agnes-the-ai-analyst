@@ -169,7 +169,6 @@ def skills_only_unloaded_components(tree: Path) -> dict[str, list[str]]:
         kinds = [
             kind
             for kind, present in (
-                ("slash commands", "commands" in manifest or any((plugin_dir / "commands").glob("**/*.md"))),
                 ("agents", "agents" in manifest or any((plugin_dir / "agents").glob("**/*.md"))),
                 (f"hooks for {', '.join(unsupported_hooks)}", bool(unsupported_hooks)),
             )

@@ -567,7 +567,8 @@ keeps the composer's slash menu honest.
 
 **On the Copilot engine** (`chat.provider: docker`, `chat.harness: copilot`) the
 same tree is written into the workspace, but no Claude Code plugin is installed:
-`marketplace_delivery()` answers `skills`, and the plugins' skills and MCP servers load.
+`marketplace_delivery()` answers `skills`, and the plugins' skills, slash
+commands and MCP servers are what reach the session.
 `app/chat/copilot_runtime._session_context_files` hands every directory in
 `.claude/agnes-marketplace/plugins/` that holds a `SKILL.md` to the Copilot SDK
 as an explicit skill root, ahead of the bundled `.claude/skills`, so a skill
@@ -586,7 +587,7 @@ a line naming that root. Per kind:
 | Component | On Copilot | Why |
 |---|---|---|
 | skill | loaded, `/<name>` | `skill_directories` takes discovery-only roots with no filesystem grant; the skill runs through the same bash tool and approvals as every turn |
-| slash command | not loaded, not in the menu | the SDK has no Claude Code command format to load them from |
+| slash command | expanded by Agnes, `/<plugin>:<command>` | the SDK has no loader for Claude Code commands, so the server expands the command itself (below) |
 | agent | not loaded | the session exposes no sub-agent tool to dispatch one with |
 | hook | `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `UserPromptSubmit`, `SessionStart` run; other events are not loaded | Agnes runs them from its own SDK hook handlers, never through the SDK's file hooks (see *Plugin hooks on Copilot* below) |
 | MCP server | loaded, `plugin_<plugin>_<server>` | Agnes reads each shipped plugin's servers itself (below) and adds them to the session's `mcp_servers`, never through the SDK's `plugin_directories`, which would start them outside that list and the MCP gate |
@@ -660,6 +661,40 @@ Anything else falls through to the gate unchanged, so a hook `allow` never
 approves a call that the gate refuses or asks about, and a call needing approval
 still raises the card. `updatedInput` from a hook is ignored on Copilot: the
 card must show the call that runs. Action-mode sessions load no plugin hooks.
+
+**Slash commands on Copilot.** The composer offers a plugin's command under the
+same token as on `claude-code`, `/<plugin>:<command>`. When the person's own
+words start with that token, the server replaces them, before the message
+reaches the sandbox, with the command's body. Blocks the server puts ahead of
+those words (attached artifacts, a selection from a document, an item from the
+person's day, a reply to a scheduled run) are recognised by their own parsers
+and kept in front of the body unchanged. The body has its frontmatter removed,
+`${CLAUDE_PLUGIN_ROOT}` rewritten to the plugin's path in the workspace, and
+the arguments substituted the way Claude Code 2.1.286 (the sandbox's CLI)
+does, checked against that CLI rather than its docs (`app/chat/plugin_commands.py`):
+
+- `$ARGUMENTS` is everything after the token;
+- `$0`, `$1`, … and `$ARGUMENTS[0]`, … are the arguments split with shell
+  quoting, counted from 0; one past the last argument stays as written;
+  unbalanced quotes make the whole text one argument;
+- a body with none of these gets `ARGUMENTS: <text>` appended;
+- substitution is one pass, so a `$1` inside the person's own text stays text.
+
+The chat history keeps the message as the person typed it. The command runs
+for the identity the session's plugins were delivered for (a co-session or an
+agent session narrows it) and only when the session's marketplace is current,
+so the menu, the delivered tree and the expansion name the same commands. The
+token, a winning skill of the same name and two plugins shipping one token
+follow one rule, `marketplace_command_winners` in
+`app/chat/skills_catalog.py`: a skill wins over a command (as in Claude Code),
+otherwise the last plugin in the marketplace resolver's order. A command file
+that is a symlink or resolves outside its plugin is neither offered nor read.
+Frontmatter that changes the run is not applied: `allowed-tools` pre-approves
+tools in Claude Code, which would widen what Agnes's approval gate allows, so
+every tool call a command causes goes through the same gate as any other turn;
+`model` is ignored because the model is Agnes's routing decision. A
+``!`command` `` or `@file` line in the body reaches the model as text, which
+it can act on with its own tools, through the same gate.
 
 When the server writes the tree for a Copilot chat it logs a warning for each
 plugin that ships one of the kinds that do not load (for hooks, the events
