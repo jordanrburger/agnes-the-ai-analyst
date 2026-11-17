@@ -309,7 +309,10 @@ export function ReportingTree({
   const active = focusId ?? (!paths && you && tree.nodes.has(you) ? you : undefined)
   const [one, many] = lensNoun(lens)
   const where =
-    [unit ? `in ${unit}` : undefined, from ? `from ${startLabel} down` : undefined]
+    [
+      unit ? `in ${unit}` : group === 'my_unit' ? 'in your unit' : undefined,
+      from ? `from ${startLabel} down` : undefined,
+    ]
       .filter(Boolean)
       .join(' ') || 'in the company'
   const summary = lensOn(lens) ? (
@@ -358,7 +361,7 @@ export function ReportingTree({
         </>
       }
     >
-      <div className="index-toolbar" data-slices="">
+      <div className="index-toolbar">
         {views}
         <div className="index-toolbar__search">
           <PersonPicker
