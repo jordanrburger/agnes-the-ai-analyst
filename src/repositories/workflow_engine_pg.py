@@ -217,6 +217,16 @@ def iteration_retiring_in(conn: Connection, step_run_id: str) -> bool:
     )
 
 
+def cancel_planned_in(conn: Connection, root_run_id: str) -> None:
+    conn.execute(
+        sa.text(
+            "UPDATE workflow_invocations SET state = 'cancelled', updated_at = CURRENT_TIMESTAMP "
+            "WHERE root_run_id = :root AND state = 'planned'"
+        ),
+        {"root": root_run_id},
+    )
+
+
 def retire_in(conn: Connection, run_id: str, branch_prefix: str) -> dict[str, Any]:
     invocations = [
         dict(row)
@@ -1167,6 +1177,12 @@ class WorkflowEnginePgRepository:
                 .first()
             )
 
+    def cancel_planned_invocations(self, root_run_id: str, *, fence: Fence | None) -> None:
+        with self._engine.begin() as conn:
+            lock_root(conn, root_run_id)
+            assert_fence(conn, fence)
+            cancel_planned_in(conn, root_run_id)
+
     def finalize_cancel(self, root_run_id: str, *, fence: Fence | None) -> list[str]:
         with self._engine.begin() as conn:
             lock_root(conn, root_run_id)
@@ -1197,13 +1213,7 @@ class WorkflowEnginePgRepository:
                 .scalars()
                 .all()
             )
-            conn.execute(
-                sa.text(
-                    "UPDATE workflow_invocations SET state = 'cancelled', updated_at = CURRENT_TIMESTAMP "
-                    "WHERE root_run_id = :root AND state = 'planned'"
-                ),
-                {"root": root_run_id},
-            )
+            cancel_planned_in(conn, root_run_id)
             if root_run_id in ids:
                 enqueue_run_event_in(conn, root_run_id, EVENT_FINISHED)
         telemetry.steps_finished(self, step_ids)
