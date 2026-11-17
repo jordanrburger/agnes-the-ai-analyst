@@ -29094,6 +29094,7 @@ export interface components {
         ArtifactPresenceRoster: {
             count: number;
             enabled: boolean;
+            head_version?: number | null;
             people: components["schemas"]["ArtifactPresencePerson"][];
             visibility: "unset" | "visible" | "hidden";
         };

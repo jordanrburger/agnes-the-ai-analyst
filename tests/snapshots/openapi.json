@@ -21727,6 +21727,18 @@
             "title": "Enabled",
             "type": "boolean"
           },
+          "head_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The newest version the caller may read now, so the viewer can say one was published.",
+            "title": "Head Version"
+          },
           "people": {
             "default": [],
             "items": {
@@ -213895,7 +213907,7 @@
     },
     "/api/artifacts/{artifact_id}/presence": {
       "get": {
-        "description": "Who is reading this version (or Page) now, for the artifact viewer.\n\nOnly people who chose to be shown are listed, at most 50, with the name\nand colour the live-cursor socket uses. ``enabled`` is false, with nobody\nlisted, unless the caller is a person in their own browser session and\nlive cursors are on for the instance and the artifact. ``visibility`` is\nthe caller's own choice. Behind the ``artifact_viewer`` switch.",
+        "description": "Who is reading this version (or Page) now, for the artifact viewer.\n\nOnly people who chose to be shown are listed, at most 50, with the name\nand colour the live-cursor socket uses. ``enabled`` is false, with nobody\nlisted, unless the caller is a person in their own browser session and\nlive cursors are on for the instance and the artifact. ``visibility`` is\nthe caller's own choice. ``head_version`` is the newest version the caller\nmay read, answered whether live cursors are on or not, so the viewer\nnotices a new version while it is open. Behind the ``artifact_viewer``\nswitch.",
         "operationId": "get_presence_api_artifacts__artifact_id__presence_get",
         "parameters": [
           {

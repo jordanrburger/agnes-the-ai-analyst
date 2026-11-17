@@ -281,6 +281,9 @@ export function useArtifactViewer(
   const head = data?.head_version ?? null
   const arrival = useRef(readArrival(window.location))
   const [campaign] = useState(() => utmTags(window.location.search))
+  const [screen] = useState(
+    () => new URLSearchParams(window.location.search).get('refresh') === 'auto',
+  )
   const pendingPick = useRef<number | null>(null)
   const [arriving, setArriving] = useState(() => arrival.current.version !== null)
   const [picked, setPicked] = useState<number | null>(null)
@@ -292,6 +295,9 @@ export function useArtifactViewer(
   const current = shownHead ?? head
   const published =
     picked === null && head !== null && current !== null && head > current ? head : null
+  useEffect(() => {
+    if (screen && published !== null) setShownHead(published)
+  }, [screen, published])
   const pick = (n: number | null) => {
     if (n === null || n === head) {
       setPicked(null)
@@ -874,6 +880,15 @@ export function useArtifactViewer(
     onPage && viewedPage ? viewedPage.id : null,
     enabled && !!data && !trashed && !comparing && !!data.url && presenceVersion !== null,
   )
+  const watchedHead = useRef<number | null>(null)
+  useEffect(() => {
+    const next = presence.head
+    if (next === null || next === watchedHead.current) return
+    watchedHead.current = next
+    if (head === null || next === head) return
+    void queryClient.invalidateQueries({ queryKey: VIEWER_KEYS.artifact(id) })
+    void queryClient.invalidateQueries({ queryKey: VIEWER_KEYS.versions(id) })
+  }, [presence.head, head, id, queryClient])
   const presentingRef = useRef(presenting)
   presentingRef.current = presenting
   const bridgeSeen = useRef(false)
@@ -1073,6 +1088,7 @@ export function useArtifactViewer(
     clearPending()
     if (presentingRef.current) setPresenting(false)
     sendToFrame(node, { type: 'pub-nav-ready' })
+    if (screen) sendToFrame(node, { type: 'pub-data-screen' })
     liveRef.current?.frameLoaded()
   }
   const bridgeRef = useRef<(msg: Record<string, unknown> & { type: string }) => boolean>(

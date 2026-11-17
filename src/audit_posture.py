@@ -2901,6 +2901,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /_pub/p/{share_id}/export/markdown": "artifact.read",
     "GET /_pub/p/{share_id}/meta": "exempt:noise",
     "GET /_pub/p/{share_id}/live": "exempt:noise",
+    "GET /_pub/p/{share_id}/head": "exempt:noise",
     "GET /_pub/p/{share_id}/versions": "exempt:noise",
     "GET /_pub/p/{share_id}/diff/{spec}": "exempt:noise",
     "GET /_pub/p/{share_id}/comments": "exempt:noise",
