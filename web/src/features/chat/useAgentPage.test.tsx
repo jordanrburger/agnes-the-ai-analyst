@@ -36,6 +36,8 @@ const RECEIVED = {
 
 const DEFAULT = { ...OWNED, is_default: true } as unknown as AgentIndexRow
 
+const PERSONAL = { ...OWNED, personal_agent: true } as unknown as AgentIndexRow
+
 const labels = (agent: AgentIndexRow) => agentPageMenu(agent, vi.fn(), vi.fn()).map((i) => i.label)
 
 describe('agentPageMenu', () => {
@@ -43,6 +45,11 @@ describe('agentPageMenu', () => {
     ['the owner', OWNED, ['Share…', 'Edit agent', 'Save as template…', 'Duplicate', 'Delete…']],
     ['someone it is shared with', RECEIVED, ['Duplicate']],
     ['the default agent', DEFAULT, []],
+    [
+      'the owner of their personal agent',
+      PERSONAL,
+      ['Agent settings', 'Edit agent', 'Save as template…', 'Duplicate', 'Delete…'],
+    ],
   ])('offers %s the actions they may take', (_who, agent, expected) => {
     expect(labels(agent)).toEqual(expected)
   })

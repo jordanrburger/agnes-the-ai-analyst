@@ -250,6 +250,14 @@ After several failed runs in a row a workflow pauses itself. Three is the defaul
 
 An instance workflow, one that admins run for the whole instance, follows other rules. Its failures go to every administrator's inbox and to the instance alert webhook, not to an owner. A transient error, such as the upstream service or the job runner being down, does not pause it: the schedule keeps trying and admins get one alert for the outage. A lasting error, such as a revoked permission or a changed job, and any error {{ brand }} cannot classify pause it at once with an alert; an admin resumes it after fixing the cause. If no run has succeeded for longer than the escalation time (60 minutes unless an admin changes `workflows.instance_freshness_minutes`), admins get a second alert. The first successful run closes the alerts.
 
+An App job started by an instance workflow shares that workflow's failure
+notification. The job's recorded summary carries the cause; reporting the same
+run failure does not add an App job notification. Other problems the job
+reports remain separate, and each new batch reaches the alert webhook even
+when earlier problems remain open.
+Cleaning up old workflow run history does not turn a retained child job into
+a new, independent App job problem.
+
 ## Start from a BPMN diagram
 
 If your process is already drawn in a BPMN 2.0 tool, import the file instead of writing it again:

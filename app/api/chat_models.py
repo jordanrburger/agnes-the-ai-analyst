@@ -399,6 +399,7 @@ class MessageToolPart(_StoredRecord):
     result: JsonValue = None
     is_error: bool | None = None
     approval: str | None = None
+    approval_action: str | None = None
 
 
 class MessageContextClearedPart(_StoredRecord):

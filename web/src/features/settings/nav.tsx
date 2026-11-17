@@ -46,7 +46,7 @@ export function SettingsPending() {
   const { pathname } = useLocation()
   return (
     <SideNavPage nav={settingsNav(bootstrap, areaOf(pathname))}>
-      <PageSkeleton kind="detail" />
+      <PageSkeleton kind="detail" single />
     </SideNavPage>
   )
 }

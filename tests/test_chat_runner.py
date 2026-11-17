@@ -1358,6 +1358,44 @@ def test_real_agent_loop_answers_queued_follow_ups_together(monkeypatch):
     assert ends == ["turn_merged", "done", "done", "turn_merged", "done"]
 
 
+def test_real_agent_loop_merges_follow_ups_only_within_one_persons_messages(monkeypatch):
+    from app.chat import runner
+
+    mod = _make_fake_sdk(monkeypatch, with_stream_event=True)
+    monkeypatch.setattr(runner, "_emit", lambda frame: None)
+
+    def _first(client, interrupted):
+        async def _gen():
+            for _ in range(50):
+                await asyncio.sleep(0)
+            yield mod.AssistantMessage(content=[mod.TextBlock(text="alice answered")])
+            yield mod.ResultMessage()
+
+        return _gen()
+
+    def _msg(text: str, turn_id: str, group: str) -> dict:
+        return {"type": "user_msg", "text": text, "turn_id": turn_id, "mergeable": True, runner.MERGE_GROUP: group}
+
+    _install_merge_client(monkeypatch, mod, _first)
+    _run_frames(
+        runner,
+        [
+            _msg("one", "a", "alice@x"),
+            _msg("bob two", "b", "bob@x"),
+            _msg("bob three", "c", "bob@x"),
+            _msg("alice four", "d", "alice@x"),
+        ],
+    )
+
+    calls = mod.ClaudeSDKClient.instances[-1].calls
+    assert [c[1] for c in calls if c[0] == "query"] == [
+        "one",
+        f"{runner.FOLLOW_UPS_QUEUED_NOTE}\n\nbob two\n\nbob three",
+        "alice four",
+    ]
+    assert ("interrupt", None) not in calls
+
+
 def test_real_agent_loop_survives_interrupt_induced_turn_exception(monkeypatch):
     """Some SDK/CLI builds surface a user interrupt as an exception out of
     receive_response(). That is the outcome the user asked for — it must not

@@ -676,7 +676,7 @@ def test_no_real_secret_in_sandbox_spawn_env():
     real ``ANTHROPIC_API_KEY``/``AGNES_TOKEN`` values must never be assigned
     into that env dict — only a dummy (or absence) is allowed."""
     targets = [
-        (REPO_ROOT / "app/chat/manager.py", "_spawn_runner"),
+        (REPO_ROOT / "app/chat/manager.py", "_spawn_runner_unnoted"),
         (REPO_ROOT / "app/chat/runner.py", "_agnes_mcp_servers"),
     ]
     for path, func_name in targets:

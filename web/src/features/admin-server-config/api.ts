@@ -46,6 +46,7 @@ export const DATASOURCE_SECRETS_QUERY_KEY = ['server-config', 'datasource-secret
 export const SETTINGS_QUERY_KEY = ['server-config', 'settings'] as const
 export const OVERVIEW_QUERY_KEY = ['server-config', 'overview'] as const
 export const HISTORY_QUERY_KEY = ['server-config', 'history'] as const
+export const GOOGLE_GROUP_SOURCE_QUERY_KEY = ['server-config', 'google-group-source'] as const
 
 const CONFIRMATIONS: Record<string, { flag: string; title: string }> = {
   connection_change_affects_registrations: {

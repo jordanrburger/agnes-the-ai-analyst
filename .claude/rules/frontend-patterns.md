@@ -53,8 +53,10 @@ rows are edited in place and saved together (a mode per row, a name, a
 schedule only some rows use) is `EditableRows` from the barrel: `choice`
 (a few options as a toggle group), `select` (a filterable option list, whose
 options can depend on the row), `toggle` (a checkbox sent as `'true'`/`'false'`)
-and `text` columns, `enabledWhen` per cell, and a `validate` on `text` and
-`select` columns that sees every row so a clash between rows is caught before
+and `text` columns, plus `multi` (several options picked by label, stored one
+value per line and read back with `multiValues`; `allowCreate` takes a typed
+value that names no option), `enabledWhen` per cell, and a `validate` on `text`,
+`select` and `multi` columns that sees every row so a clash between rows is caught before
 `onSubmit` (a single value saved the moment it changes is `selectColumn` in `IndexBody` instead, D50); `add` appends rows the page creates (with a unique `rowKey`),
 `rowActions={{ quick?, menu, label? }}` adds independent quiet open/manage actions without enabling disabled edit cells; `removable` gives each row a Remove button and drops removed rows from the
 submit, `describe` is optional; a disabled cell is sent

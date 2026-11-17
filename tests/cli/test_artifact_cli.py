@@ -258,7 +258,10 @@ def test_data_shows_manifest(runner, api):
     result = runner.invoke(app, ["artifact", "data", "p1"])
     assert result.exit_code == 0, result.output
     assert "data_mode=shared" in result.output
-    assert "rev" in result.output
+    assert "rev — refreshed_at=2026-09-22T00:00:00Z rows=3" in result.output
+    assert api.calls[-1][2]["params"] == {"rows": "false"}
+    assert runner.invoke(app, ["artifact", "data", "p1", "--json"]).exit_code == 0
+    assert api.calls[-1][2]["params"] is None
 
 
 def test_data_settings_public_snapshot_switch(runner, api):

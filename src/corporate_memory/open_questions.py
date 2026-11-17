@@ -145,6 +145,8 @@ class OpenQuestion:
     suggested_domain_id: str | None = None
     is_question: bool = True
     linked_gaps: list[tuple[str, str]] = field(default_factory=list)
+    asker_ids: frozenset[str] = frozenset()
+    audiences: frozenset[tuple[str | None, str | None]] = frozenset()
 
     @property
     def member_keys(self) -> list[str]:
@@ -362,6 +364,8 @@ def _group(
         split=wordings[0].split if len(wordings) == 1 else False,
         domain_id=domains[0]["domain_id"] if domains else None,
         threads=threads,
+        asker_ids=frozenset(users),
+        audiences=frozenset((s.get("audience_hint"), s["user_id"]) for s in signals),
     )
 
 
@@ -494,6 +498,10 @@ def list_domain_questions(domain_ids: set[str] | None, *, limit: int) -> list[Op
     return groups[:limit]
 
 
+def open_groups() -> list[OpenQuestion]:
+    return [g for g in _all_groups() if g.status == QUESTION_OPEN]
+
+
 def count_open_questions() -> int:
     return sum(1 for g in _all_groups() if g.status == QUESTION_OPEN and g.is_question)
 
@@ -585,6 +593,13 @@ def _answer_capture_id(question: OpenQuestion, statement: str) -> str:
 def answer_open_question(question_id: str, *, answer: str, actor_id: str) -> OpenQuestion:
     if not (answer or "").strip():
         raise OpenQuestionError("empty_answer", 422)
+    with memory_open_questions_repo().question_lock(_find(question_id).question_id) as held:
+        if not held:
+            raise OpenQuestionError("question_decided", 409)
+        return _answer(question_id, answer=answer, actor_id=actor_id)
+
+
+def _answer(question_id: str, *, answer: str, actor_id: str) -> OpenQuestion:
     question = _find(question_id)
     if question.status != QUESTION_OPEN:
         raise OpenQuestionError("question_decided", 409)

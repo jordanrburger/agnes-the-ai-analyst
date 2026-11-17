@@ -28,6 +28,8 @@ const STATUS_LABELS: Record<string, string> = {
   support_reopen: 'Reopened in the support tracker',
   support_follow_up: 'Reopened on a follow-up support ticket',
   relink: 'Sent to support again',
+  answer_routed: 'Answer hold ended',
+  answer_solved: 'Automated answer, waiting on the reporter',
 }
 
 type Move = Triage['moves'][number]
@@ -74,6 +76,7 @@ export interface IssueResponderPanelProps {
   markingDuplicate: boolean
   onAwaitingReporter: (waiting: boolean, version: number) => void
   awaitingReporterPending: boolean
+  trackedNotice?: boolean
 }
 
 function MarkDuplicate({
@@ -316,17 +319,6 @@ function History({ triage }: { triage: Triage }) {
   )
 }
 
-export function ResponderHistory({ triage }: { triage: Triage }) {
-  return (
-    <section className="tw:flex tw:flex-col tw:gap-3" id="iss-responder" style={PANEL}>
-      <h3 className="tw:text-sm tw:font-semibold">
-        {triage.responder ? 'With ' + triage.responder.name : 'Waiting for triage'}
-      </h3>
-      <History triage={triage} />
-    </section>
-  )
-}
-
 export function IssueResponderPanel({
   detail,
   triage,
@@ -338,13 +330,12 @@ export function IssueResponderPanel({
   markingDuplicate,
   onAwaitingReporter,
   awaitingReporterPending,
+  trackedNotice = false,
 }: IssueResponderPanelProps) {
   return (
-    <div className="tw:flex tw:flex-col tw:gap-6" key={detail.id}>
+    <div className="tw:flex tw:flex-col tw:gap-6" key={detail.id + ':' + triage.version}>
       <section className="tw:flex tw:flex-col tw:gap-3" id="iss-responder" style={PANEL}>
-        <h3 className="tw:text-sm tw:font-semibold">
-          {triage.responder ? 'With ' + triage.responder.name : 'Waiting for triage'}
-        </h3>
+        <h3 className="tw:text-sm tw:font-semibold">Triage</h3>
         {triage.withdrawal ? <WithdrawalState withdrawal={triage.withdrawal} /> : null}
         {triage.relink && triage.moves.at(-1)?.move === 'relink' ? (
           <RelinkState relink={triage.relink} />
@@ -369,7 +360,7 @@ export function IssueResponderPanel({
         detail={detail}
         onResolve={(note) => onResolve(note, triage.version)}
         resolving={resolving}
-        trackedNotice={false}
+        trackedNotice={trackedNotice}
         keyReleased={triage.withdrawal != null}
         onAwaitingReporter={(waiting) => onAwaitingReporter(waiting, triage.version)}
         awaitingReporterPending={awaitingReporterPending}

@@ -41,7 +41,7 @@ import uuid
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:  # names for annotations only — no runtime import (see below)
     from app.chat.relay import Relay
@@ -307,6 +307,9 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "agent_builder_propose",
         "agent_exchange_get",
         "agent_exchanges_list",
+        "agent_handoff_chain_get",
+        "agent_handoff_chains_list",
+        "approval_level_get",
         "agent_handoffs_list",
         "agent_job_file_download",
         "agent_job_files",
@@ -346,6 +349,8 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "artifact_decisions",
         "artifact_diff",
         "artifact_events",
+        "artifact_outline",
+        "artifact_part_read",
         "artifact_facets",
         "artifact_follow_list",
         "artifact_recent",
@@ -443,6 +448,14 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "marketplace_search",
         "metric_get",
         "metrics_list",
+        "monitoring_brief",
+        "monitoring_evaluation",
+        "monitoring_findings",
+        "monitoring_selection",
+        "monitoring_set_get",
+        "monitoring_sets",
+        "my_share_reads",
+        "my_shares",
         "notifications_list",
         "past_conversations_search",
         "knowledge_repository_links",
@@ -929,6 +942,7 @@ _POSTING_TOOLS = frozenset(
         "channel_thread_wait",
         "agent_schedule_list",
         "create_agent_from_conversation",
+        "agent_creation_undo",
         "agent_settings_update",
         "agent_settings_undo",
         "agent_settings_get",
@@ -1428,6 +1442,37 @@ class _ApprovalCopy:
     #: block), so the request was never raised.
     disabled: str
     changed: str = ""
+    timeout_retry: str = ""
+
+
+TIMEOUT_REPLY_ENV = "AGNES_APPROVAL_TIMEOUT_REPLY"
+TIMEOUT_REPLY_CARD = "card"
+TIMEOUT_REPLY_SENTENCE = "sentence"
+
+_TIMEOUT_REPLY_ENDINGS = {
+    TIMEOUT_REPLY_CARD: (
+        "End your turn now without writing anything: the person's chat already shows this request as "
+        "expired, with a Try again button."
+    ),
+    TIMEOUT_REPLY_SENTENCE: (
+        "End your turn now with one short plain sentence telling the person it was not done because "
+        "the request expired."
+    ),
+}
+
+
+def timeout_message(copy: _ApprovalCopy, reply: str) -> str:
+    if not reply or not copy.timeout_retry:
+        return copy.timeout
+    ending = _TIMEOUT_REPLY_ENDINGS.get(reply, _TIMEOUT_REPLY_ENDINGS[TIMEOUT_REPLY_SENTENCE])
+    return f"{copy.timeout_retry} {ending}"
+
+
+def _timeout_hook_output(message: str, reply: str) -> dict:
+    out = _hook_output("deny", message)
+    if reply == TIMEOUT_REPLY_CARD:
+        out.update({"continue_": False, "stopReason": message})
+    return out
 
 
 def _action_copy(advice: str) -> _ApprovalCopy:
@@ -1438,6 +1483,12 @@ def _action_copy(advice: str) -> _ApprovalCopy:
             "{seconds}s, so they have most likely stepped away. The action was NOT performed. "
             "Do not retry it and do not call any other tools. End your turn now, telling them "
             "it timed out and that you will continue when they are back."
+        ),
+        timeout_retry=(
+            "{prefix}The user did not approve this action: the request timed out after {seconds}s. "
+            "The action was NOT performed. Do not retry it on your own and do not call any other tools. "
+            "If the person later asks you to try it again, call the tool again in that turn: a new call "
+            "is the only way they get a fresh approval request."
         ),
         unattended=(
             "{prefix}This action needs a human to approve it, and this session has no "
@@ -1476,6 +1527,13 @@ _PLAN_COPY = _ApprovalCopy(
         "mode. Do not implement anything and do not call any other tools. End your turn now, "
         "telling them the plan is waiting for their approval and that you will present it again "
         "when they are back."
+    ),
+    timeout_retry=(
+        "The user did not approve this plan: the request timed out after {seconds}s. The plan was NOT "
+        "approved and you are still in plan mode. Do not implement anything, do not present it again on "
+        "your own and do not call any other tools. If the person later asks you to try it again, present "
+        "the plan again with ExitPlanMode in that turn: a new call is the only way they get a fresh approval "
+        "request."
     ),
     unattended=(
         "This plan needs a human to approve it and this session has no interactive client that "
@@ -1615,8 +1673,10 @@ class ApprovalGate:
         timeout_seconds: float = 300.0,
         stop_signal: TurnStopSignal | None = None,
         policy_shadowed: bool | None = None,
+        timeout_reply: str = "",
     ) -> None:
         self._policy_shadowed = policy_shadowed
+        self.timeout_reply = timeout_reply
         self._emit = emit
         self._hook_path = Path(hook_path)
         self._enabled = enabled
@@ -2112,7 +2172,9 @@ class ApprovalGate:
             # being present and saying no, a timeout is nobody there at all.
             if self.stop_signal is not None:
                 self.stop_signal.record_timeout()
-            return _hook_output("deny", req.copy.timeout.format(**fields))
+            return _timeout_hook_output(
+                timeout_message(req.copy, self.timeout_reply).format(**fields), self.timeout_reply
+            )
         if outcome == UNATTENDED:
             return _hook_output("deny", req.copy.unattended.format(**fields))
         if self.stop_signal is not None:
@@ -4724,12 +4786,15 @@ async def _real_agent_loop(
             text = frame.get("text", "")
             running_turn_id = frame.get("turn_id")
             mergeable = bool(frame.get("mergeable"))
-            follow_ups = _take_follow_ups(pending_frames, dropped_turn_ids) if mergeable else []
+            group = frame.get(MERGE_GROUP)
+            follow_ups = _take_follow_ups(pending_frames, dropped_turn_ids, group) if mergeable else []
             cut_short = merge.cut_short and mergeable
             if follow_ups or cut_short:
                 text = _merged_prompt([text, *(f.get("text", "") for f in follow_ups)], cut_short=cut_short)
             merge.cut_short = False
-            merge.begin(mergeable)
+            merge.begin(mergeable, group)
+            if mergeable:
+                _emit(_follow_up_taken([frame, *follow_ups]))
             turn_active = True
             facts.begin_turn(running_turn_id)
 
@@ -4828,7 +4893,7 @@ async def _real_agent_loop(
                         mid_action = _cancel_action(mid) if mid.get("type") == "cancel" else None
                         if mid_action == "drop":
                             dropped_turn_ids.add(mid["turn_id"])
-                            if merge.waiting and not _live_follow_ups(pending_frames, dropped_turn_ids):
+                            if merge.waiting and not _live_follow_ups(pending_frames, dropped_turn_ids, merge.group):
                                 if merge_task is not None and not merge_task.done():
                                     merge_task.cancel()
                                     merge.withdraw()
@@ -4869,7 +4934,7 @@ async def _real_agent_loop(
                         else:
                             # user_msg / _eof: keep for after the turn, in order.
                             pending_frames.append(mid)
-                            if mid.get("type") == "user_msg" and _all_user_msgs_mergeable(pending_frames):
+                            if mid.get("type") == "user_msg" and _all_user_msgs_mergeable(pending_frames, merge.group):
                                 merge.follow_up()
             finally:
                 # A turn that ends normally leaves this task parked on an
@@ -4906,7 +4971,7 @@ async def _real_agent_loop(
             # so the partial answer already streamed to the user gets saved
             # (Devin Review on #975).
             if merge.merged_away():
-                if _live_follow_ups(pending_frames, dropped_turn_ids):
+                if _live_follow_ups(pending_frames, dropped_turn_ids, merge.group):
                     _emit({"type": "turn_merged"})
                     merge.cut_short = True
                 else:
@@ -4922,17 +4987,22 @@ async def _real_agent_loop(
             running_turn_id = None
 
 
+UNRELATED_TASKS_NOTE = "Where my messages are separate, unrelated tasks, answer each in its own clearly headed part."
+MERGE_GROUP = "merge_group"
 FOLLOW_UP_CUT_SHORT_NOTE = (
     "[You were still answering my previous message when I sent this, so that answer was stopped before I saw it. "
-    "Answer everything I asked in one reply.]"
+    f"Answer everything I asked in one reply. {UNRELATED_TASKS_NOTE}]"
 )
-FOLLOW_UPS_QUEUED_NOTE = "[I sent these messages one after another. Answer them together in one reply.]"
+FOLLOW_UPS_QUEUED_NOTE = (
+    f"[I sent these messages one after another. Answer them together in one reply. {UNRELATED_TASKS_NOTE}]"
+)
 _USAGE_KEYS = ("tokens_in", "tokens_out", "cache_read_tokens", "cache_creation_tokens")
 
 
 class TurnMerge:
     def __init__(self) -> None:
         self.mergeable = False
+        self.group: Any = None
         self.waiting = False
         self.answered = False
         self.cut_short = False
@@ -4941,8 +5011,9 @@ class TurnMerge:
         self.ready = asyncio.Event()
         self.carried = dict.fromkeys(_USAGE_KEYS, 0)
 
-    def begin(self, mergeable: bool) -> None:
+    def begin(self, mergeable: bool, group: Any = None) -> None:
         self.mergeable = mergeable
+        self.group = group
         self.waiting = False
         self.answered = False
         self.suppressed = None
@@ -4992,26 +5063,34 @@ class TurnMerge:
         return settled
 
 
-def _all_user_msgs_mergeable(frames: list[dict]) -> bool:
-    return all(f.get("mergeable") for f in frames if f.get("type") == "user_msg")
+def _joins(frame: dict, group: Any) -> bool:
+    return bool(frame.get("mergeable")) and frame.get(MERGE_GROUP) == group
 
 
-def _live_follow_ups(pending_frames: list[dict], dropped_turn_ids: set[str]) -> bool:
+def _all_user_msgs_mergeable(frames: list[dict], group: Any = None) -> bool:
+    return all(_joins(f, group) for f in frames if f.get("type") == "user_msg")
+
+
+def _live_follow_ups(pending_frames: list[dict], dropped_turn_ids: set[str], group: Any = None) -> bool:
     live = [f for f in pending_frames if f.get("type") == "user_msg" and f.get("turn_id") not in dropped_turn_ids]
-    return bool(live) and _all_user_msgs_mergeable(live)
+    return bool(live) and _all_user_msgs_mergeable(live, group)
 
 
-def _take_follow_ups(pending_frames: list[dict], dropped_turn_ids: set[str]) -> list[dict]:
+def _take_follow_ups(pending_frames: list[dict], dropped_turn_ids: set[str], group: Any = None) -> list[dict]:
     taken: list[dict] = []
     for frame in pending_frames:
         if frame.get("type") != "user_msg":
             continue
-        if not frame.get("mergeable") or frame.get("turn_id") in dropped_turn_ids:
+        if not _joins(frame, group) or frame.get("turn_id") in dropped_turn_ids:
             break
         taken.append(frame)
     for frame in taken:
         pending_frames.remove(frame)
     return taken
+
+
+def _follow_up_taken(frames: list[dict]) -> dict:
+    return {"type": "follow_up_taken", "turn_ids": [f["turn_id"] for f in frames if f.get("turn_id")]}
 
 
 def _merged_prompt(texts: list[str], *, cut_short: bool) -> str:
@@ -5648,6 +5727,7 @@ async def amain() -> None:
         enabled=os.environ.get("AGNES_APPROVALS", "on").lower() not in ("off", "0", "false"),
         timeout_seconds=float(os.environ.get("AGNES_APPROVAL_TIMEOUT_SECONDS", "300")),
         stop_signal=stop_signal,
+        timeout_reply=os.environ.get(TIMEOUT_REPLY_ENV, ""),
     )
     # Its OWN knob, and no longer the approval one. The old shape shared it
     # on the reasoning that both bound "how long a tool call may wait on a

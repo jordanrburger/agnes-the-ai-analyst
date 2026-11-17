@@ -159,6 +159,59 @@ def remove_from_head(user_id: str, matches: Callable[[str], bool], message: str)
     return doomed
 
 
+def replace_in_head(user_id: str, rel: str, data: bytes, message: str, parent: str) -> str:
+    path = repo_path(user_id)
+    blob = git(path, "hash-object", "-w", "--stdin", input=data)
+    if blob.returncode != 0:
+        raise RuntimeError("could not store the file")
+    listed = git(path, "ls-tree", parent, "--", rel).stdout.decode("utf-8", errors="replace").split(" ", 1)[0]
+    with tempfile.TemporaryDirectory(prefix=".index-", dir=path) as scratch:
+        env = {"GIT_INDEX_FILE": str(Path(scratch) / "index"), "GIT_LITERAL_PATHSPECS": "1", **_SERVER_IDENTITY}
+        steps = (
+            git(path, "read-tree", parent, env=env),
+            git(
+                path,
+                "update-index",
+                "--cacheinfo",
+                f"{listed or '100644'},{blob.stdout.decode().strip()},{rel}",
+                env=env,
+            ),
+        )
+        if any(step.returncode != 0 for step in steps):
+            raise RuntimeError("could not stage the file")
+        tree = git(path, "write-tree", env=env)
+        if tree.returncode != 0:
+            raise RuntimeError("could not write the tree")
+        commit = git(path, "commit-tree", tree.stdout.decode().strip(), "-p", parent, "-m", message, env=env)
+        if commit.returncode != 0:
+            raise RuntimeError("could not commit the file")
+        sha = commit.stdout.decode().strip()
+        moved = git(path, "update-ref", MAIN_REF, sha, parent)
+        if moved.returncode != 0:
+            raise RuntimeError("the repository moved while the file was being written")
+    return sha
+
+
+def server_commits_on_top(user_id: str, limit: int = 50) -> int:
+    result = git(repo_path(user_id), "log", "--first-parent", "--format=%ce", "-n", str(limit), MAIN_REF)
+    if result.returncode != 0:
+        return 0
+    count = 0
+    for email in result.stdout.decode("utf-8", errors="replace").splitlines():
+        if email.strip() != _SERVER_IDENTITY["GIT_COMMITTER_EMAIL"]:
+            break
+        count += 1
+    return count
+
+
+def first_commit_time_with(user_id: str, needle: str) -> str | None:
+    result = git(repo_path(user_id), "log", "--reverse", "--format=%cI", "-S", needle, MAIN_REF)
+    if result.returncode != 0:
+        return None
+    first = result.stdout.decode("utf-8", errors="replace").split("\n", 1)[0].strip()
+    return first or None
+
+
 def tree_blobs(user_id: str, ref: str) -> dict[str, tuple[str, int]]:
     result = git(repo_path(user_id), "ls-tree", "-r", "-z", "--long", ref)
     if result.returncode != 0:

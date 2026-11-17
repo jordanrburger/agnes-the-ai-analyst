@@ -809,6 +809,30 @@ def test_a_failed_test_stops_needing_attention_once_its_area_changes(seeded_app,
     assert "test_failed:card-chat-section" not in _attention(_overview(seeded_app))
 
 
+def test_a_failed_google_group_sync_test_needs_attention_only_while_its_switch_is_on(seeded_app):
+    client, auth = seeded_app["client"], _auth(seeded_app)
+
+    def switch(on: bool) -> None:
+        patch = {"sections": {"features": {"google_group_source": on}}, "confirm_danger": True}
+        assert client.post("/api/admin/server-config", json=patch, headers=auth).status_code == 200
+
+    def search_cards() -> set[str]:
+        settings = client.get("/api/admin/server-config/settings", headers=auth).json()
+        return {card["card_id"] for card in settings["cards"]}
+
+    item = "test_failed:card-google-group-source-section"
+    switch(True)
+    try:
+        body = {"connection": "card-google-group-source-section", "ok": False, "text": "Google turned the key down."}
+        client.post(TESTS_URL, json=body, headers=auth)
+        assert item in _attention(_overview(seeded_app))
+        assert "google-group-source-section" in search_cards()
+    finally:
+        switch(False)
+    assert item not in _attention(_overview(seeded_app))
+    assert "google-group-source-section" not in search_cards()
+
+
 def test_a_test_result_goes_stale_only_when_its_own_connection_changes(seeded_app, quiet):
     from src.repositories import audit_repo
 

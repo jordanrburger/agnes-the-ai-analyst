@@ -6,6 +6,7 @@ import type {
   AccountBoundApp,
   MintRequest,
   NewServiceAccount,
+  PolicyTableAllowance,
   ServiceAccountDetail,
 } from './types'
 
@@ -52,6 +53,30 @@ export function serviceAccountApi(api: ApiClient) {
           '/api/admin/service-accounts/{service_account_id}/bound-apps',
           path(service_account_id),
         ),
+      ),
+    policyTables: async (service_account_id: string): Promise<PolicyTableAllowance[]> =>
+      (
+        await unwrap(
+          api.GET(
+            '/api/admin/service-accounts/{service_account_id}/policy-tables',
+            path(service_account_id),
+          ),
+        )
+      ).data,
+    allowPolicyTable: (
+      service_account_id: string,
+      table_id: string,
+    ): Promise<PolicyTableAllowance> =>
+      unwrap(
+        api.PUT('/api/admin/service-accounts/{service_account_id}/policy-tables/{table_id}', {
+          params: { path: { service_account_id, table_id } },
+        }),
+      ),
+    removePolicyTable: (service_account_id: string, table_id: string): Promise<unknown> =>
+      unwrap(
+        api.DELETE('/api/admin/service-accounts/{service_account_id}/policy-tables/{table_id}', {
+          params: { path: { service_account_id, table_id } },
+        }),
       ),
     revokeToken: (token_id: string): Promise<unknown> =>
       unwrap(api.DELETE('/auth/admin/tokens/{token_id}', { params: { path: { token_id } } })),

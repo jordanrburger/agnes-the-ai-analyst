@@ -63,6 +63,9 @@ class ToolTurn:
     run_id: str | None = None
     job_id: str | None = None
     background: bool = False
+    monitoring_evaluation_id: str | None = None
+    monitoring_attempt_token: str | None = None
+    monitoring_input: dict[str, Any] | None = None
 
 
 @dataclass
@@ -367,9 +370,18 @@ class TurnState:
         from app.chat.agent_run_cancel import cancel_requested
         from app.chat.tool_runtime import tools_runtime_available
 
+        if self.turn.monitoring_evaluation_id:
+            from src.monitoring.runtime import assert_evaluation_current
+            from src.monitoring.schemas import MonitoringRefused
+
+            try:
+                assert_evaluation_current(self.turn.monitoring_evaluation_id, self.turn.monitoring_attempt_token or "")
+            except MonitoringRefused as exc:
+                return TurnStopped(exc.code, exc.message)
+
         if self.turn.run_id and cancel_requested(self.turn.run_id):
             return TurnStopped("cancelled", "The run was cancelled.", local_cause="cancel_requested")
-        if not tools_runtime_available():
+        if not self.turn.monitoring_evaluation_id and not tools_runtime_available():
             return TurnStopped("tools_runtime_off", "The tools runtime was turned off while the run was going.")
         return None
 
@@ -736,10 +748,16 @@ _STOP_REASONS = {"stop": "end_turn", "length": "max_tokens", "content_filter": "
 
 
 async def _run(turn: ToolTurn, state: TurnState, spec: ModelSpec, model: str, instructions: str) -> None:
-    from app.api.sandbox_foundation import _mcp_internal_base
-
     remaining = max(1.0, state.deadline - time.monotonic())
-    toolset = UnattendedGate(AgnesToolset(_mcp_internal_base() + MCP_PATH, turn.session_id), state=state)
+    if turn.monitoring_evaluation_id:
+        from src.monitoring.toolset import MonitoringToolset
+
+        base_toolset = MonitoringToolset(turn)
+    else:
+        from app.api.sandbox_foundation import _mcp_internal_base
+
+        base_toolset = AgnesToolset(_mcp_internal_base() + MCP_PATH, turn.session_id)
+    toolset = UnattendedGate(base_toolset, state=state)
     from app.chat.run_review import MAX_REVIEWS
 
     guard = RunGuard(state, spec=spec, model=model)

@@ -16,7 +16,7 @@ function mount(overrides: Partial<TierEditorProps> = {}) {
       info={{ name: 'ssn', type: 'VARCHAR', pii: true, samples: [], distinct: null }}
       remote={false}
       tiers={TIERS}
-      groups={['Finance', 'Support', 'HR']}
+      groups={['Finance', 'Support', 'HR'].map((name) => ({ value: name, label: name }))}
       groupsLoading={false}
       groupsFailed={false}
       lockedReason={undefined}

@@ -102,6 +102,17 @@ Memory items are checked again over time. Each item's checks are re-run every co
 
 If your organization also uses Kai with the same Keboola project, the notes a Kai admin approved arrive in {{ brand }} as proposals for review. Nobody receives one until a reviewer approves it, unless an administrator has chosen to trust notes Kai already approved, which takes effect only once {{ brand }} can check them. If a note is deleted or edited in Kai, {{ brand }} proposes retiring the knowledge it supported, or reverting it to its earlier wording, and only when nothing else supports it. A reviewer decides.
 
+### Questions colleagues asked
+
+When your organization turns on **Offer open knowledge questions in chat**, {{ brand }} may show you a question colleagues asked that nobody has answered yet, when your conversation is on the same topic: "Colleagues have asked: *does won-but-not-started count as sold?* Do you know?" It appears under a finished answer, never while {{ brand }} is still working, at most once per conversation and three times a week. It shows only the question, never who asked it or where.
+
+- **Answer** opens a box for your answer. Your answer is checked like any fact you teach {{ brand }} before it reaches anyone else.
+- **Not me** means you won't be asked that question again.
+- You can also ignore it; it goes away when you send your next message.
+- **Don't ask me questions like this** turns these questions off. You can turn them back on in [Settings → Memory](/settings/memory) under **Questions from colleagues**.
+
+You are never asked a question you asked yourself, one outside the memory domains you can read, or one meant for a team you are not in. Questions about a person, pay, HR, health, legal matters or one client's business are never offered. Questions don't appear in agents' conversations, shared or private conversations, or anything run by a schedule or the API.
+
 ## When a new statement contradicts memory
 
 Sometimes a conversation says that an item in corporate memory is wrong: not that something changed, but that it was never true. The improvement agent then proposes resolving the contradiction with the newer statement.

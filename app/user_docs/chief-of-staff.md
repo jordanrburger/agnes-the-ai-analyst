@@ -47,6 +47,12 @@ You can also do it by hand:
 
 In Claude Code and Codex, the MCP tool `agent_ask` without an agent name asks your Chief of Staff too. In a workspace set up with `agnes init`, Claude Code is told to send your questions about your work, the people around you, your calendar, Slack or mail to it. Run `agnes update` to refresh an older workspace.
 
+## Making agents
+
+When your administrator has turned on creating agents from chat, your Chief of Staff makes an agent when you ask for one in your conversation with it: "create an agent that sends me a digest of open pull requests every Monday". It first looks at what you already have, asks at most one question, then names the agent, writes its job, gives it only the data, skills and connections that job needs and adds the schedules the job implies. When you said what the agent should check with you before acting, it opens with its greeting and asks nothing; otherwise it asks you that one thing in its own conversation.
+
+To change one of your agents, say it to your Chief of Staff. In your own turn the change is made at once, and the chat shows it with **Undo**. A change that lets the agent do more waits until you choose **Apply change**. More: [Creating an agent from chat](/documentation/creating-agents-from-chat).
+
 ## What it does not do on its own
 
 It acts as you, so anything it sends or changes in your name (a message, an invite, a comment) goes out only after you saw it and said yes, unless one of your standing rules allows it.
