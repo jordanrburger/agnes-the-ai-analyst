@@ -4810,6 +4810,13 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "The workflow's owner started a test run: reads run live, writes are simulated; it may start at a step seeded from a saved run or replay an earlier run's input.",
     ),
+    "workflow.run.rerun": AuditEvent(
+        "workflow.run.rerun",
+        "mutation",
+        "The workflow's owner or an active deputy ran a failed live run again from its failed step: a new live run "
+        "takes over the steps that succeeded and runs the rest; the failed run and the count of steps taken over "
+        "are recorded.",
+    ),
     "workflow.run.form": AuditEvent(
         "workflow.run.form",
         "mutation",

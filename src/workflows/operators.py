@@ -27,6 +27,7 @@ INSTANCE_ADMIN_OPERATIONS = (
     "start_run",
     "test_run",
     "save_version",
+    "rerun_failed",
 )
 STOP_OPERATIONS = ("pause", "deactivate")
 DEPUTY_RESUMABLE_PAUSES = ("owner_request", "failure_threshold")

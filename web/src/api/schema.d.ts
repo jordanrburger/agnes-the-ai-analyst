@@ -24479,6 +24479,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workflow-runs/{run_id}/rerun": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["rerun_failed_run_api_workflow_runs__run_id__rerun_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workflow-tasks": {
         parameters: {
             query?: never;
@@ -43110,6 +43126,45 @@ export interface components {
             kept: number;
             withdrawn: number;
         };
+        RerunOut: {
+            activation_id: string;
+            artifact_id: string;
+            cancel_requested_at?: string | null;
+            created?: boolean | null;
+            created_at: string;
+            error?: string | null;
+            finished_at?: string | null;
+            id: string;
+            initiator_user_id?: string | null;
+            mode: string;
+            owner_user_id: string;
+            parent_run_id?: string | null;
+            replay_context?: {
+                [key: string]: unknown;
+            } | null;
+            replayed_from_run_id?: string | null;
+            rerun_of_run_id?: string | null;
+            seeded_from_run_id?: string | null;
+            started_at?: string | null;
+            state: string;
+            takes_over?: components["schemas"]["RerunStepOut"][];
+            trigger_kind: string;
+        };
+        RerunProblemOut: {
+            code: string;
+            message: string;
+        };
+        RerunStateOut: {
+            allowed: boolean;
+            problem?: components["schemas"]["RerunProblemOut"] | null;
+            run_id?: string | null;
+            takes_over?: string[];
+        };
+        RerunStepOut: {
+            branch: string;
+            iteration: number;
+            step_path: string;
+        };
         RescopeSurfaceResponse: {
             email: string;
             expires_at: string | null;
@@ -43474,6 +43529,7 @@ export interface components {
             };
             initiator_name?: string | null;
             progress: components["schemas"]["ProgressOut"];
+            rerun?: components["schemas"]["RerunStateOut"] | null;
             version_test: boolean;
         };
         RunConsoleOut: {
@@ -43496,6 +43552,7 @@ export interface components {
                 [key: string]: unknown;
             } | null;
             replayed_from_run_id?: string | null;
+            rerun_of_run_id?: string | null;
             seeded_from_run_id?: string | null;
             started_at?: string | null;
             state: string;
@@ -43578,6 +43635,7 @@ export interface components {
                 [key: string]: unknown;
             } | null;
             replayed_from_run_id?: string | null;
+            rerun_of_run_id?: string | null;
             seeded_from_run_id?: string | null;
             started_at?: string | null;
             state: string;
@@ -131448,6 +131506,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReconcileOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rerun_failed_run_api_workflow_runs__run_id__rerun_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RerunOut"];
                 };
             };
             401: {

@@ -115336,6 +115336,275 @@
         "title": "RereadEvidenceOut",
         "type": "object"
       },
+      "RerunOut": {
+        "properties": {
+          "activation_id": {
+            "title": "Activation Id",
+            "type": "string"
+          },
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "cancel_requested_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancel Requested At"
+          },
+          "created": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "initiator_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Initiator User Id"
+          },
+          "mode": {
+            "title": "Mode",
+            "type": "string"
+          },
+          "owner_user_id": {
+            "title": "Owner User Id",
+            "type": "string"
+          },
+          "parent_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Run Id"
+          },
+          "replay_context": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replay Context"
+          },
+          "replayed_from_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replayed From Run Id"
+          },
+          "rerun_of_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a run started with Run again from the failed step: the failed run it continues.",
+            "title": "Rerun Of Run Id"
+          },
+          "seeded_from_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seeded From Run Id"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "takes_over": {
+            "description": "The steps of the failed run that succeeded: the new run takes their outputs and does not run or approve them again.",
+            "items": {
+              "$ref": "#/components/schemas/RerunStepOut"
+            },
+            "title": "Takes Over",
+            "type": "array"
+          },
+          "trigger_kind": {
+            "title": "Trigger Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "artifact_id",
+          "activation_id",
+          "mode",
+          "state",
+          "trigger_kind",
+          "owner_user_id",
+          "created_at"
+        ],
+        "title": "RerunOut",
+        "type": "object"
+      },
+      "RerunProblemOut": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "RerunProblemOut",
+        "type": "object"
+      },
+      "RerunStateOut": {
+        "properties": {
+          "allowed": {
+            "description": "Whether you may run it again: the workflow's owner or an active deputy.",
+            "title": "Allowed",
+            "type": "boolean"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RerunProblemOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why it cannot be run again now; null when it can (or already was)."
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The run that already ran this one again, if any.",
+            "title": "Run Id"
+          },
+          "takes_over": {
+            "description": "Ids of this run's steps that succeeded: a rerun takes their outputs and does not run or approve them again.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Takes Over",
+            "type": "array"
+          }
+        },
+        "required": [
+          "allowed"
+        ],
+        "title": "RerunStateOut",
+        "type": "object"
+      },
+      "RerunStepOut": {
+        "properties": {
+          "branch": {
+            "title": "Branch",
+            "type": "string"
+          },
+          "iteration": {
+            "title": "Iteration",
+            "type": "integer"
+          },
+          "step_path": {
+            "title": "Step Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "step_path",
+          "branch",
+          "iteration"
+        ],
+        "title": "RerunStepOut",
+        "type": "object"
+      },
       "RescopeSurfaceResponse": {
         "properties": {
           "email": {
@@ -117804,6 +118073,17 @@
           "progress": {
             "$ref": "#/components/schemas/ProgressOut"
           },
+          "rerun": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RerunStateOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a failed live run: whether it can be run again from its failed step."
+          },
           "version_test": {
             "default": false,
             "description": "True for a test run of a saved version that was not active when it started.",
@@ -117969,6 +118249,18 @@
               }
             ],
             "title": "Replayed From Run Id"
+          },
+          "rerun_of_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a run started with Run again from the failed step: the failed run it continues.",
+            "title": "Rerun Of Run Id"
           },
           "seeded_from_run_id": {
             "anyOf": [
@@ -118483,6 +118775,18 @@
               }
             ],
             "title": "Replayed From Run Id"
+          },
+          "rerun_of_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a run started with Run again from the failed step: the failed run it continues.",
+            "title": "Rerun Of Run Id"
           },
           "seeded_from_run_id": {
             "anyOf": [
@@ -292324,6 +292628,71 @@
           }
         },
         "summary": "Reconcile Invocation",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflow-runs/{run_id}/rerun": {
+      "post": {
+        "description": "Run a failed live run again from its failed step: a new live run takes over every step that succeeded, without approving it again, and runs the rest. The workflow's owner or an active deputy; once per run.",
+        "operationId": "rerun_failed_run_api_workflow_runs__run_id__rerun_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RerunOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rerun Failed Run",
         "tags": [
           "workflows"
         ]
