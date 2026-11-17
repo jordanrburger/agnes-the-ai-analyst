@@ -1013,10 +1013,6 @@ describe('artifact viewer parity with the reader', () => {
     expect(
       screen.getByText(/so it may look different from what the author made/),
     ).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /^View as Markdown/ })).toHaveAttribute(
-      'href',
-      'https://artifacts.example.com/p/a1/export/markdown?v=2',
-    )
   })
 
   it('tells an Editor how to fix a missing design system', async () => {

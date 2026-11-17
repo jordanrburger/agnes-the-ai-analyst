@@ -1122,18 +1122,7 @@ export function useArtifactViewer(
             title: 'Shown in a default look',
             detail: at(viewer?.level, 'contribute')
               ? 'This document’s design system isn’t available here. Import or create it, then publish the document again with it.'
-              : 'This document’s design system isn’t available here, so it may look different from what the author made.',
-            action:
-              data.url && !hides.has('markdown')
-                ? {
-                    label: 'View as Markdown',
-                    href:
-                      onPage && viewedPage
-                        ? `${pageUrl(data, viewedPage.id)}/export/markdown${pageVersion ? `?version=${pageVersion}` : ''}`
-                        : `${data.url}/export/markdown${showing !== null ? `?v=${showing}` : ''}`,
-                    external: true,
-                  }
-                : undefined,
+              : 'The author’s styling isn’t available here, so it may look different from what the author made.',
           },
         ]
       : []
