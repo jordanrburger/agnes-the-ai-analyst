@@ -250,8 +250,6 @@ def preview(definition: Mapping[str, Any], step: str, owner_user_id: str) -> dic
     body = view.step_body(dict(definition), step)
     if body is None or (body.get("call") or body.get("action")) != data_sources.RECIPIENTS:
         raise PreviewRefused("step_not_recipients", f"step {step} is not an agnes.recipients step")
-    if not data_sources.enabled():
-        raise PreviewRefused("feature_disabled", "data reads are switched off on this instance")
     content = dict(body.get("input") or {})
     sql = content.get("sql")
     problem = data_sources.static_sql_problem(sql) or column_problem(content)
