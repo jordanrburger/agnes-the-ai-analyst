@@ -369,7 +369,7 @@ def fixed_app(routing_app):
         "default",
         "main",
         "disabled",
-        "pinned",
+        "routed",
         "deleted_queued",
         "deleted_active",
         "deleted_account",
@@ -410,15 +410,22 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(fi
                     conn.execute(sa.text("UPDATE agents SET is_default=TRUE WHERE id='route-agent'"))
         if boundary in ("ordinary", "default"):
             assert copilot_background_runs_repo().unseen_results(parent.id) == []
-        await _ready(parent, version=4, expected=4)
+        if boundary in ("current", "routed"):
+            settings["chat"]["copilot"].update(
+                background_run_model="claude-haiku-5-5" if boundary == "routed" else "claude-sonnet-5-5",
+                background_run_time_limit_seconds=120,
+            )
+        if boundary == "routed":
+            with engine.begin() as conn:
+                conn.execute(sa.text("UPDATE agents SET model='claude-sonnet-5-5' WHERE id='route-agent'"))
+            await _ready(parent)
+        else:
+            await _ready(parent, version=4, expected=4)
         parent_scope = "main"
         background_path = "/api/broker/copilot-background"
         parent_headers = {}
         if boundary == "disabled":
             _select_harness(settings, "claude-code")
-        elif boundary == "pinned":
-            with engine.begin() as conn:
-                conn.execute(sa.text("UPDATE agents SET model='claude-sonnet-5-5' WHERE id='route-agent'"))
         parent_ticket = ticket_repo().mint(parent.id, parent_scope)
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
 
@@ -598,13 +605,17 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(fi
                     },
                     headers={"authorization": "Bearer " + parent_ticket, **parent_headers},
                 )
-            if boundary in ("disabled", "pinned"):
+            if boundary == "disabled":
                 assert receipt.status_code == 409
                 assert receipt.json()["detail"]["code"] in {"background_unavailable", "background_parent_inactive"}
                 return
             assert receipt.status_code == 200, receipt.text
             admitted = receipt.json()
             assert (admitted["status"], admitted["budget_usd"], admitted["replayed"]) == ("admitted", 0.09, False)
+            remaining = datetime.fromisoformat(admitted["deadline_at"]) - datetime.now(UTC)
+            limited = boundary in ("current", "routed")
+            assert remaining.total_seconds() <= (120 if limited else 600)
+            assert remaining.total_seconds() > (60 if limited else 500)
             if boundary == "default":
                 owner_job = await client.get(
                     "/api/v1/jobs/" + admitted["job_id"],
@@ -711,8 +722,13 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(fi
                 ),
             )
             await _ready(child)
+            if boundary == "current":
+                settings["chat"]["copilot"]["background_run_model"] = "claude-haiku-5-5"
             selected = await asyncio.to_thread(copilot_runner_policy, "route-agent", surface="api", session_id=child.id)
-            assert selected == {"model": "claude-opus-5-5", "reasoning_effort": "high"}
+            assert selected == {
+                "model": "claude-sonnet-5-5" if boundary in ("current", "routed") else "claude-opus-5-5",
+                "reasoning_effort": "high",
+            }
 
             async def provider(request):
                 payload = json.loads(request.content)
@@ -761,14 +777,16 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(fi
                     assert deliver_result({"job_id": admitted["job_id"], "destination_id": parent.id}) == "permanent"
                     assert copilot_background_runs_repo().get_for_session(child.id)["run_id"] == admitted["run_id"]
                     return
+                worker_body = {**_body(), "model": "claude-sonnet-5-5"} if boundary == "routed" else _body()
                 response = await client.post(
                     "/api/broker/anthropic/v1/messages",
-                    json=_body(),
+                    json=worker_body,
                     headers={"authorization": "Bearer " + child_ticket},
                 )
                 assert response.status_code == 200, response.text
+                worker_model = "claude-sonnet-5-5" if boundary in ("current", "routed") else "claude-opus-5-5"
                 assert (observed[0]["model"], observed[0]["output_config"], observed[0]["thinking"]) == (
-                    "claude-opus-5-5",
+                    worker_model,
                     {"effort": "high"},
                     {"type": "adaptive"},
                 )
@@ -784,11 +802,11 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(fi
                         .one()
                     )
                 assert row["job_id"] == admitted["job_id"]
-                assert row["model_response"] == "claude-opus-5-5" and row["cost_usd"] > 0
+                assert row["model_response"] == worker_model and row["cost_usd"] > 0
                 settings["chat"]["copilot"]["background_run_budget_usd"] = float(row["cost_usd"]) / 2
                 exhausted = await client.post(
                     "/api/broker/anthropic/v1/messages",
-                    json=_body(),
+                    json=worker_body,
                     headers={"authorization": "Bearer " + child_ticket},
                 )
                 assert exhausted.status_code == 429, exhausted.text
@@ -797,7 +815,7 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(fi
                 settings["chat"]["copilot"]["background_run_budget_usd"] = "invalid"
                 invalid = await client.post(
                     "/api/broker/anthropic/v1/messages",
-                    json=_body(),
+                    json=worker_body,
                     headers={"authorization": "Bearer " + child_ticket},
                 )
                 assert invalid.status_code == 403 and invalid.json()["detail"]["code"] == "background_config_invalid"
@@ -809,7 +827,7 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(fi
                     )
                 retired = await client.post(
                     "/api/broker/anthropic/v1/messages",
-                    json=_body(),
+                    json=worker_body,
                     headers={"authorization": "Bearer " + child_ticket},
                 )
                 assert retired.status_code == 403 and len(observed) == 1

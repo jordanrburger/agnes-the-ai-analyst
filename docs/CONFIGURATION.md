@@ -842,14 +842,16 @@ work to a separate Opus 5.5/high run. This does not use `ai.routes` or enable
 | Standard model and effort | `chat.copilot.routing.standard` | `model: claude-sonnet-5-5`, `reasoning_effort: medium` | `current_routing_policy()`, every provider attempt |
 | Heavy model and effort | `chat.copilot.routing.heavy` | `model: claude-opus-5-5`, `reasoning_effort: high` | `current_routing_policy()`, every provider attempt |
 | Per-conversation background run observed-spend limit, finite positive USD | `chat.copilot.background_run_budget_usd` | `0.25` | `background_run_budget_usd()`, every admission and dispatch; smaller admitted, profile and conversation limits win |
+| Background run model, one of the three supported Claude 5.5 model IDs, run at `high` effort | `chat.copilot.background_run_model` | `claude-opus-5-5` | `background_run_model()`, every admission; an agent's pinned Claude model wins and an admitted run keeps its model |
+| Background run time limit, whole seconds from 60 to 3600 | `chat.copilot.background_run_time_limit_seconds` | `600` | `background_run_time_limit_seconds()`, every admission; the agent's stricter response timeout wins and an admitted run keeps its deadline |
 
 Each tier accepts one of the three supported Claude 5.5 model IDs and
 `low`, `medium`, `high` or `max` effort. Invalid settings are refused.
 An accepted tier request is a hint; current agent authority, model pin,
 pause and budgets still decide whether the next model call can run.
 
-The background-run setting applies to eligible selected Copilot conversations.
-An increase cannot enlarge an already admitted run. It limits observed token
+The background-run settings apply to eligible selected Copilot conversations,
+both fixed and routed. An increase cannot enlarge an already admitted run. It limits observed token
 spend; usage may arrive late, so it is not an invoice guarantee. Invalid or unavailable budget
 configuration refuses admission or dispatch instead of removing the limit.
 

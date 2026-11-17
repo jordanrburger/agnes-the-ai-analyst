@@ -6141,12 +6141,12 @@ class ChatManager:
         return 0
 
     def _is_current_protocol(self, session: ChatSession) -> bool:
+        from app.chat.copilot_choice import chosen_model
         from app.chat.copilot_policy import (
             FAST_CONVERSATION_PROTOCOL_VERSION,
             current_routing_policy,
             fast_conversation_allowed,
         )
-        from app.chat.copilot_choice import chosen_model
         from app.chat.copilot_providers import default_model
         from app.chat.copilot_routing import current_ready
         from app.chat.types import COPILOT_ROUTING_PROTOCOL_VERSION
@@ -8077,6 +8077,14 @@ class ChatManager:
             from app.chat.copilot_background_runs import enabled
 
             if await asyncio.to_thread(enabled):
+                policy["copilot_background_runs"] = True
+        elif live.surface == Surface.WEB.value and row is not None:
+            from app.chat.copilot_background_runs import enabled
+            from app.chat.copilot_policy import background_parent_allowed
+
+            if await asyncio.to_thread(enabled, self._config) and await asyncio.to_thread(
+                background_parent_allowed, row, config=self._config
+            ):
                 policy["copilot_background_runs"] = True
         return policy
 

@@ -102,16 +102,16 @@ async def test_background_tool_requires_current_approved_root_and_fences_late_re
     frames = []
     stop = TurnStopSignal()
     gate = ApprovalGate(frames.append, tmp_path / "absent", stop_signal=stop)
-    bridge = CopilotBridge(frames.append, tmp_path, gate, None, stop, 8, fast_conversation=True)
+    bridge = CopilotBridge(frames.append, tmp_path, gate, None, stop, 8)
     bridge.background_runs = True
     bridge.native_session_id = "native-background"
-    bridge.begin("background-turn", "claude-haiku-5-5", "low")
+    bridge.begin("background-turn", "claude-sonnet-5-5", "low")
     observed = []
 
     async def receive(request):
         observed.append((str(request.url), json.loads(await request.aread())))
         if boundary == "late_reply":
-            bridge.begin("successor-turn", "claude-haiku-5-5", "low")
+            bridge.begin("successor-turn", "claude-sonnet-5-5", "low")
         if boundary == "timeout_unknown" or (boundary == "timeout_reconciled" and len(observed) == 1):
             raise httpx.ReadTimeout("receipt response was lost after admission")
         return httpx.Response(200, json={"status": "admitted", "run_id": "run-1"})
@@ -614,7 +614,12 @@ def test_copilot_lazy_foundation_options_preserve_other_modes(tmp_path, monkeypa
         lambda frame: None, tmp_path, None, None, TurnStopSignal(), 3, fast_conversation=mode != "normal"
     )
     options, _ = _session_options(
-        bridge, tmp_path, ("claude-haiku-5-5", "low"), include_restore=False, context="lazy-options"
+        bridge,
+        tmp_path,
+        ("claude-haiku-5-5", "low"),
+        include_restore=False,
+        context="lazy-options",
+        background_runs=True,
     )
     native = {"agnes-delegation", "agnes-wallet"}
     native_tools = {"agnes-delegation-delegate_to_agent", "agnes-wallet-paid_fetch", "agnes-wallet-wallet_discover"}
@@ -638,6 +643,8 @@ def test_copilot_lazy_foundation_options_preserve_other_modes(tmp_path, monkeypa
         else:
             assert native_tools <= names
             assert {"custom:" + name for name in native_tools} <= set(options["available_tools"])
+            assert {"EnterPlanMode", "ExitPlanMode", "agnes_background_run", "agnes_background_update"} <= names
+        assert bridge.background_runs is (mode != "action")
 
 
 def test_copilot_session_loads_each_marketplace_skill_before_the_bundled_ones(tmp_path, monkeypatch):
@@ -1328,6 +1335,101 @@ async def test_copilot_mcp_gate_normalizes_and_refuses_unknown(tmp_path):
     assert over_budget["permissionDecision"] == "deny"
     assert frames[-1]["type"] == "confirmation_required"
     assert frames[-1]["reason"] == "tool_call_budget"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("fast", [False, True])
+async def test_copilot_plan_mode_uses_the_plan_card_and_returns_a_requested_change(tmp_path, fast):
+    from copilot import ToolInvocation
+
+    from app.chat.copilot_runtime import _plan_tools
+
+    frames = []
+    gate = ApprovalGate(frames.append, tmp_path / "absent", enabled=True, timeout_seconds=2)
+    bridge = CopilotBridge(frames.append, tmp_path, gate, None, TurnStopSignal(), 16, fast_conversation=fast)
+    bridge.background_runs = True
+    bridge.subagent_types = frozenset({"general-purpose"})
+    bridge.native_session_id = "native"
+    bridge.begin("t", *(("claude-haiku-5-5", "low") if fast else ("claude-opus-5-5", "high")))
+    enter, leave = _plan_tools(bridge)
+    root = {"sessionId": "native"}
+    child = {"sessionId": "native", "agentId": "c", "parentAgentId": "native", "agentType": "general-purpose"}
+    for name, arguments in (
+        ("EnterPlanMode", {}),
+        ("ExitPlanMode", {"plan": "p"}),
+        ("agnes_background_run", {"goal": "g"}),
+    ):
+        refused = await bridge.pre_tool({**child, "toolName": name, "toolArgs": arguments}, {})
+        assert refused["permissionDecision"] == "deny"
+    forged = ToolInvocation(session_id="native", tool_call_id="forged", tool_name="EnterPlanMode", arguments={})
+    forged.agent_id = "c"
+    assert (await enter.handler(forged)).result_type == "denied"
+    assert not bridge.plan_mode
+
+    def start(call_id, name, arguments):
+        bridge.observe(
+            {"type": "tool.execution_start", "data": {"toolCallId": call_id, "toolName": name, "arguments": arguments}}
+        )
+        return ToolInvocation(session_id="native", tool_call_id=call_id, tool_name=name, arguments=arguments)
+
+    early = await bridge.pre_tool({**root, "toolName": "ExitPlanMode", "toolArgs": {"plan": "p"}}, {})
+    assert early["permissionDecision"] == "deny"
+    assert (await bridge.pre_tool({**root, "toolName": "EnterPlanMode", "toolArgs": {}}, {}))[
+        "permissionDecision"
+    ] == "allow"
+    assert "plan mode" in (await enter.handler(start("enter-1", "EnterPlanMode", {}))).text_result_for_llm
+    assert bridge.plan_mode
+    background = await bridge.pre_tool({**root, "toolName": "agnes_background_run", "toolArgs": {"goal": "g"}}, {})
+    assert background["permissionDecision"] == "deny"
+    assert "plan mode" in background["permissionDecisionReason"]
+    assert not any(frame["type"] == "approval_request" for frame in frames)
+
+    plan = "1. Read the sales table.\n2. Build the report."
+    first = start("plan-1", "ExitPlanMode", {"plan": plan})
+    frames.clear()
+    pending = asyncio.create_task(bridge.pre_tool({**root, "toolName": "ExitPlanMode", "toolArgs": {"plan": plan}}, {}))
+    while not frames:
+        await asyncio.sleep(0)
+    request = frames[-1]
+    assert (request["type"], request["tool"], request["plan"], request["tool_use_id"]) == (
+        "approval_request",
+        "ExitPlanMode",
+        plan,
+        "plan-1",
+    )
+    assert _control(
+        {
+            "type": "approval_decision",
+            "request_id": request["request_id"],
+            "decision": "deny",
+            "change": "use the 2025 table",
+        },
+        gate,
+        None,
+    )
+    denied = await pending
+    assert denied == {
+        "permissionDecision": "deny",
+        "permissionDecisionReason": runner.plan_change_message("use the 2025 table"),
+    }
+    assert (await leave.handler(first)).result_type == "denied"
+    assert bridge.plan_mode
+
+    revised = "1. Read the 2025 sales table.\n2. Build the report."
+    second = start("plan-2", "ExitPlanMode", {"plan": revised})
+    frames.clear()
+    pending = asyncio.create_task(
+        bridge.pre_tool({**root, "toolName": "ExitPlanMode", "toolArgs": {"plan": revised}}, {})
+    )
+    while not frames:
+        await asyncio.sleep(0)
+    assert frames[-1]["plan"] == revised
+    gate.resolve(frames[-1]["request_id"], "allow")
+    assert (await pending)["permissionDecision"] == "allow"
+    approved = await leave.handler(second)
+    assert approved.result_type == "success"
+    assert "approved" in approved.text_result_for_llm
+    assert not bridge.plan_mode
 
 
 @pytest.mark.anyio
@@ -3339,6 +3441,7 @@ async def test_copilot_fast_role_checks_native_identity_without_inline_routing(t
     )
     assert "custom:request_model_tier" not in options["available_tools"]
     assert "request_model_tier" not in {tool.name for tool in options["tools"]}
+    assert {"EnterPlanMode", "ExitPlanMode"} <= {tool.name for tool in options["tools"]}
     with pytest.raises(ValueError, match="fixed"):
         bridge.begin("mutation", "claude-opus-5-5", "high")
     subagent = case.startswith("subagent")
