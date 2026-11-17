@@ -467,6 +467,7 @@ def build_inventory() -> Dict[str, Any]:
     taking the page down — the list of agents is the fact the admin came for.
     """
     from app.api.agents_builder_shared import _connection_ids, _decode, _hydrate_builder_axes
+    from app.auth.group_sources import group_labels
     from src.repositories import agents_repo, resource_grants_repo, user_groups_repo, users_repo
     from src.service_accounts import is_system_identity
 
@@ -488,7 +489,10 @@ def build_inventory() -> Dict[str, Any]:
     grants_by_agent: Dict[str, List[Dict[str, Any]]] = {}
     grants_known = True
     try:
-        groups = {g["id"]: g.get("name") or g["id"] for g in user_groups_repo().list_all() or []}
+        groups = {
+            g["id"]: group_labels.display_name(g) or g.get("name") or g["id"]
+            for g in user_groups_repo().list_all() or []
+        }
         from src.grant_scopes import carrier_group_id
 
         everyone_carrier = carrier_group_id()
@@ -737,12 +741,15 @@ def _iso(value: Any) -> str | None:
 
 
 def build_share_history(agent_id: str) -> Dict[str, Any]:
+    from app.auth.group_sources import group_labels
     from app.services.library_sharing import COVERED_BY_EVERYONE, closed_as_covered
     from src.grant_scopes import EVERYONE_TARGET_LABEL, carrier_group_id
     from src.repositories import audit_repo, share_requests_repo, use_pg, user_groups_repo, users_repo
 
     carrier = carrier_group_id()
-    groups = {g["id"]: g.get("name") or g["id"] for g in user_groups_repo().list_all() or []}
+    groups = {
+        g["id"]: group_labels.display_name(g) or g.get("name") or g["id"] for g in user_groups_repo().list_all() or []
+    }
 
     def group_name(gid: str | None) -> str:
         if gid is None:

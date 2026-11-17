@@ -16,6 +16,18 @@ export interface ShareGroup {
   id: string
   name: string
   is_everyone: boolean
+  key?: string
+}
+
+export function sharedGroupNames(groups: readonly ShareGroup[]): Set<string> {
+  const seen = new Set<string>()
+  const shared = new Set<string>()
+  for (const group of groups) {
+    const name = group.name.toLowerCase()
+    if (seen.has(name)) shared.add(name)
+    seen.add(name)
+  }
+  return shared
 }
 
 export interface DeclinedShare {
@@ -543,7 +555,11 @@ export function availableGroups(m: Model, query: string): ShareGroup[] {
   ])
   const q = query.trim().toLowerCase()
   return m.groups
-    .filter((g) => !listed.has(g.id) && (!q || g.name.toLowerCase().includes(q)))
+    .filter(
+      (g) =>
+        !listed.has(g.id) &&
+        (!q || g.name.toLowerCase().includes(q) || (g.key ?? '').toLowerCase().includes(q)),
+    )
     .sort((a, b) => Number(b.is_everyone) - Number(a.is_everyone))
 }
 

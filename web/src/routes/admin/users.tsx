@@ -361,7 +361,7 @@ function AdminUsersRoute() {
 
   const audienceFor = (id: string) =>
     audienceQueries[(accounts.data ?? []).findIndex((a) => a.id === id)]?.data
-  const groupNames = new Map((groups.data ?? []).map((g) => [g.id, g.name]))
+  const groupNames = new Map((groups.data ?? []).map((g) => [g.id, g.display_name || g.name]))
   const audiences: Record<string, string[]> = {}
   ;(accounts.data ?? []).forEach((account, index) => {
     const ids = audienceQueries[index]?.data?.group_ids ?? []
@@ -633,6 +633,7 @@ function AdminUsersRoute() {
         error={createError}
         accountsV2={accountsV2}
         jobsEnabled={jobsEnabled}
+        policyWritesEnabled={bootstrap.switches?.synced_row_rules === true}
         groups={groups}
         onCancel={() => setCreatingAccount(false)}
         onSubmit={(body) => createAccount.mutate(body)}

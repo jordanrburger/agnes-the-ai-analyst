@@ -47,7 +47,7 @@ export function GroupList({
     ? ordered.filter(
         (g) =>
           withMember.has(g.id) ||
-          matchesAllTerms(`${groupName(g)} ${g.description ?? ''}`, term.trim()),
+          matchesAllTerms(`${groupName(g)} ${g.name} ${g.description ?? ''}`, term.trim()),
       )
     : ordered
   return (

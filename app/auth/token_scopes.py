@@ -13,13 +13,15 @@ READ_DATA_SCOPE = "read:data"
 OWN_GROUPS_SCOPE = "write:own-groups"
 USER_LOOKUP_SCOPE = "read:user-lookup"
 SERVICE_PROBLEMS_SCOPE = "write:service-problems"
+ACCESS_POLICIES_SCOPE = "write:access-policies"
 ISSUE_CONNECTOR_SCOPE = "write:issue-connector"
 MINTABLE_SCOPES = frozenset({READ_DATA_SCOPE})
-SERVER_MINTED_SCOPES = frozenset({OWN_GROUPS_SCOPE, USER_LOOKUP_SCOPE, SERVICE_PROBLEMS_SCOPE})
+SERVER_MINTED_SCOPES = frozenset({OWN_GROUPS_SCOPE, USER_LOOKUP_SCOPE, SERVICE_PROBLEMS_SCOPE, ACCESS_POLICIES_SCOPE})
 DATA_APP_SCOPE_PREFIX = "data-app:"
 OWN_GROUPS_PATH = "/api/own-groups"
 USER_LOOKUP_PATH = "/api/users/lookup"
 SERVICE_PROBLEMS_PATH = "/api/service-problems"
+ACCESS_POLICIES_PATH = "/api/access-policies"
 ISSUE_CONNECTOR_PATH_PREFIX = "/api/issue-connector/v1/"
 
 _READ_METHODS = frozenset({"GET", "HEAD"})
@@ -45,6 +47,13 @@ def _on_service_problems_surface(method: str, path: str) -> bool:
     return path == SERVICE_PROBLEMS_PATH and method == "PUT"
 
 
+def _on_access_policies_surface(method: str, path: str) -> bool:
+    if method == "POST" and path == ACCESS_POLICIES_PATH + "/context":
+        return True
+    table_id = path.removeprefix(ACCESS_POLICIES_PATH + "/")
+    return method == "PUT" and table_id != path and bool(table_id) and "/" not in table_id
+
+
 def _on_issue_connector_surface(method: str, path: str) -> bool:
     return path.startswith(ISSUE_CONNECTOR_PATH_PREFIX)
 
@@ -54,6 +63,7 @@ _SURFACES: dict[str, Callable[[str, str], bool]] = {
     OWN_GROUPS_SCOPE: _on_own_groups_surface,
     USER_LOOKUP_SCOPE: _on_user_lookup_surface,
     SERVICE_PROBLEMS_SCOPE: _on_service_problems_surface,
+    ACCESS_POLICIES_SCOPE: _on_access_policies_surface,
     ISSUE_CONNECTOR_SCOPE: _on_issue_connector_surface,
 }
 

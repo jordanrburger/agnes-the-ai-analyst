@@ -1,20 +1,3 @@
-/* ── Two columns: the work, then the standing facts ────────────────
-   The left column is everything you ACT on (compose, share); the right
-   is what you'd otherwise have to count for yourself. Single column
-   under 980px — the sharing rows carry a segmented control that cannot
-   survive a 320px measure beside a table. */
-.apd-cols { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; align-items: start; }
-@media (max-width: 980px) { .apd-cols { grid-template-columns: minmax(0, 1fr); } }
-.apd-cols .ds-card + .ds-card { margin-top: 14px; }
-
-/* ── Tables ──────────────────────────────────────────────────────────
-   Five columns of table facts do not fit the left column's ~600px content
-   box at every width, and `.ds-table` is `width:100%` over content that
-   has a wider min-content — so it silently rendered ~40px past the card's
-   right edge. The wide content scrolls inside its own box rather than
-   pushing the page: negative margin + matching padding so the scroll area
-   spans the card's full bleed while the rows keep their inset. */
-.apd-tablewrap { overflow-x: auto; margin: 0 -4px; padding: 0 4px; }
 .apd-mode, .apd-synced { white-space: nowrap; }
 .apd-bucket { margin-top: 2px; }
 .apd-bucket code { font-size: var(--fs-11, 11px); line-height: var(--lhr-11); color: var(--ds-text-muted); }
@@ -64,9 +47,3 @@
 .apd-d-line { display: flex; align-items: flex-start; gap: 6px; padding: 3px 0; color: var(--ds-text-secondary); }
 .apd-d-line b { color: var(--ds-text-primary); font-variant-numeric: tabular-nums; }
 
-/* ── At a glance ─────────────────────────────────────────────────── */
-.apd-facts { display: flex; flex-direction: column; gap: 9px; font-size: var(--fs-13, 13px); line-height: var(--lhr-13); }
-.apd-fact { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
-.apd-fact__k { color: var(--ds-text-muted); flex: 0 0 auto; }
-.apd-fact__v { color: var(--ds-text-primary); font-weight: var(--fw-600, 600); text-align: right; min-width: 0; }
-.apd-fact__v.is-warn { color: var(--ds-accent-warn-ink); }

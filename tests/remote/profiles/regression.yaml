@@ -62,7 +62,7 @@ switches:
     value: false
   graph:
     path: graph.enabled
-    value: false
+    value: true
   sharepoint:
     path: sharepoint.enabled
     value: false

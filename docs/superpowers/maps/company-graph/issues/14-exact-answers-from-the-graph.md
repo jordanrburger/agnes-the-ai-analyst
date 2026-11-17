@@ -4,11 +4,12 @@ Type: task
 Status: open
 Blocked by: —
 
-**Slices 0 and 1 are done, and a bounded second hop is being built, so don't start anything here unasked.**
+**Slices 0, 1 and 2 are done and slice 3 is undecided, so don't start anything here unasked.**
 - **Slice 0:** #6564 shipped it.
 - **Slice 1:** #6662 shipped the aggregate read, behind `graph.exact_answers`, off by default. #6568 shipped the narrower starting
   set it reuses.
-- **Slice 2:** Jordan chose a bounded second hop next on 5 Nov ("Yes, plan it next"). The plan is
+- **Slice 2:** #6689 merged on 16 Nov, behind the same switch, `graph_exact_answers`, off by default. Jordan accepted its
+  hidden-row timing that day ("Accept it, same as slice 1"), with no index. He chose it on 5 Nov ("Yes, plan it next"). The plan is
   `docs/superpowers/plans/2026-11-05-exact-answers-second-hop.md` on branch `claude/company-graph-second-hop-plan`. It adds one
   optional `via` edge type for questions 10, 11, 12 and 15, and leaves unions, negation and three hops (2, 8, 13, 14 and 16) until
   someone asks. The plan's own timing comes first, under the same 20 s stop. Jordan's part 3 ruling covers one edge type, so a
@@ -55,7 +56,7 @@ filters timed out at 20 s (question 9).
 |---|---|---|
 | 0 | Fix the tool text. `graph_search` and `graph_edges` stop calling themselves the tool for aggregation, and `graph_edges` stops saying it lists every relationship. Say that a projected value is the latest document date's, and that `graph_claims` holds the others. | Small, one PR. It can ship on its own now, because it corrects agents today. |
 | 1 | The aggregate read: count, sum, average, median, min and max, range filters and group-by, on one type and through one hop. One value per fact per period, rows paged, REST, CLI and MCP, behind a rollout switch, and all three parts of the proof. | The largest. Most of the work is the gate and the proof, not the arithmetic. |
-| 2 | A bounded second hop, as Jordan chose on 5 Nov: one optional `via` edge type for questions 10, 11, 12 and 15, which each need two edge types. Question 15 also needs named attributes on rows. | Medium. Its plan times the shapes first. |
+| 2 | A bounded second hop, as Jordan chose on 5 Nov: one optional `via` edge type for questions 10, 11, 12 and 15, which each need two edge types. Question 15 also needs named attributes on rows. | Medium. Built in its own PR, timed first; Jordan rules on its hidden-row timing. |
 | Later | Three hops, unions and negation, for questions 2, 8, 13, 14 and 16. Held until someone asks. | Not sized. |
 | 3 | Time document mode, then either turn it on or say it waits for ticket 13. | Small to time. Its result decides the rest. |
 
@@ -72,6 +73,16 @@ cache adds about 6 s to that read. A cold read during a load spike is plausible 
 
 Asked "Does the one unexplained miss over 20 s fail the done bar?", Jordan answered "Note it, mark ready" on 5 Nov. So it stands as a
 named limit, not a failed bar and not an explained one: a read can refuse at 20 s with no number, and the cause is unproved.
+
+**Slice 2 is done when** the same harness gives the true answer for questions 10, 11, 12 and 15, on common and rare subjects,
+for a wide and a narrow reader, over REST and MCP, each inside 20 s, with slice 1's seven questions still exact.
+
+**Where slice 2 stood before merging (5 Nov).** One extra edge type, through the same gate and pin, under the same switch. Every bar shape
+finished under 20 s for 1, 5 and 20 of 20 collections, at load 7.5 to 34. Hidden rows change no answer, flag or cursor. Hidden
+second-hop edges at a node the reader can see add time: about 0.5 s per 100k at one tool, where `edges()` with
+`extend_edge_type` adds about 0.34 s. That was a new timing signal, and Jordan accepted it on 16 Nov. The numbers are in #6689.
+The harness on the final commit gave 48 of 48 exact for questions 10, 11, 12 and 15, and 84 of 84 for slice 1's seven, over repo, REST and MCP, plus 42 of 42 checks on far nodes seen only through an edge. The slowest call was 16 s, on question 10 common at load 24. Whole-type by whole-type second hops (`worked_on` via `for_client`) time out at 20 s and are refused with no number. A second
+hop that starts from the end `src_id` or `dst_id` already pins is refused, since every subject would share that node.
 
 ### The biggest risk: nothing has timed the full gate
 

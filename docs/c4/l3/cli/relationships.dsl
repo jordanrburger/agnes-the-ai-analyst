@@ -72,6 +72,7 @@ cliStack -> claudeCode "Registers the marketplace and installs plugins" "claude 
 cliStack -> apiCollectionsApi "agnes library upload creates a collection and uploads its files" "HTTPS"
 
 cliAgents -> apiAgentsApi "Agent profiles, triggers, memories and schedules" "HTTPS"
+cliAgents -> apiMonitoring "Indicator set management, evaluations and personal attention state" "HTTPS"
 cliAgents -> gwAgentSessions "Responses and multi-turn sessions streamed as AG-UI SSE" "HTTPS"
 cliAgents -> gwChatApi "Chat uploads and sessions" "HTTPS"
 cliAgents -> apiWalletApi "Wallet allowances, mandates, merchants and purchases" "HTTPS"

@@ -648,6 +648,18 @@ def _computers_idle_sweep_schedule() -> "str | None":
     return "every 5m"
 
 
+def _render_sweep_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no render-sweep row")
+        return None
+    return "every 5m"
+
+
 def _artifacts_access_ends_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
@@ -740,6 +752,18 @@ def _artifact_follow_maintenance_schedule() -> "str | None":
             return None
     except Exception:
         logger.exception("scheduler: could not tell the app-state backend; no artifact-follow-maintenance row")
+        return None
+    return "every 1h"
+
+
+def _issue_connector_maintenance_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no issue-connector-maintenance row")
         return None
     return "every 1h"
 
@@ -1189,6 +1213,7 @@ def _agent_schedules_enabled() -> bool:
 # Full queued-vs-stays-HTTP classification of every scheduler row:
 # docs/jobs-classification.md.
 _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
+    "monitoring-sweep": {"kind": "monitoring-sweep", "idempotency_key": "monitoring-sweep"},
     "data-refresh": {"kind": "data-refresh", "idempotency_key": "sync"},
     "marketplaces": {"kind": "marketplaces-sync", "idempotency_key": "marketplaces-sync"},
     "session-collector": {"kind": "session-collector", "idempotency_key": "session-collector"},
@@ -1291,6 +1316,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
         "kind": "computers-idle-sweep",
         "idempotency_key": "computers-idle-sweep",
     },
+    "render-sweep": {
+        "kind": "render-sweep",
+        "idempotency_key": "render-sweep",
+    },
     "artifacts-access-ends": {
         "kind": "artifacts-access-ends",
         "idempotency_key": "artifacts-access-ends",
@@ -1306,6 +1335,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "artifact-follow-maintenance": {
         "kind": "artifact-follow-maintenance",
         "idempotency_key": "artifact-follow-maintenance",
+    },
+    "issue-connector-maintenance": {
+        "kind": "issue-connector-maintenance",
+        "idempotency_key": "issue-connector-maintenance",
     },
     "personal-agent-sweep": {
         "kind": "personal-agent-sweep",
@@ -1735,6 +1768,8 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
     if _agent_schedules_enabled():
         jobs.append(("agents:run-due", "every 1m", "/api/v1/agents/run-due", "POST", 600))
 
+    jobs.append(("monitoring-sweep", "every 1m", "/api/jobs", "POST", 60, _ENQUEUE_BODIES["monitoring-sweep"]))
+
     autoscaling_sched = _autoscaling_schedule()
     if autoscaling_sched is not None:
         jobs.append(("data-app-autoscaling", autoscaling_sched, "/api/admin/data-apps/autoscaling/passes", "POST", 600))
@@ -2016,6 +2051,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             )
         )
 
+    render_sweep_sched = _render_sweep_schedule()
+    if render_sweep_sched is not None:
+        jobs.append(
+            (
+                "render-sweep",
+                render_sweep_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["render-sweep"],
+            )
+        )
+
     access_ends_sched = _artifacts_access_ends_schedule()
     if access_ends_sched is not None:
         jobs.append(
@@ -2052,6 +2100,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["artifact-event-sequence"],
+            )
+        )
+
+    connector_maintenance_sched = _issue_connector_maintenance_schedule()
+    if connector_maintenance_sched is not None:
+        jobs.append(
+            (
+                "issue-connector-maintenance",
+                connector_maintenance_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["issue-connector-maintenance"],
             )
         )
 

@@ -1046,6 +1046,7 @@ export const useChatSession = ({
   useEffect(() => {
     live.current.chatId = chatId
     if (created.current === chatId && chatId !== null) return
+    if (chatId === null && creating.current !== null) return
     historyRequest.current += 1
     for (const timer of deferred.current) clearTimeout(timer)
     deferred.current.clear()

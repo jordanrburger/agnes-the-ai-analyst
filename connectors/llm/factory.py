@@ -41,7 +41,7 @@ MODEL_TIERS: dict[str, str] = {
 #: Keep only models worth picking today; update with MODEL_TIERS.
 CURRENT_CLAUDE_MODELS: tuple[str, ...] = (
     "claude-opus-5-5",
-    "claude-fable-5-1",
+    "claude-fable-5-2",
     "claude-sonnet-5-5",
     "claude-haiku-5-5",
 )

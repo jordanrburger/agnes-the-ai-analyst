@@ -242,6 +242,34 @@ class TestSessionPrincipalUnresolvable:
         with pytest.raises(PolicyIdentityUnresolvable):
             policied_relation("tbl_invoices", _session_principal())
 
+    def test_monitoring_policy_identity_is_personal_or_refused(self, policy_env):
+        from app.auth.session_principal import MonitoringPrincipal
+
+        shared = MonitoringPrincipal(
+            evaluation_id="e",
+            set_id="s",
+            attempt_token="t",
+            agent_id="a",
+            member_user_ids=("u_solo", "u_owner"),
+            intersection={},
+        )
+        with pytest.raises(PolicyIdentityUnresolvable):
+            policied_relation("tbl_contracts", shared)
+        personal = MonitoringPrincipal(
+            evaluation_id="e",
+            set_id="s",
+            attempt_token="t",
+            agent_id="a",
+            member_user_ids=("u_solo",),
+            intersection={},
+            personal_user_id="u_solo",
+            personal_email="solo@example.com",
+        )
+        relation = policied_relation("tbl_contracts", personal)
+        assert relation.params["user_id"] == "u_solo"
+        assert relation.params["user_email"] == "solo@example.com"
+        assert set(relation.params["user_groups"]) == {"Finance", "Marketing"}
+
 
 class TestPatternPositionVariableRejected:
     """(e) Defense in depth (§6.3), scoped to the position that makes a name
