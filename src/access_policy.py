@@ -565,9 +565,17 @@ def _resolve_identity(principal, *, table_id: str):
     the live group-membership read at all — ``policied_relation`` only
     calls it when the policy text needs it.
     """
-    from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal, SessionPrincipal
+    from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal, MonitoringPrincipal, SessionPrincipal
     from app.auth.human_caller import resolve_human_caller
 
+    if isinstance(principal, MonitoringPrincipal):
+        if not principal.personal_user_id:
+            raise PolicyIdentityUnresolvable("shared monitoring has no per-person policy identity")
+        return (
+            principal.personal_user_id,
+            principal.personal_email,
+            lambda: _live_groups(principal.personal_user_id),
+        )
     if isinstance(principal, SessionPrincipal):
         raise PolicyIdentityUnresolvable(
             f"table {table_id!r} has a per-user access policy; this session has "

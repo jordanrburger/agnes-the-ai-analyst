@@ -881,6 +881,12 @@ def memory_pipeline(
     outside_groups = body.get("authors_outside_listed_groups", 0)
     if outside_groups:
         typer.echo(f"open proposals from people in no listed group: {outside_groups}")
+    offers = body.get("question_offers")
+    if offers:
+        typer.echo(
+            f"questions offered in chat: {offers['asked']}  answered={offers['answered']}  "
+            f"not_me={offers['not_me']}  unanswered={offers['unanswered']}"
+        )
     embeddings = body["embeddings"]
     typer.echo("embeddings: on" if embeddings["available"] else f"embeddings: {embeddings['fallback']} fallback")
     for kind, count in sorted(body["signals"]["by_kind"].items()):

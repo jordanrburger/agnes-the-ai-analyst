@@ -1,2 +1,0 @@
-### Changed
-- **Where Move to trash is on, deleting an app no longer deletes the data it collected, unless you ask.** The API, the CLI and MCP then keep the app's tables in the catalog by default, as the web dialog and the cleanup of unused apps already did. Scripts and agents that relied on the deletion pass `delete_tables=true` on the API and MCP or `--delete-tables` on the CLI. Where the `data_app_trash` rollout switch is off, deleting an app behaves as before and deletes its tables unless you pass `delete_tables=false`, `keep_tables` in MCP or `--keep-tables` on the CLI.

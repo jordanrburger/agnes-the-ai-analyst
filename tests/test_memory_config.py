@@ -56,6 +56,7 @@ def test_memory_is_on_when_enabled(monkeypatch):
         "trust_upstream_approval": False,
         "settle_unproven": False,
         "check_fair_scoring": False,
+        "keep_unchanged_capture": False,
         **MEMORY_DEFAULTS,
     }
 

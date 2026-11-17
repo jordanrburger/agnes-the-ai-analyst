@@ -3,6 +3,8 @@ from __future__ import annotations
 import re
 from typing import TypedDict
 
+from app.switches import switch_value
+
 
 class _Field(TypedDict, total=False):
     label: str
@@ -281,6 +283,10 @@ CARDS: list[_Card] = [
     },
 ]
 
+CARD_SWITCHES: dict[str, str] = {
+    "google-group-source-section": "google_group_source",
+}
+
 FIELDS: dict[str, _Field] = {
     "chat.max_message_chars": {
         "label": "Characters per message",
@@ -414,7 +420,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "control": "text",
         "help": "The Vertex model id the chat CLI uses for background work such as reading a web page it fetched, "
-        "for example claude-haiku-4-5@20251001. Leave blank to keep the CLI's own default, which "
+        "for example claude-haiku-5-5. Leave blank to keep the CLI's own default, which "
         "answers 404 in a project that has not enabled it. An agent pinned to another model also needs "
         "this model listed in chat.agent_api_utility_models, or the broker refuses the call. Applies to "
         "the next chat session.",
@@ -1583,6 +1589,22 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "How many inline media conversions one server process runs at once, 1 to 16. More are told to retry.",
     },
+    "artifacts.limits.max_composed_part_bytes": {
+        "label": "Largest part of a composed artifact",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The most bytes one part of a composed artifact version may hold (design, behaviour, content or one "
+        "dataset), 64 KiB to 100 MiB. A publish over it is refused.",
+    },
+    "artifacts.limits.max_composed_total_bytes": {
+        "label": "All parts of a composed artifact",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The most bytes all parts of one composed artifact version may hold together, 1 MiB to 100 MiB. "
+        "The compiled page is still held to the largest page.",
+    },
     "artifacts.limits.max_sheet_cells": {
         "label": "Cells per Sheet",
         "area": "server",
@@ -1766,6 +1788,16 @@ FIELDS: dict[str, _Field] = {
         "unit": "bytes",
         "help": "How much filtered-result data one report may keep cached at a time. 0 means no cap.",
     },
+    "artifacts.limits.max_viewer_cache_bytes_per_reader": {
+        "label": "Per-reader result cache per report",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "bytes",
+        "help": "How much per-reader result data one reader of a report may keep cached, earlier results "
+        "kept for inspection included. A result that does not fit is refused with an error on its panel. "
+        "A value below the largest live-data result counts as that size. 0 means no cap.",
+    },
     "artifacts.reports.recommended_design_system": {
         "label": "Recommended report design system",
         "area": "server",
@@ -1807,9 +1839,10 @@ FIELDS: dict[str, _Field] = {
         "group": "Session telemetry",
         "tier": "basic",
         "help": "Members of these groups send their Claude Code and Codex sessions: agnes onboard "
-        "turns it on for them and agnes update turns it back on when it was switched off. Group "
-        "names, case-insensitive; empty means nobody. Meant for people whose machines are not "
-        "under the organisation's device management.",
+        "turns it on for them and agnes update turns it back on when it was switched off. None "
+        "ticked means nobody. Meant for people whose machines are not under the organisation's "
+        "device management.",
+        "control": "checks",
     },
     "session_telemetry.quiet_after_hours": {
         "label": "Quiet telemetry window (hours)",
@@ -2961,6 +2994,32 @@ FIELDS: dict[str, _Field] = {
         "unit": "characters",
         "help": "Most characters of table rows read in one call, so wide rows are cut sooner.",
     },
+    "extraction.facts.batch_by_default": {
+        "label": "Batch extraction by default",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "help": "Extraction uses the Anthropic Batches API when no transport is saved: half the price, "
+        "with up to 24 hours before a document reaches the graph.",
+        "control": "toggle",
+    },
+    "extraction.facts.empty_reply_guard_enabled": {
+        "label": "Retry empty replies",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "help": "A long document whose reply holds no facts keeps the facts it had and is read once more "
+        "in sections, instead of losing them.",
+        "control": "toggle",
+    },
+    "extraction.facts.empty_reply_min_chars": {
+        "label": "Empty reply check from",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "unit": "characters",
+        "help": "Shortest document whose reply with no facts counts as a failure while empty replies are retried.",
+    },
     "extraction.facts.run_timeout_s": {
         "label": "Fact pass time limit",
         "area": "server",
@@ -3485,6 +3544,15 @@ FIELDS: dict[str, _Field] = {
         "warmup) confirms with a short success message. Off by default.",
         "control": "toggle",
     },
+    "features.new_version_notice": {
+        "label": "Tell open tabs about a new version",
+        "area": "look",
+        "group": "Navigation & home",
+        "tier": "advanced",
+        "help": "A browser tab left open across an upgrade says a new version is live and offers Reload, "
+        "so nobody keeps working in the previous version. Off by default.",
+        "control": "toggle",
+    },
     "features.product_events_unfinished_turns": {
         "label": "Report chat answers that never finish",
         "area": "integrations",
@@ -3629,6 +3697,23 @@ FIELDS: dict[str, _Field] = {
         "help": "Lets an admin register a program that carries issue reports between this instance and a chat or "
         "ticketing tool, with `agnes admin issue connector create`. Off by default.",
         "control": "toggle",
+    },
+    "features.issue_answer_first": {
+        "label": "Automated answers",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "With Issue Connectors and triage on, a triaged report waits for the answer-first connector before it "
+        "reaches its responder, set with `agnes admin issue connector update <name> --answers-first`. Off by default.",
+        "control": "toggle",
+    },
+    "issue_answer_first.thanks_phrases": {
+        "label": "Thanks that resolve an automated answer",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "A reporter's reply on this list resolves a report waiting on them after an automated answer. Any "
+        "other reply sends it to its responder. Blank uses the built-in list.",
     },
     "issue_triage.model": {
         "label": "Issue triage model",
@@ -3781,7 +3866,16 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Lets a cloud agent reach MCP through an identity-aware edge proxy, such as "
         "Cloudflare Access, which signs each request with the person's identity. The agent then "
-        "works as that person with only the read-only tools allowed below. Off by default.",
+        "works as that person with the tools allowed below. Off by default.",
+    },
+    "features.mcp_edge_full_tools": {
+        "label": "Same tools as any MCP connection",
+        "area": "integrations",
+        "group": "Edge identity",
+        "tier": "advanced",
+        "help": "The agent gets every tool the person's own account may use, including tools that change "
+        "things and, for admins, admin tools, narrowed only by the tools listed below. Off: only read-only "
+        "tools on the list, and never admin tools.",
     },
     "mcp_edge_identity.header": {
         "label": "Assertion header",
@@ -3849,8 +3943,9 @@ FIELDS: dict[str, _Field] = {
         "group": "Edge identity",
         "tier": "advanced",
         "control": "chips",
-        "help": "Tool names the agent may list and call. Only read-only tools on this list are "
-        "served; an empty list serves none.",
+        "help": "Tools the agent may list and call. Every tool on the list is served, and an empty list allows "
+        "every tool the person may use. With “Same tools as any MCP connection” off, only read-only tools on "
+        "the list are served and an empty list serves none.",
     },
     "instance.theme": {
         "label": "Colours",
@@ -4097,15 +4192,6 @@ FIELDS: dict[str, _Field] = {
         "table then says so and points to its successor, instead of saying the table is not in the reader's stack.",
         "control": "toggle",
     },
-    "features.table_connection_edit": {
-        "label": "Choose a table's connection",
-        "area": "data",
-        "group": "Data sources",
-        "tier": "advanced",
-        "help": "Lets an admin choose which source connection a Keboola table is read from: in the table's Edit "
-        "panel and over MCP (register with a connection, edit a registered table). Off by default.",
-        "control": "toggle",
-    },
     "features.cant_answer_reports": {
         "label": "Can't-Answer Reports and Data Requests",
         "area": "knowledge",
@@ -4142,6 +4228,16 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Adds the Telemetry health page: whether the receiver refused requests, how close it is to "
         "its limit, how far the reports are behind and who is covered. The receiver counts either way.",
+        "control": "toggle",
+    },
+    "features.telemetry_identity_hints": {
+        "label": "Keep e-mail hints on shared-token identities",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "When a session sent with a shared telemetry token names an e-mail that matches no account, its "
+        "identity keeps that e-mail as a hint for admins assigning it, and admins can read what the identity's "
+        "recent telemetry says about who sent it. A hint never attributes a session.",
         "control": "toggle",
     },
     "features.session_projection_incremental": {
@@ -4738,9 +4834,9 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "Corporate memory",
         "tier": "advanced",
-        "help": "Group names, for example one per company in a group of companies. Someone in several of them waits "
+        "help": "For example one group per company in a group of companies. Someone in several of them waits "
         "for a person to choose; someone in none stays organization-wide, and admins are told.",
-        "control": "chips",
+        "control": "checks",
     },
     "features.memory_curator_tools": {
         "label": "Curator review tools",
@@ -4945,6 +5041,16 @@ FIELDS: dict[str, _Field] = {
         "default agent. Off by default.",
         "control": "toggle",
     },
+    "features.monitored_indicators": {
+        "label": "Monitored indicators",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "Agents assess shared and personal indicators on a schedule. Existing and new Home pins start "
+        "personal monitoring; unpinning stops it. Home, CLI and MCP use the same saved results. Requires Postgres. "
+        "Off by default.",
+        "control": "toggle",
+    },
     "features.agent_chat_setup": {
         "label": "Create agents from chat",
         "area": "ai",
@@ -4974,6 +5080,16 @@ FIELDS: dict[str, _Field] = {
         "wallet budget is refused by the wallet. Off by default.",
         "control": "toggle",
     },
+    "features.agent_surface_parity": {
+        "label": "Manage agents from the CLI and Claude too",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "A person lists, refuses and stops agent handoffs and sets their approval level from the CLI and "
+        "their Claude connector, not only in the web chat. Allowing a handoff stays in the web chat or with a full-surface personal token. "
+        "Agent runs still cannot do any of it for themselves. Off by default.",
+        "control": "toggle",
+    },
     "features.quick_choices": {
         "label": "Answer chat cards with the keyboard",
         "area": "chat",
@@ -4992,6 +5108,16 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Every approval card in chat says in one plain sentence what the agent wants to do, for every tool "
         "and sandbox command; the raw call stays under Details. Off by default.",
+        "control": "toggle",
+    },
+    "features.approval_ask_again": {
+        "label": "Try again on expired approvals",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "An approval card nobody answered in time stays in the chat as expired, with a Try again button "
+        "that asks the agent to request it again. The agent no longer writes its own note about the timeout in "
+        "web chat. Off by default.",
         "control": "toggle",
     },
     "features.semantic_drafter_access": {
@@ -6363,6 +6489,17 @@ FIELDS: dict[str, _Field] = {
         "published Sheets stay readable.",
         "control": "toggle",
     },
+    "features.artifact_content_and_design_separation": {
+        "label": "Edit operations for HTML artifacts",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Editors and agents with a content grant change chosen text in any version of an HTML artifact and "
+        "publish it as the new version, with a receipt; markup, styles and scripts stay byte for byte. Also composed "
+        "artifacts, published as design, behaviour, content and data parts and edited part by part, with an owner's "
+        "lock on the look. Off: edits and composed publishing are refused and published versions stay as they are.",
+        "control": "toggle",
+    },
     "features.data_app_query_cost": {
         "label": "Track query cost per data app",
         "area": "server",
@@ -6825,9 +6962,10 @@ FIELDS: dict[str, _Field] = {
         "area": "chat",
         "group": "Chat",
         "tier": "advanced",
-        "help": "A message sent while the agent is still answering stops that answer at the next safe point, "
-        "and the agent answers all waiting messages in one reply. Web chat only. Off by default: each "
-        "message gets its own answer.",
+        "help": "A message sent while the agent is still answering shows as Waiting until the agent takes it "
+        "at the next safe point, and the agent answers all waiting messages in one reply, unrelated tasks in "
+        "separate parts. Web chat only, agents' conversations included. Off by default: each message gets its "
+        "own answer.",
         "control": "toggle",
     },
     "chat.durable_turn_lease_seconds": {
@@ -6970,6 +7108,73 @@ FIELDS: dict[str, _Field] = {
         "unit": "GiB",
         "help": "Disk each computer gets.",
     },
+    "render.max_concurrent": {
+        "label": "Renders at once",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Headless-browser renders that run at the same time; the rest wait in the queue.",
+    },
+    "render.max_queued": {
+        "label": "Renders waiting",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Renders that may wait for a free slot; more are refused until one finishes.",
+    },
+    "render.max_per_caller": {
+        "label": "Renders per caller",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Renders one person or agent may have waiting or running at once.",
+    },
+    "render.timeout_seconds": {
+        "label": "Render time limit",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "Longest a single render may take, browser start included.",
+    },
+    "render.retention_minutes": {
+        "label": "Keep render results",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "minutes",
+        "help": "How long screenshots and findings stay available to the person or agent that asked.",
+    },
+    "render.browser_memory_mb": {
+        "label": "Render browser memory",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "MiB",
+        "help": "Memory one render's browser may use.",
+    },
+    "render.browser_cpus": {
+        "label": "Render browser CPUs",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "CPUs one render's browser may use.",
+    },
+    "render.browser_pids": {
+        "label": "Render browser processes",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Processes one render's browser may start.",
+    },
+    "render.browser_tmp_mb": {
+        "label": "Render browser temporary space",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "MiB",
+        "help": "Temporary disk space one render's browser gets, in memory.",
+    },
     "computers.max_running": {
         "label": "Computers running at once",
         "area": "server",
@@ -7030,6 +7235,30 @@ FIELDS: dict[str, _Field] = {
         "help": "Word, PowerPoint, OpenDocument and RTF files are turned into a PDF next to the "
         "original, so chat can read them. The original stays as it is.",
         "control": "toggle",
+    },
+    "chat.marketplace_delivery.max_file_bytes": {
+        "label": "Largest plugin file in a chat",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "unit": "bytes",
+        "help": "A chat whose plugins hold a bigger file does not start.",
+    },
+    "chat.marketplace_delivery.max_total_bytes": {
+        "label": "Largest plugin content in a chat",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "unit": "bytes",
+        "help": "A chat whose plugins are bigger in total does not start.",
+    },
+    "chat.marketplace_delivery.max_entries": {
+        "label": "Most plugin files in a chat",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "unit": "files",
+        "help": "A chat whose plugins hold more files and folders does not start.",
     },
     "chat.pdf_conversion.max_input_bytes": {
         "label": "Largest file to convert",
@@ -7794,6 +8023,16 @@ FIELDS: dict[str, _Field] = {
         "proposal only when it clearly got worse, and hold proposals whose only evidence was withdrawn.",
         "control": "toggle",
     },
+    "corporate_memory_v2.keep_unchanged_capture": {
+        "label": "Keep lessons when an unchanged conversation is read again",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "When session analysis reads an unchanged conversation again at the same prompt, keep the lessons it "
+        "already captured, so proposal evidence and used lessons stay as they are. Capture on request still "
+        "replaces them.",
+        "control": "toggle",
+    },
     "corporate_memory_v2.proposal_merge": {
         "label": "Merge related memory proposals",
         "area": "knowledge",
@@ -7810,6 +8049,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Suggest a domain for every open question and source gap for admins to confirm, sort questions by "
         "how many people asked, offer duplicates for merging, and let admins resolve or dismiss source gaps.",
+        "control": "toggle",
+    },
+    "corporate_memory_v2.question_offers": {
+        "label": "Offer open knowledge questions in chat",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "When a person's chat is on the topic of an open knowledge question they may know, show the question under a "
+        "finished answer with Answer and Not me. Once per conversation, three times a week at most.",
         "control": "toggle",
     },
     "corporate_memory_v2.impact_honest_numbers": {
@@ -7908,7 +8156,7 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     (("knowledge.retrieval.",), {"key": "features.knowledge_search_relevance_floor", "values": [True]}),
     (("search.",), {"key": "features.better_search", "values": [True]}),
     (("wallet.",), {"key": "wallet.enabled", "values": [True]}),
-    (("mcp_edge_identity.",), {"key": "features.mcp_edge_identity", "values": [True]}),
+    (("mcp_edge_identity.", "features.mcp_edge_full_tools"), {"key": "features.mcp_edge_identity", "values": [True]}),
     (("instance.activity_leaderboard_teams",), {"key": "instance.activity_leaderboard", "values": [True]}),
     (("features.activity_skills",), {"key": "instance.activity_leaderboard", "values": [True]}),
     (("session_telemetry.quiet_after_hours",), {"key": "features.quiet_telemetry", "values": [True]}),
@@ -7976,3 +8224,8 @@ def setting_label(key: str) -> str:
 def setting_path(key: str) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", key.lower())
     return f"/admin/server-config/{FIELDS[key]['area']}#setting-{slug}"
+
+
+def card_shown(card_id: str) -> bool:
+    switch = CARD_SWITCHES.get(card_id)
+    return switch is None or bool(switch_value(switch))

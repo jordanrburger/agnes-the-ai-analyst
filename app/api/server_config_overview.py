@@ -24,7 +24,7 @@ from app.api.server_config_ai_providers import (
     chat_target,
     read_signals,
 )
-from app.api.server_config_layout import AREAS, FIELDS
+from app.api.server_config_layout import AREAS, FIELDS, card_shown
 from app.switches import switch_value
 from src.sharepoint_access import read_model
 from src.source_anchors import DOCUMENT_MODE_REFUSAL
@@ -829,7 +829,7 @@ def build_overview_response() -> ServerConfigOverviewResponse:
         )
     for connection, result in check("connection tests", lambda: build_connection_tests_response().results, {}).items():
         place = _CONNECTION_PLACES.get(connection)
-        if result.ok or result.stale or place is None:
+        if result.ok or result.stale or place is None or not card_shown(connection.removeprefix("card-")):
             continue
         area, label = place
         attention.append(

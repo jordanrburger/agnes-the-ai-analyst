@@ -961,7 +961,7 @@ def get_profile(
     """
     import os
 
-    from app.api.access import _derive_origin, google_group_display_name
+    from app.api.access import _derive_origin, _display_name
     from app.api.me_debug import (
         _decoded_claims,
         _last_sync_summary,
@@ -981,7 +981,7 @@ def get_profile(
             ProfileMembership(
                 id=m["id"],
                 name=m["name"],
-                display_name=google_group_display_name(m["name"], origin),
+                display_name=_display_name(m),
                 origin=origin,
                 source=m.get("source"),
                 added_at=m.get("added_at"),

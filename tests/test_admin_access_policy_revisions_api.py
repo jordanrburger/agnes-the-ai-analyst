@@ -145,6 +145,9 @@ class TestUnregisterPurgeFailure:
         table_id = _register(c, token, name="rev_purge_fails")
 
         class _BoomRepo:
+            def policy_write_lock(self, table_id):
+                return contextlib.nullcontext()
+
             def delete_for_table(self, table_id):
                 raise RuntimeError("boom")
 
@@ -170,6 +173,9 @@ class TestRegisterPurgeOrdering:
         c, token = seeded_app["client"], seeded_app["admin_token"]
 
         class _BoomRepo:
+            def policy_write_lock(self, table_id):
+                return contextlib.nullcontext()
+
             def delete_for_table(self, table_id):
                 raise RuntimeError("boom")
 

@@ -991,9 +991,9 @@ These run on every PR and protect against the most dangerous mistakes:
 
 ## The People and Directory downgrade stash
 
-Rolling back to `0559_issue_connector_filing` or any revision between it and
-`0566_directory_names` keeps what people and admins wrote. Each People downgrade
-(`0560`, `0561`, `0563`, `0565`, `0566`) copies every row and value it drops or
+Rolling back to `0572_client_identity_hints` or any revision between it and
+`0579_directory_names` keeps what people and admins wrote. Each People downgrade
+(`0573`, `0574`, `0576`, `0578`, `0579`) copies every row and value it drops or
 rewrites into the table `directory_downgrade_stash (field, key, value jsonb)`:
 job descriptions, help records, directory corrections, Capabilities and their
 evidence, agent units, agent placement (`unit_path`, `parent_agent_id`), the
@@ -1001,14 +1001,14 @@ contact flags and the correction field `name`. The matching upgrade restores
 them with the same ids, so references such as `directory_admin_edits.report_id`
 and `help_records.capability_id` come back. A row whose user, agent or holder was
 deleted while the database was rolled back is skipped, and each upgrade drops
-the stash table once it is empty. Main's code at `0559` runs on a rolled-back
+the stash table once it is empty. Main's code at `0572` runs on a rolled-back
 database that still holds the stash table. Pattern for a new revision: a
 `STASH_DOWNGRADE` that runs first in `downgrade()`, a `RESTORE_FROM_STASH` and a
 `DROP_STASH_IF_EMPTY` that run last in `upgrade()`, and a round-trip test in
 `tests/db_pg/test_alembic_people_section_downgrade_keeps_data.py`.
 
-A rollback below `0569_directory_identity_sync` keeps the aliases an admin added
-(stashed as `admin_alias`, restored by the `0569` upgrade once `0567` has rebuilt
+A rollback below `0582_directory_identity_sync` keeps the aliases an admin added
+(stashed as `admin_alias`, restored by the `0582` upgrade once `0580` has rebuilt
 `directory_identities`) and drops provider data that the next full read brings
 back: the sync rows' `manager_external_id`, `aliases` and `account_status`, the
 sync cursors and `last_sweep_at`, and the photo cache.

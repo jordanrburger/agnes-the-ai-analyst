@@ -1045,22 +1045,26 @@ class TestSampleSurfaceGetsTheSameRefusal:
         assert detail["mapping_table"] == "user_access"
         assert detail["last_sync"] is None
 
-    def test_populated_mapping_table_is_never_misreported_as_empty(self, mapping_workspace):
-        """`/api/v2/sample`'s local-parquet branch resolves its base table
-        as a throwaway `read_parquet(...)` in a fresh `:memory:` connection
-        with nothing ELSE attached, so it cannot execute a genuinely
-        cross-table `policy_mapping` JOIN at all -- a pre-existing,
-        documented limitation independent of this check (see
-        `tests/test_access_policy_table_id_surfaces.py`'s own note on the
-        same limitation). This pins the piece THIS check owns: a real,
-        POPULATED `policy_mapping` dependency (`tbl_invoices` -> `user_access2`,
-        the exact fixture `/api/query`'s own happy-path test uses) is never
-        misreported as empty by the shared helper every surface calls."""
-        from app.api.access_policy_http import assert_no_empty_policy_mapping
-        from src.repositories import table_registry_repo
+    @pytest.mark.parametrize("surface", ["sample", "scan"])
+    def test_populated_mapping_table_filters_rows_on_local_reads(self, mapping_workspace, surface):
+        from app.api.v2_arrow import parse_ipc_bytes
 
-        row = table_registry_repo().get("tbl_invoices")
-        assert_no_empty_policy_mapping(table_id="tbl_invoices", row=row)  # must not raise
+        client = mapping_workspace["client"]
+        headers = _auth(mapping_workspace["team_a_token"])
+        if surface == "sample":
+            response = client.get("/api/v2/sample/tbl_invoices?n=5", headers=headers)
+        else:
+            response = client.post("/api/v2/scan", json={"table_id": "tbl_invoices"}, headers=headers)
+        assert response.status_code == 200, response.text
+        rows = response.json()["rows"] if surface == "sample" else parse_ipc_bytes(response.content).to_pylist()
+        assert rows == [{"id": "1", "unit": "TeamA", "total": "10"}]
+        if surface == "sample":
+            from app.api.v2_sample import _policied_sample_key, _sample_cache
+            from src.access_policy import policied_relation
+            from src.repositories import users_repo
+
+            relation = policied_relation("tbl_invoices", users_repo().get_by_id("u_team_a"))
+            assert _sample_cache.get(_policied_sample_key("tbl_invoices", 5, relation)) is None
 
     def test_admin_bypass_is_unaffected(self, mapping_workspace):
         c = mapping_workspace["client"]
