@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import unicodedata
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -63,12 +64,23 @@ def state_fingerprint(state: SourceState) -> str:
     body = json.dumps(
         {
             "exists": state.exists,
+            "generated_at": state.generated_at.isoformat() if state.generated_at else None,
+            "mass_removal_threshold": state.mass_removal_threshold,
             "rows": sorted((stored_row(r) for r in state.rows.values()), key=lambda r: r["email"]),
         },
         sort_keys=True,
         default=str,
     )
     return hashlib.sha256(body.encode()).hexdigest()
+
+
+def matches_terms(haystack: str, query: str | None) -> bool:
+    def fold(text: str) -> str:
+        return "".join(c for c in unicodedata.normalize("NFD", text) if not unicodedata.combining(c)).lower()
+
+    terms = fold(query or "").split()
+    folded = fold(haystack)
+    return all(term in folded for term in terms)
 
 
 def _value(row: dict[str, Any], name: str) -> Any:
@@ -141,6 +153,7 @@ def build_plan(
     agent_owners: dict[str, int] | None = None,
     known_emails: Collection[str] = (),
     skip_guards: Collection[str] = (),
+    rows_received: int | None = None,
 ) -> Plan:
     current = {email: stored_row(row) for email, row in state.rows.items()}
     incoming_by_email = {row["email"]: row for row in incoming}
@@ -162,6 +175,7 @@ def build_plan(
                 removals.append(email)
             else:
                 not_held.append(email)
+        unchanged = len(current) - len(removals)
     else:
         for email in sorted(incoming_by_email):
             row = incoming_by_email[email]
@@ -196,7 +210,7 @@ def build_plan(
     elsewhere = set(held_elsewhere)
     summary: dict[str, Any] = {
         "mode": mode,
-        "rows_received": len(incoming) + len(invalid_emails or []),
+        "rows_received": rows_received if rows_received is not None else len(incoming) + len(invalid_emails or []),
         "rows_valid": len(incoming),
         "added": added,
         "changed": changed,

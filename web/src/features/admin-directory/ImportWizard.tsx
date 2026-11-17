@@ -2,7 +2,15 @@ import { Alert, Button, Checkbox, FileUpload, FormGroup, Label, Select } from '@
 import { Upload } from '@keboola/design/icons'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
-import { FactList, PanelSteps, Segmented, StateView, type Fact } from '../../patterns'
+import {
+  DebouncedSearchInput,
+  FactList,
+  PanelSteps,
+  QUICK_FILTER_THRESHOLD,
+  Segmented,
+  StateView,
+  type Fact,
+} from '../../patterns'
 import { pluralize } from '../../patterns/pluralize'
 import { toast } from '../../patterns/toast'
 import { PEOPLE_KEY } from '../people/api'
@@ -105,19 +113,31 @@ function ChangesList({
   plan: ImportPlan
   kind: ImportChangeKind
 }) {
+  const [q, setQ] = useState('')
   const query = useInfiniteQuery({
-    queryKey: [...ADMIN_DIRECTORY_KEY, 'plan', plan.plan_id, kind],
-    queryFn: ({ pageParam }) => readPlan(source, plan.plan_id, { kind, cursor: pageParam }),
+    queryKey: [...ADMIN_DIRECTORY_KEY, 'plan', plan.plan_id, kind, q],
+    queryFn: ({ pageParam }) => readPlan(source, plan.plan_id, { kind, cursor: pageParam, q }),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => (last.has_more_changes ? (last.changes_cursor ?? null) : null),
   })
   const changes = query.data?.pages.flatMap((page) => page.changes ?? []) ?? []
-  if (query.isPending) return <StateView state="loading" message="Loading the changes…" />
-  if (query.isError) return <Alert variant="error">The changes did not load.</Alert>
-  if (changes.length === 0) return <p>Nobody.</p>
+  const total = TABS.find((tab) => tab.value === kind)?.count(plan) ?? 0
   return (
     <>
-      <ChangeItems label={`People ${kind.replace('_', ' ')}`} changes={changes} />
+      {(total > QUICK_FILTER_THRESHOLD || q !== '') && (
+        <DebouncedSearchInput
+          q={q}
+          label="Search people in this list"
+          placeholder="Search by email"
+          onCommit={setQ}
+        />
+      )}
+      {query.isPending && <StateView state="loading" message="Loading the changes…" />}
+      {query.isError && <Alert variant="error">The changes did not load.</Alert>}
+      {query.isSuccess && changes.length === 0 && <p>{q ? 'Nobody matches.' : 'Nobody.'}</p>}
+      {changes.length > 0 && (
+        <ChangeItems label={`People ${kind.replace('_', ' ')}`} changes={changes} />
+      )}
       {query.hasNextPage && (
         <Button
           type="button"
