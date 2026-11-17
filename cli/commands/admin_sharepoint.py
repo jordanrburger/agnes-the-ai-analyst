@@ -2590,10 +2590,6 @@ def acl_map_site_group(
         typer.echo(f"Mapped site group {site_group!r} -> {', '.join(group)}")
 
 
-def _sites_path(connection_id: str) -> str:
-    return f"/api/sharepoint/connections/{connection_id}/sites"
-
-
 @site_app.command("add")
 def site_add(
     connection_id: str = typer.Argument(..., help="SharePoint source_connections id"),
@@ -2608,7 +2604,7 @@ def site_add(
     ``409 site_not_granted``. CLI counterpart to
     ``POST /api/sharepoint/connections/{connection_id}/sites``.
     """
-    resp = api_post(_sites_path(connection_id), json={"site_url": site_url})
+    resp = api_post(f"/api/sharepoint/connections/{connection_id}/sites", json={"site_url": site_url})
     if resp.status_code not in (200, 201):
         _fail(resp)
     body = resp.json()
@@ -2641,7 +2637,7 @@ def site_remove(
     ):
         raise typer.Exit(1)
     params = {"site_id": site_id} if site_id else {"site_url": site_url}
-    resp = api_delete(_sites_path(connection_id), params=params, timeout=600.0)
+    resp = api_delete(f"/api/sharepoint/connections/{connection_id}/sites", params=params, timeout=600.0)
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
@@ -2660,7 +2656,7 @@ def site_list(
 
     CLI counterpart to ``GET /api/sharepoint/connections/{connection_id}/sites``.
     """
-    resp = api_get(_sites_path(connection_id))
+    resp = api_get(f"/api/sharepoint/connections/{connection_id}/sites")
     if resp.status_code != 200:
         _fail(resp)
     items = resp.json().get("items") or []
