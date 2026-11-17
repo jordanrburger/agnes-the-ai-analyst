@@ -487,7 +487,7 @@ def c0_1(r: Run) -> str:
     page = r.admin(f"{MAIN}/artifacts")
     list_filter(page, "All")
     titles = list_titles(page)
-    # Test 16 is Alice's and shared with Sales only: not "All" for
+    # Test 16 is Alice's and shared with Sales only: not "All I can see" for
     # the admin, who finds it under the admin-only "All on instance".
     expected = {T[k] for k in T if k not in ("14", "16")}
     extra = sorted(set(titles) - expected)

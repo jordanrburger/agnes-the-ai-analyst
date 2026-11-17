@@ -234,9 +234,8 @@ What you type lives in a **working copy**: your private text, visible to nobody
 else. It is saved as you type and the header of the editor says where it stands: *Saving*,
 *Saved privately*, *Offline, kept on this device* or *Save failed*. Closing the
 tab loses nothing; the next time you open the working copy, {{ brand }} offers to restore what
-this browser still held. Your working copies are listed under **Open in the editor, not
-published** at the top of [Artifacts](/artifacts), where you can open or
-discard them. Each says when it was last saved: *Unpublished changes* for an
+this browser still held. **N unpublished** in the toolbar of [Artifacts](/artifacts)
+lists your working copies, where you can open or discard them. Each says when it was last saved: *Unpublished changes* for an
 edit of a published artifact, *New artifact, never published* for a new document.
 A new document can have several pages before it is first published. Choose
 **Pages** in the editor to see the **Homepage** and its pages, and **New page**
@@ -1553,12 +1552,13 @@ Actions need an agent the reader may run. Read what a version declares with
 
 ### Views
 
-Tabs above the list are views of your artifacts: **All I can see**, **My work**
-(what you own), **Sent to me** (what was sent to you or one of your groups),
-**Watching**, and for admins **All on instance** (while super admin mode is on,
-only a super admin can open it). Each starts from its own,
-empty set of filters. **Sent to me** leaves out what everyone on {{ brand }}
-can open; those are in **All I can see**.
+Tabs above the list are views of your artifacts: **All**, **Mine**
+(what you own), **Shared with me** (what was sent to you or one of your groups),
+**Watching**, **Recent** (what you opened lately), and for admins **All on
+instance** (while super admin mode is on, only a super admin can open it). Each
+starts from its own, empty set of filters. **Shared with me** leaves out what
+everyone on {{ brand }} can open; those are in **All**. Search sits in the page
+header, and the tab row stays at the top of the page while you scroll.
 
 An admin's extra reach over other people's artifacts belongs to the browser and
 to a full-surface personal token. A chat agent, an MCP connector and the token
@@ -1567,7 +1567,7 @@ else's private artifact is not found there and **All on instance** is refused. A
 chat cannot be opened about an artifact that is not shared with you, even from
 the browser, because its agent could not read it.
 
-At the end of the tabs, **Design systems** lists the design systems your
+The **⋯** menu next to **New** opens **Systems** and **Trash**. **Design systems** lists the design systems your
 artifacts can use, with a link to each one's style guide; **New design system**
 creates one there, and admins can add the starter set that ships with
 {{ brand }}. **Content systems** lists the document types (the outline a
@@ -1611,8 +1611,8 @@ the message brings a deleted view back. When tabs do not fit,
 the rest wait in the **more** menu after them, built-in tabs included; when
 the open view is in there, the menu is highlighted and offers to edit it.
 On a phone, one menu holds every view, Systems and Trash.
-Grouping and fields on the built-in tabs belong to each tab, so grouping My work
-does not regroup All I can see. A link to a saved view opened in a browser
+Grouping and fields on the built-in tabs belong to each tab, so grouping Mine
+does not regroup All. A link to a saved view opened in a browser
 that does not have it shows its filters and says so. Saved views
 are yours alone and, for now, stay in the browser you made them in.
 
@@ -1703,9 +1703,9 @@ design system. Publishing opens the new artifact. On the Systems tab,
 Form). Pointing at one shows a short animation of the result and the prompt;
 **Ask Agnes** opens a new chat with that prompt filled in, and the copy button
 copies it. Where Apps are off it's called **What can artifacts do?** and lists
-the pages only. When All I can see or My work is empty, the same choices show
+the pages only. When All or Mine is empty, the same choices show
 in full, with **New page**.
-**My watches**, above the list, opens your [watches page](/me/artifact-watches), where
+**My watches**, in the **⋯** menu next to **New**, opens your [watches page](/me/artifact-watches), where
 you choose where notifications go.
 
 If nothing matches, the page says which filter to remove to get results back.
