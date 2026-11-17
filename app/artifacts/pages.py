@@ -1699,6 +1699,17 @@ def presence_script_tag(share_id: str, *, token: str) -> str:
     )
 
 
+def version_watch_script_tag(share_id: str, *, token: str, ttl_s: int, version: int | None, screen: bool) -> str:
+    version_text = str(int(version)) if version is not None else ""
+    return (
+        '<script src="/_static/version-watch.js"'
+        f"{_html_attr('data-share', share_id)}"
+        f"{_html_attr('data-token', token)}"
+        f"{_html_attr('data-token-ttl', str(int(ttl_s)))}"
+        f"{_html_attr('data-version', version_text)}" + (' data-screen="1"' if screen else "") + "></script>"
+    )
+
+
 def live_data_script_tag(
     share_id: str,
     token: str,
@@ -1707,6 +1718,7 @@ def live_data_script_tag(
     ttl_s: int | None = None,
     form_responses: bool = False,
     version: int | None = None,
+    screen: bool = False,
 ) -> str:
     """The live-data helper tag (wave 2 §2.3), appended like the menu above.
 
@@ -1733,6 +1745,7 @@ def live_data_script_tag(
         + (' data-public-snapshot="1"' if public_snapshot else "")
         + (' data-form-responses="1"' if form_responses else "")
         + (f' data-version="{html.escape(version_text, quote=True)}"' if form_responses and version is not None else "")
+        + (' data-screen="1"' if screen else "")
         + "></script>"
     )
 
@@ -2725,6 +2738,7 @@ def guest_reader_page(
     embeds: bool = False,
     guest: GuestIdentity | None = None,
     signed_in_comments_url: str | None = None,
+    tail: str = "",
 ) -> str:
     shown = f"{title} › {page_title}" if page_title else title
     label, tone = _GUEST_STATUS.get(status, (status.replace("_", " ").capitalize(), "draft"))
@@ -2853,7 +2867,7 @@ def guest_reader_page(
 <p class="gr-toast" id="gr-toast" role="status" hidden></p>
 </div>
 <script src="/_static/when.js"></script>
-<script src="/_static/guest-reader.js"></script>{_GUEST_EMBED_PLAYER if embeds else ""}"""
+<script src="/_static/guest-reader.js"></script>{_GUEST_EMBED_PLAYER if embeds else ""}{tail}"""
     return (
         _app_head(shown, theme=theme, look_next=look_next, theme_head_html=theme_head, head_prefix=head_prefix)
         + "</head>\n<body>\n"

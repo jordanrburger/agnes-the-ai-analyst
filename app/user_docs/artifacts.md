@@ -2245,6 +2245,24 @@ copies any of the four. In the command line the Knowledge map is
   stop anyone who can open the document from reaching that page by its
   address. The status lines at the top cannot be hidden.
 
+### Show an artifact on a screen
+
+While you read an artifact, {{ brand }} checks about every 30 seconds whether
+a newer version was published and, if so, says "v5 has been published · Show
+it". It never switches on its own, so you keep your place until you choose
+*Show it*.
+
+To keep an artifact up to date on a wall screen or a TV, open its link with
+`?refresh=auto` at the end, for example
+`https://<artifacts host>/p/<link>?refresh=auto`. In the artifact viewer,
+*Copy link for a screen* under *More links* copies it for you. A page opened
+this way switches to each new version by itself and reloads its live data at
+the artifact's refresh interval, running the same automatic refresh an
+opening reader would, never more often than the author allows. It works with
+a public link, a password-protected link once the password is entered, and
+for a signed-in reader. The screen sees only what that reader could see by
+reloading the page.
+
 ## Asking {{ brand }} about an artifact
 
 Each artifact has **one conversation** per reader in [New chat](/chat), with

@@ -11,6 +11,7 @@ import { toast } from '../../patterns/toast'
 export type Roster = components['schemas']['ArtifactPresenceRoster']
 
 export const PRESENCE_EVERY_MS = 10_000
+export const HEAD_EVERY_MS = 30_000
 
 function useVisible(): boolean {
   const [visible, setVisible] = useState(() => document.visibilityState !== 'hidden')
@@ -49,9 +50,11 @@ export function usePresence(
     staleTime: 0,
     gcTime: 0,
     refetchInterval: (query) =>
-      visible && query.state.data?.enabled !== false && !query.state.error
-        ? PRESENCE_EVERY_MS
-        : false,
+      !visible || query.state.error
+        ? false
+        : query.state.data?.enabled === false
+          ? HEAD_EVERY_MS
+          : PRESENCE_EVERY_MS,
     refetchOnWindowFocus: true,
     queryFn: async ({ signal }) => {
       const { data, error, response } = await api.GET('/api/artifacts/{artifact_id}/presence', {
@@ -90,6 +93,7 @@ export function usePresence(
   const data = enabled && !roster.isError && roster.data?.enabled ? roster.data : null
   return {
     roster: data,
+    head: enabled && !roster.isError ? (roster.data?.head_version ?? null) : null,
     choose: (v: 'visible' | 'hidden') => choose.mutate(v),
     busy: choose.isPending,
   }

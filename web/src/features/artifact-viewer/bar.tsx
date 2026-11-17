@@ -420,6 +420,12 @@ export function aiHandover(artifact: ArtifactView, brand: string): string {
   ].join('\n\n')
 }
 
+export function screenLink(url: string): string {
+  const link = new URL(url)
+  link.searchParams.set('refresh', 'auto')
+  return link.toString()
+}
+
 export function viewerMenu(
   artifact: ArtifactView,
   viewer: ViewerContext | null | undefined,
@@ -458,6 +464,11 @@ export function viewerMenu(
       })
     if (artifact.raw_url)
       more.push({ label: 'Copy raw link', onSelect: () => on.copy(artifact.raw_url!, 'Raw link') })
+    if (!hides.has('copy_link'))
+      more.push({
+        label: 'Copy link for a screen',
+        onSelect: () => on.copy(screenLink(artifact.url!), 'Link for a screen'),
+      })
     if (more.length) links.push({ label: 'More links', items: more })
   }
   const take: OverflowMenuItem[] = []

@@ -887,6 +887,27 @@
       });
     }
 
+    var screenTimer = null;
+    var screenTick = function () {
+      screenTimer = null;
+      if (disconnected) { return; }
+      if (document.hidden) { screenSoon(); return; }
+      loadManifest().then(function () {
+        cache = {};
+        announce();
+        autoRefresh();
+        screenSoon();
+      }, screenSoon);
+    };
+    var screenSoon = function () {
+      if (screenTimer || disconnected) { return; }
+      screenTimer = window.setTimeout(screenTick, minInterval() * 1000);
+    };
+    if (typeof document.addEventListener === "function") {
+      document.addEventListener("agnes:data-screen", screenSoon);
+    }
+    if (script.getAttribute("data-screen") === "1") { screenSoon(); }
+
     loadManifest().then(function () {
       announce();
       document.dispatchEvent(new CustomEvent("agnes:data", { detail: Agnes.freshness() }));
