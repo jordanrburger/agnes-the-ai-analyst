@@ -373,7 +373,7 @@ function WorkflowRoute() {
                   {
                     id: 'runs',
                     title: 'Runs',
-                    content: <RunsTab api={api} show={show} isOwner={false} />,
+                    content: <RunsTab api={api} show={show} isOwner={false} canStartRuns={false} />,
                   },
                 ]
               : [
