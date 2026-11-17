@@ -55,6 +55,18 @@ and its style guide. A new version keeps the design
 system of the version it was based on; change it, or remove it, only when
 you publish the version that should differ.
 
+Fonts in an artifact are local: they are served by {{ brand }} itself, never by
+Google Fonts or another font provider, so opening an artifact sends no reader's
+IP address to a third party. Link the bundled stylesheet with
+`<link rel="stylesheet" href="/_static/fonts/fonts.css">` and use a family by
+its name, for example `font-family: 'Inter', sans-serif`. Archivo, Crimson Pro,
+IBM Plex Mono, IBM Plex Sans, Inter, JetBrains Mono, Manrope, Nunito and Source
+Serif 4 are always there; where the browser editor is on, DM Sans, Lato, Lora,
+Merriweather, Montserrat, Open Sans, Playfair Display, Poppins, Raleway, Roboto,
+Source Sans 3 and Work Sans are too. Any other font goes into the document as a
+`data:` URI in an `@font-face` rule. A link to an external font stylesheet does
+not load, and a design system that lists one is refused when it is saved.
+
 A document has three independent axes: a **document type** says how it is
 composed (sections, their order, the question each answers, how long each may
 be, a checklist), a **writing style** says how its sentences are written
