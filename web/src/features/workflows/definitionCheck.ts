@@ -188,6 +188,7 @@ export function starterDefinition(goal: string): string {
     '      agent: $bindings.writer',
     '      task: Say what the agent does in this step',
     '      output_schema: {text: string}',
+    '      budget: {usd: 0.5}',
     '',
   )
   return lines.join('\n')
