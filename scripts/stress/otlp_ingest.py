@@ -1266,7 +1266,7 @@ def validate(args: argparse.Namespace) -> None:
 
 def print_summary(recorder: Recorder, steps: list[Step]) -> list[dict[str, Any]]:
     header = (
-        f"{'step':>4} {'target':>7} {'achvd':>7} {'sent':>7} {'2xx':>7} {'refusd':>7} {'other':>6} {'refus%':>7} {'tmout%':>7} "
+        f"{'step':>4} {'target':>7} {'achvd':>7} {'sent':>7} {'2xx':>7} {'refusd':>7} {'other':>6} {'refus%':>7} {'tmout%':>7} {'unsrv%':>7} "
         f"{'1st':>7} {'retry':>6} {'lost':>6} {'capdrp':>6} {'schdrp':>6} {'p50ms':>7} {'p95ms':>7} {'p99ms':>7} {'maxms':>8} {'infl':>5}"
     )
     print(header)
@@ -1281,7 +1281,7 @@ def print_summary(recorder: Recorder, steps: list[Step]) -> list[dict[str, Any]]
         print(
             f"{step.index:>4} {step.rate_per_minute:>7g} {_fmt(row['achieved_rpm']):>7} {tally.attempts_sent:>7} {ok:>7} "
             f"{refused:>7} {other:>6} {row['refused_share'] * 100:>6.2f}% "
-            f"{row['timeout_share'] * 100:>6.2f}% {tally.delivered_first_try:>7} "
+            f"{row['timeout_share'] * 100:>6.2f}% {row['unserved_share'] * 100:>6.2f}% {tally.delivered_first_try:>7} "
             f"{tally.delivered_after_retry:>6} {tally.lost:>6} {tally.dropped_at_cap:>6} {tally.scheduler_dropped:>6} {_fmt(lat['p50']):>7} "
             f"{_fmt(lat['p95']):>7} {_fmt(lat['p99']):>7} {_fmt(lat['max']):>8} {tally.in_flight_max:>5}"
         )
@@ -1296,7 +1296,8 @@ def print_summary(recorder: Recorder, steps: list[Step]) -> list[dict[str, Any]]
         )
     print(
         "target/achvd: batches per minute; sent: attempts incl. retries; refusd: 429/503 answers; "
-        "refus%: of HTTP answers; tmout%: read timeouts of finished attempts; "
+        "refus%: of HTTP answers; tmout%: timeouts (read, write, pool or deadline) of finished attempts; "
+        "unsrv%: refusals plus timeouts of finished attempts; "
         "1st/retry/lost/capdrp/schdrp: batch outcomes; interrupted batches are in the JSONL"
     )
     return rows
@@ -1413,7 +1414,7 @@ def build_parser(defaults: Optional[dict[str, Any]] = None) -> argparse.Argument
         "--max-refused-share",
         type=float,
         default=0.01,
-        help="exit 2 when a step's 429/503 share of HTTP answers, or its 429/503 plus read-timeout share of "
+        help="exit 2 when a step's 429/503 share of HTTP answers, or its 429/503 plus timeout share of "
         "finished attempts, exceeds this",
     )
     p.add_argument("--user-agent", default="agnes-otlp-loadgen/1")

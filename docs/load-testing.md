@@ -315,11 +315,13 @@ underscores); the command line wins.
   a repeat cheaper than the first run). The exit code is `3` when the run is not a
   measurement (any `3xx`, any `4xx` other than `429`, a connect error or connect timeout, no
   HTTP answer at all, which includes a run that sent nothing or whose every attempt
-  timed out, or a client-side error such as a bad token); otherwise read timeouts
+  timed out, or a client-side error such as a bad token); otherwise timeouts
   stay `timeout` and are a saturation result. Otherwise it is `2` when, in a step,
   `refused_share` (`429`/`503` over HTTP answers) or `unserved_share` (`429`/`503`
-  plus read timeouts over finished attempts) exceeds `--max-refused-share`;
-  `timeout_share` reports read timeouts on their own. Ctrl-C (or SIGTERM) stops new arrivals, cancels open
+  plus timeouts over finished attempts) exceeds `--max-refused-share`;
+  `timeout_share` reports timeouts on their own. A timeout here is any attempt
+  that ended without an answer by timing out (read, write or pool timeout, or the
+  attempt's share of the export deadline); connect timeouts are counted apart. Ctrl-C (or SIGTERM) stops new arrivals, cancels open
   requests and counts their batches as `interrupted`, writes the remaining windows,
   then the run and step-summary rows with `interrupted: true`, and exits `130`;
   before the first request it exits `130` with no rows, and a signal while the
