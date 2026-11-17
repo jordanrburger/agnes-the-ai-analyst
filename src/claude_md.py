@@ -31,6 +31,7 @@ See also: surfaced as the "Agent Workspace Prompt" admin editor at
 from __future__ import annotations
 
 import logging
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -683,6 +684,25 @@ def _with_period_bound_rule(rendered: str) -> str:
     return rendered.rstrip("\n") + "\n" + PERIOD_BOUND_RULE
 
 
+PERSONAL_INSTRUCTIONS_IMPORT = "@.claude/CLAUDE.local.md"
+
+PERSONAL_INSTRUCTIONS_RULE = f"""
+---
+
+## Personal instructions
+
+Your own instructions for this workspace, from `.claude/CLAUDE.local.md` when that file exists:
+
+{PERSONAL_INSTRUCTIONS_IMPORT}
+"""
+
+
+def _with_personal_instructions(rendered: str) -> str:
+    if re.search(rf"(?m)^[ \t]*{re.escape(PERSONAL_INSTRUCTIONS_IMPORT)}[ \t]*$", rendered):
+        return rendered
+    return rendered.rstrip("\n") + "\n" + PERSONAL_INSTRUCTIONS_RULE
+
+
 def render_claude_md(
     # Optional because Postgres instances pass ``None``: the function routes
     # its own state reads through the repository factory, so on PG there is no
@@ -751,4 +771,4 @@ def render_claude_md(
     # for the open-period date-bound rule — see PERIOD_BOUND_RULE.
     if not content:
         return rendered
-    return _with_period_bound_rule(_with_locale_rule(rendered))
+    return _with_personal_instructions(_with_period_bound_rule(_with_locale_rule(rendered)))
