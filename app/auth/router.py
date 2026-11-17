@@ -474,16 +474,17 @@ def llm_provision(
     Writes only `chat.llm` and `ai` provider, Vertex project and region and,
     when `request_labels` is sent, `ai.vertex.request_labels` and
     `features.vertex_request_labels`, through the server-config save path. An
-    identical repeat changes nothing."""
+    identical repeat changes nothing; only the keys whose effective value
+    differs are saved."""
     from app.api.admin import ServerConfigUpdateRequest, update_server_config
     from src.audit_helpers import log_safe
-    from src.llm_provision import already_applied, sections_for
+    from src.llm_provision import pending_sections, sections_for
     from src.ops_export.provision import bootstrap_token_matches
 
     if not bootstrap_token_matches(request.headers.get("x-bootstrap-token", "")):
         raise HTTPException(status_code=403, detail={"error": "forbidden"})
-    sections = sections_for(body)
-    if already_applied(sections):
+    sections = pending_sections(sections_for(body))
+    if not sections:
         result = LlmProvisionResult(changed=False, restart_required=False)
     else:
         saved = update_server_config(

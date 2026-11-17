@@ -68,20 +68,29 @@ def sections_for(body: LlmProvisionBody) -> dict[str, dict[str, Any]]:
         "chat": {"llm": {"provider": body.provider, "vertex": dict(vertex)}},
         "ai": {"provider": body.provider, "vertex": ai_vertex},
     }
-    if body.request_labels:
+    if body.request_labels is not None:
         ai_vertex["request_labels"] = dict(body.request_labels)
         sections["features"] = {LABELS_SWITCH_KEY: True}
     return sections
 
 
-def _already_applied(patch: Any, current: Any) -> bool:
-    if isinstance(patch, dict):
-        return isinstance(current, dict) and all(_already_applied(v, current.get(k)) for k, v in patch.items())
-    return patch == current
+def _pending(patch: dict[str, Any], current: Any) -> dict[str, Any]:
+    current = current if isinstance(current, dict) else {}
+    out: dict[str, Any] = {}
+    for key, value in patch.items():
+        if isinstance(value, dict):
+            nested = _pending(value, current.get(key))
+            if nested or (not value and not isinstance(current.get(key), dict)):
+                out[key] = nested
+        elif value != current.get(key):
+            out[key] = value
+    return out
 
 
-def already_applied(sections: dict[str, dict[str, Any]]) -> bool:
-    from app.instance_config import get_value, reset_cache
+def pending_sections(sections: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    from app.instance_config import load_instance_config, reset_cache
 
     reset_cache()
-    return all(_already_applied(patch, get_value(section, default={})) for section, patch in sections.items())
+    snapshot = load_instance_config()
+    pending = {section: _pending(patch, snapshot.get(section)) for section, patch in sections.items()}
+    return {section: patch for section, patch in pending.items() if patch}
