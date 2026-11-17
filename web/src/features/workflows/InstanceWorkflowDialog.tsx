@@ -2,7 +2,7 @@ import { Button } from '@keboola/design'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useCallback, useState } from 'react'
-import { CodeBlock } from '../../patterns'
+import { CodeBlock, pluralize } from '../../patterns'
 import { DialogShell } from '../../patterns/DialogShell'
 import { useFormSections, type FormValues } from '../../patterns/FormPage'
 import { toast } from '../../patterns/toast'
@@ -133,7 +133,9 @@ function InstanceWorkflowForm({
     ? 'Creating the workflow…'
     : (picker.blockedReason(values) ??
       (scheduleMissing
-        ? 'Write when it runs, for example every 15m.'
+        ? schedule
+          ? 'Fix the schedule shown under its field.'
+          : 'Write when it runs, for example every 15m.'
         : minutes === null
           ? `Set a time limit between 1 and ${MINUTES_MAX} minutes.`
           : undefined))
@@ -197,7 +199,7 @@ function InstanceWorkflowForm({
                     message:
                       'Write every 15m or more, every 2h, after 30m, or cron with five fields such as cron 0 5 * * *.',
                   },
-                  help: 'every 15m, every 2h, after 30m (after the previous run ends) or cron 0 5 * * *.',
+                  help: 'For example every 15m, every 2h, after 30m (after the previous run ends) or cron 0 5 * * *.',
                 },
                 {
                   kind: 'number',
@@ -209,7 +211,7 @@ function InstanceWorkflowForm({
                   help: (current) => {
                     const chosen = picker.jobs.find((row) => row.name === text(current.job))
                     const own = chosen
-                      ? ` The job stops itself after ${Math.ceil(chosen.timeout_s / 60)} minutes.`
+                      ? ` The job stops itself after ${pluralize(Math.ceil(chosen.timeout_s / 60), 'minute')}.`
                       : ''
                     return `A run waits this long for the job; when it runs out, the job is stopped.${own}`
                   },
@@ -239,7 +241,7 @@ function InstanceWorkflowForm({
                   name: 'definition',
                   label: 'Definition it saves',
                   value: job ? (
-                    <CodeBlock code={instanceDefinition(draft)} label="Definition it saves" />
+                    <CodeBlock code={instanceDefinition(draft)} label="Definition it saves" wrap />
                   ) : (
                     'Pick an app and a job to see it.'
                   ),

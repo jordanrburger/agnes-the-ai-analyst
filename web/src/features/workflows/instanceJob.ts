@@ -81,6 +81,7 @@ export function instanceDefinition(draft: InstanceDraft): string {
       ? ['trigger:', `  schedule: ${JSON.stringify(draft.schedule.trim())}`]
       : ['trigger: manual']),
     'budget:',
+    '  usd: 1',
     `  minutes: ${draft.minutes}`,
     'do:',
     '  - run_job:',
@@ -124,11 +125,11 @@ export function grantProblem(show: WorkflowShow): string | null {
   const wanted = jobsOfDefinition(show.version?.definition)
   if (!grant)
     return wanted[0]
-      ? `It may start no job yet, so every run stops at its first step. Grant it ${wanted[0].job} of ${wanted[0].app}, the job its definition starts.`
-      : 'It may start no job yet, so every run stops at its first step. Grant it the job its definition starts.'
+      ? `Every run stops at its first step until it is granted ${wanted[0].job} of ${wanted[0].app}, the job its definition starts.`
+      : 'Every run stops at its first step until it is granted the job its definition starts.'
   const other = wanted.find((ref) => !grantMatches(grant, ref))
   return other
-    ? `Its definition starts ${other.job} of ${other.app}, but it may start only ${grant.job_name} of ${grant.app_slug}. Grant the job the definition starts, or that step fails.`
+    ? `Its definition starts ${other.job} of ${other.app}, but it is granted ${grant.job_name} of ${grant.app_slug}, so that step fails. Grant the job the definition starts.`
     : null
 }
 

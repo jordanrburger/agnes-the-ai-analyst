@@ -802,6 +802,10 @@ a[role='menuitem'].page-action-menu__item:focus-visible {
 
 .pattern-section__actions {
   flex-shrink: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 
 :root[data-look='next'] .pattern-section:not([data-tone]) {

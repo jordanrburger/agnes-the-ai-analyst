@@ -58,7 +58,7 @@ describe('instance workflow definition', () => {
     expect(manual).toContain('workflow: iwf-test-ping')
     expect(manual).toContain('goal: "Start the ping job of IWF test"')
     expect(manual).toContain('trigger: manual')
-    expect(manual).toContain('  minutes: 9')
+    expect(manual).toContain('budget:\n  usd: 1\n  minutes: 9')
     expect(manual).toContain('      call: app.run_job\n      approval: none')
     expect(manual).toContain('        app: "iwf-test"\n        job: "ping"')
     const scheduled = instanceDefinition({ ...draft, starts: 'schedule', schedule: ' every 15m ' })
@@ -101,10 +101,10 @@ describe('service apps', () => {
 
 describe('grant problem', () => {
   it('says when no job or another job is granted', () => {
-    expect(grantProblem(show({}))).toContain('Grant it ping of iwf-test')
+    expect(grantProblem(show({}))).toContain('until it is granted ping of iwf-test')
     expect(grantProblem(show({ job_grant: grant }))).toBeNull()
     expect(grantProblem(show({ job_grant: { ...grant, job_name: 'fail' } }))).toContain(
-      'it may start only fail of iwf-test',
+      'it is granted fail of iwf-test',
     )
     expect(grantProblem(show({ instance: false }))).toBeNull()
   })
