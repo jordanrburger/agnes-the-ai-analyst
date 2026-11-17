@@ -948,7 +948,6 @@ def test_routed_delivery_waits_again_when_the_turn_boundary_replaces_the_runner(
 def test_routed_recovery_settles_an_unredelivered_turn_and_tells_the_person(admission_service, tmp_path, monkeypatch):
     from app.chat import manager as manager_mod
     from tests.chat_fakes import FakeWS, _wait_until
-    from tests.test_chat_durable_turns import _crash
 
     repo, manager, provider, chat, ready_at_write = _routed_copilot_world(
         admission_service, tmp_path, monkeypatch, announce=True
@@ -966,22 +965,36 @@ def test_routed_recovery_settles_an_unredelivered_turn_and_tells_the_person(admi
         old.emit({"type": "assistant_message", "content": "first answer"})
         old.emit({"type": "done"})
         assert await _wait_until(lambda: chat_turns_repo().get_turn(chat.id, "first")["exec_state"] == "ended")
+        assert await manager._durable.reserve(live, "unanswered", chat.user_email)
         unanswered = repo.append_message(
-            session_id=chat.id, role="user", content="unanswered question", sender_email=chat.user_email
+            session_id=chat.id,
+            role="user",
+            content="unanswered question",
+            sender_email=chat.user_email,
+            turn_id="unanswered",
         )
         provider.announce = False
-        monkeypatch.setattr(manager_mod, "_ROUTING_READY_TIMEOUT_SEC", 0.5)
-        _crash(live)
-        await asyncio.wait_for(manager._respawn_fresh(live), 5)
+        await manager._respawn_native_runner_for_profile_change(live)
         replacement = live.handle
-        assert replacement is not old
+        assert replacement is not old and not live.routing_ready.is_set()
+        assert manager._durable.tracks(live, "unanswered")
+        monkeypatch.setattr(manager_mod, "_ROUTING_READY_TIMEOUT_SEC", 0.5)
+        await asyncio.wait_for(manager._redeliver_pending_question(live), 5)
         assert _user_turns(replacement) == []
         assert ready_at_write == [True]
         assert live.current_pump is not None and not live.current_pump.done()
         assert live.current_wait is not None and not live.current_wait.done()
+        row = chat_turns_repo().get_turn(chat.id, "unanswered")
+        assert (row["outcome"], row["outcome_reason"], row["evidence_source"]) == (
+            "not_answered",
+            "delivery_failed",
+            "not_submitted",
+        )
+        assert not manager._durable.tracks(live, "unanswered")
         failures = [frame for frame in sink.sent if frame.get("kind") == "delivery_failed"]
         assert len(failures) == 1
         assert failures[0]["persisted"] is True
+        assert failures[0]["turn_id"] == "unanswered"
         assert failures[0]["persisted_message_id"] == unanswered.id
         assert failures[0]["message"] == manager_mod.DELIVERY_FAILED_AFTER_PERSIST_MESSAGE
         await manager.shutdown(budget_s=2)
