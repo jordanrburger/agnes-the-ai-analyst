@@ -23,22 +23,22 @@ def _post(client, body=BODY, token=BOOTSTRAP):
     return client["client"].post(PROVISION, json=body, headers=headers)
 
 
-@pytest.mark.parametrize(
-    ("body", "token", "status"),
-    [
-        (BODY, None, 403),
-        (BODY, "w" * 40, 403),
-        ({**BODY, "chat": {"enabled": True}}, BOOTSTRAP, 422),
-        ({**BODY, "vertex": {**BODY["vertex"], "model": "claude-opus-5-5"}}, BOOTSTRAP, 422),
-        ({**BODY, "vertex": {"project_id": "Bad_Project", "region": "eu"}}, BOOTSTRAP, 422),
-        ({**BODY, "vertex": {"project_id": "agnes-fleet-vertex", "region": "eu/../x"}}, BOOTSTRAP, 422),
-        ({**BODY, "provider": "anthropic"}, BOOTSTRAP, 422),
-        ({**BODY, "request_labels": {"agnes_workload": "chat"}}, BOOTSTRAP, 422),
-        ({**BODY, "request_labels": {"agnes_instance": "Not Valid"}}, BOOTSTRAP, 422),
-    ],
-)
-def test_refused_calls_change_nothing(client, body, token, status):
-    assert _post(client, body, token).status_code == status
+REFUSED = [
+    (BODY, None, 403),
+    (BODY, "w" * 40, 403),
+    ({**BODY, "chat": {"enabled": True}}, BOOTSTRAP, 422),
+    ({**BODY, "vertex": {**BODY["vertex"], "model": "claude-opus-5-5"}}, BOOTSTRAP, 422),
+    ({**BODY, "vertex": {"project_id": "Bad_Project", "region": "eu"}}, BOOTSTRAP, 422),
+    ({**BODY, "vertex": {"project_id": "agnes-fleet-vertex", "region": "eu/../x"}}, BOOTSTRAP, 422),
+    ({**BODY, "provider": "anthropic"}, BOOTSTRAP, 422),
+    ({**BODY, "request_labels": {"agnes_workload": "chat"}}, BOOTSTRAP, 422),
+    ({**BODY, "request_labels": {"agnes_instance": "Not Valid"}}, BOOTSTRAP, 422),
+]
+
+
+def test_refused_calls_change_nothing(client):
+    for body, token, status in REFUSED:
+        assert _post(client, body, token).status_code == status, body
     reset_cache()
     assert get_value("chat", "llm", "vertex", "project_id") is None
     assert get_value("ai", "vertex", "project_id") is None
