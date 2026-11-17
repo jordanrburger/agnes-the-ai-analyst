@@ -703,14 +703,8 @@ class CopilotBridge:
         args = args if isinstance(args, dict) else {}
         if self.gate is None:
             return {"permissionDecision": "deny", "permissionDecisionReason": "Approval gate is unavailable"}
-        hooked = await self.plugin_hooks.run("PreToolUse", name, self.hook_fields(tool_name=name, tool_input=args))
-        if hooked.blocked:
-            return {"permissionDecision": "deny", "permissionDecisionReason": hooked.reason}
-        allowed: dict[str, Any] = {"permissionDecision": "allow"}
-        if hooked.context:
-            allowed["additionalContext"] = hooked.context
         if name == "Bash":
-            return allowed
+            return await self.pre_tool_hooks(name, args)
         tool_id = ""
         if (
             name.startswith("mcp__")
@@ -735,6 +729,9 @@ class CopilotBridge:
                     "permissionDecisionReason": "The tool call cannot be uniquely paired with its registered execution",
                 }
             self.claimed_calls.add(tool_id)
+        allowed = await self.pre_tool_hooks(name, args)
+        if allowed["permissionDecision"] == "deny":
+            return allowed
         result = await self.gate.check({"tool_name": name, "tool_input": args}, tool_id, {})
         verdict = result.get("hookSpecificOutput", {})
         if verdict.get("permissionDecision") == "deny":
@@ -744,6 +741,15 @@ class CopilotBridge:
             }
         if tool_id:
             self.approved_calls.add(tool_id)
+        return allowed
+
+    async def pre_tool_hooks(self, name: str, args: dict) -> dict[str, Any]:
+        hooked = await self.plugin_hooks.run("PreToolUse", name, self.hook_fields(tool_name=name, tool_input=args))
+        if hooked.blocked:
+            return {"permissionDecision": "deny", "permissionDecisionReason": hooked.reason}
+        allowed: dict[str, Any] = {"permissionDecision": "allow"}
+        if hooked.context:
+            allowed["additionalContext"] = hooked.context
         return allowed
 
     def hook_fields(self, **fields: Any) -> dict:

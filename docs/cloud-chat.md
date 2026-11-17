@@ -653,7 +653,9 @@ never read it.
 
 Where the hooks sit relative to the approval gate: in `CopilotBridge.pre_tool`
 they run after Agnes's own refusals (stopped turn, unknown tool, action mode,
-tool budget) and before the gate. A hook refusal ends the call without a card.
+tool budget) and, for an MCP tool, after the call is paired with its registered
+execution, so a hook matches the exact `mcp__<server>__<tool>` name, including
+a plugin server's; then the gate runs. A hook refusal ends the call without a card.
 Anything else falls through to the gate unchanged, so a hook `allow` never
 approves a call that the gate refuses or asks about, and a call needing approval
 still raises the card. `updatedInput` from a hook is ignored on Copilot: the

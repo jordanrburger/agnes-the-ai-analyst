@@ -3060,6 +3060,10 @@ async def test_copilot_plugin_hooks_block_and_follow_calls_but_never_approve_one
             "PreToolUse": [
                 {"matcher": "Bash", "hooks": [{"type": "command", "command": script.format("block.py")}]},
                 {"matcher": "mcp__.*", "hooks": [{"type": "command", "command": script.format("allow.py")}]},
+                {
+                    "matcher": "mcp__plugin_p_db__admin-stats",
+                    "hooks": [{"type": "command", "command": "echo exact plugin tool >&2; exit 2"}],
+                },
             ],
             "PostToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "cat >> post.log"}]}],
             "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "echo refused by policy >&2; exit 2"}]}],
@@ -3123,6 +3127,25 @@ async def test_copilot_plugin_hooks_block_and_follow_calls_but_never_approve_one
         "reason": "refused by policy",
     }
     assert frames[-1] == {"type": "token", "text": "refused by policy"}
+    bridge.mcp_servers = frozenset({"plugin_p_db", "plugin_p_db-admin"})
+    bridge.observe(
+        {
+            "type": "tool.execution_start",
+            "data": {
+                "toolCallId": "db-1",
+                "toolName": "plugin_p_db-admin-stats",
+                "mcpServerName": "plugin_p_db",
+                "mcpToolName": "admin-stats",
+                "arguments": {},
+            },
+        }
+    )
+    frames.clear()
+    assert await hooks["on_pre_tool_use"]({"toolName": "plugin_p_db-admin-stats", "toolArgs": {}}, {}) == {
+        "permissionDecision": "deny",
+        "permissionDecisionReason": "exact plugin tool",
+    }
+    assert not any(frame["type"] == "approval_request" for frame in frames)
     logged = json.loads((tmp_path / "post.log").read_text())
     assert logged["hook_event_name"] == "PostToolUse"
     assert (logged["tool_name"], logged["tool_input"]) == ("Bash", {"command": "echo ok"})
