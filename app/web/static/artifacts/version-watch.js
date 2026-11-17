@@ -4,9 +4,9 @@
   var script = document.currentScript;
   if (!script || typeof fetch !== "function") { return; }
   var share = script.getAttribute("data-share") || "";
-  var token = script.getAttribute("data-token") || "";
+  var token = script.getAttribute("data-watch-token") || "";
   var shown = Number(script.getAttribute("data-version")) || 0;
-  var ttl = Number(script.getAttribute("data-token-ttl")) || 0;
+  var ttl = Number(script.getAttribute("data-watch-token-ttl")) || 0;
   var screen = script.getAttribute("data-screen") === "1";
   if (!share || !token || !shown) { return; }
 

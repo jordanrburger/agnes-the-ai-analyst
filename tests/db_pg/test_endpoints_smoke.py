@@ -291,7 +291,7 @@ class TestArtifactViewerStateSmoke:
         progress = c.get(f"{base}/data-progress", params={"version": 1}, headers=h)
         assert progress.status_code == 200 and progress.json() == {"state": "idle"}
         roster = c.get(f"{base}/presence", params={"version": 1}, headers=h)
-        assert roster.status_code == 200 and set(roster.json()) == {"enabled", "visibility", "count", "people"}
+        assert roster.status_code == 200 and set(roster.json()) == {"enabled", "visibility", "count", "people", "head_version"}
         choice = c.put("/api/me/artifact-live-cursors", json={"visibility": "hidden"}, headers=h)
         assert choice.status_code == 200 and choice.json() == {"visibility": "hidden"}
 

@@ -23,7 +23,7 @@ def _tag(client, query: str = "") -> bytes:
 
 
 def _token(client) -> str:
-    found = re.search(rb' data-token="([^"]*)"', _tag(client))
+    found = re.search(rb' data-watch-token="([^"]*)"', _tag(client))
     assert found is not None
     return unescape(found.group(1).decode())
 
