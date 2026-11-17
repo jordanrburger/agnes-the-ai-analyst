@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from src.store_guardrails._frontmatter import parse_frontmatter
+from src.store_guardrails._frontmatter import match_frontmatter, parse_frontmatter
 
 logger = logging.getLogger(__name__)
 
@@ -14,6 +14,14 @@ def read_skill_md(skill_md: Path) -> tuple[str, str | None]:
     name = (fm.get("name") or "").strip() or skill_md.parent.name
     description = (fm.get("description") or "").strip() or None
     return name, description
+
+
+def skill_has_frontmatter(skill_md: Path) -> bool:
+    try:
+        text = skill_md.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    return match_frontmatter(text) is not None
 
 
 def plugin_skill_entries(
