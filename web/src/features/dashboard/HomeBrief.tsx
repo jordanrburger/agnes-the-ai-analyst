@@ -9,26 +9,26 @@ import { dayGroups, tasksGroup } from './HomePage'
 import type { HomeLayout } from './homeLayout'
 import { useMonitoringHome } from './MonitoringHome'
 import { tileLabel } from './tileView'
-import { UP_NEXT_ID, upNextRows } from './UpNext'
+import { UP_NEXT_ID, triage } from './UpNext'
 
 const NUMBERS_ANCHOR = '#home-numbers'
 
 export function briefFacts({
   flagged,
   tracked,
-  upNext,
+  needs,
   calm,
   meeting,
   pinned,
 }: {
   flagged: string[]
   tracked: number
-  upNext: number
+  needs: number
   calm: boolean
   meeting?: { title: string; at: string }
   pinned: number
 }): LineFact[] {
-  if (!pinned && !upNext)
+  if (!pinned && !needs)
     return [
       {
         id: 'welcome',
@@ -51,13 +51,13 @@ export function briefFacts({
       text: `your ${pluralize(tracked, 'number')} ${pluralWord(tracked, 'looks', 'look')} normal`,
       href: NUMBERS_ANCHOR,
     })
-  if (upNext)
+  if (needs)
     facts.push({
-      id: 'up-next',
-      text: `${pluralize(upNext, 'thing')} ${pluralWord(upNext, 'is', 'are')} up next`,
+      id: 'needs',
+      text: `${pluralize(needs, flagged.length > 0 ? 'other thing' : 'thing')} ${pluralWord(needs, 'needs', 'need')} you`,
       href: `#${UP_NEXT_ID}`,
     })
-  else if (calm) facts.push({ id: 'up-next', text: 'nothing needs you right now' })
+  else if (calm) facts.push({ id: 'needs', text: 'nothing needs you right now' })
   if (meeting) facts.push({ id: 'meeting', text: `${meeting.title} starts at ${meeting.at}` })
   return facts
 }
@@ -75,12 +75,12 @@ export function HomeBrief({
 }) {
   const monitoring = useMonitoringHome()
   const pins = useQuery({ queryKey: PINS_KEY, queryFn: client.pins })
-  const needs = home.needs.group
+  const group = home.needs.group
   const meetings = dayGroups(home.summary, layout)[0]
   const tasks = tasksGroup(home.summary)
-  const { rows } = upNextRows({ needs, meetings, tasks, now })
+  const tiers = triage({ needs: group, meetings, tasks, now })
   const settled =
-    needs.state !== 'loading' &&
+    group.state !== 'loading' &&
     tasks.state !== 'loading' &&
     meetings?.state !== 'loading' &&
     !pins.isPending &&
@@ -99,13 +99,19 @@ export function HomeBrief({
         .map((pin) => tileLabel(pin.query_name, pin.query_description))
     : []
   const tracked = monitoring ? list.filter((pin) => monitoring.tracks(pin)).length : 0
-  const next = rows.find((row) => row.lane === 'meetings')?.item
+  const next = tiers.coming.find((item) => item.kind === 'meeting')
   const start = next?.kind === 'meeting' ? toDate(next.start) : null
   const facts = briefFacts({
     flagged,
     tracked,
-    upNext: rows.length,
-    calm: needs.state === 'ready' && tasks.state !== 'error' && meetings?.state !== 'error',
+    needs: tiers.needs.filter((item) => {
+      if (item.kind !== 'inbox' || item.item.kind !== 'monitoring_finding') return true
+      const name = item.item.target_id
+        ? monitoring?.describeFinding(item.item.target_id)?.name
+        : undefined
+      return !name || !flagged.includes(name)
+    }).length,
+    calm: group.state === 'ready' && tasks.state !== 'error' && meetings?.state !== 'error',
     meeting: next && start ? { title: next.title, at: clock(start) } : undefined,
     pinned: list.length,
   })

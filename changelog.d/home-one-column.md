@@ -1,7 +1,9 @@
 ### Added
-- Home in one column behind the `home_focus_layout` rollout switch: the date, greeting and ask box, then Up next, one list of what needs you (numbers that need attention named with what was found, today's meetings, decisions, approvals, agents and tasks) with a See all panel and admin upkeep as one line, then your numbers and artifacts. Customize reorders or hides those two.
+- Home in one column behind the `home_focus_layout` rollout switch: the date, greeting and ask box, then what needs you, then your numbers and artifacts. Customize reorders or hides those two.
 - One-column Home: numbers that need attention come first, and Done for you lists what your agents finished this week with each run's outcome.
-- One-column Home opens with a short brief under the greeting: which numbers need attention, how many things are up next and the next meeting, each linked to its section, with when Agnes last checked your numbers. Up next rows wrap to two lines so titles stay readable on a phone.
+- One-column Home opens with a short brief under the greeting: which numbers need attention, how many other things need you and the next meeting, each linked to its section, with when Agnes last checked your numbers.
+- One-column Home splits what waits on you into **Needs you**, **Coming up** and **For your information**. Access requests, decisions to confirm, agent questions and failed tasks act right on the row with Undo; decisions, reports and other items open in a panel on Home instead of the Inbox.
+- A number's tile shows how close it is to its target when its data has one, and the number's panel draws its recent history with the range of the earlier periods and the target line. A number that needs attention offers **Draft a message** to ask the people behind it; the message opens in chat and goes out on Slack only after you approve it.
 
 ### Fixed
 - Home: a monitored number shows one quiet line under its value, with **Needs attention** when its latest check found something, instead of a set name, a repeated snapshot and an "Unpin and stop tracking this pin" link on every tile. Monitored numbers are removed from their tile menu like any other pin.

@@ -58,11 +58,13 @@ export function LandingPage({
 export function LandingSection({
   id: anchor,
   title,
+  count,
   aside,
   children,
 }: {
   id?: string
   title: string
+  count?: number
   aside?: ReactNode
   children: ReactNode
 }) {
@@ -72,6 +74,12 @@ export function LandingSection({
       <div className="landing-section__head">
         <h2 id={id} className="landing-section__title">
           {title}
+          {!!count && (
+            <>
+              {' '}
+              <span className="landing-section__count">{count}</span>
+            </>
+          )}
         </h2>
         {aside && <div className="landing-section__aside">{aside}</div>}
       </div>

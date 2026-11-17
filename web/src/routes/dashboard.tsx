@@ -1,5 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { ALL_FEATURES, homeDashboardApi } from '../features/dashboard/api'
 import { Composer } from '../features/dashboard/HomeAsk'
 import { HomeBrief } from '../features/dashboard/HomeBrief'
@@ -54,6 +55,7 @@ function DashboardRoute() {
   )
   const { layout, update } = useHomeLayout(bootstrap.user.id ?? '', remote)
   const [arranging, setArranging] = useState(false)
+  const [briefSlot, setBriefSlot] = useState<HTMLDivElement | null>(null)
   const [draft, setDraft] = useState<{ text: string; caret: number; at: number } | null>(null)
   const change = useCallback(
     (next: HomeLayout, message = 'Layout changed') => {
@@ -94,63 +96,70 @@ function DashboardRoute() {
   }, [arranging])
 
   return (
-    <MonitoringHome
-      api={api}
-      enabled={!!bootstrap.home?.monitored_indicators}
-      onAsk={onTrack}
-      query={{
-        numbers: search.monitoring_numbers,
-        finding: search.monitoring_finding,
-        set: search.monitoring_set,
-        cursor: search.monitoring_cursor,
-      }}
-      onQuery={(patch) =>
-        void navigate({
-          search: (previous) => ({
-            ...previous,
-            ...(Object.hasOwn(patch, 'numbers') ? { monitoring_numbers: patch.numbers } : {}),
-            ...(Object.hasOwn(patch, 'set') ? { monitoring_set: patch.set } : {}),
-            ...(Object.hasOwn(patch, 'finding') ? { monitoring_finding: patch.finding } : {}),
-            ...(Object.hasOwn(patch, 'cursor') ? { monitoring_cursor: patch.cursor } : {}),
-          }),
-          replace: true,
-        })
+    <LandingPage
+      title={first ? `${greeting(now.getHours())}, ${first}` : greeting(now.getHours())}
+      aside={
+        arranging ? (
+          <span className="tw:pointer-events-none tw:opacity-0" aria-hidden="true" inert>
+            <CustomizeLink onClick={() => undefined} />
+          </span>
+        ) : (
+          <CustomizeLink onClick={() => setArranging(true)} />
+        )
+      }
+      variant={column ? 'column' : undefined}
+      eyebrow={column ? formatTimestamp(now, { mode: 'absolute', dateOnly: true }) : undefined}
+      lead={
+        column ? (
+          <div className="landing-hero__brief-slot" ref={setBriefSlot} />
+        ) : (
+          <DayLead client={client} home={home} layout={layout} userId={bootstrap.user.id ?? ''} />
+        )
+      }
+      hero={
+        bootstrap.user.can_chat !== false ? (
+          <Composer
+            brand={brand}
+            client={client}
+            summary={home.summary}
+            day={daySignals(home, layout)}
+            draft={draft}
+          />
+        ) : undefined
       }
     >
-      <LandingPage
-        title={first ? `${greeting(now.getHours())}, ${first}` : greeting(now.getHours())}
-        aside={
-          arranging ? (
-            <span className="tw:pointer-events-none tw:opacity-0" aria-hidden="true" inert>
-              <CustomizeLink onClick={() => undefined} />
-            </span>
-          ) : (
-            <CustomizeLink onClick={() => setArranging(true)} />
-          )
-        }
-        variant={column ? 'column' : undefined}
-        eyebrow={column ? formatTimestamp(now, { mode: 'absolute', dateOnly: true }) : undefined}
-        lead={
-          column ? (
-            <HomeBrief client={client} home={home} layout={layout} now={now} />
-          ) : (
-            <DayLead client={client} home={home} layout={layout} userId={bootstrap.user.id ?? ''} />
-          )
-        }
-        hero={
-          bootstrap.user.can_chat !== false ? (
-            <Composer
-              brand={brand}
-              client={client}
-              summary={home.summary}
-              day={daySignals(home, layout)}
-              draft={draft}
-            />
-          ) : undefined
+      <MonitoringHome
+        api={api}
+        enabled={!!bootstrap.home?.monitored_indicators}
+        onAsk={onTrack}
+        query={{
+          numbers: search.monitoring_numbers,
+          finding: search.monitoring_finding,
+          set: search.monitoring_set,
+          cursor: search.monitoring_cursor,
+        }}
+        onQuery={(patch) =>
+          void navigate({
+            search: (previous) => ({
+              ...previous,
+              ...(Object.hasOwn(patch, 'numbers') ? { monitoring_numbers: patch.numbers } : {}),
+              ...(Object.hasOwn(patch, 'set') ? { monitoring_set: patch.set } : {}),
+              ...(Object.hasOwn(patch, 'finding') ? { monitoring_finding: patch.finding } : {}),
+              ...(Object.hasOwn(patch, 'cursor') ? { monitoring_cursor: patch.cursor } : {}),
+            }),
+            replace: true,
+          })
         }
       >
+        {column &&
+          briefSlot &&
+          createPortal(
+            <HomeBrief client={client} home={home} layout={layout} now={now} />,
+            briefSlot,
+          )}
         {column ? (
           <HomeColumn
+            api={api}
             client={client}
             home={home}
             isAdmin={!!bootstrap.user.is_admin}
@@ -192,7 +201,7 @@ function DashboardRoute() {
             column={column}
           />
         )}
-      </LandingPage>
-    </MonitoringHome>
+      </MonitoringHome>
+    </LandingPage>
   )
 }

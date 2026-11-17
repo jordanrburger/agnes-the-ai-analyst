@@ -21,10 +21,12 @@ requires: home_dashboard
 
 When your admin turns on the one-column Home, the page reads top to bottom in one column:
 
-- **The date, a greeting and a short brief**: which numbers need attention (one is named, several are counted), how many things are up next and the next meeting, each part a link to its section. When Agnes checks your numbers, the line under it says when it last did; it is Agnes's read, not a verified figure. On a first visit with nothing pinned it suggests pinning the numbers you check every day.
+- **The date, a greeting and a short brief**: which numbers need attention (one is named, several are counted) and how many other things need you, then the next meeting, each part a link to its section. When Agnes checks your numbers, the line under it says when it last did; it is Agnes's read, not a verified figure. On a first visit with nothing pinned it suggests pinning the numbers you check every day.
 - **The ask box.**
-- **Up next**: one list of what needs you. Numbers that need attention come first, named with what was found, then the rest of today's meetings, then decisions, approvals, questions and agents waiting on you, then your tasks. The first eight show; **See all** opens the rest in a panel. Admins see the workspace upkeep (proposals, store submissions, admin checks) as one line under the list, each part a link.
-- **Your numbers**, with the numbers that need attention first and the rest in your order. While you arrange Home, they keep your order so you can drag them.
+- **Needs you**: only what waits on you. Numbers that need attention come first, then agents that stopped, then what you can settle right on Home (access requests, decisions recorded in your name, agent questions, failed tasks), then decisions and reports to review, then tasks that are blocked, overdue or due today. Each row says why it is there and how long it has waited, and shows its action: **Approve** and **Decline**, **Confirm**, **Answer** and **Retry** act in place with **Undo** in the toast; the rest open the item in a panel beside Home, with **Open in Inbox** for the full view. A decision request shows its question, its context and who asked. The first five show, the rest are named in one line, and **See all** opens them all in a panel.
+- **Coming up**: the rest of today's meetings and your other tasks. The first three show; **See all** opens the rest.
+- **For your information**: workspace upkeep for admins (proposals, store submissions, share requests), one line with each part a link.
+- **Your numbers**, with the numbers that need attention first and the rest in your order. While you arrange Home, they keep your order so you can drag them. When a number's data has a target, its tile says how close it is, for example 98% of target.
 - **Done for you**: what your agents finished this week, newest first, one line each with the outcome. Select one to open that run.
 - **Your artifacts**. Numbers, Done for you and artifacts can be reordered or hidden from **Customize**.
 

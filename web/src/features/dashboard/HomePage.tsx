@@ -772,6 +772,7 @@ export function HomeBlocks({
 }
 
 export function HomeColumn({
+  api,
   client,
   home,
   isAdmin,
@@ -782,6 +783,7 @@ export function HomeColumn({
   onTrack,
   brand = 'Agnes',
 }: {
+  api: ApiClient
   client: Client
   home: ReturnType<typeof useHomeSummary>
   isAdmin: boolean
@@ -833,6 +835,7 @@ export function HomeColumn({
   return (
     <DayPanelProvider client={client}>
       <UpNext
+        api={api}
         needs={home.needs.group}
         meetings={dayGroups(summary, layout)[0]}
         tasks={tasksGroup(summary)}
