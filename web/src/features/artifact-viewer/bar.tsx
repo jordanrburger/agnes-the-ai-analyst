@@ -102,6 +102,7 @@ export function Marks({
   reader = false,
   status,
   data,
+  designFallback = false,
 }: {
   artifact: ArtifactView
   sharing: boolean
@@ -110,6 +111,7 @@ export function Marks({
   reader?: boolean
   status?: StatusActions
   data?: ReactNode
+  designFallback?: boolean
 }) {
   if (artifact.status === 'trashed') return <StatusMark tone="unavailable" />
   const live = (artifact.data_mode ?? 'none') !== 'none'
@@ -122,6 +124,25 @@ export function Marks({
           {artifact.status === 'draft' && <StatusMark tone="draft" />}
           {artifact.status === 'final' && <StatusMark tone="ready" label="Final" />}
         </>
+      )}
+      {designFallback && (
+        <TooltipProvider>
+          <Tooltip
+            tooltip={
+              reader
+                ? 'This document uses a design system that does not exist on this instance, so it is shown in a default look.'
+                : 'This document uses a design system that does not exist on this instance, so it is shown in a default look. Import or create that design system here, then publish the document again with it.'
+            }
+            placement="bottom"
+            triggerAsChild
+          >
+            <span>
+              <Badge variant="pill" color="amber-inverse">
+                Default look
+              </Badge>
+            </span>
+          </Tooltip>
+        </TooltipProvider>
       )}
       {live && (
         <TooltipProvider>
