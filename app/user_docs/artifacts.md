@@ -2260,7 +2260,8 @@ this way switches to each new version by itself and reloads its live data at
 the artifact's refresh interval, running the same automatic refresh an
 opening reader would, never more often than the author allows. It works with
 a public link, a password-protected link once the password is entered, and
-for a signed-in reader. The screen sees only what that reader could see by
+for a signed-in reader. On a password-protected link the screen asks for the
+password again when the unlock expires, about every 12 hours. The screen sees only what that reader could see by
 reloading the page.
 
 ## Asking {{ brand }} about an artifact

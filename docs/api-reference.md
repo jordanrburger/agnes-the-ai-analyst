@@ -7042,7 +7042,7 @@ host, all of them for **signed-in readers only**:
   a watch token may read now. The reading page `/p/{share_id}` carries
   `<script src="/_static/version-watch.js" data-token=…>` for every reader but a
   guest; the token (`typ="artwatch"`, claims `{art, shr, gen, pep, sub, bnd}`,
-  24 hours, a signed-in reader's capped by the reader session's expiry) is
+  24 hours, a signed-in reader's capped by the reader session's expiry and, on a password-protected link, by the unlock cookie's, at most 12 hours) is
   sent as `Authorization: Bearer` and is the whole authority: no cookie is
   read and `Origin: null` is answered like the data routes. Every call
   re-checks the artifact (`404` when gone or in the bin), its share

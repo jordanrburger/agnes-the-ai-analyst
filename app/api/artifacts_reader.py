@@ -669,8 +669,11 @@ def _unlock_return_path(candidate: str | None, share_id: str) -> str | None:
         if whole:
             return whole
     path, _, query = (candidate or "").partition("?")
-    labels = utm_query(parse_utm(QueryParams(query)))
-    return safe_return_path(f"{path}?{labels}", share_id) if labels else None
+    params = QueryParams(query)
+    kept = utm_query(parse_utm(params))
+    if viewer_links.screen_from(params):
+        kept = f"{kept}&refresh=auto" if kept else "refresh=auto"
+    return safe_return_path(f"{path}?{kept}", share_id) if kept else None
 
 
 def _allow_own_form_origin(response: Response) -> None:
@@ -2660,7 +2663,7 @@ def _presence_tail(
 
 def _watch_tail(ctx: ReaderContext, request: Request) -> bytes:
     try:
-        tag = version_watch.script_tag(ctx, screen=viewer_links.screen_from(request.query_params))
+        tag = version_watch.script_tag(ctx, request, screen=viewer_links.screen_from(request.query_params))
     except Exception:
         log.warning("version watch tag failed for artifact=%s", ctx.artifact_id, exc_info=True)
         return b""

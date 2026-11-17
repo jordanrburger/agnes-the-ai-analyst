@@ -320,6 +320,16 @@ def mint_unlock_cookie(share_id: str, epoch: int, ttl_s: int = DEFAULT_COOKIE_TT
     )
 
 
+def unlock_cookie_expires(value: str, share_id: str, epoch: int) -> int | None:
+    if not read_unlock_cookie(value, share_id, epoch):
+        return None
+    exp = (_payload(value, UNLOCK_TOKEN_TYPE) or {}).get("exp")
+    try:
+        return int(exp) if exp else None
+    except (TypeError, ValueError):
+        return None
+
+
 def read_unlock_cookie(value: str, share_id: str, epoch: int) -> bool:
     """Whether this cookie unlocks ``share_id`` at its CURRENT ``epoch``.
 

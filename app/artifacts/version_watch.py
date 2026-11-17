@@ -7,10 +7,28 @@ from fastapi import Request
 CHECK_RATE_LIMIT = "120/minute"
 
 
-def script_tag(ctx: Any, *, screen: bool) -> str:
+def _unlock_ttl(request: Request, artifact: dict) -> int:
+    import time
+
+    from app.artifacts.reader_auth import cookie_name, unlock_cookie_name
+    from src.artifacts.secrets import DEFAULT_COOKIE_TTL_SECONDS, unlock_cookie_expires
+
+    cookie = request.cookies.get(cookie_name(request, unlock_cookie_name(str(artifact["share_id"]))))
+    expires = (
+        unlock_cookie_expires(cookie, str(artifact["share_id"]), int(artifact.get("password_epoch") or 0))
+        if cookie
+        else None
+    )
+    if expires is None:
+        return DEFAULT_COOKIE_TTL_SECONDS
+    return max(1, min(DEFAULT_COOKIE_TTL_SECONDS, expires - int(time.time())))
+
+
+def script_tag(ctx: Any, request: Request, *, screen: bool) -> str:
     from app.artifacts import pages
+    from app.artifacts.access import at_least
     from app.artifacts.reader_auth import data_token_ttl
-    from src.artifacts.secrets import WATCH_TOKEN_TTL_SECONDS, mint_watch_token
+    from src.artifacts.secrets import WATCH_TOKEN_TTL_SECONDS, mint_watch_token, password_active
 
     if ctx.guest is not None:
         return ""
@@ -23,6 +41,8 @@ def script_tag(ctx: Any, *, screen: bool) -> str:
         if not user_id or binding is None:
             return ""
         ttl_s = data_token_ttl(binding, WATCH_TOKEN_TTL_SECONDS)
+    if password_active(ctx.artifact) and not at_least(ctx.level, "manage"):
+        ttl_s = min(ttl_s, _unlock_ttl(request, ctx.artifact))
     token = mint_watch_token(ctx.artifact, user_id=user_id, binding=binding, ttl_s=ttl_s)
     return pages.version_watch_script_tag(
         ctx.share_id,

@@ -73,6 +73,18 @@ def test_a_change_after_the_page_loaded_stops_the_answer(reader_client, reader_s
     assert "head_version" not in response.text
 
 
+@pytest.mark.parametrize("space_reader", [True, False])
+def test_unlocking_a_screen_link_keeps_screen_mode(monkeypatch, space_reader):
+    from app.api.artifacts_reader import _unlock_return_path
+
+    monkeypatch.setattr("app.api.artifacts_reader.space_reader_enabled", lambda: space_reader)
+
+    assert _unlock_return_path(f"/p/{SHARE}?refresh=auto", SHARE) == f"/p/{SHARE}?refresh=auto"
+    assert _unlock_return_path(f"/p/{SHARE}?utm_source=tv&refresh=auto", SHARE) == (
+        f"/p/{SHARE}?utm_source=tv&refresh=auto"
+    )
+
+
 def test_no_token_or_another_artifacts_token_gets_nothing(reader_client):
     from src.artifacts.secrets import mint_watch_token
 

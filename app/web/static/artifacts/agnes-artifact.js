@@ -903,15 +903,21 @@
       if (screenTimer || disconnected) { return; }
       screenTimer = window.setTimeout(screenTick, minInterval() * 1000);
     };
+    var screenWhenLoaded = function () {
+      if (manifest) { screenSoon(); } else { screenAsked = true; }
+    };
     if (typeof document.addEventListener === "function") {
-      document.addEventListener("agnes:data-screen", screenSoon);
+      document.addEventListener("agnes:data-screen", screenWhenLoaded);
     }
-    if (script.getAttribute("data-screen") === "1") { screenSoon(); }
+    var screenAsked = script.getAttribute("data-screen") === "1";
 
     loadManifest().then(function () {
       announce();
       document.dispatchEvent(new CustomEvent("agnes:data", { detail: Agnes.freshness() }));
       autoRefresh();
-    }, function () { /* no data is not a reason to break the document */ });
+      if (screenAsked) { screenSoon(); }
+    }, function () {
+      if (screenAsked) { screenSoon(); }
+    });
   }
 })();
