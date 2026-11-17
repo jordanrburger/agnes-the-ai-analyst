@@ -2,14 +2,13 @@ import { Button, SearchInput } from '@keboola/design'
 import { useState } from 'react'
 import { DialogShell, ListRow, StateView } from '../../patterns'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
+import { matchesAllTerms } from '../../patterns/quickFilter'
 import type { HandoffCandidate } from '../agent-handoffs/permissionsApi'
 
 const SEARCH_ID = 'handoff-picker-search'
 
-const matching = (candidates: readonly HandoffCandidate[], query: string) => {
-  const wanted = query.trim().toLowerCase()
-  return wanted ? candidates.filter((c) => c.name.toLowerCase().includes(wanted)) : candidates
-}
+const matching = (candidates: readonly HandoffCandidate[], query: string) =>
+  candidates.filter((c) => matchesAllTerms(c.name, query))
 
 export const HandoffPickerDialog = ({
   agentName,

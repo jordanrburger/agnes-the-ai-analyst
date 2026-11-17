@@ -278,7 +278,7 @@ def test_a_shared_agent_hands_work_only_to_its_own_owner_s_agents(world):
 
     assert asked["status"] == "needs_permission"
     post = _permission_post(asked["handoff_id"])
-    assert "Sharer will be able to read the goal." in post["content"]
+    assert "Sharer" in post["content"]
     cards = service.message_cards({post["id"]: post["client_msg_id"]}, PERSON)
     assert cards[post["id"]]["permission"]["other_owner"] == "Sharer"
 

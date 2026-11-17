@@ -1847,8 +1847,12 @@ Work one agent hands to another agent of the same owner to do in the background,
 _Avoid_: Delegation (a synchronous sub-request answered within the same reply), Agent Exchange (between two people's agents)
 
 **Handoff Chain**:
-The agents one piece of handed-off work passed through, in order, shown as one line such as "Pipeline Watch → Deal Desk → Finance Desk". Each agent in it is one the person may use; the person allows each pair of agents once, a handoff back to an agent already in the chain is refused, and Stop stops every agent in it. Exists only where agent chains are turned on.
+The agents one piece of handed-off work passed through, in order, shown as one line such as "Pipeline Watch → Deal Desk → Finance Desk". Every agent in it has the same owner, and the person may use each one; the person allows each pair of agents once, a handoff back to an agent already in the chain is refused, and Stop stops every agent in it. Exists only where agent chains are turned on.
 _Avoid_: Delegation chain, agent pipeline, workflow (a Workflow is a different thing)
+
+**Handoff Permission**:
+One person's standing yes for one agent to hand work to one other agent, in that direction only, such as "Pipeline Watch may hand off to Deal Desk". The receiving agent always has the same owner as the handing one. An unattended run hands off only where a Handoff Permission exists, and otherwise waits for the person to allow it. The person sees, allows ahead of time and takes back each one under "Hands off to" on the agent's page. It belongs to that person alone and is dropped when either agent gets a new owner.
+_Avoid_: Handoff grant, trust (a grant is a group's access to a resource), allowlist
 
 **Thread Footprint**:
 The data a Channel Thread's answers may have been built from; a member reads the thread only while they can read all of it. In this version it is the whole Channel Scope.

@@ -176,7 +176,9 @@ def may_open(person_id: str, agent: dict[str, Any] | None) -> bool:
 
 
 def _same_owner(agent: dict[str, Any] | None, other: dict[str, Any] | None) -> bool:
-    return bool(agent and other) and str(agent.get("owner_user_id")) == str((other or {}).get("owner_user_id"))
+    if agent is None or other is None:
+        return False
+    return str(agent.get("owner_user_id")) == str(other.get("owner_user_id"))
 
 
 def _pool(person_id: str, from_agent: dict[str, Any], *, chains: bool) -> list[dict[str, Any]]:
@@ -378,9 +380,8 @@ def hand_off(*, session_id: str, caller_user_id: str, agent_ref: str, goal: str,
     handoff_id = f"ho_{uuid.uuid4().hex[:16]}"
     to_name = agent_label(target)
     label = _short(f"{to_name}: {goal_text}", LABEL_MAX_CHARS)
-    needs_permission = (chains or origin == "unattended") and not _repo().permitted(
-        owner_id, str(from_agent["id"]), str(target["id"])
-    )
+    asks = chains or origin == "unattended"
+    needs_permission = asks and not _repo().permitted(owner_id, str(from_agent["id"]), str(target["id"]))
     waiting_task = None
     if origin == "unattended" and opened is not None:
         waiting_task = _hold_unattended(opened, caller_user_id, handoff_id, f"Waiting for {label}")
@@ -392,6 +393,8 @@ def hand_off(*, session_id: str, caller_user_id: str, agent_ref: str, goal: str,
     try:
         with _engine().begin() as conn:
             _lock_sender_under_limit_on(conn, str(from_agent["id"]), pending_since)
+            if asks and not needs_permission and not _permitted_on(conn, owner_id, from_agent, target):
+                raise TaskRefusal(409, "handoff_permission_changed")
             if parent_handoff is not None:
                 _lock_live_parent_on(conn, parent_handoff)
             if not needs_permission:
@@ -517,6 +520,12 @@ def _lock_sender_under_limit_on(conn: Any, from_agent_id: str, pending_since: da
     AgentHandoffsPgRepository.lock_sender_on(conn, from_agent_id)
     if AgentHandoffsPgRepository.count_open_on(conn, from_agent_id, pending_since=pending_since) >= settings.max_open():
         raise TaskRefusal(429, "handoff_limit_open")
+
+
+def _permitted_on(conn: Any, person_id: str, from_agent: dict[str, Any], target: dict[str, Any]) -> bool:
+    from src.repositories.agent_handoffs_pg import AgentHandoffsPgRepository
+
+    return AgentHandoffsPgRepository.permitted_on(conn, person_id, str(from_agent["id"]), str(target["id"]))
 
 
 def _lock_live_parent_on(conn: Any, parent: dict[str, Any]) -> None:
@@ -811,13 +820,15 @@ def allow_pair(person_id: str, from_ref: str, to_ref: str) -> dict[str, Any]:
         {"to_agent_id": str(target["id"])},
     )
     started = []
-    for row in _repo().awaiting_for(person, from_agent_id=str(from_agent["id"]), to_agent_id=str(target["id"])):
+    for row in _repo().awaiting_for(
+        person, from_agent_id=str(from_agent["id"]), to_agent_id=str(target["id"]), limit=None
+    ):
         try:
             if decide_permission(str(row["id"]), person, allow=True)["changed"]:
                 started.append(str(row["id"]))
         except TaskRefusal:
             logger.info("agent handoff: waiting handoff %s not started on pre-allow", row["id"])
-    allowed = next(
+    allowed: dict[str, Any] = next(
         (
             r
             for r in _repo().permissions_for(person, from_agent_id=str(from_agent["id"]))
@@ -831,8 +842,12 @@ def allow_pair(person_id: str, from_ref: str, to_ref: str) -> dict[str, Any]:
 def revoke_pair(person_id: str, from_agent_id: str, to_agent_id: str) -> None:
     require_enabled()
     person = str(person_id)
-    if not _repo().revoke(person, str(from_agent_id), str(to_agent_id)):
-        raise TaskRefusal(404, "handoff_permission_not_found")
+    from src.repositories.agent_handoffs_pg import AgentHandoffsPgRepository
+
+    with _engine().begin() as conn:
+        AgentHandoffsPgRepository.lock_sender_on(conn, str(from_agent_id))
+        if not AgentHandoffsPgRepository.revoke_on(conn, person, str(from_agent_id), str(to_agent_id)):
+            raise TaskRefusal(404, "handoff_permission_not_found")
     _audit(person, "agent.handoff.permission.revoke", f"agent:{from_agent_id}", {"to_agent_id": str(to_agent_id)})
 
 

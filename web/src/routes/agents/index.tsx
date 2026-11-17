@@ -1540,6 +1540,7 @@ function AgentsRoute() {
         runStopping={runStopping}
         scheduleClient={scheduleClient}
         handoffs={handoffs}
+        handoffPermissions={handoffPermissions}
         connectionMarks={connectionMarks}
         onSchedulesChanged={() => {
           badgeTouched.current = true

@@ -115,16 +115,20 @@ class AgentHandoffsPgRepository:
 
     def permitted(self, owner_user_id: str, from_agent_id: str, to_agent_id: str) -> bool:
         with self._engine.connect() as conn:
-            return (
-                conn.execute(
-                    sa.text(
-                        "SELECT 1 FROM agent_handoff_permissions WHERE owner_user_id = :o AND from_agent_id = :f "
-                        "AND to_agent_id = :t"
-                    ),
-                    {"o": owner_user_id, "f": from_agent_id, "t": to_agent_id},
-                ).first()
-                is not None
-            )
+            return self.permitted_on(conn, owner_user_id, from_agent_id, to_agent_id)
+
+    @staticmethod
+    def permitted_on(conn: Connection, owner_user_id: str, from_agent_id: str, to_agent_id: str) -> bool:
+        return (
+            conn.execute(
+                sa.text(
+                    "SELECT 1 FROM agent_handoff_permissions WHERE owner_user_id = :o AND from_agent_id = :f "
+                    "AND to_agent_id = :t"
+                ),
+                {"o": owner_user_id, "f": from_agent_id, "t": to_agent_id},
+            ).first()
+            is not None
+        )
 
     @staticmethod
     def adopt_as_chain_root_on(conn: Connection, handoff_id: str) -> None:
@@ -163,18 +167,18 @@ class AgentHandoffsPgRepository:
             )
         return [dict(r) for r in rows]
 
-    def revoke(self, owner_user_id: str, from_agent_id: str, to_agent_id: str) -> bool:
-        with self._engine.begin() as conn:
-            return (
-                conn.execute(
-                    sa.text(
-                        "DELETE FROM agent_handoff_permissions WHERE owner_user_id = :o AND from_agent_id = :f "
-                        "AND to_agent_id = :t RETURNING owner_user_id"
-                    ),
-                    {"o": owner_user_id, "f": from_agent_id, "t": to_agent_id},
-                ).first()
-                is not None
-            )
+    @staticmethod
+    def revoke_on(conn: Connection, owner_user_id: str, from_agent_id: str, to_agent_id: str) -> bool:
+        return (
+            conn.execute(
+                sa.text(
+                    "DELETE FROM agent_handoff_permissions WHERE owner_user_id = :o AND from_agent_id = :f "
+                    "AND to_agent_id = :t RETURNING owner_user_id"
+                ),
+                {"o": owner_user_id, "f": from_agent_id, "t": to_agent_id},
+            ).first()
+            is not None
+        )
 
     @staticmethod
     def drop_permissions_of_agent_on(conn: Connection, agent_id: str) -> None:
@@ -184,7 +188,12 @@ class AgentHandoffsPgRepository:
         )
 
     def awaiting_for(
-        self, owner_user_id: str, *, from_agent_id: str | None = None, to_agent_id: str | None = None, limit: int = 20
+        self,
+        owner_user_id: str,
+        *,
+        from_agent_id: str | None = None,
+        to_agent_id: str | None = None,
+        limit: int | None = 20,
     ) -> list[dict[str, Any]]:
         where = ["owner_user_id = :o", "state = :awaiting"]
         if from_agent_id:
@@ -196,7 +205,7 @@ class AgentHandoffsPgRepository:
                 conn.execute(
                     sa.text(
                         f"SELECT {_COLUMNS} FROM agent_handoffs WHERE {' AND '.join(where)} "
-                        "ORDER BY created_at DESC LIMIT :n"
+                        "ORDER BY created_at DESC" + ("" if limit is None else " LIMIT :n")
                     ),
                     {"o": owner_user_id, "f": from_agent_id, "t": to_agent_id, "awaiting": AWAITING_STATE, "n": limit},
                 )
