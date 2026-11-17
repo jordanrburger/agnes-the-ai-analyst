@@ -108,6 +108,8 @@ def _definition(world, collection: str) -> dict:  # noqa: F811
 def test_the_campaign_template_is_ready_but_for_the_owners_own_steps(world):  # noqa: F811
     collection = _seed(world)
     raw = _definition(world, collection)
+    assert list(raw["trigger"]) == ["form"]
+    assert not any("by" in next(iter(s.values())) for s in raw["do"])
     aid = workflows.create_workflow(actor={"id": OWNER}, title=None, raw=raw, artifacts_service=world.svc)[
         "artifact_id"
     ]
