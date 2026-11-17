@@ -3226,6 +3226,28 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An admin answered an open knowledge question; the answer was recorded as a memory signal for review.",
     ),
+    "memory.question_offer_requested": AuditEvent(
+        "memory.question_offer_requested",
+        "mutation",
+        "A person's web chat asked, after a finished turn, whether to offer them an open knowledge question; params "
+        "say whether one was offered.",
+    ),
+    "memory.question_offer_answered": AuditEvent(
+        "memory.question_offer_answered",
+        "mutation",
+        "A person answered an open knowledge question offered to them in chat; the answer was recorded as a memory "
+        "signal for review.",
+    ),
+    "memory.question_offer_declined": AuditEvent(
+        "memory.question_offer_declined",
+        "mutation",
+        "A person said an open knowledge question offered to them in chat is not for them.",
+    ),
+    "user.question_offers.update": AuditEvent(
+        "user.question_offers.update",
+        "mutation",
+        "A user turned offers of open knowledge questions in chat on or off for themselves.",
+    ),
     "memory.open_question_dismissed": AuditEvent(
         "memory.open_question_dismissed",
         "mutation",
@@ -5266,6 +5288,11 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "telemetry.identity.unassign": AuditEvent(
         "telemetry.identity.unassign", "mutation", "An admin removed a client identity's assignment."
+    ),
+    "telemetry.identity.claims_read": AuditEvent(
+        "telemetry.identity.claims_read",
+        "read",
+        "An admin read what a client identity's stored telemetry batches said about who sent them.",
     ),
     "product_events.flush": AuditEvent(
         "product_events.flush",

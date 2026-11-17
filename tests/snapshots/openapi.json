@@ -6724,7 +6724,7 @@
           },
           "personal_agent": {
             "default": false,
-            "description": "The agent is its owner's Chief of Staff: the one personal agent bound to them.",
+            "description": "The agent is its owner's personal agent: the one agent bound to them, never shared.",
             "title": "Personal Agent",
             "type": "boolean"
           },
@@ -26307,6 +26307,40 @@
             "title": "First Seen At",
             "type": "string"
           },
+          "hint_agnes_user": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint Agnes User"
+          },
+          "hint_seen_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint Seen At"
+          },
+          "hint_user_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint User Email"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -35285,6 +35319,11 @@
             "title": "Pin To Home",
             "type": "boolean"
           },
+          "question_offers": {
+            "default": false,
+            "title": "Question Offers",
+            "type": "boolean"
+          },
           "quick_choices": {
             "title": "Quick Choices",
             "type": "boolean"
@@ -37095,6 +37134,40 @@
             "format": "date-time",
             "title": "First Seen At",
             "type": "string"
+          },
+          "hint_agnes_user": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint Agnes User"
+          },
+          "hint_seen_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint Seen At"
+          },
+          "hint_user_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint User Email"
           },
           "id": {
             "title": "Id",
@@ -39978,9 +40051,17 @@
             "title": "Depth",
             "type": "integer"
           },
+          "duplicates": {
+            "title": "Duplicates",
+            "type": "integer"
+          },
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "occurrence": {
+            "title": "Occurrence",
+            "type": "integer"
           },
           "parent": {
             "anyOf": [
@@ -40012,7 +40093,9 @@
           "depth",
           "text",
           "chars",
-          "truncated"
+          "truncated",
+          "duplicates",
+          "occurrence"
         ],
         "title": "ComposedOutlineBlock",
         "type": "object"
@@ -58496,6 +58579,10 @@
             ],
             "title": "Structure Unchanged"
           },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
           "taken": {
             "anyOf": [
               {
@@ -58538,7 +58625,8 @@
           "parts",
           "markup_unchanged",
           "text_changes",
-          "notice"
+          "notice",
+          "summary"
         ],
         "title": "EditReceipt",
         "type": "object"
@@ -58580,9 +58668,370 @@
             "title": "Note"
           },
           "ops": {
+            "description": "Edit operations, applied in order. Each item is one of the listed operations.",
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "description": "Replace text a reader sees; give exactly one of old or span",
+                  "examples": [
+                    {
+                      "new": "EMEA grew 6%",
+                      "old": "EMEA grew 4%",
+                      "op": "replace_text"
+                    }
+                  ],
+                  "properties": {
+                    "new": {
+                      "description": "Plain text that replaces it",
+                      "maxLength": 10000,
+                      "pattern": "^(?:[^\\u0000\\uD800-\\uDFFF]|[\\uD800-\\uDBFF][\\uDC00-\\uDFFF])*$",
+                      "type": "string"
+                    },
+                    "old": {
+                      "description": "The text exactly as a reader sees it; it must occur once",
+                      "maxLength": 10000,
+                      "minLength": 1,
+                      "pattern": "^(?:[^\\u0000\\uD800-\\uDFFF]|[\\uD800-\\uDBFF][\\uDC00-\\uDFFF])*$",
+                      "type": "string"
+                    },
+                    "op": {
+                      "const": "replace_text"
+                    },
+                    "span": {
+                      "type": "null"
+                    }
+                  },
+                  "required": [
+                    "op",
+                    "old",
+                    "new"
+                  ],
+                  "title": "replace_text",
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "description": "Replace text a reader sees; give exactly one of old or span",
+                  "examples": [
+                    {
+                      "new": "Q3 revenue: $4.3M",
+                      "op": "replace_text",
+                      "span": "s14_3f2a9c0d1b7e"
+                    }
+                  ],
+                  "properties": {
+                    "new": {
+                      "description": "Plain text that replaces it",
+                      "maxLength": 10000,
+                      "pattern": "^(?:[^\\u0000\\uD800-\\uDFFF]|[\\uD800-\\uDBFF][\\uDC00-\\uDFFF])*$",
+                      "type": "string"
+                    },
+                    "old": {
+                      "type": "null"
+                    },
+                    "op": {
+                      "const": "replace_text"
+                    },
+                    "span": {
+                      "description": "A span id from artifact_outline of from_version",
+                      "maxLength": 64,
+                      "minLength": 1,
+                      "pattern": "^(?:[^\\u0000\\uD800-\\uDFFF]|[\\uD800-\\uDBFF][\\uDC00-\\uDFFF])*$",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "op",
+                    "span",
+                    "new"
+                  ],
+                  "title": "replace_text",
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "description": "Composed versions only: set the text of one block",
+                  "examples": [
+                    {
+                      "block_id": "b3",
+                      "op": "set_text",
+                      "text": "Q3 revenue: $4.3M"
+                    }
+                  ],
+                  "properties": {
+                    "block_id": {
+                      "description": "A block id from artifact_outline, such as b3",
+                      "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}(?![\\s\\S])",
+                      "type": "string"
+                    },
+                    "op": {
+                      "const": "set_text"
+                    },
+                    "text": {
+                      "description": "The block's new plain text",
+                      "maxLength": 10000,
+                      "pattern": "^(?:[^\\u0000\\uD800-\\uDFFF]|[\\uD800-\\uDBFF][\\uDC00-\\uDFFF])*$",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "op",
+                    "block_id",
+                    "text"
+                  ],
+                  "title": "set_text",
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "description": "Composed versions only: add blocks after or before a block, or at the end",
+                  "examples": [
+                    {
+                      "after": "b3",
+                      "html": "<p>Next steps</p>",
+                      "op": "insert_block"
+                    }
+                  ],
+                  "not": {
+                    "properties": {
+                      "after": {
+                        "type": "string"
+                      },
+                      "before": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "after",
+                      "before"
+                    ]
+                  },
+                  "properties": {
+                    "after": {
+                      "anyOf": [
+                        {
+                          "description": "A block id from artifact_outline, such as b3",
+                          "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}(?![\\s\\S])",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "before": {
+                      "anyOf": [
+                        {
+                          "description": "A block id from artifact_outline, such as b3",
+                          "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}(?![\\s\\S])",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "html": {
+                      "description": "The new block or blocks as tagged HTML",
+                      "maxLength": 200000,
+                      "minLength": 1,
+                      "pattern": "^(?:[^\\u0000\\uD800-\\uDFFF]|[\\uD800-\\uDBFF][\\uDC00-\\uDFFF])*$",
+                      "type": "string"
+                    },
+                    "op": {
+                      "const": "insert_block"
+                    }
+                  },
+                  "required": [
+                    "op",
+                    "html"
+                  ],
+                  "title": "insert_block",
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "description": "Composed versions only: remove one block",
+                  "examples": [
+                    {
+                      "block_id": "b5",
+                      "op": "delete_block"
+                    }
+                  ],
+                  "properties": {
+                    "block_id": {
+                      "description": "A block id from artifact_outline, such as b3",
+                      "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}(?![\\s\\S])",
+                      "type": "string"
+                    },
+                    "op": {
+                      "const": "delete_block"
+                    }
+                  },
+                  "required": [
+                    "op",
+                    "block_id"
+                  ],
+                  "title": "delete_block",
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "description": "Composed versions only: replace one block",
+                  "examples": [
+                    {
+                      "block_id": "b3",
+                      "html": "<p class=\"lead\">New lead</p>",
+                      "op": "set_block"
+                    }
+                  ],
+                  "properties": {
+                    "block_id": {
+                      "description": "A block id from artifact_outline, such as b3",
+                      "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}(?![\\s\\S])",
+                      "type": "string"
+                    },
+                    "html": {
+                      "description": "The replacement block as HTML",
+                      "maxLength": 200000,
+                      "minLength": 1,
+                      "pattern": "^(?:[^\\u0000\\uD800-\\uDFFF]|[\\uD800-\\uDBFF][\\uDC00-\\uDFFF])*$",
+                      "type": "string"
+                    },
+                    "op": {
+                      "const": "set_block"
+                    }
+                  },
+                  "required": [
+                    "op",
+                    "block_id",
+                    "html"
+                  ],
+                  "title": "set_block",
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "description": "Composed versions only: set one value inside a dataset",
+                  "examples": [
+                    {
+                      "dataset": "phases",
+                      "json_pointer": "/1/weeks",
+                      "op": "set_data",
+                      "value": 5
+                    }
+                  ],
+                  "properties": {
+                    "dataset": {
+                      "description": "A dataset name",
+                      "pattern": "^[a-z][a-z0-9_-]{0,63}(?![\\s\\S])",
+                      "type": "string"
+                    },
+                    "json_pointer": {
+                      "description": "A JSON pointer such as /1/weeks; empty replaces the dataset; /- appends to a list",
+                      "maxLength": 1000,
+                      "pattern": "^(?:/|(?![\\s\\S]))",
+                      "type": "string"
+                    },
+                    "op": {
+                      "const": "set_data"
+                    },
+                    "value": {
+                      "description": "Any JSON value"
+                    }
+                  },
+                  "required": [
+                    "op",
+                    "dataset",
+                    "json_pointer",
+                    "value"
+                  ],
+                  "title": "set_data",
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "description": "Composed versions only: replace or remove a whole dataset",
+                  "examples": [
+                    {
+                      "dataset": "phases",
+                      "json": [
+                        {
+                          "name": "Pilot",
+                          "weeks": 6
+                        }
+                      ],
+                      "op": "put_data"
+                    }
+                  ],
+                  "properties": {
+                    "dataset": {
+                      "description": "A dataset name",
+                      "pattern": "^[a-z][a-z0-9_-]{0,63}(?![\\s\\S])",
+                      "type": "string"
+                    },
+                    "json": {
+                      "description": "The whole dataset as JSON; null removes it"
+                    },
+                    "op": {
+                      "const": "put_data"
+                    }
+                  },
+                  "required": [
+                    "op",
+                    "dataset",
+                    "json"
+                  ],
+                  "title": "put_data",
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "description": "Composed versions only: replace CSS or script text that occurs once",
+                  "examples": [
+                    {
+                      "new": "gap:2rem",
+                      "old": "gap:1rem",
+                      "op": "patch_part",
+                      "part": "design"
+                    }
+                  ],
+                  "properties": {
+                    "new": {
+                      "description": "The text that replaces it",
+                      "maxLength": 200000,
+                      "pattern": "^(?:[^\\u0000\\uD800-\\uDFFF]|[\\uD800-\\uDBFF][\\uDC00-\\uDFFF])*$",
+                      "type": "string"
+                    },
+                    "old": {
+                      "description": "CSS or script text that occurs once in the part",
+                      "maxLength": 200000,
+                      "minLength": 1,
+                      "pattern": "^(?:[^\\u0000\\uD800-\\uDFFF]|[\\uD800-\\uDBFF][\\uDC00-\\uDFFF])*$",
+                      "type": "string"
+                    },
+                    "op": {
+                      "const": "patch_part"
+                    },
+                    "part": {
+                      "enum": [
+                        "design",
+                        "behaviour"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "op",
+                    "new",
+                    "old",
+                    "part"
+                  ],
+                  "title": "patch_part",
+                  "type": "object"
+                }
+              ]
             },
             "maxItems": 50,
             "title": "Ops",
@@ -58591,8 +59040,18 @@
           "take": {
             "anyOf": [
               {
-                "additionalProperties": {
-                  "type": "integer"
+                "additionalProperties": false,
+                "description": "Composed versions only: copy parts from these versions, such as {\"design\": 30}",
+                "minProperties": 1,
+                "properties": {
+                  "behaviour": {
+                    "minimum": 1.0,
+                    "type": "integer"
+                  },
+                  "design": {
+                    "minimum": 1.0,
+                    "type": "integer"
+                  }
                 },
                 "type": "object"
               },
@@ -58600,7 +59059,6 @@
                 "type": "null"
               }
             ],
-            "description": "Composed versions only: copy the design and/or behaviour part from these versions, such as {\"design\": 30, \"behaviour\": 30}.",
             "title": "Take"
           }
         },
@@ -68854,7 +69312,7 @@
           "on": {
             "anyOf": [
               {
-                "pattern": "^(node|src|dst|edge)$",
+                "pattern": "^(node|src|dst|edge|far|via)$",
                 "type": "string"
               },
               {
@@ -68914,6 +69372,17 @@
           "no_value": {
             "title": "No Value",
             "type": "integer"
+          },
+          "no_via": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "No Via"
           },
           "provisional": {
             "anyOf": [
@@ -68976,7 +69445,7 @@
           "node": {
             "anyOf": [
               {
-                "pattern": "^(src|dst)$",
+                "pattern": "^(src|dst|far)$",
                 "type": "string"
               },
               {
@@ -68988,7 +69457,7 @@
           "on": {
             "anyOf": [
               {
-                "pattern": "^(node|src|dst|edge)$",
+                "pattern": "^(node|src|dst|edge|far|via)$",
                 "type": "string"
               },
               {
@@ -69050,6 +69519,17 @@
             ],
             "title": "Groups"
           },
+          "groups_overlap": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Groups Overlap"
+          },
           "groups_truncated": {
             "anyOf": [
               {
@@ -69090,6 +69570,17 @@
           "no_value": {
             "title": "No Value",
             "type": "integer"
+          },
+          "no_via": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "No Via"
           },
           "provisional": {
             "anyOf": [
@@ -69321,6 +69812,14 @@
               }
             ]
           },
+          "row_attributes": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 5,
+            "title": "Row Attributes",
+            "type": "array"
+          },
           "rows_after": {
             "anyOf": [
               {
@@ -69368,6 +69867,16 @@
               }
             ],
             "title": "Type"
+          },
+          "via": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GraphAggregateVia"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -69391,6 +69900,18 @@
               }
             ],
             "title": "Aliases"
+          },
+          "attributes": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attributes"
           },
           "dst": {
             "anyOf": [
@@ -69462,6 +69983,52 @@
           "id"
         ],
         "title": "GraphAggregateRow",
+        "type": "object"
+      },
+      "GraphAggregateVia": {
+        "additionalProperties": false,
+        "properties": {
+          "edge_type": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Edge Type",
+            "type": "string"
+          },
+          "far_id": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Far Id"
+          },
+          "far_type": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Far Type"
+          },
+          "from": {
+            "default": "dst",
+            "pattern": "^(src|dst)$",
+            "title": "From",
+            "type": "string"
+          }
+        },
+        "required": [
+          "edge_type"
+        ],
+        "title": "GraphAggregateVia",
         "type": "object"
       },
       "GraphCorrectionRequest": {
@@ -72578,6 +73145,114 @@
           "sql"
         ],
         "title": "HybridQueryRequest",
+        "type": "object"
+      },
+      "IdentityClaimBatch": {
+        "properties": {
+          "agnes_users": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Agnes Users",
+            "type": "array"
+          },
+          "no_email": {
+            "title": "No Email",
+            "type": "boolean"
+          },
+          "os_types": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Os Types",
+            "type": "array"
+          },
+          "received_at": {
+            "format": "date-time",
+            "title": "Received At",
+            "type": "string"
+          },
+          "records": {
+            "title": "Records",
+            "type": "integer"
+          },
+          "service_names": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Service Names",
+            "type": "array"
+          },
+          "signal": {
+            "title": "Signal",
+            "type": "string"
+          },
+          "user_emails": {
+            "items": {
+              "type": "string"
+            },
+            "title": "User Emails",
+            "type": "array"
+          }
+        },
+        "required": [
+          "received_at",
+          "signal",
+          "records",
+          "agnes_users",
+          "user_emails",
+          "service_names",
+          "os_types",
+          "no_email"
+        ],
+        "title": "IdentityClaimBatch",
+        "type": "object"
+      },
+      "IdentityClaimsResponse": {
+        "properties": {
+          "batches": {
+            "items": {
+              "$ref": "#/components/schemas/IdentityClaimBatch"
+            },
+            "title": "Batches",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_seen_at": {
+            "format": "date-time",
+            "title": "Last Seen At",
+            "type": "string"
+          },
+          "past_retention": {
+            "title": "Past Retention",
+            "type": "boolean"
+          },
+          "retention_days": {
+            "title": "Retention Days",
+            "type": "integer"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "value",
+          "last_seen_at",
+          "retention_days",
+          "past_retention",
+          "batches"
+        ],
+        "title": "IdentityClaimsResponse",
         "type": "object"
       },
       "IdentityCounts": {
@@ -99906,12 +100581,61 @@
       },
       "OutlineSpan": {
         "properties": {
+          "after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "After"
+          },
+          "before": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Before"
+          },
           "chars": {
             "title": "Chars",
             "type": "integer"
           },
+          "duplicates": {
+            "title": "Duplicates",
+            "type": "integer"
+          },
+          "heading": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Heading"
+          },
           "id": {
             "title": "Id",
+            "type": "string"
+          },
+          "index": {
+            "title": "Index",
+            "type": "integer"
+          },
+          "occurrence": {
+            "title": "Occurrence",
+            "type": "integer"
+          },
+          "path": {
+            "title": "Path",
             "type": "string"
           },
           "text": {
@@ -99925,9 +100649,13 @@
         },
         "required": [
           "id",
+          "index",
           "text",
           "chars",
-          "truncated"
+          "truncated",
+          "path",
+          "duplicates",
+          "occurrence"
         ],
         "title": "OutlineSpan",
         "type": "object"
@@ -104405,6 +105133,17 @@
             "title": "Proposals Open",
             "type": "integer"
           },
+          "question_offers": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QuestionOffersOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Open knowledge questions offered in chat in the window and what became of them; null while the memory_question_offers switch is off."
+          },
           "review_work": {
             "anyOf": [
               {
@@ -108756,6 +109495,146 @@
           "data"
         ],
         "title": "QuestionListOut",
+        "type": "object"
+      },
+      "QuestionOfferAnswerIn": {
+        "properties": {
+          "answer": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Answer",
+            "type": "string"
+          }
+        },
+        "required": [
+          "answer"
+        ],
+        "title": "QuestionOfferAnswerIn",
+        "type": "object"
+      },
+      "QuestionOfferEnvelope": {
+        "properties": {
+          "offer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QuestionOfferOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "QuestionOfferEnvelope",
+        "type": "object"
+      },
+      "QuestionOfferOut": {
+        "description": "An open knowledge question offered under a finished answer. Only the question's text is shown, never who\nasked it or where.",
+        "properties": {
+          "ask_id": {
+            "title": "Ask Id",
+            "type": "string"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "enum": [
+                  "answered",
+                  "not_me",
+                  "dismissed",
+                  "expired"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          },
+          "turn_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The turn the offer was made after.",
+            "title": "Turn Id"
+          }
+        },
+        "required": [
+          "ask_id",
+          "question"
+        ],
+        "title": "QuestionOfferOut",
+        "type": "object"
+      },
+      "QuestionOfferRequest": {
+        "properties": {
+          "turn_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Turn Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "turn_id"
+        ],
+        "title": "QuestionOfferRequest",
+        "type": "object"
+      },
+      "QuestionOffers": {
+        "description": "Whether Agnes may offer the caller open knowledge questions colleagues raised, under a finished chat answer. `true` until they turn it off.",
+        "properties": {
+          "question_offers": {
+            "title": "Question Offers",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "question_offers"
+        ],
+        "title": "QuestionOffers",
+        "type": "object"
+      },
+      "QuestionOffersOut": {
+        "properties": {
+          "answered": {
+            "description": "Of those, answered by the person they were offered to.",
+            "title": "Answered",
+            "type": "integer"
+          },
+          "asked": {
+            "description": "Open knowledge questions offered in chat in the window.",
+            "title": "Asked",
+            "type": "integer"
+          },
+          "not_me": {
+            "description": "Of those, the person said the question is not for them.",
+            "title": "Not Me",
+            "type": "integer"
+          },
+          "unanswered": {
+            "description": "Of those, neither answered nor declined.",
+            "title": "Unanswered",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "asked",
+          "answered",
+          "not_me",
+          "unanswered"
+        ],
+        "title": "QuestionOffersOut",
         "type": "object"
       },
       "QuestionOut": {
@@ -127542,6 +128421,28 @@
             ],
             "title": "Identity"
           },
+          "identity_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Identity Id"
+          },
+          "identity_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Identity Kind"
+          },
           "input_tokens": {
             "anyOf": [
               {
@@ -144957,6 +145858,28 @@
               }
             ]
           },
+          "identity_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Identity Id"
+          },
+          "identity_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Identity Kind"
+          },
           "session_file": {
             "title": "Session File",
             "type": "string"
@@ -146894,6 +147817,28 @@
       },
       "UnassignedIdentity": {
         "properties": {
+          "hint_agnes_user": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint Agnes User"
+          },
+          "hint_user_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint User Email"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -158419,7 +159364,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.47.0"
+    "version": "2026.46.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -190118,6 +191063,24 @@
             }
           },
           {
+            "description": "Only telemetry sessions that arrived with this client identity (an id from `GET /api/admin/telemetry/identities`). Postgres-only.",
+            "in": "query",
+            "name": "identity_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only telemetry sessions that arrived with this client identity (an id from `GET /api/admin/telemetry/identities`). Postgres-only.",
+              "title": "Identity Id"
+            }
+          },
+          {
             "in": "query",
             "name": "anchor",
             "required": false,
@@ -198660,7 +199623,7 @@
     },
     "/api/admin/telemetry/identities": {
       "get": {
-        "description": "Client identities seen through shared tokens, with the account each is assigned to.",
+        "description": "Client identities seen through shared tokens, with the account each is assigned to and, while the telemetry_identity_hints switch is on, the latest `user.email` and `agnes.user` their sessions sent that matched no account (`hint_*`, a hint for assigning, never used to attribute a session).",
         "operationId": "list_identities_api_admin_telemetry_identities_get",
         "parameters": [
           {
@@ -198862,6 +199825,83 @@
           }
         },
         "summary": "Assign Identity",
+        "tags": [
+          "admin-telemetry-ingest"
+        ]
+      }
+    },
+    "/api/admin/telemetry/identities/{identity_id}/claims": {
+      "get": {
+        "description": "What a client identity's latest stored telemetry batches said: per batch, the `agnes.user`, `user.email`, `service.name` and `os.type` values its records carried and `no_email` when neither e-mail arrived. Batches are kept `retention_days`; `past_retention` is true when none is left and the identity was last seen before that. Answers 404 while the telemetry_identity_hints switch is off.",
+        "operationId": "identity_claims_view_api_admin_telemetry_identities__identity_id__claims_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "identity_id",
+            "required": true,
+            "schema": {
+              "title": "Identity Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityClaimsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Identity Claims View",
         "tags": [
           "admin-telemetry-ingest"
         ]
@@ -210184,7 +211224,7 @@
     },
     "/api/artifacts/{artifact_id}/edits": {
       "post": {
-        "description": "Apply edit operations to one version of an HTML artifact and publish the result as the new version.\n\nEditor access or an agent content grant. `ops` holds the operations; today the only one is\n`{\"op\": \"replace_text\", \"old\": ..., \"new\": ...}` or `{\"op\": \"replace_text\", \"span\": ..., \"new\": ...}` with a\nspan id from `GET .../versions/{n}/outline`. `old` is text exactly as a reader sees it and must match once\ninside one text node; text in scripts, styles, comments, attributes, the page title, form fields, templates\nand SVG is never changed, and every byte outside the matched text stays as it was. `from_version` (default\n`base_version`) is the version whose page is edited; `base_version` must be the newest version\n(`409 base_not_head`). A Markdown companion is patched the same way or the edit is refused with\n`409 companion_conflict`. Every success answers with a server receipt: the hashes of the page and the\ncompanion before and after, whether markup stayed byte for byte, the number of text changes and, when the\nhead is pinned elsewhere, the version readers still see. Retrying with the same `idempotency_key` returns\nthe first receipt; the same key with a different request answers `409 idempotency_conflict`. An unknown\noperation answers `422 unsupported_op` listing the supported ones. Answers\n`404 artifact_content_and_design_separation_disabled` while the switch is off.\n\nOn a composed version the operations also include `set_text {block_id, text}`, `insert_block {html, after?,\nbefore?}`, `delete_block {block_id}`, `set_block {block_id, html}`, `set_data {dataset, json_pointer, value}`,\n`put_data {dataset, json}` (`json: null` removes the dataset) and `patch_part {part: design|behaviour, old,\nnew}`; they apply in order. `take {design?: N, behaviour?: N}` copies those parts from version N first and is\nrefused with `422 take_incompatible` when they refer to blocks, datasets or components the content lacks.\nThe composed receipt adds `design_unchanged`, `behaviour_unchanged`, `structure_unchanged`, `data_changed`\nand per-part hashes. A locked look answers `409 look_locked` when the design or behaviour part would change.",
+        "description": "Apply edit operations to one version of an HTML artifact and publish the result as the new version.\n\nEditor access or an agent content grant. `ops` holds the operations, each typed in the schema; on a\nsingle HTML page the only one is `{\"op\": \"replace_text\", \"old\": ..., \"new\": ...}` or `{\"op\": \"replace_text\", \"span\": ..., \"new\": ...}` with a\nspan id from `GET .../versions/{n}/outline`. `old` is text exactly as a reader sees it and must match once\ninside one text node; text in scripts, styles, comments, attributes, the page title, form fields, templates\nand SVG is never changed, and every byte outside the matched text stays as it was. `from_version` (default\n`base_version`) is the version whose page is edited; `base_version` must be the newest version\n(`409 base_not_head`). A Markdown companion is patched the same way or the edit is refused with\n`409 companion_conflict`. Every success answers with a server receipt: the hashes of the page and the\ncompanion before and after, whether markup stayed byte for byte, the number of text changes and, when the\nhead is pinned elsewhere, the version readers still see. Retrying with the same `idempotency_key` returns\nthe first receipt; the same key with a different request answers `409 idempotency_conflict`. An unknown\noperation answers `422 unsupported_op` listing the supported ones; an operation with a missing or unknown\nfield answers `422 invalid_edit` with that operation's `required_fields`, `optional_fields` and one valid\n`example`. The receipt's `summary` is one sentence ready to quote and its `notice` names the render step\n(`POST /api/render-jobs`), because how the page looks is not checked. Answers\n`404 artifact_content_and_design_separation_disabled` while the switch is off.\n\nOn a composed version the operations also include `set_text {block_id, text}`, `insert_block {html, after?,\nbefore?}`, `delete_block {block_id}`, `set_block {block_id, html}`, `set_data {dataset, json_pointer, value}`,\n`put_data {dataset, json}` (`json: null` removes the dataset) and `patch_part {part: design|behaviour, old,\nnew}`; they apply in order. `take {design?: N, behaviour?: N}` copies those parts from version N first and is\nrefused with `422 take_incompatible` when they refer to blocks, datasets or components the content lacks.\nThe composed receipt adds `design_unchanged`, `behaviour_unchanged`, `structure_unchanged`, `data_changed`\nand per-part hashes. A locked look answers `409 look_locked` when the design or behaviour part would change.",
         "operationId": "create_edit_api_artifacts__artifact_id__edits_post",
         "parameters": [
           {
@@ -214932,7 +215972,7 @@
     },
     "/api/artifacts/{artifact_id}/versions/{number}/outline": {
       "get": {
-        "description": "The editable text spans of one version of an HTML artifact, paged.\n\nAny reader. The spans are in `data`, paged with `limit` and the opaque `next_cursor` while `has_more` is true\n(`400 invalid_cursor` for a cursor this outline did not issue). Each span is the text of one text node as a reader sees it (trimmed, at most 300 characters\nshown, `truncated` when longer) with an opaque `id` that `POST .../edits` accepts as\n`{\"op\": \"replace_text\", \"span\": id, \"new\": ...}`. Span ids belong to this version's exact page and are\nrefused for any other. Text in scripts, styles, comments, attributes, the page title, form fields,\ntemplates and SVG is not listed. A Markdown version answers `409 not_an_html_version`. Answers\n`404 artifact_content_and_design_separation_disabled` while the switch is off.\n\nA composed version answers `kind: \"composed\"` instead: its blocks with ids, tag, parent and a text preview,\nits datasets with name, hash, size and column schema, its design, behaviour and content parts with hashes,\nand the state of the look lock, with the blocks paged in `data` like the spans (`limit`, `cursor`).",
+        "description": "The editable text spans of one version of an HTML artifact, paged.\n\nAny reader. The spans are in `data`, paged with `limit` and the opaque `next_cursor` while `has_more` is true\n(`400 invalid_cursor` for a cursor this outline did not issue). Each span is the text of one text node as a reader sees it (trimmed, at most 300 characters\nshown, `truncated` when longer) with an opaque `id` that `POST .../edits` accepts as\n`{\"op\": \"replace_text\", \"span\": id, \"new\": ...}`. Span ids belong to this version's exact page and are\nrefused for any other. Each span also says where it is: `index` (its place in reading order), `path`\n(the enclosing elements, nearest last, such as `body > div.card > p`), `heading` (the text of the nearest\nheading before it), and `duplicates` with `occurrence` (how many spans have the same text and which one this\nis); a span whose text repeats also carries `before` and `after`, the end of the previous span's text and\nthe start of the next one's. Text in scripts, styles, comments, attributes, the page title, form fields,\ntemplates and SVG is not listed. A Markdown version answers `409 not_an_html_version`. Answers\n`404 artifact_content_and_design_separation_disabled` while the switch is off.\n\nA composed version answers `kind: \"composed\"` instead: its blocks with ids, tag, parent, a text preview and\n`duplicates` with `occurrence` for repeated text,\nits datasets with name, hash, size and column schema, its design, behaviour and content parts with hashes,\nand the state of the look lock, with the blocks paged in `data` like the spans (`limit`, `cursor`).",
         "operationId": "version_outline_api_artifacts__artifact_id__versions__number__outline_get",
         "parameters": [
           {
@@ -221708,6 +222748,144 @@
         "summary": "Attach Chat Upload",
         "tags": [
           "chat"
+        ]
+      }
+    },
+    "/api/chat/{chat_id}/question-offer": {
+      "get": {
+        "description": "The open knowledge question offered in the caller's own conversation, if one was. `offer` is null when none\nwas. Needs `memory_question_offers` on (`404 question_offers_disabled` otherwise).",
+        "operationId": "get_question_offer_api_chat__chat_id__question_offer_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuestionOfferEnvelope"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Question Offer",
+        "tags": [
+          "memory"
+        ]
+      },
+      "post": {
+        "description": "After a turn finished in the caller's own web conversation, offer one open knowledge question it is on the\ntopic of, if any.\n\nThe turn must be the conversation's latest and have ended with an answer. A conversation gets one offer at most;\nasking again returns the same one. Nothing is offered in a conversation that is shared, in a channel, private,\nstarted without memory, delegated or created by an agent run or an API caller, to a person who turned offers off,\nor past three asks in seven days. A question is offered only to someone it is meant for: not its own askers, inside\ntheir memory domains, and for a team's question a member of a group one of its askers is in. The question matches\nwhen the conversation's Conversation Topic is the question's, or its wording is close to the person's message.\n`offer` is null when nothing was offered.",
+        "operationId": "make_question_offer_api_chat__chat_id__question_offer_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuestionOfferRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuestionOfferEnvelope"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Make Question Offer",
+        "tags": [
+          "memory"
         ]
       }
     },
@@ -244992,6 +246170,126 @@
         ]
       }
     },
+    "/api/me/preferences/question-offers": {
+      "get": {
+        "description": "Whether Agnes may offer the caller open knowledge questions in chat. On until they turn it off.",
+        "operationId": "get_question_offers_api_me_preferences_question_offers_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuestionOffers"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Question Offers",
+        "tags": [
+          "me-preferences"
+        ]
+      },
+      "put": {
+        "description": "Turn offers of open knowledge questions in chat on or off for the caller. Offers already shown stay answerable.",
+        "operationId": "set_question_offers_api_me_preferences_question_offers_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuestionOffers"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuestionOffers"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Question Offers",
+        "tags": [
+          "me-preferences"
+        ]
+      }
+    },
     "/api/me/product-events": {
       "post": {
         "description": "Record one tool call a local MCP client served itself. The server stamps\nthe time, the person and the section; the tool must be one the MCP server\nor the local bridge offers, an unknown error type becomes `other`, the\nduration is capped at one hour and the client name and version are\nnormalised. A client-reported call never counts toward an active person.\n2000 per user per hour.",
@@ -252195,6 +253493,146 @@
         "summary": "Hybrid Query",
         "tags": [
           "query"
+        ]
+      }
+    },
+    "/api/question-offers/{ask_id}/answer": {
+      "post": {
+        "description": "Answer an open knowledge question offered to the caller. The answer is recorded as a taught memory signal\ntied to the question and goes through proposal, check and approval; nothing is written to memory here.\n`404 ask_not_found` for an offer that is not the caller's, `409 ask_settled` once it was answered or declined,\n`409 question_decided` when someone else answered the question first.",
+        "operationId": "answer_question_offer_api_question_offers__ask_id__answer_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ask_id",
+            "required": true,
+            "schema": {
+              "title": "Ask Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuestionOfferAnswerIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuestionOfferEnvelope"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Answer Question Offer",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/question-offers/{ask_id}/not-me": {
+      "post": {
+        "description": "Say an offered open knowledge question is not for the caller. It is never offered to them again.",
+        "operationId": "decline_question_offer_api_question_offers__ask_id__not_me_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ask_id",
+            "required": true,
+            "schema": {
+              "title": "Ask Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuestionOfferEnvelope"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Decline Question Offer",
+        "tags": [
+          "memory"
         ]
       }
     },

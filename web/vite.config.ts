@@ -1,7 +1,7 @@
 import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 import { tanstackRouter } from '@tanstack/router-plugin/vite'
-import { pageSkeletonHtml } from './src/build-plugins/page-skeleton'
+import { pageSkeletonHtml, routeSkeletonKinds } from './src/build-plugins/page-skeleton'
 import { dropRemoteFontFacesPostcss } from './src/build-plugins/drop-remote-font-faces'
 import { scopeDesignTokensPostcss } from './src/build-plugins/scope-design-tokens'
 
@@ -26,6 +26,7 @@ export default defineConfig({
     }),
     react(),
     pageSkeletonHtml(),
+    routeSkeletonKinds(),
   ],
   base: '/static/spa/',
   css: { postcss: { plugins: [scopeDesignTokensPostcss(), dropRemoteFontFacesPostcss()] } },

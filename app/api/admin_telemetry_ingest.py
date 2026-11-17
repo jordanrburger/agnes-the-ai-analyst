@@ -20,6 +20,7 @@ from src.repositories import (
 )
 from src.service_accounts import HUMAN_KIND
 from src.session_telemetry.inbox import store_first_enabled
+from src.session_telemetry.ownership import hints_enabled, identity_claims, mask_hints
 from src.session_telemetry.upload_only import holds_telemetry_token
 
 router = APIRouter(prefix="/api/admin/telemetry", tags=["admin-telemetry-ingest"])
@@ -71,6 +72,9 @@ class ClientIdentityRow(BaseModel):
     first_seen_at: datetime
     last_seen_at: datetime
     sessions: int
+    hint_user_email: str | None = None
+    hint_agnes_user: str | None = None
+    hint_seen_at: datetime | None = None
 
 
 class ClientIdentityList(BaseModel):
@@ -79,6 +83,27 @@ class ClientIdentityList(BaseModel):
 
 class AssignedIdentityResponse(ClientIdentityRow):
     reowned_sessions: int
+
+
+class IdentityClaimBatch(BaseModel):
+    received_at: datetime
+    signal: str
+    records: int
+    agnes_users: list[str]
+    user_emails: list[str]
+    service_names: list[str]
+    os_types: list[str]
+    no_email: bool
+
+
+class IdentityClaimsResponse(BaseModel):
+    id: str
+    kind: str
+    value: str
+    last_seen_at: datetime
+    retention_days: int
+    past_retention: bool
+    batches: list[IdentityClaimBatch]
 
 
 class RequiredGroupRow(BaseModel):
@@ -217,8 +242,9 @@ def list_identities(
     limit: int = Query(100, ge=1, le=500),
     admin: dict = Depends(require_admin),
 ) -> dict:
-    """Client identities seen through shared tokens, with the account each is assigned to."""
+    """Client identities seen through shared tokens, with the account each is assigned to and, while the telemetry_identity_hints switch is on, the latest `user.email` and `agnes.user` their sessions sent that matched no account (`hint_*`, a hint for assigning, never used to attribute a session)."""
     rows = client_sessions_repo().list_identities(unassigned_only=unassigned, limit=limit)
+    mask_hints(rows)
     emails = users_repo().get_by_ids([r["user_id"] for r in rows if r["user_id"]])
     for r in rows:
         r["user_email"] = emails.get(r["user_id"]) if r["user_id"] else None
@@ -266,7 +292,57 @@ def assign_identity(
     row = repo.get_identity(identity_id)
     if row is None:
         raise HTTPException(status_code=404, detail={"code": "identity_not_found"})
+    mask_hints([row])
     return {**row, "user_email": user["email"], "reowned_sessions": reowned}
+
+
+def require_identity_hints() -> None:
+    if not hints_enabled():
+        raise HTTPException(status_code=404, detail={"code": "identity_hints_disabled"})
+
+
+@router.get(
+    "/identities/{identity_id}/claims",
+    response_model=IdentityClaimsResponse,
+    dependencies=[Depends(require_admin), Depends(require_identity_hints)],
+)
+def identity_claims_view(
+    identity_id: str,
+    limit: int = Query(20, ge=1, le=50),
+    admin: dict = Depends(require_admin),
+) -> dict:
+    """What a client identity's latest stored telemetry batches said: per batch, the `agnes.user`, `user.email`, `service.name` and `os.type` values its records carried and `no_email` when neither e-mail arrived. Batches are kept `retention_days`; `past_retention` is true when none is left and the identity was last seen before that. Answers 404 while the telemetry_identity_hints switch is off."""
+    from src.audit_retention import TELEMETRY_BATCH_RETENTION_DAYS
+
+    repo = client_sessions_repo()
+    row = repo.get_identity(identity_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail={"code": "identity_not_found"})
+    cutoff = datetime.now(UTC) - timedelta(days=TELEMETRY_BATCH_RETENTION_DAYS)
+    session_ids, stored = repo.identity_batches(identity_id, since=cutoff.date(), limit=limit)
+    batches = [
+        {
+            "received_at": batch["received_at"],
+            "signal": batch["signal"],
+            **identity_claims(batch["signal"], bytes(batch["body"]), session_ids),
+        }
+        for batch in stored
+    ]
+    log_safe(
+        user_id=admin["id"],
+        action="telemetry.identity.claims_read",
+        resource=f"telemetry_identity:{identity_id}",
+        params={"batches": len(batches)},
+    )
+    return {
+        "id": row["id"],
+        "kind": row["kind"],
+        "value": row["value"],
+        "last_seen_at": row["last_seen_at"],
+        "retention_days": TELEMETRY_BATCH_RETENTION_DAYS,
+        "past_retention": not batches and row["last_seen_at"] < cutoff,
+        "batches": batches,
+    }
 
 
 @router.delete("/identities/{identity_id}", status_code=204)

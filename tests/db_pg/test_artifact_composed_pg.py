@@ -127,7 +127,33 @@ def test_the_look_lock_refuses_every_path_that_changes_design_or_behaviour(state
     assert pinned.value.code == "look_locked"
     assert _one("SELECT head_version FROM artifacts WHERE id = :a", a=aid) == 2
     text = _edit(aid, [{"op": "set_text", "block_id": "b3", "text": "Eight weeks."}], key="words")
-    assert text["published_version"] > 2 and text["receipt"]["design_unchanged"]
+    assert text["published_version"] == 3 and text["receipt"]["design_unchanged"]
+
+
+def test_an_editor_who_is_not_the_owner_is_told_in_words_that_only_the_owner_locks_the_look(
+    state_backend, seeded_app_both, monkeypatch
+):
+    from app.auth.jwt import create_access_token
+    from src.repositories import users_repo
+
+    c, tok, aid = _env(state_backend, seeded_app_both, monkeypatch)
+    users_repo().create(id="editor1", email="editor1@test.com", name="Editor One")
+    shared = c.put(
+        f"/api/sharing/artifact/{aid}", json={"users": [{"email": "editor1@test.com", "level": "manage"}]}, headers=tok
+    )
+    assert shared.status_code in (200, 202), shared.text
+    editor = _auth(create_access_token("editor1", "editor1@test.com"))
+
+    for locked in (True, False):
+        refused = c.put(f"/api/artifacts/{aid}/look-lock", json={"locked": locked}, headers=editor)
+        assert refused.status_code == 403, refused.text
+        detail = refused.json()["detail"]
+        assert detail["error"] == "insufficient_level"
+        assert detail["message"] == "Only the artifact's owner can lock or unlock its look."
+        assert detail["hint"] == "Ask the artifact's owner to lock or unlock it."
+    rotate = c.post(f"/api/artifacts/{aid}/rotate-link", headers=editor)
+    assert rotate.status_code == 403
+    assert rotate.json()["detail"]["message"] == "Only the artifact's owner can do this."
 
 
 def test_take_is_refused_when_the_taken_script_needs_what_the_content_no_longer_has(

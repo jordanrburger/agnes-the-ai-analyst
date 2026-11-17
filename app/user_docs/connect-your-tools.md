@@ -173,7 +173,10 @@ Google account, connect yours once. See
   callback to `mcp.oauth_redirect_uri_allowlist` in
   [Instance settings](/admin/server-config). This setting replaces the built-in
   list, so the admin should keep every callback the instance still needs.
-  Loopback callbacks are always allowed.
+  Loopback callbacks are always allowed. A Microsoft 365 Copilot connector
+  signs in through `https://teams.microsoft.com/api/platform/v1.0/oAuthRedirect`.
+  The server log names the refused callback in a `MCP OAuth /register refused`
+  line.
 - **The first question fails right after you sign in.** Wait a few seconds
   and ask again. The connection sometimes needs a moment to settle.
 - **Claude Code doesn't show the server.** Fully quit and restart Claude
