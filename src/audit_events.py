@@ -3248,6 +3248,22 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A user turned offers of open knowledge questions in chat on or off for themselves.",
     ),
+    "memory.question_ask_answered": AuditEvent(
+        "memory.question_ask_answered",
+        "mutation",
+        "A person answered an open knowledge question they were asked; any look-alikes they marked were merged "
+        "first and the answer was recorded as a memory signal for review.",
+    ),
+    "memory.question_ask_passed": AuditEvent(
+        "memory.question_ask_passed",
+        "mutation",
+        "A person said they were not the one to answer an open knowledge question they were asked.",
+    ),
+    "memory.question_ask_dismissed": AuditEvent(
+        "memory.question_ask_dismissed",
+        "mutation",
+        "A person dismissed an open knowledge question they were asked.",
+    ),
     "memory.open_question_dismissed": AuditEvent(
         "memory.open_question_dismissed",
         "mutation",

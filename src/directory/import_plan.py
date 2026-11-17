@@ -331,8 +331,9 @@ def _notices(
             {
                 "code": AGENT_OWNER_REMOVED,
                 "message": (
-                    f"{len(owners)} removed people own agents ({sum(owners.values())} in all). "
-                    "Transfer them or let their backups take over."
+                    f"{len(owners)} removed {'person owns' if len(owners) == 1 else 'people own'} "
+                    f"{'an agent' if sum(owners.values()) == 1 else 'agents'} ({sum(owners.values())} in all). "
+                    f"Transfer {'it' if sum(owners.values()) == 1 else 'them'} or let their backups take over."
                 ),
                 "detail": {"count": len(owners), "emails": _capped(owners)},
             }
@@ -343,7 +344,11 @@ def _notices(
         found.append(
             {
                 "code": MANAGER_UNKNOWN,
-                "message": f"{len(unknown)} managers named in the file are not in the directory and have no account.",
+                "message": (
+                    f"{len(unknown)} {'manager' if len(unknown) == 1 else 'managers'} named in the file "
+                    f"{'is' if len(unknown) == 1 else 'are'} not in the directory and "
+                    f"{'has' if len(unknown) == 1 else 'have'} no account."
+                ),
                 "detail": {"count": len(unknown), "emails": _capped(unknown)},
             }
         )
@@ -351,7 +356,10 @@ def _notices(
         found.append(
             {
                 "code": "duplicate_rows",
-                "message": f"{len(duplicates)} people appear more than once in the file; the last row of each is used.",
+                "message": (
+                    f"{len(duplicates)} {'person appears' if len(duplicates) == 1 else 'people appear'} "
+                    "more than once in the file; the last row of each is used."
+                ),
                 "detail": {"count": len(duplicates), "emails": _capped(duplicates)},
             }
         )

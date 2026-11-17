@@ -17,7 +17,7 @@ import time
 
 import pytest
 
-from src.artifacts.designs import BundleError, DesignLimits, validate_bundle
+from src.artifacts.designs import EXTERNAL_FONT_MESSAGE, BundleError, DesignLimits, validate_bundle
 
 TOKENS = {
     "color": {
@@ -63,7 +63,7 @@ def good():
         ],
         "charts": {"library": "chart.js", "notes": "Bars first."},
         "diagrams": {"library": "mermaid"},
-        "fonts": [{"href": "https://fonts.googleapis.com/css2?family=Inter&display=swap"}],
+        "fonts": [{"href": "/_static/fonts/fonts.css"}],
     }
 
 
@@ -82,8 +82,6 @@ def limits():
         max_guidance_bytes=256 * 1024,
         max_palette=12,
         max_description_chars=500,
-        max_font_links=4,
-        font_hosts=("fonts.googleapis.com",),
     )
 
 
@@ -187,48 +185,24 @@ def test_charts_diagrams_fonts(limits):
     raw = good()
     raw["diagrams"] = {"library": "plantuml"}
     assert _err(raw, limits)[0]["path"] == "/bundle/diagrams/library"
-    raw = good()
-    raw["fonts"] = [{"href": "https://evil.example/x.css"}]
-    assert _err(raw, limits) == [
-        {"path": "/bundle/fonts/0/href", "message": "host must be one of fonts.googleapis.com"}
-    ]
-    raw = good()
-    raw["fonts"] = [{"href": "http://fonts.googleapis.com/css2"}]
-    assert "https" in _err(raw, limits)[0]["message"]
-    small = dataclasses.replace(limits, max_font_links=0)
-    assert _err(good(), small)[0]["path"] == "/bundle/fonts"
 
 
-def test_bundled_fonts_stylesheet_bypasses_the_font_hosts_allowlist(limits):
-    """``/_static/fonts/fonts.css`` is Agnes's own byte on the reader host,
-    not a third-party font provider -- it validates even though it is
-    neither ``https`` nor a ``font_hosts`` member."""
+def test_only_the_bundled_font_stylesheet_is_accepted(limits):
     raw = good()
     raw["fonts"] = [{"href": "/_static/fonts/fonts.css"}]
     out, _warnings = validate_bundle(raw, limits=limits)
     assert out["fonts"] == [{"href": "/_static/fonts/fonts.css"}]
 
-
-def test_an_external_font_href_validates_but_warns_and_is_never_emitted(limits):
-    import copy
-
-    from src.artifacts.designkit import _font_links
-
-    v1 = "https://fonts.googleapis.com/css?family=Inter|Comic+Neue"
-    bare = "https://fonts.googleapis.com/css2"
-    raw = good()
-    raw["tokens"] = copy.deepcopy(TOKENS)
-    raw["tokens"]["font"]["display"] = {"$value": ["Comic Neue", "cursive"]}
-    raw["roles"]["font_heading"] = "{font.display}"
-    raw["fonts"] = [{"href": "/_static/fonts/fonts.css"}, {"href": v1}, {"href": bare}]
-    out, warnings = validate_bundle(raw, limits=limits)
-    assert out["fonts"] == raw["fonts"]
-    for index in (1, 2):
-        message = next(w["message"] for w in warnings if w["path"] == f"/bundle/fonts/{index}/href")
-        assert "the heading font Comic Neue is not bundled" in message
-        assert "the body font Inter is bundled" in message
-        assert "Markdown pages fall back to Inter" in message
-    assert _font_links(out) == '<link rel="stylesheet" href="/_static/fonts/fonts.css">'
+    for href in (
+        "https://fonts.googleapis.com/css2?family=Inter&display=swap",
+        "http://fonts.googleapis.com/css2",
+        "https://evil.example/x.css",
+        "//fonts.googleapis.com/css2",
+        "/_static/fonts/../x.css",
+    ):
+        raw = good()
+        raw["fonts"] = [{"href": "/_static/fonts/fonts.css"}, {"href": href}]
+        assert _err(raw, limits) == [{"path": "/bundle/fonts/1/href", "message": EXTERNAL_FONT_MESSAGE}]
 
 
 def test_whole_bundle_size_limit(limits):
