@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - Everything sits under the existing `people` rollout switch; no new switch, no migration.
-- No comments in code (rule 2); one `changelog.d/` fragment; user docs, GLOSSARY "Needs fixing" and D81 in the same PR.
+- No comments in code (rule 2); one `changelog.d/` fragment; user docs, GLOSSARY "Needs fixing" and D82 in the same PR.
 - Lens names on the wire: `my_unit`, `leads`, `agents`, `needs_fixing`. UI words: Everyone, My unit, Leads, Agents, Needs fixing. Tabs: Org chart, List.
 - `REVEAL_PAGE = 200`. Unit paths use ` / ` between levels, exactly as `GET /api/directory/people?unit=`.
 - `needs_fixing` is allowed only when `app.auth.access.is_admin_session(user)` is true (admin rights active), not `sees_private_agents`.
@@ -24,7 +24,7 @@
 
 ## Review Focus
 
-1. A viewer who may not see an agent: `highlight_below` and `highlight_total` for `agents` must not count it (D79). Test in Task 1.
+1. A viewer who may not see an agent: `highlight_below` and `highlight_total` for `agents` must not count it (D80). Test in Task 1.
 2. Someone whose manager is in `people.hidden_groups`: not a Needs fixing match, and no hidden person in any count. Test in Task 1.
 3. `my_unit` count on the chart equals the list's `view_counts.my_unit` for the same caller and data. Test in Task 1.
 4. An old link (`view=units&unit=Finance`, `layout=focus`, `show=agents`, `agents=true`) lands on the right tab with the right state instead of a 404 or an empty page. Test in Task 4.
@@ -172,11 +172,11 @@
 ### Task 7: Docs, glossary, decision, changelog
 
 **Files:**
-- Modify: `app/user_docs/people.md`, `docs/people.md` (if it describes the page), `GLOSSARY.md` ("Needs fixing"), `.claude/rules/frontend-decisions.md` (D81, superseding D77's tabs and D80's focus view), `web/src/patterns/views-tabs-guard.test.ts` (People entry points at D81)
+- Modify: `app/user_docs/people.md`, `docs/people.md` (if it describes the page), `GLOSSARY.md` ("Needs fixing"), `.claude/rules/frontend-decisions.md` (D82, superseding D78's tabs and D81's focus view), `web/src/patterns/views-tabs-guard.test.ts` (People entry points at D82)
 - Create: `changelog.d/teag-1705-people-page-rework.md`
 
 - [ ] **Step 1:** Rewrite the People user doc for two tabs, the views, Unit, lenses with Show where, the person panel and export; keep the "never changes who may reach what" sentence.
-- [ ] **Step 2:** Add GLOSSARY **Needs fixing** (directory problems an admin can fix: manager not listed, loop, deactivated, not reported, alone at the top, agent with no accountable person; _Avoid_: needs attention, needs you) and D81.
+- [ ] **Step 2:** Add GLOSSARY **Needs fixing** (directory problems an admin can fix: manager not listed, loop, deactivated, not reported, alone at the top, agent with no accountable person; _Avoid_: needs attention, needs you) and D82.
 - [ ] **Step 3: Run** `.venv/bin/pytest tests/test_changelog_integrity.py -q`, `python3 scripts/verify_syncmap.py`, `pnpm --dir web test -- views-tabs-guard` — Expected: PASS.
 - [ ] **Step 4: Commit** — `docs(people): two tabs, lenses, person panel`.
 

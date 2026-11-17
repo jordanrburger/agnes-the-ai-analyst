@@ -25,6 +25,7 @@ class UserPreference(Base):
     recent_opens_retention_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
     recent_opens_cleared_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     google_chat_notifications: Mapped[bool] = mapped_column(Boolean, server_default=sql_text("true"), nullable=False)
+    question_offers: Mapped[bool] = mapped_column(Boolean, server_default=sql_text("true"), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=sql_text("CURRENT_TIMESTAMP"), nullable=False
     )

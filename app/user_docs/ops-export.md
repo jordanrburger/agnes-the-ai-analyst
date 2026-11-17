@@ -46,9 +46,9 @@ your work, see [Privacy and your data](/documentation/privacy-and-your-data).
 - **Graph search outcome**, one row per day for the last 90 days: how many searches ran,
   how many found nothing, the median and the 95th percentile of the number of results,
   and the number of people who searched, as a count. It covers searches made through the
-  web app, the CLI and the REST API, and only those that recorded their result count (since
-  about 2 November 2026); searches made by an AI client over MCP are not in it. No query
-  text and no filter.
+  web app, the CLI, the REST API and an AI client over MCP, and only those that recorded
+  their result count (since about 2 November 2026 for the first three, since the release
+  that added MCP recording for the last). No query text and no filter.
 - **Product events**, only while `ops_export.include_product_events` is on (it is off
   unless the operator's provisioning turned it on), product events are on and no receiver endpoint is
   set: one row per event, with its time, name, client, tool name, outcome and the

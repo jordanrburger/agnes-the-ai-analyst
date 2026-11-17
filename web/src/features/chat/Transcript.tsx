@@ -29,8 +29,10 @@ import { useStickToBottom } from './useStickToBottom'
 import { waitingOn } from './waitingOn'
 import type { ScheduleProposalsClient } from '../schedule-proposals/api'
 import type { SettingsChangesClient } from '../settings-changes/api'
+import type { ConversationalAgentsClient } from '../conversational-agents/api'
 import type { ChatConnectionsClient } from '../chat-connections/api'
 import { UserMessage, type Viewer } from './UserMessage'
+import { PICKED_PREFIX } from '../chat-connections/pickedCards'
 
 const OLDER_TRIGGER_PX = 160
 const OVERFLOW_SLACK_PX = 40
@@ -55,6 +57,7 @@ export interface TranscriptProps {
   artifactCards: ArtifactCards | null
   scheduleProposals?: ScheduleProposalsClient
   settingsChanges?: SettingsChangesClient
+  conversationalAgents?: ConversationalAgentsClient
   chatConnections?: ChatConnectionsClient
   fileChips: FileChipsContext | null
   citations: Citations | null
@@ -81,7 +84,12 @@ const isAnswering = (state: TranscriptState) => {
 const lastIndexOf = (items: readonly TranscriptItem[], role: 'user' | 'assistant') => {
   for (let i = items.length - 1; i >= 0; i -= 1) {
     const item = items[i]
-    if (item?.kind === 'message' && item.message.role === role) return i
+    if (
+      item?.kind === 'message' &&
+      item.message.role === role &&
+      !item.message.id.startsWith(PICKED_PREFIX)
+    )
+      return i
   }
   return -1
 }
@@ -122,6 +130,7 @@ export const Transcript = ({
   artifactCards,
   scheduleProposals,
   settingsChanges,
+  conversationalAgents,
   chatConnections,
   fileChips,
   citations,
@@ -296,6 +305,7 @@ export const Transcript = ({
           artifactCards={artifactCards ?? undefined}
           scheduleProposals={scheduleProposals}
           settingsChanges={settingsChanges}
+          conversationalAgents={conversationalAgents}
           chatConnections={chatConnections}
           fileChips={fileChips ?? undefined}
           citations={citations ?? undefined}

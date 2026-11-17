@@ -28,7 +28,7 @@ LEDGER_NAME = "facets-store"
 QUIET_PERIOD = timedelta(minutes=30)
 _FAILED_PREFIX = "failed:"
 _TEXT_MARK = "#t"
-_COUNTERS = ("scanned", "processed", "skipped", "capped", "errors", "items_extracted")
+_COUNTERS = ("scanned", "processed", "skipped", "skipped_unchanged", "capped", "errors", "items_extracted")
 _LOGGING_OFF_PLACEHOLDERS = frozenset({"<REDACTED>", "[REDACTED]"})
 _CLAIMED_BY_CLIENT = "client"
 
@@ -75,7 +75,7 @@ def _renders_as(session: Mapping[str, Any], text: str, version: int) -> bool:
 
 def _analyse_store(
     processor: FacetsProcessor, session: Mapping[str, Any], store: Any, fingerprint: str
-) -> tuple[ProcessorResult, str]:
+) -> tuple[ProcessorResult, str, bool]:
     record = record_from_store(session, store.events(session["id"]))
     text = rendered_prompt_hash(
         record,
@@ -102,8 +102,8 @@ def _analyse_store(
                 total_cost=record.total_cost,
                 expected_extracted_at=stored["extracted_at"],
             )
-        return ProcessorResult(items_count=0, free=True), analysed_as
-    return processor.analyse(record, force=True, capture_memory=feeds_memory(session)), analysed_as
+        return ProcessorResult(items_count=0, free=True), analysed_as, True
+    return processor.analyse(record, force=True, capture_memory=feeds_memory(session)), analysed_as, False
 
 
 def feeds_memory(session: Mapping[str, Any]) -> bool:
@@ -111,7 +111,7 @@ def feeds_memory(session: Mapping[str, Any]) -> bool:
 
 
 def _empty_stats() -> dict[str, Any]:
-    return {**dict.fromkeys(_COUNTERS, 0), "errors_detail": []}
+    return {**dict.fromkeys(_COUNTERS, 0), "last_skip_at": None, "errors_detail": []}
 
 
 def run_store_sessions(
@@ -145,13 +145,14 @@ def run_store_sessions(
         owner = users.get_by_id(session["owner_user_id"])
         username = owner["email"] if owner else session["owner_user_id"]
         charged = not is_system_identity(owner)
+        unchanged = False
         if not charged:
             result = ProcessorResult(items_count=0, free=True)
         else:
             attempts += 1
             token = TICK_DEADLINE.set(deadline)
             try:
-                result, fingerprint = _analyse_store(processor, session, store, fingerprint)
+                result, fingerprint, unchanged = _analyse_store(processor, session, store, fingerprint)
             except Exception as exc:
                 logger.exception("facets: store session %s failed, leaving it for the next tick", session["id"])
                 stats["errors"] += 1
@@ -175,6 +176,9 @@ def run_store_sessions(
             file_hash=fingerprint,
             version=processor.version,
         )
+        if unchanged:
+            stats["skipped_unchanged"] += 1
+            stats["last_skip_at"] = datetime.now(UTC).isoformat()
         if result.free:
             attempts -= int(charged)
             stats["skipped"] += 1
@@ -233,5 +237,8 @@ def run_facets_tick(
     for counter in _COUNTERS:
         combined[counter] = file_stats.get(counter, 0) + store_stats[counter]
     combined["errors_detail"] = [*file_stats.get("errors_detail", []), *store_stats["errors_detail"]]
-    combined["store"] = {counter: store_stats[counter] for counter in _COUNTERS}
+    combined["store"] = {
+        **{counter: store_stats[counter] for counter in _COUNTERS},
+        "last_skip_at": store_stats["last_skip_at"],
+    }
     return combined

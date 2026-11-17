@@ -170,6 +170,7 @@ def _resolve_principal(principal: Any) -> ResolvedActor:
         AgentPrincipal,
         ChannelPrincipal,
         DataAppViewerPrincipal,
+        MonitoringPrincipal,
         SessionPrincipal,
     )
 
@@ -191,6 +192,11 @@ def _resolve_principal(principal: Any) -> ResolvedActor:
     elif isinstance(principal, ChannelPrincipal):
         agent_slug = _agent_slug(principal.agent_id)
         email = _email_of_user(principal.actor_user_id)
+    elif isinstance(principal, MonitoringPrincipal):
+        agent_slug = _agent_slug(principal.agent_id)
+        email = principal.personal_email
+        if not email and principal.personal_user_id:
+            email = _email_of_user(principal.personal_user_id)
     person_id, domain = _person_ref(email)
     return ResolvedActor("agent", person_id, domain, agent_slug)
 
@@ -362,6 +368,7 @@ def record_agent_run(row: Mapping[str, Any], *, conn: Any) -> str | None:
         if not enabled():
             return None
         trigger_kind = row.get("trigger_kind")
+        client_kind: str | None
         if trigger_kind == "chat":
             client_kind = _chat_surface_client_kind(row.get("session_id"))
         else:

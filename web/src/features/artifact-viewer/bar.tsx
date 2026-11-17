@@ -13,7 +13,6 @@ import {
 } from '../../patterns'
 import type { ReactNode } from 'react'
 import type { ArtifactView, VersionRow, ViewerContext } from './api'
-import { stayOnReader } from './arrival'
 import { sheetEditorPath } from '../artifact-sheet/api'
 
 export function at(level: string | undefined, required: 'contribute' | 'manage' | 'owner') {
@@ -428,11 +427,6 @@ export function viewerMenu(
       })
     const more: OverflowMenuItem[] = []
     if (artifact.review_url && !hides.has('comment')) {
-      more.push({
-        label: 'Open review page',
-        href: stayOnReader(artifact.review_url),
-        external: true,
-      })
       more.push({
         label: 'Copy review link',
         onSelect: () => on.copy(artifact.review_url!, 'Review link'),

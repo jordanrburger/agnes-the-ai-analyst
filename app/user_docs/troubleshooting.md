@@ -285,6 +285,14 @@ typed, or **Discard** to close it without saving. Cancel and Save never ask. If 
 close or reload the browser tab while such a dialog holds what you typed, the
 browser asks the same question. Your admin turns this on for the whole instance.
 
+## A message says {{ brand }} has been updated
+
+{{ brand }} was upgraded while your browser tab was open, and the tab is still
+running the previous version. Choose **Reload** to switch to the new one. Until
+you do, parts of the page can misbehave, for example a message you send in a chat
+can show twice. If a dialog still holds something you typed, the browser asks
+before it reloads. Your admin turns this message on for the whole instance.
+
 ## Asking an admin
 
 Some things only an admin can change, including access to data, chat,

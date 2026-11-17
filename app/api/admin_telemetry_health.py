@@ -139,6 +139,7 @@ class HealthFreshness(BaseModel):
 
 class RequiredGroup(BaseModel):
     name: str
+    label: str | None = None
     found: bool
     members: int
 
@@ -173,6 +174,8 @@ class UnassignedIdentity(BaseModel):
     value: str
     last_seen_at: datetime
     sessions: int
+    hint_user_email: str | None = None
+    hint_agnes_user: str | None = None
 
 
 class SessionsWithoutAccount(BaseModel):

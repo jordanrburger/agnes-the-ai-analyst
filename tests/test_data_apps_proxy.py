@@ -679,6 +679,7 @@ def test_sleeping_app_wake_fires_exactly_once_under_repeat_requests(client_grant
     """Second request lands while state is already 'deploying' (the wake
     lease + state flip from the first request) — must not fire a second
     redeploy."""
+    fake_runner._status = {"container": "running", "ready": False}
     r1 = client_granted.get("/apps/s/", headers={"accept": "application/json"})
     assert r1.status_code == 503
     r2 = client_granted.get("/apps/s/", headers={"accept": "application/json"})
@@ -955,6 +956,22 @@ def test_readiness_flips_deploying_to_running(client_granted, fake_runner):
     assert r.status_code == 200
     assert r.json() == {"state": "running", "ready": True}
     assert data_apps_repo().get_by_slug("dep")["state"] == "running"
+
+
+def test_deploying_app_is_served_once_the_runner_reports_ready(client_granted, fake_runner, respx_upstream):
+    from src.repositories import data_apps_repo
+
+    _create_app_row(slug="s", state="deploying")
+    fake_runner._status = {"container": "running", "ready": True}
+
+    r = client_granted.post(
+        "/apps/s/mcp",
+        headers={"accept": "application/json, text/event-stream"},
+        json={"jsonrpc": "2.0", "id": 1, "method": "initialize"},
+    )
+    assert r.status_code == 200, r.text
+    assert r.text == "hello from app"
+    assert data_apps_repo().get_by_slug("s")["state"] == "running"
 
 
 def test_readiness_stays_deploying_when_not_ready(client_granted, fake_runner):

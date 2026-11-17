@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { Button } from '@keboola/design'
+import { ListRow } from './ListRow'
 import {
   MetricTile,
   MetricTileAdd,
@@ -171,5 +172,17 @@ export const UnpinnableWithFix: Story = {
         </Button>
       ),
     },
+  },
+}
+
+export const WithMonitoringSnapshot: Story = {
+  args: {
+    after: (
+      <ListRow
+        title="Finance · Shared assessment"
+        sub="Monitoring snapshot €1.30M · Assessed earlier today. Costs need attention."
+        onClick={() => undefined}
+      />
+    ),
   },
 }
