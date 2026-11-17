@@ -153,9 +153,9 @@ describe('Recently opened', () => {
   it('has no tab and loads no history while the switch is off', async () => {
     mount(false, '/artifacts?view=recent')
     const nav = await views()
-    expect(within(nav).queryByRole('link', { name: /Recently opened/ })).not.toBeInTheDocument()
+    expect(within(nav).queryByRole('link', { name: /^Recent\b/ })).not.toBeInTheDocument()
     await waitFor(() =>
-      expect(within(nav).getByRole('link', { current: 'page' })).toHaveTextContent('All I can see'),
+      expect(within(nav).getByRole('link', { current: 'page' })).toHaveTextContent(/^All(?! on)/),
     )
     expect(historyReads()).toBe(0)
   })
@@ -200,7 +200,7 @@ describe('Recently opened', () => {
   it('Clear history asks first, then deletes the history and reads it again', async () => {
     const user = userEvent.setup()
     mount(true)
-    await user.click(within(await views()).getByRole('link', { name: /Recently opened/ }))
+    await user.click(within(await views()).getByRole('link', { name: /^Recent\b/ }))
     await screen.findByText('Pricing review')
     const before = historyReads()
     const dialog = await startClear(user)

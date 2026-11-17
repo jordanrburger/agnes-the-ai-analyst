@@ -70,11 +70,11 @@ export type FiltersSearch = {
 } & Partial<Record<FacetKey, string>>
 
 export const PLACE_TITLES: Record<Place, string> = {
-  all: 'All I can see',
-  mine: 'My work',
-  shared: 'Sent to me',
+  all: 'All',
+  mine: 'Mine',
+  shared: 'Shared with me',
   watching: 'Watching',
-  recent: 'Recently opened',
+  recent: 'Recent',
   trash: 'Trash',
   instance: 'All on instance',
   systems: 'Systems',

@@ -370,7 +370,7 @@ def test_a_reader_gets_the_ask_button_but_no_chat_block(web_client, viewer_heade
 
 
 # ---------------------------------------------------------------------------
-# /artifacts — Watch from the list ("Shared with me", "All I can see")
+# /artifacts — Watch from the list ("Shared with me", "All")
 # ---------------------------------------------------------------------------
 
 
