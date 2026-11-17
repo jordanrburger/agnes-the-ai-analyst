@@ -2704,8 +2704,6 @@ studio:
 #     max_guidance_bytes: 262144
 #     max_palette: 12
 #     max_description_chars: 500
-#     max_font_links: 4
-#     font_hosts: [fonts.googleapis.com]
 
 
 # --- SharePoint Graph change-notification SUBSCRIPTIONS ---------------------

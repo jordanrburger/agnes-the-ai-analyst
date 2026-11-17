@@ -102707,6 +102707,18 @@
             },
             "title": "Questions",
             "type": "array"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How many groups match before `limit` is applied. Set on `GET /api/memory/open-questions`.",
+            "title": "Total"
           }
         },
         "required": [
@@ -102808,6 +102820,12 @@
                 "type": "null"
               }
             ]
+          },
+          "domain_confident": {
+            "default": false,
+            "description": "True when the suggested domain clears the confidence bar: it comes from source gaps in the same conversations whose domain a person set, or the wording covers at least `corporate_memory_v2.question_domain_coverage` of a domain's words and scores `question_domain_margin` times the runner-up. While question routing is on (`memory_question_routing`), such a domain reaches its curators without an admin confirming it, until one of them says Not me to the question.",
+            "title": "Domain Confident",
+            "type": "boolean"
           },
           "domain_suggested": {
             "default": false,
@@ -109311,6 +109329,17 @@
             "title": "Proposals Open",
             "type": "integer"
           },
+          "question_asks": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QuestionAsksHealthOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Asks to the person most likely to know an open question, over the last 7 days whatever `days` is. Null while `memory_question_routing` is off."
+          },
           "question_offers": {
             "anyOf": [
               {
@@ -113651,6 +113680,217 @@
           }
         },
         "title": "QuestionAnswerBody",
+        "type": "object"
+      },
+      "QuestionAskAnswerIn": {
+        "additionalProperties": false,
+        "properties": {
+          "answer": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Answer",
+            "type": "string"
+          },
+          "merge_question_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Merge Question Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "answer"
+        ],
+        "title": "QuestionAskAnswerIn",
+        "type": "object"
+      },
+      "QuestionAskDismissIn": {
+        "additionalProperties": false,
+        "properties": {
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "title": "QuestionAskDismissIn",
+        "type": "object"
+      },
+      "QuestionAskListResponse": {
+        "properties": {
+          "asks": {
+            "items": {
+              "$ref": "#/components/schemas/QuestionAskOut"
+            },
+            "title": "Asks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "asks"
+        ],
+        "title": "QuestionAskListResponse",
+        "type": "object"
+      },
+      "QuestionAskLookalikeOut": {
+        "properties": {
+          "question_id": {
+            "title": "Question Id",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "question_id",
+          "subject"
+        ],
+        "title": "QuestionAskLookalikeOut",
+        "type": "object"
+      },
+      "QuestionAskOut": {
+        "properties": {
+          "ask_id": {
+            "title": "Ask Id",
+            "type": "string"
+          },
+          "asked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asked At"
+          },
+          "distinct_users": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How many people asked the question; empty once settled.",
+            "title": "Distinct Users"
+          },
+          "lookalikes": {
+            "description": "Other open questions worded alike. Name the ones that are the same question in `merge_question_ids` when you answer and they are merged first, so one answer closes them all.",
+            "items": {
+              "$ref": "#/components/schemas/QuestionAskLookalikeOut"
+            },
+            "title": "Lookalikes",
+            "type": "array"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "enum": [
+                  "answered",
+                  "not_me",
+                  "dismissed",
+                  "expired"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Empty while the ask waits for you.",
+            "title": "Outcome"
+          },
+          "outcome_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome At"
+          },
+          "question_id": {
+            "title": "Question Id",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why you were asked: `metric_owner`, `teacher` (you taught or corrected the assistant on the same Conversation Topic), `curator` or `admin`.",
+            "title": "Reason"
+          },
+          "subject": {
+            "description": "The question as people asked it.",
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ask_id",
+          "question_id",
+          "subject",
+          "asked_at",
+          "outcome_at"
+        ],
+        "title": "QuestionAskOut",
+        "type": "object"
+      },
+      "QuestionAsksHealthOut": {
+        "properties": {
+          "answered": {
+            "default": 0,
+            "description": "Inbox asks answered in the last 7 days, whenever they were made.",
+            "title": "Answered",
+            "type": "integer"
+          },
+          "asked": {
+            "default": 0,
+            "description": "Inbox asks made in the last 7 days.",
+            "title": "Asked",
+            "type": "integer"
+          },
+          "dismissed": {
+            "default": 0,
+            "description": "Inbox asks dismissed in the last 7 days.",
+            "title": "Dismissed",
+            "type": "integer"
+          },
+          "expired": {
+            "default": 0,
+            "description": "Inbox asks closed in the last 7 days without an answer from the person asked: left for 7 days, or settled by someone else first.",
+            "title": "Expired",
+            "type": "integer"
+          },
+          "not_me": {
+            "default": 0,
+            "description": "Inbox asks passed on with Not me in the last 7 days.",
+            "title": "Not Me",
+            "type": "integer"
+          }
+        },
+        "title": "QuestionAsksHealthOut",
         "type": "object"
       },
       "QuestionListOut": {
@@ -228451,7 +228691,7 @@
     },
     "/api/chat/skills": {
       "get": {
-        "description": "Server-normalized skills + commands catalog for the composer's slash menu.\n\n``{\"skills\": [{name, description, source}], \"commands\": [{name, description}]}``.\n\nTwo sources are merged server-side (see ``app.chat.skills_catalog`` for the\nfull rationale): skills shipped in the bundled chat workspace template\n(``source=\"bundled\"``) and the caller's RBAC-filtered marketplace/store\nplugin skills (``source=\"marketplace\"``) \u2014 the same set that is materialized\ninto the session's project scope, by ``app/chat/workdir.py`` (docker)\nor by the workspace archive ``app/api/kai.py`` serves (kai-agent). **Shadowing**: when a skill name is\npresent in both sources, the marketplace entry wins (it is the more\nuser-specific grant). Either source failing to list degrades non-fatally \u2014\na warning is logged and the other source's skills still come back.\n\nThe marketplace source is offered only when something actually delivers it\n(``chat.bootstrap_marketplace``; ``marketplace_delivery`` resolves the\nmechanism per provider). With the flag off, those rows are omitted rather\nthan advertised \u2014 a menu entry the agent has never been given resolves to\n\"Unknown command\" when the user picks it.\n\nNames are bare ``/<skill-name>`` tokens on every delivery path, never\n``<plugin>:<skill>`` \u2014 verified against the sandboxed CLI's own command\nlist, see the ``app.chat.skills_catalog`` module docstring.\n\n``commands`` carries the slash commands the caller's stack plugins ship\n(``commands/*.md``). Their token, unlike a skill's, depends on how the\nplugin was delivered \u2014 ``/<plugin>:<command>`` where Agnes installed a real\nplugin (docker), ``/<command>`` where it could only flatten the plugin\ninto project files (kai-agent). ``list_marketplace_commands`` documents the\nCLI handshake that table was verified against. Plugin AGENTS are delivered\nbut deliberately not listed: they are dispatched by the Task tool, not by a\nslash command.",
+        "description": "Server-normalized skills + commands catalog for the composer's slash menu.\n\n``{\"skills\": [{name, description, source}], \"commands\": [{name, description}]}``.\n\nTwo sources are merged server-side (see ``app.chat.skills_catalog`` for the\nfull rationale): skills shipped in the bundled chat workspace template\n(``source=\"bundled\"``) and the caller's RBAC-filtered marketplace/store\nplugin skills (``source=\"marketplace\"``) \u2014 the same set that is materialized\ninto the session's project scope, by ``app/chat/workdir.py`` (docker)\nor by the workspace archive ``app/api/kai.py`` serves (kai-agent). **Shadowing**: when a skill name is\npresent in both sources, the marketplace entry wins (it is the more\nuser-specific grant). Either source failing to list degrades non-fatally \u2014\na warning is logged and the other source's skills still come back.\n\nThe marketplace source is offered only when something actually delivers it\n(``chat.bootstrap_marketplace``; ``marketplace_delivery`` resolves the\nmechanism per provider). With the flag off, those rows are omitted rather\nthan advertised \u2014 a menu entry the agent has never been given resolves to\n\"Unknown command\" when the user picks it.\n\nNames are bare ``/<skill-name>`` tokens on every delivery path, never\n``<plugin>:<skill>`` \u2014 verified against the sandboxed CLI's own command\nlist, see the ``app.chat.skills_catalog`` module docstring.\n\n``commands`` carries the slash commands the caller's stack plugins ship\n(``commands/*.md``). Their token, unlike a skill's, depends on how the\nplugin was delivered \u2014 ``/<plugin>:<command>`` where Agnes installed a real\nplugin (docker), ``/<command>`` where it could only flatten the plugin\ninto project files (kai-agent), and none at all on the Copilot engine, which\nloads a plugin's skills only. ``list_marketplace_commands`` documents the\nCLI handshake that table was verified against. Plugin AGENTS are delivered\nbut deliberately not listed: they are dispatched by the Task tool, not by a\nslash command.",
         "operationId": "list_skills_api_chat_skills_get",
         "parameters": [
           {
@@ -255006,7 +255246,7 @@
     },
     "/api/memory/curated-questions": {
       "get": {
-        "description": "The open knowledge questions in the domains you curate, for reading: an admin who may read conversation\ntranscripts sees every question that has a domain, any other caller only the domains their curation grants name\n(curators already read their domains' conversation evidence). Same rows as `GET /api/memory/open-questions` without the conversations they came from (`samples` is\nempty) and without merge suggestions; answering, dismissing and every other change stay admin-only. A question\nwith no domain set by an admin is not listed (a suggested domain does not count), and while curator routing is\non an entry that is not a question is left out. Needs curator review tools on (`404 not_found` otherwise) and a curation grant\n(`403 not_a_curator`).",
+        "description": "The open knowledge questions in the domains you curate, for reading: an admin who may read conversation\ntranscripts sees every question that has a domain, any other caller only the domains their curation grants name\n(curators already read their domains' conversation evidence). Same rows as `GET /api/memory/open-questions` without the conversations they came from (`samples` is\nempty) and without merge suggestions; answering, dismissing and every other change stay admin-only. A question\nwith no domain set by an admin is not listed (a suggested domain does not count unless question asks are on and\nit clears the confidence bar, `domain_confident`), and while curator routing is\non an entry that is not a question is left out. Needs curator review tools on (`404 not_found` otherwise) and a curation grant\n(`403 not_a_curator`).",
         "operationId": "list_curated_open_questions_api_memory_curated_questions_get",
         "parameters": [
           {
@@ -255675,7 +255915,7 @@
     },
     "/api/memory/open-questions": {
       "get": {
-        "description": "Open knowledge questions: what people needed the organisation to have decided, and it had not.\n\nOne row per group of paraphrased questions, most people first. A question gathers the `knowledge_missing`\nmemory signals whose wording matches once case and spacing are ignored; questions join one group when their\nconversations share a dominant Conversation Topic and their wording overlaps, or when an admin merged them, and\nleave it when an admin splits one out. `wordings` lists every question in the group with its own counts; the\ngroup's `signals`, `distinct_users` and `conversations` count them together, and `question_id` and `subject`\nare the most-asked wording's. Answering, dismissing or deciding a group closes every question in it, and a\nlater paraphrase joins the closed group. A closed group is open again (`reopened`) when a conversation no\ndecision considered asks one of its questions after the decision. `domain` is the group's owning domain with\nthe people who hold decision rights on it. On an open group, `suggested_merges` names the other open groups\nworded alike that were not grouped, also across Conversation Topics (sharing at least two content words\nand 60% of the shorter wording's, and neither negated where the other is not), at most six, closest\nfirst, for an admin to merge; nothing is merged until they do. While curator routing is on\n(`memory_curator_routing`), groups sort by distinct people, then conversations, then the longest waiting;\n`suggested_merges` names every other open group in the same cluster of alike wordings; a group with no domain\nset gets a suggested one (`domain_suggested`); `is_question` is false for an entry that states something is\nmissing rather than asks; and `linked_gaps` names the open source gaps that would answer it. Pass\n`include_decided=true` to list answered, dismissed and decided groups too. A decided group names the company decision that answered it (`decision_id`, `decision_title`).\nAdmin only.",
+        "description": "Open knowledge questions: what people needed the organisation to have decided, and it had not.\n\nOne row per group of paraphrased questions, most people first. A question gathers the `knowledge_missing`\nmemory signals whose wording matches once case and spacing are ignored; questions join one group when their\nconversations share a dominant Conversation Topic and their wording overlaps, or when an admin merged them, and\nleave it when an admin splits one out. `wordings` lists every question in the group with its own counts; the\ngroup's `signals`, `distinct_users` and `conversations` count them together, and `question_id` and `subject`\nare the most-asked wording's. Answering, dismissing or deciding a group closes every question in it, and a\nlater paraphrase joins the closed group. A closed group is open again (`reopened`) when a conversation no\ndecision considered asks one of its questions after the decision. `domain` is the group's owning domain with\nthe people who hold decision rights on it. On an open group, `suggested_merges` names the other open groups\nworded alike that were not grouped, also across Conversation Topics (sharing at least two content words\nand 60% of the shorter wording's, and neither negated where the other is not), at most six, closest\nfirst, for an admin to merge; nothing is merged until they do. While curator routing is on\n(`memory_curator_routing`), groups sort by distinct people, then conversations, then the longest waiting;\n`suggested_merges` names every other open group in the same cluster of alike wordings; a group with no domain\nset gets a suggested one (`domain_suggested`); `is_question` is false for an entry that states something is\nmissing rather than asks; and `linked_gaps` names the open source gaps that would answer it. Pass\n`include_decided=true` to list answered, dismissed and decided groups too. `total` counts every matching group\nbefore `limit`, so a caller can tell a full page from the whole list. A decided group names the company decision that answered it (`decision_id`, `decision_title`).\nAdmin only.",
         "operationId": "list_memory_open_questions_api_memory_open_questions_get",
         "parameters": [
           {
@@ -257265,6 +257505,342 @@
           }
         },
         "summary": "Edit Memory Proposal Statement",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/question-asks": {
+      "get": {
+        "description": "The open knowledge questions you were asked because you may know the answer, waiting for you, newest\nfirst. Needs question asks on (`memory_question_routing`, `404 not_found` otherwise).",
+        "operationId": "list_my_question_asks_api_memory_question_asks_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuestionAskListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List My Question Asks",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/question-asks/{ask_id}": {
+      "get": {
+        "description": "One question you were asked, with its look-alikes while it waits. Only the person asked can read it\n(`404 ask_not_found` for anyone else).",
+        "operationId": "get_my_question_ask_api_memory_question_asks__ask_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ask_id",
+            "required": true,
+            "schema": {
+              "title": "Ask Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuestionAskOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get My Question Ask",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/question-asks/{ask_id}/answer": {
+      "post": {
+        "description": "Answer a question you were asked. The look-alikes named in `merge_question_ids` are merged into it first\n(each must be one of the ask's look-alikes, `422 not_a_suggested_merge` otherwise), so the answer closes them\nall. The answer is recorded as a memory signal and reaches review as a proposal, with the usual checks and\napproval policy; nothing is written to memory here. `409 ask_settled` once the ask is answered, passed on,\ndismissed or expired.",
+        "operationId": "answer_my_question_ask_api_memory_question_asks__ask_id__answer_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ask_id",
+            "required": true,
+            "schema": {
+              "title": "Ask Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuestionAskAnswerIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuestionAskOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Answer My Question Ask",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/question-asks/{ask_id}/dismissal": {
+      "post": {
+        "description": "Dismiss the question as not a real question or not worth keeping. It closes for everyone, as an admin's\ndismissal does, and an admin can reopen it.",
+        "operationId": "dismiss_my_question_ask_api_memory_question_asks__ask_id__dismissal_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ask_id",
+            "required": true,
+            "schema": {
+              "title": "Ask Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuestionAskDismissIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuestionAskOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Dismiss My Question Ask",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/question-asks/{ask_id}/not-me": {
+      "post": {
+        "description": "Say you are not the person to answer. You are not asked this question again, and it goes to the next\nperson likely to know: a metric owner, someone who taught on its topic, its domain's curators, then admins.",
+        "operationId": "pass_my_question_ask_api_memory_question_asks__ask_id__not_me_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ask_id",
+            "required": true,
+            "schema": {
+              "title": "Ask Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuestionAskOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Pass My Question Ask",
         "tags": [
           "memory"
         ]
