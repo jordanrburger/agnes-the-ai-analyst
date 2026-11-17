@@ -396,6 +396,7 @@ class CopilotBridge:
     ):
         self.emit = emit
         self.workdir = workdir
+        self.plugin_servers = _plugin_servers(workdir)
         self.gate = gate
         self.question_gate = question_gate
         self.stop_signal = stop_signal
@@ -461,7 +462,7 @@ class CopilotBridge:
     def configured_servers(self) -> dict:
         from app.chat import runner
 
-        return runner._agnes_mcp_servers()
+        return {**self.plugin_servers, **runner._agnes_mcp_servers()}
 
     def known_servers(self) -> frozenset[str]:
         return self.mcp_servers | ({"agnes-foundation"} if self.lazy_tools is not None else frozenset())
@@ -1685,6 +1686,19 @@ def _session_context_files(
             if path.is_dir() and any(path.resolve().is_relative_to(root) for root in roots)
         ],
     )
+
+
+def _plugin_servers(workdir: Path) -> dict[str, dict]:
+    from app.chat.marketplace_payload import MARKETPLACE_TREE_SUBDIR, plugin_mcp_servers
+
+    defaults = {
+        "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
+        "HOME": os.environ.get("HOME", "/home/user"),
+    }
+    return {
+        name: {**config, "env": {**defaults, **config["env"]}} if config["type"] == "stdio" else config
+        for name, config in plugin_mcp_servers(workdir / MARKETPLACE_TREE_SUBDIR).items()
+    }
 
 
 def _marketplace_skill_roots(workdir: Path) -> list[Path]:

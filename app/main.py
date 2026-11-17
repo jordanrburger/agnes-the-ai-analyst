@@ -2813,7 +2813,7 @@ async def lifespan(app):
                         for plugin, kinds in skills_only_unloaded_components(dest).items():
                             logger.warning(
                                 "marketplace plugin %s ships %s, which chat.harness copilot does not load; "
-                                "only its skills reach the chat session",
+                                "only its skills and MCP servers reach the chat session",
                                 plugin,
                                 ", ".join(kinds),
                             )
