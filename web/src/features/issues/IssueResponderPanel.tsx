@@ -85,7 +85,7 @@ export function moveText(m: MoveLine, held = false): string {
     case 'duplicate_received':
       return said('marked' + n + ' a duplicate of this one', 'Duplicate' + n + ' tracked here')
     case 'reporter_replied':
-      return 'The reporter replied · back to open'
+      return said('replied', 'The reporter replied') + ' · back to open'
     case 'answer_routed':
       return answerRouted(m, label)
     case 'answer_solved':
