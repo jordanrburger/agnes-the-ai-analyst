@@ -32,7 +32,9 @@ import type {
   WorkflowReconcile,
   WorkflowReconcileOutcome,
   WorkflowRestored,
+  WorkflowSaved,
   WorkflowShow,
+  WorkflowValidation,
   WorkflowTemplateDetail,
   WorkflowTemplateList,
 } from './types'
@@ -94,6 +96,21 @@ export function workflowsApi(api: ApiClient) {
               ...(acknowledged.length > 0 ? { acknowledged } : {}),
             },
           },
+        }),
+      ),
+    validate: (yaml: string, instance: boolean): Promise<WorkflowValidation> =>
+      unwrap(api.POST('/api/workflows/validate', { body: { yaml, instance } })),
+    create: (yaml: string, title: string | null): Promise<WorkflowSaved> =>
+      unwrap(
+        api.POST('/api/workflows', {
+          body: { yaml, instance: false, ...(title ? { title } : {}) },
+        }),
+      ),
+    saveVersion: (id: string, yaml: string, base: number): Promise<WorkflowSaved> =>
+      unwrap(
+        api.POST('/api/workflows/{artifact_id}/versions', {
+          params: { path: { artifact_id: id } },
+          body: { yaml, base_version: base, instance: false },
         }),
       ),
     restore: (id: string, version: number, base: number): Promise<WorkflowRestored> =>

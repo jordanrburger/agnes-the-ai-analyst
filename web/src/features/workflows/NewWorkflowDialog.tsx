@@ -7,7 +7,7 @@ import { DialogShell } from '../../patterns/DialogShell'
 import { seedNewChatDraft } from '../chat/useComposerDraft'
 import type { WorkflowsApi } from './api'
 import { TEMPLATE_KEY, TEMPLATES_KEY } from './keys'
-import { DESCRIBE, missingText, startMessage, templateFacts } from './templateGallery'
+import { DESCRIBE, missingText, startMessage, templateFacts, WRITE } from './templateGallery'
 import type { WorkflowTemplate } from './types'
 
 function TemplateDetail({
@@ -54,11 +54,13 @@ export function NewWorkflowDialog({
   client,
   email,
   onClose,
+  onWrite,
 }: {
   open: boolean
   client: WorkflowsApi
   email: string
   onClose: () => void
+  onWrite: (goal: string) => void
 }) {
   const notesId = useId()
   const hintId = useId()
@@ -73,6 +75,7 @@ export function NewWorkflowDialog({
     staleTime: Infinity,
   })
   const rows = templates.data?.templates ?? []
+  const writing = choice === WRITE
   const chosen = rows.find((t) => t.id === choice) ?? null
   const message = startMessage(chosen, notes)
   const items: ChoiceListItem<string>[] = [
@@ -80,6 +83,13 @@ export function NewWorkflowDialog({
       value: DESCRIBE,
       title: 'Describe it yourself',
       description: 'Tell the designer about your process in your own words.',
+      group: 'Start from scratch',
+    },
+    {
+      value: WRITE,
+      title: 'Write it yourself',
+      description:
+        'Write or paste the definition in YAML, in an editor that checks it as you type.',
       group: 'Start from scratch',
     },
     ...rows.map((t) => ({
@@ -96,6 +106,13 @@ export function NewWorkflowDialog({
     setNotes('')
     setFailed(undefined)
     onClose()
+  }
+  const write = () => {
+    const goal = notes
+    setChoice(DESCRIBE)
+    setNotes('')
+    setFailed(undefined)
+    onWrite(goal)
   }
   const start = () => {
     if (!message) return
@@ -122,13 +139,19 @@ export function NewWorkflowDialog({
           <Button type="button" variant="invisible" onClick={close}>
             Cancel
           </Button>
-          <Button
-            type="button"
-            onClick={start}
-            disabledReason={message ? undefined : 'Describe the process, or pick a template.'}
-          >
-            Start in chat
-          </Button>
+          {writing ? (
+            <Button type="button" onClick={write}>
+              Open the editor
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              onClick={start}
+              disabledReason={message ? undefined : 'Describe the process, or pick a template.'}
+            >
+              Start in chat
+            </Button>
+          )}
         </>
       }
     >
@@ -144,8 +167,9 @@ export function NewWorkflowDialog({
         onValueChange={setNotes}
       />
       <p id={hintId}>
-        The designer turns it into a workflow in a new chat: it asks what it still needs, checks the
-        definition and saves a version for you to review. Nothing runs until you activate it.
+        {writing
+          ? 'It becomes the goal line of the definition you write. Nothing runs until you activate it.'
+          : 'The designer turns it into a workflow in a new chat: it asks what it still needs, checks the definition and saves a version for you to review. Nothing runs until you activate it.'}
       </p>
       {templates.isPending ? (
         <StateView state="loading" message="Loading templates…" />

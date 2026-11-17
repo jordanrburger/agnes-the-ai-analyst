@@ -403,6 +403,7 @@ function WorkflowRoute() {
                         show={show}
                         onActivate={role === 'owner' ? controls.activate : undefined}
                         blockedReason={controls.versionBlockedReason}
+                        canEdit={show.can_manage && (show.instance !== true || viewer.isAdmin)}
                       />
                     ),
                   },
