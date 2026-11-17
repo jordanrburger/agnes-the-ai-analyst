@@ -90,7 +90,8 @@
   color: var(--pubstatus-danger-ink);
 }
 .pubstatus-bar--held,
-.pubstatus-bar--disconnected {
+.pubstatus-bar--disconnected,
+.pubstatus-bar--design {
   background: var(--pubstatus-hold-bg);
   color: var(--pubstatus-hold-ink);
 }
@@ -562,6 +563,23 @@ html.agnes-presenting .pubstatus-badge {
     updateBadge();
   }
   if (holdState) { renderHeld(holdState, holdMessage); }
+
+  var markdownUrl = script.getAttribute("data-markdown-url") || "";
+  var designFallback = window.getComputedStyle(document.documentElement).getPropertyValue("--agnes-design-fallback");
+  if (designFallback && designFallback.trim()) {
+    var designBar = el("div", "pubstatus-bar pubstatus-bar--design");
+    designBar.setAttribute("role", "status");
+    designBar.appendChild(el("span", null,
+      "This document uses a design system that does not exist on this instance, so it is shown in a default look." +
+      (mayFinalize ? " Import or create that design system here, then publish the document again with it." : "")));
+    if (markdownUrl) {
+      var markdownLink = el("a", "pubstatus-action", "View as Markdown");
+      markdownLink.href = markdownUrl;
+      designBar.appendChild(markdownLink);
+    }
+    collapsibleGroup.appendChild(designBar);
+    updateBadge();
+  }
 
   // --- the "live data disconnected" bar ---
   /* The live-data helper could not renew its data token (access changed, or
