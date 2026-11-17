@@ -80,11 +80,12 @@ export function planImport(source: string, body: PlanRequest): Promise<ImportPla
 export function readPlan(
   source: string,
   planId: string,
-  options: { kind?: ImportChangeKind; cursor?: string | null; limit?: number } = {},
+  options: { kind?: ImportChangeKind; cursor?: string | null; limit?: number; q?: string } = {},
 ): Promise<ImportPlan> {
   const query = new URLSearchParams({ limit: String(options.limit ?? IMPORT_CHANGES_PAGE) })
   if (options.kind) query.set('kind', options.kind)
   if (options.cursor) query.set('cursor', options.cursor)
+  if (options.q) query.set('q', options.q)
   return call('GET', `${sourcePath(source)}/imports/${encodeURIComponent(planId)}?${query}`)
 }
 
@@ -101,8 +102,14 @@ export function revertImport(source: string, planId: string): Promise<ImportPlan
   return call('POST', `${sourcePath(source)}/imports/${encodeURIComponent(planId)}/revert`)
 }
 
-export function importHistory(source: string): Promise<ImportHistory> {
-  return call('GET', `${sourcePath(source)}/imports?limit=20`)
+export function importHistory(
+  source: string,
+  options: { cursor?: string | null; q?: string } = {},
+): Promise<ImportHistory> {
+  const query = new URLSearchParams({ limit: '20' })
+  if (options.cursor) query.set('cursor', options.cursor)
+  if (options.q) query.set('q', options.q)
+  return call('GET', `${sourcePath(source)}/imports?${query}`)
 }
 
 export function removeSource(source: string): Promise<DirectorySourceRemoved> {

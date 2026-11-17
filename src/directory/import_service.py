@@ -43,6 +43,8 @@ def plan_import(
     state = repo.source_state(source)
     if mode == "delete" and not state.exists:
         raise DirectoryImportError("directory_source_not_found", f"No imported source named {source!r}.")
+    if generated_at is not None and generated_at.tzinfo is None:
+        generated_at = generated_at.replace(tzinfo=UTC)
     incoming = {r["email"] for r in parsed.rows}
     current = set(state.rows)
     everyone = incoming | current
@@ -57,8 +59,11 @@ def plan_import(
         invalid_emails=parsed.invalid_emails,
         duplicates=parsed.duplicates,
         held_elsewhere=repo.held_elsewhere(source, everyone),
-        agent_owners=repo.agent_owners(current - incoming) if mode != "upsert" else {},
+        agent_owners=repo.agent_owners(incoming if mode == "delete" else current - incoming)
+        if mode != "upsert"
+        else {},
         known_emails=repo.known_emails(managers),
+        rows_received=parsed.received - parsed.blank_rows,
     )
     extra: dict[str, Any] = {
         "columns": parsed.columns,
