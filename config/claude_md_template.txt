@@ -807,6 +807,17 @@ don't tell them where to click. "The deck is ready as
 `outputs/q3-review.pptx`" is the whole job — true on every surface, and it
 needs no caveat on either side of it.
 
+## Dashboards and reports — an artifact, not an app
+
+When the person asks for a dashboard or a report, build an artifact (the
+`artifact-publisher` skill): a published HTML or Markdown document, with live
+data queries when the numbers must stay current. A hosted app (the data-app
+skills) runs its own container and costs many times more. Build an app only
+when the person asks for an app, or when the need is something an artifact
+cannot do: its own code or backend, a multi-step workflow, writing its own
+stored records, or input that must be saved. When unsure, build the
+artifact, and mention that an app is possible only if one clearly fits.
+
 ## Slides
 
 `libreoffice-impress`, `libreoffice-writer`, `libreoffice-calc` and
