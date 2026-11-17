@@ -58213,7 +58213,7 @@
                 "type": "null"
               }
             ],
-            "description": "When the source produced the rows; the time of the request when left out.",
+            "description": "When the source produced the rows, read as UTC when it has no offset; the time of the request when left out.",
             "title": "Generated At"
           },
           "mode": {
@@ -59592,13 +59592,21 @@
         "type": "object"
       },
       "DirectoryRowIn": {
-        "description": "One person as a source has them. `unit_path` lists the units from the top of the company down to the person's own unit; `unit` alone names just that unit. A key you leave out of a row means the source says nothing about that field; a key sent as `null` or empty means the source says the field is empty.",
+        "additionalProperties": true,
+        "description": "One person as a source has them. `unit_path` lists the units from the top of the company down to the person's own unit; `unit` alone names just that unit. A key you leave out of a row means the source says nothing about that field; a key sent as `null` or empty means the source says the field is empty. Other keys, such as `department` or a header you map with `columns`, are kept and read by the same column mapping as a CSV file.",
         "properties": {
           "email": {
-            "maxLength": 320,
-            "minLength": 1,
-            "title": "Email",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 320,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
           },
           "manager_email": {
             "anyOf": [
@@ -59667,9 +59675,6 @@
             "title": "Unit Path"
           }
         },
-        "required": [
-          "email"
-        ],
         "title": "DirectoryRowIn",
         "type": "object"
       },
@@ -78664,7 +78669,7 @@
                 "type": "null"
               }
             ],
-            "description": "When the source produced the rows; the time of the request when left out.",
+            "description": "When the source produced the rows, read as UTC when it has no offset; the time of the request when left out.",
             "title": "Generated At"
           },
           "mode": {
@@ -177787,6 +177792,25 @@
             }
           },
           {
+            "description": "Only imports whose mode, channel, status or creation date contain every word; case and accents are ignored.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only imports whose mode, channel, status or creation date contain every word; case and accents are ignored.",
+              "title": "Q"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -178007,6 +178031,25 @@
               ],
               "description": "`changes_cursor` of the previous page.",
               "title": "Cursor"
+            }
+          },
+          {
+            "description": "Only the people whose email contains every word; case and accents are ignored.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only the people whose email contains every word; case and accents are ignored.",
+              "title": "Q"
             }
           },
           {
