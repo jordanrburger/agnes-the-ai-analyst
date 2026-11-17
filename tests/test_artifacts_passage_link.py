@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from urllib.parse import quote
 
-from tests._passage_js import guest_frame_src, run_passage
+from tests._passage_js import guest_copies, guest_frame_src, run_passage
 
 TEXT = "Intro line. Revenue grew 11% in Q3. Costs fell. Revenue grew 11% in Q3. Outro."
 
@@ -61,3 +61,18 @@ def test_the_guest_reader_hands_a_passage_link_to_its_frame_and_nothing_else():
         "#" + "a" * 600 + "&agnes-passage=x",
     ):
         assert guest_frame_src(kept, frame) == frame, kept
+
+
+def test_the_guest_reader_copies_a_selected_passage_link_and_offers_it_when_the_clipboard_is_blocked():
+    pinned = "https://reader.example/p/s1/pages/ap_1/v/3"
+    built = run_passage(
+        "P.withPassage(hash, spec)", hash="#tab=2", spec={"exact": "Costs fell.", "prefix": "", "suffix": ""}
+    )
+    copied = guest_copies(pinned, built)
+    assert copied["written"] == [pinned + built] and copied["toast"] == "Link copied"
+    blocked = guest_copies(pinned, built, clipboard_ok=False)
+    assert blocked["written"] == [] and blocked["offered"] == [pinned + built]
+    assert "blocked" in blocked["toast"]
+    assert guest_copies(None, built) == {"written": [], "toast": None, "offered": []}
+    for forged in ("#totals", '#agnes-passage={"exact":"x"}', 42):
+        assert guest_copies(pinned, forged) == {"written": [], "toast": None, "offered": []}, forged

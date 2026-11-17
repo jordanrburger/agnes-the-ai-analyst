@@ -94,6 +94,32 @@ export function passageHash(hash: string): string {
   return raw.length <= PASSAGE_MAX && PASSAGE_RE.test(raw) ? `#${raw}` : ''
 }
 
+const PAGE_RE = /^[A-Za-z0-9_-]{1,128}$/
+
+export function passageLink(
+  readerUrl: string | null | undefined,
+  version: number | null,
+  pageId: string | null,
+  fragment: unknown,
+): string | null {
+  if (!readerUrl || typeof fragment !== 'string') return null
+  if (!version || !Number.isInteger(version) || version < 1 || version >= 1_000_000_000) return null
+  if (pageId !== null && !PAGE_RE.test(pageId)) return null
+  const hash = passageHash(fragment)
+  if (!hash) return null
+  let url: URL
+  try {
+    url = new URL(readerUrl)
+  } catch {
+    return null
+  }
+  const base = url.pathname.replace(/\/+$/, '')
+  url.pathname = `${base}${pageId ? `/pages/${pageId}` : ''}/v/${version}`
+  url.search = ''
+  url.hash = ''
+  return url.href + hash
+}
+
 export function documentHash(hash: string): string {
   return passageHash(hash) || (hashKey(hash).startsWith('pd-') ? '' : sectionHash(hash))
 }

@@ -2717,6 +2717,7 @@ def guest_reader_page(
     markdown_url: str,
     copy_url: str,
     xlsx_url: str | None = None,
+    passage_url: str | None = None,
     theme: str = "blue",
     look_next: bool = False,
     theme_head: str = "",
@@ -2827,8 +2828,9 @@ def guest_reader_page(
             f"{html.escape(guest.label)}</span>" + guest_sign_out_form(share_id, guest.csrf_token, "gr-btn")
         )
         byline = byline.replace("</span>", " · reads are recorded</span>", 1)
+    passage_attr = f' data-passage-url="{html.escape(passage_url, quote=True)}"' if passage_url else ""
     body = f"""<div class="gr" data-share="{html.escape(share_id, quote=True)}"
- data-copy-url="{html.escape(copy_url, quote=True)}" data-title="{html.escape(page_title or title, quote=True)}">
+ data-copy-url="{html.escape(copy_url, quote=True)}"{passage_attr} data-title="{html.escape(page_title or title, quote=True)}">
 <header class="gr-bar">
 <div class="gr-left">
 {_guest_brand_mark()}

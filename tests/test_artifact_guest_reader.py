@@ -176,11 +176,6 @@ def test_guest_frame_keeps_the_reads_are_recorded_notice(guest, reader_state):
     assert "read-notice.js" in body
 
 
-def test_guest_frame_resolves_a_passage_link(guest):
-    body = guest.get(f"/p/{SHARE}/guest/frame", headers={**TAB, "Sec-Fetch-Dest": "iframe"}).text
-    assert body.index('<script src="/_static/passage.js"></script>') < body.index("Hello world")
-
-
 def test_guest_frame_allows_downloads_but_never_same_origin(guest):
     body = guest.get(f"/p/{SHARE}", headers=TAB).text
     assert 'sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads"' in body

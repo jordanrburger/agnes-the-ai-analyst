@@ -22,6 +22,17 @@
   var passage = frame ? passageHash(window.location.hash) : "";
   if (passage) { frame.setAttribute("src", String(frame.getAttribute("src") || "").split("#")[0] + passage); }
 
+  var passageUrl = root.getAttribute("data-passage-url") || "";
+
+  function sendConfig() {
+    if (frame && frame.contentWindow) {
+      frame.contentWindow.postMessage({ type: "guest-config", link: !!passageUrl }, "*");
+    }
+  }
+
+  if (frame) { frame.addEventListener("load", sendConfig); }
+  sendConfig();
+
   if (window.AgnesWhen && window.AgnesWhen.hydrate) { window.AgnesWhen.hydrate(root); }
 
   function toast(text) {
@@ -43,6 +54,40 @@
     };
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(text).then(function () { toast(done); }, fallback);
+    } else {
+      fallback();
+    }
+  }
+
+  function offerLink(url) {
+    if (!toastEl) { return; }
+    toastEl.textContent = "Your browser blocked the clipboard. Copy the link below.";
+    var field = document.createElement("input");
+    field.type = "text";
+    field.readOnly = true;
+    field.value = url;
+    field.setAttribute("aria-label", "Link to the passage");
+    toastEl.appendChild(field);
+    toastEl.hidden = false;
+    field.focus();
+    field.select();
+    window.clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(function () { toastEl.hidden = true; }, 20000);
+  }
+
+  function copyPassage(url) {
+    var fallback = function () {
+      var area = document.createElement("textarea");
+      area.value = url;
+      document.body.appendChild(area);
+      area.select();
+      var done = false;
+      try { done = document.execCommand("copy"); } catch (e) { done = false; }
+      document.body.removeChild(area);
+      if (done) { toast("Link copied"); } else { offerLink(url); }
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(url).then(function () { toast("Link copied"); }, fallback);
     } else {
       fallback();
     }
@@ -116,6 +161,12 @@
     if (!data || typeof data !== "object") { return; }
     if (data.type === "guest-present-ended" && document.fullscreenElement === frame && document.exitFullscreen) {
       document.exitFullscreen().catch(function () {});
+      return;
+    }
+    if (data.type === "guest-ready") { sendConfig(); return; }
+    if (data.type === "guest-passage-link" && typeof data.fragment === "string") {
+      var hash = passageHash(data.fragment);
+      if (passageUrl && hash) { copyPassage(passageUrl + hash); }
       return;
     }
     if (data.type === "guest-open" && typeof data.path === "string") {

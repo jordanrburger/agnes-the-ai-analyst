@@ -266,6 +266,7 @@ body {
 }
 
 .gr-toast[hidden] { display: none; }
+.gr-toast input { display: block; box-sizing: border-box; width: min(520px, 80vw); margin-top: 6px; padding: 6px 8px; border: 0; border-radius: 6px; font: inherit; }
 
 @media (max-width: 900px) {
   .gr-by { display: none; }

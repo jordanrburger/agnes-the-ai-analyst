@@ -4499,7 +4499,13 @@ embed) carry `passage.js` too, and the outer page hands the frame a fragment onl
 an `agnes-passage=` envelope that passes the same character and length bounds as the sign-in
 carry (`guest-reader.js`, `documentHash` in the viewer); any other fragment keeps its old
 handling. A signed-in reader redirected from the reader host into the viewer keeps the
-fragment, since the redirect names none. It runs before the
+fragment, since the redirect names none. Both viewers also create the link: the frame's
+selection chip (`review-helper.js` in viewer mode, next to Comment; `guest-frame.js` in the
+guest frame) builds only the fragment with `passage.js` and posts it to the outer page, which
+re-validates it, pins it to the version or Page version on screen and writes the clipboard;
+the author document never touches the clipboard. The outer page offers the action only when
+`copy_link` is not hidden, not while presenting and not on a Space home, and shows the link
+to copy by hand when the browser blocks the clipboard. It runs before the
 author's scripts, puts the authored fragment back with `history.replaceState` (falling back
 to `location.replace`) so the author's own routing never sees the envelope, then waits up to
 six seconds for the passage to render, scrolls it to the centre and highlights it with the
