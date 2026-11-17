@@ -156,7 +156,26 @@ def _changed_as_expected(before: Structure, after: Structure, pairs: list[tuple[
     return expected is not None and _normalised(expected, before[3]) == _normalised(after[1], after[3])
 
 
+def escape_readable(value: str) -> str:
+    return "".join("\\" + char if char in _ENTITIES or char in _BACKSLASHED else char for char in value)
+
+
 def patch_companion(text: str, pairs: list[tuple[str, str]]) -> str:
+    if any(escape_plain(new) != new for _, new in pairs):
+        try:
+            return _patch(text, pairs, readable=True)
+        except ArtifactError:
+            pass
+    return _patch(text, pairs, readable=False)
+
+
+def _candidates(new: str, readable: bool) -> list[str]:
+    values = [new, escape_readable(new)] if readable else []
+    values += [escape_plain(new), escape_strict(new)]
+    return list(dict.fromkeys(values))
+
+
+def _patch(text: str, pairs: list[tuple[str, str]], *, readable: bool) -> str:
     before = structure(text)
     chosen: list[tuple[int, int, str, int]] = []
     for index, (old, new) in enumerate(pairs):
@@ -176,7 +195,7 @@ def patch_companion(text: str, pairs: list[tuple[str, str]]) -> str:
             raise conflict(index, "ambiguous", "the text appears too often in the Markdown companion to place safely")
         passing: list[tuple[int, str]] = []
         for position in sources:
-            for value in (escape_plain(new), escape_strict(new)):
+            for value in _candidates(new, readable):
                 trial = text[:position] + value + text[position + len(old) :]
                 if _changed_as_expected(before, structure(trial), [(old, new)]):
                     passing.append((position, value))

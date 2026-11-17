@@ -4,6 +4,7 @@ import hashlib
 import logging
 import re
 import uuid
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -599,14 +600,18 @@ class ComposedArtifacts:
         cursor: str | None = None,
         limit: int = 200,
     ) -> dict[str, Any]:
-        from app.cursor import decode_cursor, encode_cursor
+        from src.artifacts.text_edit import outline_cursor, outline_offset
 
-        try:
-            offset = decode_cursor(cursor)
-        except ValueError as exc:
-            raise ArtifactError("invalid_cursor", 400, "the cursor is not one this outline issued") from exc
+        offset = outline_offset(cursor, number)
         root = grammar.parse(loaded.parts.content)
         blocks = grammar.blocks(root)
+        counts = Counter(block["text"] for block in blocks)
+        seen: Counter[str] = Counter()
+        for block in blocks:
+            text = block["text"]
+            seen[text] += 1
+            block["duplicates"] = counts[text] if text else 1
+            block["occurrence"] = seen[text] if text else 1
         page = blocks[offset : offset + limit]
         more = offset + len(page) < len(blocks)
         sizes = {(row["role"], row["name"]): int(row["bytes"]) for row in loaded.rows}
@@ -639,7 +644,7 @@ class ComposedArtifacts:
             "total_blocks": len(blocks),
             "data": page,
             "has_more": more,
-            "next_cursor": encode_cursor(offset + len(page)) if more else None,
+            "next_cursor": outline_cursor(offset + len(page), number) if more else None,
         }
 
     def part(

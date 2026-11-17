@@ -16,7 +16,9 @@
     "0567_artifact_text_edits",
     "0568_artifact_edit_details",
     "0569_render_jobs",
-    "0570_artifact_composed_parts"
+    "0570_artifact_composed_parts",
+    "0571_memory_question_asks",
+    "0572_client_identity_hints"
   ],
-  "stamp": "0571_computer_held_profile"
+  "stamp": "0573_computer_held_profile"
 }

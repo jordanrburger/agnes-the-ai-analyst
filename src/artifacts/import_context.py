@@ -31,6 +31,7 @@ class ImportedVersion:
     summary_source: str | None = None
     queries_evidence: bytes | None = None
     cover: Any = None
+    keep_number: bool = True
 
 
 @dataclass(frozen=True)

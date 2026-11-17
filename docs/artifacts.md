@@ -7132,17 +7132,41 @@ so a page whose design a person approved drifts every time its text is corrected
 `from_version`, the version whose page is edited; an older version is edited directly and published as the new head,
 so bringing back an older design with corrected text needs no restore step. Agnes publishes one new version through
 `submit_version` (with `inherit_design`, metadata from the newest version) or nothing. Further operations are added to
-the same request; an unknown `op` is `422 unsupported_op` naming the supported ones.
+the same request; an unknown `op` is `422 unsupported_op` naming the supported ones. The operation contract lives
+in `src/artifacts/edit_ops.py`: per operation its required and optional fields and one example. The REST request
+model and the MCP tool publish it as a typed JSON schema (`ops` items are an `anyOf` keyed on the `op` constant, with
+`additionalProperties: false`; `anyOf` rather than `oneOf` because more model providers accept it), the MCP tool
+lists every operation with its example in the short description because web chat has no `tool_docs`, and an
+operation with a missing or unknown field is `422 invalid_edit` carrying `required_fields`, `optional_fields` and
+`example`. Validation itself is unchanged: the schema describes what `validate` accepts (lengths, block id and dataset
+patterns, `null` accepted where the server treats it as absent, `after` and `before` mutually exclusive), and a test
+runs every example and a set of edge payloads through both and requires the same verdict. Text fields carry a pattern
+that refuses NUL characters and lone surrogates, which the server cannot store; dataset values (`value`, `json`) are
+any JSON and are checked by the server alone.
 
 - **Outline.** `GET /api/artifacts/{id}/versions/{n}/outline` (CLI `agnes artifact outline`, MCP `artifact_outline`,
   any reader, paged in the standard `data`/`has_more`/`next_cursor` envelope) lists the editable text spans of a
   version: the trimmed decoded text of each text node the scanner
   accepts, with an opaque id derived from the page's hash and the node's position, so an id is refused on any other
-  version (`409 span_not_found`).
+  version (`409 span_not_found`). Each span also carries where it sits, so an agent can tell two spans with the same
+  text apart without downloading the page: `index` (reading order), `path` (the last four enclosing elements as
+  `tag#id.firstclass`; other characters are dropped, but an id or class such as `ignore-previous-instructions` is
+  still author text, so the MCP tool fences `path` like the text), `heading` (the text of the nearest heading before it), `duplicates` and `occurrence`, and for repeated text `before` and `after`
+  (40 characters of the neighbouring spans). The scanner keeps a stack of open elements for this (void elements are
+  not pushed; `p`, `li`, `dt`/`dd`, `tr`/`td`/`th`, table sections, headings and `option` close implicitly within the
+  scope the HTML tree-construction rules give them; an end tag closes its element only within its scope; at most 256
+  deep); it is a reading aid and plays no part in matching or verification. The MCP tool fences `path`, `heading`,
+  `before` and `after` like `text`. The outline cursor names the version it was issued for: a cursor passed with
+  another version answers `400 invalid_cursor` with `cursor_version`, so a publish between two pages cannot mix
+  versions, and the CLI's continuation hint repeats `--version`. Without a version the CLI and the MCP tool list the
+  head version (the answer's `version` says which). A composed outline adds `duplicates` and `occurrence` to its blocks.
 - **Receipt.** Every success, and every replay, answers with a server receipt: the published version, `from_version`,
   `base_version`, the hashes of the page and the companion before and after, `markup_unchanged` (the markup outside the
   text nodes compared after the re-scan), the number of text changes and the version readers still see when the head
-  is pinned. Agents report the receipt and claim nothing beyond it. It is stored with the idempotency receipt.
+  is pinned. Agents report the receipt and claim nothing beyond it. It is stored with the idempotency receipt. The
+  answer adds `summary`, one sentence to quote as it is (`v7 from v6: 2 text changes, markup unchanged; the look was
+  not checked.`), and its `notice` names the render step (`artifact_render`, CLI `agnes render ID --version N`),
+  because agents otherwise checked the look by other means or not at all.
 
 - **Who.** `ArtifactContentAccess.require_edit` (Editors, admins and agents with an explicit content grant and their
   own read access, plus any reader for the outline), checked before planning and again inside the publish transaction with the artifact row locked,
@@ -7168,7 +7192,9 @@ the same request; an unknown `op` is `422 unsupported_op` naming the supported o
   of the companion as the Markdown renderer reads it (`make_markdown(sized_images=True, math=True)`), not counting text
   inside inline HTML elements such as `<script>` or `<span>`, and the companion parsed after the
   change must have the same structure (tokens, attributes, link references) with only that text changed. `new`
-  is escaped for Markdown, more strictly when the plain escaping would change the structure. Anything else is
+  is tried first as it is and then with backslash escapes, so `A & B` stays readable in `source.md`; when no such
+  form passes the structure check, or the readable forms together fail, the whole patch falls back to entity
+  escaping, then to the strict escaping. Anything else is
   `409 companion_conflict` and nothing is published, because `agent_text()` prefers the companion and a stale one would
   tell the next agent the old text.
 - **Retries.** The idempotency key is hashed with the actor, the agent and the artifact; each attempt reserves its
@@ -8715,7 +8741,9 @@ binary archive.
   `source` (base URL, artifact id, Agnes version), `required_capabilities` (a reader
   refuses any it does not know; none today), `link_rewrite`, `complete` and
   `omissions`. `artifact` holds the settings, system references and cover (access
-  settings are informational and never restored). `pages[]` holds the archive page
+  settings are informational and never restored), and `next_version` when the source's
+  next version number is above the highest exported version plus one (a deleted last
+  version, or a `current` export); it then requires the `next_version` capability. `pages[]` holds the archive page
   id, title, position, `trashed`, `displayed_revision`, `latest_revision`, the
   projection file and, for `home`, `head_mode`. `revisions[]` holds the page id, original
   number (gaps preserved), `base_revision`, source type, title, note, summary,
@@ -8919,16 +8947,25 @@ only.
   whose owner was deactivated fails its next write; progress (old to new numbers and
   ids) is recorded in the same transaction as the write it describes, so a resumed
   worker continues where the last committed write stopped (unfinished reservations are
-  removed but their numbers and blob keys are never reused, so a resumed import can leave gaps and
-  a cleanup can never delete an object a live row points at; the deletion outbox also skips any
+  removed; a main version takes its source number again but under a fresh blob key prefix,
+  `artifacts/{id}/v{n}/{random}/`, and a Page revision takes a new number, so blob keys are
+  never reused and a cleanup can never delete an object a live row points at; the deletion outbox also skips any
   object a live row references; cleanup after a failed upload runs under the same fence, so a worker
   that lost its lease deletes nothing).
 - **Exact bytes.** Each version is built from the saved HTML, its original `source_type`
   and its source bytes, never re-rendered, and goes through `ArtifactsService._write_version`
   with a private `ImportContext` that only the worker creates (it is not a field of any
   request model, settings payload or CLI flag). The stored sha256 must equal the manifest's.
-  Versions are renumbered `1..N` in original order; `base_version`, comment and decision
-  version numbers and the head are remapped. A reference to a version the source had
+  Versions keep their source numbers, gaps included, so `/v/<n>` links and references
+  stay valid; the version counter moves past the highest one and past the archive's
+  `next_version`, so a deleted last version stays a gap too (an older archive without it
+  continues after the highest imported version). An archive version number above 999999, or
+  a `next_version` not above the highest version or above 1000000, is refused as
+  `422 archive_invalid`. An import whose recorded progress
+  already maps a version to another number (one started by an older release) keeps
+  numbering its remaining versions in order, so a resume never collides. Page revisions get new
+  numbers per Page in original order, and their comment and decision references and Page
+  heads are remapped. A reference to a version the source had
   deleted is listed in the report (`dropped_references`); a comment that pointed at one is
   stored against version 0. Replay ignores `require_head` and the daily version counter
   (the import budget is `max_live_versions`), and emits no follows, notifications,

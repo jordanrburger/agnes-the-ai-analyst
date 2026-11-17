@@ -18,18 +18,19 @@ person.
 - A request that carries a valid assertion for your proxy's audience runs as the
   {{ brand }} account with the same email address. {{ brand }} never creates an
   account this way, and never matches a service account.
-- By default that connection gets only the tools on your allowlist that are
-  also read-only, and admin tools stay closed, even for an admin.
-- With **Same tools as any MCP connection** on, it gets the same tools as any
-  other MCP connection of that person: tools that change things too, and admin
-  tools for an admin. Your allowlist still narrows it: a filled list allows
-  exactly the tools on it, an empty one every tool the person may use.
+- That connection gets the same tools as any other MCP connection of that
+  person: tools that change things too, and admin tools for an admin. Your
+  allowlist narrows it: a filled list allows exactly the tools on it, an empty
+  one every tool the person may use.
+- With **Same tools as any MCP connection** off, it gets only the tools on your
+  allowlist that are also read-only, and admin tools stay closed, even for an
+  admin.
 - A tool from a connected MCP source is offered when it is on the allowlist
   under the name the agent sees and is granted to one of the person's groups.
-  By default it must also be recorded as read-only on its source's page in
-  [MCP sources](/admin/mcp-sources), and being an admin does not stand in for
-  the grant; with **Same tools as any MCP connection** on, the same rules apply
-  as for any other connection. For a source where each person signs in with
+  The same rules apply as for any other connection; with **Same tools as any
+  MCP connection** off, it must also be recorded as read-only on its source's
+  page in [MCP sources](/admin/mcp-sources), and being an admin does not stand
+  in for the grant. For a source where each person signs in with
   their own account, the person also has to connect it in
   [Settings › Connections](/settings/connections) first.
 - A call to any other tool is refused before it runs, as if the tool did not
@@ -63,9 +64,9 @@ Cloudflare Access with managed OAuth does this. From the proxy you need:
 3. Save. {{ brand }} fetches the signing keys while saving and refuses an address
    that does not answer with a usable key.
 4. Turn on **Trust an edge proxy's identity**.
-5. To let the agent change things as well, turn on **Same tools as any MCP
-   connection**, and list the tools it may use, or leave the list empty for
-   every tool the person may use.
+5. To keep the agent to reading, list only tools that read, or turn off
+   **Same tools as any MCP connection**: then only read-only tools on the list
+   are served.
 
 For Cloudflare Access the values look like this, with your own team name and
 audience tag:
@@ -110,10 +111,10 @@ without a token.
 
 ## Tips
 
-- Keep **Tools the agent may use** short. Unless **Same tools as any MCP
-  connection** is on, a tool on it must be read-only to be served at all, and
-  with the list empty the agent gets no tools. With it on, an empty list gives
-  the agent every tool the person may use.
+- Keep **Tools the agent may use** short. An empty list gives the agent every
+  tool the person may use. With **Same tools as any MCP connection** off, a
+  tool on it must be read-only to be served at all, and an empty list gives
+  the agent no tools.
 - Tell your users the connector address and point them to
   [Connect Grok Bot with your company sign-in](/documentation/grok-bot-company-sign-in).
 - People need an active {{ brand }} account with the same email address their

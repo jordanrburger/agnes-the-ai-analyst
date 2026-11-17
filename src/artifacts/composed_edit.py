@@ -7,26 +7,23 @@ from typing import Any
 from src.artifacts import composed as model
 from src.artifacts import composed_content as grammar
 from src.artifacts.composed_publish import Built, ComposedArtifacts, Loaded, receipt_parts
+from src.artifacts.edit_ops import (
+    FIELDS,
+    MAX_BLOCK_ID_CHARS,
+    MAX_HTML_CHARS,
+    MAX_POINTER_CHARS,
+    accepted,
+    error_extra,
+    example,
+)
 from src.artifacts.errors import ArtifactError
 
 OPS = ("set_text", "insert_block", "delete_block", "set_block", "set_data", "put_data", "patch_part")
 TAKE_ROLES = ("design", "behaviour")
-MAX_BLOCK_ID_CHARS = 64
-MAX_HTML_CHARS = 200_000
-MAX_POINTER_CHARS = 1_000
 NOTICE = (
     "The receipt compares part hashes: only the parts marked changed differ from the source version. "
     "How the page looks has not been checked."
 )
-_FIELDS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
-    "set_text": (frozenset({"block_id", "text"}), frozenset()),
-    "insert_block": (frozenset({"html"}), frozenset({"after", "before"})),
-    "delete_block": (frozenset({"block_id"}), frozenset()),
-    "set_block": (frozenset({"block_id", "html"}), frozenset()),
-    "set_data": (frozenset({"dataset", "json_pointer", "value"}), frozenset()),
-    "put_data": (frozenset({"dataset", "json"}), frozenset()),
-    "patch_part": (frozenset({"part", "old", "new"}), frozenset()),
-}
 
 
 def _invalid(message: str, **extra: Any) -> ArtifactError:
@@ -54,13 +51,20 @@ def validate_op(index: int, item: dict) -> dict[str, Any]:
     from src.artifacts.artifact_edit import MAX_TEXT_CHARS
 
     kind = item["op"]
-    required, optional = _FIELDS[kind]
+    required, optional = FIELDS[kind]
     unknown = sorted(set(item) - required - optional - {"op"})
     if unknown:
-        raise _invalid(f"Operation {index + 1} has fields {kind} does not take: {', '.join(unknown)}", operation=index)
+        raise _invalid(
+            f"Operation {index + 1} has fields {kind} does not take: {', '.join(unknown)}. "
+            f"{accepted(kind)}, for example {example(kind)}",
+            **error_extra(index, kind),
+        )
     missing = sorted(required - set(item))
     if missing:
-        raise _invalid(f"Operation {index + 1} needs {', '.join(missing)}", operation=index)
+        raise _invalid(
+            f"Operation {index + 1} needs {', '.join(missing)}. {accepted(kind)}, for example {example(kind)}",
+            **error_extra(index, kind),
+        )
     out: dict[str, Any] = {"op": kind}
     if kind in ("set_text", "delete_block", "set_block"):
         out["block_id"] = _block_id(item, "block_id", index)

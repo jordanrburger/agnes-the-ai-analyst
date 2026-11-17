@@ -41,7 +41,9 @@ README_NAME = "README.md"
 COMMENTS_NAME = "Comments.md"
 DECISIONS_NAME = "Decisions.md"
 SCOPES = ("history", "current")
-KNOWN_CAPABILITIES: frozenset[str] = frozenset({"properties", "assets", "page_tree", "original_dates", "origin"})
+KNOWN_CAPABILITIES: frozenset[str] = frozenset(
+    {"properties", "assets", "page_tree", "original_dates", "origin", "next_version"}
+)
 ASSET_ROOT = "assets"
 ASSET_EXTENSIONS = {
     "image/png": "png",
@@ -381,10 +383,11 @@ class ArtifactEntry(_Model):
     original_updated_at: AwareDatetime | None = None
     last_edited_at: AwareDatetime | None = None
     origin: str = Field(default="person", pattern=r"^[a-z][a-z0-9_]{0,31}$")
+    next_version: int | None = Field(default=None, ge=2)
 
     @model_serializer(mode="wrap")
     def _omit_empty_dates(self, handler: Any) -> Any:
-        data = _drop_none(handler(self), DATE_FIELDS)
+        data = _drop_none(handler(self), (*DATE_FIELDS, "next_version"))
         if isinstance(data, dict) and data.get("origin") == "person":
             data.pop("origin", None)
         return data

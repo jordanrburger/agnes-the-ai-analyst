@@ -34,7 +34,7 @@ path, which is worth knowing on its own.
 | `POST /api/graph/search` | whether a restricted subject's **existence** is disclosed by a name lookup |
 | `GET /api/graph/facets` | the same question through the facet values of the subject's type |
 | `POST /api/graph/edges` | the same question through a subject's relationships, when its entry declares `edge_type` |
-| `POST /api/graph/aggregate` | the same question through an exact answer's rows, when `graph.exact_answers` is on (skipped, not a gap, while it is off). With `edge_type`, a count that disagrees with the edges the persona gets is a `DISAGREEMENT` |
+| `POST /api/graph/aggregate` | the same question through an exact answer's rows, when `graph.exact_answers` is on (skipped, not a gap, while it is off). With `edge_type`, a count that disagrees with the edges the persona gets is a `DISAGREEMENT`. With `via_edge_type` too (and `via_from`, `dst` by default), the pairs a second hop counts are compared with the pairs `POST /api/graph/edges` lists with `extend_edge_type`, and the subject reached as the far end of a hop it shouldn't see is a `LEAK` |
 | `GET /library/facets/{facet}` | the same question through the Library entity typeahead, matching the subject's name in the offered labels (`facet`, default: the subject's `type`) |
 | `GET /api/graph/{id}/claims` | whether its **findings** and document quotes are readable |
 | `POST /api/graph/neighbors` | the same question through traversal |
