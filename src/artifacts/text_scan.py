@@ -71,6 +71,7 @@ class TextNode:
     unit_starts: list[int] = field(default_factory=list)
     path: tuple[str, ...] = ()
     heading: int | None = None
+    break_before: bool = False
 
     def source_at(self, index: int) -> int | None:
         if not self.units:
@@ -279,6 +280,9 @@ def _close(elements: list[tuple[str, str, int]], name: str) -> None:
         _pop_to(elements, frozenset({name}), _SPECIAL)
 
 
+_BREAKS = frozenset({"br", "hr", "p", "div", "li", "tr", "td", "th"})
+
+
 def scan_text(text: str) -> TextScan:
     nodes: list[TextNode] = []
     pieces: list[str] = []
@@ -290,9 +294,10 @@ def scan_text(text: str) -> TextScan:
     template_marks: list[int] = []
     controls: list[str] = []
     elements: list[tuple[str, str, int]] = []
+    pending_break = False
 
     def emit(stop: int) -> None:
-        nonlocal offset
+        nonlocal offset, pending_break
         if stop <= run or foreign or template or controls:
             return
         decoded, units = _decode(text, run, stop)
@@ -308,8 +313,10 @@ def scan_text(text: str) -> TextScan:
                 [unit.decoded_start for unit in units],
                 tuple(label for _, label, _ in elements[-PATH_DEPTH:]),
                 heading,
+                pending_break,
             )
         )
+        pending_break = False
         pieces.append(decoded)
         offset += len(decoded) + len(SEPARATOR)
 
@@ -370,6 +377,8 @@ def scan_text(text: str) -> TextScan:
                 del controls[len(controls) - 1 - controls[::-1].index(name) :]
             if not inside_foreign:
                 _close(elements, name)
+                if name in _BREAKS:
+                    pending_break = True
             cursor = run = end
             continue
         if not (following.isascii() and following.isalpha()):
@@ -401,5 +410,7 @@ def scan_text(text: str) -> TextScan:
         elif name in _FORM_CONTROLS and not closed:
             controls.append(name)
         _open(elements, name, attributes, lt)
+        if name in _BREAKS:
+            pending_break = True
     emit(len(text))
     return TextScan(nodes, SEPARATOR.join(pieces))

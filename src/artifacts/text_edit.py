@@ -244,22 +244,16 @@ def outline_offset(cursor: str | None, version: int | None) -> int:
     return int(offset)
 
 
-_LINE_BREAK = re.compile(r"<(?:br|hr|p|div|li|tr|td|th)\b", re.IGNORECASE | re.ASCII)
-
-
 def outline(document: str, cursor: str | None, limit: int, *, version: int | None = None) -> dict[str, Any]:
     offset = outline_offset(cursor, version)
     scan = _scan(document)
     digest = hashlib.sha256(document.encode("utf-8")).hexdigest()
     listed: list[tuple[TextNode, str]] = []
     raw_headings: dict[int, str] = {}
-    heading_end: dict[int, int] = {}
     for node in scan.nodes:
         if node.heading is not None:
-            gap = document[heading_end.get(node.heading, node.source_start) : node.source_start]
-            joiner = " " if _LINE_BREAK.search(gap) else ""
+            joiner = " " if node.break_before and node.heading in raw_headings else ""
             raw_headings[node.heading] = raw_headings.get(node.heading, "") + joiner + node.decoded
-            heading_end[node.heading] = node.source_end
         lead, end = _trimmed(node)
         if end != lead:
             listed.append((node, node.decoded[lead:end]))
