@@ -1503,7 +1503,17 @@ def _directory_person_exists(email: str, user: dict[str, Any]) -> bool:
     from src.repositories import RequiresPostgresBackend
 
     try:
-        return resolve.person(email) is not None
+        found = resolve.person(email)
+        if found is None:
+            return False
+        from src.people.hidden import hidden_people, is_hidden
+        from src.people.switch import people_enabled
+
+        if people_enabled() and is_hidden(found, hidden_people()):
+            from src.user_identity import normalize_email
+
+            return normalize_email(user.get("email")) == normalize_email(found.get("email"))
+        return True
     except RequiresPostgresBackend:
         return False
 

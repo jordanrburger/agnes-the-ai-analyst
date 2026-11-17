@@ -414,6 +414,9 @@ def _revalidated_place(agent: dict[str, Any], values: dict[str, Any], owner_id: 
     asked = {key: values[key] for key in PLACE_FIELDS if key in values}
     if not asked:
         return values
+    from app.api.people_gate import require_people_for_agent_route
+
+    require_people_for_agent_route()
     return {**values, **validated_place(agent, asked, owner_id, admin=admin)}
 
 
@@ -1240,6 +1243,10 @@ def _confirm_locked(row: dict[str, Any], user_id: str, ctx: Ctx) -> dict:
     agent = _target_agent(row["agent_id"], user_id)
     current = current_settings(agent, user_id)
     if not _unchanged_since(row, current, row["before"]):
+        raise _err(409, "changed_since")
+    proposed = row["patch"].get("values", {})
+    revalidated = _revalidated_place(agent, proposed, user_id, ctx.admin)
+    if any(key not in proposed and not _same(key, current.get(key), revalidated[key]) for key in revalidated):
         raise _err(409, "changed_since")
     critical = bool(row["critical"]) or is_critical(row["patch"].get("values", {}), current)
     _require_session_if_critical(ctx.request, ctx.owner, critical)

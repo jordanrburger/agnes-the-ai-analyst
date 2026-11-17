@@ -9,6 +9,7 @@ from app.api.people_gate import acting_user_id, refuse_shared_run, require_peopl
 from app.api.people_models import CapabilityIn, CapabilityList, CapabilityOut, CapabilityUpdate
 from app.auth.agent_management import require_person_credential
 from app.auth.dependencies import get_current_user
+from app.notifications import resolve_notifications
 from app.cursor import decode_offset, offset_envelope
 from src.audit_helpers import log_safe
 from src.people import capabilities as caps
@@ -17,6 +18,7 @@ from src.repositories import (
     agents_repo,
     capabilities_repo,
     capability_evidence_repo,
+    help_records_repo,
     session_taxonomy_repo,
     users_repo,
 )
@@ -124,7 +126,19 @@ def _link_topic_evidence(row: dict[str, Any]) -> int:
         for e in evidence
         if e.get("capability_id") is None and row.get("topic_id") and e.get("topic_id") == row["topic_id"]
     ]
-    return capability_evidence_repo().link(ids, row["id"]) if ids else 0
+    linked = capability_evidence_repo().link(ids, row["id"]) if ids else 0
+    if row["holder_kind"] != "person" or not row.get("topic_id"):
+        return linked
+    from src.people.evidence import confirmed_help, topics_for
+
+    help_items = confirmed_help(row["holder_kind"], row["holder_id"], since, unlinked=True)
+    topics = topics_for(help_items)
+    for item in help_items:
+        if topics.get(item["evidence_key"]) == row["topic_id"] and help_records_repo().set_capability(
+            str(item["ref"]), row["id"]
+        ):
+            linked += 1
+    return linked
 
 
 @router.get("/capabilities", response_model=CapabilityList)
@@ -287,6 +301,8 @@ def update_capability(
         resource=f"capability:{capability_id}",
         params={"capability_id": capability_id, "fields": sorted(fields), "accepted": body.accept, "linked": linked},
     )
+    if body.accept:
+        resolve_notifications(f"capability_proposal:{capability_id}", "Accepted", by_user_id=user_id)
     return _out(updated, user_id)
 
 
@@ -314,4 +330,6 @@ def retire_capability(
         resource=f"capability:{capability_id}",
         params={"capability_id": capability_id, "from": row["state"], "to": target},
     )
+    if row["state"] == "proposed":
+        resolve_notifications(f"capability_proposal:{capability_id}", "Dismissed", by_user_id=user_id)
     return _out(updated, user_id)
