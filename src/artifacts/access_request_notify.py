@@ -40,14 +40,14 @@ def _display_name(user: dict) -> str:
     return _one_line(user.get("name") or user.get("email") or "Someone")
 
 
-def _base_url() -> str:
+def notify_base_url() -> str:
     from app.auth.public_url import pinned_public_base_url, public_base_url, shareable_origin
 
     return pinned_public_base_url() or shareable_origin() or public_base_url()
 
 
 def _review_url(artifact_id: str) -> str:
-    return f"{_base_url()}/artifacts/{artifact_id}#access-requests"
+    return f"{notify_base_url()}/artifacts/{artifact_id}#access-requests"
 
 
 SHARE_ROLES: tuple[tuple[str, str], ...] = (("reader", "Reader"), ("commenter", "Commenter"), ("editor", "Editor"))
@@ -57,7 +57,7 @@ def _decision_url(request_id: str, query: str = "") -> str:
     from urllib.parse import quote
 
     suffix = f"?{query}" if query else ""
-    return f"{_base_url()}/artifacts/access-requests/{quote(request_id, safe='')}{suffix}"
+    return f"{notify_base_url()}/artifacts/access-requests/{quote(request_id, safe='')}{suffix}"
 
 
 def _share_links(request_id: str) -> list[tuple[str, str]]:

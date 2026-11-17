@@ -1246,6 +1246,35 @@ class TestMemoryOpenQuestionsSmoke:
         assert c.get(base, headers=_analyst_headers(seeded_app_both)).status_code == 403
 
 
+class TestMemoryQuestionOffersSmoke:
+    def test_every_route_answers_on_both_backends(self, seeded_app_both, monkeypatch):
+        from app import switches
+
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        pref = "/api/me/preferences/question-offers"
+        assert c.get(pref, headers=h).status_code == 404
+        from app.api import memory_question_offers
+
+        real = switches.switch_value
+        on = {"corporate_memory_v2", "memory_question_offers"}
+        monkeypatch.setattr(switches, "switch_value", lambda name: name in on or real(name))
+        monkeypatch.setattr(memory_question_offers, "offers_on", lambda: True)
+        responses = [
+            c.get(pref, headers=h),
+            c.put(pref, json={"question_offers": False}, headers=h),
+            c.post("/api/question-offers/ask_x/answer", json={"answer": "yes"}, headers=h),
+            c.post("/api/question-offers/ask_x/not-me", headers=h),
+        ]
+        if seeded_app_both["backend"] == "duckdb":
+            assert [r.status_code for r in responses] == [501] * 4, [r.text for r in responses]
+            return
+        assert [r.status_code for r in responses] == [200, 200, 404, 404], [r.text for r in responses]
+        assert [r.json()["detail"]["error"] for r in responses[2:]] == ["ask_not_found"] * 2
+        assert responses[0].json() == {"question_offers": True}
+        assert c.get(pref, headers=h).json() == {"question_offers": False}
+        assert c.get("/api/chat/nope/question-offer", headers=h).status_code in (403, 404)
+
+
 class TestMemorySourceGapsSmoke:
     def test_every_route_answers_on_both_backends(self, seeded_app_both, monkeypatch):
         from app import switches
@@ -4818,7 +4847,7 @@ class TestAgentSessionAnswerRoutesSmoke:
 
         class _OneCardManager:
             async def deliver_approval_decision(
-                self, chat_id, request_id, decision, *, sender_email=None, by_person=False
+                self, chat_id, request_id, decision, *, sender_email=None, by_person=False, by_agent=False
             ):
                 if request_id != cls.OPEN_CARD:
                     return Delivery(DeliveryOutcome.FAILED, "unknown_request")
@@ -6402,6 +6431,8 @@ class TestTelemetryIngestAdminSmoke:
         )
         put = c.put("/api/admin/telemetry/identities/nope", json={"user": "admin@test.com"}, headers=h)
         delete = c.delete("/api/admin/telemetry/identities/nope", headers=h)
+        claims = c.get("/api/admin/telemetry/identities/nope/claims", headers=h)
+        assert claims.status_code == 404 and claims.json()["detail"]["code"] == "identity_hints_disabled"
         if s["backend"] == "duckdb":
             for r in (*reads, put, delete):
                 assert r.status_code == 501 and r.json()["error"] == "requires_postgres_backend", r.text

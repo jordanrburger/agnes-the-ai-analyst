@@ -339,3 +339,70 @@ def test_graph_aggregate_says_up_front_when_a_list_is_too_long_to_read_here():
     short_list = compact_aggregate_result({**base, "counted": 120, "rows": rows}, next_step="next")
     assert "rows_note" not in short_list
 
+
+def test_a_first_page_full_of_groups_still_carries_a_row_and_its_cursor():
+    from src.mcp_tooling import compact_aggregate_result
+    from src.sharepoint_access.graph_aggregate import row_cursor
+
+    rows = [{"id": f"f_{index:03d}", "group": f"g_{index}"} for index in range(50)]
+    groups = [{"group": f"g_{index}-{'w' * 600}", "value": 1, "counted": 1} for index in range(200)]
+    payload = {"value": 50, "counted": 50, "rows": rows, "rows_truncated": False, "groups": groups, "rows_after": None}
+
+    page = compact_aggregate_result(payload, next_step="next", budget=20_000)
+
+    assert page["rows"] == rows[:1]
+    assert page["rows_truncated"] is True and page["next_rows_after"] == row_cursor(rows[0])
+    assert page["groups_truncated"] is True and page["next_groups_after"]
+
+
+def test_the_number_survives_the_limit_with_a_second_hop(repo, mcp_call, monkeypatch):
+    from src.mcp_tooling import DEFAULT_SEARCH_MAX_CHARS, wire_size
+    from src.sharepoint_access import graph_aggregate
+
+    monkeypatch.setattr(graph_aggregate, "enabled", lambda: True)
+    _seed_collection(collection_id=CORPUS_A, created_by="seed")
+    _seed_corpus_file(corpus_id=CORPUS_A, file_id="cf_budget")
+    owner_id, owner_email = _make_owner_with_grant(CORPUS_A)
+
+    def claimed(**ids):
+        repo.add_claim(corpus_file_id="cf_budget", corpus_id=CORPUS_A, file_sha256="sha1", quote="q", **ids)
+
+    tool = repo.create_node(type="tool")
+    claimed(fact_id=tool)
+    industries = [repo.create_node(type="industry") for _ in range(3)]
+    for industry in industries:
+        claimed(fact_id=industry)
+    for index in range(80):
+        client = repo.create_node(type="client")
+        repo.add_claim(
+            fact_id=client,
+            corpus_file_id="cf_budget",
+            corpus_id=CORPUS_A,
+            file_sha256="sha1",
+            quote=f"quote {index}",
+            attrs={"note": f"note-{index}-{'z' * 400}"},
+        )
+        claimed(edge_id=repo.create_edge(src=client, type="uses", dst=tool))
+        if index % 10:
+            claimed(edge_id=repo.create_edge(src=client, type="in_industry", dst=industries[index % 3]))
+    token = _token(owner_id, owner_email)
+
+    answer = mcp_call(
+        "graph_aggregate",
+        token,
+        metric="count",
+        edge_type="uses",
+        dst_id=tool,
+        of="src",
+        via={"edge_type": "in_industry", "from": "src"},
+        group_by={"node": "far"},
+        row_attributes=["note"],
+        limit=100,
+    )
+    assert wire_size(answer) <= DEFAULT_SEARCH_MAX_CHARS
+    assert (answer["value"], answer["counted"], answer["no_via"], answer["groups_overlap"]) == (72, 72, 8, True)
+    assert answer["rows_truncated"] is True and answer["next_rows_after"]
+    assert "z" * 400 in answer["rows"][0]["attributes"]["note"]
+    assert "UNTRUSTED" in answer["rows"][0]["attributes"]["note"] or answer["rows"][0]["attributes"]["note"].startswith(
+        "<<<"
+    )

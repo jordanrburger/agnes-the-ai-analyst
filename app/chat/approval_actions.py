@@ -1447,10 +1447,17 @@ def _create(ctx: _Ctx) -> None:
     _properties_fact(ctx)
     html, markdown = ctx.get("html"), ctx.get("markdown")
     source = ctx.get("markdown_source")
+    parts = ctx.get("parts")
+    compiled: dict = {}
+    if isinstance(parts, dict):
+        compiled = _composed_facts(ctx, parts, title)
+        source = compiled.get("markdown_source")
     if isinstance(markdown, str) and markdown:
         body, fmt = markdown, "markdown"
     elif isinstance(html, str) and html:
         body, fmt = html, "html"
+    elif compiled.get("html"):
+        body, fmt = compiled["html"], "html"
     else:
         body, fmt = None, None
     if body is not None and fmt is not None:
@@ -1463,6 +1470,26 @@ def _create(ctx: _Ctx) -> None:
         ctx.source = _excerpt(source, "text", "The Markdown export")
     if visibility == "public":
         ctx.warn("Anyone with the link will be able to open it, without signing in.")
+
+
+def _composed_facts(ctx: _Ctx, parts: dict, title: str | None) -> dict:
+    from app.chat import approval_preview as ap
+
+    design = parts.get("design") if isinstance(parts.get("design"), dict) else {}
+    ctx.fact("Composed from parts", "design, behaviour, content and data; the page below is compiled from them")
+    ctx.fact("Design system", _str(design.get("system")))
+    css = design.get("css")
+    ctx.fact("Design CSS", _raw(css) if isinstance(css, str) and css else "none")
+    behaviour = parts.get("behaviour")
+    ctx.fact("Page script", _raw(behaviour) if isinstance(behaviour, str) and behaviour else "none")
+    data = parts.get("data") if isinstance(parts.get("data"), dict) else {}
+    if data:
+        ctx.fact("Datasets", _names([str(name) for name in data]))
+        ctx.warn("Every reader of the artifact can read its datasets, like its text.")
+    compiled, refusals = ap._composed_payload(parts, title, None)
+    for refusal in refusals:
+        ctx.refuse(refusal)
+    return compiled
 
 
 def _admin_transfer(ctx: _Ctx) -> None:
@@ -1843,6 +1870,135 @@ def _convert_media(ctx: _Ctx) -> None:
     )
 
 
+_PART_OPS = {
+    "set_text": lambda item: f"text of block {_raw(item.get('block_id'))} -> {_raw(item.get('text'))}",
+    "insert_block": lambda item: (
+        "new block "
+        + (f"after {_raw(item.get('after'))}" if item.get("after") else f"before {_raw(item.get('before'))}")
+        + f": {_raw(item.get('html'))}"
+    ),
+    "delete_block": lambda item: f"remove block {_raw(item.get('block_id'))}",
+    "set_block": lambda item: f"block {_raw(item.get('block_id'))} -> {_raw(item.get('html'))}",
+    "set_data": lambda item: (
+        f"dataset {_raw(item.get('dataset'))} at {_raw(item.get('json_pointer'))} -> "
+        f"{_raw(json.dumps(item.get('value'), ensure_ascii=False))}"
+    ),
+    "put_data": lambda item: (
+        f"dataset {_raw(item.get('dataset'))} "
+        + ("removed" if item.get("json") is None else f"replaced ({len(json.dumps(item.get('json')))} characters)")
+    ),
+    "patch_part": lambda item: f"{_raw(item.get('part'))} part: {_raw(item.get('old'))} -> {_raw(item.get('new'))}",
+}
+
+
+def _artifact_render(ctx: _Ctx) -> None:
+    url = _str(ctx.get("url"))
+    if ctx.has("artifact_id"):
+        _resolve(ctx)
+        ctx.strong("open in a headless browser")
+        ctx.text(" ")
+        ctx.target()
+        version = _int(ctx.get("version"))
+        ctx.fact("Version", str(version) if version is not None else "newest")
+        if url:
+            ctx.refuse("give an artifact or a web address, not both")
+    else:
+        ctx.strong("open a web address in a headless browser")
+        if url:
+            ctx.text(" ")
+            ctx.quoted(url)
+        else:
+            ctx.refuse("give an artifact or a web address")
+        version = _int(ctx.get("version"))
+        if version is not None:
+            ctx.fact("Version", str(version))
+            ctx.refuse("a version needs an artifact, not a web address")
+    viewports = ctx.get("viewports")
+    shapes = [str(v) for v in viewports if isinstance(v, str)] if isinstance(viewports, list) else []
+    ctx.fact("Screen sizes", ", ".join(shapes[:3]) if shapes else "desktop, phone")
+    wait = _int(ctx.get("wait_ms"))
+    ctx.fact("Longest wait", f"{wait} ms" if wait is not None else None)
+    ctx.fact("Colour scheme", _str(ctx.get("color_scheme")))
+    ctx.fact("Whole page", "yes" if ctx.get("full_page") is True else None)
+    ctx.note(
+        "Agnes loads the page in a browser on the server and returns screenshots and load errors to this "
+        "conversation. An artifact opens with your read access; a web address opens without any Agnes sign-in, "
+        "only where agent sandboxes may connect."
+    )
+
+
+def _artifact_edit(ctx: _Ctx) -> None:
+    _resolve(ctx)
+    ctx.strong("change the page")
+    ctx.text(" of ")
+    ctx.target()
+    ops = ctx.get("ops")
+    items = [item for item in ops if isinstance(item, dict)] if isinstance(ops, list) else []
+    take = ctx.get("take")
+    taken = take if isinstance(take, dict) and take else None
+    look_changes = False
+    if items:
+        ctx.fact("Changes", str(len(items)))
+        for position, item in enumerate(items, start=1):
+            kind = item.get("op")
+            if kind in _PART_OPS:
+                ctx.fact(f"Change {position}", _raw(_PART_OPS[kind](item)))
+                look_changes = look_changes or kind == "patch_part"
+                continue
+            if kind != "replace_text":
+                ctx.fact(f"Change {position}", _raw(f"unsupported operation {_raw(kind)}"))
+                continue
+            target = item.get("old") if item.get("old") is not None else f"text span {_raw(item.get('span'))}"
+            ctx.fact(f"Change {position}", _raw(f"{_raw(target)} -> {_raw(item.get('new'))}"))
+    elif not taken:
+        ctx.refuse("supply the changes to make")
+    if taken:
+        for role, number in sorted(taken.items()):
+            ctx.fact(f"Takes the {_raw(role)} part from", _taken_label(ctx, role, number))
+    ctx.get("idempotency_key")
+    base = _int(ctx.get("base_version"))
+    ctx.fact("Based on version", str(base) if base is not None else None)
+    source = _int(ctx.get("from_version"))
+    ctx.fact("Edits the page of version", str(source) if source is not None else None)
+    ctx.fact("Version note", _str(ctx.get("note")))
+    if look_changes or taken:
+        ctx.warn("This changes the design or behaviour of the page; a locked look refuses it.")
+    ctx.note(
+        "On a single HTML page only the matched text changes; on a composed page only the named parts change, "
+        "and the receipt lists their hashes. How the page looks is not checked. A stale base version is refused."
+    )
+
+
+def _taken_label(ctx: _Ctx, role: Any, number: Any) -> str:
+    label = f"version {_raw(number)}"
+    if not ctx.artifact or not isinstance(number, int) or isinstance(number, bool):
+        return label
+    try:
+        from src.artifacts.composed_publish import optional_repo
+
+        repo = optional_repo()
+        rows = repo.version_parts(str(ctx.artifact["id"]), number) if repo is not None else []
+    except Exception:
+        logger.debug("action approval preview: parts of the taken version unavailable", exc_info=True)
+        return label
+    sha = next((row["sha256"] for row in rows if row["role"] == role), None)
+    return f"{label} (sha256 {sha})" if sha else f"{label}, which is not a composed version"
+
+
+def _artifact_lock(ctx: _Ctx) -> None:
+    _resolve(ctx)
+    locked = ctx.get("locked")
+    ctx.strong("lock the look" if locked is True else "unlock the look")
+    ctx.text(" of ")
+    ctx.target()
+    if not isinstance(locked, bool):
+        ctx.refuse("say whether to lock or unlock")
+    ctx.note(
+        "Locked, every publish that changes the design or behaviour part is refused until the owner unlocks; "
+        "text and data edits keep working. Only the owner can do this."
+    )
+
+
 def _page_trash(ctx: _Ctx) -> None:
     _page_target(ctx, "move a page to the trash")
     ctx.note(
@@ -1965,6 +2121,9 @@ ACTIONS: dict[str, tuple[str, Callable[[_Ctx], None]]] = {
     "artifact_page_publish": ("Publish a page version", _page_publish),
     "artifact_page_section_replace": ("Replace a page section", _section_replace),
     "artifact_page_convert_media": ("Convert inline media of a page", _convert_media),
+    "artifact_edit": ("Change an HTML artifact", _artifact_edit),
+    "artifact_lock": ("Lock or unlock the look of an artifact", _artifact_lock),
+    "artifact_render": ("Render a page in a browser", _artifact_render),
     "artifact_sheet_create": ("Create a Sheet", _sheet_create),
     "artifact_sheet_write": ("Write cells in a Sheet", _sheet_write),
     "artifact_sheet_publish": ("Publish a Sheet version", _sheet_publish),

@@ -2216,6 +2216,16 @@ class ArtifactsPgRepository:
         ).scalar_one()
         return int(n)
 
+    def claim_version_number(self, conn: Connection, artifact_id: str, number: int) -> int:
+        conn.execute(
+            sa.text(
+                "UPDATE artifacts SET next_version = GREATEST(next_version, :n + 1), "
+                "updated_at = current_timestamp WHERE id = :id RETURNING id"
+            ),
+            {"id": artifact_id, "n": number},
+        ).scalar_one()
+        return number
+
     def newest_version_number(
         self, conn: Connection, artifact_id: str, *, states: tuple[str, ...] = ("live",)
     ) -> int | None:

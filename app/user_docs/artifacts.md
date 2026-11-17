@@ -1165,6 +1165,137 @@ the better way to reach them.
 `--html` needs the Space reader, which your administrator turns on. Without it
 the command answers `404`.
 
+### Changing only the text of an HTML artifact
+
+When your administrator has turned on artifact edits, an Editor, or an agent the owner allowed to edit the
+artifact's content, can change chosen text in a version of an HTML artifact without republishing the page.
+Only the text you name changes; markup, styles and scripts stay as they are. How the page looks is not
+checked, so look at the new version, for example with `agnes render <id> --version 13`: longer words can
+wrap or overflow, and a script that reads the text can behave differently. The answer ends with a summary
+line such as `v13 from v12: 1 text change, markup unchanged; the look was not checked.`
+
+```bash
+agnes artifact edit <id> --base-version 12 --old "Q3 revenue" --new "Q4 revenue"
+```
+
+Repeat `--old` and `--new` to change several places at once, or put the operations in a JSON file and pass
+`--ops-file`. Your assistant does the same with its edit tool.
+
+To see what can be changed, list the text of a version with `agnes artifact outline <id> --version 12`
+(without `--version` it lists the version readers see). Each line starts with a span id you can pass
+instead of the text: `--span <id> --span-new "Q4 revenue"`. Under it you see where the text sits: the
+enclosing elements, the nearest heading and, when the same words appear more than once, which occurrence
+it is and the text just before and after it. Anyone who can read the artifact can list it.
+
+- `--base-version` is the newest version; it makes sure nobody published in the meantime.
+- `--from-version` picks the version whose page you edit. Leave it out to edit the newest one. To bring back
+  the look of an older version with today's numbers, name that version: `--base-version 31
+  --from-version 30` publishes version 32 built from version 30's page.
+- Write the text exactly as a reader sees it, with the same capital letters, spaces and punctuation:
+  `Tom & Jerry`, not the `Tom &amp; Jerry` of the page source.
+- It must appear exactly once. When it appears more often you are shown the places, so you can add some
+  of the words around it.
+- It must sit inside one element. Text split by formatting, such as a bold word in the middle, has to be
+  changed piece by piece.
+- Text inside scripts, styles, comments, the page title, form fields, charts drawn as SVG and attributes
+  such as alt text cannot be changed this way.
+- A page with a Markdown companion gets the same change in its companion. When the companion cannot take
+  exactly the same change in its plain text, nothing is published, so the two never disagree.
+- The answer is a receipt from {{ brand }}: the version it published, which version it started from,
+  fingerprints of the page before and after, whether the markup stayed exactly the same, and how many
+  texts changed. When readers are pinned to an older version, it tells you they still see that one.
+- The new version gets its own security review, like any other version.
+- If the answer was lost, repeat the command with the same idempotency key. You get the first receipt
+  instead of a second version.
+
+### Composed artifacts: words, numbers and look kept apart
+
+With the same switch on, an HTML artifact can also be published as a **composed artifact**: instead of one
+page, you or your assistant send its parts, and {{ brand }} builds the page from them for each new version.
+
+- **Content** is the text with simple tags: sections, headings, paragraphs, lists, tables, images, links and
+  charts such as `<agnes-chart data="phases" type="bar" x="phase" y="weeks">`. It holds no scripts, no
+  styles and no `style="..."`; {{ brand }} refuses those and says where they belong. Every block gets an id
+  (`b1`, `b2`, ... or your own `id`).
+- **Data** is named JSON tables (static datasets). Charts draw from them, and {{ brand }} adds a readable
+  table under each chart. Everyone who can open the artifact can read its datasets, like its text.
+- **Design** is the CSS, optionally on top of a design system pinned as `ds_<id>@<n>`.
+- **Behaviour** is the page's own script, if it needs one. It reads a dataset with
+  `Agnes.dataset("phases")`.
+
+```bash
+agnes artifact create --parts parts.json --title "Delivery plan"
+agnes artifact outline <id> --version 1        # blocks, datasets and part fingerprints
+agnes artifact part <id> --version 1 --part data --name phases
+```
+
+Changes are small operations on one part, sent with `agnes artifact edit --ops-file ops.json` or by your
+assistant: change the text of one block, add, replace or remove a block, change one number in a dataset,
+replace a dataset, or change a piece of the CSS or the script. To keep today's text with an older look, take
+the design (and the script) from that version: `--take-design 30 --take-behaviour 30`. {{ brand }} refuses
+it when the older look relies on blocks or datasets today's text no longer has.
+
+The receipt lists every part with its fingerprint before and after and says whether the design, the script
+and the structure of the text stayed the same, and which datasets changed. It speaks about the parts, not
+about how the page looks: open the new version to see it.
+
+**Lock the look.** The owner can lock the design and the script of the version readers see with
+`agnes artifact lock <id>` (`--unlock` to remove it). While it is locked, anything that would change them is
+refused, from anyone and any tool, including a whole new page or showing readers an older version with another
+look; text and numbers can still change. The lock
+does not freeze how the page looks: longer text or new numbers can still change it.
+
+## Seeing a page in a browser
+
+This is available when your administrator has turned on content and design separation for artifacts.
+
+### What a render is
+
+A **render** opens one artifact version, or one web address, in a headless
+browser on the Agnes server and gives back:
+
+- a screenshot (PNG) for each screen size you asked for: `desktop`
+  (1280×800), `tablet` (768×1024), `phone` (390×844) or your own `WIDTHxHEIGHT`,
+  up to three;
+- the errors the page logged to its console and the scripts that failed;
+- requests that failed or answered with an error;
+- whether the page finished loading or ran out of time, the address it ended
+  on, and whether it is wider than the screen.
+
+An artifact render is tied to the exact version and its content hash, so you
+know which version the screenshots show.
+
+A render helps you find defects. It does not prove a page looks right: one
+browser at a few sizes can miss layouts, interactions and slow content.
+
+### Asking for one
+
+- **Agents** use the `artifact_render` tool and see the screenshots directly.
+  An agent that built or changed an artifact should render it, look at the
+  screenshots and quote the findings before it says the work is done.
+- **From the command line**: `agnes render <artifact id or link> --viewport
+  desktop --viewport phone`, or `agnes render https://example.com --url`. The
+  screenshots are saved to the current folder (`--out` to choose another).
+
+### Who can see what
+
+- An artifact version opens with **your own** read access. When an agent
+  asks, it opens with the agent's access, never more than the person it works
+  for. If you lose access while a render runs, the page does not open.
+- A web address opens with **no Agnes sign-in at all**, and only where your
+  instance lets agent sandboxes reach: addresses inside your network and
+  cloud metadata services are always refused. When sandbox internet access is
+  off, only artifacts can be rendered.
+- Results and screenshots are visible only to the person or agent that asked,
+  and they are deleted after a while (an hour by default).
+
+### When a render does not run
+
+A render that could not run says so with `status: failed` and a reason, for
+example `timeout` or `runner_unavailable`; a request while too many renders
+wait is refused with `render_queue_full`. That says nothing about the page
+itself. A failed render is not retried by itself; ask again.
+
 ## Decisions
 
 Comments say what people think; **decisions** record what was decided. Open
@@ -1263,7 +1394,9 @@ What comes across, and what does not:
 - Uploaded images, video, audio and files come across with the versions that use them and
   count against the new artifact's asset limits; an archive that would pass them is refused
   before anything is stored.
-- Versions keep their exact content and are renumbered from 1; the pinned version, if
+- Versions keep their exact content and their numbers, so a link to `/v/5` still opens
+  version 5; a version the source had deleted stays a gap, including deleted last versions
+  (a file exported by an older Agnes continues after the newest version it holds). The pinned version, if
   there was one, stays pinned. Comments, decisions and their links to versions are carried
   over. A reference to a version the source had deleted is listed in the report.
 - Names and dates of the original authors are shown as "Originally Alice, 3 Oct 2026"

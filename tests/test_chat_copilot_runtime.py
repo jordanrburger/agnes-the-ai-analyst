@@ -1659,6 +1659,7 @@ async def test_copilot_follow_up_joins_the_running_answer_when_the_agent_takes_i
     bridge.mergeable = True
     assert await bridge.merge_follow_up(session, {**follow_up, "mergeable": False}) is False
     bridge.observe({"type": "assistant.message", "data": {"content": "Revenue in 2024 was 10."}})
+    assert await bridge.merge_follow_up(session, {**follow_up, runner.MERGE_GROUP: "someone-else@x"}) is False
     assert await bridge.merge_follow_up(session, follow_up) is True
     assert sent == [(runner._merged_prompt(["and for 2025?"], cut_short=True), "immediate")]
     assert "follow_up_taken" not in [frame["type"] for frame in frames]

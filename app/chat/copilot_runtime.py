@@ -415,6 +415,7 @@ class CopilotBridge:
         self.closing = False
         self.maintenance_interrupted = asyncio.Event()
         self.mergeable = False
+        self.merge_group: Any = None
         self.follow_ups: list[dict] = []
         self.seen_user_messages: dict[str, tuple[int, int]] = {}
 
@@ -506,6 +507,7 @@ class CopilotBridge:
         self.messages: list[str] = []
         self.deltas: list[str] = []
         self.mergeable = False
+        self.merge_group = None
         self.follow_ups.clear()
         self.seen_user_messages.clear()
         self.tokens_in = self.tokens_out = self.cache_read = self.cache_write = 0
@@ -789,10 +791,11 @@ class CopilotBridge:
         return self.active and not (self.cancelled or self.closing or self.terminal or self.finished.is_set())
 
     async def merge_follow_up(self, session: Any, frame: dict) -> bool:
-        if not (self.mergeable and frame.get("mergeable")) or not self.answer_running():
-            return False
         from app.chat import runner
 
+        same_group = frame.get(runner.MERGE_GROUP) == self.merge_group
+        if not (self.mergeable and frame.get("mergeable") and same_group) or not self.answer_running():
+            return False
         prompt = runner._merged_prompt([str(frame.get("text", ""))], cut_short=True)
         entry = {"frame": frame, "prompt": prompt, "message_id": None, "state": "unconfirmed"}
         self.follow_ups.append(entry)
@@ -1976,6 +1979,7 @@ async def copilot_agent_loop(
                     continue
                 bridge.begin(frame.get("turn_id"), *policy, routing=frame.get("copilot_routing"), wire=_wire(frame))
                 bridge.mergeable = bool(frame.get("mergeable"))
+                bridge.merge_group = frame.get(runner.MERGE_GROUP)
                 if bridge.mergeable:
                     bridge.emit(runner._follow_up_taken([frame]))
                 bridge.context_fingerprint = str(frame.get("copilot_context", ""))

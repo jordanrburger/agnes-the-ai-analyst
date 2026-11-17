@@ -7,6 +7,7 @@ import duckdb
 from fastapi import Depends, HTTPException, Request, status
 
 from app.auth.access import has_explicit_grant, is_user_admin, require_admin
+from app.auth.admin_gate import is_admin_capped_subject
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.session_principal import PRINCIPAL_TYPES
 from app.resource_types import ResourceType
@@ -129,6 +130,8 @@ def _is_super_admin_member(user_id: str) -> bool:
 
 
 def _holds_super_admin(user_id: str) -> bool:
+    if is_admin_capped_subject(user_id):
+        return False
     row = _user_row(user_id)
     if not row:
         return False

@@ -70,13 +70,14 @@ def match_poster(connector: Mapping[str, Any], email: str | None) -> dict[str, A
     local, at, domain = address.rpartition("@")
     if not at or not local or domain not in (connector.get("match_email_domains") or ()):
         return None
-    from app.auth.access import is_user_admin
+    from app.auth.admin_gate import cap_subject
     from src.repositories import users_repo
     from src.service_accounts import is_person
 
     user = users_repo().get_by_email_ci(address)
-    if user is None or user.get("active") is False or not is_person(user) or is_user_admin(user["id"]):
+    if user is None or user.get("active") is False or not is_person(user):
         return None
+    cap_subject(user["id"])
     return user
 
 

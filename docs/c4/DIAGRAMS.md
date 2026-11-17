@@ -169,6 +169,8 @@ flowchart TB
     e_appsRunner["apps-runner<br/>[Container: Python]"]
     e_egressProxy["egress-proxy<br/>[Container: Python]"]
     e_dataAppsEgressProxy["dataapps-egress-proxy<br/>[Container: Python]"]
+    e_renderBrowser["Render browser<br/>[Container: Docker, Chromium]"]
+    e_renderEgressProxy["Render egress proxy<br/>[Container: Python]"]
     e_computersRunner["computers-runner<br/>[Container: Python]"]
     e_computersHost["Computers host setup<br/>[Container: bash, Incus CLI]"]
     e_computer["Computer<br/>[Container: Incus]"]
@@ -247,6 +249,10 @@ flowchart TB
   e_oneShotExtract -->|"Writes the Keboola extract.duckdb and parquet [File]"| e_extracts
   e_oneShotExtract -->|"Rebuilds the master views once [DuckDB]"| e_analytics
   e_appsRunner -->|"Creates, pauses, resumes and removes the container; relays stdin, the frame…"| e_sandbox
+  e_appsRunner -->|"Creates the job network, runs one browser container per render from its own…"| e_renderBrowser
+  e_appsRunner -->|"Creates the job's egress proxy with its allowlist and removes it with the job…"| e_renderEgressProxy
+  e_renderBrowser -->|"Every navigation, redirect and subresource [HTTP proxy, CONNECT]"| e_renderEgressProxy
+  e_renderEgressProxy -->|"Artifact version pages and assets on the reader host, opened with a render…"| e_api
   e_appsRunner -->|"Creates it in the sandbox's network namespace for every sandbox start, waits…"| e_sandboxMetadataGuard
   e_sandboxMetadataGuard -->|"Blackholes the cloud metadata routes in its network namespace, then releases…"| e_sandbox
   e_appsRunner -->|"Reverse-proxies the kai-agent engine's envd file and command calls to local…"| e_sandbox
@@ -290,7 +296,7 @@ flowchart TB
   classDef person fill:#08427b,stroke:#052e56,color:#ffffff
   class e_spa,e_api,e_gateway,e_worker,e_cli,e_claudeCode,e_codex,e_grokBot container
   class e_appState,e_extracts,e_analytics,e_stateDisk,e_localAnalytics datastore
-  class e_computer,e_sandbox,e_sandboxMetadataGuard,e_fetchSqlRunner,e_sheetEngineWorker,e_dataApp ephemeral
+  class e_renderBrowser,e_renderEgressProxy,e_computer,e_sandbox,e_sandboxMetadataGuard,e_fetchSqlRunner,e_sheetEngineWorker,e_dataApp ephemeral
   class e_caddy,e_scheduler,e_migrate,e_stateApplier,e_hostCollector,e_dbBackupJobs,e_dataMigrate,e_oneShotExtract,e_appsRunner,e_egressProxy,e_dataAppsEgressProxy,e_computersRunner,e_computersHost,e_telegramBot,e_kaiAgent,e_coordination,e_nativeRuntimeHost infra
   class e_businessUser,e_administrator person
 ```
@@ -742,7 +748,7 @@ flowchart LR
   e_spaCatalog -->|"Advanced setup guide [HTTPS]"| e_apiInstanceAdmin
   e_spaArtifacts -->|"Artifacts, design systems and content systems [HTTPS]"| e_apiArtifacts
   e_spaArtifacts -->|"Page reading, editing and history, plus independently shared Space membership…"| e_apiArtifactKnowledgeSpaces
-  e_spaArtifacts -->|"Deck island reads a session's deck file [HTTPS]"| e_gwChatApi
+  e_spaArtifacts -->|"Deck preview pane reads a session's deck file [HTTPS]"| e_gwChatApi
   e_spaArtifacts -->|"Page patterns [in-process]"| e_spaPatterns
   e_spaArtifacts -->|"Sharing [HTTPS]"| e_apiStackApi
   e_spaPersonal -->|"Agent memories, schedules and the agent panel read model [HTTPS]"| e_apiAgentsApi
@@ -1777,6 +1783,7 @@ flowchart LR
   e_wkLlmClient["LLM extraction client<br/>[Component in role: worker: Python]"]
   e_wkMonitoring["Indicator evaluation<br/>[Component in role: worker: Python, LLM]"]
   e_wkArtifactsJobs["Artifacts maintenance jobs<br/>[Component in role: worker: Python]"]
+  e_appsRunner["apps-runner<br/>[Container in Agnes: Python]"]
   e_fetchSqlRunner["Artifact fetch SQL runner<br/>[Container in Agnes: Python, DuckDB]"]
   e_sheetEngineWorker["Sheet engine worker<br/>[Container in Agnes: Python, IronCalc]"]
   e_coordination["Coordination backend<br/>[Container in Agnes: in-process #124; Redis]"]
@@ -1788,6 +1795,7 @@ flowchart LR
     subgraph b1["role: api"]
       subgraph b3["Artifacts"]
         e_apiArtifactKnowledgeSpaces["Artifact knowledge spaces<br/>[Component: FastAPI, Python]"]
+        e_apiRender["Render service<br/>[Component: FastAPI, Python]"]
         e_apiArtifacts["Artifacts API<br/>[Component: FastAPI]"]
         e_apiWorkflows["Workflows API<br/>[Component: FastAPI]"]
         e_apiArtifactsReader["Artifacts reader host<br/>[Component: FastAPI]"]
@@ -1841,6 +1849,10 @@ flowchart LR
   e_apiArtifacts -->|"Suggests a summary on request, sends the telemetry test batch, reads and…"| e_wkArtifactsJobs
   e_apiArtifacts -->|"One-time reader embed and editor preview codes and per-user rate windows…"| e_coordination
   e_apiArtifacts -->|"Owner and admin checks under the Reader, Commenter and Editor role model…"| e_apiAccess
+  e_apiRender -->|"Builds the render image and runs one render job [HTTP]"| e_appsRunner
+  e_apiRender -->|"Render jobs, findings and screenshots [SQL]"| e_appState
+  e_apiRender -->|"Stores single-use render grants [in-process or Redis]"| e_coordination
+  e_apiArtifactsReader -->|"Redeems a render grant and holds a render-bound asset token only while the job…"| e_apiRender
   e_apiArtifactsReader -->|"Audience, secrets and the design kit; renders a working-copy preview with the…"| e_apiArtifactsService
   e_apiArtifactsReader -->|"Serves live data and queues a refresh [in-process]"| e_apiArtifactsLiveData
   e_apiArtifactsReader -->|"Reads current curation and bounded hierarchy snapshots using reader-host…"| e_apiArtifactKnowledgeSpaces
@@ -1921,11 +1933,11 @@ flowchart LR
   classDef ephemeral fill:#6a1b9a,stroke:#4a126b,color:#ffffff,stroke-dasharray:5 4
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_spaArtifacts,e_spaWorkflows,e_spaPersonal,e_apiConfig,e_apiPatResolver,e_apiAccess,e_apiGrants,e_apiRepositories,e_apiQuery,e_apiRemoteEngines,e_apiPolicies,e_apiSourceAccess,e_apiCollectionsApi,e_apiKnowledgeSearch,e_apiMcp,e_apiMcpSources,e_apiMcpConnector,e_apiArtifactKnowledgeSpaces,e_apiArtifacts,e_apiWorkflows,e_apiArtifactsReader,e_apiArtifactsService,e_apiArtifactsSharing,e_apiArtifactsLiveData,e_apiArtifactsBlobStore,e_apiSearchModelClient,e_apiSheetEngine,e_apiContentSystems,e_apiStackApi,e_apiMarketplaceApi,e_apiStore,e_apiDataApps,e_apiProductEvents,e_apiNotify,e_apiVoice,e_apiWeb,e_apiChatClient,e_gwChatApi,e_gwContributedChannels,e_gwArtifactChat,e_wkRuntime,e_wkPersonalAgent,e_wkWorkflowWatcher,e_wkDeliveries,e_wkMirror,e_wkLlmClient,e_wkMonitoring,e_wkArtifactsJobs,e_cliPublish,e_cliAdminContent component
+  class e_spaArtifacts,e_spaWorkflows,e_spaPersonal,e_apiConfig,e_apiPatResolver,e_apiAccess,e_apiGrants,e_apiRepositories,e_apiQuery,e_apiRemoteEngines,e_apiPolicies,e_apiSourceAccess,e_apiCollectionsApi,e_apiKnowledgeSearch,e_apiMcp,e_apiMcpSources,e_apiMcpConnector,e_apiArtifactKnowledgeSpaces,e_apiRender,e_apiArtifacts,e_apiWorkflows,e_apiArtifactsReader,e_apiArtifactsService,e_apiArtifactsSharing,e_apiArtifactsLiveData,e_apiArtifactsBlobStore,e_apiSearchModelClient,e_apiSheetEngine,e_apiContentSystems,e_apiStackApi,e_apiMarketplaceApi,e_apiStore,e_apiDataApps,e_apiProductEvents,e_apiNotify,e_apiVoice,e_apiWeb,e_apiChatClient,e_gwChatApi,e_gwContributedChannels,e_gwArtifactChat,e_wkRuntime,e_wkPersonalAgent,e_wkWorkflowWatcher,e_wkDeliveries,e_wkMirror,e_wkLlmClient,e_wkMonitoring,e_wkArtifactsJobs,e_cliPublish,e_cliAdminContent component
   class e_appState,e_stateDisk datastore
   class e_fetchSqlRunner,e_sheetEngineWorker ephemeral
   class e_gcp,e_jira,e_searchModels,e_objectStore,e_smtpRelay,e_publicWeb,e_replyMailbox,e_webhookReceivers,e_otlpCollector,e_clientApp external
-  class e_coordination infra
+  class e_appsRunner,e_coordination infra
 ```
 
 ### role: api › Marketplace, store and library
@@ -2673,7 +2685,7 @@ flowchart LR
   e_cliMcp -->|"chat_upload_file tool [HTTPS]"| e_gwChatApi
   e_cliAgents -->|"Responses and multi-turn sessions streamed as AG-UI SSE [HTTPS]"| e_gwAgentSessions
   e_cliAgents -->|"Chat uploads and sessions [HTTPS]"| e_gwChatApi
-  e_spaArtifacts -->|"Deck island reads a session's deck file [HTTPS]"| e_gwChatApi
+  e_spaArtifacts -->|"Deck preview pane reads a session's deck file [HTTPS]"| e_gwChatApi
   e_spaPersonal -->|"Schedule overview, agent runs and run attention [HTTPS]"| e_gwAgentSessions
   classDef component fill:#85bbf0,stroke:#5d82a8,color:#000000
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff

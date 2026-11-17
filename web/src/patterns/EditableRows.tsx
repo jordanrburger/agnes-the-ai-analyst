@@ -22,6 +22,26 @@ export interface EditableChoice {
   value: string
   label: string
   detail?: string
+  group?: string
+  groupIcon?: ReactNode
+}
+
+export interface PickerGroup {
+  label: string
+  icon?: ReactNode
+  items: string[]
+}
+
+function pickerItems(options: readonly EditableChoice[]): (string | PickerGroup)[] {
+  if (!options.some((option) => option.group)) return options.map((option) => option.value)
+  const groups = new Map<string, PickerGroup>()
+  for (const option of options) {
+    const label = option.group ?? 'Other'
+    const group = groups.get(label) ?? { label, icon: option.groupIcon, items: [] }
+    group.items.push(option.value)
+    groups.set(label, group)
+  }
+  return [...groups.values()]
 }
 
 type Validate = (value: string, values: RowValues, all: readonly RowValues[]) => string | undefined
@@ -60,7 +80,10 @@ export function multiValues(value: string): string[] {
     .filter(Boolean)
 }
 
-export function multiPicker(options: readonly EditableChoice[]) {
+export function multiPicker(
+  options: readonly EditableChoice[],
+  { accepts }: { accepts?: (value: string) => boolean } = {},
+) {
   const byValue = new Map(options.map((option) => [option.value, option]))
   const taken = new Set(
     options
@@ -70,7 +93,7 @@ export function multiPicker(options: readonly EditableChoice[]) {
   )
   const label = (item: string) => byValue.get(item)?.label ?? item
   return {
-    items: options.map((option) => option.value),
+    items: pickerItems(options),
     filter: (item: string, query: string) => {
       const option = byValue.get(item)
       return matchesAllTerms(
@@ -78,11 +101,21 @@ export function multiPicker(options: readonly EditableChoice[]) {
         query,
       )
     },
-    canCreate: (query: string) => !taken.has(query.trim().toLowerCase()),
+    canCreate: (query: string) =>
+      !taken.has(query.trim().toLowerCase()) && (!accepts || accepts(query.trim())),
     queryToCreateValue: (query: string) => query.trim(),
     createSeparator: null,
     itemToStringLabel: label,
     itemToChipLabel: label,
+    groupToLabel: (group: { items: readonly string[]; label?: string; icon?: ReactNode }) =>
+      group.icon ? (
+        <span className="tw:inline-flex tw:items-center tw:gap-1.5">
+          {group.icon}
+          {group.label}
+        </span>
+      ) : (
+        group.label
+      ),
     itemToLabel: (item: string) => {
       const option = byValue.get(item)
       return option?.detail ? (

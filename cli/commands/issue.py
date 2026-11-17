@@ -346,10 +346,13 @@ def _list_queue(path: str, status: str, limit: int, as_json: bool, empty: str) -
     if not rows:
         typer.echo(empty)
         return
-    typer.echo(f"{'#':<6} {'STATUS':<10}{'REPORTER':<28}{'AGE':<6}TITLE")
+    teamed = any(r.get("responder") for r in rows)
+    team_head = f"{'TEAM':<18}" if teamed else ""
+    typer.echo(f"{'#':<6} {'STATUS':<10}{team_head}{'REPORTER':<28}{'AGE':<6}TITLE")
     for r in rows:
+        team = f"{_fit((r.get('responder') or {}).get('name'), 18):<18}" if teamed else ""
         typer.echo(
-            f"{'#' + str(r.get('number')):<6} {_fit(r.get('status'), 10):<10}"
+            f"{'#' + str(r.get('number')):<6} {_fit(r.get('status'), 10):<10}{team}"
             f"{_fit(r.get('created_by_email'), 28):<28}{_age(r.get('created_at')):<6}{r.get('title', '')}"
         )
     truncated = body.get("truncated")

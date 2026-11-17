@@ -3735,6 +3735,8 @@ _ARTIFACTS_LIMIT_DEFAULTS: dict[str, int] = {
     "max_sections_per_revision": 2000,
     "max_media_conversions_per_call": 200,
     "max_concurrent_media_conversions": 2,
+    "max_composed_part_bytes": 5242880,
+    "max_composed_total_bytes": 31457280,
     "max_sheet_cells": 100000,
     "max_sheet_tabs": 50,
     "max_sheet_import_bytes": 10485760,
@@ -3754,6 +3756,7 @@ _ARTIFACTS_LIMIT_DEFAULTS: dict[str, int] = {
     "max_filtered_runs_per_hour": 60,
     "max_filtered_runs_per_identity_per_hour": 300,
     "max_filtered_cache_bytes_per_artifact": 33554432,
+    "max_viewer_cache_bytes_per_reader": 33554432,
     "viewer_results_per_query": 5,
     "viewer_query_concurrency_per_reader": 4,
     "viewer_query_concurrency_total": 8,
@@ -4569,6 +4572,7 @@ def get_memory_config() -> dict | None:
         "trust_upstream_approval": bool(switch_value("memory_trust_upstream_approval")),
         "settle_unproven": bool(switch_value("memory_settle_unproven")),
         "check_fair_scoring": bool(switch_value("memory_check_fair_scoring")),
+        "keep_unchanged_capture": bool(switch_value("memory_keep_unchanged_capture")),
     }
 
 

@@ -576,6 +576,12 @@ A setting you have never changed follows the instance default; to go back
 to it through the API, send `null` for the key; that removes your saved value
 instead of storing an empty one.
 
+Use **Search settings** on the overview or inside an area to find settings by
+label, key prefix or related words. Search keeps letters and numbers from any
+script; a query with no matching setting shows **Nothing found**. Clear the
+search to return to the normal overview or area controls. Searching does not
+save configuration changes.
+
 For API patches, unknown top-level keys in `features`, `mcp`, `voice`,
 `access_policies`, `memory` and `acl_sync` are refused with HTTP 422 rather than silently saved.
 The response names the unknown keys and the known settings. You can still
@@ -830,7 +836,7 @@ On Vertex AI the chat command line does its background work, such as reading a
 web page it fetched, on `claude-sonnet-4-5@20250929` unless told otherwise, and
 a project that has not enabled that model answers 404 to it. **Chat → Advanced
 settings → Model for chat background work on Vertex AI** names a model your
-project has enabled, for example `claude-haiku-4-5@20251001`, and applies to the
+project has enabled, for example `claude-haiku-5-5`, and applies to the
 next chat session. It is separate from the model the chat answers with. An agent
 pinned to another model also needs this model listed in
 `chat.agent_api_utility_models`, or the call is refused.
@@ -1221,8 +1227,22 @@ entity, such as a customer id. The ontology-building guide has the details.
 
 Before you turn either on for a graph that already exists, build a list to
 review (technical): `scripts/facts_resolution_plan.py --out plan.json --csv
-plan.csv`. It reads only, uses the same rules, leaves out anything kept apart,
-and suggests attributes that look like identifiers. Apply it as above, with
+plan.csv`. It reads only, uses the same rules and leaves out anything kept
+apart. It also suggests Identifying Attributes, each with its role and how many
+entities it would join on this graph: an identifier such as a SKU, even when
+some entities are named only by it; an alias, such as a former name, when its
+values match other entities' names; and a person name, when a type's names look
+like people's and are written in more than one order or with initials. A type's
+suggestions are listed in the order they build on each other: each counts only
+what the ones above it leave apart, and an attribute that joins nothing new is
+left out. A person name also says how many of its joins rest on initials alone.
+Each comes with
+a few example pairs it would join and how many of its joins would put together
+entities with different values of another identifier, such as two SKUs: a
+suggestion with any of those is probably wrong. Read the examples before you
+mark one. Try a
+suggestion with the `--identity type.attribute=role` it prints, and mark it in
+the ontology once the plan looks right. Apply the plan as above, with
 `agnes admin graph merge --plan`. Add `--write-keys` once to record the names
 already in the graph, so the settings recognise them, and to keep together the
 names of every entity merged before; it merges nothing.
@@ -1380,7 +1400,14 @@ days. It says what it cannot see and never claims that nothing was lost. See
   telemetry inbox (see below): batches waiting, how long the oldest has
   waited, and failed batches by reason.
 - `agnes admin telemetry identities [--unassigned]`: the client
-  identities seen through shared tokens.
+  identities seen through shared tokens. With the
+  `telemetry_identity_hints` switch on, each also shows a `hint`: the
+  e-mails its sessions sent that matched no account.
+- `agnes admin telemetry claims <identity-id>`: what the identity's
+  telemetry from the last 7 days says about who sent it (needs the same
+  switch).
+- `agnes admin sessions list --identity <identity-id>`: that identity's
+  sessions.
 - `agnes admin telemetry assign <identity-id> <e-mail or user id>` and
   `agnes admin telemetry unassign <identity-id>`.
 - `agnes admin telemetry required [--stale-after-days N]`: the members of
@@ -1594,6 +1621,9 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   has waited. A session waits once it has had no new event for 30 minutes. If
   the number grows from one day to the next, the schedule does not keep up:
   run it more often, or raise the number of conversations per run.
+  It also shows how many changed sessions were skipped as unchanged in the
+  last 7 days: a session that got new events but would send the model the
+  same text as before is recorded without a new AI call, so it costs nothing.
   Corporate Memory takes a chat conversation's Memory Signals once, and again
   only when the conversation continues. After you re-analyse a conversation
   that has not changed, its new Memory Signals stay out of Corporate Memory.

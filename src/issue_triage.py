@@ -47,6 +47,7 @@ MOVE_REPORTER_REPLIED = "reporter_replied"
 MOVE_AWAIT_UNDONE = "await_undone"
 MOVE_ANSWER_ROUTED = "answer_routed"
 MOVE_ANSWER_SOLVED = "answer_solved"
+CONNECTOR_MOVES = frozenset({MOVE_ANSWER_SOLVED, MOVE_ANSWER_ROUTED})
 HistoryMove = Literal[
     "triage",
     "triage_unsure",
