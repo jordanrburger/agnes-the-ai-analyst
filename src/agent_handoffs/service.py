@@ -185,6 +185,12 @@ def _reaches(person_id: str, from_agent: dict[str, Any], target: dict[str, Any])
     return _same_owner(target, from_agent) or _caller_is_owner(from_agent, person_id)
 
 
+def _pairable(person_id: str, from_agent: dict[str, Any], target: dict[str, Any]) -> bool:
+    if settings.chains_enabled():
+        return _reaches(person_id, from_agent, target)
+    return _same_owner(from_agent, target)
+
+
 def _pool(person_id: str, from_agent: dict[str, Any], *, chains: bool) -> list[dict[str, Any]]:
     if not chains:
         return _owner_agents(person_id)
@@ -694,7 +700,7 @@ def decide_permission(handoff_id: str, user_id: str, *, allow: bool) -> dict[str
         target is None
         or from_agent is None
         or not may_open(str(user_id), target)
-        or not _reaches(str(user_id), from_agent, target)
+        or not _pairable(str(user_id), from_agent, target)
     ):
         raise TaskRefusal(409, "handoff_agent_unavailable")
     resumed = False
@@ -833,7 +839,7 @@ def allow_pair(person_id: str, from_ref: str, to_ref: str) -> dict[str, Any]:
     target = _pair_target(person, from_agent, to_ref)
     if not may_open(person, target):
         raise TaskRefusal(404, "handoff_agent_not_found")
-    if not (_reaches(person, from_agent, target) if settings.chains_enabled() else _same_owner(from_agent, target)):
+    if not _pairable(person, from_agent, target):
         raise TaskRefusal(403, "handoff_agent_not_yours")
     if str(target["id"]) == str(from_agent["id"]):
         raise TaskRefusal(422, "handoff_to_self")

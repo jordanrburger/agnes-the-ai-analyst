@@ -298,6 +298,11 @@ def test_the_person_s_own_agent_hands_off_to_an_agent_shared_with_them_after_a_c
     assert asked["status"] == "needs_permission"
     post = _permission_post(asked["handoff_id"])
     assert "Sharer" in post["content"]
+    world.flags["agent_handoff_chains"] = False
+    with pytest.raises(TaskRefusal) as chains_off:
+        service.decide_permission(asked["handoff_id"], PERSON, allow=True)
+    assert chains_off.value.code == "handoff_agent_unavailable"
+    world.flags["agent_handoff_chains"] = True
     service.decide_permission(asked["handoff_id"], PERSON, allow=True)
     assert _task_state(asked["handoff_id"]) == "queued"
     again = service.hand_off(session_id=world.session_id, caller_user_id=PERSON, agent_ref=world.shared, goal="More.")
