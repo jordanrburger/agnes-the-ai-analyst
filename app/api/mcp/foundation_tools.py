@@ -2339,16 +2339,22 @@ PEOPLE_TOOL_NAMES = frozenset(
         "admin_directory_orphans",
         "agent_responsibilities_propose",
         "capability_propose",
-        "admin_directory_person_set",
-        "admin_directory_person_release",
         "admin_directory_person_get",
-        "admin_directory_differences",
         "admin_directory_unmatched",
         "admin_directory_link",
         "admin_directory_unlink",
         "admin_directory_alias_add",
         "admin_directory_alias_remove",
         "admin_directory_departed",
+    }
+)
+DIRECTORY_TOOL_NAMES = frozenset(
+    {
+        "directory_person",
+        "directory_unit",
+        "admin_directory_person_set",
+        "admin_directory_person_release",
+        "admin_directory_differences",
         "admin_directory_source_rank",
         "admin_directory_source_update",
         "admin_directory_import_plan",
@@ -2360,7 +2366,6 @@ PEOPLE_TOOL_NAMES = frozenset(
         "admin_directory_source_remove",
     }
 )
-DIRECTORY_TOOL_NAMES = frozenset({"directory_person", "directory_unit"})
 DIRECTORY_SYNC_TOOL_NAMES = frozenset(
     {
         "admin_directory_sync_status",
@@ -9807,7 +9812,7 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def admin_directory_differences(limit: int = 100, cursor: str = "") -> dict:
-        """The admin edits whose value differs from what the sources alone would give (admin only), by email and field. Each item has the person, the ``field``, the ``admin_value``, the ``source_value`` (``null`` when no source speaks for the field) and the ``source`` that gives it. Release an edit with ``admin_directory_person_release`` to take the source value.
+        """The admin edits whose value differs from what the sources alone would give (admin only), by email and field. Each item has the person, the ``field``, the ``admin_value``, the ``source_value`` (``null`` when the sources give no value) and the ``source`` that gives it (``null`` when no source speaks for the field). Release an edit with ``admin_directory_person_release`` to take the source value.
 
         Args:
             limit: Items per page, 1 to 200.
