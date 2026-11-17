@@ -118,7 +118,7 @@ def _resolve(workdir: Path, path: object) -> tuple[Path, str] | str:
 
 def _shrink(raw: bytes, mime: str) -> tuple[bytes, str, int, int] | str:
     try:
-        from PIL import Image
+        from PIL import Image, ImageOps
     except ImportError:
         return (raw, mime, 0, 0) if len(raw) <= MAX_SENT_BYTES else "The image is too large to view."
     try:
@@ -126,11 +126,13 @@ def _shrink(raw: bytes, mime: str) -> tuple[bytes, str, int, int] | str:
             width, height = image.size
             if width * height > MAX_PIXELS:
                 return "The image has too many pixels to view."
+            image.load()
             if len(raw) <= MAX_SENT_BYTES and max(width, height) <= MAX_EDGE:
                 return raw, mime, width, height
             image.seek(0)
-            alpha = image.mode in {"RGBA", "LA", "P"}
-            frame = image.convert("RGBA" if alpha else "RGB")
+            oriented = ImageOps.exif_transpose(image)
+            alpha = oriented.mode in {"RGBA", "LA", "P"}
+            frame = oriented.convert("RGBA" if alpha else "RGB")
     except Exception:
         return "The file could not be decoded as an image."
     edge = MAX_EDGE

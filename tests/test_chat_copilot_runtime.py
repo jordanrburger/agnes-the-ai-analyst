@@ -2927,6 +2927,10 @@ async def test_copilot_view_image_shows_workspace_images_only(tmp_path, monkeypa
     (workdir / "uploads" / "shot.png").write_bytes(buffer.getvalue())
     Image.new("RGB", (3000, 1500), (10, 200, 10)).save(workdir / "uploads" / "big.png", format="PNG")
     (workdir / "uploads" / "notes.txt").write_text("not an image")
+    (workdir / "uploads" / "broken.png").write_bytes(buffer.getvalue()[:-30])
+    exif = Image.Exif()
+    exif[0x0112] = 6
+    Image.new("RGB", (3000, 1000), (10, 10, 200)).save(workdir / "uploads" / "rotated.jpg", format="JPEG", exif=exif)
     (tmp_path / "secret.png").write_bytes(buffer.getvalue())
     (workdir / "uploads" / "link.png").symlink_to(tmp_path / "secret.png")
     bridge = CopilotBridge(lambda frame: None, workdir, None, None, TurnStopSignal(), 3)
@@ -2942,7 +2946,17 @@ async def test_copilot_view_image_shows_workspace_images_only(tmp_path, monkeypa
     reduced = await view("uploads/big.png")
     with Image.open(io.BytesIO(base64.b64decode(reduced.binary_results_for_llm[0].data))) as image:
         assert max(image.size) <= 1568
-    for path in ("uploads/link.png", "../secret.png", str(tmp_path / "secret.png"), "uploads/notes.txt", "missing.png"):
+    turned = await view("uploads/rotated.jpg")
+    with Image.open(io.BytesIO(base64.b64decode(turned.binary_results_for_llm[0].data))) as image:
+        assert image.height > image.width
+    for path in (
+        "uploads/broken.png",
+        "uploads/link.png",
+        "../secret.png",
+        str(tmp_path / "secret.png"),
+        "uploads/notes.txt",
+        "missing.png",
+    ):
         refused = await view(path)
         assert refused.result_type == "failure" and not refused.binary_results_for_llm
     bridge.begin("text-only-turn", "text-model-1", None, wire="openai_completions")
