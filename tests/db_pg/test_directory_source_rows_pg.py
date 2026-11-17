@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 import pytest
+import sqlalchemy as sa
 
 from src.repositories.directory_pg import DirectoryPgRepository
 
@@ -49,9 +50,27 @@ def test_removing_a_source_keeps_the_person_and_reordering_flips_only_the_fields
 
 def test_an_empty_value_in_a_present_column_clears_the_field_for_later_sources(repo):
     _import(repo, "lms", [{"email": "alice@x.com", "title": None}])
-    _import(repo, "hr", [{"email": "alice@x.com", "title": "Hr Title", "unit": "Sales"}])
+    _import(repo, "hr", [{"email": "alice@x.com", "title": "Hr Title", "unit": "Sales"}, {"email": "dana@x.com"}])
     held = repo.get("alice@x.com")
     assert (held["title"], held["unit"]) == (None, "Sales")
+
+    _import(repo, "crm", [{"email": "dana@x.com", "title": None}])
+    held = repo.get("dana@x.com")
+    assert (held["source"], held["title"], held["filled_from"]) == ("hr", None, {"title": "crm"})
+    repo.set_admin_edits(_person(repo, "dana@x.com"), {"title": "Lead"}, set_by="adm1", reason="promoted")
+    items, _ = repo.differences(10)
+    assert [(i["email"], i["field"], i["source_value"], i["source"]) for i in items] == [
+        ("dana@x.com", "title", None, "crm")
+    ]
+
+
+def test_a_person_imported_before_their_account_is_linked_to_it_on_the_next_import(repo, pg_engine_at_head):
+    _import(repo, "hr", [{"email": "ana@x.com", "unit": "Ops"}])
+    assert repo.resolve_person("ana@x.com")["user_id"] is None
+    with pg_engine_at_head.begin() as conn:
+        conn.execute(sa.text("INSERT INTO users (id, email) VALUES ('u_ana', 'Ana@x.com')"))
+    _import(repo, "hr", [{"email": "ana@x.com", "unit": "Ops"}])
+    assert repo.resolve_person("ana@x.com")["user_id"] == "u_ana"
 
 
 def test_an_admin_edit_survives_snapshots_shows_as_a_difference_and_release_returns_the_source_value(repo):

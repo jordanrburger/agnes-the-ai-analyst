@@ -87,6 +87,23 @@ class Contribution:
     syncs: list[dict[str, Any]] = field(default_factory=list)
 
 
+def _pick(contribution: Contribution, name: str, edits: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
+    if name in edits:
+        return edit_columns(name, edits[name]), ADMIN_SOURCE
+    chosen: dict[str, Any] | None = None
+    origin: str | None = None
+    for held in contribution.imports:
+        if name in held["present_fields"]:
+            chosen, origin = _columns_of(held["fields"], name), held["source"]
+            break
+    if chosen is None or field_value(chosen, name) is None:
+        for held in contribution.syncs:
+            candidate = _columns_of(held, name)
+            if field_value(candidate, name) is not None:
+                return candidate, held["source"]
+    return chosen or _columns_of({}, name), origin
+
+
 def resolve(contribution: Contribution, *, with_edits: bool = True) -> dict[str, Any] | None:
     edits = contribution.edits if with_edits else {}
     if edits.get(HIDDEN_FIELD):
@@ -103,24 +120,9 @@ def resolve(contribution: Contribution, *, with_edits: bool = True) -> dict[str,
     values: dict[str, Any] = {}
     provenance: dict[str, str] = {}
     for name in SYNC_FIELDS:
-        chosen: dict[str, Any] | None = None
-        origin: str | None = None
-        if name in edits:
-            chosen, origin = edit_columns(name, edits[name]), ADMIN_SOURCE
-        else:
-            for held in contribution.imports:
-                if name in held["present_fields"]:
-                    chosen, origin = _columns_of(held["fields"], name), held["source"]
-                    break
-            if chosen is None or field_value(chosen, name) is None:
-                for held in contribution.syncs:
-                    candidate = _columns_of(held, name)
-                    if field_value(candidate, name) is not None:
-                        chosen, origin = candidate, held["source"]
-                        break
-        chosen = chosen or _columns_of({}, name)
+        chosen, origin = _pick(contribution, name, edits)
         values.update(chosen)
-        if origin == ADMIN_SOURCE or (origin and origin != source and field_value(chosen, name) is not None):
+        if origin == ADMIN_SOURCE or (origin and origin != source):
             provenance[name] = origin
     path = values.get("unit_path")
     return {
@@ -177,11 +179,14 @@ def load_contributions(conn: sa.Connection, person_ids: Iterable[str]) -> dict[s
     return found
 
 
-def source_values(conn: sa.Connection, person_ids: Iterable[str]) -> dict[str, dict[str, Any] | None]:
-    return {
-        person_id: resolve(contribution, with_edits=False)
-        for person_id, contribution in load_contributions(conn, person_ids).items()
-    }
+def source_values(
+    conn: sa.Connection, person_ids: Iterable[str]
+) -> dict[str, tuple[dict[str, Any] | None, dict[str, str]]]:
+    found: dict[str, tuple[dict[str, Any] | None, dict[str, str]]] = {}
+    for person_id, contribution in load_contributions(conn, person_ids).items():
+        origins = {name: origin for name in SYNC_FIELDS if (origin := _pick(contribution, name, {})[1])}
+        found[person_id] = (resolve(contribution, with_edits=False), origins)
+    return found
 
 
 _UPSERT = """INSERT INTO user_org_attributes

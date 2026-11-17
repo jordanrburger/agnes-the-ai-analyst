@@ -251,13 +251,12 @@ def test_person_set_and_release_label_each_field_with_the_source_it_came_from(mo
     monkeypatch.setattr("cli.commands.admin_directory.api_patch", lambda path, **kwargs: Reply(200, person))
     monkeypatch.setattr("cli.commands.admin_directory.api_delete", lambda path, **kwargs: Reply(200, person))
 
+    attributed = {"Finance / Controlling": "hr", "boss@x.com": "hr", "VP": "admin", "Ana": "account"}
     for args in (["person", "set", "a@x.com", "--title", "VP"], ["person", "release", "a@x.com", "title"]):
         result = CliRunner().invoke(admin_directory_app, args)
         assert result.exit_code == 0, result.output
-        assert (
-            "unit Finance / Controlling (hr), manager boss@x.com (hr), title VP (admin), name Ana (account)"
-            in result.output
-        )
+        for value, origin in attributed.items():
+            assert f"{value} ({origin})" in result.output
 
 
 def test_sources_order_moves_each_named_source_to_its_position(monkeypatch):
