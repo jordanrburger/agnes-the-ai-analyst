@@ -37657,6 +37657,7 @@ export interface components {
             columns?: {
                 [key: string]: string;
             } | null;
+            discards: number;
             duplicates: number;
             invalid_email: number;
             joins_directory: number;

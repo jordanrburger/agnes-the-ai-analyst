@@ -476,7 +476,7 @@ export function ImportWizard({ open, onOpenChange, revert = null, onRevert }: Im
       plan={shown}
       accepted={accepted}
       nudge={nudge}
-      discards={revert?.later ?? 0}
+      discards={shown.summary.discards ?? 0}
       reverting={revert !== null}
       onAccept={(code, on) =>
         setAccepted((current) => (on ? [...current, code] : current.filter((c) => c !== code)))
@@ -502,7 +502,7 @@ export function ImportWizard({ open, onOpenChange, revert = null, onRevert }: Im
           <Button
             type="button"
             variant="secondary"
-            onClick={() => onRevert({ source: name, importId: applied.plan_id, later: 0 })}
+            onClick={() => onRevert({ source: name, importId: applied.plan_id })}
           >
             Revert this import
           </Button>

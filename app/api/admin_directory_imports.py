@@ -82,6 +82,9 @@ class ImportSummary(BaseModel):
     joins_directory: int = Field(default=0, description="Added people no other source, sync or admin edit holds.")
     leaves_directory: int = Field(default=0, description="Removed people no other source, sync or admin edit holds.")
     source_rows_before: int = 0
+    discards: int = Field(
+        default=0, description="On a revert plan: the later applied imports of the source that applying it discards."
+    )
     columns: dict[str, str] | None = None
     unmapped_columns: list[str] = Field(default_factory=list)
     accepted: list[str] = Field(default_factory=list)
@@ -598,6 +601,7 @@ def run_shorthand(
         )
     applied = _apply(record["id"], user, accept=body.accept, idempotency_key=None, with_changes=False)
     header = _header(source)
+    summary = applied["summary"]
     counts = {
         "added_count": summary["added"],
         "kept_count": summary["changed"] + summary["unchanged"],
