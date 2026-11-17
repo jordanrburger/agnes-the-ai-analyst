@@ -402,7 +402,7 @@ A run is one root run (plus nested runs sharing its root) driven by the durable 
 | Switch off | A running run becomes `blocked` and sends nothing; turning the switch on resumes it. Cancel and inspect keep working. |
 | Cancel | `request_cancel` marks the whole tree. The next tick asks agent executors to stop, cancels open approvals and settles reservations (released only when every executor confirmed it stopped, otherwise kept as unknown and counted), and only then finishes every run, step and planned invocation. A crash in between repeats the cleanup. A cancel that arrives while a step finishes wins: no step or run reaches `succeeded` or `failed` once a cancel is pending. A failed run stops its other open steps the same way. An attempt in flight is unknown. |
 | Resume | A run in `waiting_for_approval`, `blocked` or `outcome_unknown` returns to `running` when ticked again, nested runs included. The sweep wakes an `outcome_unknown` run only after one of its actions was reconciled. |
-| Event dedup | `dedupe_by` claims the notification of every key inside the claim transaction, before the send, so two runs cannot both send; a definite refusal gives the claim back, a lost reply keeps it and the step unknown. |
+| Event dedup | `dedupe_by` claims the notification of every key inside the claim transaction, before the send, so two runs cannot both send; a definite refusal gives the claim back, a lost reply keeps it and the step unknown. The keys belong to the step that sent them ([Per-step dedupe keys](#per-step-dedupe-keys)). |
 
 Step kinds: `switch` takes the first case whose `when` holds, else `default`; `default: end` or no match ends the workflow successfully. `fork` runs its branches and joins only when all succeeded; a failed branch stops further steps in the others. `for` takes exactly one of a list `in` (more items than `max_iterations` fails the loop) or a `while` check (stops at the limit). A `workflow` step runs the pinned child as a nested run of the same root and returns the child's top-level step outputs; its input is read as `$run.input`. `by` records business-event keys; `dedupe_by` on a call skips it once every key was notified, and the notification is claimed in the same transaction as the receipt. `checks` on an `agent`, `human` or `workflow` step that are expressions are evaluated; other check text is recorded as unverified. A `call` step takes no `checks`, and an empty `approval: []` is refused: only `approval: none` sends without one.
 
@@ -421,6 +421,14 @@ A test run reads live and never writes: a write step gets a simulated receipt (`
 The executor protocol lives in `src/workflows/engine/executors.py`: `StepExecutor` (agent, human), `ActionExecutor` (plan, send, simulate for `call`), `ApprovalGate`, and a registry. With nothing installed the engine blocks the step instead of guessing; with no approval gate a step that needs approval waits.
 
 Runs end `succeeded`, `failed`, `rejected` (an approval was refused or expired), `cancelled`, or stop in `blocked`, `waiting_for_approval` or `outcome_unknown` until someone acts.
+
+### Per-step dedupe keys
+
+`dedupe_by` on a call step names the business events it sends, such as a campaign id. A key is stored as notified once the step's write is accepted, and a later run skips the step when every key it names was already notified (decision `deduped: true`).
+
+The keys belong to the step that sent them (source `agnes:step:<step name>` in `workflow_event_revisions`; step names are unique in a definition, and `by` sources cannot start with `agnes:`). Two steps with the same key, such as a Slack message and a Jira issue keyed on one campaign id, each send once, and a rerun after a failure skips every step that already sent and sends the rest. A loop step keeps one key per item, as before.
+
+Keys stored before per-step keys existed sit in one namespace for the whole workflow (source `workflow`), and they keep counting for every step of that workflow, so the upgrade never sends again what was already sent. A claim takes one advisory lock per key for both namespaces and refuses while another invocation holds the key pending in either, so a run that claimed a key in the old namespace before the upgrade is settled there and no other run sends it meanwhile. `by` steps are not affected: they record what was seen, not what was sent.
 
 ### Runs list filters and summary
 

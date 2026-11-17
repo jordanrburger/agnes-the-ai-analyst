@@ -110,31 +110,70 @@ class OpenRunExists(WorkflowError):
 
 PENDING = "pending"
 EVENT_LOCK_CLASS = 0x5746454B
+WORKFLOW_EVENT_SOURCE = "workflow"
+STEP_EVENT_SOURCE_PREFIX = "agnes:step:"
+
+
+def step_event_source(step: str) -> str:
+    return f"{STEP_EVENT_SOURCE_PREFIX}{step}"
+
+
+def step_key_sources(step: str) -> tuple[str, tuple[str, ...]]:
+    return step_event_source(step), (WORKFLOW_EVENT_SOURCE,)
+
+
+def lock_source(source: str) -> str:
+    return WORKFLOW_EVENT_SOURCE if source.startswith(STEP_EVENT_SOURCE_PREFIX) else source
 
 
 def lock_event(conn: Connection, artifact_id: str, source: str, key: str) -> None:
     conn.execute(
         sa.text("SELECT pg_advisory_xact_lock(:class_id, hashtext(CAST(:key AS TEXT)))"),
-        {"class_id": EVENT_LOCK_CLASS, "key": f"{artifact_id}|{source}|{key}"},
+        {"class_id": EVENT_LOCK_CLASS, "key": f"{artifact_id}|{lock_source(source)}|{key}"},
     )
 
 
-def claim_events_in(conn: Connection, artifact_id: str, source: str, keys: list[str], owner: str) -> list[str]:
+def claim_events_in(
+    conn: Connection, artifact_id: str, source: str, keys: list[str], owner: str, also: tuple[str, ...] = ()
+) -> list[str]:
     mine: list[str] = []
     done: list[str] = []
     foreign: list[str] = []
-    for key in sorted(set(keys)):
-        params = {"a": artifact_id, "s": source, "k": key, "owner": owner, "p": PENDING}
-        lock_event(conn, artifact_id, source, key)
+    unique = sorted(set(keys))
+    for scope, key in sorted({(lock_source(s), k) for s in (source, *also) for k in unique}):
+        lock_event(conn, artifact_id, scope, key)
+    for key in unique:
+        params = {
+            "a": artifact_id,
+            "s": source,
+            "k": key,
+            "owner": owner,
+            "p": PENDING,
+            "sources": [source, *also],
+            "also": list(also),
+        }
         notified = conn.execute(
             sa.text(
-                "SELECT notified_at IS NOT NULL FROM workflow_event_revisions WHERE artifact_id = :a "
-                "AND source = :s AND event_key = :k AND revision = ''"
+                "SELECT bool_or(notified_at IS NOT NULL) FROM workflow_event_revisions WHERE artifact_id = :a "
+                "AND source = ANY(CAST(:sources AS VARCHAR[])) AND event_key = :k AND revision = ''"
             ),
             params,
         ).scalar()
         if notified:
             done.append(key)
+            continue
+        if (
+            also
+            and conn.execute(
+                sa.text(
+                    "SELECT 1 FROM workflow_event_revisions WHERE artifact_id = :a "
+                    "AND source = ANY(CAST(:also AS VARCHAR[])) AND event_key = :k AND revision = :p "
+                    "AND first_run_id IS DISTINCT FROM :owner LIMIT 1"
+                ),
+                params,
+            ).first()
+        ):
+            foreign.append(key)
             continue
         inserted = conn.execute(
             sa.text(
@@ -171,8 +210,8 @@ def settle_pending_in(conn: Connection, owner: str, notified: bool) -> None:
         ),
         {"p": PENDING, "owner": owner},
     ).all()
-    for artifact_id, source, event_key in sorted(tuple(r) for r in held):
-        lock_event(conn, artifact_id, source, event_key)
+    for artifact_id, scope, event_key in sorted({(r[0], lock_source(r[1]), r[2]) for r in held}):
+        lock_event(conn, artifact_id, scope, event_key)
     rows = conn.execute(
         sa.text(
             "DELETE FROM workflow_event_revisions WHERE revision = :p AND first_run_id = :owner "

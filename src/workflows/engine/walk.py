@@ -14,6 +14,7 @@ from src.repositories.workflow_engine_pg import (
     digest_of,
     merge_step_decision_in,
     settle_pending_in,
+    step_key_sources,
 )
 from src.workflows import contracts as contract_registry
 from src.workflows import rework as rework_rules
@@ -680,7 +681,7 @@ class Walk:
             keys
             and not self.info.replay_tree
             and not self.repo.invocation_exists(self.root_id, self.full_key(sr))
-            and self.all_notified(keys)
+            and self.all_notified(name, keys)
         ):
             self.finish(sr, "skipped", {"deduped": True, "keys": keys})
             return S.DONE
@@ -696,9 +697,12 @@ class Walk:
                 return f"the plan's {label} cannot be stored: {found}"
         return None
 
-    def all_notified(self, keys: list[str]) -> bool:
+    def all_notified(self, step: str, keys: list[str]) -> bool:
         artifact = self.run["artifact_id"]
-        return all(self.repo.event_status(artifact, "workflow", key, "")["notified"] for key in keys)
+        source, also = step_key_sources(step)
+        return all(
+            any(self.repo.event_status(artifact, s, key, "")["notified"] for s in (source, *also)) for key in keys
+        )
 
     def simulate(
         self, name: str, sr: dict[str, Any], scope: Scope, executor: Any, sctx: StepContext, plan: EffectPlan
@@ -1028,7 +1032,8 @@ class Walk:
 
         def in_claim(conn: Any, inv: dict[str, Any]) -> None:
             if keys and live:
-                claim_events_in(conn, artifact, "workflow", keys, inv["id"])
+                source, also = step_key_sources(sctx.step_name)
+                claim_events_in(conn, artifact, source, keys, inv["id"], also)
 
         try:
             claimed = self.co.dispatcher.claim_attempt(

@@ -930,6 +930,68 @@ def test_two_runs_cannot_both_send_the_same_event(svc):
     assert _steps(second)["notify"]["decision"]["deduped"]
 
 
+TWO_KEYED_WRITES = (
+    BASIC.replace("output_schema: {problem: bool}", "output_schema: {problem: bool, ids: [string]}")
+    .replace("approval: none", "approval: none\n                dedupe_by: $assess.output.ids")
+    .replace(
+        "        - default: end",
+        "            - escalate:\n"
+        "                call: slack.post_message\n"
+        '                input: {channel: $bindings.channel, text: "escalated"}\n'
+        "                approval: none\n"
+        "                dedupe_by: $assess.output.ids\n"
+        "        - default: end",
+    )
+)
+
+
+def _writes(scripted: Scripted) -> list[str]:
+    return [name for name, _ in scripted.delivered if name in ("notify", "escalate")]
+
+
+def test_each_step_sends_its_key_once_across_a_rerun(svc):
+    _, activation = _save(svc, TWO_KEYED_WRITES)
+    outputs = {"read": READ_OUT, "assess": {"problem": True, "ids": ["c1"]}}
+    first = Scripted(outputs=outputs, sends={"escalate": [SendResult("rejected", error="down", permanent=True)]})
+    assert _drive(_root(activation), first).state == "failed"
+    rerun = Scripted(outputs=outputs)
+    root = _root(activation)
+    assert _drive(root, rerun).state == "succeeded"
+    assert _writes(first) + _writes(rerun) == ["notify", "escalate"]
+    assert _steps(root)["notify"]["decision"]["deduped"]
+
+
+def _shared_key_row(pg_engine, artifact_id: str, revision: str, holder: str | None) -> None:
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO workflow_event_revisions (artifact_id, source, event_key, revision, first_run_id, "
+                "notified_at) VALUES (:a, 'workflow', 'c1', :r, :h, "
+                "CASE WHEN CAST(:n AS BOOLEAN) THEN CURRENT_TIMESTAMP END)"
+            ),
+            {"a": artifact_id, "r": revision, "h": holder, "n": revision == ""},
+        )
+
+
+def test_a_key_stored_for_the_whole_workflow_still_stops_every_step(svc, pg_engine):
+    saved, activation = _save(svc, TWO_KEYED_WRITES)
+    _shared_key_row(pg_engine, saved["artifact_id"], "", None)
+    scripted = Scripted(outputs={"read": READ_OUT, "assess": {"problem": True, "ids": ["c1"]}})
+    root = _root(activation)
+    assert _drive(root, scripted).state == "succeeded"
+    assert _writes(scripted) == []
+    assert _steps(root)["notify"]["decision"]["deduped"] and _steps(root)["escalate"]["decision"]["deduped"]
+
+
+def test_a_claim_held_for_the_whole_workflow_makes_the_step_wait(svc, pg_engine):
+    saved, activation = _save(svc, TWO_KEYED_WRITES)
+    _shared_key_row(pg_engine, saved["artifact_id"], "pending", "wfi_claimed_before")
+    scripted = Scripted(outputs={"read": READ_OUT, "assess": {"problem": True, "ids": ["c1"]}})
+    root = _root(activation)
+    waiting = _tick(root, scripted)
+    assert not waiting.done and _writes(scripted) == []
+
+
 def test_an_unkeyed_write_lost_between_claim_and_send_asks_for_a_person(svc):
     from src.repositories import workflow_dispatch_repo
 
