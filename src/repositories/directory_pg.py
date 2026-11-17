@@ -209,6 +209,15 @@ def _people_for_emails(
                 sa.text("UPDATE directory_people SET user_id = :user_id WHERE id = :id AND user_id IS NULL"),
                 {"user_id": user_id, "id": found[email]},
             )
+    conn.execute(
+        sa.text(
+            """UPDATE directory_people p SET user_id = u.id FROM users u
+               WHERE p.id = ANY(:ids) AND p.user_id IS NULL
+                 AND u.id = (SELECT min(v.id) FROM users v WHERE lower(v.email) = lower(p.primary_email))
+                 AND NOT EXISTS (SELECT 1 FROM directory_people o WHERE o.user_id = u.id)"""
+        ),
+        {"ids": sorted(set(found.values()))},
+    )
     return found
 
 
@@ -829,13 +838,11 @@ class DirectoryPgRepository:
                 for edit in batch:
                     name = edit["field"]
                     admin_value = _display(name, edit["value"])
-                    view = views.get(edit["person_id"])
+                    view, origins = views.get(edit["person_id"], (None, {}))
                     source_value = _display_row(name, view) if view else None
                     if admin_value == source_value:
                         continue
-                    origin = None
-                    if view is not None and source_value is not None:
-                        origin = (view["filled_from"] or {}).get(name) or view["source"]
+                    origin = origins.get(name) if view is not None else None
                     found.append(
                         {
                             "person_id": edit["person_id"],
