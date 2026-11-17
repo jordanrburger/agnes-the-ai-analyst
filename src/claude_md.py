@@ -31,7 +31,7 @@ See also: surfaced as the "Agent Workspace Prompt" admin editor at
 from __future__ import annotations
 
 import logging
-import re
+import posixpath
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -698,7 +698,10 @@ Your own instructions for this workspace, from `.claude/CLAUDE.local.md` when th
 
 
 def _with_personal_instructions(rendered: str) -> str:
-    if re.search(rf"(?m)^[ \t]*{re.escape(PERSONAL_INSTRUCTIONS_IMPORT)}[ \t]*$", rendered):
+    from src.memory_imports import import_targets, strip_comments
+
+    wanted = posixpath.normpath(PERSONAL_INSTRUCTIONS_IMPORT[1:])
+    if any(posixpath.normpath(target) == wanted for target in import_targets(strip_comments(rendered))):
         return rendered
     return rendered.rstrip("\n") + "\n" + PERSONAL_INSTRUCTIONS_RULE
 

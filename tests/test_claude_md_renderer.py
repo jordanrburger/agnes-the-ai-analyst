@@ -185,6 +185,22 @@ def test_rendered_prompt_imports_personal_instructions_for_both_harnesses(conn, 
     assert loaded.index("Personal marker") > loaded.index(f"Contents of {workspace / 'CLAUDE.md'}")
 
 
+@pytest.mark.parametrize(
+    "quoted",
+    [
+        "```markdown\n@.claude/CLAUDE.local.md\n```",
+        "<!--\n@.claude/CLAUDE.local.md\n-->",
+        "Write `@.claude/CLAUDE.local.md` to import it.",
+    ],
+)
+def test_an_override_quoting_the_personal_import_still_gets_a_live_one(conn, quoted):
+    from src.memory_imports import import_targets, strip_comments
+
+    ClaudeMdTemplateRepository(conn).set("# W\n\n" + quoted + "\n", updated_by="admin@example.com")
+    out = render_claude_md(conn, user=_user(), server_url="https://example.com")
+    assert import_targets(strip_comments(out)) == [".claude/CLAUDE.local.md"]
+
+
 def test_override_without_the_period_bound_rule_gets_it_appended(conn):
     """TEAG-221: an admin override replaces the shipped template wholesale,
     and with it the open-period date-bound rule the template carries. The

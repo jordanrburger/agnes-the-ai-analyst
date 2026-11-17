@@ -1496,6 +1496,12 @@ def test_copilot_instructions_drop_html_comments_as_claude_code_does(tmp_path):
     )
     text = load_instructions(tmp_path, tmp_path / "home").text
     assert "Keep amounts in EUR.\nAlways cite sources.\nAfterwards." in text
+    (tmp_path / "docs").mkdir()
+    for name in ("inline", "after"):
+        (tmp_path / "docs" / f"{name}.md").write_text(f"Imported {name} marker")
+    (tmp_path / "CLAUDE.md").write_text("see <!-- @docs/inline.md --> here\n<!-- c --> @docs/after.md\n")
+    text = load_instructions(tmp_path, tmp_path / "home").text
+    assert "Imported after marker" in text and "Imported inline marker" not in text
 
 
 def _scoped_workspace(tmp_path, **bodies):
@@ -1516,7 +1522,9 @@ def test_copilot_scoped_rule_imports_load_like_unconditional_ones(tmp_path):
     instructions = load_instructions(tmp_path, tmp_path / "home")
     assert f"Contents of {tmp_path / 'guidance.md'} (project instructions" in instructions.text
     assert "Scoped EUR" not in instructions.text
-    assert "Scoped EUR\n@../../guidance.md" in instructions.context_for([touched], {})
+    from app.chat.copilot_instructions import Delivery
+
+    assert "Scoped EUR\n@../../guidance.md" in instructions.context_for([touched], Delivery())
 
 
 def test_copilot_redelivers_a_scoped_rule_that_changed_and_only_then(tmp_path):
@@ -1531,6 +1539,13 @@ def test_copilot_redelivers_a_scoped_rule_that_changed_and_only_then(tmp_path):
     _session_context_files(bridge, tmp_path, include_restore=False)
     assert "Scoped USD" in bridge.instructions_for("Bash", {"command": "ls"}, {})
     assert bridge.instructions_for("Bash", {"command": "cat src/app.py"}, {}) == ""
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "guide.md").write_text("x")
+    (rules / "a.md").write_text("---\npaths: docs/**\n---\nScoped GBP\n")
+    _session_context_files(bridge, tmp_path, include_restore=False)
+    assert bridge.instructions_for("Bash", {"command": "ls"}, {}) == ""
+    assert bridge.instructions_for("Bash", {"command": "cat src/app.py"}, {}) == ""
+    assert "Scoped GBP" in bridge.instructions_for("Bash", {"command": "cat docs/guide.md"}, {})
 
 
 def test_copilot_scoped_rules_share_one_budget_and_wait_when_it_runs_out(tmp_path):
@@ -1538,29 +1553,34 @@ def test_copilot_scoped_rules_share_one_budget_and_wait_when_it_runs_out(tmp_pat
 
     rules, touched = _scoped_workspace(tmp_path, b="b" * 80_000, c="c" * 80_000, d="d" * 80_000)
     instructions = load_instructions(tmp_path, tmp_path / "home")
-    loaded: dict = {}
-    first = instructions.context_for([touched], loaded)
+    from app.chat.copilot_instructions import Delivery
+
+    state = Delivery()
+    first = instructions.context_for([touched], state)
     assert len(first) <= 200_000
     assert "b" * 80_000 in first and "c" * 80_000 in first and "d" * 80_000 not in first
-    assert rules / "d.md" not in loaded
-    assert "d" * 80_000 in instructions.context_for([touched], loaded)
+    assert rules / "d.md" not in state.delivered
+    assert "d" * 80_000 in instructions.context_for([], state)
+    assert instructions.context_for([], state) == ""
 
 
-def test_copilot_rule_paths_that_expand_too_far_fail_closed(tmp_path, caplog):
-    import time
-
-    from app.chat.copilot_instructions import load_instructions
+@pytest.mark.parametrize(
+    "paths", ['"src/' + "{a,b}" * 30 + '*"', "\n" + "".join(f'  - "src/f{index}.py"\n' for index in range(257))]
+)
+def test_copilot_rule_paths_that_expand_too_far_fail_closed(tmp_path, caplog, paths):
+    from app.chat.copilot_instructions import Delivery, _expand_braces, load_instructions
 
     rules = tmp_path / ".claude" / "rules"
     rules.mkdir(parents=True)
     (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "f0.py").write_text("x")
     (tmp_path / "src" / "a.py").write_text("x")
-    (rules / "bomb.md").write_text("---\npaths: src/" + "{a,b}" * 30 + "*\n---\nBomb rule marker\n")
-    started = time.monotonic()
+    (rules / "bomb.md").write_text(f"---\npaths: {paths}\n---\nBomb rule marker\n")
+    assert _expand_braces("src/" + "{a,b}" * 30 + "*") is None
+    assert _expand_braces("src/a.py", 0) is None
     instructions = load_instructions(tmp_path, tmp_path / "home")
-    assert time.monotonic() - started < 2
     assert "Bomb rule marker" not in instructions.text
-    assert instructions.context_for([tmp_path / "src" / "a.py"], {}) == ""
+    assert instructions.context_for([tmp_path / "src" / "f0.py", tmp_path / "src" / "a.py"], Delivery()) == ""
     assert "bomb.md" in caplog.text and "never applied" in caplog.text
 
 

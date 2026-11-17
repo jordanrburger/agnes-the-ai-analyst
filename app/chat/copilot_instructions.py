@@ -14,6 +14,7 @@ from pathlib import Path
 import yaml
 
 from src.frontmatter import match_frontmatter
+from src.memory_imports import import_targets, strip_comments
 
 PREAMBLE = (
     "Codebase and user instructions are shown below. Be sure to adhere to these instructions. "
@@ -36,10 +37,8 @@ _MAX_RULE_FILES = 256
 _MAX_COMMAND_TOKENS = 256
 _MAX_GLOB_EXPANSIONS = 256
 _MAX_GLOB_LENGTH = 1_000
-_IMPORT = re.compile(r"(?:^|(?<=\s))@((?:[^\s\\]|\\ )+)")
-_CODE_SPAN = re.compile(r"(`+)(?:(?!\1).)+?\1")
-_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
-_COMMENT = re.compile(r"<!--.*?-->", re.S)
+_MAX_TOUCHED = 4_096
+_MAX_PROJECT_SERVERS = 64
 _SERVER_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _ENV_REFERENCE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
 _SHELL_PUNCTUATION = ";|&<>()"
@@ -85,56 +84,6 @@ def _strip_frontmatter(text: str) -> tuple[dict, str]:
     return (data if isinstance(data, dict) else {}), text[body:]
 
 
-def _strip_comments(text: str) -> str:
-    lines = text.splitlines(keepends=True)
-    out: list[str] = []
-    fence: str | None = None
-    index = 0
-    while index < len(lines):
-        line = lines[index]
-        opened = _FENCE.match(line)
-        if fence is not None:
-            if opened and opened.group(1)[0] == fence[0] and len(opened.group(1)) >= len(fence):
-                fence = None
-            out.append(line)
-            index += 1
-            continue
-        if opened:
-            fence = opened.group(1)
-        if fence is not None or not line.startswith("<!--"):
-            out.append(line)
-            index += 1
-            continue
-        end = index
-        while end < len(lines) and "-->" not in (lines[end][4:] if end == index else lines[end]):
-            end += 1
-        if end == len(lines):
-            out.extend(lines[index:])
-            break
-        residual = _COMMENT.sub("", "".join(lines[index : end + 1]))
-        if residual.strip():
-            out.append(residual)
-        index = end + 1
-    return "".join(out)
-
-
-def _import_targets(text: str) -> list[str]:
-    targets: list[str] = []
-    fence: str | None = None
-    for line in text.splitlines():
-        opened = _FENCE.match(line)
-        if fence is not None:
-            if opened and opened.group(1)[0] == fence[0] and len(opened.group(1)) >= len(fence):
-                fence = None
-            continue
-        if opened:
-            fence = opened.group(1)
-            continue
-        for match in _IMPORT.finditer(_CODE_SPAN.sub(" ", line)):
-            targets.append(match.group(1).replace("\\ ", " "))
-    return targets
-
-
 def _import_path(target: str, source: Path, home: Path) -> Path | None:
     if target.startswith("~/"):
         return Path(os.path.normpath(home / target[2:]))
@@ -173,13 +122,14 @@ class _Loader:
             return []
         self.seen.add(resolved)
         _front, body = _strip_frontmatter(raw)
-        content = _strip_comments(body).strip()
+        content = strip_comments(body).strip()
         parts = []
         if content:
             heading = f"Contents of {path}" + (f" ({label})" if label else "") + ":"
-            parts.append(f"{heading}\n\n{content}")
-            self.remaining -= len(content)
-        for target in _import_targets(content):
+            entry = f"{heading}\n\n{content}"[: max(0, self.remaining)]
+            parts.append(entry)
+            self.remaining -= len(entry)
+        for target in import_targets(content):
             imported = _import_path(target, path, self.home)
             if imported is not None:
                 parts.extend(self.memory(imported, label, import_roots, depth + 1))
@@ -190,7 +140,9 @@ def _rule_files(directory: Path, roots: list[Path]) -> list[Path]:
     if not directory.is_dir() or not _within(directory.resolve(), roots):
         return []
     found: list[Path] = []
-    for base, dirs, files in os.walk(directory, followlinks=False):
+    for visited, (base, dirs, files) in enumerate(os.walk(directory, followlinks=False)):
+        if visited >= _MAX_RULE_FILES:
+            break
         dirs.sort()
         for name in sorted(files):
             if name.endswith(".md"):
@@ -223,7 +175,7 @@ def _expand_braces(pattern: str, limit: int = _MAX_GLOB_EXPANSIONS) -> list[str]
                         return None
                     out.extend(expanded)
                 return out
-    return [pattern]
+    return [pattern] if limit >= 1 else None
 
 
 def _split_top_level(value: str) -> list[str]:
@@ -289,11 +241,9 @@ def _patterns(value: object, source: Path) -> tuple[re.Pattern[str], ...] | None
         return None
     expanded: list[str] = []
     for item in items:
-        found = (
-            _expand_braces(item.strip(), _MAX_GLOB_EXPANSIONS - len(expanded))
-            if len(item) <= _MAX_GLOB_LENGTH
-            else None
-        )
+        found = None
+        if len(item) <= _MAX_GLOB_LENGTH and len(expanded) < _MAX_GLOB_EXPANSIONS:
+            found = _expand_braces(item.strip(), _MAX_GLOB_EXPANSIONS - len(expanded))
         if found is None:
             logging.getLogger(__name__).warning(
                 "workspace rule %s: its paths expand to more than %d globs, so it is never applied",
@@ -314,21 +264,32 @@ class WorkspaceInstructions:
     text: str = ""
     rules: tuple[ConditionalRule, ...] = ()
 
-    def _current(self, key: Path) -> str:
-        rule = next((rule for rule in self.rules if rule.path == key), None)
-        if rule is not None:
-            raw = read_confined(rule.path, [*self.roots, self.home / ".claude"])
-            text = _strip_comments(_strip_frontmatter(raw)[1]).strip()[:_FILE_LIMIT] if raw else ""
-            return f"Contents of {rule.path}:\n\n{text}" if text else ""
-        return "\n\n".join(_Loader(self.roots, self.home).memory(key, None, [self.workdir]))
+    def _current(self, key: Path, touched: Iterable[str]) -> str:
+        if not any(rule.path == key for rule in self.rules):
+            if key.name != "CLAUDE.md":
+                return ""
+            return "\n\n".join(_Loader(self.roots, self.home).memory(key, None, [self.workdir]))
+        raw = read_confined(key, [*self.roots, self.home / ".claude"])
+        if not raw:
+            return ""
+        front, body = _strip_frontmatter(raw)
+        patterns = _patterns(front.get("paths"), key)
+        if not patterns or not any(pattern.match(posix) for posix in touched for pattern in patterns):
+            return ""
+        text = strip_comments(body).strip()[:_FILE_LIMIT]
+        return f"Contents of {key}:\n\n{text}" if text else ""
 
-    def context_for(self, paths: Iterable[Path], loaded: dict[Path, str]) -> str:
-        keys = list(loaded)
+    def context_for(self, paths: Iterable[Path], state: Delivery) -> str:
+        keys = [*state.delivered, *state.pending]
         for path in paths:
             relative = os.path.relpath(path, self.workdir)
             if relative.startswith(".."):
                 continue
             posix = Path(relative).as_posix()
+            state.touched.pop(posix, None)
+            state.touched[posix] = None
+            while len(state.touched) > _MAX_TOUCHED:
+                state.touched.pop(next(iter(state.touched)))
             keys.extend(rule.path for rule in self.rules if any(pattern.match(posix) for pattern in rule.patterns))
             directory = Path(relative).parent
             keys.extend(
@@ -338,14 +299,28 @@ class WorkspaceInstructions:
         parts: list[str] = []
         remaining = _TOTAL_LIMIT
         for key in dict.fromkeys(keys):
-            text = self._current(key)
-            digest = hashlib.sha256(text.encode()).hexdigest()
-            if not text or loaded.get(key) == digest or len(text) > remaining:
+            text = self._current(key, state.touched)
+            state.pending.pop(key, None)
+            if not text:
+                state.delivered.pop(key, None)
                 continue
-            loaded[key] = digest
+            digest = hashlib.sha256(text.encode()).hexdigest()
+            if state.delivered.get(key) == digest:
+                continue
+            if len(text) > remaining:
+                state.pending[key] = None
+                continue
+            state.delivered[key] = digest
             remaining -= len(text)
             parts.append(text)
         return "\n\n".join(parts)
+
+
+@dataclass
+class Delivery:
+    delivered: dict[Path, str] = field(default_factory=dict)
+    pending: dict[Path, None] = field(default_factory=dict)
+    touched: dict[str, None] = field(default_factory=dict)
 
 
 def _rules(
@@ -362,8 +337,8 @@ def _rules(
         if patterns is None:
             parts.extend(loader.memory(rule, label, import_roots))
             continue
-        text = _strip_comments(body).strip()
-        for target in _import_targets(text):
+        text = strip_comments(body).strip()
+        for target in import_targets(text):
             imported = _import_path(target, rule, loader.home)
             if imported is not None:
                 parts.extend(loader.memory(imported, label, import_roots, 1))
@@ -390,9 +365,8 @@ def load_instructions(workdir: Path, home: Path | None = None) -> WorkspaceInstr
     conditional.extend(project_conditional)
     parts.extend(loader.memory(workdir / "CLAUDE.local.md", _LOCAL, [workdir]))
     if conditional:
-        parts.append(
-            DELIVERY + "\n".join(f"- {rule.path} (applies to {rule.globs})" for rule in conditional[:_MAX_RULE_FILES])
-        )
+        listing = DELIVERY + "\n".join(f"- {rule.path} (applies to {rule.globs})" for rule in conditional)
+        parts.append(listing[: max(0, loader.remaining)])
     text = PREAMBLE + "\n\n" + "\n\n".join(parts) if parts else ""
     return WorkspaceInstructions(workdir, roots, home, text, tuple(conditional))
 
@@ -405,13 +379,18 @@ def command_paths(command: object, workdir: Path) -> list[Path]:
     except ValueError:
         tokens = command[:20_000].split()
     paths: list[Path] = []
-    for token in tokens[:_MAX_COMMAND_TOKENS]:
-        for piece in re.split(f"[{re.escape(_SHELL_PUNCTUATION)}]+", token.rpartition("=")[2]):
-            if not piece or piece.startswith("-"):
-                continue
-            candidate = Path(os.path.normpath(workdir / piece))
-            if candidate not in paths and candidate.is_relative_to(workdir) and candidate.is_file():
-                paths.append(candidate)
+    pieces = (
+        piece
+        for token in tokens
+        for piece in re.split(f"[{re.escape(_SHELL_PUNCTUATION)}]+", token.rpartition("=")[2])
+        if piece and not piece.startswith("-")
+    )
+    for index, piece in enumerate(pieces):
+        if index >= _MAX_COMMAND_TOKENS:
+            break
+        candidate = Path(os.path.normpath(workdir / piece))
+        if candidate not in paths and candidate.is_relative_to(workdir) and candidate.is_file():
+            paths.append(candidate)
     return paths
 
 
@@ -495,7 +474,7 @@ def project_mcp_servers(
             disabled.update(name for name in names if isinstance(name, str))
     blocked = frozenset(reserved)
     servers: dict[str, dict] = {}
-    for name, config in declared.items():
+    for name, config in list(declared.items())[:_MAX_PROJECT_SERVERS]:
         if (
             not isinstance(name, str)
             or not _SERVER_NAME.fullmatch(name)

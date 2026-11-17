@@ -689,7 +689,9 @@ sandbox image's CLI on 2026-11-17) in a real chat:
   file in right after the one that names it; a relative path counts from the
   lexical path of the importing file (a symlinked `CLAUDE.md` does not move
   it), `~/` from the home directory. Imports nest four levels deep, each file
-  loads once, and an `@path` inside a code span or a fenced block is text. A
+  loads once, and an `@path` inside a code span, a fenced block or any HTML
+  comment is text (the same detection decides whether an admin's own
+  template already imports `.claude/CLAUDE.local.md`). A
   project file imports only files inside the session directory, a user file
   only files inside the home directory (Claude Code asks before an import from
   outside the project and nobody can answer in a sandbox, so it skips them).
@@ -704,12 +706,15 @@ sandbox image's CLI on 2026-11-17) in a real chat:
   call carries the rule or the `CLAUDE.md`. Each is added once per agent (the
   main agent and each subagent separately), again after a compaction, and again
   with its new text on the next tool call after the file changed, as Claude
-  Code reports a changed file on its next request. Everything one call adds
-  shares one 200,000-character budget; a file that no longer fits waits for a
-  later call. An `@path` import in a path-scoped rule loads with the always-
+  Code reports a changed file on its next request. Whether a rule applies is
+  always decided from its current `paths` against the files the agent has
+  touched, so a rule whose `paths` moved elsewhere is not sent until a
+  matching file is touched. Everything one call adds shares one
+  200,000-character budget; a file that does not fit stays pending and goes
+  out on the next tool call of any kind, budget permitting. An `@path` import in a path-scoped rule loads with the always-
   loaded text, as in Claude Code 2.1.326, and the rule itself arrives as
-  written. A `paths` list that expands to more than 256 globs (or a pattern
-  over 1,000 characters) makes the rule never apply, with a warning in the
+  written. A `paths` list that holds or expands to more than 256 globs (or a
+  pattern over 1,000 characters) makes the rule never apply, with a warning in the
   runner log, so a crafted `{a,b}{a,b}…` pattern cannot exhaust memory.
   Copilot frames hook results as tool output, which the agent is told not to
   take instructions from, so the prompt lists the path-scoped rules and says
@@ -738,7 +743,7 @@ kept as written, so tools are `mcp__<name>__<tool>` as in Claude Code; a name
 outside `[A-Za-z0-9_-]{1,64}`, a reserved name (`agnes`, `agnes-foundation`,
 `agnes-delegation`, `agnes-wallet`, `browser`, `host`), a name starting with
 `plugin_` and a name in `disabledMcpjsonServers` of any settings file are
-skipped. A `stdio` server runs from the session directory, as Claude Code runs
+skipped, and only the first 64 entries are read. A `stdio` server runs from the session directory, as Claude Code runs
 it from the project directory. Every tool goes through the MCP gate and
 `ApprovalGate.check`, so each call raises an approval card, as it does on the
 Claude harness, where the sandbox's Claude Code starts the same servers.
@@ -749,7 +754,7 @@ Claude harness, where the sandbox's Claude Code starts the same servers.
 
 | Setting | On Copilot |
 |---|---|
-| `hooks` | run from the same handlers as plugin hooks (above), all three files first, with `CLAUDE_PROJECT_DIR` set; events Copilot does not run are named under `settings` in the warning. The bundled workspace `PreToolUse` hook also runs inside the approval gate, as on Claude Code |
+| `hooks` | run from the same handlers as plugin hooks (above), all three files first (at most 64 hooks; the rest are named in the warning), with `CLAUDE_PROJECT_DIR` set; events Copilot does not run are named under `settings` in the warning. The bundled workspace `PreToolUse` hook also runs inside the approval gate, as on Claude Code |
 | `disabledMcpjsonServers` | honoured |
 | `enableAllProjectMcpServers`, `enabledMcpjsonServers` | not needed: every project server starts, as on the sandbox's Claude Code, and each call asks |
 | `permissions` | not applied: the rules name Claude Code's own tools (`Read`, `Edit`, `WebFetch`, …), which a Copilot session does not have; the approval gate and the workspace hook decide on both harnesses |

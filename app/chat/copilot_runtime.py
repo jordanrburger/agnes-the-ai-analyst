@@ -18,6 +18,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from app.chat.copilot_instructions import (
+    Delivery,
     WorkspaceInstructions,
     command_paths,
     context_exhausted,
@@ -424,7 +425,7 @@ class CopilotBridge:
         self.plugin_servers = _plugin_servers(workdir)
         self.project_servers = _project_servers(workdir, self.plugin_servers)
         self.instructions: WorkspaceInstructions | None = None
-        self.loaded_instructions: dict[str, dict[Path, str]] = {}
+        self.loaded_instructions: dict[str, Delivery] = {}
         self.gate = gate
         self.question_gate = question_gate
         self.stop_signal = stop_signal
@@ -815,15 +816,17 @@ class CopilotBridge:
         return {"additionalContext": added} if added else None
 
     def instructions_for(self, name: str, args: dict, data: dict) -> str:
-        if self.instructions is None or name not in {"Bash", "Read"}:
+        if self.instructions is None:
             return ""
+        path = args.get("path")
         if name == "Bash":
             paths = command_paths(args.get("command"), self.workdir)
+        elif name == "Read" and isinstance(path, str) and path:
+            paths = [Path(os.path.normpath(self.workdir / path))]
         else:
-            path = args.get("path")
-            paths = [Path(os.path.normpath(self.workdir / path))] if isinstance(path, str) and path else []
-        loaded = self.loaded_instructions.setdefault(str(data.get("agentId") or ""), {})
-        return self.instructions.context_for(paths, loaded)
+            paths = []
+        state = self.loaded_instructions.setdefault(str(data.get("agentId") or ""), Delivery())
+        return self.instructions.context_for(paths, state)
 
     async def prompt_submitted(self, data: dict, context: dict) -> dict | None:
         hooked = await self.plugin_hooks.run(
