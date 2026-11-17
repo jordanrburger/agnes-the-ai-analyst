@@ -471,8 +471,8 @@ def llm_provision(
     """Point chat and the main AI provider at a Vertex project, authenticated
     by the instance's `X-Bootstrap-Token`. Creates no account and no session.
     Writes only `chat.llm` and `ai` provider, Vertex project and region,
-    `chat.enabled = true` when `chat_enabled` is sent and no admin turned chat
-    off in the overlay, and,
+    `chat.enabled = true` when `chat_enabled` is sent and the overlay holds no
+    admin's `chat.enabled: false`, and,
     when `request_labels` is sent, `ai.vertex.request_labels` and
     `features.vertex_request_labels`, through the server-config save path. An
     identical repeat changes nothing; only the keys whose effective value
