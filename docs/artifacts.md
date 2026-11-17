@@ -2255,9 +2255,9 @@ views:
   role) or through instance-wide visibility (`instance` + `everyone`). The
   same four routes `app.artifacts.access.effective_level` accepts, so the
   list never shows a row the artifact page would refuse. On the page this
-  is the *Sent to me* tab, which keeps what reached the caller directly or
-  through one of their groups and leaves everyone-scoped sharing to *All I
-  can see*.
+  is the *Shared with me* tab, which keeps what reached the caller directly
+  or through one of their groups and leaves everyone-scoped sharing to
+  *All*.
 - **All I can see** — both (the default).
 
   Neither view lists someone else's `public` artifact that reaches the

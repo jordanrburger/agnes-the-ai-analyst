@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import type { ApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
 import {
+  AppLink,
   ArtifactFrame,
   AskAgnesButton,
   copyText,
@@ -26,6 +27,9 @@ import { baseline, readSeen, whatChanged, writeSeen, type Seen } from '../artifa
 import { WatchChannelDialog } from '../artifacts-filters/WatchChannelDialog'
 import { ShareDialog } from '../share-dialog/ShareDialog'
 import { AccessExtras } from '../artifact-detail/AccessExtras'
+import { ShareRequests } from '../artifact-detail/ShareRequests'
+import { useRecordOpen } from '../artifact-detail/recentlyOpened'
+import { TransferDialog } from '../ownership-transfer/TransferDialog'
 import { viewerApi, VIEWER_KEYS, type ArtifactView, type VersionRow } from './api'
 import { NoticeSlot, bannerItems } from './banners'
 import { CommentComposer, CommentsBody, useComments } from './CommentsPanel'
@@ -181,6 +185,10 @@ function shellHash(key: string): boolean {
 function sheetTarget(hash: string): string | null {
   const key = hashKey(hash)
   return (SHEET_TARGETS as readonly string[]).includes(key) ? key : null
+}
+
+function shareTarget(hash: string): boolean {
+  return hashKey(hash) === 'access-requests'
 }
 
 export interface ArtifactViewerState {
@@ -371,11 +379,13 @@ export function useArtifactViewer(
   const [changesShut, setChangesShut] = useState(false)
   const [dialog, setDialog] = useState<ViewerDialog>(null)
   const [sharing, setSharing] = useState(false)
+  const [shareAsked, setShareAsked] = useState(() => shareTarget(window.location.hash))
   const [shareExtraDirty, setShareExtraDirty] = useState(false)
   const [shareGuestDraft, setShareGuestDraft] = useState(false)
   const [guestsOpen, setGuestsOpen] = useState(false)
   const detailClient = useMemo(() => artifactDetailApi(api), [api])
   const [watching, setWatching] = useState(() => hashKey(window.location.hash) === 'pd-watch')
+  const [offering, setOffering] = useState(false)
   const [comparing, setComparing] = useState<{ from: number; to: number } | null>(null)
   const closeCompare = useCallback(() => setComparing(null), [])
   const closeSheet = () => {
@@ -405,6 +415,7 @@ export function useArtifactViewer(
       if (next) setSettings(next)
       const tab = panelFor(window.location.hash)
       if (tab) setPanel(tab)
+      if (shareTarget(window.location.hash)) setShareAsked(true)
       const section =
         next || tab || shellHash(hashKey(window.location.hash))
           ? ''
@@ -422,6 +433,14 @@ export function useArtifactViewer(
       if (!trashed) setSharing(true)
     }
   }, [viewer, settings, trashed])
+  useEffect(() => {
+    if (!viewer || !shareAsked) return
+    setShareAsked(false)
+    if (at(viewer.level, 'owner') && !trashed) setSharing(true)
+  }, [viewer, shareAsked, trashed])
+  const recentOn = bootstrap.switches?.artifact_recently_opened === true
+  const recentlyOpenedOn = useCallback(() => recentOn, [recentOn])
+  useRecordOpen(id, id, artifact.isSuccess && !trashed, detailClient.opened, recentlyOpenedOn)
 
   useEffect(() => {
     if (!data) return
@@ -1397,6 +1416,14 @@ export function useArtifactViewer(
               }
           : undefined,
         settings: () => setSettings(at(a.viewer?.level, 'manage') ? 'pd-sheet' : 'pd-details'),
+        offer:
+          bootstrap.user.id && a.owner_user_id === bootstrap.user.id
+            ? {
+                open: () => setOffering(true),
+                review: () => setSettings('pd-transfer'),
+                waiting: a.ownership_transfer?.status === 'pending',
+              }
+            : undefined,
         space: spacesOn
           ? { isSpace: !!spaceContext.data?.is_space, open: () => setSettings('pd-space') }
           : undefined,
@@ -1674,6 +1701,22 @@ export function useArtifactViewer(
             editPeople: true,
           }}
           extraDirty={shareExtraDirty}
+          findPeople={detailClient.searchPeople}
+          owner={
+            data.viewer?.owner_name
+              ? {
+                  name: data.viewer.owner_name,
+                  you: !!bootstrap.user.id && data.owner_user_id === bootstrap.user.id,
+                }
+              : undefined
+          }
+          lead={
+            at(data.viewer?.level, 'manage')
+              ? (controls) => (
+                  <ShareRequests client={detailClient} artifactId={id} controls={controls} />
+                )
+              : undefined
+          }
           draftNote={shareGuestDraft ? 'Guest invitation not sent yet.' : undefined}
           onClose={() => {
             setShareExtraDirty(false)
@@ -1692,16 +1735,6 @@ export function useArtifactViewer(
               onDirtyChange={setShareExtraDirty}
               guests={viewerGuestsEnabled(spaceContext.data, data.viewer?.level, trashed)}
               onGuestDraftChange={setShareGuestDraft}
-              onCommentSettings={
-                at(data.viewer?.level, 'manage')
-                  ? () => {
-                      setShareExtraDirty(false)
-                      setShareGuestDraft(false)
-                      setSharing(false)
-                      setSettings('pd-comments')
-                    }
-                  : undefined
-              }
             />
           )}
         />
@@ -1768,6 +1801,17 @@ export function useArtifactViewer(
         />
       )}
 
+      {offering && (
+        <TransferDialog
+          api={api}
+          artifactId={id}
+          ownerId={data.owner_user_id}
+          open
+          onClose={() => setOffering(false)}
+          facts={{ brand: bootstrap.instance.name }}
+        />
+      )}
+
       {watching && (
         <WatchChannelDialog
           open
@@ -1784,6 +1828,28 @@ export function useArtifactViewer(
   ) : null
 
   return { page, overlays }
+}
+
+export function ViewerUnavailable({ back = true }: { back?: boolean }) {
+  return (
+    <StateView
+      size="page"
+      state="not_found"
+      title="This artifact isn’t available to you"
+      message="It may have been deleted, or you may not have access. Ask the person who shared it with you."
+      action={
+        !back ? undefined : standalone() ? (
+          <Button variant="secondary" onClick={() => window.location.assign(backHref())}>
+            Back to Artifacts
+          </Button>
+        ) : (
+          <Button asChild variant="secondary">
+            <AppLink href={backHref()}>Back to Artifacts</AppLink>
+          </Button>
+        )
+      }
+    />
+  )
 }
 
 export function ViewerFailed() {

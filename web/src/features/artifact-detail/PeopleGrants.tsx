@@ -1,154 +1,124 @@
-import { Combobox, Label, Select } from '@keboola/design'
-import { Search, XIcon } from '@keboola/design/icons'
-import { useQuery } from '@tanstack/react-query'
-import { useId, useState } from 'react'
+import { Badge, Button, Select } from '@keboola/design'
+import { XIcon } from '@keboola/design/icons'
 import {
   IconButton,
   LongList,
-  Note,
+  PersonAvatar,
   QUICK_FILTER_THRESHOLD,
   StateView,
   matchesAllTerms,
 } from '../../patterns'
 import type { PeopleEditor } from '../share-dialog/ShareDialog'
-import type { ArtifactDetailApi, PersonMatch } from './api'
-import { ROLE_ITEMS, addPersonProblem } from './access'
-import { AccessEndField } from './AccessEndField'
+import { ROLE_ITEMS } from './access'
+import { AccessEndField, endedAccess } from './AccessEndField'
 
-export interface PeopleGrantsProps {
-  client: ArtifactDetailApi
+export interface PeopleRowsProps {
   editor: PeopleEditor
+  dating: string | null
+  onDating: (key: string | null) => void
+  isNew: (personId: string) => boolean
 }
 
-const MIN_QUERY = 2
+const key = (personId: string) => `person:${personId}`
 
-export function PeopleGrants({ client, editor }: PeopleGrantsProps) {
-  const searchId = useId()
-  const [query, setQuery] = useState('')
-  const [pickerKey, setPickerKey] = useState(0)
-  const [problem, setProblem] = useState<string | null>(null)
-  const term = query.trim()
-  const matches = useQuery({
-    queryKey: ['artifact-detail', 'people-search', term],
-    queryFn: () => client.searchPeople(term),
-    enabled: term.length >= MIN_QUERY,
-  })
-  const add = (match: PersonMatch) => {
-    const refused = addPersonProblem(editor.people, match.email)
-    if (refused) return setProblem(refused)
-    setProblem(null)
-    editor.add({
-      id: match.user_id,
-      email: match.email,
-      name: match.name || match.email,
-      level: 'read',
-    })
-    setQuery('')
-    setPickerKey((k) => k + 1)
-  }
-  const searchError = matches.error?.message.includes('429')
-    ? 'Too many searches, try again in a minute.'
-    : null
-
+export function PeopleRows({ editor, dating, onDating, isNew }: PeopleRowsProps) {
+  if (editor.people.length === 0) return null
   return (
-    <div className="tw:flex tw:flex-col tw:gap-2">
-      <Label
-        htmlFor={searchId}
-        className="tw:block tw:text-xs tw:font-semibold"
-        style={{ color: 'var(--ds-text-secondary)' }}
-      >
-        Add a person
-      </Label>
-      <Combobox<PersonMatch>
-        key={pickerKey}
-        id={searchId}
-        prefix={<Search aria-hidden size={16} />}
-        placeholder="Add a person by name or email"
-        items={matches.data ?? []}
-        value={null}
-        allowClear={false}
-        filter={null}
-        itemToStringLabel={(m) => `${m.name || m.email} <${m.email}>`}
-        isItemEqualToValue={(a, b) => a.user_id === b.user_id}
-        itemToLabel={(m) => `${m.name || m.email} <${m.email}>`}
-        empty={
-          term.length < MIN_QUERY
-            ? 'Type at least 2 characters.'
-            : (searchError ?? `No person matches “${term}”.`)
-        }
-        onQueryChange={setQuery}
-        onValueChange={(m) => m && add(m)}
-      />
-      {problem && (
-        <Note tone="danger" role="alert">
-          {problem}
-        </Note>
-      )}
-      {editor.people.length > 0 && (
-        <h3
-          className="tw:m-0 tw:mt-3 tw:text-xs tw:font-semibold"
-          style={{ color: 'var(--ds-text-secondary)' }}
-        >
-          People with access
-        </h3>
-      )}
-      {editor.people.length > 0 && (
-        <LongList
-          rows={editor.people}
-          noun={{ one: 'person', other: 'people' }}
-          searchFrom={QUICK_FILTER_THRESHOLD}
-          matches={(person, term) => matchesAllTerms([person.name, person.email], term)}
-        >
-          {(visible, state) =>
-            state === 'nothing_found' ? (
-              <StateView state="nothing_found" message="No person with access matches." />
-            ) : (
-              visible.map((person) => (
-                <div key={person.id} className="share-row tw:flex tw:flex-col tw:gap-1">
-                  <div className="tw:flex tw:items-center tw:gap-2">
-                    <span className="tw:flex tw:min-w-0 tw:flex-1 tw:flex-col">
-                      <span className="tw:truncate" title={person.name}>
-                        {person.name}
-                      </span>
-                      {person.email && person.name !== person.email && (
-                        <span
-                          className="tw:truncate tw:text-xs tw:text-muted-foreground"
-                          title={person.email}
-                        >
-                          {person.email}
-                        </span>
-                      )}
+    <LongList
+      rows={editor.people}
+      noun={{ one: 'person', other: 'people' }}
+      searchFrom={QUICK_FILTER_THRESHOLD}
+      matches={(person, term) => matchesAllTerms([person.name, person.email], term)}
+    >
+      {(visible, state) =>
+        state === 'nothing_found' ? (
+          <StateView state="nothing_found" message="No person with access matches." />
+        ) : (
+          visible.map((person) => {
+            const ended = endedAccess(person.endsAt)
+            const showEnd = Boolean(person.endsAt) || dating === key(person.id)
+            return (
+              <div
+                key={person.id}
+                className="share-row tw:grid tw:items-center tw:gap-x-3 tw:py-2.5"
+                style={{ gridTemplateColumns: '32px minmax(0, 1fr) auto', rowGap: 6 }}
+              >
+                <PersonAvatar
+                  user={{ name: person.name, email: person.email }}
+                  size={32}
+                  aria-hidden
+                />
+                <span className="tw:flex tw:min-w-0 tw:flex-col">
+                  <span className="tw:flex tw:min-w-0 tw:items-center tw:gap-2">
+                    <span
+                      className="tw:truncate tw:text-sm tw:font-semibold"
+                      title={person.name}
+                      style={ended ? { color: 'var(--ds-text-muted)' } : undefined}
+                    >
+                      {person.name}
                     </span>
-                    <span className="tw:flex tw:shrink-0 tw:items-center tw:gap-2">
-                      <Select
-                        aria-label={`Role for ${person.name}`}
-                        items={ROLE_ITEMS}
-                        value={person.level}
-                        onValueChange={(level) => level && editor.setLevel(person.id, level)}
-                      />
-                      <span className="share-row__remove">
-                        <IconButton
-                          label={`Remove ${person.name}`}
-                          variant="invisible"
-                          size="icon-sm"
-                          onClick={() => editor.remove(person.id)}
-                        >
-                          <XIcon aria-hidden size={16} />
-                        </IconButton>
-                      </span>
+                    {isNew(person.id) && (
+                      <Badge variant="pill" color="blue-inverse">
+                        New
+                      </Badge>
+                    )}
+                  </span>
+                  {person.email && person.name !== person.email && (
+                    <span
+                      className="tw:truncate tw:text-xs tw:text-muted-foreground"
+                      title={person.email}
+                    >
+                      {person.email}
                     </span>
+                  )}
+                </span>
+                <span className="tw:flex tw:shrink-0 tw:items-center tw:gap-1">
+                  {!ended && !showEnd && (
+                    <Button
+                      type="button"
+                      variant="invisible"
+                      size="small"
+                      aria-label={`Add an access end date for ${person.name}`}
+                      onClick={() => onDating(key(person.id))}
+                    >
+                      Add end date
+                    </Button>
+                  )}
+                  {!ended && (
+                    <Select
+                      aria-label={`Role for ${person.name}`}
+                      items={ROLE_ITEMS}
+                      value={person.level}
+                      onValueChange={(level) => level && editor.setLevel(person.id, level)}
+                    />
+                  )}
+                  <span className="share-row__remove">
+                    <IconButton
+                      label={`Remove ${person.name}`}
+                      variant="invisible"
+                      size="icon-sm"
+                      onClick={() => editor.remove(person.id)}
+                    >
+                      <XIcon aria-hidden size={16} />
+                    </IconButton>
+                  </span>
+                </span>
+                {showEnd && (
+                  <div style={{ gridColumn: '2 / -1' }}>
+                    <AccessEndField
+                      target={person.name}
+                      endsAt={person.endsAt ?? null}
+                      open={dating === key(person.id)}
+                      onOpenChange={(open) => onDating(open ? key(person.id) : null)}
+                      onChange={(endsAt) => editor.setEnds(person.id, endsAt)}
+                    />
                   </div>
-                  <AccessEndField
-                    target={person.name}
-                    endsAt={person.endsAt ?? null}
-                    onChange={(endsAt) => editor.setEnds(person.id, endsAt)}
-                  />
-                </div>
-              ))
+                )}
+              </div>
             )
-          }
-        </LongList>
-      )}
-    </div>
+          })
+        )
+      }
+    </LongList>
   )
 }

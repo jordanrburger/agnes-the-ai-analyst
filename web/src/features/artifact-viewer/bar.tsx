@@ -400,6 +400,7 @@ export interface MenuHandlers {
   copy: (text: string, what: string) => void
   watch: () => void
   settings: () => void
+  offer?: { open: () => void; review: () => void; waiting: boolean }
   space?: { isSpace: boolean; open: () => void }
   rename: () => void
   versions?: () => void
@@ -505,6 +506,12 @@ export function viewerMenu(
     label: manage ? 'Settings…' : 'Details…',
     onSelect: on.settings,
   })
+  if (!trashed && on.offer)
+    manageItems.push(
+      on.offer.waiting
+        ? { label: 'Ownership offer waiting…', onSelect: on.offer.review }
+        : { label: 'Offer ownership…', onSelect: on.offer.open },
+    )
   if (manage && !trashed && on.space)
     manageItems.push({
       label: on.space.isSpace ? 'Space settings…' : 'Use as space homepage…',

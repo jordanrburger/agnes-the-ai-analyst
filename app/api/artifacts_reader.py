@@ -2846,18 +2846,22 @@ def _guest_owner_name(ctx: ReaderContext) -> str:
     return str(person_label(row, signed_in=False, fallback="the owner"))
 
 
-def _guest_expiry(value: Any, warning_days: Any) -> str | None:
-    iso = _iso_expiry(value)
-    if not iso:
+def _guest_validity(pub: dict) -> dict | None:
+    from app.switches import switch_value
+
+    iso = _iso_expiry(pub.get("expires_at"))
+    if not iso or pub.get("status") == "trashed" or not switch_value("artifact_settings_redesign"):
         return None
     try:
         moment = datetime.fromisoformat(iso.replace("Z", "+00:00"))
-        days = int(warning_days)
-    except (TypeError, ValueError):
-        return iso
+    except ValueError:
+        return None
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=UTC)
-    return iso if moment - datetime.now(UTC) <= timedelta(days=days) else None
+    remaining = moment - datetime.now(UTC)
+    if remaining > timedelta(days=_service().effective_reminder_days(pub)):
+        return None
+    return {"date": iso, "ended": remaining <= timedelta(0)}
 
 
 def _guest_contents(ctx: ReaderContext, page_id: str | None) -> list[dict]:
@@ -2920,12 +2924,7 @@ def _guest_reader(
 
     if ctx.user is not None and effective_level(ctx.user, ctx.artifact) is not None:
         return None
-    from app.instance_config import (
-        artifacts_config,
-        get_artifact_viewer_enabled,
-        get_instance_name,
-        get_instance_theme,
-    )
+    from app.instance_config import get_artifact_viewer_enabled, get_instance_name, get_instance_theme
     from app.web.look import look_mode
     from src.artifacts.reader_menu import READER_MENU_ITEMS
 
@@ -2986,7 +2985,8 @@ def _guest_reader(
         version=shown,
         latest_version=None if page_id else int(head),
         status=str(pub.get("status") or ""),
-        expires_at=_guest_expiry(pub.get("expires_at"), artifacts_config().get("status_bars_expiry_warning_days", 14)),
+        link_ends_at=_iso_expiry(pub.get("public_link_ends_at")),
+        valid_until=_guest_validity(pub),
         owner_name=_guest_owner_name(ctx),
         updated_at=pub.get("updated_at"),
         contents=_guest_contents(ctx, page_id),
