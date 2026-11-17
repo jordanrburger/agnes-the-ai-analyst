@@ -37119,6 +37119,7 @@ export interface components {
             created_at: string;
             created_by: string;
             created_by_email?: string | null;
+            created_by_name?: string | null;
             duplicate_of?: components["schemas"]["IssueDuplicateOf"] | null;
             external_attempts: number;
             external_category?: string | null;
@@ -37317,6 +37318,7 @@ export interface components {
         };
         IssueResponderMoveView: {
             actor?: string | null;
+            actor_email?: string | null;
             actor_source?: ("agnes" | "support_tracker" | "issue_connector") | null;
             confidence?: number | null;
             created_at: string;
@@ -37351,6 +37353,7 @@ export interface components {
             created_at: string;
             created_by: string;
             created_by_email?: string | null;
+            created_by_name?: string | null;
             external_attempts: number;
             external_category?: string | null;
             external_error?: string | null;
@@ -43086,6 +43089,7 @@ export interface components {
         };
         ResponderHistoryMove: {
             actor?: string | null;
+            actor_email?: string | null;
             actor_source?: ("agnes" | "support_tracker" | "issue_connector") | null;
             confidence?: number | null;
             created_at: string;
