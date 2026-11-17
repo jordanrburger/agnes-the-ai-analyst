@@ -37,6 +37,7 @@
 
   function toast(text) {
     if (!toastEl) { return; }
+    offering = false;
     toastEl.textContent = text;
     toastEl.hidden = false;
     window.clearTimeout(toastTimer);
@@ -59,20 +60,34 @@
     }
   }
 
+  var offering = false;
+
+  function closeOffer() {
+    if (!offering || !toastEl) { return; }
+    offering = false;
+    toastEl.hidden = true;
+    toastEl.textContent = "";
+  }
+
   function offerLink(url) {
     if (!toastEl) { return; }
+    window.clearTimeout(toastTimer);
     toastEl.textContent = "Your browser blocked the clipboard. Copy the link below.";
     var field = document.createElement("input");
     field.type = "text";
     field.readOnly = true;
     field.value = url;
     field.setAttribute("aria-label", "Link to the passage");
+    var close = document.createElement("button");
+    close.type = "button";
+    close.textContent = "Close";
+    close.addEventListener("click", closeOffer);
     toastEl.appendChild(field);
+    toastEl.appendChild(close);
     toastEl.hidden = false;
+    offering = true;
     field.focus();
     field.select();
-    window.clearTimeout(toastTimer);
-    toastTimer = window.setTimeout(function () { toastEl.hidden = true; }, 20000);
   }
 
   function copyPassage(url) {
@@ -144,6 +159,7 @@
 
   document.addEventListener("keydown", function (event) {
     if (event.key !== "Escape") { return; }
+    if (offering) { closeOffer(); return; }
     if (menu && !menu.hidden) { setMenu(false); if (menuButton) { menuButton.focus(); } }
     else if (panel && !panel.hidden) { setPanel(false); }
     else if (root.classList.contains("gr-show-contents")) { root.classList.remove("gr-show-contents"); }

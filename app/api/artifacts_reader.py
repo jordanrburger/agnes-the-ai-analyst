@@ -2927,13 +2927,15 @@ def _guest_reader(
         page_title = str(row["title"])
         shown = int(row["number"])
         frame_query["page"] = page_id
-        if page_version:
-            frame_query["page_version"] = str(page_version)
+        frame_query["page_version"] = str(shown)
         markdown_url = _page_path(ctx, page_id) + "/export/markdown?" + urlencode({"version": row["number"]})
         copy_path = _page_path(ctx, page_id)
     elif number:
         frame_query["v"] = str(number)
         copy_path = f"/p/{share}/v/{number}"
+    else:
+        frame_query["v"] = str(shown)
+        frame_query["latest"] = "1"
     frame_query.update(viewer_links.tags_from(request.query_params))
     frame_src = f"/p/{share}/guest/frame" + (f"?{urlencode(frame_query)}" if frame_query else "")
     stored_hidden = pub.get("reader_menu_hidden") or []
@@ -4550,6 +4552,7 @@ def guest_frame(
     v: int | None = None,
     page: str = "",
     page_version: int | None = None,
+    latest: int = 0,
     ctx: ReaderContext = _READ,
 ) -> Response:
     from app.instance_config import get_artifact_viewer_enabled
@@ -4590,7 +4593,7 @@ def guest_frame(
         int(number),
     )
     tail = (
-        (_present_tail(ctx, head=v is None) or b"")
+        (_present_tail(ctx, head=v is None or latest == 1) or b"")
         + (_data_tail(ctx, int(number)) or b"")
         + _engagement_tail(ctx, request, int(number))
         + helper

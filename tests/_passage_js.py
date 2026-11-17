@@ -33,7 +33,7 @@ const listeners = {};
 const written = [];
 function element(tag) {
   const node = { tag, children: [], hidden: false, textContent: "", value: "", style: {},
-    setAttribute() {}, appendChild(c) { this.children.push(c); }, removeChild() {},
+    setAttribute() {}, addEventListener() {}, appendChild(c) { this.children.push(c); }, removeChild() {},
     focus() {}, select() {} };
   return node;
 }
@@ -89,6 +89,7 @@ def guest_copies(passage_url: str | None, fragment: object, clipboard_ok: bool =
     tail = (
         f"fromFrame({{ type: 'guest-passage-link', fragment: {json.dumps(fragment)} }});\n"
         "setTimeout(() => console.log(JSON.stringify({ written, toast: toastEl.hidden ? null : toastEl.textContent,"
-        " offered: toastEl.children.map((c) => c.value) })) || process.exit(0), 0);"
+        " offered: toastEl.children.filter((c) => c.tag === 'input').map((c) => c.value) }))"
+        " || process.exit(0), 0);"
     )
     return _run_guest("", "/p/s1/guest/frame", tail, root_attrs, clipboard_ok)

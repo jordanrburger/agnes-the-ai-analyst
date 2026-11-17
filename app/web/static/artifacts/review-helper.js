@@ -50,7 +50,10 @@
   var SELECTION_DEBOUNCE_MS = 350;
 
   var style = document.createElement("style");
-  style.textContent = ":root{--pub-hl:250,204,21;--pub-ink:18,20,42;--pub-paper:255,255,255;--pub-shade:0,0,0}" + (VIEWER ?
+  style.textContent = ":root{--pub-hl:250,204,21;--pub-ink:18,20,42;--pub-paper:255,255,255;--pub-shade:0,0,0;" +
+    "--pub-radius:999px}" +
+    "[data-pub-chip] button:focus-visible{outline:2px solid rgb(var(--pub-ink))!important;" +
+    "outline-offset:2px!important}" + (VIEWER ?
     "mark[" + ATTR + "]{background:rgba(var(--pub-hl),.28);color:inherit;" +
     "border-radius:2px;cursor:pointer;transition:background .2s}" +
     "mark[" + ATTR + "]:hover,mark[" + ATTR + "]:focus-visible{background:rgba(var(--pub-hl),.5);outline:none}" +
@@ -432,7 +435,7 @@
     button.textContent = label;
     button.setAttribute("aria-label", aria);
     button.style.cssText =
-      "all:initial;box-sizing:border-box;padding:6px 12px;border-radius:999px;" +
+      "all:initial;box-sizing:border-box;padding:6px 12px;border-radius:var(--pub-radius);" +
       "background:rgb(var(--pub-ink));color:rgb(var(--pub-paper));" +
       "font:600 13px/1.2 system-ui,-apple-system,'Segoe UI',sans-serif;cursor:pointer;" +
       "box-shadow:0 4px 14px rgba(var(--pub-shade),.18);";
@@ -453,8 +456,11 @@
     return document.documentElement.classList.contains("agnes-presenting");
   }
 
+  var lastQuote = null;
+
   function showChip(quote) {
     hideChip();
+    lastQuote = quote;
     if (presenting()) { return; }
     var selection = window.getSelection();
     if (!selection || selection.rangeCount === 0) { return; }
@@ -649,10 +655,10 @@
       preselectPassage(data);
     }
     if (data.type === "pub-reveal" && typeof data.tid === "string") { reveal(data.tid); }
-    if (data.type === "pub-config") {
+    if (data.type === "pub-config" && event.source === window.parent && event.origin === ORIGIN) {
       mayComment = data.comment === true;
       mayLink = data.link === true;
-      if (!mayComment || !mayLink) { hideChip(); }
+      if (!mayComment && !mayLink) { hideChip(); } else if (chip && lastQuote) { showChip(lastQuote); }
     }
     if (data.type === "pub-active") { markActive(typeof data.tid === "string" ? data.tid : ""); }
   });

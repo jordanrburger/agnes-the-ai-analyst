@@ -11,14 +11,26 @@
       document.dispatchEvent(new CustomEvent("agnes:present", { detail: {} }));
     } else if (data && data.type === "guest-present-stop" && presenting()) {
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    } else if (data && data.type === "guest-config") {
+    } else if (data && data.type === "guest-config" && event.origin === hostOrigin) {
       mayLink = data.link === true;
       if (!mayLink) { hideChip(); }
     }
   });
 
+  var hostOrigin = window.location.protocol + "//" + window.location.host;
   var mayLink = false;
   var chip = null;
+  var chipStyle = null;
+
+  function ensureChipStyle() {
+    if (chipStyle) { return; }
+    chipStyle = document.createElement("style");
+    chipStyle.textContent = ":root{--pub-ink:18,20,42;--pub-paper:255,255,255;--pub-shade:0,0,0;" +
+      "--pub-radius:999px}" +
+      "[data-guest-chip]:focus-visible{outline:2px solid rgb(var(--pub-ink))!important;" +
+      "outline-offset:2px!important}";
+    (document.head || document.documentElement).appendChild(chipStyle);
+  }
   var selectionTimer = null;
 
   function hideChip() {
@@ -44,6 +56,7 @@
     if (!rect || (!rect.width && !rect.height)) { return; }
     var fragment = passageFragment();
     if (!fragment) { return; }
+    ensureChipStyle();
     var button = document.createElement("button");
     button.type = "button";
     button.textContent = "Copy link";
@@ -52,9 +65,9 @@
     button.setAttribute("data-agnes-chrome", "");
     button.style.cssText =
       "all:initial;position:absolute;z-index:2147483647;box-sizing:border-box;padding:6px 12px;" +
-      "border-radius:999px;background:#12142a;color:#fff;" +
+      "border-radius:var(--pub-radius);background:rgb(var(--pub-ink));color:rgb(var(--pub-paper));" +
       "font:600 13px/1.2 system-ui,-apple-system,'Segoe UI',sans-serif;cursor:pointer;" +
-      "box-shadow:0 4px 14px rgba(0,0,0,.18);";
+      "box-shadow:0 4px 14px rgba(var(--pub-shade),.18);";
     var above = rect.top - 40;
     button.style.top = ((above > 4 ? above : rect.bottom + 8) + window.scrollY) + "px";
     button.style.left = Math.max(8, Math.min(rect.right + window.scrollX - 40,

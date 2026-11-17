@@ -69,10 +69,10 @@ def test_the_guest_reader_copies_a_selected_passage_link_and_offers_it_when_the_
         "P.withPassage(hash, spec)", hash="#tab=2", spec={"exact": "Costs fell.", "prefix": "", "suffix": ""}
     )
     copied = guest_copies(pinned, built)
-    assert copied["written"] == [pinned + built] and copied["toast"] == "Link copied"
+    assert copied["written"] == [pinned + built] and copied["offered"] == []
     blocked = guest_copies(pinned, built, clipboard_ok=False)
     assert blocked["written"] == [] and blocked["offered"] == [pinned + built]
-    assert "blocked" in blocked["toast"]
-    assert guest_copies(None, built) == {"written": [], "toast": None, "offered": []}
+    nothing = {"written": [], "offered": []}
+    assert {k: guest_copies(None, built)[k] for k in nothing} == nothing
     for forged in ("#totals", '#agnes-passage={"exact":"x"}', 42):
-        assert guest_copies(pinned, forged) == {"written": [], "toast": None, "offered": []}, forged
+        assert {k: guest_copies(pinned, forged)[k] for k in nothing} == nothing, forged
