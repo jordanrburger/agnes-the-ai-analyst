@@ -1,6 +1,6 @@
 import { Button, DropdownMenu } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
 import type { components } from '../../api/schema'
@@ -12,6 +12,11 @@ export type Roster = components['schemas']['ArtifactPresenceRoster']
 
 export const PRESENCE_EVERY_MS = 10_000
 export const HEAD_EVERY_MS = 30_000
+export const BACKOFF_MAX_MS = 300_000
+
+function transient(error: unknown): boolean {
+  return !(error instanceof ApiError) || error.status === 429 || error.status >= 500
+}
 
 function useVisible(): boolean {
   const [visible, setVisible] = useState(() => document.visibilityState !== 'hidden')
@@ -43,29 +48,39 @@ export function usePresence(
   const visible = useVisible()
   const queryClient = useQueryClient()
   const key = useMemo(() => presenceKey(id, context, version, page), [id, context, version, page])
+  const failures = useRef(0)
   const roster = useQuery<Roster>({
     queryKey: key,
     enabled: enabled && version !== null,
     retry: false,
     staleTime: 0,
     gcTime: 0,
-    refetchInterval: (query) =>
-      !visible || query.state.error
-        ? false
-        : query.state.data?.enabled === false
-          ? HEAD_EVERY_MS
-          : PRESENCE_EVERY_MS,
+    refetchInterval: (query) => {
+      if (!visible) return false
+      const error = query.state.error
+      if (error)
+        return transient(error)
+          ? Math.min(HEAD_EVERY_MS * 2 ** failures.current, BACKOFF_MAX_MS)
+          : false
+      return query.state.data?.enabled === false ? HEAD_EVERY_MS : PRESENCE_EVERY_MS
+    },
     refetchOnWindowFocus: true,
     queryFn: async ({ signal }) => {
-      const { data, error, response } = await api.GET('/api/artifacts/{artifact_id}/presence', {
-        params: {
-          path: { artifact_id: id },
-          query: { version: version!, ...(page ? { page_id: page } : {}) },
-        },
-        signal,
-      } as never)
-      if (error || !response.ok) throw new ApiError('presence', response.status)
-      return data as unknown as Roster
+      try {
+        const { data, error, response } = await api.GET('/api/artifacts/{artifact_id}/presence', {
+          params: {
+            path: { artifact_id: id },
+            query: { version: version!, ...(page ? { page_id: page } : {}) },
+          },
+          signal,
+        } as never)
+        if (error || !response.ok) throw new ApiError('presence', response.status)
+        failures.current = 0
+        return data as unknown as Roster
+      } catch (failure) {
+        failures.current += 1
+        throw failure
+      }
     },
   })
   useEffect(

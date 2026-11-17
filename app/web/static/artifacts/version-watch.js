@@ -93,7 +93,11 @@ html.agnes-presenting .pubwatch { display: none; }
     timer = null;
     if (stopped) { return; }
     if (document.visibilityState === "hidden") { return; }
-    if (deadline && Date.now() >= deadline) { refused(); return; }
+    if (deadline && Date.now() >= deadline) {
+      if (screen && navigator.onLine === false) { retry(); return; }
+      refused();
+      return;
+    }
     fetch(endpoint, {
       method: "GET",
       credentials: "omit",
