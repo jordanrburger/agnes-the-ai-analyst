@@ -291,13 +291,15 @@ def parse_csv(
         raise ImportParseError(
             "import_too_large", f"The file is larger than {MAX_CSV_BYTES // 1_000_000} MB; split it or send fewer rows."
         )
-    reader = csv.reader(io.StringIO(text.lstrip("﻿"), newline=""))
+    reader = csv.reader(io.StringIO(text.lstrip("﻿"), newline=""), strict=True)
     try:
         header = next(reader)
     except StopIteration:
         raise ImportParseError("import_file_empty", "The file has no header row.") from None
     except csv.Error as exc:
-        raise ImportParseError("import_csv_invalid", f"The file is not valid CSV: {exc}") from None
+        raise ImportParseError(
+            "import_csv_invalid", f"The file is not valid CSV: {exc}", line=reader.line_num
+        ) from None
     header = [h.strip() for h in header]
     check_unique_headers(header)
     if strict_columns:
@@ -307,16 +309,31 @@ def parse_csv(
         raise _email_missing(header, explicit, strict_columns, mapping)
     spoken = set(mapping.values())
     records: list[tuple[dict[str, Any], set[str]]] = []
+    number = 0
     try:
         for cells in reader:
+            number += 1
             if not any(c.strip() for c in cells):
                 continue
+            if len(cells) > len(header):
+                raise ImportParseError(
+                    "import_csv_invalid",
+                    f"Record {number} (ending on line {reader.line_num}) has {len(cells)} cells but the header "
+                    f"has {len(header)}; quote cells that contain commas.",
+                    record=number,
+                    line=reader.line_num,
+                )
             record = {mapping[h]: (cells[i] if i < len(cells) else "") for i, h in enumerate(header) if h in mapping}
             records.append((record, spoken))
             if len(records) > MAX_ROWS:
                 raise ImportParseError("import_too_many_rows", f"An import holds at most {MAX_ROWS} rows.")
     except csv.Error as exc:
-        raise ImportParseError("import_csv_invalid", f"The file is not valid CSV: {exc}") from None
+        raise ImportParseError(
+            "import_csv_invalid",
+            f"The file is not valid CSV: {exc} (record {number + 1}, line {reader.line_num}).",
+            record=number + 1,
+            line=reader.line_num,
+        ) from None
     parsed = _build(records, separator)
     parsed.header = header
     parsed.columns = {h: f for h, f in mapping.items()}

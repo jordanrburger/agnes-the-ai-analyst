@@ -68,3 +68,16 @@ def test_columns_naming_a_missing_header_and_repeated_headers_are_refused_by_nam
     with pytest.raises(ImportParseError) as repeated:
         parse_csv("email,Title,title\na@x.com,Boss,Chief\n")
     assert (repeated.value.code, repeated.value.detail["headers"]) == ("import_header_duplicate", ["title"])
+
+
+def test_malformed_csv_is_refused_with_its_location_and_short_records_stay_allowed():
+    with pytest.raises(ImportParseError) as unterminated:
+        parse_csv('email,title\na@example.com,"Director\nb@example.com,Analyst\n')
+    assert unterminated.value.code == "import_csv_invalid"
+    assert unterminated.value.detail["record"] == 1
+
+    with pytest.raises(ImportParseError) as wide:
+        parse_csv("email,title\na@example.com,Director\nb@example.com,Director, Sales\n")
+    assert (wide.value.code, wide.value.detail["record"], wide.value.detail["line"]) == ("import_csv_invalid", 2, 3)
+
+    assert parse_csv("email,title\na@example.com\n").rows[0]["title"] is None

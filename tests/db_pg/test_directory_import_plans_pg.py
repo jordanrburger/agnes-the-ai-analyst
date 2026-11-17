@@ -332,3 +332,106 @@ def test_imports_a_revert_discarded_read_superseded_until_the_revert_is_reverted
     back = states()
     for later in ("third", "fourth"):
         assert back[ids[later]] == ("applied", True, None)
+
+
+def test_reverting_a_removal_derives_the_people_at_the_restored_rank(tmp_path, monkeypatch, pg_engine):
+    from src.repositories import directory_repo
+
+    client, admin = _client(tmp_path, monkeypatch, pg_engine)
+    ann = {"email": "ann@example.com", "title": "Director"}
+    assert client.put(f"{BASE}/hr", json={"generated_at": NEW, "rows": [ann]}, headers=admin).status_code == 200
+    lms = {"generated_at": NEW, "rows": [{**ann, "title": "Analyst"}]}
+    assert client.put(f"{BASE}/lms", json=lms, headers=admin).status_code == 200
+    assert directory_repo().get("ann@example.com")["title"] == "Director"
+
+    removed = client.delete(f"{BASE}/hr", headers=admin).json()
+    assert directory_repo().get("ann@example.com")["title"] == "Analyst"
+    back = client.post(f"{BASE}/hr/imports/{removed['plan_id']}/revert", headers=admin).json()
+    assert _apply(client, admin, back["plan_id"]).status_code == 200
+    assert directory_repo().get("ann@example.com")["title"] == "Director"
+
+
+def test_a_plan_is_stale_once_a_guard_input_changed(tmp_path, monkeypatch, pg_engine):
+    client, admin = _client(tmp_path, monkeypatch, pg_engine)
+    assert client.put(f"{BASE}/hr", json={"generated_at": OLD, "rows": _rows(30)}, headers=admin).status_code == 200
+
+    changed = client.post(
+        f"{BASE}/hr/imports", json={"generated_at": "2026-11-02T08:00:00Z", "rows": _rows(30, "Ops")}, headers=admin
+    ).json()
+    newer = {"generated_at": "2026-11-03T08:00:00Z", "rows": _rows(30)}
+    assert client.put(f"{BASE}/hr", json=newer, headers=admin).status_code == 200
+    late = _apply(client, admin, changed["plan_id"])
+    assert (late.status_code, late.json()["detail"]["error"]) == (409, "import_plan_stale")
+
+    shrink = _plan(client, admin, rows=_rows(15)).json()
+    assert [g["code"] for g in shrink["guards"]] == ["mass_removal"]
+    assert client.patch(f"{BASE}/hr", json={"mass_removal_threshold": 5}, headers=admin).status_code == 200
+    again = _apply(client, admin, shrink["plan_id"], accept=["mass_removal"])
+    assert (again.status_code, again.json()["detail"]["error"]) == (409, "import_plan_stale")
+
+
+def test_an_unchanged_file_still_saves_the_column_map_and_a_naive_timestamp_plans(tmp_path, monkeypatch, pg_engine):
+    client, admin = _client(tmp_path, monkeypatch, pg_engine)
+    rows = [{"email": "ann@example.com", "unit": "Sales"}]
+    assert client.put(f"{BASE}/hr", json={"generated_at": NEW, "rows": rows}, headers=admin).status_code == 200
+
+    planned = _plan(
+        client, admin, csv="Login,Dept\nann@example.com,Sales\n", columns={"Login": "email", "Dept": "unit"}
+    )
+    assert planned.json()["no_change"] is True
+    assert _apply(client, admin, planned.json()["plan_id"]).status_code == 200
+    saved = next(s for s in client.get(BASE, headers=admin).json()["sources"] if s["source"] == "hr")
+    assert saved["columns"] == {"login": "email", "dept": "unit"}
+
+    naive = client.post(f"{BASE}/hr/imports", json={"generated_at": "2026-11-10T08:00:00", "rows": rows}, headers=admin)
+    assert naive.status_code == 201, naive.text
+
+
+def test_the_job_route_keeps_mapped_keys_and_a_dry_run_shows_no_emails(tmp_path, monkeypatch, pg_engine):
+    from src.repositories import directory_repo
+
+    client, admin = _client(tmp_path, monkeypatch, pg_engine)
+    job = _job_token(client, admin, "directory-import:hr", "hr-job")
+    rows = [{"e-mail": "ann@example.com", "department": "Sales", "manager": "boss@example.com"}]
+    applied = client.put("/api/directory/sources/hr", json={"generated_at": NEW, "rows": rows}, headers=job)
+    assert applied.status_code == 200, applied.text
+    assert directory_repo().get("ann@example.com")["unit"] == "Sales"
+
+    dry = client.put("/api/directory/sources/hr", json={"rows": [], "dry_run": True, "accept": []}, headers=job)
+    assert dry.status_code == 200, dry.text
+    for notice in dry.json()["notices"]:
+        assert "emails" not in notice["detail"]
+
+
+def test_delete_mode_counts_who_stays_and_rows_received_counts_every_row(tmp_path, monkeypatch, pg_engine):
+    client, admin = _client(tmp_path, monkeypatch, pg_engine)
+    assert client.put(f"{BASE}/hr", json={"generated_at": NEW, "rows": _rows(5)}, headers=admin).status_code == 200
+    gone = _plan(client, admin, mode="delete", rows=_rows(1)).json()
+    assert (gone["summary"]["removed"], gone["summary"]["unchanged"]) == (1, 4)
+
+    twice = _plan(client, admin, mode="upsert", rows=[*_rows(1), *_rows(1)]).json()
+    assert (twice["summary"]["rows_received"], twice["summary"]["duplicates"]) == (2, 1)
+
+
+def test_a_two_step_refusal_is_recorded_and_the_history_pages_and_searches(tmp_path, monkeypatch, pg_engine):
+    client, admin = _client(tmp_path, monkeypatch, pg_engine)
+    assert client.put(f"{BASE}/hr", json={"generated_at": NEW, "rows": _rows(30)}, headers=admin).status_code == 200
+    plan = _plan(client, admin, rows=_rows(5)).json()
+    assert _apply(client, admin, plan["plan_id"]).status_code == 409
+    seen = client.get(f"{BASE}/hr/imports", headers=admin).json()["data"]
+    assert next(h["status"] for h in seen if h["plan_id"] == plan["plan_id"]) == "refused"
+
+    for unit in ("Ops", "Legal", "Finance"):
+        assert (
+            client.put(f"{BASE}/hr", json={"generated_at": NEW, "rows": _rows(30, unit)}, headers=admin).status_code
+            == 200
+        )
+    first = client.get(f"{BASE}/hr/imports?limit=2", headers=admin).json()
+    assert first["has_more"] is True
+    rest = client.get(f"{BASE}/hr/imports?limit=2&cursor={first['next_cursor']}", headers=admin).json()
+    assert {h["plan_id"] for h in first["data"]}.isdisjoint(h["plan_id"] for h in rest["data"])
+    found = client.get(f"{BASE}/hr/imports?q=refused", headers=admin).json()["data"]
+    assert [h["plan_id"] for h in found] == [plan["plan_id"]]
+
+    shown = client.get(f"{BASE}/hr/imports/{plan['plan_id']}?q=P2", headers=admin).json()
+    assert len(shown["changes"]) == 10 and all("p2" in c["email"] for c in shown["changes"])
