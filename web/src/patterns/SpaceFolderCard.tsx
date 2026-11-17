@@ -7,6 +7,7 @@ export interface SpaceFolderCardProps {
   titles: string[]
   cover?: string | null
   head: ReactNode
+  label?: ReactNode
   badges?: ReactNode
   details?: ReactNode
   select?: ReactNode
@@ -23,6 +24,7 @@ export function SpaceFolderCard({
   titles,
   cover,
   head,
+  label,
   badges,
   details,
   select,
@@ -84,6 +86,7 @@ export function SpaceFolderCard({
       </div>
       <div className="space-folder-card__front">
         {badges}
+        {label && <div className="space-folder-card__label">{label}</div>}
         {details && (
           <div className="card-dock__reveal">
             <div className="card-dock__clip">

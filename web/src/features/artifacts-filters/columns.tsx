@@ -1282,12 +1282,12 @@ function cardDetails(row: ArtifactRowData, ctx: RowContext): ReactNode {
     (seen(ctx, 'topics') && (row.all_topics ?? []).length > 0) ||
     (seen(ctx, 'tags') && (row.my_tags ?? []).length > 0)
   const facts = cardFacts(row, ctx).length > 0
-  const where = seen(ctx, 'spaces') && (row.is_space || (row.spaces ?? []).length > 0)
+  const where = seen(ctx, 'spaces') && !row.is_space && (row.spaces ?? []).length > 0
   if (!tagged && !facts && !where && !row.search_snippet) return null
   return (
     <>
       <CardFacts row={row} ctx={ctx} />
-      <WhereLine row={row} ctx={ctx} />
+      {!row.is_space && <WhereLine row={row} ctx={ctx} />}
       <SearchSnippet row={row} />
       {tagged && <CardTags row={row} ctx={ctx} limit={2} />}
     </>
@@ -1333,6 +1333,7 @@ function SpaceCard({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
           )}
         </>
       }
+      label={<WhereLine row={row} ctx={ctx} />}
       badges={badges}
       details={cardDetails(row, ctx)}
       selecting={ctx.checked.size > 0}

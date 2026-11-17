@@ -66,7 +66,9 @@
   position: relative;
   z-index: 1;
   flex: 1 1 auto;
-  min-height: 176px;
+  min-height: 220px;
+  overflow: hidden;
+  border-radius: 0 0 var(--folder-radius) var(--folder-radius);
 }
 
 .space-folder-card__pocket > a {
@@ -177,7 +179,7 @@
   flex-direction: column;
   justify-content: flex-end;
   min-width: 0;
-  min-height: 30px;
+  min-height: 38px;
   border-radius: var(--folder-radius);
   background:
     linear-gradient(180deg, var(--folder-sheen) 0%, transparent 38%),
