@@ -126,6 +126,17 @@ def config_writer_keys(tree: ast.Module) -> set[str]:
                     if isinstance(k, ast.Constant) and isinstance(k.value, str):
                         keys.add(k.value)
 
+        for node in ast.walk(func):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "config_transform_key"
+            ):
+                key_args = node.args[1:2] + [kw.value for kw in node.keywords if kw.arg == "key"]
+                for key in key_args:
+                    if isinstance(key, ast.Constant) and isinstance(key.value, str):
+                        keys.add(key.value)
+
         # ....merge_extraction(id, {...}) — the method's own contract IS
         # "merge these keys into config.extraction", so any call to it is
         # a write of the literal key "extraction" by construction, whatever

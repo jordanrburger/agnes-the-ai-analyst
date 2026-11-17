@@ -215,8 +215,10 @@ def _register(
 
     source_connections_repo().config_transform_key(connection_id, "scopes", _with_site)
     scope = created["scope"]
-    if created.get("new") or site_registration.is_registered(scope):
+    registration = scope.get(site_registration.SCOPE_MARKER)
+    if isinstance(registration, dict) and not registration.get("granted_at"):
         _grant_preset_groups(group_ids, scope["collection_id"], caller_id)
+        site_registration.mark_granted(connection_id, site["id"])
     if created.get("new"):
         logger.info(
             "sharepoint connection %s: site %s registered -> collection %s",
@@ -348,9 +350,7 @@ def set_site_registration(
     the groups apply to sites registered from now on."""
     from src.repositories import source_connections_repo, user_groups_repo, users_repo
 
-    row = _registration_connection(connection_id, admin)
-    current = (row.get("config") or {}).get(site_registration.CONFIG_KEY)
-    purged = current.get(site_registration.LEDGER_KEY) if isinstance(current, dict) else None
+    _registration_connection(connection_id, admin)
     account_ids = _unique(body.service_account_ids)
     group_ids = _unique(body.group_ids)
     users = users_repo()
@@ -368,9 +368,14 @@ def set_site_registration(
     unknown = [gid for gid in group_ids if groups.get(gid) is None]
     if unknown:
         raise HTTPException(status_code=400, detail={"error": "invalid_group_id", "group_ids": unknown})
-    source_connections_repo().config_patch(
+    source_connections_repo().config_transform_key(
         connection_id,
-        {"site_registration": {"service_account_ids": account_ids, "group_ids": group_ids, "purged": purged or []}},
+        "site_registration",
+        lambda current: {
+            **(current if isinstance(current, dict) else {}),
+            "service_account_ids": account_ids,
+            "group_ids": group_ids,
+        },
     )
     return SiteRegistrationOut(service_account_ids=account_ids, group_ids=group_ids)
 

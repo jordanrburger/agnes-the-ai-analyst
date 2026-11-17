@@ -105,8 +105,13 @@ def test_registrar_adds_lists_and_is_fenced(registration, monkeypatch):
     granted = resource_grants_repo().list_all(resource_type=ResourceType.COLLECTION.value)
     assert any(g["resource_id"] == body["collection_id"] and g["group_id"] == registration["group_id"] for g in granted)
 
+    for grant in resource_grants_repo().list_all(resource_type=ResourceType.COLLECTION.value):
+        if grant["resource_id"] == body["collection_id"]:
+            resource_grants_repo().delete(grant["id"])
     again = client.post(SITES.format(cid), json={"site_url": SITE_URL}, headers=headers)
     assert again.status_code == 200 and again.json()["created"] is False
+    regranted = resource_grants_repo().list_all(resource_type=ResourceType.COLLECTION.value)
+    assert not any(g["resource_id"] == body["collection_id"] for g in regranted)
     assert again.json()["collection_id"] == body["collection_id"]
 
     refused = client.post(SITES.format(cid), json={"site_url": REFUSED_URL}, headers=headers)
@@ -142,6 +147,14 @@ def test_remove_purges_the_site(registration, monkeypatch):
     assert client.get(SITES.format(cid), headers=headers).json()["items"] == []
     missing = client.delete(SITES.format(cid), params={"site_id": "s-proj"}, headers=headers)
     assert missing.status_code == 404
+    kept = client.put(
+        f"/api/admin/sharepoint/connections/{cid}/site-registration",
+        json={"service_account_ids": ["registrar-bot"], "group_ids": [registration["group_id"]]},
+        headers=registration["admin"],
+    )
+    assert kept.status_code == 200
+    ledger = source_connections_repo().get(cid)["config"]["site_registration"]["purged"]
+    assert [entry["collection_id"] for entry in ledger] == [collection_id]
     for _ in range(2):
         again = client.post(SITES.format(cid), json={"site_url": SITE_URL}, headers=headers)
         assert again.status_code == 201, again.text

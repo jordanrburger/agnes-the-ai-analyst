@@ -106,6 +106,25 @@ def remember_drive_ids(connection_id: str, scope: Dict[str, Any], drive_ids: Seq
     registration["drive_ids"] = wanted
 
 
+def mark_granted(connection_id: str, source_scope_id: str) -> None:
+    from src.repositories import source_connections_repo
+
+    stamp = datetime.now(UTC).isoformat()
+
+    def _granted(rows: Any) -> Optional[List[Any]]:
+        if not isinstance(rows, list):
+            return None
+        changed = False
+        for row in rows:
+            if isinstance(row, dict) and row.get("source_scope_id") == source_scope_id and is_registered(row):
+                if not row[SCOPE_MARKER].get("granted_at"):
+                    row[SCOPE_MARKER] = {**row[SCOPE_MARKER], "granted_at": stamp}
+                    changed = True
+        return rows if changed else None
+
+    source_connections_repo().config_transform_key(connection_id, "scopes", _granted)
+
+
 def purge_collection_files(collection_id: str, *, trigger: str) -> int:
     from app.api.collections import (
         _corpus_file_write_lock,
@@ -146,9 +165,14 @@ def _drop_drive_state(connection_id: str, drive_ids: Sequence[str]) -> None:
 
     if not drive_ids:
         return
+    dropped_shards = False
+    for kind in state_store.list_kinds(connection_id, "crawl:"):
+        if _owned_by(kind[len("crawl:") :], drive_ids):
+            state_store.delete(kind, connection_id)
+            dropped_shards = True
     with _state_lock:
         state = load_state(connection_id)
-        changed = False
+        changed = dropped_shards
         links = state.get("delta_links")
         if isinstance(links, dict):
             for key in [k for k in links if _owned_by(str(k), drive_ids)]:
@@ -164,12 +188,9 @@ def _drop_drive_state(connection_id: str, drive_ids: Sequence[str]) -> None:
                 ]:
                     items.pop(key, None)
                     changed = True
-        if changed or state.get("shard_plan") is not None:
+        if changed:
             state.pop("shard_plan", None)
             save_state(connection_id, state)
-    for kind in state_store.list_kinds(connection_id, "crawl:"):
-        if _owned_by(kind[len("crawl:") :], drive_ids):
-            state_store.delete(kind, connection_id)
 
 
 def _fresh(entries: Any, now: datetime) -> List[Dict[str, Any]]:
