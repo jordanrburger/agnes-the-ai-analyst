@@ -567,7 +567,7 @@ keeps the composer's slash menu honest.
 
 **On the Copilot engine** (`chat.provider: docker`, `chat.harness: copilot`) the
 same tree is written into the workspace, but no Claude Code plugin is installed:
-`marketplace_delivery()` answers `skills`, and only the plugins' skills load.
+`marketplace_delivery()` answers `skills`, and the plugins' skills and MCP servers load.
 `app/chat/copilot_runtime._session_context_files` hands every directory in
 `.claude/agnes-marketplace/plugins/` that holds a `SKILL.md` to the Copilot SDK
 as an explicit skill root, ahead of the bundled `.claude/skills`, so a skill
@@ -581,7 +581,7 @@ rule picks the winner for both sides (`marketplace_skill_winners` in
 plugin in the marketplace resolver's order), and the export drops every other
 copy's `SKILL.md`, so the skill the menu describes is the one the session runs. Nothing resolves `${CLAUDE_PLUGIN_ROOT}` there, so each exported
 `SKILL.md` has it rewritten to its plugin's path relative to the workspace, plus
-a line naming that root. The other component kinds are refused, per kind:
+a line naming that root. Per kind:
 
 | Component | On Copilot | Why |
 |---|---|---|
@@ -589,10 +589,32 @@ a line naming that root. The other component kinds are refused, per kind:
 | slash command | not loaded, not in the menu | the SDK has no Claude Code command format to load them from |
 | agent | not loaded | the session exposes no sub-agent tool to dispatch one with |
 | hook | not loaded | the SDK's hook format and events differ from `hooks/hooks.json`, and a plugin hook beside Agnes's own pre-tool policy callback is a policy change of its own |
-| MCP server | not loaded | the fast conversation path replaces every MCP server with the lazy foundation tools; and loading a plugin through the SDK's plugin channel starts its stdio servers itself, outside Agnes's configured server list |
+| MCP server | loaded, `plugin_<plugin>_<server>` | Agnes reads each shipped plugin's servers itself (below) and adds them to the session's `mcp_servers`, never through the SDK's `plugin_directories`, which would start them outside that list and the MCP gate |
+
+**Plugin MCP servers on Copilot.** When a session opens,
+`app/chat/copilot_runtime._plugin_servers` reads, for every plugin in the
+shipped `marketplace.json` (the plugins Claude Code would install, from the same
+`./plugins/<folder>`), the `mcpServers` of its `.mcp.json` and of its
+`plugin.json` (`app/chat/marketplace_payload.plugin_mcp_servers`).
+`${CLAUDE_PLUGIN_ROOT}` expands to the plugin's folder in the workspace and is
+also set in a stdio server's environment. A server is named as Claude Code names
+it, `plugin_<plugin>_<server>` with any character outside `[A-Za-z0-9_-]`
+replaced by `_`, so its tools are `mcp__plugin_<plugin>_<server>__<tool>` on
+both engines and the `plugin_` prefix keeps it from shadowing `agnes`,
+`agnes-foundation` or `browser`. A second server with the same name, or one
+that is not a `stdio` command or an `http`/`sse` URL, is skipped with a warning.
+The servers are read once per runner, before the first turn, so a file the
+agent writes into the tree later starts nothing. A stdio server runs inside the
+sandbox as the sandbox user, like the agent's own shell commands, with no
+credential beyond what that shell already has. Fast and routed conversations
+both keep them (only `agnes` and `agnes-foundation` give way to the lazy
+foundation tools), action mode drops them, and every tool goes through the MCP
+gate and `ApprovalGate.check` as on Claude Code: no plugin tool is on a
+read-only list, so each call asks first, and a server that is not in the
+session's configuration is still denied.
 
 When the server writes the tree for a Copilot chat it logs a warning for each
-plugin that ships one of the refused kinds, and the `chat.harness` hint in
+plugin that ships one of the kinds that do not load, and the `chat.harness` hint in
 `/admin/server-config` says the same. The runner still warms up each skill's
 `requirements.txt` from the shipped manifest.
 

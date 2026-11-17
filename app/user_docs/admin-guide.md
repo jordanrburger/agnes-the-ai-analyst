@@ -384,8 +384,8 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   files in a chat**. A save applies to the next chat that starts, without a
   restart.
   When chat runs on the Copilot engine (`chat.harness: copilot`), a plugin
-  contributes only its skills. Its slash commands, agents, hooks and MCP
-  servers are not loaded, the chat `/` menu leaves its commands out, and the
+  contributes its skills and MCP servers. Its slash commands, agents and
+  hooks are not loaded, the chat `/` menu leaves its commands out, and the
   server log names each plugin that ships them when its files are copied into
   a chat.
 - [MCP sources](/admin/mcp-sources): offer external MCP servers and their
