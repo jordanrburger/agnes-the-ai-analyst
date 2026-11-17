@@ -203,6 +203,11 @@ export function useArtifactViewer(
   const data = artifact.data
   const viewer = data?.viewer ?? null
   const trashed = data?.status === 'trashed'
+  const [openedFullPage, setOpenedFullPage] = useState<boolean | null>(null)
+  const fullPage = openedFullPage ?? (data ? data.open_as === 'full_page' : null)
+  useEffect(() => {
+    if (openedFullPage === null && data) setOpenedFullPage(data.open_as === 'full_page')
+  }, [openedFullPage, data])
   const spaceContext = useQuery({
     queryKey: DETAIL_KEYS.context(id),
     queryFn: () => artifactDetailApi(api).context(id),
@@ -243,11 +248,20 @@ export function useArtifactViewer(
     }
   })
   const [phoneContents, setPhoneContents] = useState(false)
-  const contentsOpen = narrow ? phoneContents : (contentsChoice ?? hasContents)
+  const [fullPageContents, setFullPageContents] = useState(false)
+  const contentsOpen = narrow
+    ? phoneContents
+    : fullPage
+      ? fullPageContents
+      : (contentsChoice ?? hasContents)
   const setContentsOpen = (open: boolean) => {
     if (narrow) {
       setPhoneContents(open)
       if (open) setPanel(null)
+      return
+    }
+    if (fullPage) {
+      setFullPageContents(open)
       return
     }
     setContentsChoice(open)
@@ -848,6 +862,8 @@ export function useArtifactViewer(
   const presentingRef = useRef(presenting)
   presentingRef.current = presenting
   const bridgeSeen = useRef(false)
+  const shownFrame = `${showing ?? ''}:${onPage && viewedPage ? `${viewedPage.id}:${pageVersion ?? ''}` : ''}`
+  const [designFallback, setDesignFallback] = useState<string | null>(null)
   const pendingPresent = useRef<{ req: string; gen: number; timer: number } | null>(null)
   const stopTimer = useRef<number | null>(null)
   const [stopStuck, setStopStuck] = useState(false)
@@ -1049,8 +1065,12 @@ export function useArtifactViewer(
   )
   bridgeRef.current = (msg) => {
     switch (msg.type) {
+      case 'pub-design-fallback':
+        setDesignFallback(shownFrame)
+        return true
       case 'pub-bridge':
         bridgeSeen.current = true
+        if (msg.design === true) setDesignFallback(shownFrame)
         if (autoPresent.current && head !== null) {
           const slide = autoPresent.current.slide
           autoPresent.current = null
@@ -1087,8 +1107,36 @@ export function useArtifactViewer(
     params.set('standalone', '1')
     return `/artifacts/${encodeURIComponent(id)}?${params.toString()}`
   }
+  const opensFullPage = fullPage === true && !standalone() && !bootstrap.framed && !editAsked
+  useEffect(() => {
+    if (opensFullPage) window.location.replace(newTabHref() + window.location.hash)
+  }, [opensFullPage])
   const offerDecision = useOfferDecision(api, id)
   const outage = data !== undefined ? unreachable(artifact.error) : null
+  const designItems: NoteItem[] =
+    data && designFallback === shownFrame
+      ? [
+          {
+            id: 'design-fallback',
+            tone: 'neutral',
+            title: 'Shown in a default look',
+            detail: at(viewer?.level, 'contribute')
+              ? 'This document’s design system isn’t available here. Import or create it, then publish the document again with it.'
+              : 'This document’s design system isn’t available here, so it may look different from what the author made.',
+            action:
+              data.url && !hides.has('markdown')
+                ? {
+                    label: 'View as Markdown',
+                    href:
+                      onPage && viewedPage
+                        ? `${pageUrl(data, viewedPage.id)}/export/markdown${pageVersion ? `?version=${pageVersion}` : ''}`
+                        : `${data.url}/export/markdown${showing !== null ? `?v=${showing}` : ''}`,
+                    external: true,
+                  }
+                : undefined,
+          },
+        ]
+      : []
   const restartItems: NoteItem[] = outage
     ? [
         {
@@ -1445,6 +1493,7 @@ export function useArtifactViewer(
                 ? () => setSettings('lifecycle')
                 : undefined,
             }),
+            ...designItems,
             ...liveItems(live.state, liveActions),
             ...stopItems,
             ...cursorItems(presence),
@@ -1453,7 +1502,9 @@ export function useArtifactViewer(
       ),
     status: () => (restartItems.length ? <NoticeSlot items={restartItems} /> : null),
     canvas: (a) =>
-      navigating ? (
+      opensFullPage ? (
+        <StateView size="page" state="loading" message="Opening full page…" />
+      ) : navigating ? (
         <StateView size="page" state="loading" message="Opening the link…" />
       ) : onPage && !trashed ? (
         viewedPage && pageVersion && a.url ? (

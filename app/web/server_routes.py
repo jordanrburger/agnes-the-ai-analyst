@@ -972,7 +972,7 @@ def artifacts_open(
         and get_artifact_viewer_enabled()
         and effective_level(user, artifact) is not None
     ):
-        target = viewer_links.viewer_url("", str(artifact["id"]), place)
+        target = viewer_links.viewer_url("", str(artifact["id"]), place, full_page=artifact.get("open_as") == "full_page")
     else:
         target = viewer_links.reader_url(artifacts_origin(host), share, place)
     response = RedirectResponse(url=target, status_code=302)

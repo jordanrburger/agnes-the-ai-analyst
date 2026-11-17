@@ -260,6 +260,7 @@ _SETTINGS_FIELDS = frozenset(
         "readership_enabled",
         "expires_at",
         "presentation",
+        "open_as",
         # Expiry-reminder settings (migration 0168, spec §1 Settings).
         "expiry_reminder_days",
         "expiry_remind_editors",
@@ -350,6 +351,8 @@ _MIN_REMINDER_DAYS, _MAX_REMINDER_DAYS = 0, 365
 #: default -- today's behaviour. ``start`` -- the reader head opens straight
 #: into presentation mode.
 _PRESENTATION_MODES = ("off", "available", "start")
+
+OPEN_AS_MODES = ("viewer", "full_page")
 
 #: ``status`` values a settings patch may set. ``trashed`` is reachable only
 #: through :meth:`ArtifactsService.trash`, which also stamps
@@ -2208,6 +2211,14 @@ class ArtifactsService:
                         f"presentation must be one of {', '.join(_PRESENTATION_MODES)}, got {value!r}",
                     )
                 patch["presentation"] = str(value)
+            elif name == "open_as":
+                if value not in OPEN_AS_MODES:
+                    raise ArtifactError(
+                        "invalid_open_as",
+                        422,
+                        f"open_as must be one of {', '.join(OPEN_AS_MODES)}, got {value!r}",
+                    )
+                patch["open_as"] = str(value)
             elif name == "expires_at":
                 # ``null`` clears; the validation that it may only be set on
                 # a ``final`` artifact happens row-locked in

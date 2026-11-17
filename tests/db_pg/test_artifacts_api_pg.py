@@ -301,6 +301,30 @@ def test_api_invalid_presentation_is_422(state_backend, seeded_app_both):
     assert r.json()["detail"]["error"] == "invalid_presentation"
 
 
+@pytest.mark.pg_only
+def test_api_open_as_defaults_to_viewer_and_round_trips(state_backend, seeded_app_both):
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = c.post("/api/artifacts", json={"markdown": "# X"}, headers=tok).json()
+    base = f"/api/artifacts/{pub['id']}"
+    assert pub["open_as"] == "viewer"
+
+    for mode in ("full_page", "viewer"):
+        updated = c.patch(base, json={"open_as": mode}, headers=tok)
+        assert updated.status_code == 200, updated.text
+        assert updated.json()["open_as"] == mode
+        assert c.get(base, headers=tok).json()["open_as"] == mode
+
+
+@pytest.mark.pg_only
+def test_api_invalid_open_as_is_422(state_backend, seeded_app_both):
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = c.post("/api/artifacts", json={"markdown": "# X"}, headers=tok).json()
+
+    r = c.patch(f"/api/artifacts/{pub['id']}", json={"open_as": "sideways"}, headers=tok)
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["error"] == "invalid_open_as"
+
+
 # -- Task 2: expiry-reminder settings (migration 0168, spec §1 Settings) --
 
 

@@ -169,8 +169,10 @@ def opened_in_tab(request: Request, *, strict: bool = False) -> bool:
     return not strict
 
 
-def viewer_url(main_origin: str, artifact_id: str, place: Place) -> str:
+def viewer_url(main_origin: str, artifact_id: str, place: Place, *, full_page: bool = False) -> str:
     query = place.query()
+    if full_page:
+        query["standalone"] = "1"
     url = f"{main_origin}/artifacts/{quote(artifact_id, safe='')}" + (f"?{urlencode(query)}" if query else "")
     return url + (f"#{place.section}" if place.section else "")
 

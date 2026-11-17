@@ -264,9 +264,26 @@
     post(request);
   }, true);
 
+  function designFallback() {
+    return attempt(function () {
+      return !!String(window.getComputedStyle(document.documentElement).getPropertyValue("--agnes-design-fallback") || "").trim();
+    }) === true;
+  }
+
+  var designReported = designFallback();
+  if (!designReported) {
+    window.addEventListener("load", function () {
+      if (!designReported && designFallback()) {
+        designReported = true;
+        post({ type: "pub-design-fallback" });
+      }
+    });
+  }
+
   post({
     type: "pub-bridge",
     data: !!(window.Agnes && typeof window.Agnes.refresh === "function"),
-    present: !!presenter()
+    present: !!presenter(),
+    design: designReported
   });
 })();

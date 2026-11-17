@@ -151,6 +151,13 @@ describe('artifact viewer', () => {
     )
   })
 
+  it('keeps a Full page artifact inside the Inbox pane', async () => {
+    mount('read', { open_as: 'full_page' }, `/artifacts/${ID}`, true)
+    await readingFrame()
+    expect(screen.queryByText('Opening full page…')).toBeNull()
+    expect(screen.getByRole('heading', { name: 'Q3 revenue review' })).toBeInTheDocument()
+  })
+
   it('gives a reader no Share, rename or trash', async () => {
     const user = userEvent.setup()
     mount('read')
@@ -994,6 +1001,32 @@ describe('artifact viewer parity with the reader', () => {
     expect(box).toHaveValue('a cbd')
     expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'pub-present-key' }), '*')
     expect(screen.getByRole('button', { name: 'Leave presentation' })).toBeInTheDocument()
+  })
+
+  it('says when the document is shown in a default look because its design system is missing', async () => {
+    mount('read', { share_id: 'a1' })
+    const frame = await readingFrame()
+    await settled()
+    expect(screen.queryByText('Shown in a default look')).toBeNull()
+    fromFrame(frame, { type: 'pub-bridge', data: false, present: false, design: true })
+    expect(await screen.findByText('Shown in a default look')).toBeInTheDocument()
+    expect(
+      screen.getByText(/so it may look different from what the author made/),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /^View as Markdown/ })).toHaveAttribute(
+      'href',
+      'https://artifacts.example.com/p/a1/export/markdown?v=2',
+    )
+  })
+
+  it('tells an Editor how to fix a missing design system', async () => {
+    mount('contribute', { share_id: 'a1' })
+    const frame = await readingFrame()
+    await settled()
+    fromFrame(frame, { type: 'pub-design-fallback' })
+    expect(
+      await screen.findByText(/Import or create it, then publish the document again/),
+    ).toBeInTheDocument()
   })
 
   it('scrolls the document already shown to a section it links to', async () => {

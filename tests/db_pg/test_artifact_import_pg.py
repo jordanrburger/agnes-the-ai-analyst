@@ -210,7 +210,7 @@ def _make_source(c, tok) -> dict:
     assert c.delete(f"/api/artifacts/{aid}/pages/{old['id']}", headers=tok).status_code == 204
     settings = c.patch(
         f"/api/artifacts/{aid}",
-        json={"comments_open": False, "reader_menu_hidden": ["copy_link"], "status": "final"},
+        json={"comments_open": False, "reader_menu_hidden": ["copy_link"], "status": "final", "open_as": "full_page"},
         headers=tok,
     )
     assert settings.status_code == 200, settings.text
@@ -248,6 +248,7 @@ def test_round_trip_keeps_bytes_version_numbers_head_statuses_and_original_names
     assert (art["head_mode"], art["head_version"], art["status"], art["comments_open"]) == ("pinned", 3, "final", False)
     assert art["reader_menu_hidden"] == ["copy_link"] and art["title"] == "Plan" and art["owner_user_id"] == "admin1"
     assert art["live_cursors"] is False
+    assert art["open_as"] == "full_page"
 
     old = {r["number"]: r for r in _sql("SELECT * FROM artifact_versions WHERE artifact_id = :id", id=source["id"])}
     now = {r["number"]: r for r in _sql("SELECT * FROM artifact_versions WHERE artifact_id = :id", id=new)}

@@ -2751,6 +2751,10 @@ def _viewer_frame_unlocks(request: Request, ctx: ReaderContext, origin: str) -> 
     return viewer_links.same_site(request.url.hostname or "", urlsplit(origin).hostname or "")
 
 
+def _opens_full_page(artifact: dict) -> bool:
+    return artifact.get("open_as") == "full_page"
+
+
 def _viewer_forward(request: Request, ctx: ReaderContext, place: viewer_links.Place) -> Response | None:
     if not viewer_links.opened_in_tab(request) or viewer_links.printing_once(request):
         return None
@@ -2784,7 +2788,7 @@ def _viewer_forward(request: Request, ctx: ReaderContext, place: viewer_links.Pl
 
         if (ctx.binding or {}).get("sb") != "cookie" or effective_level(ctx.user, ctx.artifact) is None:
             return None
-        target = viewer_links.viewer_url(origin, str(ctx.artifact["id"]), place)
+        target = viewer_links.viewer_url(origin, str(ctx.artifact["id"]), place, full_page=_opens_full_page(ctx.artifact))
     else:
         member = request.cookies.get(cookie_name(request, viewer_links.MEMBER_COOKIE))
         if not (member or unlocked) or not viewer_links.opened_in_tab(request, strict=True):
@@ -4501,7 +4505,9 @@ def reader_sign_in(request: Request, page: str = "", ctx: ReaderContext = _READ)
     target = _page_path(ctx, page_id) if page_id else "/p/" + quote(ctx.share_id, safe="")
     origin = main_origin()
     if origin and ctx.user is not None and effective_level(ctx.user, ctx.artifact):
-        target = viewer_links.viewer_url(origin, str(ctx.artifact["id"]), viewer_links.Place(page_id=page_id))
+        target = viewer_links.viewer_url(
+            origin, str(ctx.artifact["id"]), viewer_links.Place(page_id=page_id), full_page=_opens_full_page(ctx.artifact)
+        )
     response = RedirectResponse(target, status_code=302)
     apply_chrome_headers(response)
     response.headers["cache-control"] = "no-store"
