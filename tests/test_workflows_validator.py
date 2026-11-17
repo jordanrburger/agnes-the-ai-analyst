@@ -83,6 +83,10 @@ def _nested_loop_limit(d: dict) -> None:
         (lambda d: d["do"][1]["assess"].update(task="see $nothing.x"), "unknown_reference"),
         (lambda d: d["do"][0]["read"]["input"].update(x="$assess.output"), "unknown_reference"),
         (lambda d: d["do"][3]["route"]["switch"][0].update(when="drop table"), "invalid_expression"),
+        (
+            lambda d: d["do"][1]["assess"].update(checks=[{"validate": "(" * 240 + "true" + ")" * 240}]),
+            "invalid_expression",
+        ),
         (_unbounded_loop, "loop_unbounded"),
         (_nested_loop_limit, "loop_unbounded"),
         (lambda d: d["do"][0]["read"].update(output_schema={"a": "strng"}), "invalid_output_schema"),

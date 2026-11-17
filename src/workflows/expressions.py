@@ -159,6 +159,24 @@ class _Parser:
         raise ExpressionError(f"unexpected {value!r}")
 
 
+def nests_too_deeply(value: Any) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        tokens = _tokens(value)
+    except ExpressionError:
+        return False
+    depth = 0
+    for kind, token in tokens:
+        if kind == "op" and token == "(":
+            depth += 1
+            if depth > _MAX_DEPTH:
+                return True
+        elif kind == "op" and token == ")":
+            depth -= 1
+    return False
+
+
 def parse_expression(value: Any) -> list[Reference]:
     if isinstance(value, bool):
         return []
