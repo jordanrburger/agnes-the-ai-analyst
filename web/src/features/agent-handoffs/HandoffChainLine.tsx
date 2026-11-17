@@ -86,18 +86,12 @@ export const HandoffChainLine = ({
     <div data-handoff-chain={current.chain_id}>
       <ChatCard label={`Handed-off work: ${names}`}>
         <ChatCardHead
-          mark={
-            <AgentTrail
-              agents={current.agents}
-              size={20}
-              lastState={current.status === 'waiting_for_permission' ? undefined : 'working'}
-            />
-          }
+          mark={<AgentTrail agents={current.agents} size={20} />}
           title="Handed on"
           sub={names}
         />
         <ChatCardStage>
-          <AgentSteps steps={chainSteps(current.agents, current.status)} />
+          <AgentSteps steps={chainSteps(current.agents, current.status, current.steps ?? [])} />
         </ChatCardStage>
         {stopButton && <ChatCardActions>{stopButton}</ChatCardActions>}
         {errorLine}

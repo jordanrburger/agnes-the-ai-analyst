@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { IconButton, ListRow, StateView } from '../../patterns'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
+import { STATUS_WORDS } from '../../patterns/statusWords'
 import { toast } from '../../patterns/toast'
 import { handoffKeys } from '../agent-handoffs/api'
 import { agentHref } from '../agent-handoffs/chainStatus'
@@ -17,7 +18,7 @@ import { HandoffPickerDialog } from './HandoffPickerDialog'
 import { REFRESH_MS } from './model'
 import { PanelCard } from './PanelCard'
 
-const WAITING = 'Waiting for your OK'
+const WAITING = STATUS_WORDS['needs-you']
 
 const ownerLine = (owner: string | null | undefined) => ownerMeta(owner) ?? 'Yours'
 
@@ -57,7 +58,10 @@ export function HandsOffToCard({
         id: `handoff-revoke-${agentId}-${toAgentId}`,
         action: {
           label: 'Undo',
-          onClick: () => void api.allowPair(agentId, toAgentId).then(refresh, failed),
+          onClick: () =>
+            void api
+              .allowPair(agentId, toAgentId)
+              .then(refresh, () => toast.error('Couldn’t put it back. Try again.')),
         },
       })
     },
@@ -158,7 +162,7 @@ export function HandsOffToCard({
                 actionReveal="hover"
                 action={
                   <IconButton
-                    variant="invisible"
+                    variant="danger"
                     size="icon-xs"
                     label={`Stop ${agentName} handing off to ${pair.to_agent}`}
                     disabled={busy}

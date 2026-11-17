@@ -6525,6 +6525,14 @@
             "title": "Status",
             "type": "string"
           },
+          "steps": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/AgentHandoffChainStep"
+            },
+            "title": "Steps",
+            "type": "array"
+          },
           "stoppable": {
             "title": "Stoppable",
             "type": "boolean"
@@ -6563,6 +6571,31 @@
         "title": "AgentHandoffChainAgent",
         "type": "object"
       },
+      "AgentHandoffChainStep": {
+        "description": "Where one handoff in a chain stands, by the agent it was handed to.",
+        "properties": {
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "to_agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To Agent Id"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "AgentHandoffChainStep",
+        "type": "object"
+      },
       "AgentHandoffPermission": {
         "description": "Whether this reader allowed one agent to hand work to another.",
         "properties": {
@@ -6580,6 +6613,17 @@
               }
             ],
             "title": "From Agent Id"
+          },
+          "from_agent_owner": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Agent Owner"
           },
           "goal": {
             "anyOf": [
@@ -32285,6 +32329,17 @@
           "to_agent": {
             "title": "To Agent",
             "type": "string"
+          },
+          "to_agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To Agent Id"
           }
         },
         "required": [

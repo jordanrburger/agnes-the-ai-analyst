@@ -1,5 +1,5 @@
 import { Button, ButtonInline, Textarea } from '@keboola/design'
-import { BanIcon, CheckIcon, ClockIcon, MessageCircleIcon } from '@keboola/design/icons'
+import { MessageCircleIcon } from '@keboola/design/icons'
 import { useState } from 'react'
 import {
   ChatCard,
@@ -75,15 +75,7 @@ export const AgentQuestionCard = ({
         mark={
           <MarkBadge
             mark={<AgentAvatar seed={identity.seed} kind={kind} size={24} />}
-            badge={
-              current.state === 'expired' ? (
-                <ClockIcon />
-              ) : current.state === 'answered' ? (
-                <CheckIcon />
-              ) : (
-                <BanIcon />
-              )
-            }
+            badge={<MessageCircleIcon />}
           />
         }
         label={`${identity.name} asked you`}

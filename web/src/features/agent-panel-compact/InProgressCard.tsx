@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { AgentTrail, IconButton, ListRow, momentText } from '../../patterns'
 import { formatNumber } from '../../patterns/numberFormat'
 import { handoffKeys, type HandoffChain, type HandoffsApi } from '../agent-handoffs/api'
+import { chainWord } from '../agent-handoffs/chainStatus'
 import { shownChains, switchedOff, useAgentChains } from '../agent-handoffs/useAgentChains'
 import { CardFailed } from './CardFailed'
 import { PanelCard } from './PanelCard'
@@ -13,12 +14,6 @@ const ACTIVE: ReadonlySet<HandoffChain['status']> = new Set([
   'working',
   'waiting_for_permission',
 ])
-
-const STATE_WORDS: Readonly<Record<string, string>> = {
-  waiting_for_permission: 'Waiting for your OK',
-  queued: 'Queued',
-  working: 'Working on it',
-}
 
 const names = (chain: HandoffChain) => chain.agents.map((agent) => agent.name).join(' → ')
 
@@ -55,12 +50,12 @@ export function InProgressCard({ api, agentId }: { api: HandoffsApi; agentId: st
               key={chain.chain_id}
               interactive={false}
               mark={
-                <AgentTrail agents={chain.agents} lastState={asking ? 'attention' : 'working'} />
+                <AgentTrail agents={chain.agents} lastState={asking ? 'attention' : undefined} />
               }
               title={chain.agents[chain.agents.length - 1]?.name ?? names(chain)}
               sub={chain.steps[0]?.goal}
               clamp={2}
-              note={[STATE_WORDS[chain.status], started ? momentText(started) : null]
+              note={[chainWord(chain.status), started ? momentText(started) : null]
                 .filter(Boolean)
                 .join(' · ')}
               noteTone={asking ? 'warning' : undefined}

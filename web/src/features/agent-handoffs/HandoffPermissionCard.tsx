@@ -83,7 +83,11 @@ export const HandoffPermissionCard = ({
       onReject={() => decide(false)}
     >
       <AgentHandoffRoute
-        from={{ id: permission.from_agent_id ?? fromAgent, name: fromAgent }}
+        from={{
+          id: permission.from_agent_id ?? fromAgent,
+          name: fromAgent,
+          owner: permission.from_agent_owner,
+        }}
         to={{ id: permission.to_agent_id ?? toAgent, name: toAgent, owner: otherOwner }}
         goal={permission.goal}
         note={otherOwner ? readsGoal(otherOwner) : undefined}

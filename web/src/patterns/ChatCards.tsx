@@ -253,27 +253,28 @@ export function ChangedWords({ before, after }: { before: string; after: string 
   )
     end += 1
   const head = b.slice(0, start).join('')
-  const gone = a
-    .slice(start, a.length - end)
-    .join('')
-    .trim()
-  const added = b
-    .slice(start, b.length - end)
-    .join('')
-    .trim()
+  const goneRaw = a.slice(start, a.length - end).join('')
+  const addedRaw = b.slice(start, b.length - end).join('')
   const tail = b.slice(b.length - end).join('')
+  const around = addedRaw || goneRaw
+  const lead = /^\s*/.exec(around)?.[0] ?? ''
+  const trail = /\s*$/.exec(around)?.[0] ?? ''
+  const gone = goneRaw.trim()
+  const added = addedRaw.trim()
   return (
     <>
       {head}
+      {lead}
       {gone && <del className="changed-words__gone">{gone}</del>}
       {gone && added && ' '}
       {added && <mark className="changed-words">{added}</mark>}
+      {trail}
       {tail}
     </>
   )
 }
 
-export type AgentStepState = 'done' | 'current' | 'waiting' | 'next' | 'failed' | 'stopped'
+export type AgentStepState = 'done' | 'current' | 'waiting' | 'next' | 'idle' | 'failed' | 'stopped'
 
 export interface AgentStep {
   id: string
@@ -294,6 +295,7 @@ const STEP_WORDS: Record<AgentStepState, string> = {
   current: 'working',
   waiting: 'waiting for you',
   next: 'up next',
+  idle: '',
   failed: 'failed',
   stopped: 'stopped',
 }
@@ -306,7 +308,7 @@ export function AgentSteps({ steps }: { steps: readonly AgentStep[] }) {
           {index > 0 && (
             <span
               className="agent-steps__line"
-              data-done={step.state !== 'next' || undefined}
+              data-done={step.state === 'done' || step.state === 'current' || undefined}
               aria-hidden
             />
           )}
@@ -321,7 +323,7 @@ export function AgentSteps({ steps }: { steps: readonly AgentStep[] }) {
           ) : (
             <span className="agent-steps__name">{step.name}</span>
           )}
-          <span className="tw:sr-only">{STEP_WORDS[step.state]}</span>
+          {STEP_WORDS[step.state] && <span className="tw:sr-only">{STEP_WORDS[step.state]}</span>}
           {step.caption && <span className="agent-steps__caption">{step.caption}</span>}
         </li>
       ))}
