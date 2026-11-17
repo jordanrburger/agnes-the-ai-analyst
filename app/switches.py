@@ -282,6 +282,29 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="sharepoint_site_registration",
+        purpose="rollout",
+        issue=99999,
+        introduced="2026-11-17",
+        config_keys=("features", "sharepoint_site_registration"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "SharePoint site registration: a service account named on a SharePoint connection, with a token "
+            "carrying write:sharepoint-sites, adds, removes and lists that connection's sites by URL "
+            "(GET/POST/DELETE /api/sharepoint/connections/{id}/sites, `agnes admin sharepoint site`). Each site "
+            "gets its own collection, named after the site and granted to the connection's preset groups (none "
+            "set: 409 no_preset_groups), and the next scheduled crawl picks it up. Removing a site, or Graph confirming the app's grant on a registered site is gone "
+            "(403/404 on a fresh lookup), purges the site's documents, chunks, extracted facts and collection. "
+            "Off: the routes answer 404 and a registered site whose grant is revoked is only reported in the "
+            "crawl's scope errors."
+        ),
+    ),
+    Switch(
         name="session_topic_name_fit_check",
         purpose="rollout",
         issue=4330,

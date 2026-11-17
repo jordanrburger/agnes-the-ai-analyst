@@ -108,7 +108,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from connectors.sharepoint import fork_guard, graph_client, process_tree
+from connectors.sharepoint import fork_guard, graph_client, process_tree, site_registration
 from connectors.sharepoint.acl_sync import active_zone_rows
 from connectors.sharepoint.drive_paths import (
     ITEM_REL_PATH_SELECT,
@@ -7385,14 +7385,6 @@ async def _run_crawl_async(
     run_generation: Optional[int] = None,
 ) -> Dict[str, Any]:
     connection_id = str(connection["id"])
-    # The stale-stop clear used to happen HERE, but that only ever covered
-    # the inline path — a large site's auto-parallel planner (2026-09-03
-    # design §4.3) never calls this function at all, so its own trigger
-    # never cleared anything. It now happens exactly ONCE, in
-    # `run_builtin_crawl` (`_clear_stale_stop_for_trigger`), before the
-    # inline-vs-sharded decision is even made, so both paths are covered by
-    # the same call — never repeated here.
-    #
     # `run_generation` is what that same trigger CLAIMED (issue #2333).
     # Carrying it into the watcher is what stops THIS handler once a newer
     # trigger claims the connection — an inline crawl has no shard children
@@ -7498,6 +7490,7 @@ async def _run_crawl_async(
                 for target in targets:
                     if target.root_item_id == source_scope_id:
                         _remember_scope_rel_root(connection_id, scope, target.root_path)
+                site_registration.remember_site_drive_ids(connection_id, scope, targets)
 
                 min_modified, _min_modified_source = resolve_min_modified(connection, scope=scope)
                 ctx = _ScopeContext(
@@ -7551,6 +7544,8 @@ async def _run_crawl_async(
             # processes before the (potentially long) facts stage below runs,
             # rather than leaving them idle for its whole duration.
             convert_pool.shutdown()
+
+        site_check = await site_registration.check_revoked_after_crawl(connection, scopes, scope_errors)
 
         # `extraction.facts.stream_every`'s tail flush — once more, right as
         # enumeration finishes, so a remainder of ingested files smaller than
@@ -7623,6 +7618,7 @@ async def _run_crawl_async(
     report = stats.report(max_file_mb=max_file_mb)
     report["connection_id"] = connection_id
     report["scope_errors"] = scope_errors
+    report.update(site_registration.report_fields(site_check))
     report["retry_backlog"] = _retry_backlog_snapshot(state)
     # Both LLM stages' numbers ride in the SAME report and the SAME
     # `extraction_runs` row: one run, one set of counters. `ner_usage` and
@@ -7983,6 +7979,7 @@ def run_builtin_crawl(payload: dict) -> dict:
 
     if payload.get("resync"):
         _apply_resync(str(connection_id), job_id=payload.get("job_id"))
+    site_registration.sweep_purged_site_leftovers(str(connection_id))
 
     # Exactly ONCE per top-level trigger (before the inline-vs-sharded
     # decision, so both branches of `_plan_or_run_inline` are covered by the

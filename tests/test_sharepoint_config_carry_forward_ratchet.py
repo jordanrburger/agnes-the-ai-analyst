@@ -94,6 +94,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 ADMIN_SHAREPOINT_PATH = REPO_ROOT / "app" / "api" / "admin_sharepoint.py"
+SITE_REGISTRATION_PATH = REPO_ROOT / "app" / "api" / "sharepoint_sites.py"
 
 
 def config_writer_keys(tree: ast.Module) -> set[str]:
@@ -179,7 +180,7 @@ def test_admin_sharepoint_config_writes_match_the_declared_ratchet():
     from app.api.admin_sharepoint import SHAREPOINT_SERVER_WRITTEN_CONFIG_KEYS
 
     tree = ast.parse(ADMIN_SHAREPOINT_PATH.read_text())
-    found = config_writer_keys(tree)
+    found = config_writer_keys(tree) | config_writer_keys(ast.parse(SITE_REGISTRATION_PATH.read_text()))
     declared = set(SHAREPOINT_SERVER_WRITTEN_CONFIG_KEYS)
 
     missing = sorted(found - declared)

@@ -15,6 +15,7 @@ USER_LOOKUP_SCOPE = "read:user-lookup"
 SERVICE_PROBLEMS_SCOPE = "write:service-problems"
 ACCESS_POLICIES_SCOPE = "write:access-policies"
 ISSUE_CONNECTOR_SCOPE = "write:issue-connector"
+SHAREPOINT_SITES_SCOPE = "write:sharepoint-sites"
 MINTABLE_SCOPES = frozenset({READ_DATA_SCOPE})
 SERVER_MINTED_SCOPES = frozenset({OWN_GROUPS_SCOPE, USER_LOOKUP_SCOPE, SERVICE_PROBLEMS_SCOPE, ACCESS_POLICIES_SCOPE})
 DATA_APP_SCOPE_PREFIX = "data-app:"
@@ -23,6 +24,7 @@ USER_LOOKUP_PATH = "/api/users/lookup"
 SERVICE_PROBLEMS_PATH = "/api/service-problems"
 ACCESS_POLICIES_PATH = "/api/access-policies"
 ISSUE_CONNECTOR_PATH_PREFIX = "/api/issue-connector/v1/"
+SHAREPOINT_SITES_PATH_PREFIX = "/api/sharepoint/connections/"
 
 _READ_METHODS = frozenset({"GET", "HEAD"})
 _QUERY_METHODS = _READ_METHODS | {"POST"}
@@ -58,6 +60,16 @@ def _on_issue_connector_surface(method: str, path: str) -> bool:
     return path.startswith(ISSUE_CONNECTOR_PATH_PREFIX)
 
 
+def _on_sharepoint_sites_surface(method: str, path: str) -> bool:
+    connection_id, _, rest = path.removeprefix(SHAREPOINT_SITES_PATH_PREFIX).partition("/")
+    return (
+        path.startswith(SHAREPOINT_SITES_PATH_PREFIX)
+        and bool(connection_id)
+        and rest == "sites"
+        and method in {"GET", "POST", "DELETE"}
+    )
+
+
 _SURFACES: dict[str, Callable[[str, str], bool]] = {
     READ_DATA_SCOPE: _on_read_surface,
     OWN_GROUPS_SCOPE: _on_own_groups_surface,
@@ -65,6 +77,7 @@ _SURFACES: dict[str, Callable[[str, str], bool]] = {
     SERVICE_PROBLEMS_SCOPE: _on_service_problems_surface,
     ACCESS_POLICIES_SCOPE: _on_access_policies_surface,
     ISSUE_CONNECTOR_SCOPE: _on_issue_connector_surface,
+    SHAREPOINT_SITES_SCOPE: _on_sharepoint_sites_surface,
 }
 
 
@@ -98,6 +111,10 @@ class InvalidTokenScope(ValueError):
         elif scope_id == ISSUE_CONNECTOR_SCOPE:
             super().__init__(
                 f"{scope_id!r} is given only by Agnes to an Issue Connector's token: use {READ_DATA_SCOPE}"
+            )
+        elif scope_id == SHAREPOINT_SITES_SCOPE:
+            super().__init__(
+                f"{scope_id!r} is given only by Agnes to a SharePoint site registrar's token: use {READ_DATA_SCOPE}"
             )
         else:
             super().__init__(f"{scope_id!r} is not a token scope: use {READ_DATA_SCOPE}")

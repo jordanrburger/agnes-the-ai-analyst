@@ -298,6 +298,36 @@ them, while the browser pages still show an admin everything.
   folders**. Add the ones you want with **Add folders**. A scope on
   the parent folder covers every new subfolder instead.
 
+## Letting the client's IT register sites
+
+When your tenant grants the app one site at a time (Sites.Selected), {{ brand }}
+cannot find the granted sites itself. Your IT's onboarding script can tell
+{{ brand }} about each site it grants or revokes, with a token that can do
+nothing else. This needs `features.sharepoint_site_registration` on.
+
+1. Create a service account for the script, then name it on the connection
+   with the groups that should read each new site:
+   `agnes admin sharepoint site registration <connection-id> --service-account <id> --group <group-id>`.
+2. Mint its token while signed in to {{ brand }} in the browser:
+   `POST /api/admin/sharepoint/connections/<connection-id>/site-registration/tokens`.
+   The token can only add, remove and list this connection's sites.
+3. The script calls `POST /api/sharepoint/connections/<connection-id>/sites`
+   with the site's URL after it grants the site, and `DELETE` with the same
+   URL after it revokes it. You can do the same with
+   `agnes admin sharepoint site add|remove|list`.
+
+A site the app is not granted is refused, so the token cannot widen access.
+Each new site gets its own collection, named after the site and shared with
+the groups you named, and the next scheduled crawl reads it. Until you name at
+least one group, registering a site is refused, so no site is ever visible to
+admins only.
+
+Removing a site deletes its documents, their text, the facts drawn from them
+and its collection from {{ brand }}; this cannot be undone. The same happens
+when a crawl finds a registered site refused and SharePoint confirms, on a
+second lookup, that the grant is gone. A slow or failing SharePoint never
+causes it.
+
 ## Removing a connection
 
 Removing a SharePoint connection also removes its document permission data.
