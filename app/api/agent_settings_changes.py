@@ -1253,8 +1253,9 @@ def _confirm_locked(row: dict[str, Any], user_id: str, ctx: Ctx) -> dict:
     if claimed is None:
         raise _err(409, "change_not_pending")
     values = claimed["patch"].get("values", {})
-    kept = _keep_own_version(agent, user_id, claimed["patch"].get("own_setup"))
+    kept = None
     try:
+        kept = _keep_own_version(agent, user_id, claimed["patch"].get("own_setup"))
         apply_or_restore(agent, values, claimed["before"], ctx)
     except Exception:
         repo.restore_status(change_id, "pending")
