@@ -2886,6 +2886,15 @@ async def _call_delegation_endpoint(agent_slug: str, message: str) -> dict:
         }
 
 
+_DELEGATE_TO_AGENT_DESCRIPTION = (
+    "Delegate this request to another Agnes agent you are permitted to run, "
+    "identified by its slug. The delegate answers under YOUR CALLER's own "
+    "data access (never yours) and returns control to you once it answers. "
+    "Depth-1 only: the delegate cannot itself delegate, and you may delegate "
+    "at most once per turn."
+)
+
+
 def _delegation_mcp_server():
     """Build the in-process SDK MCP server exposing ``delegate_to_agent`` to
     the model (Track C7 MVP, @delegation) — ``None`` when the installed
@@ -2909,17 +2918,7 @@ def _delegation_mcp_server():
     except ImportError:
         return None
 
-    @tool(
-        "delegate_to_agent",
-        (
-            "Delegate this request to another Agnes agent you are permitted to run, "
-            "identified by its slug. The delegate answers under YOUR CALLER's own "
-            "data access (never yours) and returns control to you once it answers. "
-            "Depth-1 only: the delegate cannot itself delegate, and you may delegate "
-            "at most once per turn."
-        ),
-        {"agent_slug": str, "message": str},
-    )
+    @tool("delegate_to_agent", _DELEGATE_TO_AGENT_DESCRIPTION, {"agent_slug": str, "message": str})
     async def _delegate_to_agent(args: dict) -> dict:
         result = await _call_delegation_endpoint(str(args.get("agent_slug", "")), str(args.get("message", "")))
         return {"content": [{"type": "text", "text": json.dumps(result)}]}
