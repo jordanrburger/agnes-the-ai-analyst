@@ -2103,6 +2103,9 @@ class ArtifactsService:
                     hint="mark the comments on that version addressed or dismissed first",
                 )
             self._delete_version_rows(artifact_id, number, recompute_head=True, guard_comments=True)
+        from src.artifacts.code_review import resolve_version_holds
+
+        resolve_version_holds(artifact_id, number, "Version deleted")
         self.notify_changed(artifact_id, "version")
         usage_telemetry.emit(
             usage_telemetry.EVENT_VERSION,
