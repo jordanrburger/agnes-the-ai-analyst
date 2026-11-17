@@ -498,6 +498,24 @@ an unattended session and a timeout are the Claude harness's. A dismissal
 lets the turn continue; a timeout ends it through the gate as it does
 there. Action-mode sessions get no question tool on either harness.
 
+Plan mode behaves the same on both harnesses too. Copilot gets two custom
+tools named like Claude's, `EnterPlanMode` and `ExitPlanMode`, with
+descriptions that tell the agent when to plan, and both pass through the
+same `ApprovalGate`: entering is free while approvals work and refused when
+they do not, and `ExitPlanMode` carries the plan on the same plan card with
+the same frames, timeout and copy. A change typed on the card comes back to
+the agent as `plan_change_message`, and the agent stays in plan mode to
+revise the plan. The SDK's own plan mode is not used: there the client
+switches the mode (`agent_mode`) and the plan lives in a `plan.md` file,
+while on the Claude harness the agent decides to plan. Differences: Claude
+Code also blocks its own file edit tools in plan mode, which Copilot does not
+have; on Copilot plan mode refuses background runs, and every other call
+still goes through the approval gate. Plan mode lasts until the plan is
+approved or the runner restarts. Subagents, in fast and routed conversations
+alike, can neither enter or leave plan mode nor start or change a background
+run: the gate refuses those calls from a child, and the plan tools' handlers
+act only for the conversation's own session.
+
 Copilot has no Read tool, so its sessions get a custom `view_image` tool
 (`app/chat/copilot_view_image.py`, audited as `Read`) that returns a workspace
 image as a binary tool result: the path must resolve, after symlinks, to a
@@ -3795,7 +3813,8 @@ executor has finished preparing. Reduced motion uses a static outline, hidden
 tabs pause its pulse, and preparation does not disable the composer.
 
 The selected Copilot background-work path requires Postgres durable turns
-and durable agent jobs. A confirmed fixed conversation can
+and durable agent jobs. A confirmed fixed conversation, or a routed one (an
+agent with a pinned model, a chosen model or automatic tiers), can
 admit one same-profile background run per initiating turn, with at most one
 nonterminal run per conversation and no child recursion. The native
 `agnes_background_run` and `agnes_background_update` tools accept only a
@@ -3804,8 +3823,24 @@ outside model arguments; the internal `/api/broker/copilot-background`
 route derives the actor, profile, parent, destination and authority from
 the current main-scoped ticket and stored rows.
 
-The worker uses the existing durable agent-job queue and fixed Opus 5.5/high
-policy before API automatic-light or tools-runtime dispatch. A PG-only
+Both kinds of parent pass the same identity check
+(`background_parent_allowed`): a web conversation of the person who owns
+both the conversation and its agent, who runs the initiating turn, may use
+chat and may read the conversation. A fixed conversation adds its fast-only
+conditions on top. Shared chats (channel threads and co-sessions), delegated
+chats, authoring-profile and artifact-companion conversations, and agents
+the person does not own have no background runs: the worker is a fresh
+durable job that runs as the person and the agent, so it would lose a
+delegation chain's depth and budget, a profile's or companion's binding, or
+post the person's results to people with other access. The worker refuses
+every step that needs approval, as before, and the agent is told to do such
+steps in the conversation.
+
+The worker uses the existing durable agent-job queue and a fixed model at high
+reasoning effort before API automatic-light or tools-runtime dispatch. The
+model is the agent's pinned model when it has one (which must be a Claude
+model), otherwise the live `chat.copilot.background_run_model` (default
+`claude-opus-5-5`), chosen at admission and kept for the run. A PG-only
 lineage receipt preserves admission deduplication after terminal cleanup,
 retains retry-session identities for cost floors and binds result delivery.
 Permanent chat or account deletion scrubs identifying bindings and update
@@ -3818,8 +3853,9 @@ back to an ordinary worker. Retained spend totals are not rewritten, and results
 have no replacement destination.
 The live `chat.copilot.background_run_budget_usd` default is USD 0.25;
 smaller admitted, profile, remaining root and instance limits win. A later
-increase cannot enlarge an admitted run. The deadline is at most ten
-minutes or the stricter existing job limit. These are observed-spend
+increase cannot enlarge an admitted run. The deadline is the live
+`chat.copilot.background_run_time_limit_seconds` (default 600, 60 to 3600)
+or the stricter existing job limit, fixed at admission. These are observed-spend
 limits, not advance invoice reservations; delayed or incomplete usage
 retains its uncertainty. Physical calls carry their validated job ID.
 

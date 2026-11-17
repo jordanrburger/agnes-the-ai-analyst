@@ -5363,6 +5363,23 @@ FIELDS: dict[str, _Field] = {
         "Read at admission and dispatch; smaller agent and conversation limits still apply. "
         "Increasing it does not enlarge an admitted run. This is not an invoice guarantee.",
     },
+    "chat.copilot.background_run_model": {
+        "label": "Copilot background run model",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Claude model for a conversation's background run, at high reasoning effort: claude-haiku-5-5, "
+        "claude-sonnet-5-5 or claude-opus-5-5. Read at each admission; an admitted run keeps its model.",
+    },
+    "chat.copilot.background_run_time_limit_seconds": {
+        "label": "Copilot background run time limit",
+        "area": "costs",
+        "group": "Chat limits",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "Longest a conversation's background run may take, from 60 to 3600 seconds. Read at each "
+        "admission and clamped to the agent's response timeout; an admitted run keeps its deadline.",
+    },
     "chat.copilot.choice.models": {
         "label": "Models people can choose",
         "area": "server",

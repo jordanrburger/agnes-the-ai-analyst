@@ -4368,6 +4368,17 @@ def _validate_copilot_activation(before: dict, prospective: dict) -> None:
         budget = settings.get("background_run_budget_usd", 0.25)
         if isinstance(budget, bool) or not isinstance(budget, (int, float)) or not math.isfinite(budget) or budget <= 0:
             raise ValueError("Background run budget must be a finite positive number")
+        from app.chat.copilot_background_policy import (
+            BACKGROUND_RUN_MODEL,
+            BACKGROUND_RUN_TIME_LIMIT_SECONDS,
+            validate_background_run_model,
+            validate_background_run_time_limit,
+        )
+
+        validate_background_run_model(settings.get("background_run_model", BACKGROUND_RUN_MODEL))
+        validate_background_run_time_limit(
+            settings.get("background_run_time_limit_seconds", BACKGROUND_RUN_TIME_LIMIT_SECONDS)
+        )
     except (TypeError, ValueError, OverflowError) as exc:
         refuse("copilot_policy_invalid", "chat.copilot", str(exc))
     for agent in agents_repo().list(include_managed=True):
@@ -5793,6 +5804,24 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "Finite positive observed-spend limit for a conversation's background run, in USD. "
                         "Read at admission and dispatch, clamped to smaller agent and conversation limits. "
                         "Increasing it cannot enlarge an already admitted run; this is not an invoice guarantee."
+                    ),
+                },
+                "background_run_model": {
+                    "kind": "string",
+                    "default": "claude-opus-5-5",
+                    "hint": (
+                        "Claude model a conversation's background run uses, at high reasoning effort: "
+                        "claude-haiku-5-5, claude-sonnet-5-5 or claude-opus-5-5. Read at each admission; "
+                        "an admitted run keeps the model it started with."
+                    ),
+                },
+                "background_run_time_limit_seconds": {
+                    "kind": "int",
+                    "default": 600,
+                    "hint": (
+                        "Longest a conversation's background run may take, in whole seconds from 60 to 3600. "
+                        "Read at each admission and clamped to the agent's response timeout; an admitted run "
+                        "keeps its deadline."
                     ),
                 },
                 "choice": {

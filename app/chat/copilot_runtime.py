@@ -68,7 +68,37 @@ _NATIVE_TOOLS = {
     "agnes_tools_search": "ToolSearch",
     "agnes_background_run": "BackgroundRun",
     "agnes_background_update": "BackgroundRunUpdate",
+    "EnterPlanMode": "EnterPlanMode",
+    "ExitPlanMode": "ExitPlanMode",
 }
+_PLAN_TOOLS = frozenset({"EnterPlanMode", "ExitPlanMode"})
+_ENTER_PLAN_DESCRIPTION = (
+    "Use this tool proactively when you are about to start a non-trivial task that changes something, such as "
+    "building or changing an app, an agent, a pipeline, several artifacts or files, where the approach has real "
+    "choices and the user's sign-off first prevents wasted work. It moves you into plan mode: you explore and "
+    "design without changing anything, then present the plan with ExitPlanMode, and the user approves it, asks "
+    "for changes or rejects it on the approval card. Do not use it for simple or single-step tasks, for "
+    "questions, or for research and analysis with nothing to implement."
+)
+_EXIT_PLAN_DESCRIPTION = (
+    "Present your finished plan to the user for approval and leave plan mode. Call it only in plan mode, once "
+    "the plan is complete, with the whole plan as markdown in plan. The user approves it, asks for changes or "
+    "rejects it on the approval card, so do not ask in text whether the plan is fine. If they ask for changes "
+    "you stay in plan mode: revise the plan and call ExitPlanMode again."
+)
+_PLAN_ENTERED = (
+    "Entered plan mode. Explore and design without changing anything: read files and data, compare approaches "
+    "and their trade-offs, and use ask_user if you need the user's decision on the approach. Do not create, "
+    "change, deploy or share anything yet and do not start background runs. When the plan is ready, present it "
+    "with ExitPlanMode."
+)
+_PLAN_APPROVED = (
+    "The user approved your plan and you have left plan mode. Carry it out now; steps that need the user's "
+    "approval still ask for it."
+)
+_PLAN_MODE_REFUSAL = (
+    "You are in plan mode: do not hand work to a background run until the user approves your plan with ExitPlanMode."
+)
 _BUILTIN_SUBAGENTS = frozenset({"general-purpose", "explore"})
 _EXCLUDED_BUILTIN_SUBAGENTS = ["task", "code-review", "research", "security-review"]
 _SUBAGENT_TOOLS = {
@@ -444,6 +474,7 @@ class CopilotBridge:
         self.fast_conversation = fast_conversation
         self.context_fingerprint = ""
         self.background_runs = False
+        self.plan_mode = False
         self.subagent_types: frozenset[str] = frozenset()
         self.subagent_denials: dict[str, frozenset[str]] = {}
         self.lazy_tools: Any = None
@@ -700,11 +731,30 @@ class CopilotBridge:
         name = canonical_tool(str(data.get("toolName", "")), servers=self.known_servers()) or next(
             iter(candidates), None
         )
-        if name in {"BackgroundRun", "BackgroundRunUpdate"}:
+        if name in _PLAN_TOOLS:
             root = isinstance(context, dict) and context.get("agent_id", context.get("agentId")) is None
             if (
-                not self.fast_conversation
-                or not self.background_runs
+                not root
+                or data.get("agentId")
+                or data.get("parentAgentId")
+                or self.native_session_id is None
+                or data.get("sessionId") != self.native_session_id
+            ):
+                return {
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason": "Plan mode belongs to the conversation",
+                }
+            if name == "ExitPlanMode" and not self.plan_mode:
+                return {
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason": "You are not in plan mode. Carry out the task, or enter plan mode first.",
+                }
+        if name in {"BackgroundRun", "BackgroundRunUpdate"}:
+            if self.plan_mode:
+                return {"permissionDecision": "deny", "permissionDecisionReason": _PLAN_MODE_REFUSAL}
+            root = isinstance(context, dict) and context.get("agent_id", context.get("agentId")) is None
+            if (
+                not self.background_runs
                 or not root
                 or data.get("agentId")
                 or data.get("parentAgentId")
@@ -764,7 +814,7 @@ class CopilotBridge:
         tool_id = ""
         if (
             name.startswith("mcp__")
-            or name in {"BackgroundRun", "BackgroundRunUpdate"}
+            or name in {"BackgroundRun", "BackgroundRunUpdate", "ExitPlanMode"}
             or (self.fast_conversation and data.get("toolName") == "agnes_tools_search")
         ):
             keys = [self.permission_key(candidate, args) for candidate in candidates or [name]]
@@ -908,6 +958,34 @@ class CopilotBridge:
         from copilot.generated.rpc import PermissionDecisionReject
 
         return PermissionDecisionReject(feedback="Only explicitly gated tools are authorized")
+
+    def root_invocation(self, invocation: Any) -> bool:
+        return (
+            getattr(invocation, "agent_id", None) is None
+            and self.native_session_id is not None
+            and invocation.session_id == self.native_session_id
+        )
+
+    async def enter_plan_mode(self, invocation: Any) -> Any:
+        from copilot import ToolResult
+
+        if self.halted() or self.action_mode() or not self.root_invocation(invocation):
+            return ToolResult(result_type="denied", text_result_for_llm="Plan mode belongs to the conversation")
+        self.plan_mode = True
+        return ToolResult(text_result_for_llm=_PLAN_ENTERED)
+
+    async def exit_plan_mode(self, invocation: Any) -> Any:
+        from copilot import ToolResult
+
+        if (
+            self.halted()
+            or not self.plan_mode
+            or not self.root_invocation(invocation)
+            or invocation.tool_call_id not in self.approved_calls
+        ):
+            return ToolResult(result_type="denied", text_result_for_llm="The plan was not approved")
+        self.plan_mode = False
+        return ToolResult(text_result_for_llm=_PLAN_APPROVED)
 
     async def ask(self, invocation: Any) -> Any:
         from copilot import ToolResult
@@ -1514,6 +1592,34 @@ class CopilotBridge:
         self.emit_turn_timing()
 
 
+def _plan_tools(bridge: CopilotBridge) -> list[Any]:
+    from copilot import Tool
+
+    return [
+        Tool(
+            name="EnterPlanMode",
+            description=_ENTER_PLAN_DESCRIPTION,
+            handler=bridge.enter_plan_mode,
+            skip_permission=True,
+            defer="never",
+            parameters={"type": "object", "properties": {}, "additionalProperties": False},
+        ),
+        Tool(
+            name="ExitPlanMode",
+            description=_EXIT_PLAN_DESCRIPTION,
+            handler=bridge.exit_plan_mode,
+            skip_permission=True,
+            defer="never",
+            parameters={
+                "type": "object",
+                "properties": {"plan": {"type": "string", "minLength": 1}},
+                "required": ["plan"],
+                "additionalProperties": False,
+            },
+        ),
+    ]
+
+
 async def _context_info(session: Any, model: str) -> dict[str, int] | None:
     from copilot.generated.rpc import MetadataContextInfoRequest
 
@@ -1751,11 +1857,14 @@ def _session_options(
         native_tools = copilot_native_tools.definitions(bridge)
         options["tools"].extend(native_tools)
         options["available_tools"].extend("custom:" + tool.name for tool in native_tools)
-    bridge.background_runs = bridge.fast_conversation and background_runs and not action_mode
+        plan_tools = _plan_tools(bridge)
+        options["tools"].extend(plan_tools)
+        options["available_tools"].extend("custom:" + tool.name for tool in plan_tools)
+    bridge.background_runs = background_runs and not action_mode
     if bridge.background_runs:
         from app.chat.copilot_background_tools import definitions
 
-        background_tools = definitions(bridge, bridge.provider_config()["base_url"])
+        background_tools = definitions(bridge, _provider()["base_url"])
         options["tools"].extend(background_tools)
         options["available_tools"].extend("custom:" + tool.name for tool in background_tools)
     lazy = (
@@ -1904,8 +2013,8 @@ def _marketplace_skill_roots(workdir: Path) -> list[Path]:
 
 def _marketplace_agent_files(workdir: Path) -> list[dict]:
     from app.chat.marketplace_payload import MARKETPLACE_TREE_SUBDIR, PLUGIN_ROOT_TOKEN
-    from src.plugin_components import plugin_agent_entries
     from src.frontmatter import frontmatter_body_offset, parse_frontmatter
+    from src.plugin_components import plugin_agent_entries
 
     plugins = workdir / MARKETPLACE_TREE_SUBDIR / "plugins"
     roots = _context_roots(workdir)
