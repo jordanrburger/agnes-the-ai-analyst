@@ -74,6 +74,8 @@ LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 SAFETY_PAUSE_SECONDS = 5.0
 RETRYABLE_STATUSES = frozenset({429, 502, 503, 504})
 REFUSED_STATUSES = frozenset({429, 503})
+RECEIVER_TIMEOUTS = ("read_timeout", "deadline")
+CLIENT_SIDE_TIMEOUTS = ("write_timeout", "pool_timeout")
 FOLDER_DOMAIN = "agnes-folder-v1:"
 FOLDER_FINGERPRINT_LENGTH = 32
 PROTOBUF = "application/x-protobuf"
@@ -667,7 +669,17 @@ class Tally:
         return sum(count for status, count in self.statuses.items() if status.isdigit())
 
     def timeouts(self) -> int:
-        return self.statuses.get("timeout", 0)
+        return sum(self.statuses.get(label, 0) for label in RECEIVER_TIMEOUTS)
+
+    def client_timeouts(self) -> int:
+        return sum(self.statuses.get(label, 0) for label in CLIENT_SIDE_TIMEOUTS)
+
+    def client_timeout_share(self) -> float:
+        done = self.attempts_done()
+        return self.client_timeouts() / done if done else 0.0
+
+    def client_limited(self, limit: float) -> bool:
+        return self.dropped_at_cap > 0 or self.scheduler_dropped > 0 or self.client_timeout_share() > limit
 
     def refused_share(self) -> float:
         answered = self.answered()
@@ -809,6 +821,7 @@ def _tally_row(tally: Tally, seconds: float) -> dict[str, Any]:
         "refused_share": round(tally.refused_share(), 4) if done else 0.0,
         "timeout_share": round(tally.timeout_share(), 4) if done else 0.0,
         "unserved_share": round(tally.unserved_share(), 4) if done else 0.0,
+        "client_timeout_share": round(tally.client_timeout_share(), 4) if done else 0.0,
         "latency_ms": {
             "p50": tally.latency_percentile(0.50),
             "p95": tally.latency_percentile(0.95),
@@ -1069,8 +1082,14 @@ class LoadRun:
         except httpx.ConnectTimeout:
             self.connect_errors += 1
             return "connect_timeout", None, None
+        except httpx.ReadTimeout:
+            return "read_timeout", None, None
+        except httpx.WriteTimeout:
+            return "write_timeout", None, None
+        except httpx.PoolTimeout:
+            return "pool_timeout", None, None
         except (TimeoutError, httpx.TimeoutException):
-            return "timeout", None, None
+            return "deadline", None, None
         except httpx.TransportError as exc:
             return type(exc).__name__, None, None
         reason = _refusal_reason(response) if response.status_code >= 400 else None
@@ -1260,13 +1279,13 @@ def validate(args: argparse.Namespace) -> None:
     args.traces_knots = parse_quantiles(args.traces_body_quantiles, "--traces-body-quantiles")
     if min(args.bytes_per_record, args.max_records, args.max_in_flight, args.max_attempts) < 1:
         raise SystemExit("--bytes-per-record, --max-records, --max-in-flight and --max-attempts must be at least 1")
-    if not 0.0 <= args.max_refused_share <= 1.0:
-        raise SystemExit("--max-refused-share must be between 0 and 1")
+    if not 0.0 <= args.max_refused_share <= 1.0 or not 0.0 <= args.max_client_timeout_share <= 1.0:
+        raise SystemExit("--max-refused-share and --max-client-timeout-share must be between 0 and 1")
 
 
-def print_summary(recorder: Recorder, steps: list[Step]) -> list[dict[str, Any]]:
+def print_summary(recorder: Recorder, steps: list[Step], client_limit: float) -> list[dict[str, Any]]:
     header = (
-        f"{'step':>4} {'target':>7} {'achvd':>7} {'sent':>7} {'2xx':>7} {'refusd':>7} {'other':>6} {'refus%':>7} {'tmout%':>7} {'unsrv%':>7} "
+        f"{'step':>4} {'target':>7} {'achvd':>7} {'sent':>7} {'2xx':>7} {'refusd':>7} {'other':>6} {'refus%':>7} {'tmout%':>7} {'unsrv%':>7} {'cltmo%':>7} "
         f"{'1st':>7} {'retry':>6} {'lost':>6} {'capdrp':>6} {'schdrp':>6} {'p50ms':>7} {'p95ms':>7} {'p99ms':>7} {'maxms':>8} {'infl':>5}"
     )
     print(header)
@@ -1281,9 +1300,11 @@ def print_summary(recorder: Recorder, steps: list[Step]) -> list[dict[str, Any]]
         print(
             f"{step.index:>4} {step.rate_per_minute:>7g} {_fmt(row['achieved_rpm']):>7} {tally.attempts_sent:>7} {ok:>7} "
             f"{refused:>7} {other:>6} {row['refused_share'] * 100:>6.2f}% "
-            f"{row['timeout_share'] * 100:>6.2f}% {row['unserved_share'] * 100:>6.2f}% {tally.delivered_first_try:>7} "
+            f"{row['timeout_share'] * 100:>6.2f}% {row['unserved_share'] * 100:>6.2f}% "
+            f"{row['client_timeout_share'] * 100:>6.2f}% {tally.delivered_first_try:>7} "
             f"{tally.delivered_after_retry:>6} {tally.lost:>6} {tally.dropped_at_cap:>6} {tally.scheduler_dropped:>6} {_fmt(lat['p50']):>7} "
             f"{_fmt(lat['p95']):>7} {_fmt(lat['p99']):>7} {_fmt(lat['max']):>8} {tally.in_flight_max:>5}"
+            f"{'  CLIENT-LIMITED' if tally.client_limited(client_limit) else ''}"
         )
         rows.append(
             {
@@ -1291,13 +1312,16 @@ def print_summary(recorder: Recorder, steps: list[Step]) -> list[dict[str, Any]]
                 "step": step.index,
                 "target_rpm": step.rate_per_minute,
                 "seconds": round(recorder.step_seconds(step), 3),
+                "client_limited": tally.client_limited(client_limit),
                 **row,
             }
         )
     print(
         "target/achvd: batches per minute; sent: attempts incl. retries; refusd: 429/503 answers; "
-        "refus%: of HTTP answers; tmout%: timeouts (read, write, pool or deadline) of finished attempts; "
-        "unsrv%: refusals plus timeouts of finished attempts; "
+        "refus%: of HTTP answers; tmout%: read timeouts and attempt deadlines of finished attempts; "
+        "unsrv%: refusals plus those timeouts; cltmo%: write and pool timeouts, reported apart; "
+        "CLIENT-LIMITED: arrivals dropped at the cap or by the scheduler, or cltmo% above "
+        "--max-client-timeout-share; "
         "1st/retry/lost/capdrp/schdrp: batch outcomes; interrupted batches are in the JSONL"
     )
     return rows
@@ -1417,6 +1441,12 @@ def build_parser(defaults: Optional[dict[str, Any]] = None) -> argparse.Argument
         help="exit 2 when a step's 429/503 share of HTTP answers, or its 429/503 plus timeout share of "
         "finished attempts, exceeds this",
     )
+    p.add_argument(
+        "--max-client-timeout-share",
+        type=float,
+        default=0.001,
+        help="flag a step CLIENT-LIMITED when write and pool timeouts exceed this share of finished attempts",
+    )
     p.add_argument("--user-agent", default="agnes-otlp-loadgen/1")
     p.add_argument("--client-version", default="2.1.280", help="service.version of the simulated Claude Code")
     p.add_argument("--resource-os-type", default="darwin")
@@ -1534,7 +1564,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                 "retired_sessions_dropped": load.payloads.retired_sessions_dropped,
             }
         )
-        summaries = print_summary(recorder, steps)
+        summaries = print_summary(recorder, steps, args.max_client_timeout_share)
         for row in summaries:
             recorder.write({**row, "interrupted": load.interrupted})
     finally:

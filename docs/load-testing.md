@@ -315,13 +315,21 @@ underscores); the command line wins.
   a repeat cheaper than the first run). The exit code is `3` when the run is not a
   measurement (any `3xx`, any `4xx` other than `429`, a connect error or connect timeout, no
   HTTP answer at all, which includes a run that sent nothing or whose every attempt
-  timed out, or a client-side error such as a bad token); otherwise timeouts
-  stay `timeout` and are a saturation result. Otherwise it is `2` when, in a step,
+  timed out, or a client-side error such as a bad token); otherwise receiver
+  timeouts are a saturation result. Otherwise it is `2` when, in a step,
   `refused_share` (`429`/`503` over HTTP answers) or `unserved_share` (`429`/`503`
   plus timeouts over finished attempts) exceeds `--max-refused-share`;
-  `timeout_share` reports timeouts on their own. A timeout here is any attempt
-  that ended without an answer by timing out (read, write or pool timeout, or the
-  attempt's share of the export deadline); connect timeouts are counted apart. Ctrl-C (or SIGTERM) stops new arrivals, cancels open
+  `timeout_share` reports those timeouts on their own. Timeouts carry distinct
+  labels: `read_timeout` and `deadline` (the attempt's wall-clock share of the
+  export deadline ran out; httpx's own timeouts are per read or write, so a slow
+  answer usually ends here) mean the receiver did not answer in time and count toward
+  `unserved_share`; `write_timeout` (the upload stalled) and `pool_timeout` (the
+  client waited for a connection) can be the client's own limit, are reported as
+  `client_timeout_share` and do not count toward the threshold. A step is marked
+  `client_limited` (`CLIENT-LIMITED` in the table) when arrivals were dropped at the
+  cap or by the scheduler, or `client_timeout_share` exceeds
+  `--max-client-timeout-share` (0.1 %); read such a step as a client limit, not a
+  receiver result. Connect timeouts are counted apart. Ctrl-C (or SIGTERM) stops new arrivals, cancels open
   requests and counts their batches as `interrupted`, writes the remaining windows,
   then the run and step-summary rows with `interrupted: true`, and exits `130`;
   before the first request it exits `130` with no rows, and a signal while the
