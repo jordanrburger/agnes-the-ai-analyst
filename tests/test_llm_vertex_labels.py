@@ -65,24 +65,35 @@ def _canonical(node: ast.AST, aliases: dict[str, set[str]], modules: set[str]) -
     return set()
 
 
+def _target_names(target: ast.AST) -> list[str]:
+    if isinstance(target, ast.Name):
+        return [target.id]
+    if isinstance(target, ast.Starred):
+        return _target_names(target.value)
+    if isinstance(target, (ast.Tuple, ast.List)):
+        return [name for element in target.elts for name in _target_names(element)]
+    return []
+
+
+def _value_nodes(value: ast.AST) -> list[ast.AST]:
+    if isinstance(value, (ast.Tuple, ast.List)):
+        return [node for element in value.elts for node in _value_nodes(element)]
+    if isinstance(value, ast.Starred):
+        return _value_nodes(value.value)
+    return [value]
+
+
 def _assignment_pairs(tree: ast.AST) -> list[tuple[str, ast.AST]]:
     pairs: list[tuple[str, ast.AST]] = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Assign):
             targets, value = node.targets, node.value
-        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+        elif isinstance(node, (ast.AnnAssign, ast.NamedExpr)) and node.value is not None:
             targets, value = [node.target], node.value
         else:
             continue
         for target in targets:
-            if isinstance(target, ast.Name):
-                pairs.append((target.id, value))
-            elif isinstance(target, ast.Tuple) and isinstance(value, ast.Tuple):
-                pairs.extend(
-                    (element.id, source)
-                    for element, source in zip(target.elts, value.elts, strict=False)
-                    if isinstance(element, ast.Name)
-                )
+            pairs.extend((name, source) for name in _target_names(target) for source in _value_nodes(value))
     return pairs
 
 
@@ -106,6 +117,9 @@ def _bindings(tree: ast.AST) -> tuple[dict[str, set[str]], set[str]]:
     while changed:
         changed = False
         for target, value in pairs:
+            if target not in modules and _is_genai_module(value, modules):
+                modules.add(target)
+                changed = True
             new = _canonical(value, aliases, modules) - aliases.get(target, set())
             if new:
                 aliases.setdefault(target, set()).update(new)

@@ -2419,10 +2419,6 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
         turn = _turn_for_row(row, started_at=completion_started_at)
         completion_context = _completion_context(row, agent_row=agent_row, caller_user_id=caller_user_id, turn=turn)
         requested_model, _requested_stream = _completion_request_hints(raw_body, vertex_target)
-    if vertex_mode:
-        from src.llm_vertex_labels import label_headers
-
-        headers.update(label_headers(completion_context.workload if completion_context is not None else "chat"))
     otel_span = None
     if completion_context is not None and _otel.is_enabled():
         try:
@@ -2590,6 +2586,12 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
             yield body
 
         guarded_native_body = native_copilot and is_completion and routed_body is None
+        if vertex_mode:
+            from src.llm_vertex_labels import label_headers
+
+            headers = {k: v for k, v in headers.items() if not is_label_header(k)} | label_headers(
+                completion_context.workload if completion_context is not None else "chat"
+            )
         try:
             upstream_req = client.build_request(
                 request.method,

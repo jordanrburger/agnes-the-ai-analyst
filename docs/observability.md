@@ -1105,7 +1105,8 @@ label support, and anything not on Vertex.
 
 `tests/test_llm_vertex_labels.py` refuses, outside the labelled call sites,
 per enclosing function, a reference to or import of `AnthropicVertex` /
-`AsyncAnthropicVertex` (an alias or a `getattr` by name included), a Vertex
+`AsyncAnthropicVertex` (import, module and assignment aliases or a
+`getattr` by name included), a Vertex
 URL helper, a string literal holding a Vertex API host, and a
 `vertexai=` / `enterprise=` client, and any `genai.Client` construction
 (the SDK can switch one to Vertex from its environment). It is a syntactic
