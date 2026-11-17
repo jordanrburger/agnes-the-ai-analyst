@@ -727,6 +727,50 @@ class TestApprovalLevelSmoke:
         assert missing.status_code == 404
 
 
+class TestPeopleAndCapabilitiesSmoke:
+    def test_round_trip(self, seeded_app_both):
+        c, admin, analyst = (
+            seeded_app_both["client"],
+            _admin_headers(seeded_app_both),
+            _analyst_headers(seeded_app_both),
+        )
+        switches = {"sections": {"features": {"people": True}}}
+        assert c.post("/api/admin/server-config", json=switches, headers=admin).status_code == 200
+        reads = {
+            "people": c.get("/api/directory/people", params={"q": "analyst"}, headers=analyst),
+            "units": c.get("/api/directory/units", headers=analyst),
+            "lines": c.get("/api/directory/reporting-lines", headers=analyst),
+            "job": c.get("/api/directory/me/job-description", headers=analyst),
+            "help": c.get("/api/v1/help-records", headers=analyst),
+            "find": c.get("/api/directory/capabilities", params={"q": "refund"}, headers=analyst),
+            "mine": c.get("/api/directory/me/capabilities", headers=analyst),
+            "evidence": c.get("/api/v1/capability-evidence/unknown", headers=analyst),
+            "corrections": c.get("/api/admin/directory/corrections", headers=admin),
+            "orphans": c.get("/api/admin/directory/orphans", headers=admin),
+        }
+        if seeded_app_both["backend"] == "duckdb":
+            for r in reads.values():
+                assert r.status_code == 501, r.text
+            return
+        for name in ("people", "units", "lines", "job", "help", "find", "mine", "corrections", "orphans"):
+            assert reads[name].status_code == 200, (name, reads[name].text)
+        assert isinstance(reads["people"].json()["data"], list)
+        assert isinstance(reads["units"].json()["units"], list)
+        assert isinstance(reads["lines"].json()["nodes"], list)
+        assert reads["evidence"].status_code == 404
+        assert reads["evidence"].json()["detail"]["error"] == "capability_evidence_not_found"
+        job = {"text": "I answer for refunds.", "responsibilities": [{"text": "Refunds"}]}
+        assert c.put("/api/directory/me/job-description", json=job, headers=analyst).status_code == 200
+        declared = c.post("/api/directory/me/capabilities", json={"name": "Refund disputes"}, headers=analyst)
+        assert declared.status_code == 201, declared.text
+        assert declared.json()["state"] == "declared"
+        found = c.get("/api/directory/capabilities", params={"q": "refund"}, headers=analyst).json()["data"]
+        assert [item["name"] for item in found] == ["Refund disputes"]
+        retired = c.delete(f"/api/directory/me/capabilities/{declared.json()['id']}", headers=analyst)
+        assert retired.status_code == 200 and retired.json()["state"] == "retired"
+        assert c.get("/api/v1/help-records", headers=analyst).json()["data"] == []
+
+
 class TestAgentComputerSmoke:
     def test_closed_while_switched_off_and_read_behind_the_switch(self, seeded_app_both, monkeypatch):
         import uuid

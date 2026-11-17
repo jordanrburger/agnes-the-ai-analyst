@@ -1,15 +1,35 @@
 from __future__ import annotations
 
+import hashlib
 from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from app.api.people_gate import acting_user_id, sees_private_agents
+from app.api.people_models import (
+    AgentRefOut,
+    AlsoOwnsItem,
+    CapabilityOut,
+    EscalationStepOut,
+    PersonAgent,
+    NOT_REPORTED_BY_DESCRIPTION,
+    NOT_REPORTED_SINCE_DESCRIPTION,
+    STATUS_DESCRIPTION,
+    PersonRefOut,
+    PersonStatus,
+    Responsibility,
+)
 from app.auth.dependencies import get_current_user
 from src.audit_helpers import log_safe
 from src.directory import resolve
+from src.people.cards import enrich
+from src.people.hidden import hidden_people, is_hidden
+from src.people.switch import people_enabled
 from src.repositories import RequiresPostgresBackend, use_pg
+from src.user_identity import normalize_email
 
 router = APIRouter(prefix="/api/directory", tags=["directory"])
 
@@ -37,6 +57,13 @@ class DirectoryPersonCard(BaseModel):
     title: str | None = None
     source: str | None = None
     updated_at: datetime | None = None
+    status: PersonStatus = Field(default="active", description=STATUS_DESCRIPTION)
+    not_reported_by: str | None = Field(default=None, description=NOT_REPORTED_BY_DESCRIPTION)
+    not_reported_since: datetime | None = Field(default=None, description=NOT_REPORTED_SINCE_DESCRIPTION)
+    field_sources: dict[str, str] | None = Field(
+        default=None,
+        description="Which source each known field came from (`unit`, `manager_email`, `title`, `name`): an import's name, `admin` or a `sync:` provider; `name` is `account` when the person's own account name is the one shown. Absent while the People section is off.",
+    )
 
 
 class DirectoryPerson(DirectoryPersonCard):
@@ -44,18 +71,118 @@ class DirectoryPerson(DirectoryPersonCard):
     reports: list[DirectoryPersonCard] = Field(
         default_factory=list, description="The people whose manager this person is."
     )
+    job_description: str | None = Field(default=None, description="Their Job Description, in Markdown.")
+    job_description_updated_at: datetime | None = None
+    responsibilities: list[Responsibility] = Field(default_factory=list)
+    agents: list[PersonAgent] = Field(
+        default_factory=list, description="Their agents you may run or own; drafts only on your own card."
+    )
+    private_agent_count: int | None = Field(
+        default=None,
+        description="Their ready agents you cannot see. Present only on your own card and for an admin with admin rights active; null for everyone else, so nobody learns that a colleague has private or draft agents.",
+    )
+    helped_count: int | None = Field(
+        default=None, description="How many people confirmed their help in the last 90 days; null when hidden."
+    )
+    backup: PersonRefOut | None = Field(default=None, description="The backup of most of their agents.")
+    escalation: list[EscalationStepOut] = Field(default_factory=list)
+    also_owns: list[AlsoOwnsItem] = Field(default_factory=list)
+    ask_agent: AgentRefOut | None = Field(
+        default=None, description="A ready agent of theirs you may run through a group grant."
+    )
+    is_self: bool = False
+    hidden_from_listing: bool = Field(
+        default=False,
+        description="On your own card: an admin keeps your group out of the People listing and other people's search.",
+    )
+    capabilities: list[CapabilityOut] = Field(
+        default_factory=list, description="Their Capabilities you may see; on your own card also the proposed ones."
+    )
+
+
+PEOPLE_ONLY_PERSON_FIELDS = frozenset(
+    {
+        "job_description",
+        "job_description_updated_at",
+        "responsibilities",
+        "agents",
+        "private_agent_count",
+        "helped_count",
+        "backup",
+        "escalation",
+        "also_owns",
+        "ask_agent",
+        "is_self",
+        "hidden_from_listing",
+        "capabilities",
+        "field_sources",
+        "status",
+        "not_reported_by",
+        "not_reported_since",
+    }
+)
+_CARD_PEOPLE_ONLY = {"field_sources", "status", "not_reported_by", "not_reported_since"}
 
 
 class DirectoryUnit(BaseModel):
     unit: str
     unit_path: list[str]
     sub_units: list[str] = Field(description="The units directly below this one, from the paths of its members.")
-    member_count: int = Field(description="Everyone in this unit or below it.")
-    members: list[DirectoryPersonCard] = Field(description="The people whose own unit this is.")
+    member_count: int = Field(description="Everyone in this unit or below it, the same count the Units tree shows.")
+    direct_member_count: int = Field(
+        description="The people whose own unit this is, as many as `direct_members` lists."
+    )
+    direct_members: list[DirectoryPersonCard] = Field(
+        description="The people whose own unit this is; the people of the sub-units are not listed."
+    )
+
+
+def _person_not_found() -> HTTPException:
+    return HTTPException(
+        status_code=404,
+        detail={
+            "error": "directory_person_not_found",
+            "message": "Nobody with that email is in the directory or has an account.",
+        },
+    )
 
 
 def _caller_email(user: Any) -> str:
     return str((user or {}).get("email") or "") if isinstance(user, dict) else ""
+
+
+def _is_self(card: dict[str, Any], user: Any) -> bool:
+    caller_id = acting_user_id(user)
+    if caller_id and card.get("user_id") == caller_id:
+        return True
+    caller_email = normalize_email(_caller_email(user))
+    return bool(caller_email) and normalize_email(card.get("email")) == caller_email
+
+
+def _subject(card: dict[str, Any]) -> dict[str, str]:
+    if card.get("user_id"):
+        return {"target_user_id": str(card["user_id"])}
+    email = normalize_email(card.get("email"))
+    return {"target_email_sha256": hashlib.sha256(email.encode("utf-8")).hexdigest()[:16]} if email else {}
+
+
+def _main_shape_person(found: dict[str, Any]) -> JSONResponse:
+    shaped = DirectoryPerson.model_validate(found).model_dump(
+        mode="json",
+        exclude={
+            **dict.fromkeys(PEOPLE_ONLY_PERSON_FIELDS, True),
+            "manager": _CARD_PEOPLE_ONLY,
+            "reports": {"__all__": _CARD_PEOPLE_ONLY},
+        },
+    )
+    return JSONResponse(shaped)
+
+
+def _main_shape_unit(found: dict[str, Any]) -> JSONResponse:
+    shaped = DirectoryUnit.model_validate(found).model_dump(
+        mode="json", exclude={"direct_members": {"__all__": _CARD_PEOPLE_ONLY}}
+    )
+    return JSONResponse(shaped)
 
 
 @router.get("/person", response_model=DirectoryPerson)
@@ -64,17 +191,28 @@ def get_directory_person(
     user: Any = Depends(get_current_user),
     _gate: None = Depends(require_directory),
 ) -> dict:
-    """Where one person sits in the company, as the imported directory has it: their unit and the units above it, their manager, their title, and the people who report to them. Without `email` it is your own card. Someone with an account but no directory row answers with `in_directory: false` and empty fields; an email nobody has answers 404. Use it to tell whom to escalate to or who is in the same unit; it says nothing about what anyone may access. While the directory is switched off on the instance it answers `409 directory_disabled`."""
+    """Where one person sits in the company, as the imported directory has it: their unit and the units above it, their manager, their title, and the people who report to them. Without `email` it is your own card. Someone with an account but no directory row answers with `in_directory: false` and empty fields; an email nobody has answers 404. Use it to tell whom to escalate to or who is in the same unit; it says nothing about what anyone may access. With the People section on, a card with an account also carries their Job Description and Responsibilities, the agents of theirs you may run (another person's drafts and private agents are not shown, nor counted for anyone but them and an admin with admin rights active, who see `private_agent_count`), how many people confirmed their help in the last 90 days unless they hid it, their backup, whom to escalate to and what else they own; with it off those fields are absent from the answer, not empty. With it on, a member of a group the admin keeps out of the People listing (`people.hidden_groups`) answers 404 to everyone else, agents included, and their own card says `hidden_from_listing: true`; the `reports` list leaves hidden members out, while `manager` is always shown so a report's own card names whom they report to; the helped count is null while Capabilities or `capabilities.help_counts` are off. With Capabilities on, a card with an account lists their declared, confirmed and stale Capabilities, confirmed first; their own card also lists the proposed ones they may accept or dismiss. With the People section on, Every person (a card, its manager and reports, a search row, a unit member, a reporting-lines node) carries `status`: `active`, `deactivated` (an account that is deactivated: No longer active, no Responsibilities) or `not_reported` (the directory sync provider stopped reporting them and no import or admin edit supplies them), the latter with `not_reported_by` (the provider's name) and `not_reported_since`; nobody is hidden or deleted for it. While the directory is switched off on the instance it answers `409 directory_disabled`."""
     wanted = (email or "").strip() or _caller_email(user)
     found = resolve.person(wanted)
     if found is None:
-        raise HTTPException(status_code=404, detail={"error": "directory_person_not_found"})
+        raise _person_not_found()
+    people_on = people_enabled()
+    if people_on:
+        hidden = hidden_people()
+        if is_hidden(found, hidden):
+            if not _is_self(found, user):
+                raise _person_not_found()
+            found["hidden_from_listing"] = True
+        found["reports"] = [r for r in found.get("reports") or [] if not is_hidden(r, hidden)]
+        if isinstance(user, dict):
+            found = enrich(found, user, admin=sees_private_agents(user))
     log_safe(
         user_id=(user or {}).get("id") if isinstance(user, dict) else None,
         action="directory.person_read",
         resource="directory",
+        params=_subject(found),
     )
-    return found
+    return found if people_on else _main_shape_person(found)
 
 
 @router.get("/unit", response_model=DirectoryUnit)
@@ -87,15 +225,30 @@ def get_directory_unit(
     user: Any = Depends(get_current_user),
     _gate: None = Depends(require_directory),
 ) -> dict:
-    """One unit of the company: its place in the tree, the units directly below it, how many people sit in it or below it, and the people whose own unit it is. `name` is the unit's name, or its path from the top with ` / ` between the levels (`Engineering / Operations`) when the same name exists in more than one branch; a bare name that matches several branches answers `409 directory_unit_ambiguous` with the paths to choose from. A name that itself contains ` / ` is tried as a literal unit name first. People imported with the unit but no path are listed under the name's only branch; a path lookup lists only the people whose path matches. A name no imported row carries answers 404. It describes the organization; it grants nothing. While the directory is switched off on the instance it answers `409 directory_disabled`."""
-    found = resolve.unit(name)
+    """One unit of the company: its place in the tree, the units directly below it, how many people sit in it or below it (`member_count`, the count the Units tree shows), how many have it as their own unit (`direct_member_count`) and those people (`direct_members`; the people of the sub-units are not listed). It names no lead: a unit's people are placed by the imported directory, which records no lead for a unit of people. `name` is the unit's name, or its path from the top with ` / ` between the levels (`Engineering / Operations`) when the same name exists in more than one branch; a bare name that matches several branches answers `409 directory_unit_ambiguous` with the paths to choose from. A name that itself contains ` / ` is tried as a literal unit name first. A person imported with a unit but no path is counted and listed where the People section's Units tree puts them: under the only branch with that name, else in the deepest unit its branches share, else in no unit. A name no imported row carries answers 404. It describes the organization; it grants nothing. With the People section on, `direct_members`, `direct_member_count`, `member_count` and `sub_units` leave out the members of groups the admin keeps out of the People listing (`people.hidden_groups`). With the People section on, each of `direct_members` carries `status` (`active`, `deactivated` or `not_reported`, with `not_reported_by` and `not_reported_since`) as on a person card. While the directory is switched off on the instance it answers `409 directory_disabled`."""
+    people_on = people_enabled()
+    found = resolve.unit(name, frozenset(hidden_people()) if people_on else frozenset())
     if found is None:
-        raise HTTPException(status_code=404, detail={"error": "directory_unit_not_found"})
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "error": "directory_unit_not_found",
+                "message": "No imported person carries a unit with that name.",
+            },
+        )
     if "ambiguous" in found:
-        raise HTTPException(status_code=409, detail={"error": "directory_unit_ambiguous", "paths": found["ambiguous"]})
+        paths = [" / ".join(path) for path in found["ambiguous"]]
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "directory_unit_ambiguous",
+                "message": f"Several units have that name; name one by its path: {'; '.join(paths)}.",
+                "paths": found["ambiguous"],
+            },
+        )
     log_safe(
         user_id=(user or {}).get("id") if isinstance(user, dict) else None,
         action="directory.unit_read",
         resource="directory",
     )
-    return found
+    return found if people_on else _main_shape_unit(found)

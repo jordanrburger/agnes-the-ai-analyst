@@ -4984,6 +4984,8 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "standing_instructions",
     "search",
     "service_accounts",
+    "capabilities",
+    "people",
     "computers",
 )
 
@@ -5370,6 +5372,8 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "product_events": "live",
     "ops_export": "live",
     "knowledge_repository": "live",
+    "capabilities": "live",
+    "people": "live",
 }
 
 _KEY_EFFECT: dict[tuple[str, ...], str] = {
@@ -6974,6 +6978,43 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Most artifact sections the app keeps in memory for meaning-based search on a database without "
                 "the pgvector extension (about 4 KB per section at 1,024 dimensions). Above it the search answers "
                 "with word matching only. Read on every call."
+            ),
+        },
+    },
+    "capabilities": {
+        "help_counts": {
+            "kind": "bool",
+            "default": True,
+            "hint": (
+                "Show on each person's card how many people confirmed their help in the last 90 days. OFF hides "
+                "every helped count on the instance; the Help Records themselves stay. Read on every call."
+            ),
+        },
+        "propose_after": {
+            "kind": "int",
+            "default": 3,
+            "hint": (
+                "Confirmed pieces of evidence in one Conversation Topic before Agnes proposes a Capability to its "
+                "holder, from 1 to 50. Read on every call."
+            ),
+        },
+        "stale_after_days": {
+            "kind": "int",
+            "default": 180,
+            "hint": (
+                "Days without new confirmed evidence before a Capability shows as stale; twice that and it "
+                "retires. From 7 to 3650. Read on every call."
+            ),
+        },
+    },
+    "people": {
+        "hidden_groups": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": [],
+            "hint": (
+                "Groups, by name or id, whose members the People section leaves out: they are not listed, not "
+                "counted in the units and not found by anyone else; their own card tells them. Read on every call."
             ),
         },
     },
@@ -10569,6 +10610,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "can read one person's card or one unit, from the API, the CLI and MCP. OFF closes every "
                 "directory route and tool and the Activity center leaderboard takes its teams from groups; "
                 "rows already imported stay stored. Needs a Postgres-backed instance."
+            ),
+        },
+        "people": {
+            "kind": "bool",
+            "default": _flag_default("features", "people", False),
+            "hint": (
+                "The whole org structure in one switch: everyone signed in finds a colleague and opens their card, "
+                "browses the units and writes their own Job Description; agents sit under a person with a backup; "
+                "admins apply correction reports and transfer orphaned agents; agents record Help Records and "
+                "cards show helped counts; and the IdP Directory sync can be turned on in Admin > Directory. It also "
+                "opens every route the directory switch gates. OFF closes every People route and tool and reads "
+                "nothing from any provider; rows already stored stay stored. Needs a Postgres-backed instance."
             ),
         },
         "library_upload_scan_ocr": {
