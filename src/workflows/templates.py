@@ -12,7 +12,6 @@ from src.workflows import contracts as contract_registry
 from src.workflows import definition_view as view
 
 TEMPLATE_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
-REWORK_TITLE = "Rework loops: send back and rewrite"
 DEPARTMENTS = (
     "Finance",
     "Sales",
@@ -50,8 +49,6 @@ class Template:
     def public(self) -> dict[str, Any]:
         actions = self.actions()
         missing = [_title(name) for name in actions if contract_registry.get_contract(name) is None]
-        if not _rework_on(self.definition):
-            missing.append(REWORK_TITLE)
         return {
             "id": self.id,
             "title": self.title,
@@ -72,13 +69,6 @@ class Template:
 def _title(name: str) -> str:
     contract = contract_registry.REGISTRY.get(name)
     return contract.title if contract is not None else name
-
-
-def _rework_on(definition: dict[str, Any]) -> bool:
-    from src.workflows.rework import rework_enabled
-
-    steps = view.iter_steps(definition.get("do") or [])
-    return rework_enabled() or not any(isinstance(body, dict) and "rework" in body for _, body in steps)
 
 
 def _department_rank(department: str) -> int:
