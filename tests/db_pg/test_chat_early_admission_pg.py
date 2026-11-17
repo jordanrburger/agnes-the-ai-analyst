@@ -762,13 +762,13 @@ def test_expired_paused_owner_resumes_without_replacing_or_replaying_the_runner(
             handle.emit_eof()
 
 
-def test_routed_delivery_waits_for_runtime_readiness_before_writing_the_turn(admission_service, tmp_path, monkeypatch):
+def _routed_copilot_world(admission_service, tmp_path, monkeypatch, *, announce):
     import json
     from dataclasses import replace
 
     from app.chat import routing
     from app.chat.copilot_routing import current_ready
-    from tests.chat_fakes import FakeHandle, FakeWS, _wait_until
+    from tests.chat_fakes import FakeHandle
     from tests.test_chat_durable_turns import VerifyingProvider, _manager
 
     repo, _config, settings = admission_service
@@ -794,20 +794,44 @@ def test_routed_delivery_waits_for_runtime_readiness_before_writing_the_turn(adm
             return Writer()
 
     class RecordingProvider(VerifyingProvider):
+        announce = False
+
         async def spawn(self, **kwargs):
             handle = RecordingHandle()
             handle.sandbox_id = f"ready-sbx-{len(self.spawned)}"
+            if self.announce:
+                handle.emit({"type": "runner_ready", "relay_protocol_version": 3, "harness": "copilot"})
             self.spawned.append(handle)
             return handle
 
     provider = RecordingProvider()
+    provider.announce = announce
     manager = _manager(tmp_path, provider, repo)
     manager._config = replace(manager._config, harness="copilot", rate_messages_per_hour=10)
+    return repo, manager, provider, chat, ready_at_write
 
-    def user_turns(handle):
-        return [
-            json.loads(frame)["turn_id"] for frame in handle._stdin_buf if json.loads(frame).get("type") == "user_msg"
-        ]
+
+def _user_turns(handle):
+    import json
+
+    return [json.loads(frame)["turn_id"] for frame in handle._stdin_buf if json.loads(frame).get("type") == "user_msg"]
+
+
+def _run_routed(provider, run):
+    try:
+        asyncio.run(run())
+    finally:
+        for handle in provider.spawned:
+            handle.emit_eof()
+
+
+def test_routed_delivery_waits_for_runtime_readiness_before_writing_the_turn(admission_service, tmp_path, monkeypatch):
+    from app.chat.copilot_routing import current_ready
+    from tests.chat_fakes import FakeWS, _wait_until
+
+    repo, manager, provider, chat, ready_at_write = _routed_copilot_world(
+        admission_service, tmp_path, monkeypatch, announce=False
+    )
 
     async def run():
         await manager.attach(chat.id, FakeWS())
@@ -819,7 +843,7 @@ def test_routed_delivery_waits_for_runtime_readiness_before_writing_the_turn(adm
         )
         done, _ = await asyncio.wait({sending}, timeout=1)
         assert not done
-        assert user_turns(handle) == []
+        assert _user_turns(handle) == []
         assert await manager._confirm_runner_ready(
             live,
             handle,
@@ -827,7 +851,7 @@ def test_routed_delivery_waits_for_runtime_readiness_before_writing_the_turn(adm
             {"type": "runner_ready", "relay_protocol_version": 3, "harness": "copilot"},
         )
         await asyncio.wait_for(sending, 5)
-        assert user_turns(handle) == ["first"]
+        assert _user_turns(handle) == ["first"]
         assert ready_at_write == [True]
         handle.emit({"type": "assistant_message", "content": "first answer"})
         handle.emit({"type": "done"})
@@ -837,12 +861,85 @@ def test_routed_delivery_waits_for_runtime_readiness_before_writing_the_turn(adm
             manager.send_user_message(chat.id, "second question", sender_email=chat.user_email, turn_id="second"),
             5,
         )
-        assert user_turns(handle) == ["first", "second"]
+        assert _user_turns(handle) == ["first", "second"]
         assert ready_at_write == [True, True]
         await manager.shutdown(budget_s=2)
 
-    try:
-        asyncio.run(run())
-    finally:
-        for handle in provider.spawned:
-            handle.emit_eof()
+    _run_routed(provider, run)
+
+
+def test_routed_recovery_redelivers_the_unanswered_turn_once_the_replacement_is_ready(
+    admission_service, tmp_path, monkeypatch
+):
+    from tests.chat_fakes import FakeWS, _wait_until
+    from tests.test_chat_durable_turns import _crash
+
+    repo, manager, provider, chat, ready_at_write = _routed_copilot_world(
+        admission_service, tmp_path, monkeypatch, announce=True
+    )
+
+    async def run():
+        await manager.attach(chat.id, FakeWS())
+        live = manager._live[chat.id]
+        await asyncio.wait_for(live.routing_ready.wait(), 5)
+        old = live.handle
+        await asyncio.wait_for(
+            manager.send_user_message(chat.id, "first question", sender_email=chat.user_email, turn_id="first"), 5
+        )
+        old.emit({"type": "assistant_message", "content": "first answer"})
+        old.emit({"type": "done"})
+        assert await _wait_until(lambda: chat_turns_repo().get_turn(chat.id, "first")["exec_state"] == "ended")
+        repo.append_message(
+            session_id=chat.id, role="user", content="unanswered question", sender_email=chat.user_email
+        )
+        _crash(live)
+        await asyncio.wait_for(manager._respawn_fresh(live), 5)
+        replacement = live.handle
+        assert replacement is not old
+        assert len(_user_turns(replacement)) == 1
+        assert ready_at_write == [True, True]
+        assert live.current_pump is not None and not live.current_pump.done()
+        assert live.current_wait is not None and not live.current_wait.done()
+        await manager.shutdown(budget_s=2)
+
+    _run_routed(provider, run)
+
+
+def test_routed_delivery_waits_again_when_the_turn_boundary_replaces_the_runner(
+    admission_service, tmp_path, monkeypatch
+):
+    from tests.chat_fakes import FakeWS, _wait_until
+
+    repo, manager, provider, chat, ready_at_write = _routed_copilot_world(
+        admission_service, tmp_path, monkeypatch, announce=True
+    )
+    replaced = []
+
+    async def replacing_refresh(live):
+        if not replaced:
+            await manager._respawn_native_runner_for_profile_change(live)
+            replaced.append(live.handle)
+
+    async def run():
+        await manager.attach(chat.id, FakeWS())
+        live = manager._live[chat.id]
+        await asyncio.wait_for(live.routing_ready.wait(), 5)
+        old = live.handle
+        provider.announce = False
+        monkeypatch.setattr(manager, "_refresh_native_exec_profile", replacing_refresh)
+        sending = asyncio.create_task(
+            manager.send_user_message(chat.id, "first question", sender_email=chat.user_email, turn_id="first")
+        )
+        assert await _wait_until(lambda: bool(replaced))
+        replacement = replaced[0]
+        assert replacement is not old and not live.routing_ready.is_set()
+        done, _ = await asyncio.wait({sending}, timeout=1)
+        assert not done
+        assert _user_turns(replacement) == [] and _user_turns(old) == []
+        replacement.emit({"type": "runner_ready", "relay_protocol_version": 3, "harness": "copilot"})
+        await asyncio.wait_for(sending, 5)
+        assert _user_turns(replacement) == ["first"] and _user_turns(old) == []
+        assert ready_at_write == [True]
+        await manager.shutdown(budget_s=2)
+
+    _run_routed(provider, run)

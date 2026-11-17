@@ -6903,7 +6903,6 @@ class ChatManager:
         # to the agent's system prompt, instead of replaying the last 3
         # raw user messages over stdin (which dropped assistant/tool
         # context and ran one full LLM turn per replayed message).
-        await self._redeliver_pending_question(live)
         old_pump = live.current_pump
         if old_pump is not None and not old_pump.done():
             old_pump.cancel()
@@ -6919,6 +6918,7 @@ class ChatManager:
         new_wait = asyncio.create_task(self._wait_for_exit_and_respawn(live, session_dir))
         live.current_wait = new_wait
         live.tasks.append(new_wait)
+        await self._redeliver_pending_question(live)
 
     # --- cross-gateway claim-then-respawn takeover (wave-2F task 5) --------
 
@@ -7401,6 +7401,8 @@ class ChatManager:
             logger.info(
                 "session %s: pending turn %s belongs to a cancelled run, not redelivered", live.chat_id, last.turn_id
             )
+        except TimeoutError:
+            logger.warning("session %s: pending turn %s not redelivered, runner not ready", live.chat_id, last.turn_id)
         except CompanionTurnRefused:
             # The delivery boundary refused a companion's pending turn: the
             # reader was told on their sinks, the row stays as history, and
@@ -9814,8 +9816,6 @@ class ChatManager:
             # to the agent's system prompt, instead of replaying the last 3
             # raw user messages over stdin (which dropped assistant/tool
             # context and ran one full LLM turn per replayed message).
-            with contextlib.suppress(ChatTurnQuiescing):
-                await self._redeliver_pending_question(live)
             # Replace (not append) the per-session pump task so the task
             # list does not grow unboundedly across crash respawns.  The old
             # pump returned on EOF; cancel it for hygiene, then drop it from
@@ -9832,6 +9832,8 @@ class ChatManager:
             new_pump = asyncio.create_task(self._pump_subprocess_to_ws(live))
             live.current_pump = new_pump
             live.tasks.append(new_pump)
+            with contextlib.suppress(ChatTurnQuiescing):
+                await self._redeliver_pending_question(live)
             # Loop back to wait on the new handle.
 
     def _emit_chat_message_event(self, *, chat_id: str, surface: str, sender: str) -> None:
@@ -10247,19 +10249,6 @@ class ChatManager:
                 else 30.0
             )
             await asyncio.wait_for(live.fixed_credentials_ready.wait(), timeout=timeout)
-        elif await self._awaits_routing_readiness(live):
-            timeout = (
-                max(
-                    (
-                        datetime.fromisoformat(pending_admission["admission_payload"]["start_deadline_at"])
-                        - datetime.now(UTC)
-                    ).total_seconds(),
-                    0.0,
-                )
-                if pending_admission is not None
-                else 30.0
-            )
-            await asyncio.wait_for(live.routing_ready.wait(), timeout=timeout)
         mark_delivery("credentials_ready")
         # The companion gate first (B5b): a turn nobody may deliver must not
         # even earn an exec-profile respawn. It may itself replace the
@@ -10272,6 +10261,20 @@ class ChatManager:
         await self._refuse_cancelled_delivery(live, turn_id)
         mark_delivery("freshness_complete")
         artifact_states = await self._artifact_states(live)
+        routed_runner = await self._wait_for_routing_readiness(
+            live,
+            (
+                max(
+                    (
+                        datetime.fromisoformat(pending_admission["admission_payload"]["start_deadline_at"])
+                        - datetime.now(UTC)
+                    ).total_seconds(),
+                    0.0,
+                )
+                if pending_admission is not None
+                else 30.0
+            ),
+        )
         original_text = text
         standing_session: Any = None
         standing_version: str | None = None
@@ -10403,6 +10406,10 @@ class ChatManager:
                 if pending_admission is None:
                     await self._durable.reserve(live, queued_turn_id, sender_email)
                 await self._require_current_session_plugins(live)
+                if routed_runner is not None and (
+                    live.handle is not routed_runner[0] or live.runner_generation != routed_runner[1]
+                ):
+                    raise TimeoutError
                 mark_delivery("dispatch_authority_complete")
                 stdin = live.handle.stdin
                 write_started = True
@@ -10902,18 +10909,36 @@ class ChatManager:
         finally:
             live.runner_protocol_lock.release()
 
-    async def _awaits_routing_readiness(self, live: LiveSession) -> bool:
+    def _routing_gate_applies(self, live: LiveSession) -> bool:
         from app.chat.copilot_policy import selected_copilot
-        from app.chat.copilot_routing import current_ready
 
-        if live.routing_ready.is_set() or not selected_copilot(self._config) or self._is_kai_session(live) is True:
+        if not selected_copilot(self._config) or self._is_kai_session(live) is True:
             return False
         if live.expected_runner_protocol not in (None, COPILOT_ROUTING_PROTOCOL_VERSION):
             return False
-        if live.confirmed_runtime is not None and live.confirmed_runtime[3] != COPILOT_ROUTING_PROTOCOL_VERSION:
+        return live.confirmed_runtime is None or live.confirmed_runtime[3] == COPILOT_ROUTING_PROTOCOL_VERSION
+
+    async def _awaits_routing_readiness(self, live: LiveSession) -> bool:
+        from app.chat.copilot_routing import current_ready
+
+        if live.routing_ready.is_set() or not self._routing_gate_applies(live):
             return False
         session = await asyncio.to_thread(self._repo.get_session, live.chat_id)
         return not await asyncio.to_thread(current_ready, session)
+
+    async def _wait_for_routing_readiness(self, live: LiveSession, timeout: float) -> tuple[Any, int] | None:
+        if not self._routing_gate_applies(live):
+            return None
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
+        while True:
+            handle, generation = live.handle, live.runner_generation
+            if await self._awaits_routing_readiness(live):
+                await asyncio.wait_for(live.routing_ready.wait(), timeout=max(deadline - loop.time(), 0.0))
+            if live.handle is handle and live.runner_generation == generation:
+                return handle, generation
+            if loop.time() >= deadline:
+                raise TimeoutError
 
     async def _install_runner(self, live: LiveSession, handle, *, fresh_runner: bool = False) -> None:
         """Point the session at a new runner process (or at none).
@@ -13400,7 +13425,6 @@ class ChatManager:
         # to the agent's system prompt, instead of replaying the last 3
         # raw user messages over stdin (which dropped assistant/tool
         # context and ran one full LLM turn per replayed message).
-        await self._redeliver_pending_question(live)
         old_pump = live.current_pump
         if old_pump is not None and not old_pump.done():
             old_pump.cancel()
@@ -13419,6 +13443,7 @@ class ChatManager:
         new_wait = asyncio.create_task(self._wait_for_exit_and_respawn(live, session_dir))
         live.current_wait = new_wait
         live.tasks.append(new_wait)
+        await self._redeliver_pending_question(live)
 
     def current_turn_id(self, chat_id: str) -> str | None:
         """The id of the turn most recently DELIVERED for ``chat_id``, or
