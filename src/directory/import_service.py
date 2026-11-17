@@ -84,7 +84,9 @@ def plan_import(
     )
 
 
-def plan_removal(*, source: str, created_by: str | None, channel: str, reverts: str | None = None) -> dict[str, Any]:
+def plan_removal(
+    *, source: str, created_by: str | None, channel: str, reverts: str | None = None, discards: int = 0
+) -> dict[str, Any]:
     repo = directory_imports_repo()
     state = repo.source_state(source)
     if not state.exists:
@@ -103,7 +105,7 @@ def plan_removal(*, source: str, created_by: str | None, channel: str, reverts: 
     )
     plan.no_change = False
     plan.summary["no_change"] = False
-    extra: dict[str, Any] = {"remove_source": True}
+    extra: dict[str, Any] = {"remove_source": True, "discards": discards}
     return repo.create(
         source=source,
         plan=plan,
@@ -145,8 +147,9 @@ def plan_revert(*, import_id: str, created_by: str | None, channel: str) -> dict
     if open_plan is not None:
         return open_plan
     meta = before.get("meta")
+    discards = repo.later_applied(import_id)
     if meta is None:
-        return plan_removal(source=source, created_by=created_by, channel=channel, reverts=import_id)
+        return plan_removal(source=source, created_by=created_by, channel=channel, reverts=import_id, discards=discards)
     incoming = list(before["rows"])
     everyone = set(state.rows) | {r["email"] for r in incoming}
     generated_at = datetime.fromisoformat(meta["generated_at"]) if meta.get("generated_at") else datetime.now(UTC)
@@ -161,7 +164,7 @@ def plan_revert(*, import_id: str, created_by: str | None, channel: str) -> dict
         agent_owners=repo.agent_owners(set(state.rows) - {r["email"] for r in incoming}),
         skip_guards=(EMPTY, OLDER_SNAPSHOT, INVALID_EMAIL),
     )
-    extra: dict[str, Any] = {"reverts": import_id}
+    extra: dict[str, Any] = {"reverts": import_id, "discards": discards}
     return repo.create(
         source=source,
         plan=plan,

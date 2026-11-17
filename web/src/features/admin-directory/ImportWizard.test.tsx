@@ -205,7 +205,7 @@ describe('ImportWizard', () => {
         <ImportWizard
           open
           onOpenChange={() => {}}
-          revert={{ source: 'hr', importId: 'i1', later: 2 }}
+          revert={{ source: 'hr', importId: 'i1' }}
         />
       </QueryClientProvider>,
     )

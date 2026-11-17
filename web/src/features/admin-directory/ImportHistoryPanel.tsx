@@ -11,7 +11,7 @@ import {
   type Fact,
 } from '../../patterns'
 import { ADMIN_DIRECTORY_KEY, importHistory, type ImportHistoryItem } from './api'
-import { laterApplied, type RevertTarget } from './revertTarget'
+import type { RevertTarget } from './revertTarget'
 
 const STATUS: Record<ImportHistoryItem['status'], string> = {
   planned: 'Planned, not applied',
@@ -48,7 +48,7 @@ export function ImportHistoryPanel({
     getNextPageParam: (last) => (last.has_more ? (last.next_cursor ?? null) : null),
   })
   const items = history.data?.pages.flatMap((page) => page.data) ?? []
-  const facts: Fact[] = items.map((item, index) => ({
+  const facts: Fact[] = items.map((item) => ({
     label: STATUS[item.status],
     key: item.plan_id,
     value: (
@@ -60,7 +60,7 @@ export function ImportHistoryPanel({
             variant="secondary"
             size="small"
             onClick={() =>
-              onRevert({ source, importId: item.plan_id, later: laterApplied(items, index) })
+              onRevert({ source, importId: item.plan_id })
             }
           >
             Revert
