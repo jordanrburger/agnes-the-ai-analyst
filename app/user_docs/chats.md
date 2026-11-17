@@ -571,6 +571,11 @@ Good to know:
   Agents page, the agent panel's **Files** tab). To use
   it in another conversation, pick it from **Previous upload** instead of
   uploading it again.
+- With the Copilot engine enabled, the assistant looks at an attached image,
+  and at the chart images of an artifact region you select, the same way it
+  does on the default engine. A model your administrator added from another
+  provider that cannot see images says so and asks you to describe the
+  picture instead of guessing.
 - A file you attach before sending your first message stays on the message
   when you start a new chat from that empty conversation, and when you switch
   agent before sending. It is only left behind if you open a conversation that
