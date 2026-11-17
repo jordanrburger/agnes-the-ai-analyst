@@ -1905,7 +1905,9 @@ def _project_servers(workdir: Path, taken: dict[str, dict]) -> dict[str, dict]:
     }
     reserved = {*RESERVED_MCP_SERVER_NAMES, *runner._reserved_mcp_server_names(), *_AGNES_SERVERS, *taken}
     return {
-        name: {**config, "env": {**defaults, **config["env"]}} if config["type"] == "stdio" else config
+        name: {**config, "env": {**defaults, **config["env"]}, "working_directory": str(workdir)}
+        if config["type"] == "stdio"
+        else config
         for name, config in project_mcp_servers(workdir, reserved).items()
     }
 

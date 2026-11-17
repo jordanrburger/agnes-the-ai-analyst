@@ -666,8 +666,9 @@ card must show the call that runs. Action-mode sessions load no plugin hooks.
 **Workspace instructions on Copilot** (`app/chat/copilot_instructions.py`).
 The session keeps `enable_config_discovery: false` and
 `skip_custom_instructions: true`, so the SDK reads no instruction or MCP file on
-its own; Agnes loads them with Claude Code's rules, checked against the
-sandbox's CLI 2.1.286 by capturing the requests it sends:
+its own; Agnes loads them with Claude Code's rules, checked against Claude
+Code 2.1.286 by capturing the requests it sends and against 2.1.326 (the
+sandbox image's CLI on 2026-11-17) in a real chat:
 
 - **Files and order.** `~/.claude/CLAUDE.md`, the `~/.claude/rules/**/*.md`
   without `paths`, `CLAUDE.md`, `.claude/CLAUDE.md`, the
@@ -688,13 +689,17 @@ sandbox's CLI 2.1.286 by capturing the requests it sends:
 - **Path-conditional rules and nested `CLAUDE.md`.** A rule whose frontmatter
   has `paths` (a list or a comma-separated string of globs, with `**` and
   `{a,b}`) is left out of the prompt. Claude Code adds it, as
-  `Contents of <path>:`, to the result of the first `Read` of a matching file,
-  and a subfolder's `CLAUDE.md` with the first `Read` inside it. Copilot has no
-  `Read` tool and reads files with `bash`, so on Copilot a `bash` command whose
-  arguments name an existing file inside the session, or a `view_image` path,
-  counts as that read: the hook result of the call carries the rule or the
-  `CLAUDE.md`. Each is added once per agent (the main agent and each subagent
-  separately) and again after a compaction.
+  `Contents of <path>:`, after the first tool call that reads a matching file
+  (2.1.286 only after `Read`; 2.1.326 also after a `Bash` command such as
+  `cat`), and a subfolder's `CLAUDE.md` after the first read inside it. On
+  Copilot a `bash` command whose arguments name an existing file inside the
+  session, or a `view_image` path, counts as that read: the hook result of the
+  call carries the rule or the `CLAUDE.md`. Each is added once per agent (the
+  main agent and each subagent separately) and again after a compaction.
+  Copilot frames hook results as tool output, which the agent is told not to
+  take instructions from, so the prompt lists the path-scoped rules and says
+  that this text comes from the workspace; without that note the agent
+  refused the rule in a real run.
 - **Containment.** Workspace files are untrusted input. A file is read only
   when it resolves, after symlinks, to a regular file inside the session
   directory or the shared workspace it links to (the home directory's
@@ -718,13 +723,10 @@ kept as written, so tools are `mcp__<name>__<tool>` as in Claude Code; a name
 outside `[A-Za-z0-9_-]{1,64}`, a reserved name (`agnes`, `agnes-foundation`,
 `agnes-delegation`, `agnes-wallet`, `browser`, `host`), a name starting with
 `plugin_` and a name in `disabledMcpjsonServers` of any settings file are
-skipped. Every tool goes through the MCP gate and `ApprovalGate.check`, so each
-call raises an approval card. Claude Code instead parks a project server as
-"Pending approval" until `enableAllProjectMcpServers` or
-`enabledMcpjsonServers` in the user's own `~/.claude/settings.json` approves it
-(the CLI ignores that approval in the project's own settings), so on the
-Claude harness a workspace `.mcp.json` server does not start in a cloud chat;
-on Copilot the per-call card stands in for that one-time approval.
+skipped. A `stdio` server runs from the session directory, as Claude Code runs
+it from the project directory. Every tool goes through the MCP gate and
+`ApprovalGate.check`, so each call raises an approval card, as it does on the
+Claude harness, where the sandbox's Claude Code starts the same servers.
 
 **Settings on Copilot.** The Claude harness loads the `user`, `project` and
 `local` setting sources (`~/.claude/settings.json`, `.claude/settings.json`,
@@ -734,7 +736,7 @@ on Copilot the per-call card stands in for that one-time approval.
 |---|---|
 | `hooks` | run from the same handlers as plugin hooks (above), all three files first, with `CLAUDE_PROJECT_DIR` set; events Copilot does not run are named under `settings` in the warning. The bundled workspace `PreToolUse` hook also runs inside the approval gate, as on Claude Code |
 | `disabledMcpjsonServers` | honoured |
-| `enableAllProjectMcpServers`, `enabledMcpjsonServers` | not needed: every project server starts and each call asks |
+| `enableAllProjectMcpServers`, `enabledMcpjsonServers` | not needed: every project server starts, as on the sandbox's Claude Code, and each call asks |
 | `permissions` | not applied: the rules name Claude Code's own tools (`Read`, `Edit`, `WebFetch`, …), which a Copilot session does not have; the approval gate and the workspace hook decide on both harnesses |
 | `env` | not applied: the shell and MCP servers inherit the runner's environment, which carries the model relay and Agnes endpoints the runner checks; a workspace sets variables for later commands with a `SessionStart` hook and `$CLAUDE_ENV_FILE`, which works on both |
 | `model`, `effortLevel`, `alwaysThinkingEnabled` | ignored on both: the model and effort are Agnes's routing decision for each turn |

@@ -1459,6 +1459,7 @@ def test_copilot_instructions_follow_claude_code_imports_and_rules(tmp_path, mon
         "Python rule",
     ):
         assert marker not in content
+    assert f"- {rules / 'python.md'} (applies to src/**/*.{{py,pyi}})" in content
     added = bridge.instructions_for("Bash", {"command": "cat src/pkg/app.py | head"}, {})
     assert f"Contents of {rules / 'python.md'}:\n\nPython rule marker" in added
     assert "Nested directory marker" in added
@@ -1525,6 +1526,7 @@ async def test_copilot_runs_project_mcp_servers_and_settings_hooks_behind_agnes_
     project = {name: config for name, config in options["mcp_servers"].items() if name in {"demo", "remote", "off"}}
     assert set(project) == {"demo", "remote"} and "plugin_x" not in options["mcp_servers"]
     assert project["demo"]["args"] == ["server.py", "t0k", "fallback"] and project["demo"]["type"] == "local"
+    assert project["demo"]["working_directory"] == str(tmp_path)
     assert project["remote"]["url"] == "https://mcp.example.test/t0k"
     assert options["mcp_servers"]["agnes"] != {**server, "type": "local"}
     assert bridge.plugin_hooks.hooks.skipped == {"settings": ("Stop",)}

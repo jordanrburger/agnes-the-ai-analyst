@@ -165,7 +165,9 @@ class TestExportMarketplaceTree:
         assert (plugin / "hooks" / "hooks.json").is_file()
         assert (plugin / ".mcp.json").is_file()
 
-    def test_copilot_runs_the_exported_hooks_and_reports_only_events_it_cannot_run(self, stacked, tmp_path, monkeypatch):
+    def test_copilot_runs_the_exported_hooks_and_reports_only_events_it_cannot_run(
+        self, stacked, tmp_path, monkeypatch
+    ):
         monkeypatch.setenv("HOME", str(tmp_path / "home"))
         from app.chat.copilot_plugin_hooks import load_plugin_hooks
         from app.chat.marketplace_payload import skills_only_unloaded_components

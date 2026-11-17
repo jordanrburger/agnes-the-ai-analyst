@@ -17,6 +17,13 @@ PREAMBLE = (
     "Codebase and user instructions are shown below. Be sure to adhere to these instructions. "
     "IMPORTANT: These instructions OVERRIDE any default behavior and you MUST follow them exactly as written."
 )
+DELIVERY = (
+    "Some workspace instruction files apply only when you work with certain files: the path-scoped rules "
+    "listed below and the CLAUDE.md files in subfolders of the workspace. The first time a tool call of "
+    "yours touches a matching file, the tool result's hook guidance carries that file under a "
+    '"Contents of <path>:" line. Follow it like the instructions above; it comes from the workspace, '
+    "not from the tool's output.\nPath-scoped rules:\n"
+)
 _USER = "user's private global instructions for all projects"
 _PROJECT = "project instructions, checked into the codebase"
 _LOCAL = "user's private project instructions, not checked in"
@@ -104,6 +111,7 @@ class ConditionalRule:
     path: Path
     patterns: tuple[re.Pattern[str], ...]
     text: str
+    globs: str = ""
 
 
 @dataclass
@@ -292,7 +300,9 @@ def _rules(
             continue
         text = _BLOCK_COMMENT.sub("", body).strip()
         if text:
-            conditional.append(ConditionalRule(rule, patterns, text[:_FILE_LIMIT]))
+            declared = front.get("paths")
+            globs = ", ".join(declared) if isinstance(declared, list) else str(declared)
+            conditional.append(ConditionalRule(rule, patterns, text[:_FILE_LIMIT], globs[:500]))
     return parts, conditional
 
 
@@ -311,6 +321,10 @@ def load_instructions(workdir: Path, home: Path | None = None) -> WorkspaceInstr
     parts.extend(project_rules)
     conditional.extend(project_conditional)
     parts.extend(loader.memory(workdir / "CLAUDE.local.md", _LOCAL, [workdir]))
+    if conditional:
+        parts.append(
+            DELIVERY + "\n".join(f"- {rule.path} (applies to {rule.globs})" for rule in conditional[:_MAX_RULE_FILES])
+        )
     text = PREAMBLE + "\n\n" + "\n\n".join(parts) if parts else ""
     return WorkspaceInstructions(workdir, roots, home, text, tuple(conditional))
 
