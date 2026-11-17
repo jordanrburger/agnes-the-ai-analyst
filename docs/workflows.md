@@ -957,6 +957,14 @@ and `job` (a job name from the app's `agnes-config/jobs.json`). Output: `job_run
   `stop_unconfirmed` on the step and ends the run with `error_code` `job_stop_unconfirmed`, so the watcher pauses the
   workflow and alerts admins. Until the watcher acts, the unique index of
   running job runs refuses a second start of the same job.
+- **In the web (W99).** An admin creates one without the designer and without the CLI: **New workflow** →
+  **Run a service app job** (or **New instance workflow** when only the engine switch is on), shown when the
+  per-user guard `agent_workflows_instance_authoring` (`exposure.authoring_on_for(user, instance=True)`) holds. The
+  form lists apps from `GET /api/data-apps?view=instance&kind=hosted` bound to an active service account, their jobs
+  from `GET /api/data-apps/{slug}/jobs`, builds the one-step definition client-side, then calls `POST /api/workflows`
+  with `instance: true` and `PUT /api/workflows/{id}/job-grant`. A grant that fails after the create is reported and
+  the page opens on **Settings → Job grant**. `GET /api/workflows/{id}` returns `job_grant` with the app's name, the
+  service account's name and who granted it, and `instance_operations` includes `grant_job` for an admin who may grant.
 - **Test runs and replays** simulate the step and start nothing.
 
 ## Phone calls

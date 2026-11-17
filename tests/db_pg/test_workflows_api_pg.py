@@ -528,6 +528,14 @@ def test_admins_operate_instance_workflows_that_may_only_start_their_granted_job
     granted = c.put(grant_path, json={"app": "data-sync", "job": "sync"}, headers=admin)
     assert granted.status_code == 200, granted.text
     assert granted.json()["service_account_id"] == account_id
+    shown_grant = c.get(f"/api/workflows/{wf}", headers=admin).json()
+    assert "grant_job" in shown_grant["instance_operations"]
+    assert {k: shown_grant["job_grant"][k] for k in ("app_name", "job_name", "service_account_name", "granted_by")} == {
+        "app_name": "data-sync",
+        "job_name": "sync",
+        "service_account_name": "data-sync",
+        "granted_by": "admin1",
+    }
     assert check_job_start(wf, app_id, "sync") is None
     assert check_job_start(wf, app_id, "report") == "job_not_granted"
 

@@ -211,6 +211,19 @@ class PausedOut(BaseModel):
     )
 
 
+class WorkflowJobGrantShown(BaseModel):
+    app_id: str
+    app_slug: str
+    app_name: str | None = Field(default=None, description="The app's name; null when it cannot be read.")
+    job_name: str
+    service_account_id: str = Field(description="The service account the job runs as.")
+    service_account_name: str | None = None
+    granted_by: str = Field(description="The admin who granted the job.")
+    granted_by_name: str | None = None
+    granted_by_email: str | None = None
+    granted_at: datetime
+
+
 class WorkflowShow(BaseModel):
     artifact_id: str
     title: str | None = None
@@ -240,14 +253,15 @@ class WorkflowShow(BaseModel):
     )
     version: WorkflowVersionOut | None = None
     instance: bool = Field(default=False, description="An instance workflow: owned by Agnes, operated by admins.")
-    job_grant: dict[str, Any] | None = Field(
+    job_grant: WorkflowJobGrantShown | None = Field(
         default=None, description="The one service app job an instance workflow may start; null when none."
     )
     instance_operations: list[str] = Field(
         default_factory=list,
         description=(
             "What the caller may do to an instance workflow as an admin (activate, deactivate, pause, resume, "
-            "start_run, test_run, save_version); with the engine switch off only the stopping ones; empty otherwise."
+            "start_run, test_run, save_version, grant_job); with the engine switch off only the stopping ones; "
+            "empty otherwise."
         ),
     )
 
@@ -265,6 +279,29 @@ def people_info(user_ids: list[str | None]) -> dict[str, dict[str, Any]]:
     if not ids:
         return {}
     return users_repo().get_info_by_ids(ids)
+
+
+def _shown_job_grant(grant: dict[str, Any] | None) -> dict[str, Any] | None:
+    if grant is None:
+        return None
+    from src.repositories import data_apps_repo
+
+    people = people_info([grant["granted_by"], grant["service_account_id"]])
+    admin = people.get(grant["granted_by"]) or {}
+    account = people.get(grant["service_account_id"]) or {}
+    app = data_apps_repo().get(grant["app_id"]) or {}
+    return {
+        "app_id": grant["app_id"],
+        "app_slug": grant["app_slug"],
+        "app_name": app.get("name"),
+        "job_name": grant["job_name"],
+        "service_account_id": grant["service_account_id"],
+        "service_account_name": account.get("name"),
+        "granted_by": grant["granted_by"],
+        "granted_by_name": admin.get("name"),
+        "granted_by_email": admin.get("email"),
+        "granted_at": grant["granted_at"],
+    }
 
 
 def _invalid(result: ValidationResult) -> HTTPException:
@@ -466,7 +503,9 @@ def show_workflow(
         from src.workflows.job_grants import job_grant
         from src.workflows.operators import instance_operations_for
 
-        out.update(instance=True, job_grant=job_grant(pub["id"]), instance_operations=instance_operations_for(user))
+        out.update(
+            instance=True, job_grant=_shown_job_grant(job_grant(pub["id"])), instance_operations=instance_operations_for(user)
+        )
     if level is None:
         out.update(versions=[], versions_next_before=None, version=None, deputy_view=True)
     return out
