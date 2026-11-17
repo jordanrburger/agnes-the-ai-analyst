@@ -7715,6 +7715,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "watcher check."
             ),
         },
+        "recipients_max_per_run": {
+            "kind": "int",
+            "default": 100,
+            "hint": (
+                "The most people one workflow step may contact in a run when it takes their addresses from a "
+                "query (agnes.recipients). A step's own max is cut to this; a longer list fails the run before "
+                "anyone is contacted. 1 to 500; default 100. Read on every run."
+            ),
+        },
         "approver_budget_usd": {
             "kind": "float",
             "default": 0.05,

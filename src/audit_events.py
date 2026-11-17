@@ -4887,6 +4887,12 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A workflow's owner turned run-event deliveries back on after repeated failures had stopped them.",
     ),
+    "workflow.recipients.preview": AuditEvent(
+        "workflow.recipients.preview",
+        "read",
+        "A workflow's owner previewed who a recipients step would contact now; its query ran read-only with the "
+        "owner's data access and nothing was sent. Only the step and the count are recorded.",
+    ),
     "workflow.event_webhook.read": AuditEvent(
         "workflow.event_webhook.read",
         "read",

@@ -301,6 +301,7 @@ DEFAULT_REMEDIES: dict[str, Rule] = {
     "agent_tool_not_allowed": _designer(
         "bind an agent whose action policy lists the tool, or add the tool to the agent's action policy"
     ),
+    "recipients_over_ceiling": _designer("lower the step's max to the instance limit"),
     "data_table_access": _designer("query only tables the owner may read"),
     "data_tables_unresolved": _designer("name tables that exist"),
     "binding_collection": _designer("point the binding at a collection the owner may read"),

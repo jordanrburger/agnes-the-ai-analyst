@@ -80,6 +80,36 @@ def workflow_dsl(
     typer.echo("The full JSON Schema: agnes workflow dsl --json")
 
 
+@workflow_app.command("recipients", rich_help_panel="Read")
+def workflow_recipients(
+    workflow: str = typer.Argument(..., metavar="WORKFLOW"),
+    step: str = typer.Option(..., "--step", help="The agnes.recipients step to preview."),
+    version: int | None = typer.Option(None, "--version", help="A saved version; default the newest."),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Preview who a recipients step would contact now. Nothing is sent.
+
+    Runs the step's query read-only with the owner's data access. The owner only.
+    """
+    payload: dict = {"step": step, **({"version": version} if version else {})}
+    resp = api_post(f"/api/workflows/{quote(workflow, safe='')}/recipients-preview", json=payload)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    state = "a run now would fail before anyone is contacted" if body["over_cap"] else "within the limit"
+    typer.echo(f"Step {body['step']}: {body['count']} people, at most {body['cap']} per run ({state}).")
+    for person in body["recipients"]:
+        address = person.get("email") or person.get("phone") or ""
+        typer.echo(f"  {person['key']}  {person.get('name') or ''}  {address}")
+    if body["skipped_count"]:
+        typer.echo(f"Skipped {body['skipped_count']} rows:")
+        for row in body["skipped"]:
+            typer.echo(f"  {row.get('key') or '(no key)'}: {row['reason']}")
+
+
 @workflow_app.command("validate", rich_help_panel="Write")
 def workflow_validate(
     file: str = _FILE,

@@ -369,6 +369,30 @@ or "create a ticket" in a helpdesk, even when the workflow has no ready-made act
   allowed, and the agent can still use only tools it has itself been given.
 - When you activate the workflow you confirm where data read with one tool may go.
 
+## Contact people from a list in your data
+
+A workflow can write to or call people that a query finds, for example every customer with an overdue invoice.
+You, or the designer, write the query in the workflow; it says which column identifies a person, which holds the
+email address or phone number, which holds the name, and the most people one run may contact. The rest of the
+workflow runs once for each person on the list.
+
+- **You see the list before anyone is contacted.** Each run, the person named in the step approves the whole list
+  once, in their Inbox: the name, address and key of everyone on it, and how many rows were left out. If they
+  reject it, nobody is contacted. The list they approve is the one the run uses, even if your data changes while
+  the approval waits.
+- **Each message still gets a check.** After the list is approved, every email or call needs at least an agent's
+  approval; it can also need a person's. Emails are sent in the name of the person who approved the list.
+- **Limits.** A run contacts at most the number you set, and never more than your administrator allows (100 per run
+  by default). A longer list stops the run before anyone is contacted, so narrow the query or raise the limit.
+  Rows without a key or a valid address, and the same person twice, are left out and listed.
+- **Each person once.** Give the send `dedupe_by: $<item>.key` so a person is contacted once; put a date or a week
+  into the key in your query to contact them again later.
+- **Preview.** Choose the step in the diagram and **Preview recipients** to see who would be contacted if the
+  workflow ran now (or run `agnes workflow recipients <workflow> --step <name>`). Nothing is sent. Only the
+  workflow's owner can preview, because the query reads with the owner's access.
+- **Test runs** read the list for real and ask for the approval, and only pretend to send.
+- When you activate the workflow you confirm that the data it reads may go to addresses taken from that list.
+
 ## Deputies and handover
 
 The owner names a deputy until an end date with `agnes workflow deputy add <workflow> <user> --until <date>`. A deputy can pause and resume, rerun a failed run, settle an unknown outcome and answer approvals routed to the owner. Each of these is recorded under the deputy's name and the owner is told. A deputy never activates, changes consents or uses their own accounts.

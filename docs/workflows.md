@@ -663,6 +663,74 @@ Decisions worth knowing:
 - Upstream tool names: Linear `list_issues`, `list_comments`, `save_comment`; Slack `slack_send_message`; Jira `createJiraIssue`, with `getJiraProjectIssueTypesMetadata` and `getJiraIssueTypeMetaWithFields` for readiness.
 - **Jira (`workflow_jira_actions`).** `jira.create_issue` takes `project` (a `$bindings.<name>` of kind `jira_project`, never a literal), `summary` (at most 255 characters) and an optional `description`. The binding value is `<site id>/<PROJECT KEY>/<issue type name>`, so the site, the project and the issue type are fixed in the definition (the design called for pinned ids; the Atlassian tool takes a project key and an issue type name, so those are pinned and readiness resolves the type id) and cannot come from a step's output. The connection is the binding named `jira` of kind `connection`, the Atlassian source, used with the credential subject like any other owner connection, and the tool needs a mutating grant. A reply is accepted only with an issue key; `errors` or `errorMessages` is a refusal; anything else is an unknown outcome and is not retried (retry `once`). The receipt's provider reference is the issue key. A test run simulates the call and does not reach Jira. Readiness reads the issue type's fields and refuses a type that requires fields other than summary, description, project, issue type and reporter (a required field with a default value does not count). If the issue type requires a description, readiness is red unless every step for that project gives a non-blank `description`, and dispatch rejects a missing one; if Jira cannot be asked the check is unknown. Disclosure: a Linear project read together with a Jira project write is a supported pair that the owner acknowledges at activation. With the switch off the contract does not exist, so a definition using it or a `jira_project` binding does not validate and an activated workflow that pinned it shows contract drift.
 
+## Recipients from data (`agnes.recipients`)
+
+PRD slice W89, decisions D21 and D37. The author writes a query that returns the people to contact; Agnes runs the
+rest of the workflow over that list. This is the one place a destination comes from data: everywhere else
+`destination_from_data` still refuses it, and an agent's answer never chooses whom a workflow writes to.
+
+```yaml
+- debtors:
+    call: agnes.recipients
+    input:
+      sql: "SELECT customer_id, name, contact_email, amount_due FROM finance.overdue"
+      key: customer_id
+      email: contact_email
+      name: name
+      max: 50
+    approval: person($bindings.sender_person)
+- remind:
+    for:
+      in: $debtors.output.recipients
+      as: debtor
+      max_iterations: 50
+      do:
+        - draft: {agent: $bindings.writer, task: "...", input: {amount: $debtor.amount_due}, output_schema: {...}}
+        - send:
+            call: email.send
+            input: {to: [$debtor.email], subject: $draft.output.subject, body: $draft.output.body}
+            approval: agent($bindings.reviewer)
+            dedupe_by: $debtor.key
+```
+
+- **The step.** `agnes.recipients` is a data read like `agnes.query`: the SQL is fixed in the definition, its tables
+  are pinned at activation, and it runs with the owner's data access. `key` names the column that identifies a
+  person, `email` and/or `phone` the address columns, `name` an optional name column, and `max` (1 to 500) the most
+  people one run may contact. Its output is `{recipients, count, skipped, sources}`; each recipient carries every
+  column of its row plus `key`, `email`, `phone` and `name` (normalised: e-mail addresses checked and lower-cased,
+  phone numbers in E.164). Rows with no key, no valid address, or a key or address seen before are skipped and
+  listed with the reason.
+- **The cap.** The effective limit is `max` cut to `workflows.recipients_max_per_run` (instance.yaml, default 100,
+  at most 500, read on every run). A list longer than that, or a query result the reader cut short, fails the step
+  before anyone is contacted; it is never shortened silently. Readiness is red (`recipients_over_ceiling`) when a
+  step's `max` is above the instance limit. A loop over the list may run up to 500 iterations and its
+  `max_iterations` must be at least the step's `max` (`loop_shorter_than_list`).
+- **One list, approved once per run.** The step needs `approval` with a person. On its first plan the step runs its
+  query once and stores the normalised list in the step run's decision (`recipients_snapshot`); every later plan,
+  the approval card and the step's output use that stored list, so what the person approved is exactly what the run
+  contacts even if the data changes while the approval waits. A rejected list ends the run with nothing sent.
+- **Who may be written to.** Only `email.send` `to`/`cc` and `phone.call` `to` take an address from data, and only
+  as `$<item>.email` or `$<item>.phone` of a `for` loop whose `in` is `$<recipients step>.output.recipients`.
+  At send time the executor accepts such an address only when it is in the recorded, approved list of the same run
+  (`recipient_not_approved` otherwise). The authority check sees `data:<step>` for these destinations instead of
+  each address and confirms the step's destination is that recipients step.
+- **Each message.** With the list approved by a person, each message needs at least `approval: agent(...)`
+  (`approval: none` is refused). For `email.send` the list must be approved by `person($bindings.sender_person)`;
+  otherwise the usual rule applies and every message needs the sender. Sending in the name of someone other than
+  the owner is not supported for recipients from data yet: the sender's consent lists exact addresses, so the
+  authority check refuses `data:<step>`.
+- **Disclosure.** A data source that reaches these sends is paired with the destination `email data:<step>` or
+  `phone data:<step>`, acknowledged by the owner at activation like any other pair.
+- **Dedupe.** `dedupe_by: $<item>.key` contacts each key once; put a period into the key in the SQL (for example
+  the ISO week) to contact the same person again later. Inside one run duplicates are merged before the list is
+  approved.
+- **Preview.** `POST /api/workflows/{id}/recipients-preview` (CLI `agnes workflow recipients`, MCP
+  `workflow_recipients_preview`, and **Preview recipients** on the step in the web page) runs the query read-only now
+  and shows who would be contacted, with the skipped rows and whether a run would fail on the cap. The owner only.
+- **Test runs** read the list for real and ask for the list approval (the person who started the test answers);
+  the sends are simulated and each shows under "Planned in this test".
+- **Not built:** Slack messages to people from data, a do-not-contact list, an instance-wide daily limit for email.
+
 ## Start from a form
 
 `trigger: {form: {fields: {...}, by: [$bindings.<person>, ...]}}` starts a live run when a person submits a form. It sits behind the existing `agent_workflows` switch; while the switch is off the form routes, the CLI and the MCP tools answer not found.

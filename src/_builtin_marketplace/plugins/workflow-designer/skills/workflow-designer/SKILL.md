@@ -102,6 +102,16 @@ YAML or JSON. Keep it small.
 - Agent output may fill content, never a destination: channels, issues,
   projects and artifacts are fixed values or `$bindings.<name>`. Never derive
   a destination from a step's output.
+- The one exception is people from data (when `workflow_dsl` lists
+  `agnes.recipients`): a call step `agnes.recipients` with a fixed `sql`,
+  `key`, `email` and/or `phone` and `name` columns, `max` (1 to 500) and
+  `approval: person($bindings.<who approves the list>)`, then a `for` loop over
+  `$<step>.output.recipients` whose `max_iterations` is at least `max`. Inside
+  it `email.send` takes `to: [$<item>.email]` and `phone.call` takes
+  `to: $<item>.phone`; nothing else may come from data. For email the list is
+  approved by `person($bindings.sender_person)` and each email needs at least
+  `approval: agent(...)`. Add `dedupe_by: $<item>.key`. Tell the person how
+  many people the query may reach and offer `workflow_recipients_preview`.
 - Compose text with references. A string input may mix words and references:
   `text: "Customer count: $count.output.rows.0.0"` sends "Customer count: 42"
   (query rows are lists of cells, so `rows.0.0` is the first cell of the first

@@ -9,6 +9,7 @@ const ACTION_LABELS: Record<string, string> = {
   'phone.call': 'Phone call',
   'agent.start': 'Start an agent',
   'tool.write': 'Use a connected tool',
+  'agnes.recipients': 'Approve the people to contact',
 }
 
 export const LONG_TEXT = 80

@@ -13,6 +13,8 @@ from src.workflows.actions.errors import ActionRefused
 logger = logging.getLogger(__name__)
 
 QUERY = "agnes.query"
+RECIPIENTS = "agnes.recipients"
+SQL_CONTRACTS = frozenset({QUERY, RECIPIENTS})
 SEARCH = "agnes.search_collection"
 SWITCH = "workflow_data_reads"
 

@@ -66,6 +66,16 @@ _SEND_REF = re.compile(r"^\$([a-z][a-z0-9_]*)\.output$")
 _BINDING_REF = re.compile(r"^\$bindings\.([a-z][a-z0-9_]*)$")
 _TOOL_NAME = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
 _AGENT_TOOL = re.compile(r"^\$bindings\.([a-z][a-z0-9_]*)\.([A-Za-z0-9_.:-]{1,80})$")
+_LOOP_ITEM_REF = re.compile(r"^\$([a-z][a-z0-9_]*)\.(email|phone)$")
+_RECIPIENTS_REF = re.compile(r"^\$([a-z][a-z0-9_]*)\.output\.recipients$")
+_COLUMN_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
+_DATA_RECIPIENT_FIELDS = {
+    ("email.send", "to[]"): "email",
+    ("email.send", "cc[]"): "email",
+    ("phone.call", "to"): "phone",
+}
+DATA_DESTINATION_PREFIX = "data:"
+RECIPIENTS_MAX = 500
 
 _ALLOWED_KEYS: dict[str, frozenset[str]] = {
     "agent": frozenset(
@@ -268,6 +278,10 @@ class _Walk:
         self.step_calls: dict[str, tuple[str, dict[str, Any]]] = {}
         self.step_schemas: dict[str, dict[str, Any]] = {}
         self.loop_schemas: dict[str, dict[str, Any]] = {}
+        self.loop_ins: dict[str, Any] = {}
+        self.recipient_steps: dict[str, Any] = {}
+        self.recipient_limits: dict[str, int] = {}
+        self.data_refs: dict[str, str] = {}
         self.conditional_count = 0
         self.conditional_stack: list[int] = []
         self.maybe_absent: dict[str, int] = {}
@@ -794,6 +808,7 @@ class _Walk:
             self.error("use_agent_step", f"{path}.call", f"{tool!r} is an agent step: write an 'agent' step instead")
             return out
         self.used_contracts.add(tool)
+        self.data_refs = {}
         input_value = body.get("input") or {}
         out["input"] = copy.deepcopy(input_value)
         self.check_references(input_value, scope, f"{path}.input")
@@ -847,6 +862,11 @@ class _Walk:
                 "tool.write changes something with a tool the workflow cannot check: approve each call with "
                 "approval: agent(...) or person(...)",
             )
+        if contract.name == data_sources.RECIPIENTS:
+            self.recipient_steps[name] = out["approval"]
+            limit = input_value.get("max")
+            if isinstance(limit, int) and not isinstance(limit, bool):
+                self.recipient_limits[name] = limit
         self.check_sender_contract(contract, input_value, out["approval"], path)
         self.check_person_approval(contract, out["approval"], path)
         if contract.name == contract_registry.APP_JOB_CONTRACT and not (self.definition.get("budget") or {}).get(
@@ -876,7 +896,7 @@ class _Walk:
             else:
                 out["retry"] = {"max_attempts": 1, "backoff_seconds": 0, **body["retry"]}
         if contract.effect == "write":
-            self.write_calls.append((tool, out["input"]))
+            self.write_calls.append((tool, _with_data_destinations(out["input"], self.data_refs)))
         else:
             self.read_contracts.add(tool)
             self.read_sources.append((tool, self.source_input(contract, out["input"])))
@@ -950,8 +970,10 @@ class _Walk:
         return {"from": [*(sent.get("to") or []), *(sent.get("cc") or [])]}
 
     def check_data_read(self, contract, input_value: dict[str, Any], path: str) -> None:
-        if contract.name != data_sources.QUERY:
+        if contract.name not in data_sources.SQL_CONTRACTS:
             return
+        if contract.name == data_sources.RECIPIENTS:
+            self.check_recipients_input(input_value, path)
         sql = input_value.get("sql")
         where = f"{path}.input.sql"
         if not isinstance(sql, str):
@@ -977,6 +999,29 @@ class _Walk:
         arguments = input_value.get("arguments")
         if arguments is not None and not isinstance(arguments, dict):
             self.error("tool_arguments", f"{path}.input.arguments", "arguments is an object of the tool's inputs")
+
+    def check_recipients_input(self, input_value: dict[str, Any], path: str) -> None:
+        for column in ("key", "email", "phone", "name"):
+            value = input_value.get(column)
+            if value is not None and (not isinstance(value, str) or not _COLUMN_NAME.match(value)):
+                self.error(
+                    "recipients_column",
+                    f"{path}.input.{column}",
+                    f"{column!r} names a column of the query: letters, digits and underscores",
+                )
+        if input_value.get("email") is None and input_value.get("phone") is None:
+            self.error(
+                "recipients_column",
+                f"{path}.input",
+                "name the column with the email address (email), the phone number (phone), or both",
+            )
+        limit = input_value.get("max")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= RECIPIENTS_MAX:
+            self.error(
+                "recipients_max",
+                f"{path}.input.max",
+                f"max is the most people one run may contact, a whole number from 1 to {RECIPIENTS_MAX}",
+            )
 
     def check_web_read(self, contract, input_value: dict[str, Any], path: str) -> None:
         if contract.name != web_sources.FETCH:
@@ -1064,7 +1109,10 @@ class _Walk:
                     continue
                 if value.startswith("$"):
                     match = _BINDING_REF.match(value)
-                    if match is None:
+                    data_step = self.data_recipient_step(contract, destination.path, value) if match is None else None
+                    if data_step is not None:
+                        self.data_refs[value] = data_step
+                    elif match is None:
                         self.error(
                             "destination_from_data",
                             where,
@@ -1084,6 +1132,37 @@ class _Walk:
                     self.error("destination_from_data", where, "a destination does not embed references")
                 elif not destination.allow_literal:
                     self.error("destination_not_bound", where, "this destination must be a binding")
+
+    def data_recipient_step(self, contract, field_path: str, value: str) -> str | None:
+        field = _DATA_RECIPIENT_FIELDS.get((contract.name, field_path))
+        match = _LOOP_ITEM_REF.match(value)
+        if field is None or match is None or match.group(2) != field or match.group(1) not in self.loop_vars:
+            return None
+        source = self.loop_ins.get(match.group(1))
+        found = _RECIPIENTS_REF.match(source) if isinstance(source, str) else None
+        if found is None or found.group(1) not in self.recipient_steps:
+            return None
+        return found.group(1)
+
+    def list_approved_by(self, binding: str | None) -> bool:
+        for step in set(self.data_refs.values()):
+            approval = self.recipient_steps.get(step)
+            stages = approval if isinstance(approval, list) else [approval]
+            if binding is None:
+                if not any(isinstance(stage, str) and _PERSON_STAGE.match(stage) for stage in stages):
+                    return False
+            elif f"person($bindings.{binding})" not in stages:
+                return False
+        return bool(self.data_refs)
+
+    def require_message_approval(self, contract, approval: Any, path: str, who: str) -> None:
+        if approval == "none":
+            self.error(
+                "approval_required",
+                f"{path}.approval",
+                f"{contract.name} contacts people taken from data: {who} approves the list once per run, and each "
+                "message still needs at least approval: agent($bindings.<an agent>)",
+            )
 
     def recipient_values(self, input_value: dict[str, Any], key: str) -> list[str]:
         found: list[str] = []
@@ -1135,7 +1214,9 @@ class _Walk:
                         f"{address} is in both {seen[address]!r} and {key!r}",
                     )
                 seen.setdefault(address, key)
-        if contract.requires_person_approval:
+        if contract.requires_person_approval and self.list_approved_by(name):
+            self.require_message_approval(contract, approval, path, f"person($bindings.{name})")
+        elif contract.requires_person_approval:
             stages = approval if isinstance(approval, list) else [approval]
             if f"person($bindings.{name})" not in stages:
                 self.error(
@@ -1146,6 +1227,9 @@ class _Walk:
 
     def check_person_approval(self, contract, approval: Any, path: str) -> None:
         if not contract.requires_person_approval or contract.sender_binding is not None:
+            return
+        if self.list_approved_by(None):
+            self.require_message_approval(contract, approval, path, "a person")
             return
         stages = approval if isinstance(approval, list) else [approval]
         if not any(isinstance(stage, str) and _PERSON_STAGE.match(stage) for stage in stages):
@@ -1239,7 +1323,7 @@ class _Walk:
             self.error("invalid_approval", where, "approval: none cannot be combined with another approval")
         if len(set(modes)) != len(modes):
             self.error("invalid_approval", where, "each approval mode appears once")
-        if contract.effect == "read" and any(m != "none" for m in modes):
+        if contract.effect == "read" and not contract.requires_person_approval and any(m != "none" for m in modes):
             self.error("invalid_approval", where, f"{contract.name} only reads; it needs no approval")
         if not texts:
             return "none"
@@ -1457,15 +1541,21 @@ class _Walk:
         for key in unknown:
             self.error("key_not_allowed", f"{where}.{key}", f"{key!r} is not allowed in a for loop")
         iterations = loop.get("max_iterations")
-        if (
-            not isinstance(iterations, int)
-            or isinstance(iterations, bool)
-            or not 1 <= iterations <= MAX_LOOP_ITERATIONS
-        ):
+        over_recipients = _RECIPIENTS_REF.match(loop.get("in")) if isinstance(loop.get("in"), str) else None
+        recipients_step = over_recipients.group(1) if over_recipients else None
+        ceiling = RECIPIENTS_MAX if recipients_step in self.recipient_steps else MAX_LOOP_ITERATIONS
+        if not isinstance(iterations, int) or isinstance(iterations, bool) or not 1 <= iterations <= ceiling:
             self.error(
                 "loop_unbounded",
                 f"{where}.max_iterations",
-                f"a loop needs max_iterations from 1 to {MAX_LOOP_ITERATIONS}",
+                f"a loop needs max_iterations from 1 to {ceiling}",
+            )
+        elif recipients_step in self.recipient_limits and iterations < self.recipient_limits[recipients_step]:
+            self.error(
+                "loop_shorter_than_list",
+                f"{where}.max_iterations",
+                f"step {recipients_step} may return up to {self.recipient_limits[recipients_step]} people; "
+                "max_iterations must be at least that, or the run fails on a longer list",
             )
         if ("in" in loop) == ("while" in loop):
             self.error("invalid_loop", where, "a loop has exactly one of 'in' (a list) or 'while' (an expression)")
@@ -1503,6 +1593,8 @@ class _Walk:
         entered = variable not in self.loop_vars
         self.loop_vars.add(variable)
         item_schema = self.loop_item_schema(loop.get("in"))
+        previous_in = self.loop_ins.get(variable)
+        self.loop_ins[variable] = loop.get("in")
         previous_schema = self.loop_schemas.pop(variable, None)
         if item_schema is not None:
             self.loop_schemas[variable] = item_schema
@@ -1511,6 +1603,9 @@ class _Walk:
         out_loop["do"] = self.steps(steps, f"{where}.do", inner, control_depth + 1, loop_depth + 1)
         if entered:
             self.loop_vars.discard(variable)
+        self.loop_ins.pop(variable, None)
+        if previous_in is not None:
+            self.loop_ins[variable] = previous_in
         self.loop_schemas.pop(variable, None)
         if previous_schema is not None:
             self.loop_schemas[variable] = previous_schema
@@ -1621,7 +1716,7 @@ def _disclosure(walk: _Walk) -> dict[str, Any]:
         contract = contract_registry.get_contract(tool)
         if contract is None or contract.source_label is None:
             continue
-        if contract.name == data_sources.QUERY:
+        if contract.name in data_sources.SQL_CONTRACTS:
             for entry in data_sources.query_sources(read_input.get("sql")):
                 if entry not in sources:
                     sources.append(entry)
@@ -1668,6 +1763,18 @@ def _disclosure(walk: _Walk) -> dict[str, Any]:
             else:
                 blocked.append(pair)
     return {"acknowledgements_required": required, "blocked": blocked}
+
+
+def _with_data_destinations(value: Any, refs: dict[str, str]) -> Any:
+    if not refs:
+        return value
+    if isinstance(value, dict):
+        return {k: _with_data_destinations(v, refs) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_with_data_destinations(v, refs) for v in value]
+    if isinstance(value, str) and value in refs:
+        return f"{DATA_DESTINATION_PREFIX}{refs[value]}"
+    return value
 
 
 def _min_cron_gap(fields: list[set[int]]) -> int:
