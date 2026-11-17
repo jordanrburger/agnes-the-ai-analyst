@@ -508,7 +508,7 @@ def test_an_export_of_a_page_from_an_unsorted_bundle_imports_with_its_parts(
     assert c.get(f"/api/artifacts/imports/{new}", headers=tok).json()["report"]["parts_not_kept"] == []
 
 
-def test_an_import_that_cannot_keep_a_version_s_parts_lists_it_in_the_report(
+def test_an_import_that_drops_composed_parts_lists_the_version_in_the_report(
     state_backend, seeded_app_both, monkeypatch, store
 ):
     from src.artifacts.composed_publish import ComposedArtifacts
@@ -527,6 +527,21 @@ def test_an_import_that_cannot_keep_a_version_s_parts_lists_it_in_the_report(
     assert not ComposedArtifacts(_service()).is_composed(new, 1)
     report = c.get(f"/api/artifacts/imports/{new}", headers=tok).json()["report"]
     assert report["parts_not_kept"] == [{"version": 1, "original": 1}]
+
+
+def test_an_import_without_parts_storage_lists_every_composed_version_in_the_report(
+    state_backend, seeded_app_both, monkeypatch, store
+):
+    c, tok, aid = _env(state_backend, seeded_app_both, monkeypatch)
+    _knowledge(monkeypatch)
+    archive = _export(c, tok, aid)
+    monkeypatch.setattr("src.artifacts.composed_publish.optional_repo", lambda: None)
+
+    new = _import_now(c, tok, archive)
+
+    report = c.get(f"/api/artifacts/imports/{new}", headers=tok).json()["report"]
+    assert report["parts_not_kept"] == [{"version": 1, "original": 1}]
+    assert _one("SELECT count(*) FROM artifact_version_parts WHERE artifact_id = :a", a=new) == 0
 
 
 def _sql_rows(aid: str) -> list[dict]:
