@@ -34,6 +34,8 @@ _MAINTENANCE_TRACKED_ATTEMPTS = 1024
 _CONTEXT_METADATA_SECONDS = 3.0
 _PAIRING_WAIT_SECONDS = 2.0
 _DEFAULT_BACKGROUND_FRACTION = 0.8
+_MAX_QUESTIONS = 4
+_MAX_QUESTION_OPTIONS = 4
 _SERVERS = ("agnes-foundation", "agnes")
 _ROUTING_TOOL = "request_model_tier"
 _ROUTING_TIERS = {"light": 0, "standard": 1, "heavy": 2}
@@ -86,6 +88,34 @@ def canonical_tool(name: str, server: str | None = None, tool: str | None = None
             if name.startswith(prefix):
                 return canonical_tool("", source, name[len(prefix) :])
     return None
+
+
+def _questions(value: Any) -> list[dict]:
+    if not isinstance(value, list) or not 1 <= len(value) <= _MAX_QUESTIONS:
+        return []
+    questions = []
+    for item in value:
+        if not isinstance(item, dict) or not isinstance(item.get("question"), str) or not item["question"].strip():
+            return []
+        options = item.get("options")
+        if not isinstance(options, list) or not 2 <= len(options) <= _MAX_QUESTION_OPTIONS:
+            return []
+        if not all(isinstance(option, dict) and isinstance(option.get("label"), str) for option in options):
+            return []
+        questions.append(
+            {
+                "question": item["question"],
+                "header": str(item.get("header") or ""),
+                "multiSelect": item.get("multiSelect") is True,
+                "options": [
+                    {"label": option["label"], "description": str(option.get("description") or "")}
+                    for option in options
+                ],
+            }
+        )
+    if len({question["question"] for question in questions}) != len(questions):
+        return []
+    return questions
 
 
 def _wire(value: dict) -> str:
@@ -723,38 +753,39 @@ class CopilotBridge:
 
         return PermissionDecisionReject(feedback="Only explicitly gated tools are authorized")
 
-    async def ask(self, data: dict, context: dict) -> dict:
+    async def ask(self, invocation: Any) -> Any:
+        from copilot import ToolResult
 
-        if (
-            not self.active
-            or self.cancelled
-            or self.closing
-            or self.terminal
-            or self.stop_signal.stop_requested.is_set()
-        ):
-            raise RuntimeError("Turn is not active")
+        from app.chat import runner
+
+        if self.halted():
+            return ToolResult(result_type="denied", text_result_for_llm="Turn is not active")
         if self.action_mode():
-            raise RuntimeError("Questions are unavailable in action mode")
+            return ToolResult(result_type="denied", text_result_for_llm="Questions are unavailable in action mode")
         if self.question_gate is None:
-            raise RuntimeError("Question gate is unavailable")
-        question = str(data.get("question", ""))
-        outcome, answers = await self.question_gate.ask(
-            {
-                "questions": [
-                    {
-                        "question": question,
-                        "header": "Question",
-                        "multiSelect": False,
-                        "options": [{"label": str(choice), "description": ""} for choice in data.get("choices", [])],
-                    }
-                ]
-            }
-        )
-        if outcome != "answered" or not answers:
-            self.stop_signal.request_stop()
-            raise RuntimeError(f"Question {outcome}; no answer was supplied")
-        answer = str(answers.get(question, ""))
-        return {"answer": answer, "wasFreeform": answer not in data.get("choices", [])}
+            return ToolResult(result_type="failure", text_result_for_llm="Questions are unavailable in this session")
+        args = invocation.arguments if isinstance(invocation.arguments, dict) else {}
+        questions = _questions(args.get("questions"))
+        if not questions:
+            return ToolResult(
+                result_type="failure",
+                text_result_for_llm="Provide 1 to 4 questions, each with question text and 2 to 4 labelled options.",
+            )
+        outcome, answers = await self.question_gate.ask({"questions": questions})
+        if outcome == "answered" and answers:
+            pairs = ", ".join(f'"{question}"="{answer}"' for question, answer in answers.items())
+            return ToolResult(
+                text_result_for_llm=(
+                    f"User has answered your questions: {pairs}. You can now continue with the user's answers in mind."
+                )
+            )
+        if outcome == runner.UNATTENDED:
+            message = runner.QUESTION_UNATTENDED_MESSAGE
+        elif outcome == "timeout":
+            message = runner.question_timeout_message(self.question_gate.timeout_seconds)
+        else:
+            message = runner.QUESTION_DISMISSED_MESSAGE
+        return ToolResult(text_result_for_llm=message)
 
     async def steer(self, session: Any, frame: dict) -> None:
         response = {
@@ -1395,6 +1426,53 @@ def _session_options(
             "required": ["command"],
         },
     )
+    ask = Tool(
+        name="ask_user",
+        description=(
+            "Ask the user 1 to 4 questions in one card when you need their decision or missing information to "
+            "continue. Each question has a short header (at most 12 characters), 2 to 4 options with a label and a "
+            "one-line description, and multiSelect true when several options may apply. The user can also type "
+            "their own answer. Put a recommended option first and end its label with (Recommended). If the user "
+            "skips the questions, continue with your best judgment."
+        ),
+        handler=bridge.ask,
+        overrides_built_in_tool=True,
+        skip_permission=True,
+        defer="never",
+        parameters={
+            "type": "object",
+            "properties": {
+                "questions": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": _MAX_QUESTIONS,
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "question": {"type": "string"},
+                            "header": {"type": "string"},
+                            "multiSelect": {"type": "boolean"},
+                            "options": {
+                                "type": "array",
+                                "minItems": 2,
+                                "maxItems": _MAX_QUESTION_OPTIONS,
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "label": {"type": "string"},
+                                        "description": {"type": "string"},
+                                    },
+                                    "required": ["label", "description"],
+                                },
+                            },
+                        },
+                        "required": ["question", "header", "multiSelect", "options"],
+                    },
+                }
+            },
+            "required": ["questions"],
+        },
+    )
     routing_tool = Tool(
         name=_ROUTING_TOOL,
         description=(
@@ -1427,11 +1505,10 @@ def _session_options(
         "on_event": bridge.observe,
         "hooks": {"on_pre_tool_use": bridge.pre_tool},
         "on_permission_request": bridge.permission,
-        "on_user_input_request": None if action_mode else bridge.ask,
-        "tools": [] if action_mode else [bash],
+        "tools": [] if action_mode else [bash, ask],
         "available_tools": ["mcp:*"]
         if action_mode
-        else ["custom:bash", "builtin:ask_user", "builtin:skill", "builtin:tool_search_tool", "mcp:*"],
+        else ["custom:bash", "custom:ask_user", "builtin:skill", "builtin:tool_search_tool", "mcp:*"],
         "mcp_servers": servers,
         "working_directory": str(workdir),
         "memory": {"enabled": False},
@@ -1484,7 +1561,7 @@ def _session_options(
             raise RuntimeError("The foundation relay configuration must be refreshed")
         bridge.lazy_tools.base_tools = list(options["tools"])
         options["tools"] = bridge.lazy_tools.definitions()
-        options["available_tools"] = ["custom:*", "builtin:ask_user"] + (["builtin:skill"])
+        options["available_tools"] = ["custom:*", "builtin:skill"]
         options["mcp_servers"] = {}
         options["tool_search"] = {"enabled": False}
     prompt = [
