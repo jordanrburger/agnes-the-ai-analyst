@@ -1,3 +1,4 @@
+import { useRouter } from '@tanstack/react-router'
 import { AppLink } from '../../patterns/AppLink'
 import { Button, ButtonInline, DropdownMenu, TooltipProvider } from '@keboola/design'
 import { toast } from '../../patterns/toast'
@@ -32,6 +33,7 @@ import {
   LoadMore,
   LoadMoreOnScroll,
   ViewBar,
+  type OverflowMenuItem,
 } from '../../patterns'
 import { appliedCount, applyFacets, type FacetSelection } from '../../patterns/facets'
 import {
@@ -71,6 +73,7 @@ import {
   ArtifactDisplayMenu,
   GROUP_LABELS,
   groupRows,
+  spaceGroups,
   isDefaultDisplay,
   useLayout,
   shows,
@@ -178,6 +181,7 @@ import {
   type Place,
 } from './state'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
+import './ArtifactsPage.css'
 
 const NARROW_QUERY = '(max-width: 760px)'
 const COMPACT_TABLE_MAX = 1100
@@ -770,6 +774,17 @@ export function ArtifactsFiltersPage({
   }
   askReady.current = (text) =>
     lookNext && looksLikeAsk(text) && understood(parseAsk(text, ask.vocabulary))
+  const toolbarRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const onScroll = () => {
+      const bar = toolbarRef.current
+      if (!bar) return
+      bar.toggleAttribute('data-stuck', bar.getBoundingClientRect().top <= 0.5)
+    }
+    window.addEventListener('scroll', onScroll, { capture: true, passive: true })
+    return () => window.removeEventListener('scroll', onScroll, { capture: true })
+  }, [])
+  const router = useRouter({ warn: false }) as ReturnType<typeof useRouter> | undefined
   const askState = useAskSearch(askDraft ?? search.q, ask, () => setAskDraft(null))
   const rows = applyFacets(baseRows, facets, selection)
   for (const row of baseRows) {
@@ -1362,7 +1377,7 @@ export function ArtifactsFiltersPage({
         : {
             title: 'Nothing sent to you yet',
             message:
-              'When someone shares an artifact with you or your groups, it lands here. Artifacts everyone can open are in All I can see.',
+              'When someone shares an artifact with you or your groups, it lands here. Artifacts everyone can open are in All.',
             action: seeAll,
           }
     if (place === 'mine')
@@ -1626,14 +1641,16 @@ export function ArtifactsFiltersPage({
           }
         }}
         footer={footer}
-        groups={groupRows(
-          drawn,
-          display.group,
-          me,
-          [...selectedTags, ...tags.map((t) => t.tag)],
-          undefined,
-          lookNext,
-        )}
+        groups={
+          groupRows(
+            drawn,
+            display.group,
+            me,
+            [...selectedTags, ...tags.map((t) => t.tag)],
+            undefined,
+            lookNext,
+          ) ?? (lookNext ? spaceGroups(drawn) : undefined)
+        }
       />
     )
   }
@@ -1698,7 +1715,13 @@ export function ArtifactsFiltersPage({
     <ArtifactViewTabs
       places={tabPlaces}
       counts={placeCounts}
-      utilities={isRecent ? [] : ['systems', 'trash']}
+      utilities={
+        isRecent
+          ? []
+          : lookNext
+            ? (['systems', 'trash'] as const).filter((target) => target === place)
+            : ['systems', 'trash']
+      }
       activePlace={place}
       activeViewId={activeView?.id ?? null}
       views={savedViews.views}
@@ -1751,6 +1774,31 @@ export function ArtifactsFiltersPage({
     />
   )
   const ShownViewBar = lookNext ? ViewBar : ClassicViewBar
+  const headerSearch =
+    lookNext && !isLibrary && !isRecent && !nothingAtAll && !editor ? (
+      <AskSearchField ready={askState.ready} onKeyDownCapture={askState.onKeyDownCapture}>
+        <div className="fbar__search page-search" role="search">
+          <SearchBox
+            q={search.q}
+            label="Search artifacts"
+            placeholder={narrow ? 'Search' : 'Ask or search'}
+            inputRef={searchRef}
+            onCommit={commitSearch}
+          />
+        </div>
+      </AskSearchField>
+    ) : null
+  const headerMenu: OverflowMenuItem[] = [
+    { label: 'My watches', onSelect: () => router?.history.push(WATCHES_PATH) },
+    {
+      label: PLACE_TITLES.systems,
+      onSelect: () => leaveDraft(() => onSearch(placeSearch('systems'))),
+    },
+    {
+      label: PLACE_TITLES.trash,
+      onSelect: () => leaveDraft(() => onSearch(placeSearch('trash'))),
+    },
+  ]
   const viewActions = {
     open: !isLibrary && !isRecent && place !== 'trash' && viewChanged && !editor,
     onSaveAs: () => setEditor({ mode: 'create' }),
@@ -2260,22 +2308,27 @@ export function ArtifactsFiltersPage({
                 )
               }
               subtitle={
-                <span
-                  className="tw:line-clamp-2"
-                  title={activeView?.description}
-                  style={{ overflowWrap: 'anywhere' }}
-                >
-                  {spaceTitle ? 'Artifacts in this space you can open.' : placeLede}
-                </span>
+                headerSearch && !activeView?.description && !spaceTitle ? undefined : (
+                  <span
+                    className="tw:line-clamp-2"
+                    title={activeView?.description}
+                    style={{ overflowWrap: 'anywhere' }}
+                  >
+                    {spaceTitle ? 'Artifacts in this space you can open.' : placeLede}
+                  </span>
+                )
               }
-              secondaryAction={headerSecondary}
+              secondaryAction={headerSearch ?? headerSecondary}
               primaryAction={headerPrimary}
+              menu={headerSearch ? headerMenu : undefined}
+              menuLabel="More artifact places"
             />
             {lookNext ? (
               <>
                 {!editor ? null : viewTabs}
                 {!editor && (
                   <div
+                    ref={toolbarRef}
                     className="fbar fbar--ranked"
                     role="group"
                     aria-label={
@@ -2310,7 +2363,16 @@ export function ArtifactsFiltersPage({
                       </>
                     ) : isRecent ? (
                       recent.toolbar
-                    ) : nothingAtAll ? null : (
+                    ) : nothingAtAll ? null : headerSearch ? (
+                      <>
+                        <span className="fbar__grow" aria-hidden />
+                        {instanceSettings?.web_editor && (
+                          <WorkingCopiesSection client={client} compact />
+                        )}
+                        {filterButton()}
+                        {displayMenu(true)}
+                      </>
+                    ) : (
                       <>
                         <AskSearchField
                           ready={askState.ready}
@@ -2379,7 +2441,7 @@ export function ArtifactsFiltersPage({
                 )}
               </>
             )}
-            {!isLibrary && !isRecent && instanceSettings?.web_editor && (
+            {!lookNext && !isLibrary && !isRecent && instanceSettings?.web_editor && (
               <WorkingCopiesSection client={client} />
             )}
             {isLibrary && (

@@ -196,10 +196,10 @@ describe('ArtifactsFiltersPage', () => {
     expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument()
   }, 20_000)
 
-  it('opens on All I can see as one list, sorted by last edited, with a status only where it says something', async () => {
+  it('opens on All as one list, sorted by last edited, with a status only where it says something', async () => {
     mount()
     await screen.findByText('Rough notes')
-    expect(activeView()).toHaveTextContent('All I can see')
+    expect(activeView()).toHaveTextContent(/^All(?! on)/)
     const query = listRequests().find((p) => p.get('view') === 'all' && p.get('limit') === '200')
     expect(query?.get('sort')).toBe('updated')
     expect(query?.get('status')).toBeNull()
@@ -280,8 +280,8 @@ describe('ArtifactsFiltersPage', () => {
   it('restores the view and filters from the URL, including old live=1 and status links', async () => {
     const { history } = mount({}, '/artifacts?view=mine&agent=Research%20agent&live=1')
     await screen.findByText('Pricing sketch')
-    expect(activeView()).toHaveTextContent('My work')
-    expect(screen.getByRole('link', { name: /^My work/ })).toHaveAttribute('aria-current', 'page')
+    expect(activeView()).toHaveTextContent('Mine')
+    expect(screen.getByRole('link', { name: /^Mine/ })).toHaveAttribute('aria-current', 'page')
     expect(screen.queryByText('Rough notes')).not.toBeInTheDocument()
     expect(
       screen.getByRole('button', {
@@ -392,7 +392,7 @@ describe('ArtifactsFiltersPage', () => {
     expect(await screen.findByText('Budget')).toBeInTheDocument()
   }, 20_000)
 
-  it('Sent to me keeps what was sent to you or your groups', async () => {
+  it('Shared with me keeps what was sent to you or your groups', async () => {
     const shared = [
       artifact('s1', 'Team plan', 'draft', {
         access_label: 'selected',
@@ -416,7 +416,7 @@ describe('ArtifactsFiltersPage', () => {
     expect(screen.getByText('Pricing for you')).toBeInTheDocument()
     expect(screen.queryByText('Company handbook')).not.toBeInTheDocument()
     expect(screen.queryByText('Finance only')).not.toBeInTheDocument()
-    expect(activeView()).toHaveTextContent('Sent to me')
+    expect(activeView()).toHaveTextContent('Shared with me')
     expect(listRequests().some((p) => p.get('view') === 'shared' && p.get('limit') === '200')).toBe(
       true,
     )
@@ -441,7 +441,7 @@ describe('ArtifactsFiltersPage', () => {
     await waitFor(() => expect(history.location.search).toContain('watching=true'))
     history.back()
     await waitFor(() => expect(history.location.search).toBe(''))
-    expect(activeView()).toHaveTextContent('All I can see')
+    expect(activeView()).toHaveTextContent(/^All(?! on)/)
   })
 
   it('Design systems open inside the page, and a new one is created from a side panel', async () => {
@@ -799,7 +799,7 @@ describe('ArtifactsFiltersPage', () => {
     expect(window.localStorage.getItem('agnes.artifacts-filters.layout')).toBe('list')
     await user.keyboard('{Escape}')
     expect(screen.queryByRole('button', { name: 'Save as view' })).not.toBeInTheDocument()
-    await user.click(screen.getByRole('link', { name: /^My work/ }))
+    await user.click(screen.getByRole('link', { name: /^Mine/ }))
     await waitFor(() => expect(history.location.search).toContain('view=mine'))
     expect(document.querySelectorAll('.index-card')).toHaveLength(0)
   })
@@ -1231,7 +1231,8 @@ describe('ArtifactsFiltersPage', () => {
         }),
     })
     await screen.findByText('Rough notes')
-    await user.click(screen.getByRole('link', { name: /^Systems/ }))
+    await user.click(screen.getByRole('button', { name: 'More artifact places' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Systems' }))
     await waitFor(() => expect(history.location.search).toContain('view=systems'))
     const report = await screen.findByRole('link', { name: 'Data report' })
     expect(
@@ -1417,7 +1418,7 @@ describe('ArtifactsFiltersPage', () => {
   it('offers All on instance only to admins, and falls back for everyone else', async () => {
     mount({}, '/artifacts?view=instance')
     await screen.findByText('Rough notes')
-    expect(activeView()).toHaveTextContent('All I can see')
+    expect(activeView()).toHaveTextContent(/^All(?! on)/)
     expect(screen.queryByRole('link', { name: /All on instance/ })).not.toBeInTheDocument()
     cleanup()
     mount({}, '/artifacts', true)
@@ -1515,7 +1516,7 @@ describe('ArtifactsFiltersPage', () => {
     const { history } = mount({}, '/artifacts?topic=pricing')
     await screen.findByText('Rough notes')
     const tabs = screen.getByRole('navigation', { name: 'Views' })
-    expect(within(tabs).getByRole('link', { name: /^All I can see/ })).toHaveAttribute(
+    expect(within(tabs).getByRole('link', { name: /^All(?! on)/ })).toHaveAttribute(
       'aria-current',
       'page',
     )
@@ -1576,7 +1577,7 @@ describe('ArtifactsFiltersPage', () => {
     expect(
       within(tabs).getByRole('img', { name: 'Pricing has unsaved changes' }),
     ).toBeInTheDocument()
-    await user.click(within(tabs).getByRole('link', { name: /^My work/ }))
+    await user.click(within(tabs).getByRole('link', { name: /^Mine/ }))
     await waitFor(() => expect(history.location.search).toBe('?view=mine'))
     expect(
       within(tabs).getByRole('img', { name: 'Pricing has unsaved changes' }),
@@ -1670,7 +1671,7 @@ describe('ArtifactsFiltersPage', () => {
     expect(await screen.findByRole('button', { name: 'Save view' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Reset' }))
     await waitFor(() => expect(history.location.search).toContain('topic=pricing'))
-    await user.click(within(tabs).getByRole('link', { name: /^All I can see/ }))
+    await user.click(within(tabs).getByRole('link', { name: /^All(?! on)/ }))
     await waitFor(() => expect(history.location.search).toBe(''))
     await user.click(within(tabs).getByRole('link', { name: 'Pricing work' }))
     await waitFor(() => expect(history.location.search).toContain('topic=pricing'))

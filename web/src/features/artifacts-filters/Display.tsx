@@ -336,6 +336,16 @@ export function groupRows(
     }))
 }
 
+export function spaceGroups(rows: readonly ArtifactRowData[]): RowGroup[] | undefined {
+  const spaces = rows.filter((row) => row.is_space)
+  const artifacts = rows.filter((row) => !row.is_space)
+  if (spaces.length === 0 || artifacts.length === 0) return undefined
+  return [
+    { key: 'kind:spaces', label: 'Spaces', rows: spaces },
+    { key: 'kind:artifacts', label: 'Artifacts', rows: artifacts },
+  ]
+}
+
 function sortsFor(search: FiltersSearch): Sort[] {
   return search.q
     ? ['relevance', 'updated', 'created', 'title', 'opens']
