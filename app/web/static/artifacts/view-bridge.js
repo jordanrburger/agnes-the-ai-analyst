@@ -264,6 +264,15 @@
     post(request);
   }, true);
 
+  function designFallback() {
+    var flag = attempt(function () {
+      return window.getComputedStyle(document.documentElement).getPropertyValue("--agnes-design-fallback");
+    });
+    if (flag && String(flag).trim()) { post({ type: "pub-design-fallback" }); }
+  }
+  if (document.readyState === "complete") { window.setTimeout(designFallback, 0); }
+  else { window.addEventListener("load", function () { window.setTimeout(designFallback, 0); }); }
+
   post({
     type: "pub-bridge",
     data: !!(window.Agnes && typeof window.Agnes.refresh === "function"),

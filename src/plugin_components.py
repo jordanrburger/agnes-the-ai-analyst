@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from src.store_guardrails._frontmatter import match_frontmatter, parse_frontmatter
+from src.frontmatter import match_frontmatter, parse_frontmatter
 
 logger = logging.getLogger(__name__)
 
@@ -47,11 +47,11 @@ def plugin_command_files(plugin_dir: Path) -> list[Path]:
     return sorted(commands_dir.rglob("*.md"))
 
 
-def plugin_agent_names(plugin_dir: Path, *, unreadable: list[Path] | None = None) -> list[str]:
+def plugin_agent_entries(plugin_dir: Path, *, unreadable: list[Path] | None = None) -> list[tuple[str, Path]]:
     agents_dir = plugin_dir / "agents"
     if not agents_dir.is_dir():
         return []
-    names: list[str] = []
+    entries: list[tuple[str, Path]] = []
     for md in sorted(agents_dir.rglob("*.md")):
         try:
             fm = parse_frontmatter(md.read_text(encoding="utf-8", errors="replace"))
@@ -60,5 +60,9 @@ def plugin_agent_names(plugin_dir: Path, *, unreadable: list[Path] | None = None
             if unreadable is not None:
                 unreadable.append(md)
             continue
-        names.append((fm.get("name") or "").strip() or md.stem)
-    return names
+        entries.append(((fm.get("name") or "").strip() or md.stem, md))
+    return entries
+
+
+def plugin_agent_names(plugin_dir: Path, *, unreadable: list[Path] | None = None) -> list[str]:
+    return [name for name, _md in plugin_agent_entries(plugin_dir, unreadable=unreadable)]

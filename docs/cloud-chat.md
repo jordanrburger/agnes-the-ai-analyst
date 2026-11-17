@@ -567,7 +567,8 @@ keeps the composer's slash menu honest.
 
 **On the Copilot engine** (`chat.provider: docker`, `chat.harness: copilot`) the
 same tree is written into the workspace, but no Claude Code plugin is installed:
-`marketplace_delivery()` answers `skills`, and the plugins' skills and MCP servers load.
+`marketplace_delivery()` answers `skills`, and the plugins' skills, slash
+commands, agents and MCP servers are what reach the session.
 `app/chat/copilot_runtime._session_context_files` hands every directory in
 `.claude/agnes-marketplace/plugins/` that holds a `SKILL.md` to the Copilot SDK
 as an explicit skill root, ahead of the bundled `.claude/skills`, so a skill
@@ -581,13 +582,14 @@ rule picks the winner for both sides (`marketplace_skill_winners` in
 plugin in the marketplace resolver's order), and the export drops every other
 copy's `SKILL.md`, so the skill the menu describes is the one the session runs. Nothing resolves `${CLAUDE_PLUGIN_ROOT}` there, so each exported
 `SKILL.md` has it rewritten to its plugin's path relative to the workspace, plus
-a line naming that root. Per kind:
+a line naming that root. Agents load as subagents (see *Subagents on Copilot*
+below). Per kind:
 
 | Component | On Copilot | Why |
 |---|---|---|
 | skill | loaded, `/<name>` | `skill_directories` takes discovery-only roots with no filesystem grant; the skill runs through the same bash tool and approvals as every turn |
-| slash command | not loaded, not in the menu | the SDK has no Claude Code command format to load them from |
-| agent | not loaded | the session exposes no sub-agent tool to dispatch one with |
+| slash command | expanded by Agnes, `/<plugin>:<command>` | the SDK has no loader for Claude Code commands, so the server expands the command itself (below) |
+| agent | loaded, `<plugin>:<agent>` | Agnes builds each `custom_agents` entry itself from the plugin's `agents/*.md`; the subagent's tool calls pass the same pre-tool policy and approvals as the main agent's |
 | hook | `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `UserPromptSubmit`, `SessionStart` run; other events are not loaded | Agnes runs them from its own SDK hook handlers, never through the SDK's file hooks (see *Plugin hooks on Copilot* below) |
 | MCP server | loaded, `plugin_<plugin>_<server>` | Agnes reads each shipped plugin's servers itself (below) and adds them to the session's `mcp_servers`, never through the SDK's `plugin_directories`, which would start them outside that list and the MCP gate |
 
@@ -661,11 +663,110 @@ approves a call that the gate refuses or asks about, and a call needing approval
 still raises the card. `updatedInput` from a hook is ignored on Copilot: the
 card must show the call that runs. Action-mode sessions load no plugin hooks.
 
+**Slash commands on Copilot.** The composer offers a plugin's command under the
+same token as on `claude-code`, `/<plugin>:<command>`. When the person's own
+words start with that token, the server replaces them, before the message
+reaches the sandbox, with the command's body. Blocks the server puts ahead of
+those words (attached artifacts, a selection from a document, an item from the
+person's day, a reply to a scheduled run) are recognised by their own parsers
+and kept in front of the body unchanged. The body has its frontmatter removed,
+`${CLAUDE_PLUGIN_ROOT}` rewritten to the plugin's path in the workspace, and
+the arguments substituted the way Claude Code 2.1.286 (the sandbox's CLI)
+does, checked against that CLI rather than its docs (`app/chat/plugin_commands.py`):
+
+- `$ARGUMENTS` is everything after the token;
+- `$0`, `$1`, … and `$ARGUMENTS[0]`, … are the arguments split with shell
+  quoting, counted from 0; one past the last argument stays as written;
+  unbalanced quotes make the whole text one argument;
+- a body with none of these gets `ARGUMENTS: <text>` appended;
+- substitution is one pass, so a `$1` inside the person's own text stays text.
+
+The chat history keeps the message as the person typed it. The command runs
+for the identity the session's plugins were delivered for (a co-session or an
+agent session narrows it) and only when the session's marketplace is current,
+so the menu, the delivered tree and the expansion name the same commands. The
+token, a winning skill of the same name and two plugins shipping one token
+follow one rule, `marketplace_command_winners` in
+`app/chat/skills_catalog.py`: a skill wins over a command (as in Claude Code),
+otherwise the last plugin in the marketplace resolver's order. A command file
+that is a symlink or resolves outside its plugin is neither offered nor read.
+Frontmatter that changes the run is not applied: `allowed-tools` pre-approves
+tools in Claude Code, which would widen what Agnes's approval gate allows, so
+every tool call a command causes goes through the same gate as any other turn;
+`model` is ignored because the model is Agnes's routing decision. A
+``!`command` `` or `@file` line in the body reaches the model as text, which
+it can act on with its own tools, through the same gate.
+
 When the server writes the tree for a Copilot chat it logs a warning for each
 plugin that ships one of the kinds that do not load (for hooks, the events
 Copilot does not run), and the `chat.harness` hint in `/admin/server-config`
 says the same. The runner still warms up each skill's
 `requirements.txt` from the shipped manifest.
+
+#### Subagents on Copilot
+
+The main agent hands work to a subagent with the SDK's built-in `task` tool,
+which Agnes reports as `Task`, so the web chat shows it as *Delegating to a
+subagent* exactly as on the Claude harness, with `subagent_type`,
+`description` and `prompt` as its arguments. The subagent's own tool calls
+arrive as ordinary `tool_call`/`tool_result` frames.
+
+- **Which subagents.** The SDK's `general-purpose` and `explore` agents, and
+  every agent the person's plugins ship. Its other built-in agents (`task`,
+  `code-review`, `research`, `security-review`) are excluded through
+  `excluded_builtin_agents`, and `agent_directories` stays empty: the SDK
+  never scans a folder for agents. `CopilotBridge.subagent_refusal` refuses a
+  `task` call naming any other agent type.
+- **Plugin agents.** `copilot_runtime._marketplace_agent_files` reads
+  `plugins/*/agents/**/*.md` from the exported tree. The name is
+  `<plugin>:<agent>`, the token the Claude harness uses (the plugin's name in
+  the tree's `marketplace.json`, then the frontmatter `name` or else the file
+  stem). When two
+  agents share that name, `marketplace_agent_winners` in
+  `app/chat/skills_catalog.py` applies the skills' rule (the last plugin in the
+  resolver's order wins) and the export drops the other file. The body is the
+  prompt, with `${CLAUDE_PLUGIN_ROOT}` rewritten to the plugin's path. At most
+  64 agents and 100,000 characters per prompt; a symlinked file or an agent
+  with no body is skipped.
+- **Frontmatter.** `description` is what the main agent reads to choose.
+  `tools` follows Claude Code: absent or containing `*` inherits the
+  session's tools; present but empty (`tools:`, `tools: []`) means no tools;
+  otherwise `Bash`, `Read`, `AskUserQuestion`, `Skill`, `ToolSearch` and
+  `mcp__<server>__<tool>` of a server the session already has (a plugin's
+  own servers included, as `mcp__plugin_<plugin>_<server>__<tool>`) map to
+  their Copilot names and anything else is dropped. The SDK intersects the list
+  with the session's `available_tools` (verified: listing a built-in the
+  session does not offer does not grant it), so `tools` only narrows.
+  `disallowedTools` removes exactly the named tools, matched the way Claude
+  Code matches them: a tool name (`Bash(rm *)` removes `Bash`),
+  `mcp__<server>__<tool>`, a whole server as `mcp__<server>` or
+  `mcp__<server>__*`, and every MCP tool as `mcp__*`. It is enforced in
+  `CopilotBridge.pre_tool` by the call's `agentType`, so it also covers the
+  inherited MCP tools the SDK's `tools` list cannot name: a native tool is
+  checked before execution, an MCP tool against the server and tool of the
+  execution it is paired with (the identity the approval gate uses, since a
+  flattened name such as `agnes-foundation-catalog` can be read as two
+  servers); a subagent call without a known `agentType` is refused. `model` is not applied: every
+  subagent runs on the turn's model and effort, because the model relay
+  rejects a request for any other model and fails the turn. A `task` call
+  asking for another `model`, `reasoning_effort` or `context_tier`, or for
+  `mode: background`, is refused before it starts.
+- **Same rules as the main agent.** Each tool call a subagent makes reaches
+  `on_pre_tool_use` (`CopilotBridge.pre_tool`) carrying `agentId` and
+  `parentAgentId`, so it is counted against the turn's tool-call budget,
+  paired with its execution and checked by the approval gate like the main
+  agent's; its shell commands run through the same `bash` handler. A subagent
+  cannot start another subagent: `task` from a subagent is refused. Its model
+  requests reach the same relay with `parent_agent_id` set and count toward
+  the turn's model-call limit; with tier routing on, only a direct child of
+  the session is let through.
+- **Usage and Stop.** The subagent's `assistant.usage` events count toward
+  the turn, and its completions go through the same broker, so turn usage and
+  cost include it. Stop aborts the session; the SDK ends a running subagent
+  with it (`subagent.completed` with `cancelled: true`), and unfinished steps
+  get the usual interrupted result.
+- **Not offered** in action mode or in the lightweight conversation, which
+  delegates through background runs instead.
 
 Three notes on the flattened shape:
 
