@@ -74,8 +74,15 @@ def export_marketplace_tree(
     dest: Path,
     *,
     plugins: list[dict] | None = None,
+    render_skill_plugin_root: bool = False,
 ) -> list[str]:
     """Write the caller's filtered marketplace under ``dest``; return plugin names.
+
+    ``render_skill_plugin_root`` is for a session that loads the tree's skills
+    without installing the plugins (the Copilot harness): nothing there resolves
+    ``${CLAUDE_PLUGIN_ROOT}``, so each ``SKILL.md`` gets it rewritten to its
+    plugin's path relative to the workspace root, plus a line naming that root,
+    the same rendering the flattened kai-agent shape applies.
 
     The returned names are ``manifest_name`` values — the plugin identity Claude
     Code uses, so a caller can build the ``<name>@agnes`` refs
@@ -121,6 +128,8 @@ def export_marketplace_tree(
             logger.warning("marketplace payload: refusing out-of-tree member %r", arcname)
             continue
         target.parent.mkdir(parents=True, exist_ok=True)
+        if render_skill_plugin_root:
+            payload = _skill_with_plugin_root(arcname, payload)
         target.write_bytes(payload)
         if executable:
             target.chmod(0o755)
@@ -129,6 +138,41 @@ def export_marketplace_tree(
         shutil.rmtree(dest, ignore_errors=True)
     staging.replace(dest)
     return [p["manifest_name"] for p in plugins]
+
+
+def skills_only_unloaded_components(tree: Path) -> dict[str, list[str]]:
+    """``{plugin directory: [component kinds]}`` for what a skills-only session
+    leaves out of the tree ``export_marketplace_tree`` wrote.
+
+    The Copilot harness loads a plugin's skills and nothing else, so a plugin
+    that also ships slash commands, agents, hooks or MCP servers loses them
+    there; this names them so the operator is told instead of finding out from
+    a user.
+    """
+    plugins = tree / "plugins"
+    if not plugins.is_dir():
+        return {}
+    out: dict[str, list[str]] = {}
+    for plugin_dir in sorted(path for path in plugins.iterdir() if path.is_dir() and not path.is_symlink()):
+        try:
+            manifest = json.loads((plugin_dir / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            manifest = {}
+        if not isinstance(manifest, dict):
+            manifest = {}
+        kinds = [
+            kind
+            for kind, present in (
+                ("slash commands", "commands" in manifest or any((plugin_dir / "commands").glob("**/*.md"))),
+                ("agents", "agents" in manifest or any((plugin_dir / "agents").glob("**/*.md"))),
+                ("hooks", "hooks" in manifest or (plugin_dir / "hooks" / "hooks.json").is_file()),
+                ("MCP servers", "mcpServers" in manifest or (plugin_dir / ".mcp.json").is_file()),
+            )
+            if present
+        ]
+        if kinds:
+            out[plugin_dir.name] = kinds
+    return out
 
 
 def _within(path: Path, base: Path) -> bool:
@@ -494,9 +538,9 @@ def materialize_plugin_roots(
 
     rendered: dict[str, bytes] = {}
     for arcname, (source, root_path) in winners.items():
-        payload = _rendered_markdown(arcname, source, root_path)
-        if payload is not None:
-            rendered[arcname] = payload
+        markdown = _rendered_markdown(arcname, source, root_path)
+        if markdown is not None:
+            rendered[arcname] = markdown
 
     return PluginRoots(
         members=members,
@@ -515,6 +559,19 @@ def plugin_path_hooks(executable_dirs: Iterable[str]) -> dict:
         f'printf \'export PATH="$PATH:%s"\\n\' {" ".join(targets)} >> "$CLAUDE_ENV_FILE"; true'
     )
     return {"SessionStart": [{"hooks": [{"type": "command", "command": command}]}]}
+
+
+def _skill_with_plugin_root(arcname: str, payload: bytes) -> bytes:
+    parts = arcname.split("/")
+    if len(parts) < 3 or parts[0] != "plugins" or parts[-1] != "SKILL.md":
+        return payload
+    try:
+        text = payload.decode("utf-8")
+    except UnicodeDecodeError:
+        return payload
+    root_path = f"{MARKETPLACE_TREE_SUBDIR}/plugins/{parts[1]}"
+    resolved = text.replace(PLUGIN_ROOT_TOKEN, root_path).rstrip("\n") + _PLUGIN_ROOT_NOTE.format(root=root_path)
+    return resolved.encode("utf-8")
 
 
 def _is_contained_arcname(name: str) -> bool:

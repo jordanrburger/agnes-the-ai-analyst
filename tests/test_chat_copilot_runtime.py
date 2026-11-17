@@ -467,6 +467,26 @@ def test_copilot_lazy_foundation_options_preserve_other_modes(tmp_path, monkeypa
         assert [tool.name for tool in options["tools"]] == ([] if mode == "action" else ["bash"])
 
 
+def test_copilot_session_loads_each_marketplace_skill_before_the_bundled_ones(tmp_path, monkeypatch):
+    from app.chat.copilot_runtime import _session_options
+
+    monkeypatch.setenv("AGNES_SERVER", "http://127.0.0.1:8765/agnes-api")
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:8765/anthropic")
+    monkeypatch.setenv("AGNES_ACTION_MODE", "0")
+    plugins = tmp_path / ".claude" / "agnes-marketplace" / "plugins"
+    skill_dirs = [plugins / "solo", plugins / "solo" / "skills" / "inner", plugins / "kbl" / ".hidden" / "probe"]
+    for directory in [*skill_dirs, tmp_path / ".claude" / "skills" / "bundled"]:
+        directory.mkdir(parents=True)
+        (directory / "SKILL.md").write_text(f"---\nname: {directory.name}\ndescription: d\n---\nBody\n")
+    bridge = CopilotBridge(lambda frame: None, tmp_path, None, None, TurnStopSignal(), 3)
+
+    options, _ = _session_options(bridge, tmp_path, ("claude-haiku-5-5", "low"), include_restore=False, context="c")
+
+    assert options["skill_directories"] == [str(path) for path in sorted(skill_dirs)] + [
+        str(tmp_path / ".claude" / "skills")
+    ]
+
+
 @pytest.mark.anyio
 @pytest.mark.parametrize("idle_first", [True, False])
 @pytest.mark.parametrize("success", [True, False])

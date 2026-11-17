@@ -535,7 +535,36 @@ verified against the CLI's init handshake, not assumed:
 | MCP server | `plugin:kbl:probe-mcp` | `probe-mcp` |
 
 `GET /api/chat/skills` reports the token for the running provider, which is what
-keeps the composer's slash menu honest. Three notes on the flattened shape:
+keeps the composer's slash menu honest.
+
+**On the Copilot engine** (`chat.provider: docker`, `chat.harness: copilot`) the
+same tree is written into the workspace, but no Claude Code plugin is installed:
+`marketplace_delivery()` answers `skills`, and only the plugins' skills load.
+`app/chat/copilot_runtime._session_context_files` hands every directory in
+`.claude/agnes-marketplace/plugins/` that holds a `SKILL.md` to the Copilot SDK
+as an explicit skill root, ahead of the bundled `.claude/skills`, so a skill
+keeps its bare name and a marketplace skill wins a name clash, as in the menu.
+An explicit root per skill, not the `plugins/` folder, because the SDK's own
+scan stops at the first `SKILL.md` on a path and skips hidden folders; and a
+`SKILL.md` with no frontmatter block is not loaded at all, so the menu leaves
+those out too. Nothing resolves `${CLAUDE_PLUGIN_ROOT}` there, so each exported
+`SKILL.md` has it rewritten to its plugin's path relative to the workspace, plus
+a line naming that root. The other component kinds are refused, per kind:
+
+| Component | On Copilot | Why |
+|---|---|---|
+| skill | loaded, `/<name>` | `skill_directories` takes discovery-only roots with no filesystem grant; the skill runs through the same bash tool and approvals as every turn |
+| slash command | not loaded, not in the menu | the SDK has no Claude Code command format to load them from |
+| agent | not loaded | the session exposes no sub-agent tool to dispatch one with |
+| hook | not loaded | the SDK's hook format and events differ from `hooks/hooks.json`, and a plugin hook beside Agnes's own pre-tool policy callback is a policy change of its own |
+| MCP server | not loaded | the fast conversation path replaces every MCP server with the lazy foundation tools; and loading a plugin through the SDK's plugin channel starts its stdio servers itself, outside Agnes's configured server list |
+
+When the server writes the tree for a Copilot chat it logs a warning for each
+plugin that ships one of the refused kinds, and the `chat.harness` hint in
+`/admin/server-config` says the same. The runner still warms up each skill's
+`requirements.txt` from the shipped manifest.
+
+Three notes on the flattened shape:
 
 - **Hooks are added, never replaced.** Each plugin's `hooks/hooks.json` is
   merged into the workspace template's `.claude/settings.json` per event: the

@@ -2786,8 +2786,8 @@ async def lifespan(app):
                 def _export_marketplace(identity: object, dest: Path) -> "list[str]":
                     import shutil
 
-                    from app.chat.marketplace_payload import export_marketplace_tree
-                    from app.chat.skills_catalog import DELIVERY_NONE, marketplace_delivery
+                    from app.chat.marketplace_payload import export_marketplace_tree, skills_only_unloaded_components
+                    from app.chat.skills_catalog import DELIVERY_NONE, DELIVERY_SKILLS, marketplace_delivery
                     from src.db import get_system_db
                     from src.repositories import use_pg, users_repo
 
@@ -2801,12 +2801,22 @@ async def lifespan(app):
                     if user is None:
                         shutil.rmtree(dest, ignore_errors=True)
                         return []
+                    skills_only = marketplace_delivery(app.state.chat_config) == DELIVERY_SKILLS
                     conn = None if use_pg() else get_system_db()
                     try:
-                        return export_marketplace_tree(conn, user, dest)
+                        names = export_marketplace_tree(conn, user, dest, render_skill_plugin_root=skills_only)
                     finally:
                         if conn is not None:
                             conn.close()
+                    if skills_only:
+                        for plugin, kinds in skills_only_unloaded_components(dest).items():
+                            logger.warning(
+                                "marketplace plugin %s ships %s, which chat.harness copilot does not load; "
+                                "only its skills reach the chat session",
+                                plugin,
+                                ", ".join(kinds),
+                            )
+                    return names
 
                 def _marketplace_fingerprint(identity: object) -> str:
                     from app.chat.skills_catalog import DELIVERY_NONE, marketplace_delivery
