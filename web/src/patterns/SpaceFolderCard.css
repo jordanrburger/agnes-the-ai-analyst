@@ -2,7 +2,7 @@
   --sheet-tone: var(--ds-kind-page);
   --sheet-ease: cubic-bezier(0.22, 1, 0.36, 1);
   --folder-tab: 24px;
-  --folder-radius: 16px;
+  --folder-radius: 14px;
   --folder-back: color-mix(in oklch, var(--sheet-tone) 22%, var(--ds-surface));
   --folder-back-deep: color-mix(in oklch, var(--sheet-tone) 30%, var(--ds-surface));
   --folder-glass: color-mix(in oklch, var(--ds-surface) 72%, transparent);
@@ -14,7 +14,7 @@
   isolation: isolate;
   display: flex;
   flex-direction: column;
-  height: 100%;
+  aspect-ratio: 4 / 3;
   min-width: 0;
   padding-top: var(--folder-tab);
   container-type: inline-size;
@@ -52,23 +52,13 @@
   clip-path: path('M0 25 V12 Q0 0 12 0 H100 C110 0 114 4 119 12 C124 21 127 25 136 25 Z');
 }
 
-.space-folder-card__head {
-  position: relative;
-  z-index: 2;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-  padding: 10px 14px 2px;
-}
-
 .space-folder-card__pocket {
   position: relative;
   z-index: 1;
   flex: 1 1 auto;
-  min-height: 220px;
+  min-height: 0;
   overflow: hidden;
-  border-radius: 0 0 var(--folder-radius) var(--folder-radius);
+  border-radius: 0 var(--folder-radius) var(--folder-radius);
 }
 
 .space-folder-card__pocket > a {
@@ -179,7 +169,7 @@
   flex-direction: column;
   justify-content: flex-end;
   min-width: 0;
-  min-height: 38px;
+  min-height: 36px;
   border-radius: var(--folder-radius);
   background:
     linear-gradient(180deg, var(--folder-sheen) 0%, transparent 38%),
@@ -190,8 +180,17 @@
   backdrop-filter: blur(14px) saturate(160%);
 }
 
-.space-folder-card__badges > .card-badges {
-  pointer-events: auto;
+.space-folder-card__front > .card-badges {
+  bottom: calc(100% + 8px);
+}
+
+.space-folder-card__label {
+  padding: 9px 12px;
+  color: var(--ds-text-secondary);
+}
+
+.space-folder-card__label .artifact-card__where {
+  color: inherit;
 }
 
 .space-folder-card__select {
@@ -200,7 +199,7 @@
 }
 
 .space-folder-card__actions {
-  top: 8px;
+  top: calc(var(--folder-tab) + 8px);
   right: 8px;
 }
 
@@ -248,41 +247,11 @@
   transform: translateY(-6px);
 }
 
-:root .artifact-cards.index-cards > .index-card.index-card--folder {
-  overflow: visible;
-  border: 1px solid transparent;
-  border-radius: var(--folder-radius, 16px);
-  background: transparent;
-}
-
-:root[data-look='next'] .artifact-cards.index-cards > .index-card.index-card--folder:hover {
-  border-color: transparent;
-  box-shadow: none;
-  transform: none;
-}
-
-.index-card--folder > .index-card__body {
-  height: 100%;
-}
-
-.space-folder-card[data-checked] .space-folder-card__front {
-  background:
-    linear-gradient(var(--ds-state-selected-bg), var(--ds-state-selected-bg)),
-    linear-gradient(180deg, var(--folder-glass) 0%, var(--folder-glass-deep) 100%);
-  box-shadow: inset 0 0 0 2px var(--ds-accent);
-}
-
 @media (prefers-reduced-motion: reduce) {
   .space-folder-card__sheet,
   .space-folder-card__ghost,
   .space-folder-card__front,
   .space-folder-card__back {
     transition: none;
-  }
-}
-
-@media (max-width: 640px) {
-  .space-folder-card__pocket {
-    min-height: 130px;
   }
 }

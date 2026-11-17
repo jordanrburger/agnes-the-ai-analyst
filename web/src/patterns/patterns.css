@@ -10822,7 +10822,6 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   :is(
     .card-lift,
     .index-cards:not(.catalog-grid) > .index-card--activatable,
-    .artifact-cards.index-cards > .index-card--activatable,
     .library-cards.index-cards > .index-card--activatable,
     .landing-artifact,
     .metric-tile[data-link],
@@ -10842,7 +10841,6 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   :is(
     .card-lift,
     .index-cards:not(.catalog-grid) > .index-card--activatable,
-    .artifact-cards.index-cards > .index-card--activatable,
     .library-cards.index-cards > .index-card--activatable,
     .landing-artifact,
     .metric-tile[data-link]:not([data-pressed]),
@@ -10875,7 +10873,6 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
     :is(
       .card-lift,
       .index-cards:not(.catalog-grid) > .index-card--activatable,
-      .artifact-cards.index-cards > .index-card--activatable,
       .library-cards.index-cards > .index-card--activatable,
       .landing-artifact,
       .metric-tile[data-link],

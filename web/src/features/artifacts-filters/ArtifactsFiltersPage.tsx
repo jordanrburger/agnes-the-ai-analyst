@@ -1588,9 +1588,6 @@ export function ArtifactsFiltersPage({
         messages={messages}
         view={narrow || layout === 'grid' ? 'cards' : 'table'}
         cardsClassName={lookNext && layout === 'grid' ? 'artifact-cards' : undefined}
-        rowClassName={(r) =>
-          lookNext && layout === 'grid' && r.is_space ? 'index-card--folder' : undefined
-        }
         tableExtraClassName={lookNext ? 'data-table--fixed' : undefined}
         card={(row) => (
           <ArtifactCard
