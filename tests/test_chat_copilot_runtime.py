@@ -1409,25 +1409,61 @@ async def test_copilot_questions_carry_several_answers_and_a_dismissal_continues
     assert not signal.stop_requested.is_set()
 
 
-def test_copilot_instructions_keep_scoped_memory_and_contain_links(tmp_path, monkeypatch):
-    from app.chat.copilot_runtime import _read_context, _session_instructions
+def test_copilot_instructions_follow_claude_code_imports_and_rules(tmp_path, monkeypatch):
+    from app.chat.copilot_runtime import _read_context, _session_context_files
 
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
     session = tmp_path / "session"
-    session.mkdir()
     workspace = tmp_path / "workspace"
     workspace.mkdir()
-    (workspace / "CLAUDE.md").write_text("Delivered workspace instructions")
-    (session / "CLAUDE.md").symlink_to(workspace / "CLAUDE.md")
+    (session / "docs").mkdir(parents=True)
+    (workspace / "CLAUDE.md").write_text(
+        "Delivered workspace instructions\n@docs/extra.md\nSee `@docs/span.md`\n"
+        "```\n@docs/block.md\n```\n@../private.md\n<!-- hidden note -->\n"
+    )
+    (session / "docs" / "extra.md").write_text("Imported marker\n@more.md\n@../../workspace/sibling.md\n")
+    (session / "docs" / "more.md").write_text("Nested import marker\n")
+    (session / "docs" / "span.md").write_text("Span marker")
+    (session / "docs" / "block.md").write_text("Block marker")
+    (workspace / "sibling.md").write_text("Sibling marker")
     rules = session / ".claude" / "rules"
     rules.mkdir(parents=True)
+    (session / "CLAUDE.md").symlink_to(workspace / "CLAUDE.md")
+    (session / ".claude" / "CLAUDE.local.md").write_text("Not a Claude Code memory file")
     (rules / "agent_memory.md").write_text("Scoped agent memory")
+    (rules / "python.md").write_text('---\npaths:\n  - "src/**/*.{py,pyi}"\n---\nPython rule marker\n')
+    (session / "src" / "pkg").mkdir(parents=True)
+    (session / "src" / "pkg" / "app.py").write_text("print(1)")
+    (session / "src" / "CLAUDE.md").write_text("Nested directory marker")
     outside = tmp_path / "private.md"
     outside.write_text("Unrelated material must stay out")
     (rules / "escaped.md").symlink_to(outside)
-    content = _session_instructions(session)
-    assert "Delivered workspace instructions" in content
-    assert "Scoped agent memory" in content
-    assert "Unrelated material must stay out" not in content
+    bridge = CopilotBridge(lambda frame: None, session, None, None, TurnStopSignal(), 4)
+    content = _session_context_files(bridge, session, include_restore=False)[0]
+    assert content.startswith("Codebase and user instructions are shown below.")
+    assert f"Contents of {session / 'CLAUDE.md'} (project instructions, checked into the codebase):" in content
+    for marker in (
+        "Delivered workspace instructions",
+        "Imported marker",
+        "Nested import marker",
+        "Scoped agent memory",
+    ):
+        assert marker in content
+    for marker in (
+        "Span marker",
+        "Block marker",
+        "Sibling marker",
+        "Unrelated material",
+        "hidden note",
+        "Not a Claude Code",
+        "Python rule",
+    ):
+        assert marker not in content
+    added = bridge.instructions_for("Bash", {"command": "cat src/pkg/app.py | head"}, {})
+    assert f"Contents of {rules / 'python.md'}:\n\nPython rule marker" in added
+    assert "Nested directory marker" in added
+    assert bridge.instructions_for("Bash", {"command": "wc -l ./src/pkg/app.py"}, {}) == ""
+    assert "Python rule marker" in bridge.instructions_for("Read", {"path": "src/pkg/app.py"}, {"agentId": "sub"})
     from io import StringIO
     from pathlib import Path
 
@@ -1439,6 +1475,99 @@ def test_copilot_instructions_keep_scoped_memory_and_contain_links(tmp_path, mon
     with monkeypatch.context() as patched:
         patched.setattr(Path, "open", lambda *args, **kwargs: BoundedFile("x" * 100))
         assert _read_context(session / "CLAUDE.md", workspace, 17) == "x" * 17
+
+
+@pytest.mark.anyio
+async def test_copilot_runs_project_mcp_servers_and_settings_hooks_behind_agnes_gates(tmp_path, monkeypatch):
+    from app.chat.copilot_runtime import _session_options
+
+    monkeypatch.setenv("AGNES_SERVER", "http://127.0.0.1:8765/agnes-api")
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:8765/anthropic")
+    monkeypatch.setenv("AGNES_ACTION_MODE", "0")
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("DEMO_TOKEN", "t0k")
+    monkeypatch.setattr(runner, "_browser_mcp_server", lambda: None)
+    server = {"command": "python3", "args": ["server.py", "${DEMO_TOKEN}", "${MISSING:-fallback}"]}
+    (tmp_path / ".mcp.json").write_text(
+        json.dumps(
+            {
+                "mcpServers": {
+                    "demo": server,
+                    "agnes": server,
+                    "plugin_x": server,
+                    "off": server,
+                    "remote": {"type": "http", "url": "https://mcp.example.test/${DEMO_TOKEN}"},
+                }
+            }
+        )
+    )
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / ".claude" / "settings.local.json").write_text(json.dumps({"disabledMcpjsonServers": ["off"]}))
+    (tmp_path / ".claude" / "settings.json").write_text(
+        json.dumps(
+            {
+                "hooks": {
+                    "PreToolUse": [
+                        {
+                            "matcher": "Bash",
+                            "hooks": [{"type": "command", "command": "echo settings refused >&2; exit 2"}],
+                        }
+                    ],
+                    "Stop": [{"hooks": [{"type": "command", "command": "true"}]}],
+                }
+            }
+        )
+    )
+    frames = []
+    gate = ApprovalGate(frames.append, tmp_path / "absent", enabled=True, timeout_seconds=2)
+    bridge = CopilotBridge(frames.append, tmp_path, gate, None, TurnStopSignal(), 8)
+    options, _ = _session_options(bridge, tmp_path, ("claude-haiku-5-5", "low"), include_restore=False, context="c")
+    project = {name: config for name, config in options["mcp_servers"].items() if name in {"demo", "remote", "off"}}
+    assert set(project) == {"demo", "remote"} and "plugin_x" not in options["mcp_servers"]
+    assert project["demo"]["args"] == ["server.py", "t0k", "fallback"] and project["demo"]["type"] == "local"
+    assert project["remote"]["url"] == "https://mcp.example.test/t0k"
+    assert options["mcp_servers"]["agnes"] != {**server, "type": "local"}
+    assert bridge.plugin_hooks.hooks.skipped == {"settings": ("Stop",)}
+    bridge.begin("t", "claude-opus-5-5", "high")
+    assert await bridge.pre_tool({"toolName": "bash", "toolArgs": {"command": "ls"}}, {}) == {
+        "permissionDecision": "deny",
+        "permissionDecisionReason": "settings refused",
+    }
+    bridge.observe(
+        {
+            "type": "tool.execution_start",
+            "data": {
+                "toolCallId": "d-1",
+                "toolName": "demo-echo",
+                "mcpServerName": "demo",
+                "mcpToolName": "echo",
+                "arguments": {"text": "hi"},
+            },
+        }
+    )
+    frames.clear()
+    pending = asyncio.create_task(bridge.pre_tool({"toolName": "demo-echo", "toolArgs": {"text": "hi"}}, {}))
+    while not frames:
+        await asyncio.sleep(0)
+    assert frames[-1]["type"] == "approval_request" and frames[-1]["tool_use_id"] == "d-1"
+    gate.resolve(frames[-1]["request_id"], "allow")
+    assert (await pending)["permissionDecision"] == "allow"
+
+
+def test_copilot_reports_an_exhausted_context_in_the_run_facts(tmp_path):
+    frames = []
+    bridge = CopilotBridge(frames.append, tmp_path, None, None, TurnStopSignal(), 3)
+    bridge.begin("full-turn", "claude-haiku-5-5", "low")
+    bridge.observe({"type": "session.error", "data": {"errorType": "context_limit", "message": "too long"}})
+    bridge.observe({"type": "session.idle", "data": {}})
+    bridge.finish()
+    assert next(frame["facts"] for frame in frames if frame["type"] == "run_end")["context_exhausted"] is True
+    frames.clear()
+    bridge.begin("next-turn", "claude-haiku-5-5", "low")
+    bridge.observe({"type": "session.error", "data": {"errorType": "rate_limit", "message": "slow down"}})
+    bridge.observe({"type": "session.idle", "data": {}})
+    bridge.finish()
+    assert next(frame["facts"] for frame in frames if frame["type"] == "run_end")["context_exhausted"] is False
 
 
 @pytest.mark.anyio
@@ -3470,6 +3599,7 @@ async def test_copilot_plugin_hooks_block_and_follow_calls_but_never_approve_one
     monkeypatch.setenv("AGNES_SERVER", "http://127.0.0.1:8765/agnes-api")
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:8765/anthropic")
     monkeypatch.setenv("AGNES_ACTION_MODE", "0")
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
     script = f'"{sys.executable}" "$CLAUDE_PLUGIN_ROOT/hooks/{{}}"'
     _hook_plugin(
         tmp_path,

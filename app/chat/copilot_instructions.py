@@ -1,0 +1,435 @@
+from __future__ import annotations
+
+import json
+import os
+import re
+import shlex
+import stat
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import yaml
+
+from src.frontmatter import match_frontmatter
+
+PREAMBLE = (
+    "Codebase and user instructions are shown below. Be sure to adhere to these instructions. "
+    "IMPORTANT: These instructions OVERRIDE any default behavior and you MUST follow them exactly as written."
+)
+_USER = "user's private global instructions for all projects"
+_PROJECT = "project instructions, checked into the codebase"
+_LOCAL = "user's private project instructions, not checked in"
+_MAX_IMPORT_DEPTH = 5
+_FILE_LIMIT = 100_000
+_TOTAL_LIMIT = 200_000
+_MAX_RULE_FILES = 256
+_MAX_COMMAND_TOKENS = 256
+_IMPORT = re.compile(r"(?:^|(?<=\s))@((?:[^\s\\]|\\ )+)")
+_CODE_SPAN = re.compile(r"(`+)(?:(?!\1).)+?\1")
+_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+_BLOCK_COMMENT = re.compile(r"^[ \t]*<!--.*?-->[ \t]*(?:\n|$)", re.S | re.M)
+_SERVER_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
+_ENV_REFERENCE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
+_SHELL_PUNCTUATION = ";|&<>()"
+
+
+def context_roots(workdir: Path) -> list[Path]:
+    roots = [workdir.resolve()]
+    for name in ("CLAUDE.md", ".claude"):
+        path = workdir / name
+        target = path.resolve()
+        if path.is_symlink() and target.name == name and target.parent.name == "workspace":
+            roots.append(target.parent)
+    return roots
+
+
+def _within(path: Path, roots: Iterable[Path]) -> bool:
+    return any(path.is_relative_to(root) for root in roots)
+
+
+def read_confined(path: Path, roots: Iterable[Path], limit: int = _FILE_LIMIT) -> str | None:
+    try:
+        target = path.resolve()
+        if not _within(target, roots) or not stat.S_ISREG(target.stat().st_mode):
+            return None
+        descriptor = os.open(target, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0))
+        with os.fdopen(descriptor, encoding="utf-8", errors="replace") as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                return None
+            return stream.read(max(0, limit))
+    except (OSError, ValueError, RuntimeError):
+        return None
+
+
+def _strip_frontmatter(text: str) -> tuple[dict, str]:
+    match = match_frontmatter(text)
+    if not match:
+        return {}, text
+    start, end, body = match
+    try:
+        data = yaml.safe_load(text[start:end])
+    except yaml.YAMLError:
+        data = None
+    return (data if isinstance(data, dict) else {}), text[body:]
+
+
+def _import_targets(text: str) -> list[str]:
+    targets: list[str] = []
+    fence: str | None = None
+    for line in text.splitlines():
+        opened = _FENCE.match(line)
+        if fence is not None:
+            if opened and opened.group(1)[0] == fence[0] and len(opened.group(1)) >= len(fence):
+                fence = None
+            continue
+        if opened:
+            fence = opened.group(1)
+            continue
+        for match in _IMPORT.finditer(_CODE_SPAN.sub(" ", line)):
+            targets.append(match.group(1).replace("\\ ", " "))
+    return targets
+
+
+def _import_path(target: str, source: Path, home: Path) -> Path | None:
+    if target.startswith("~/"):
+        return Path(os.path.normpath(home / target[2:]))
+    if target.startswith("~"):
+        return None
+    return Path(os.path.normpath(source.parent / target))
+
+
+@dataclass(frozen=True)
+class ConditionalRule:
+    path: Path
+    patterns: tuple[re.Pattern[str], ...]
+    text: str
+
+
+@dataclass
+class _Loader:
+    roots: list[Path]
+    home: Path
+    remaining: int = _TOTAL_LIMIT
+    seen: set[Path] = field(default_factory=set)
+
+    def memory(self, path: Path, label: str | None, import_roots: list[Path], depth: int = 0) -> list[str]:
+        if self.remaining <= 0 or depth >= _MAX_IMPORT_DEPTH or (depth and not _within(path, import_roots)):
+            return []
+        try:
+            resolved = path.resolve()
+            allowed = [*self.roots, *(root.resolve() for root in import_roots), (self.home / ".claude").resolve()]
+        except (OSError, RuntimeError):
+            return []
+        if resolved in self.seen:
+            return []
+        raw = read_confined(path, allowed, self.remaining)
+        if raw is None:
+            return []
+        self.seen.add(resolved)
+        _front, body = _strip_frontmatter(raw)
+        content = _BLOCK_COMMENT.sub("", body).strip()
+        parts = []
+        if content:
+            heading = f"Contents of {path}" + (f" ({label})" if label else "") + ":"
+            parts.append(f"{heading}\n\n{content}")
+            self.remaining -= len(content)
+        for target in _import_targets(content):
+            imported = _import_path(target, path, self.home)
+            if imported is not None:
+                parts.extend(self.memory(imported, label, import_roots, depth + 1))
+        return parts
+
+
+def _rule_files(directory: Path, roots: list[Path]) -> list[Path]:
+    if not directory.is_dir() or not _within(directory.resolve(), roots):
+        return []
+    found: list[Path] = []
+    for base, dirs, files in os.walk(directory, followlinks=False):
+        dirs.sort()
+        for name in sorted(files):
+            if name.endswith(".md"):
+                found.append(Path(base) / name)
+            if len(found) >= _MAX_RULE_FILES:
+                return sorted(found)
+    return sorted(found)
+
+
+def _expand_braces(pattern: str) -> list[str]:
+    depth = 0
+    start = -1
+    for index, char in enumerate(pattern):
+        if char == "{":
+            if depth == 0:
+                start = index
+            depth += 1
+        elif char == "}" and depth:
+            depth -= 1
+            if depth == 0:
+                inner = pattern[start + 1 : index]
+                options = _split_top_level(inner)
+                if len(options) < 2:
+                    continue
+                return [
+                    expanded
+                    for option in options
+                    for expanded in _expand_braces(pattern[:start] + option + pattern[index + 1 :])
+                ]
+    return [pattern]
+
+
+def _split_top_level(value: str) -> list[str]:
+    parts: list[str] = []
+    depth = 0
+    current = ""
+    for char in value:
+        if char == "," and depth == 0:
+            parts.append(current)
+            current = ""
+            continue
+        depth += {"{": 1, "}": -1}.get(char, 0)
+        current += char
+    parts.append(current)
+    return parts
+
+
+def _glob(pattern: str) -> re.Pattern[str] | None:
+    pattern = pattern.strip().removeprefix("./")
+    if not pattern or pattern.startswith("/") or ".." in pattern.split("/"):
+        return None
+    out = ""
+    index = 0
+    while index < len(pattern):
+        char = pattern[index]
+        if pattern.startswith("**/", index):
+            out += "(?:.*/)?"
+            index += 3
+            continue
+        if pattern.startswith("**", index):
+            out += ".*"
+            index += 2
+            continue
+        if char == "*":
+            out += "[^/]*"
+        elif char == "?":
+            out += "[^/]"
+        elif char == "[":
+            close = pattern.find("]", index + 1)
+            if close == -1:
+                out += re.escape(char)
+            else:
+                body = pattern[index + 1 : close].replace("\\", "\\\\")
+                out += "[" + ("^" + body[1:] if body.startswith("!") else body) + "]"
+                index = close
+        else:
+            out += re.escape(char)
+        index += 1
+    try:
+        return re.compile(out + r"/?\Z")
+    except re.error:
+        return None
+
+
+def _patterns(value: object) -> tuple[re.Pattern[str], ...] | None:
+    if value is None:
+        return None
+    if isinstance(value, str):
+        items: list[str] = _split_top_level(value)
+    elif isinstance(value, list):
+        items = [item for item in value if isinstance(item, str)]
+    else:
+        return None
+    compiled = [_glob(expanded) for item in items for expanded in _expand_braces(item.strip())]
+    return tuple(pattern for pattern in compiled if pattern is not None)
+
+
+@dataclass
+class WorkspaceInstructions:
+    workdir: Path
+    roots: list[Path]
+    home: Path
+    text: str = ""
+    rules: tuple[ConditionalRule, ...] = ()
+
+    def context_for(self, paths: Iterable[Path], loaded: set[Path]) -> str:
+        parts: list[str] = []
+        remaining = _TOTAL_LIMIT
+        for path in paths:
+            relative = os.path.relpath(path, self.workdir)
+            if relative.startswith(".."):
+                continue
+            posix = Path(relative).as_posix()
+            for rule in self.rules:
+                if rule.path not in loaded and any(pattern.match(posix) for pattern in rule.patterns):
+                    loaded.add(rule.path)
+                    parts.append(f"Contents of {rule.path}:\n\n{rule.text}")
+            directory = Path(relative).parent
+            for depth in range(1, len(directory.parts) + 1):
+                nested = self.workdir.joinpath(*directory.parts[:depth], "CLAUDE.md")
+                if nested in loaded:
+                    continue
+                loaded.add(nested)
+                loader = _Loader(self.roots, self.home, remaining)
+                found = loader.memory(nested, None, [self.workdir])
+                remaining = loader.remaining
+                parts.extend(found)
+        return "\n\n".join(parts)
+
+
+def _rules(
+    directory: Path, allowed: list[Path], label: str, import_roots: list[Path], loader: _Loader
+) -> tuple[list[str], list[ConditionalRule]]:
+    parts: list[str] = []
+    conditional: list[ConditionalRule] = []
+    for rule in _rule_files(directory, allowed):
+        raw = read_confined(rule, allowed)
+        if raw is None:
+            continue
+        front, body = _strip_frontmatter(raw)
+        patterns = _patterns(front.get("paths"))
+        if not patterns:
+            parts.extend(loader.memory(rule, label, import_roots))
+            continue
+        text = _BLOCK_COMMENT.sub("", body).strip()
+        if text:
+            conditional.append(ConditionalRule(rule, patterns, text[:_FILE_LIMIT]))
+    return parts, conditional
+
+
+def load_instructions(workdir: Path, home: Path | None = None) -> WorkspaceInstructions:
+    home = (home or Path.home()).absolute()
+    workdir = workdir.absolute()
+    roots = context_roots(workdir)
+    user_roots = [home, workdir]
+    loader = _Loader(roots, home)
+    parts = loader.memory(home / ".claude" / "CLAUDE.md", _USER, user_roots)
+    user_rules, conditional = _rules(home / ".claude" / "rules", [home / ".claude"], _USER, user_roots, loader)
+    parts.extend(user_rules)
+    parts.extend(loader.memory(workdir / "CLAUDE.md", _PROJECT, [workdir]))
+    parts.extend(loader.memory(workdir / ".claude" / "CLAUDE.md", _PROJECT, [workdir]))
+    project_rules, project_conditional = _rules(workdir / ".claude" / "rules", roots, _PROJECT, [workdir], loader)
+    parts.extend(project_rules)
+    conditional.extend(project_conditional)
+    parts.extend(loader.memory(workdir / "CLAUDE.local.md", _LOCAL, [workdir]))
+    text = PREAMBLE + "\n\n" + "\n\n".join(parts) if parts else ""
+    return WorkspaceInstructions(workdir, roots, home, text, tuple(conditional))
+
+
+def command_paths(command: object, workdir: Path) -> list[Path]:
+    if not isinstance(command, str) or not command.strip():
+        return []
+    try:
+        tokens = shlex.split(command[:20_000])
+    except ValueError:
+        tokens = command[:20_000].split()
+    paths: list[Path] = []
+    for token in tokens[:_MAX_COMMAND_TOKENS]:
+        for piece in re.split(f"[{re.escape(_SHELL_PUNCTUATION)}]+", token.rpartition("=")[2]):
+            if not piece or piece.startswith("-"):
+                continue
+            candidate = Path(os.path.normpath(workdir / piece))
+            if candidate not in paths and candidate.is_relative_to(workdir) and candidate.is_file():
+                paths.append(candidate)
+    return paths
+
+
+def _settings_documents(workdir: Path, roots: list[Path], home: Path) -> list[dict]:
+    documents = []
+    for path, allowed in (
+        (home / ".claude" / "settings.json", [home / ".claude"]),
+        (workdir / ".claude" / "settings.json", roots),
+        (workdir / ".claude" / "settings.local.json", roots),
+    ):
+        try:
+            document = json.loads(read_confined(path, allowed) or "null")
+        except ValueError:
+            continue
+        if isinstance(document, dict):
+            documents.append(document)
+    return documents
+
+
+def settings_hook_documents(workdir: Path, home: Path | None = None) -> list[dict]:
+    home = home or Path.home()
+    return [
+        document["hooks"]
+        for document in _settings_documents(workdir, context_roots(workdir), home)
+        if isinstance(document.get("hooks"), dict)
+    ]
+
+
+def _expand(value: object, environ: dict[str, str]) -> object:
+    if isinstance(value, str):
+        return _ENV_REFERENCE.sub(lambda match: environ.get(match.group(1), match.group(2) or ""), value)
+    if isinstance(value, list):
+        return [_expand(item, environ) for item in value]
+    if isinstance(value, dict):
+        return {key: _expand(item, environ) for key, item in value.items()}
+    return value
+
+
+def _string_list(value: object) -> bool:
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+
+def _string_map(value: object) -> bool:
+    return isinstance(value, dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in value.items())
+
+
+def _server_config(config: object, environ: dict[str, str]) -> dict | None:
+    expanded = _expand(config, environ)
+    if not isinstance(expanded, dict):
+        return None
+    kind = expanded.get("type", "stdio")
+    if kind == "stdio":
+        command, args, env = expanded.get("command"), expanded.get("args", []), expanded.get("env", {})
+        if not isinstance(command, str) or not command or not _string_list(args) or not _string_map(env):
+            return None
+        return {"type": "stdio", "command": command, "args": args, "env": env}
+    if kind in {"http", "sse"}:
+        url, headers = expanded.get("url"), expanded.get("headers", {})
+        if not isinstance(url, str) or not url.startswith(("http://", "https://")) or not _string_map(headers):
+            return None
+        return {"type": kind, "url": url, **({"headers": headers} if headers else {})}
+    return None
+
+
+def project_mcp_servers(
+    workdir: Path, reserved: Iterable[str], home: Path | None = None, environ: dict[str, str] | None = None
+) -> dict[str, dict]:
+    home = home or Path.home()
+    roots = context_roots(workdir)
+    try:
+        document = json.loads(read_confined(workdir / ".mcp.json", roots) or "null")
+    except ValueError:
+        return {}
+    declared = document.get("mcpServers") if isinstance(document, dict) else None
+    if not isinstance(declared, dict):
+        return {}
+    disabled: set[str] = set()
+    for settings in _settings_documents(workdir, roots, home):
+        names = settings.get("disabledMcpjsonServers")
+        if isinstance(names, list):
+            disabled.update(name for name in names if isinstance(name, str))
+    blocked = frozenset(reserved)
+    servers: dict[str, dict] = {}
+    for name, config in declared.items():
+        if (
+            not isinstance(name, str)
+            or not _SERVER_NAME.fullmatch(name)
+            or name in blocked
+            or name in disabled
+            or name.startswith("plugin_")
+        ):
+            continue
+        normalized = _server_config(config, dict(os.environ) if environ is None else environ)
+        if normalized is not None:
+            servers[name] = normalized
+    return servers
+
+
+def context_exhausted(data: dict) -> bool:
+    message = data.get("message")
+    return data.get("errorType") == "context_limit" or (
+        isinstance(message, str) and "prompt is too long" in message.lower()
+    )

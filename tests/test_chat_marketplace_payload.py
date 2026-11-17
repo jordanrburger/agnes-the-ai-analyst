@@ -165,7 +165,8 @@ class TestExportMarketplaceTree:
         assert (plugin / "hooks" / "hooks.json").is_file()
         assert (plugin / ".mcp.json").is_file()
 
-    def test_copilot_runs_the_exported_hooks_and_reports_only_events_it_cannot_run(self, stacked, tmp_path):
+    def test_copilot_runs_the_exported_hooks_and_reports_only_events_it_cannot_run(self, stacked, tmp_path, monkeypatch):
+        monkeypatch.setenv("HOME", str(tmp_path / "home"))
         from app.chat.copilot_plugin_hooks import load_plugin_hooks
         from app.chat.marketplace_payload import skills_only_unloaded_components
         from app.utils import get_marketplaces_dir
@@ -185,7 +186,8 @@ class TestExportMarketplaceTree:
         assert [(hook.plugin, hook.event, hook.matcher) for hook in loaded.hooks] == [(plugin, "PreToolUse", "Bash")]
         assert loaded.skipped == {plugin: ("Notification",)}
 
-    def test_copilot_loads_inline_and_file_hooks_the_manifest_lists(self, stacked, tmp_path):
+    def test_copilot_loads_inline_and_file_hooks_the_manifest_lists(self, stacked, tmp_path, monkeypatch):
+        monkeypatch.setenv("HOME", str(tmp_path / "home"))
         from app.chat.copilot_plugin_hooks import load_plugin_hooks
         from app.utils import get_marketplaces_dir
 
