@@ -80,7 +80,7 @@ def _pending(patch: dict[str, Any], current: Any) -> dict[str, Any]:
     for key, value in patch.items():
         if isinstance(value, dict):
             nested = _pending(value, current.get(key))
-            if nested or (not value and not isinstance(current.get(key), dict)):
+            if nested:
                 out[key] = nested
         elif value != current.get(key):
             out[key] = value
