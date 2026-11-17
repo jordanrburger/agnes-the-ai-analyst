@@ -155,7 +155,7 @@ def _design_ref(value: Any) -> str:
 
 def check_design(raw: Any) -> dict[str, Any]:
     from app.instance_config import artifacts_limits
-    from src.artifacts.designs import BundleError, DesignLimits, validate_bundle
+    from src.artifacts.designs import BUNDLED_FONTS_HREF, BundleError, DesignLimits, validate_bundle
 
     if raw is None:
         raw = {}
@@ -175,6 +175,9 @@ def check_design(raw: Any) -> dict[str, Any]:
     out: dict[str, Any] = {"system": None, "bundle": None, "css": css}
     if system is not None:
         out["system"] = _design_ref(system)
+    if isinstance(bundle, dict) and isinstance(bundle.get("fonts"), list):
+        local = [item for item in bundle["fonts"] if isinstance(item, dict) and item.get("href") == BUNDLED_FONTS_HREF]
+        bundle = {**bundle, "fonts": local}
     if bundle is not None:
         try:
             normalized, _ = validate_bundle(
