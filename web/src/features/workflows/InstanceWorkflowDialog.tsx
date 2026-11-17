@@ -141,7 +141,6 @@ function InstanceWorkflowForm({
   return (
     <DialogShell
       open
-      size="large"
       title="New instance workflow"
       onDismiss={onClose}
       dirty={forms.dirty}

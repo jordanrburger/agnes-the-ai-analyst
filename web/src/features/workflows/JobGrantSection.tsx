@@ -168,10 +168,10 @@ export function JobGrantSection({
     <SectionCard
       id="workflow-job-grant"
       title="Job grant"
-      description="An instance workflow may start only the one service app job granted here. The job runs with the app’s service account rights, never with the rights of the admin who granted it."
+      description="An instance workflow may start only the one service app job granted here."
       actions={
         canGrant ? (
-          <span className="tw:inline-flex tw:flex-wrap tw:gap-2">
+          <>
             <Button
               type="button"
               variant="secondary"
@@ -193,7 +193,7 @@ export function JobGrantSection({
                 Revoke…
               </Button>
             ) : null}
-          </span>
+          </>
         ) : undefined
       }
     >

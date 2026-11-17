@@ -62,8 +62,7 @@ export function useServiceJobs(client: WorkflowsApi, initialApp: string): Servic
   ) : appRows.length === 0 ? (
     <StateView
       state="empty"
-      title="No app runs as a service account yet"
-      message="An instance workflow starts a job of an app bound to a service account. Bind an app to one under Data identity on its page, deploy it so its jobs exist, then come back."
+      message="No app runs as a service account yet. Bind an app to a service account under Data identity on its page and deploy it so its jobs exist, then come back."
       action={<AppLink href="/apps">Open Apps</AppLink>}
     />
   ) : null
