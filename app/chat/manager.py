@@ -121,7 +121,14 @@ from app.chat.session_status import (
 from app.chat.sources import verdict as sources_verdict
 from app.chat.turn_context import TurnRecord, publish_turn, read_turn, turn_labels
 from app.chat.turn_usage import drain_turn_timing, drain_turn_usage
-from app.chat.types import RELAY_PROTOCOL_VERSION, ChatSession, DuplicateClientMessage, SessionState, Surface
+from app.chat.types import (
+    COPILOT_ROUTING_PROTOCOL_VERSION,
+    RELAY_PROTOCOL_VERSION,
+    ChatSession,
+    DuplicateClientMessage,
+    SessionState,
+    Surface,
+)
 from app.chat.workdir import WorkdirManager
 from app.chat.workflow_designer import check_session as check_designer_session
 from app.chat.workflow_designer import is_designer_session
@@ -1303,6 +1310,7 @@ class LiveSession:
     copilot_preparation_allowed: bool = False
     expected_runner_protocol: int | None = None
     fixed_credentials_ready: asyncio.Event = field(default_factory=asyncio.Event)
+    routing_ready: asyncio.Event = field(default_factory=asyncio.Event)
     copilot_routed_turns: set[str] = field(default_factory=set)
     #: An ``artifact-companion`` session's pin fingerprint as of the persona
     #: its runner was spawned with (``CompanionResolution.pin_fingerprint``).
@@ -8150,6 +8158,7 @@ class ChatManager:
             if live.fenced or live.handle is not handle or live.runner_generation != generation:
                 return False
             live.confirmed_runtime = None
+            live.routing_ready.clear()
         version = frame.pop("relay_protocol_version", None)
         harness = frame.pop("harness", None)
         from src.agent_runs import coerce_copilot_diagnostics
@@ -8282,6 +8291,8 @@ class ChatManager:
                     if isinstance(container_id, str) and re.fullmatch(r"[0-9a-f]{64}", container_id)
                     else None,
                 )
+                if attesting_routing:
+                    live.routing_ready.set()
             prepare = live.copilot_preparation_allowed
             live.copilot_preparation_allowed = False
         if fixed:
@@ -10236,6 +10247,19 @@ class ChatManager:
                 else 30.0
             )
             await asyncio.wait_for(live.fixed_credentials_ready.wait(), timeout=timeout)
+        elif await self._awaits_routing_readiness(live):
+            timeout = (
+                max(
+                    (
+                        datetime.fromisoformat(pending_admission["admission_payload"]["start_deadline_at"])
+                        - datetime.now(UTC)
+                    ).total_seconds(),
+                    0.0,
+                )
+                if pending_admission is not None
+                else 30.0
+            )
+            await asyncio.wait_for(live.routing_ready.wait(), timeout=timeout)
         mark_delivery("credentials_ready")
         # The companion gate first (B5b): a turn nobody may deliver must not
         # even earn an exec-profile respawn. It may itself replace the
@@ -10878,6 +10902,19 @@ class ChatManager:
         finally:
             live.runner_protocol_lock.release()
 
+    async def _awaits_routing_readiness(self, live: LiveSession) -> bool:
+        from app.chat.copilot_policy import selected_copilot
+        from app.chat.copilot_routing import current_ready
+
+        if live.routing_ready.is_set() or not selected_copilot(self._config) or self._is_kai_session(live) is True:
+            return False
+        if live.expected_runner_protocol not in (None, COPILOT_ROUTING_PROTOCOL_VERSION):
+            return False
+        if live.confirmed_runtime is not None and live.confirmed_runtime[3] != COPILOT_ROUTING_PROTOCOL_VERSION:
+            return False
+        session = await asyncio.to_thread(self._repo.get_session, live.chat_id)
+        return not await asyncio.to_thread(current_ready, session)
+
     async def _install_runner(self, live: LiveSession, handle, *, fresh_runner: bool = False) -> None:
         """Point the session at a new runner process (or at none).
 
@@ -10980,6 +11017,10 @@ class ChatManager:
                         confirmation[3],
                         confirmation[4],
                     )
+            if live.confirmed_runtime is not None and live.confirmed_runtime[3] == COPILOT_ROUTING_PROTOCOL_VERSION:
+                live.routing_ready.set()
+            else:
+                live.routing_ready.clear()
         if is_action_mode_session(live):
             await asyncio.to_thread(action_dispatch.retire_session, live.chat_id, "runner_replaced")
         # A new (or no) runner has no turns in flight: whatever the old one

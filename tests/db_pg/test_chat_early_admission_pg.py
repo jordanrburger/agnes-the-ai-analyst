@@ -760,3 +760,89 @@ def test_expired_paused_owner_resumes_without_replacing_or_replaying_the_runner(
             sa.event.remove(factory_engine, "before_cursor_execute", renewal_boundary)
         for handle in provider.spawned:
             handle.emit_eof()
+
+
+def test_routed_delivery_waits_for_runtime_readiness_before_writing_the_turn(admission_service, tmp_path, monkeypatch):
+    import json
+    from dataclasses import replace
+
+    from app.chat import routing
+    from app.chat.copilot_routing import current_ready
+    from tests.chat_fakes import FakeHandle, FakeWS, _wait_until
+    from tests.test_chat_durable_turns import VerifyingProvider, _manager
+
+    repo, _config, settings = admission_service
+    settings["features"].update(copilot_conversations=True, copilot_model_routing=True)
+    monkeypatch.setattr(routing, "this_gateway_id", lambda: "ready-gateway")
+    chat = repo.create_session(user_email="owner@example.com", surface=Surface.WEB)
+    ready_at_write = []
+
+    class RecordingHandle(FakeHandle):
+        @property
+        def stdin(self):
+            outer = self
+
+            class Writer:
+                def write(self, data):
+                    if json.loads(data).get("type") == "user_msg":
+                        ready_at_write.append(current_ready(repo.get_session(chat.id)))
+                    outer._stdin_buf.append(data)
+
+                async def drain(self):
+                    return None
+
+            return Writer()
+
+    class RecordingProvider(VerifyingProvider):
+        async def spawn(self, **kwargs):
+            handle = RecordingHandle()
+            handle.sandbox_id = f"ready-sbx-{len(self.spawned)}"
+            self.spawned.append(handle)
+            return handle
+
+    provider = RecordingProvider()
+    manager = _manager(tmp_path, provider, repo)
+    manager._config = replace(manager._config, harness="copilot", rate_messages_per_hour=10)
+
+    def user_turns(handle):
+        return [
+            json.loads(frame)["turn_id"] for frame in handle._stdin_buf if json.loads(frame).get("type") == "user_msg"
+        ]
+
+    async def run():
+        await manager.attach(chat.id, FakeWS())
+        live = manager._live[chat.id]
+        handle = live.handle
+        assert not current_ready(repo.get_session(chat.id))
+        sending = asyncio.create_task(
+            manager.send_user_message(chat.id, "first question", sender_email=chat.user_email, turn_id="first")
+        )
+        done, _ = await asyncio.wait({sending}, timeout=1)
+        assert not done
+        assert user_turns(handle) == []
+        assert await manager._confirm_runner_ready(
+            live,
+            handle,
+            live.runner_generation,
+            {"type": "runner_ready", "relay_protocol_version": 3, "harness": "copilot"},
+        )
+        await asyncio.wait_for(sending, 5)
+        assert user_turns(handle) == ["first"]
+        assert ready_at_write == [True]
+        handle.emit({"type": "assistant_message", "content": "first answer"})
+        handle.emit({"type": "done"})
+        assert await _wait_until(lambda: chat_turns_repo().get_turn(chat.id, "first")["exec_state"] == "ended")
+        live.routing_ready.clear()
+        await asyncio.wait_for(
+            manager.send_user_message(chat.id, "second question", sender_email=chat.user_email, turn_id="second"),
+            5,
+        )
+        assert user_turns(handle) == ["first", "second"]
+        assert ready_at_write == [True, True]
+        await manager.shutdown(budget_s=2)
+
+    try:
+        asyncio.run(run())
+    finally:
+        for handle in provider.spawned:
+            handle.emit_eof()
