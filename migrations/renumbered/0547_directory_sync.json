@@ -28,7 +28,8 @@
     "0570_artifact_composed_parts",
     "0571_memory_question_asks",
     "0572_client_identity_hints",
-    "0573_evidence_kept_reason"
+    "0573_evidence_kept_reason",
+    "0574_resolve_stale_review_holds"
   ],
-  "stamp": "0576_directory_sync"
+  "stamp": "0577_directory_sync"
 }

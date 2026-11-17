@@ -1,0 +1,6 @@
+{
+  "apply": [
+    "0574_resolve_stale_review_holds"
+  ],
+  "stamp": "0578_agent_contact_backup_only"
+}

@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0573_evidence_kept_reason"
+    "0573_evidence_kept_reason",
+    "0574_resolve_stale_review_holds"
   ],
-  "stamp": "0577_agent_contact_backup_only"
+  "stamp": "0578_agent_contact_backup_only"
 }

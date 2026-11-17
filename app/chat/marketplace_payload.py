@@ -110,9 +110,9 @@ def export_marketplace_tree(
     staging.mkdir(parents=True, exist_ok=True)
 
     shadowed_prefixes = _shadowed_member_prefixes(plugins)
-    losing_skills = _losing_skill_members(plugins) if skills_only else frozenset()
+    losing_members = _losing_members(plugins) if skills_only else frozenset()
     for arcname, payload, executable in _collect_members(plugins, etag):
-        if _is_shadowed_member(arcname, shadowed_prefixes) or arcname in losing_skills:
+        if _is_shadowed_member(arcname, shadowed_prefixes) or arcname in losing_members:
             continue
         target = staging / arcname
         # `_collect_members` builds every arcname from `prefixed_name` +
@@ -135,19 +135,28 @@ def export_marketplace_tree(
     return [p["manifest_name"] for p in plugins]
 
 
-def _losing_skill_members(plugins: list[dict]) -> frozenset[str]:
-    from app.chat.skills_catalog import DELIVERY_SKILLS, marketplace_skill_winners, plugin_skill_entries
+def _losing_members(plugins: list[dict]) -> frozenset[str]:
+    from app.chat.skills_catalog import (
+        DELIVERY_SKILLS,
+        marketplace_agent_winners,
+        marketplace_skill_winners,
+        plugin_agent_entries,
+        plugin_skill_entries,
+    )
 
     winners = {(e["plugin"], e["skill_md"]) for e in marketplace_skill_winners(plugins, delivery=DELIVERY_SKILLS)}
+    winners |= {(e["plugin"], e["agent_md"]) for e in marketplace_agent_winners(plugins)}
     losing: set[str] = set()
     for plugin in plugins:
         prefix = plugin["prefixed_name"]
         for root in _plugin_roots(plugin):
             if root is None or not root.is_dir():
                 continue
-            for _name, _description, skill_md in plugin_skill_entries(root):
-                if (prefix, skill_md) not in winners:
-                    losing.add(f"plugins/{prefix}/{skill_md.relative_to(root).as_posix()}")
+            members = [skill_md for _name, _description, skill_md in plugin_skill_entries(root)]
+            members += [agent_md for _name, agent_md in plugin_agent_entries(root)]
+            for member in members:
+                if (prefix, member) not in winners:
+                    losing.add(f"plugins/{prefix}/{member.relative_to(root).as_posix()}")
     return frozenset(losing)
 
 
@@ -159,23 +168,9 @@ def skills_only_unloaded_components(tree: Path) -> dict[str, list[str]]:
         return {}
     out: dict[str, list[str]] = {}
     for plugin_dir in sorted(path for path in plugins.iterdir() if path.is_dir() and not path.is_symlink()):
-        try:
-            manifest = json.loads((plugin_dir / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            manifest = {}
-        if not isinstance(manifest, dict):
-            manifest = {}
         unsupported_hooks = plugin_hooks(plugin_dir, plugin_dir.name)[1]
-        kinds = [
-            kind
-            for kind, present in (
-                ("agents", "agents" in manifest or any((plugin_dir / "agents").glob("**/*.md"))),
-                (f"hooks for {', '.join(unsupported_hooks)}", bool(unsupported_hooks)),
-            )
-            if present
-        ]
-        if kinds:
-            out[plugin_dir.name] = kinds
+        if unsupported_hooks:
+            out[plugin_dir.name] = [f"hooks for {', '.join(unsupported_hooks)}"]
     return out
 
 

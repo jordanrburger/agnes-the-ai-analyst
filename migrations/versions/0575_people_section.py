@@ -1,7 +1,7 @@
 """The People section: job descriptions, help records, directory corrections and agent placement.
 
-Revision ID: 0574_people_section
-Revises: 0573_evidence_kept_reason
+Revision ID: 0575_people_section
+Revises: 0574_resolve_stale_review_holds
 
 The downgrade stashes every row it drops (job descriptions, help records, directory corrections) and every
 value it drops from the ``agents`` placement columns and from ``agent_contacts.is_backup`` into
@@ -15,8 +15,8 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "0574_people_section"
-down_revision: str | None = "0573_evidence_kept_reason"
+revision: str = "0575_people_section"
+down_revision: str | None = "0574_resolve_stale_review_holds"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -17,7 +17,8 @@
     "0570_artifact_composed_parts",
     "0571_memory_question_asks",
     "0572_client_identity_hints",
-    "0573_evidence_kept_reason"
+    "0573_evidence_kept_reason",
+    "0574_resolve_stale_review_holds"
   ],
-  "stamp": "0578_users_lower_email_index"
+  "stamp": "0579_users_lower_email_index"
 }

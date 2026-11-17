@@ -1,0 +1,6 @@
+{
+  "apply": [
+    "0574_resolve_stale_review_holds"
+  ],
+  "stamp": "0580_capability_evidence_asks"
+}

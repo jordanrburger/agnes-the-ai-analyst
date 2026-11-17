@@ -49,12 +49,18 @@ entry for an undelivered skill is exactly what produced "Unknown command:
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 import duckdb
 
 from src.marketplace_filter import resolve_user_marketplace
-from src.plugin_components import plugin_command_files, plugin_skill_entries, skill_has_frontmatter
+from src.plugin_components import (
+    plugin_agent_entries,
+    plugin_command_files,
+    plugin_skill_entries,
+    skill_has_frontmatter,
+)
 from src.plugin_components import read_skill_md as _read_skill_md
 from src.store_guardrails._frontmatter import parse_frontmatter
 
@@ -185,31 +191,52 @@ def _marketplace_skill_entries(
     return marketplace_skill_winners(resolve_user_marketplace(conn, user), delivery=delivery)
 
 
+def _last_wins(entries: Iterable[dict]) -> list[dict]:
+    winners: dict[str, dict] = {}
+    for entry in entries:
+        winners.pop(entry["name"], None)
+        winners[entry["name"]] = entry
+    return list(winners.values())
+
+
+def _plugin_roots_in_order(plugins: list[dict]) -> Iterator[tuple[dict, Path]]:
+    for plugin in plugins:
+        for plugin_dir in _plugin_dirs(plugin):
+            if plugin_dir is not None and plugin_dir.is_dir():
+                yield plugin, plugin_dir
+
+
 def marketplace_skill_winners(plugins: list[dict], *, delivery: str = DELIVERY_PLUGIN) -> list[dict]:
     from app.chat.marketplace_payload import shadowed_skill_names
 
-    winners: dict[str, dict] = {}
     shadowed = shadowed_skill_names(plugins)
-    for plugin in plugins:
-        skipped = shadowed.get(plugin["prefixed_name"], frozenset())
-        for plugin_dir in _plugin_dirs(plugin):
-            if plugin_dir is None or not plugin_dir.is_dir():
-                continue
-            for name, description, skill_md in plugin_skill_entries(plugin_dir):
-                if name in skipped:
-                    continue
-                if delivery == DELIVERY_SKILLS and not skill_has_frontmatter(skill_md):
-                    continue
-                winners.pop(name, None)
-                winners[name] = {
-                    "name": name,
-                    "description": description,
-                    "dir": skill_md.parent,
-                    "plugin": plugin["prefixed_name"],
-                    "root": plugin_dir,
-                    "skill_md": skill_md,
-                }
-    return list(winners.values())
+    return _last_wins(
+        {
+            "name": name,
+            "description": description,
+            "dir": skill_md.parent,
+            "plugin": plugin["prefixed_name"],
+            "root": plugin_dir,
+            "skill_md": skill_md,
+        }
+        for plugin, plugin_dir in _plugin_roots_in_order(plugins)
+        for name, description, skill_md in plugin_skill_entries(plugin_dir)
+        if name not in shadowed.get(plugin["prefixed_name"], frozenset())
+        and (delivery != DELIVERY_SKILLS or skill_has_frontmatter(skill_md))
+    )
+
+
+def marketplace_agent_winners(plugins: list[dict]) -> list[dict]:
+    return _last_wins(
+        {
+            "name": f"{plugin['manifest_name']}:{name}",
+            "plugin": plugin["prefixed_name"],
+            "root": plugin_dir,
+            "agent_md": agent_md,
+        }
+        for plugin, plugin_dir in _plugin_roots_in_order(plugins)
+        for name, agent_md in plugin_agent_entries(plugin_dir)
+    )
 
 
 def list_marketplace_skills(
