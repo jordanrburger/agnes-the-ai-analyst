@@ -6789,7 +6789,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="telemetry_identity_hints",
         purpose="rollout",
-        issue=None,
+        issue=7623,
         introduced="2026-11-16",
         config_keys=("features", "telemetry_identity_hints"),
         env_var="",
