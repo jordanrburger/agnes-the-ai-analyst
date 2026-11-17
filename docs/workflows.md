@@ -475,7 +475,7 @@ An `agent` step is run by the agent executor (`src/workflows/agent_steps.py`). E
 **Before anything starts.** The engine asks the executor for the authority decision (`authorize(ctx)`, an `agent.start` operation for the step name) and launches with the credential subject and the narrowed `limits` it returns. The executor then blocks the step, before reserving anything, when:
 
 - the agent is gone, belongs to someone else, is paused, or its configuration digest differs from the one pinned at activation (the activation's snapshot);
-- the limits ask for an egress allow-list, a sandbox template without an image or not allowed, or the chat provider cannot confine the session (only the `docker` provider can; readiness is red `provider_cannot_confine` on any other, so such a workflow cannot be activated);
+- the limits ask for a sandbox template without an image or not allowed, or the chat provider cannot confine the session (only the `docker` provider can; readiness is red `provider_cannot_confine` on any other, so such a workflow cannot be activated);
 - a declared read tool cannot be resolved (below).
 
 **Launch.** It reserves the step's budget bound on the root run and enqueues the existing `agent_response` job with the step's claim. The bound is the smallest of the granted `run_budget_usd`, the step's `budget.usd` (a bounded positive number an agent step may set to lower its bound) and the instance ceiling; with none of them the bound is 5 USD. The job key is `wfstep:<root run>:<run>:<invocation>:<attempt>`, so two runs never share a job, and retrying a tick never launches twice. The reservation is found again by the same marker. At dispatch the worker intersects the stored claim with the agent's current limits and the instance ceilings, and refuses a changed digest, so a restriction tightened while the job waited applies.
@@ -487,6 +487,66 @@ An `agent` step is run by the agent executor (`src/workflows/agent_steps.py`). E
 **Tools.** A read contract named in a step's `tools` reaches a connected MCP tool through the contract registry. Each read contract declares its upstream tool name (`linear.read_issues` is `list_issues`, `linear.read_comments` is `list_comments`). The step may call the registered, enabled tool of that name with a read-only hint and no write effect on the connection the activation pinned for the contract's provider (exact source id), and only if that connection signs in with each person's own account. Anything else blocks the step. A tool registry entry needs its read-only hint set (`agnes admin mcp tool update`) before a step can use it.
 
 The agent's instructions are read at the moment the configuration digest is verified and stored in the claim; the sandbox uses only those. The digest is checked again at dispatch. The digest function belongs to the authority slice (`src.workflows.rights`); if it cannot be loaded the step is blocked and a dispatched job is refused. For an agent whose instructions come from an artifact, the digest includes the artifact id, version and content hash, so editing that artifact blocks the step with a reactivation notice until the workflow is activated again.
+
+### Step network
+
+Part of the workflows feature, with no switch of its own (decision D34: the whole feature sits behind
+`agent_workflows`, and `agent_workflows_engine` for runs without the surfaces). Whenever a workflow runs, an agent
+step reaches only the hosts its workflow declares; it never uses the instance-wide sandbox network
+(`chat.docker_egress_mode`). Where that cannot be enforced, readiness is red and the step does not start (see
+*Failure is closed* below).
+
+**Where the list comes from.** Only the step's own `profile.egress_allow`, never the agent's profile alone. Each host
+must be among the agent's own `egress_allow` (validated at save and at readiness, `profile_widens_agent`), which the
+operator caps with `agents.execution.allowed_egress_hosts`. At launch the executor intersects the step's list with the
+limits the authority returned and stores it in the step claim (`network`); at dispatch the worker intersects it again
+with the agent's current profile, so a host the agent or the operator withdrew is gone before the sandbox starts. A
+step without a list, or with `sandbox: {network: none}`, gets an empty list: no internet. Hosts are DNS names, a `*.`
+prefix covers subdomains but not the bare name.
+
+**How it is enforced, per attempt.** The chat manager passes the claim's list and a lease end to
+`DockerSandboxProvider.spawn(step_network=...)`. The apps-runner sidecar (`services/apps_runner/step_network.py`), the
+only process holding the Docker socket, then creates for that one sandbox:
+
+- an `internal` Docker network `<sandbox>-net`, with no route out;
+- a proxy container `<sandbox>-egress` from the sandbox image, running the stdlib egress proxy
+  (`services/egress_proxy/step.py` on top of `authz.py` and `proxy.py`, the same code the chat allowlist proxy runs),
+  attached to that network and to `chat.docker_network`. It allows the listed hosts on ports 80 and 443 with the
+  post-resolution address check (private, loopback and metadata ranges refused), plus exactly the `host:port` of
+  `AGNES_SERVER`, the only private address it lets through, so the in-sandbox relay still reaches Agnes. It runs as
+  `nobody`, read-only, with no capabilities, 64 MB and a quarter of a CPU;
+- the sandbox itself on `<sandbox>-net` only, with `HTTP(S)_PROXY` pointing at that proxy and `NO_PROXY` loopback only.
+  A program that ignores the proxy settings has no route at all.
+
+**Lease and end.** A confined step's session is not kept warm after its run: when its last sink goes (the agent
+answered, failed or was cancelled), the chat manager kills it as soon as the bound turn is settled instead of pausing
+it, and removing the sandbox removes its proxy and its network in the same sidecar call (measured locally: gone
+within a second of the run ending, 1.8 s after a cancel). The proxy also carries a lease end (`max_run_minutes` of the
+step's limits, 120 minutes when there is none): at that time it refuses new connections, closes the open ones and
+exits, so a sandbox that outlives its removal has no network either. Leftover proxies and empty step networks are
+swept on the next confined spawn.
+
+**Failure is closed.** Readiness probes the sidecar (`GET /sandboxes/<probe>/status`, 3 seconds) and is red
+`step_network_unavailable` (an operator fix) when it does not answer or does not report the `step_network`
+capability, and red `provider_cannot_confine` on a provider other than `docker`. At launch, a sidecar without the
+capability, a network or proxy that cannot be created or does not report ready within 20 seconds, or a provider other
+than `docker` means the sandbox is not started in another network and the attempt fails (retryable) with the reason. A confined step never runs on an agent's computer,
+even when the agent has one; it runs in a docker sandbox.
+
+**Reading pages.** A step with a non-empty list gets one more tool in its `agnes mcp` server: `web_fetch(url)`
+(`cli/mcp/step_web.py`), registered only in a confined workflow-step session. It reads one page with `GET` through the
+step's proxy: `http` or `https` on the default ports, no user info, no cookies, redirects re-checked (at most 5), HTML,
+text or JSON only, at most 2 MB, title plus the first 20,000 characters of text, marked as untrusted. A host outside the
+list, or a connection the proxy refuses, is answered with an `egress_refused:` error; the chat manager latches that
+result as the step refusal `egress_refused`, so the attempt fails like any other refused tool.
+
+**Validation and disclosure.** A step with a non-empty `egress_allow` makes the workflow one that reads web pages:
+every outside write needs `approval: person` (`web_write_needs_person`), and each host is a `web` source in the
+disclosure pairs the owner acknowledges at activation, including through nested workflows.
+
+**Cost.** One proxy container (about 30 MB resident) and one Docker network per running agent step. Docker's default
+address pools hold about 30 bridge networks; when they are exhausted a step fails to start with
+`step_network_failed`, chat sandboxes are not affected.
 
 ## The workflow watcher
 
@@ -1075,7 +1135,7 @@ same switch.
 
 Deactivating, pausing and withdrawing a consent only reduce authority and keep working while the switch is off; everything else answers `404 feature_disabled`.
 
-**Readiness check.** No model is called. Local checks: the definition validates again and still has its digest, no action contract drifted, the owner is active and the workflow not paused, `budget.usd` is set and every agent step's bound fits it (a step without its own `budget.usd` is bounded at 5 USD, so a lower workflow cap is red; `budget_redo_unfundable` is red when a rework block's rewrite cannot be paid for: the bounds of the agent steps that run unconditionally before the block on its path, the block's agent steps up to its first approval-bearing step, and the block's first agent step once more, summed against `budget.usd`; steps in switch branches, forks and loops count zero, `max_repeats` and retries are ignored, an agent that cannot be resolved skips the block, and the bound comes from `step_reservation_bound`, the same function the executor uses, resolved through the step snapshot so borrowed agents are included), bindings resolve (people exist, artifacts are changeable, connections available), agents exist and are ready, step profiles can be enforced (an agent step while the chat provider is not `docker`, a per-step `egress_allow`, an unmapped sandbox template or `network: none` while sandboxes have open internet are red), every consent the definition asks for is given and covers the operations, outputs and destinations, nested workflows are active at their pinned digest and ready, and every disclosure pair is either acknowledged by the owner or, if unsupported, blocked. A connection a consenter lends is not required of the owner. Live checks: one per connection with an 8 second timeout, four at a time, twelve connections and 20 seconds in all; a healthy observation under 15 minutes old of a shared source is reused, a per-user source is always probed. A probe that did not answer is `unknown` and, like `red`, blocks activation. The duration is logged and returned. The report carries `fix_url` on every check next to `fix_link` (REST, MCP and the CLI): the link made absolute with the instance's public address (`PUBLIC_URL` or `server.public_url`; http or https origin only, else empty), built after the caller's permission projection so a hidden link has no `fix_url`; and `readiness_state` (computed before the deputy view hides detail, and present in the `422 not_ready` payload of an activation): `needs_attention` when any check other than a disclosure to confirm is red or unknown or the digest is missing; else `active_ok` when the checked version is the active one (same activation, version and digest), the owner and authority epoch are current and every required disclosure is among the active activation's recorded acknowledgements; else `ready_to_activate`. `ready` is unchanged and still means that activating now needs no new acknowledgement; the CLI headline follows `readiness_state` but exit code 1 still follows `ready`.
+**Readiness check.** No model is called. Local checks: the definition validates again and still has its digest, no action contract drifted, the owner is active and the workflow not paused, `budget.usd` is set and every agent step's bound fits it (a step without its own `budget.usd` is bounded at 5 USD, so a lower workflow cap is red; `budget_redo_unfundable` is red when a rework block's rewrite cannot be paid for: the bounds of the agent steps that run unconditionally before the block on its path, the block's agent steps up to its first approval-bearing step, and the block's first agent step once more, summed against `budget.usd`; steps in switch branches, forks and loops count zero, `max_repeats` and retries are ignored, an agent that cannot be resolved skips the block, and the bound comes from `step_reservation_bound`, the same function the executor uses, resolved through the step snapshot so borrowed agents are included), bindings resolve (people exist, artifacts are changeable, connections available), agents exist and are ready, step profiles can be enforced (an agent step while the chat provider is not `docker` (`provider_cannot_confine`), an apps-runner sidecar that does not answer or cannot create a step's own network (`step_network_unavailable`), or an unmapped sandbox template are red), every consent the definition asks for is given and covers the operations, outputs and destinations, nested workflows are active at their pinned digest and ready, and every disclosure pair is either acknowledged by the owner or, if unsupported, blocked. A connection a consenter lends is not required of the owner. Live checks: one per connection with an 8 second timeout, four at a time, twelve connections and 20 seconds in all; a healthy observation under 15 minutes old of a shared source is reused, a per-user source is always probed. A probe that did not answer is `unknown` and, like `red`, blocks activation. The duration is logged and returned. The report carries `fix_url` on every check next to `fix_link` (REST, MCP and the CLI): the link made absolute with the instance's public address (`PUBLIC_URL` or `server.public_url`; http or https origin only, else empty), built after the caller's permission projection so a hidden link has no `fix_url`; and `readiness_state` (computed before the deputy view hides detail, and present in the `422 not_ready` payload of an activation): `needs_attention` when any check other than a disclosure to confirm is red or unknown or the digest is missing; else `active_ok` when the checked version is the active one (same activation, version and digest), the owner and authority epoch are current and every required disclosure is among the active activation's recorded acknowledgements; else `ready_to_activate`. `ready` is unchanged and still means that activating now needs no new acknowledgement; the CLI headline follows `readiness_state` but exit code 1 still follows `ready`.
 
 **Disclosure.** An acknowledgement id (`pair_id`) hashes the resolved source and destination values (project, channel), so changing either invalidates the owner's earlier acknowledgement.
 

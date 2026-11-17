@@ -7,6 +7,7 @@ from typing import Any
 from src.workflows import contracts as contract_registry
 from src.workflows import data_sources
 from src.workflows import definition_view as view
+from src.workflows import web_sources
 from src.workflows.actions.common import Destination
 from src.workflows.actions.errors import ActionBlocked
 from src.workflows.engine.executors import StepContext
@@ -115,6 +116,10 @@ def read_sources_of(definition: Mapping[str, Any]) -> list[dict[str, Any]]:
     step_bodies = dict(steps)
     out: list[dict[str, Any]] = []
     for _name, body in steps:
+        if "agent" in body:
+            hosts = (body.get("profile") or {}).get("egress_allow") if isinstance(body.get("profile"), dict) else None
+            for host in hosts if isinstance(hosts, list) else []:
+                out.append({"kind": web_sources.SOURCE_KIND, "value": host if isinstance(host, str) else None})
         names = [body.get("call") or body.get("action")] if ("call" in body or "action" in body) else []
         names += list(body.get("tools") or []) if isinstance(body.get("tools"), list) else []
         for tool in names:

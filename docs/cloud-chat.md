@@ -1859,6 +1859,12 @@ deployment; the second does not depend on the first:
   deployment's own infrastructure does. On a host without a metadata server
   (on-prem) the routes are harmless and nothing is refused.
 
+**Workflow agent steps** do not use the mode above at all: each step's sandbox gets its own `internal` network
+`<sandbox>-net` and a proxy container `<sandbox>-egress` the apps-runner starts
+from the sandbox image, which lets through only the hosts the step declares
+(ports 80 and 443) and the Agnes server. Both are removed with the sandbox.
+See [`workflows.md` → Step network](workflows.md#step-network).
+
 The in-workspace PreToolUse hook still applies in all modes as
 defense-in-depth (advisory only — see the Security model above).
 

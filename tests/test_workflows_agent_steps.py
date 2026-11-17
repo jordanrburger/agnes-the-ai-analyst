@@ -448,7 +448,10 @@ def test_the_first_tick_reserves_budget_and_launches_one_confined_job(world):
     (created,) = world.created
     claim = StepClaim.from_context(created["payload"]["workflow_step"])
     assert (
-        claim and claim.tool_ids == ("linear_issues",) and claim.profile == {"max_turns": 5, "sandbox_template": None}
+        claim
+        and claim.tool_ids == ("linear_issues",)
+        and claim.profile == {"max_turns": 5, "sandbox_template": None, "egress_allow": []}
+        and claim.network == ()
     )
     assert created["payload"]["response_format"]["type"] == "json_schema"
     assert created["run"]["id"] == outcome.agent_run_id and created["idempotency_key"] == "wfstep:r1:r1:assess:1"
@@ -564,12 +567,24 @@ def test_a_snapshot_that_cannot_be_applied_blocks_the_step_before_any_launch(wor
     [
         {"task": "t", "input": {}},
         {"task": "t", "input": {}, "limits": {"sandbox_template": "unmapped"}},
-        {"task": "t", "input": {}, "limits": {"egress_allow": ["example.com"]}},
     ],
 )
 def test_a_missing_authority_grant_or_unenforceable_limits_block_the_step(world, resolved):
     assert isinstance(world.executor().run(_ctx(resolved=resolved)), StepBlocked)
     assert not world.created
+
+
+@pytest.mark.parametrize(
+    ("profile", "network"),
+    [(None, ()), ({"egress_allow": ["example.com"]}, ("example.com",))],
+)
+def test_a_step_reaches_only_the_hosts_it_lists_itself(world, profile, network):
+    limits = {"max_turns": 5, "sandbox_template": None, "egress_allow": ["example.com", "other.example.com"]}
+    body = {**_ctx().body, **({"profile": profile} if profile else {})}
+    world.executor().run(_ctx(resolved={"task": "judge", "input": {"issues": []}, "limits": limits}, body=body))
+    (created,) = world.created
+    claim = StepClaim.from_context(created["payload"]["workflow_step"])
+    assert claim is not None and claim.network == network
 
 
 def test_an_unresolvable_tool_blocks_the_step(world, monkeypatch):
