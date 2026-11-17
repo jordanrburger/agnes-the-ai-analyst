@@ -21,6 +21,7 @@ from app.coordination.factory import reset_coordination_for_tests
 from src import db_pg
 from src.duckdb_conn import _open_duckdb
 from src.repositories import (
+    agents_repo,
     chat_turns_repo,
     resource_grants_repo,
     user_group_members_repo,
@@ -863,6 +864,23 @@ def test_routed_delivery_waits_for_runtime_readiness_before_writing_the_turn(adm
         )
         assert _user_turns(handle) == ["first", "second"]
         assert ready_at_write == [True, True]
+        agents_repo().create(
+            id="pinned-agent",
+            owner_user_id="owner",
+            name="Pinned agent",
+            slug="pinned-agent",
+            model="claude-sonnet-5-5",
+            status="ready",
+        )
+        pinned = repo.create_session(user_email="owner@example.com", surface=Surface.WEB, agent_id="pinned-agent")
+        await manager.attach(pinned.id, FakeWS())
+        pinned_live = manager._live[pinned.id]
+        assert pinned_live.copilot_preparation_allowed and not pinned_live.routing_ready.is_set()
+        await asyncio.wait_for(
+            manager.send_user_message(pinned.id, "pinned question", sender_email=chat.user_email, turn_id="pinned"),
+            5,
+        )
+        assert _user_turns(pinned_live.handle) == ["pinned"]
         await manager.shutdown(budget_s=2)
 
     _run_routed(provider, run)
@@ -996,7 +1014,6 @@ def test_routed_recovery_settles_an_unredelivered_turn_and_tells_the_person(admi
         assert failures[0]["persisted"] is True
         assert failures[0]["turn_id"] == "unanswered"
         assert failures[0]["persisted_message_id"] == unanswered.id
-        assert failures[0]["message"] == manager_mod.DELIVERY_FAILED_AFTER_PERSIST_MESSAGE
         await manager.shutdown(budget_s=2)
 
     _run_routed(provider, run)

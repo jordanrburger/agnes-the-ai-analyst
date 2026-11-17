@@ -243,6 +243,24 @@ def current_ready(session: Any, owner: dict | None = None) -> bool:
     return isinstance(params, dict) and ready_matches(session, owner, params)
 
 
+def routed_readiness_required(session: Any, agent: dict | None, config: Any = None) -> bool:
+    from app.chat import copilot_background_runs
+
+    if session is None:
+        return False
+    if (
+        getattr(session.surface, "value", session.surface) == "api"
+        and copilot_background_runs.worker_binding(session.id) is not None
+    ):
+        return True
+    if agent and agent.get("model"):
+        return False
+    try:
+        return current_routing_policy(config) is not None
+    except (TypeError, ValueError):
+        return False
+
+
 def prepare_attempt(
     row: dict,
     raw_body: bytes,

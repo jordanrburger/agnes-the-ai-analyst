@@ -10935,12 +10935,17 @@ class ChatManager:
         return live.confirmed_runtime is None or live.confirmed_runtime[3] == COPILOT_ROUTING_PROTOCOL_VERSION
 
     async def _awaits_routing_readiness(self, live: LiveSession) -> bool:
-        from app.chat.copilot_routing import current_ready
+        from app.chat.copilot_routing import routed_readiness_required
 
-        if live.routing_ready.is_set() or not self._routing_gate_applies(live):
+        if live.routing_ready.is_set() or not live.copilot_preparation_allowed or not self._routing_gate_applies(live):
             return False
         session = await asyncio.to_thread(self._repo.get_session, live.chat_id)
-        return not await asyncio.to_thread(current_ready, session)
+        agent = (
+            await asyncio.to_thread(agents_repo().get_by_id, live.agent_id, include_managed=True)
+            if live.agent_id
+            else None
+        )
+        return await asyncio.to_thread(routed_readiness_required, session, agent, self._config)
 
     async def _wait_for_routing_readiness(self, live: LiveSession, timeout: float) -> tuple[Any, int] | None:
         if not self._routing_gate_applies(live):
