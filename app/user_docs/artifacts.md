@@ -1170,8 +1170,9 @@ the command answers `404`.
 When your administrator has turned on artifact edits, an Editor, or an agent the owner allowed to edit the
 artifact's content, can change chosen text in a version of an HTML artifact without republishing the page.
 Only the text you name changes; markup, styles and scripts stay as they are. How the page looks is not
-checked, so open the new version and look at it: longer words can wrap or overflow, and a script that reads
-the text can behave differently.
+checked, so look at the new version, for example with `agnes render <id> --version 13`: longer words can
+wrap or overflow, and a script that reads the text can behave differently. The answer ends with a summary
+line such as `v13 from v12: 1 text change, markup unchanged; the look was not checked.`
 
 ```bash
 agnes artifact edit <id> --base-version 12 --old "Q3 revenue" --new "Q4 revenue"
@@ -1180,9 +1181,11 @@ agnes artifact edit <id> --base-version 12 --old "Q3 revenue" --new "Q4 revenue"
 Repeat `--old` and `--new` to change several places at once, or put the operations in a JSON file and pass
 `--ops-file`. Your assistant does the same with its edit tool.
 
-To see what can be changed, list the text of a version with `agnes artifact outline <id> --version 12`.
-Each line starts with a span id you can pass instead of the text: `--span <id> --span-new "Q4 revenue"`.
-Anyone who can read the artifact can list it.
+To see what can be changed, list the text of a version with `agnes artifact outline <id> --version 12`
+(without `--version` it lists the version readers see). Each line starts with a span id you can pass
+instead of the text: `--span <id> --span-new "Q4 revenue"`. Under it you see where the text sits: the
+enclosing elements, the nearest heading and, when the same words appear more than once, which occurrence
+it is and the text just before and after it. Anyone who can read the artifact can list it.
 
 - `--base-version` is the newest version; it makes sure nobody published in the meantime.
 - `--from-version` picks the version whose page you edit. Leave it out to edit the newest one. To bring back
@@ -1391,7 +1394,9 @@ What comes across, and what does not:
 - Uploaded images, video, audio and files come across with the versions that use them and
   count against the new artifact's asset limits; an archive that would pass them is refused
   before anything is stored.
-- Versions keep their exact content and are renumbered from 1; the pinned version, if
+- Versions keep their exact content and their numbers, so a link to `/v/5` still opens
+  version 5; a version the source had deleted stays a gap, including deleted last versions
+  (a file exported by an older Agnes continues after the newest version it holds). The pinned version, if
   there was one, stays pinned. Comments, decisions and their links to versions are carried
   over. A reference to a version the source had deleted is listed in the report.
 - Names and dates of the original authors are shown as "Originally Alice, 3 Oct 2026"

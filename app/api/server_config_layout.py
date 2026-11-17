@@ -4230,6 +4230,16 @@ FIELDS: dict[str, _Field] = {
         "its limit, how far the reports are behind and who is covered. The receiver counts either way.",
         "control": "toggle",
     },
+    "features.telemetry_identity_hints": {
+        "label": "Keep e-mail hints on shared-token identities",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "When a session sent with a shared telemetry token names an e-mail that matches no account, its "
+        "identity keeps that e-mail as a hint for admins assigning it, and admins can read what the identity's "
+        "recent telemetry says about who sent it. A hint never attributes a session.",
+        "control": "toggle",
+    },
     "features.session_projection_incremental": {
         "label": "Project long telemetry sessions incrementally",
         "area": "privacy",
@@ -7976,6 +7986,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Suggest a domain for every open question and source gap for admins to confirm, sort questions by "
         "how many people asked, offer duplicates for merging, and let admins resolve or dismiss source gaps.",
+        "control": "toggle",
+    },
+    "corporate_memory_v2.question_offers": {
+        "label": "Offer open knowledge questions in chat",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "When a person's chat is on the topic of an open knowledge question they may know, show the question under a "
+        "finished answer with Answer and Not me. Once per conversation, three times a week at most.",
         "control": "toggle",
     },
     "corporate_memory_v2.impact_honest_numbers": {

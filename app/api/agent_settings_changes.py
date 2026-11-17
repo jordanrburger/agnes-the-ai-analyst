@@ -336,7 +336,14 @@ def _widens_reach(values: dict[str, Any], current: dict[str, Any]) -> bool:
     if policy is None:
         return False
     held = current["action_policy"]
+    if any(tool_id not in policy for tool_id in held):
+        return True
     return any(tool_id not in held or held[tool_id] != rules for tool_id, rules in policy.items())
+
+
+def _require_session_if_critical(request: Request | None, user: dict[str, Any], critical: bool) -> None:
+    if critical and request is not None:
+        require_session_token(request, user)
 
 
 def _owner(owner_id: str) -> dict[str, Any]:
@@ -1172,7 +1179,11 @@ def undo_settings_change(
 ) -> dict:
     """Undo an applied settings change from the owner's browser, or with `agent_surface_parity` on from their own full-surface personal token (`agnes agent settings-change undo`): the changed fields return to their values before it. `409 changed_since` when one of them was changed again afterwards, `409 change_not_applied` for a change that is pending, declined or already undone, `409 change_not_undoable` for a copy, a template or a delete. With `settings_follow_approval_level` on, a change of the agent's schedules is undone only from the browser (`403 schedule_needs_browser`)."""
     _schedules_in_browser(_owned_change(change_id, str(user["id"])), request, user)
-    return _undo(change_id, str(user["id"]), Ctx(owner=_owner(str(user["id"])), conn=conn, request=request))
+
+    def reach(restore: dict[str, Any], current: dict[str, Any]) -> None:
+        _require_session_if_critical(request, user, is_critical(restore, current))
+
+    return _undo(change_id, str(user["id"]), Ctx(owner=_owner(str(user["id"])), conn=conn, request=request), reach)
 
 
 @router.post("/{change_id}/undo-in-chat", response_model=AgentSettingsChangeOut)
@@ -1248,6 +1259,8 @@ def _confirm_locked(row: dict[str, Any], user_id: str, ctx: Ctx) -> dict:
     current = current_settings(agent, user_id)
     if not _unchanged_since(row, current, row["before"]):
         raise _err(409, "changed_since")
+    critical = bool(row["critical"]) or is_critical(row["patch"].get("values", {}), current)
+    _require_session_if_critical(ctx.request, ctx.owner, critical)
     repo = agent_settings_changes_repo()
     claimed = repo.transition(change_id, "pending", "applying", user_id)
     if claimed is None:

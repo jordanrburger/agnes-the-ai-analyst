@@ -4,11 +4,12 @@ Type: task
 Status: open
 Blocked by: —
 
-**Slices 0 and 1 are done, and a bounded second hop is being built, so don't start anything here unasked.**
+**Slices 0, 1 and 2 are done and slice 3 is undecided, so don't start anything here unasked.**
 - **Slice 0:** #6564 shipped it.
 - **Slice 1:** #6662 shipped the aggregate read, behind `graph.exact_answers`, off by default. #6568 shipped the narrower starting
   set it reuses.
-- **Slice 2:** Jordan chose a bounded second hop next on 5 Nov ("Yes, plan it next"). The plan is
+- **Slice 2:** #6689 merged on 16 Nov, behind the same switch, `graph_exact_answers`, off by default. Jordan accepted its
+  hidden-row timing that day ("Accept it, same as slice 1"), with no index. He chose it on 5 Nov ("Yes, plan it next"). The plan is
   `docs/superpowers/plans/2026-11-05-exact-answers-second-hop.md` on branch `claude/company-graph-second-hop-plan`. It adds one
   optional `via` edge type for questions 10, 11, 12 and 15, and leaves unions, negation and three hops (2, 8, 13, 14 and 16) until
   someone asks. The plan's own timing comes first, under the same 20 s stop. Jordan's part 3 ruling covers one edge type, so a
@@ -76,10 +77,10 @@ named limit, not a failed bar and not an explained one: a read can refuse at 20 
 **Slice 2 is done when** the same harness gives the true answer for questions 10, 11, 12 and 15, on common and rare subjects,
 for a wide and a narrow reader, over REST and MCP, each inside 20 s, with slice 1's seven questions still exact.
 
-**Where slice 2 stands (5 Nov).** One extra edge type, through the same gate and pin, under the same switch. Every bar shape
+**Where slice 2 stood before merging (5 Nov).** One extra edge type, through the same gate and pin, under the same switch. Every bar shape
 finished under 20 s for 1, 5 and 20 of 20 collections, at load 7.5 to 34. Hidden rows change no answer, flag or cursor. Hidden
 second-hop edges at a node the reader can see add time: about 0.5 s per 100k at one tool, where `edges()` with
-`extend_edge_type` adds about 0.34 s. That is a new timing signal, and Jordan rules on it. The numbers are in slice 2's PR.
+`extend_edge_type` adds about 0.34 s. That was a new timing signal, and Jordan accepted it on 16 Nov. The numbers are in #6689.
 The harness on the final commit gave 48 of 48 exact for questions 10, 11, 12 and 15, and 84 of 84 for slice 1's seven, over repo, REST and MCP, plus 42 of 42 checks on far nodes seen only through an edge. The slowest call was 16 s, on question 10 common at load 24. Whole-type by whole-type second hops (`worked_on` via `for_client`) time out at 20 s and are refused with no number. A second
 hop that starts from the end `src_id` or `dst_id` already pins is refused, since every subject would share that node.
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import html
 import re
+from collections import Counter
 from dataclasses import dataclass
 from typing import Any
 
@@ -14,9 +15,12 @@ from src.artifacts.text_scan import TextNode, TextScan, scan_text
 MAX_CANDIDATES = 5
 SEARCH_CAP = 100
 CONTEXT_CHARS = 40
+CONTEXT_HEADING_CHARS = 120
 SPAN_TEXT_CHARS = 300
 _HTML_SPACE = " \t\n\f\r"
 _SPAN_ID = re.compile(r"s([0-9]+)_([0-9a-f]{12})")
+_CURSOR_VERSION = re.compile(r"v[1-9][0-9]{0,9}")
+_CURSOR_OFFSET = re.compile(r"[0-9]{1,16}")
 
 
 @dataclass(frozen=True)
@@ -207,32 +211,82 @@ def _span(document: str, scan: TextScan, index: int, span: str) -> _Match:
     return _Match(index, node, lead, start, stop)
 
 
-def outline(document: str, cursor: str | None, limit: int) -> dict[str, Any]:
-    from app.cursor import decode_cursor, encode_cursor
+def outline_cursor(offset: int, version: int | None) -> str:
+    from app.cursor import encode_cursor, encode_key_cursor
 
+    return encode_cursor(offset) if version is None else encode_key_cursor([f"v{version}", str(offset)])
+
+
+def outline_offset(cursor: str | None, version: int | None) -> int:
+    from app.cursor import decode_cursor, decode_key_cursor
+
+    unknown = ArtifactError("invalid_cursor", 400, "the cursor is not one this outline issued")
     try:
-        offset = decode_cursor(cursor)
+        if version is None:
+            return decode_cursor(cursor)
+        key = decode_key_cursor(cursor, parts=2)
     except ValueError as exc:
-        raise ArtifactError("invalid_cursor", 400, "the cursor is not one this outline issued") from exc
+        raise unknown from exc
+    if key is None:
+        return 0
+    issued, offset = key
+    if not (_CURSOR_VERSION.fullmatch(issued) and _CURSOR_OFFSET.fullmatch(offset)):
+        raise unknown
+    number = int(issued[1:])
+    if number != version:
+        raise ArtifactError(
+            "invalid_cursor",
+            400,
+            f"the cursor belongs to the outline of v{number}, not v{version}",
+            hint=f"repeat with version {number}, or list v{version} again without a cursor",
+            extra={"cursor_version": number},
+        )
+    return int(offset)
+
+
+def outline(document: str, cursor: str | None, limit: int, *, version: int | None = None) -> dict[str, Any]:
+    offset = outline_offset(cursor, version)
     scan = _scan(document)
     digest = hashlib.sha256(document.encode("utf-8")).hexdigest()
-    spans: list[dict[str, Any]] = []
-    total = 0
+    listed: list[tuple[TextNode, str]] = []
+    raw_headings: dict[int, str] = {}
     for node in scan.nodes:
+        if node.heading is not None:
+            joiner = " " if node.break_before and node.heading in raw_headings else ""
+            raw_headings[node.heading] = raw_headings.get(node.heading, "") + joiner + node.decoded
         lead, end = _trimmed(node)
-        if end == lead:
+        if end != lead:
+            listed.append((node, node.decoded[lead:end]))
+    total = len(listed)
+    counts = Counter(text for _, text in listed)
+    seen: Counter[str] = Counter()
+    headings: dict[int, str] = {}
+    current: str | None = None
+    spans: list[dict[str, Any]] = []
+    for position, (node, text) in enumerate(listed):
+        seen[text] += 1
+        heading = current
+        if node.heading is not None:
+            headings.setdefault(node.heading, " ".join(raw_headings[node.heading].split())[:CONTEXT_HEADING_CHARS])
+            current = headings[node.heading]
+            heading = next((value for key, value in reversed(headings.items()) if key != node.heading), None)
+        if not offset <= position < offset + limit:
             continue
-        if offset <= total < offset + limit:
-            text = node.decoded[lead:end]
-            spans.append(
-                {
-                    "id": span_id(digest, node),
-                    "text": text[:SPAN_TEXT_CHARS],
-                    "chars": len(text),
-                    "truncated": len(text) > SPAN_TEXT_CHARS,
-                }
-            )
-        total += 1
+        span: dict[str, Any] = {
+            "id": span_id(digest, node),
+            "index": position,
+            "text": text[:SPAN_TEXT_CHARS],
+            "chars": len(text),
+            "truncated": len(text) > SPAN_TEXT_CHARS,
+            "path": " > ".join(node.path),
+            "heading": heading[:CONTEXT_HEADING_CHARS] if heading else None,
+            "duplicates": counts[text],
+            "occurrence": seen[text],
+        }
+        if counts[text] > 1:
+            span["before"] = listed[position - 1][1][-CONTEXT_CHARS:] if position > 0 else None
+            span["after"] = listed[position + 1][1][:CONTEXT_CHARS] if position + 1 < total else None
+        spans.append(span)
     after = offset + len(spans)
     more = after < total
     return {
@@ -240,7 +294,7 @@ def outline(document: str, cursor: str | None, limit: int) -> dict[str, Any]:
         "total_spans": total,
         "data": spans,
         "has_more": more,
-        "next_cursor": encode_cursor(after) if more else None,
+        "next_cursor": outline_cursor(after, version) if more else None,
     }
 
 

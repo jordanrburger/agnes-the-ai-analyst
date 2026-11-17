@@ -402,7 +402,9 @@ middle of a step that is running. The unfinished answer then disappears, and
 {{ brand }} answers your earlier and your new message together in one reply.
 Several messages sent during one answer are answered together too. When they
 are separate tasks, the reply answers each in its own part. This works in the
-web chat, in conversations with agents too. Stop still stops the answer.
+web chat, in conversations with agents too. Stop still stops the answer. In a
+chat shared with other people, only your own messages join your answer; a
+message someone else sends waits for its own turn and is answered as them.
 
 ### If you send messages very quickly
 

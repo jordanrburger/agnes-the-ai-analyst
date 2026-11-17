@@ -108,7 +108,7 @@ _ARTIFACT_SQL = (
     "SELECT id, title, status, presentation, comments_open, comments_visible, reader_menu, reader_menu_hidden, "
     "form_responses, live_cursors, head_mode, head_version, design_system_ref, content_system_ref, writing_style_ref, "
     "cover_key, cover_sha256, created_at, imported_from, origin, original_created_at, original_updated_at, "
-    "last_edited_at FROM artifacts WHERE id = :id"
+    "last_edited_at, next_version FROM artifacts WHERE id = :id"
 )
 
 
@@ -996,6 +996,9 @@ def _build_manifest(
         )
         for item in snap["related"]
     ]
+    highest = max((r.number for r in revisions if r.page_id == HOME_PAGE_ID), default=0)
+    next_version = int(art.get("next_version") or 0)
+    carried_next = next_version if next_version > highest + 1 else None
     has_dates = any(
         row.get(key) is not None
         for row in (art, *snap["pages"])
@@ -1012,6 +1015,7 @@ def _build_manifest(
             *(["page_tree"] if tree_parents else []),
             *(["original_dates"] if has_dates else []),
             *(["origin"] if art.get("origin", "person") != "person" else []),
+            *(["next_version"] if carried_next is not None else []),
         ],
         link_rewrite=link_rewrite,
         complete=scope == "history" and not res.omissions,
@@ -1040,6 +1044,7 @@ def _build_manifest(
             origin=art.get("origin") or "person",
             cover=cover,
             cover_sha256=art.get("cover_sha256") if cover else None,
+            next_version=carried_next,
         ),
         pages=pages,
         revisions=revisions,

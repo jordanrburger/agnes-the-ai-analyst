@@ -870,7 +870,13 @@ class _AnsweringManager(FakeManager):
         self.approvals: list[tuple] = []
         self.questions: list[tuple] = []
 
-    async def deliver_approval_decision(self, chat_id, request_id, decision, *, sender_email=None, by_person=False):
+    async def deliver_approval_decision(
+        self, chat_id, request_id, decision, *, sender_email=None, by_person=False, by_agent=False
+    ):
+        from app.chat.manager import Delivery, DeliveryOutcome
+
+        if by_agent:
+            return Delivery(DeliveryOutcome.FAILED, "person_required")
         self.approvals.append((chat_id, request_id, decision, sender_email))
         return self.delivery
 
@@ -1087,23 +1093,34 @@ def test_answer_routes_are_404_cross_owner(env, monkeypatch):
     assert r.status_code == 404
 
 
-def test_approval_route_matching_agent_pat_succeeds(env, monkeypatch):
-    """An agent PAT bound to this session's own agent may answer its
-    approval card — the same authority `/messages` already grants it
-    (`test_post_message_matching_agent_pat_succeeds` above)."""
-    session_id = _create_session(env, monkeypatch, slug="support-bot")
-    _patch_manager(monkeypatch, _AnsweringManager())
+def _session_bound_sandbox_token(session_id: str) -> str:
+    from app.auth.jwt import create_access_token
 
-    token_id = "tok-right-agent-approval"
-    token = _mint_agent_pat("owner@test.com", "owner1", env["agent_id"], token_id)
-    _register_agent_pat_row("owner1", env["agent_id"], token, token_id)
+    return create_access_token(
+        user_id="owner1", email="owner@test.com", extra_claims={"scope": "chat", "chat_session_id": session_id}
+    )
+
+
+@pytest.mark.parametrize("credential", ["agent_pat", "sandbox"])
+def test_only_a_person_answers_an_approval_card(env, monkeypatch, credential):
+    session_id = _create_session(env, monkeypatch, slug="support-bot")
+    manager = _AnsweringManager()
+    _patch_manager(monkeypatch, manager)
+    if credential == "agent_pat":
+        token_id = "tok-right-agent-approval"
+        token = _mint_agent_pat("owner@test.com", "owner1", env["agent_id"], token_id)
+        _register_agent_pat_row("owner1", env["agent_id"], token, token_id)
+    else:
+        token = _session_bound_sandbox_token(session_id)
 
     r = env["client"].post(
         f"/api/v1/sessions/{session_id}/approvals/appr-1",
         json={"decision": "allow"},
         headers=_auth(token),
     )
-    assert r.status_code == 202
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"]["code"] == "person_required"
+    assert manager.approvals == []
 
 
 def test_approval_route_wrong_agent_pat_returns_404(env, monkeypatch):
