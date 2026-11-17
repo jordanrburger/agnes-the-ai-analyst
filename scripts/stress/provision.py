@@ -372,6 +372,7 @@ def create_user_identity(
     email_domain: str,
     token_ttl_days: Optional[int],
     pacer: LoginPacer,
+    token_kind: str = "pat",
     staged: Optional[list] = None,
 ) -> Identity:
     slug = f"{prefix}-{idx:02d}"
@@ -444,12 +445,13 @@ def create_user_identity(
         raise SystemExit(f"/auth/token {email} -> {login_status}: {json.dumps(login_body)[:300]}")
 
     session_jwt = str(login_body["access_token"])
+    mint_json: dict[str, Any]
+    if token_kind == "telemetry":
+        mint_path, mint_json = "/auth/tokens/telemetry", {"device": f"loadtest-{slug}"}
+    else:
+        mint_path, mint_json = "/auth/tokens", {"name": f"loadtest-{slug}", "expires_in_days": token_ttl_days}
     with AdminApi(api.base_url, session_jwt) as as_user:
-        mint_status, mint_body = as_user.request(
-            "POST",
-            "/auth/tokens",
-            json_body={"name": f"loadtest-{slug}", "expires_in_days": token_ttl_days},
-        )
+        mint_status, mint_body = as_user.request("POST", mint_path, json_body=mint_json)
     if mint_status != 201:
         raise SystemExit(f"mint PAT for {email} -> {mint_status}: {json.dumps(mint_body)[:300]}")
 
@@ -460,6 +462,11 @@ def create_user_identity(
 
 
 def cmd_create(args: argparse.Namespace) -> int:
+    if args.token_kind == "telemetry" and args.identity_kind != "user":
+        raise SystemExit(
+            "--token-kind telemetry needs --identity-kind user: POST /auth/tokens/telemetry "
+            "takes a person's credential, never a service account's"
+        )
     state_path = Path(args.state)
     if state_path.exists():
         # --force may only overwrite a file with nothing left to tear down.
@@ -522,6 +529,7 @@ def cmd_create(args: argparse.Namespace) -> int:
                         email_domain=args.email_domain,
                         token_ttl_days=args.token_ttl_days,
                         pacer=pacer,
+                        token_kind=args.token_kind,
                         staged=identities,
                     )
                 else:
@@ -728,6 +736,14 @@ def build_parser() -> argparse.ArgumentParser:
         "service accounts wherever they exist",
     )
     c.add_argument("--email-domain", default=DEFAULT_EMAIL_DOMAIN, help="--identity-kind user only")
+    c.add_argument(
+        "--token-kind",
+        choices=("pat", "telemetry"),
+        default="pat",
+        help="'telemetry' mints the token `agnes telemetry enable` uses (POST /auth/tokens/telemetry, "
+        "valid only on /api/otlp, no expiry; teardown revokes it by deactivating the user) — "
+        "--identity-kind user only, for scripts/stress/otlp_ingest.py",
+    )
     c.add_argument(
         "--grant",
         action="append",

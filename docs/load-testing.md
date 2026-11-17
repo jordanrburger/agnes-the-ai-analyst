@@ -3,12 +3,14 @@
 Three scripts under [`../scripts/stress/`](../scripts/stress/) measure what a room full
 of people actually experiences: provision throwaway identities, drive them through a
 journey over the same WebSocket a browser uses, and capture the server-side evidence the
-dashboards cannot see.
+dashboards cannot see. A fourth loads the session telemetry receiver
+([OTLP ingest load](#otlp-ingest-load)).
 
 ```
 provision.py   N identities + a group + its grants, and the teardown that revokes them
 runner.py      N concurrent virtual users through a journey, one JSONL row per phase
 watch.py       live container logs + cgroup CPU throttling over SSH, and the abort
+otlp_ingest.py open-loop OTLP logs/traces load at a target rate, one JSONL row per 10 s
 ```
 
 The journey is a YAML file you supply, so nothing here carries a question, a corpus or a
@@ -204,6 +206,81 @@ run a single user produces.
 Deliberately **two** levels, because a ramp exists to *find* saturation: `--warn-throttle`
 prints and never stops; `--abort-throttle` stops. A `QueuePool` line aborts by default —
 once seen, more load only repeats it.
+
+## OTLP ingest load
+
+`otlp_ingest.py` measures the session telemetry receiver (`POST /api/otlp/v1/logs` and
+`/traces`) the way Claude Code's OpenTelemetry exporter loads it: OTLP http/protobuf
+bodies that take the real ingest path and land as sessions. Only ever against a
+disposable test instance; the script refuses any host other than `localhost`
+unless `--i-know-this-is-not-production` is given,
+requires `--allow-host` to equal the target host, and waits 5 s after printing the
+target.
+
+**Tokens.** Each virtual user sends with a telemetry token, the same kind
+`agnes telemetry enable` mints through `POST /auth/tokens/telemetry`. Mint them for
+throwaway person accounts on the test instance with `provision.py`:
+
+```bash
+export AGNES_ADMIN_TOKEN="$(cat /path/to/admin-session-jwt)"
+python scripts/stress/provision.py create \
+    --base-url https://<test-host> --identity-kind user --token-kind telemetry \
+    --count 20 --state /path/otlp-identities.json
+```
+
+Person accounts rather than service accounts: a service account's token takes the
+shared-credential ingest path (ownership from the batch's e-mail claims), which is not
+what an analyst's machine exercises. The state file is the `--tokens` input; a text
+file with one token per line also works. Tokens are never printed. With more
+`--virtual-users` than tokens, tokens are shared round-robin (one person, several
+sessions). Tear down with `provision.py teardown --state ... --purge-identities`,
+which deactivates the accounts and so revokes the tokens.
+
+**A ramp.** One invocation can hold several steps; each runs for `--step-seconds`
+at its rate in requests per minute:
+
+```bash
+python scripts/stress/otlp_ingest.py \
+    --base-url https://<test-host> --allow-host <test-host> \
+    --tokens /path/otlp-identities.json --virtual-users 200 \
+    --steps 1900,3800,5700 --step-seconds 300 \
+    --out /path/otlp-ramp.jsonl
+```
+
+Every flag can also come from `--profile` (JSON or YAML, flag names with
+underscores); the command line wins.
+
+- **Open loop.** Arrivals are scheduled by the clock (`--arrival poisson` or
+  `uniform`), whatever the server answers. An arrival that finds `--max-in-flight`
+  requests open is dropped and counted as `dropped_at_cap`, and `schedule_lag_max_ms`
+  shows a client that fell behind, so a saturated client is visible, not hidden.
+- **Retries like the exporter.** With `--retry` (default) a `429`/`502`/`503`/`504`
+  is retried, honouring `Retry-After`, with backoff from 1 s by 1.5x up to 5 s, at
+  most `--max-attempts` 5 within `--retry-budget-seconds` 25
+  (`OTEL_EXPORTER_OTLP_TIMEOUT`); then the batch is lost. Attempts and batches are
+  counted separately: delivered first try, delivered after retry, lost (with the
+  reason), dropped at cap.
+- **Payloads.** Sessions of `user_prompt`, `api_request`, `assistant_response`,
+  `tool_result` log events and `claude_code.tool`, `tool.execution`, `llm_request`
+  and `interaction` spans, with increasing `event.sequence` and timestamps, the
+  resource and scope names of a captured Claude Code export, `X-Agnes-Folder`, and
+  tool ids shared between a session's logs and traces as the real exporter sends
+  them. Body size and records per batch are log-normal from
+  `--body-median-bytes`/`--body-p95-bytes` and `--records-median`/`--records-p95`;
+  the defaults are a guess from captured fixtures, so set them from production
+  before reading a ceiling off the result. `--gzip` is off by default, as the
+  exporter compresses only with `OTEL_EXPORTER_OTLP_COMPRESSION=gzip`.
+- **Output.** JSONL: one `window` row per `--window-seconds` (attempts, batches,
+  status counts, `503` reasons from the body, `Retry-After` values, latency
+  p50/p95/p99/max, in-flight max, lost and dropped batches, target and achieved
+  rate; an attempt counts in the window it was sent in, its answer in the window it
+  arrived in), then a `run` row and one `step_summary` row per step; the same per-step
+  table is printed. The exit code is `2` when a step's share of `429`/`503` answers
+  exceeds `--max-refused-share`.
+- **Server side.** `GET /api/admin/telemetry/health` and
+  `GET /api/admin/telemetry/ingest` show what landed and what waits in the inbox;
+  requests carry the user agent `agnes-otlp-loadgen/1` (`--user-agent`), so access
+  logs and the rejected-token ledger tell them apart from real exporters.
 
 ## Cost and blast radius
 

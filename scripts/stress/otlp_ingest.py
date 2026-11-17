@@ -1,0 +1,1110 @@
+from __future__ import annotations
+
+import argparse
+import asyncio
+import gzip
+import hashlib
+import json
+import math
+import random
+import sys
+import time
+import uuid
+from collections import Counter
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Optional
+from urllib.parse import urlparse
+
+import httpx
+import yaml
+from opentelemetry.proto.collector.logs.v1 import logs_service_pb2
+from opentelemetry.proto.collector.trace.v1 import trace_service_pb2
+from opentelemetry.proto.common.v1 import common_pb2
+from opentelemetry.proto.trace.v1 import trace_pb2
+
+DESCRIPTION = """\
+Open-loop OTLP ingest load generator for /api/otlp/v1/{logs,traces}.
+
+Sends OTLP http/protobuf export requests shaped like Claude Code's OpenTelemetry
+exporter: every virtual user holds a telemetry token and walks a stream of
+sessions (user_prompt, api_request, assistant_response, tool_decision,
+tool_result log events; interaction, llm_request and tool spans), each with
+increasing event.sequence and timestamps. Arrivals are scheduled by the clock at
+the target rate whatever the server answers; when the in-flight cap is reached
+an arrival is dropped and counted (dropped_at_cap), never silently delayed.
+
+Tokens: mint them for throwaway accounts on the TEST instance with
+scripts/stress/provision.py and pass the state file as --tokens:
+
+    export AGNES_ADMIN_TOKEN="$(cat /path/to/admin-session-jwt)"
+    python scripts/stress/provision.py create --base-url https://<test-host> \\
+        --identity-kind user --token-kind telemetry --count 20 \\
+        --state /path/otlp-identities.json
+
+--token-kind telemetry mints the same token `agnes telemetry enable` uses
+(POST /auth/tokens/telemetry). A plain text file with one token per line works
+too. Tokens are read from the file and never printed. Tear the accounts down
+afterwards with `provision.py teardown --state ... --purge-identities`.
+
+Example, a three-step ramp:
+
+    python scripts/stress/otlp_ingest.py \\
+        --base-url https://<test-host> --allow-host <test-host> \\
+        --tokens /path/otlp-identities.json --virtual-users 200 \\
+        --steps 1900,3800,5700 --step-seconds 300 \\
+        --out /path/otlp-ramp.jsonl
+
+Every flag can also come from --profile (JSON or YAML, keys are the flag names
+with underscores); flags given on the command line win.
+"""
+
+LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+SAFETY_PAUSE_SECONDS = 5.0
+RETRYABLE_STATUSES = frozenset({429, 502, 503, 504})
+REFUSED_STATUSES = frozenset({429, 503})
+FOLDER_DOMAIN = "agnes-folder-v1:"
+FOLDER_FINGERPRINT_LENGTH = 32
+PROTOBUF = "application/x-protobuf"
+NORMAL_P95_Z = 1.6448536269514722
+MODEL = "claude-sonnet-4-5-20250929"
+TOOLS = ("Read", "Bash", "Grep", "Edit", "Glob", "Write")
+WORDS = (
+    "the table query revenue customer order region month join filter select from where group count sum "
+    "average daily weekly metric column schema snapshot result value total distinct partition window rank "
+    "file path read write edit command output error status session analysis report chart dataset sample "
+    "check compare explain summarize because therefore however first second next then finally note issue"
+).split()
+
+
+@dataclass(frozen=True)
+class Step:
+    index: int
+    rate_per_minute: float
+    start_s: float
+    end_s: float
+
+
+@dataclass(frozen=True)
+class SizeModel:
+    median_bytes: int
+    p95_bytes: int
+    median_records: int
+    p95_records: int
+
+    def draw(self, rng: random.Random) -> tuple[int, int]:
+        z = rng.gauss(0.0, 1.0)
+        return _lognormal(self.median_bytes, self.p95_bytes, z), max(
+            1, _lognormal(self.median_records, self.p95_records, z)
+        )
+
+
+def _lognormal(median: int, p95: int, z: float) -> int:
+    sigma = math.log(p95 / median) / NORMAL_P95_Z if p95 > median else 0.0
+    return int(round(median * math.exp(sigma * z)))
+
+
+class TextSource:
+    def __init__(self, rng: random.Random, size: int) -> None:
+        words: list[str] = []
+        length = 0
+        while length < size:
+            word = rng.choice(WORDS)
+            words.append(word)
+            length += len(word) + 1
+        self._corpus = " ".join(words)
+        self._rng = rng
+
+    def take(self, length: int) -> str:
+        length = max(0, min(length, len(self._corpus) - 1))
+        start = self._rng.randrange(0, len(self._corpus) - length)
+        return self._corpus[start : start + length]
+
+
+@dataclass
+class ToolCall:
+    tool_use_id: str
+    tool_name: str
+    start_ns: int
+    end_ns: int
+
+
+@dataclass
+class Session:
+    session_id: str
+    trace_id: bytes
+    interaction_span_id: bytes
+    clock_ns: int
+    prompts_left: int
+    sequence: int = 0
+    prompt_id: str = ""
+    turn_open: bool = False
+    turn_start_ns: int = 0
+    tools_left_in_turn: int = 0
+    untraced_tools: list[ToolCall] = field(default_factory=list)
+
+
+@dataclass
+class VirtualUser:
+    index: int
+    token: str
+    email: Optional[str]
+    install_id: str
+    folder_fingerprint: str
+    session: Optional[Session] = None
+    sessions_started: int = 0
+
+
+@dataclass
+class Batch:
+    signal: str
+    body: bytes
+    raw_bytes: int
+    records: int
+    user: VirtualUser
+    session_id: str
+    scheduled_at: float
+    step: int
+
+
+class PayloadFactory:
+    def __init__(self, args: argparse.Namespace, rng: random.Random) -> None:
+        self._rng = rng
+        self._text = TextSource(rng, args.text_corpus_bytes)
+        self._size = SizeModel(args.body_median_bytes, args.body_p95_bytes, args.records_median, args.records_p95)
+        self._logs_share = args.logs_share
+        self._prompts_per_session = args.prompts_per_session
+        self._tools_per_turn = args.tools_per_turn
+        self._resource = {
+            "host.arch": args.resource_host_arch,
+            "os.type": args.resource_os_type,
+            "os.version": args.resource_os_version,
+            "service.name": "claude-code",
+            "service.version": args.client_version,
+        }
+        self._client_version = args.client_version
+
+    def next_batch(self, user: VirtualUser) -> tuple[str, bytes, int, str]:
+        signal = "logs" if self._rng.random() < self._logs_share else "traces"
+        target_bytes, records = self._size.draw(self._rng)
+        session = self._session_for(user)
+        if signal == "logs":
+            entries = [self._log_entry(user, session) for _ in range(records)]
+            body = self._sized(entries, target_bytes, self._logs_message)
+        else:
+            entries = self._span_entries(user, session, records)
+            body = self._sized(entries, target_bytes, self._traces_message)
+        return signal, body, len(entries), session.session_id
+
+    def _session_for(self, user: VirtualUser) -> Session:
+        session = user.session
+        if session is None or (session.prompts_left <= 0 and not session.turn_open):
+            session = Session(
+                session_id=str(uuid.UUID(int=self._rng.getrandbits(128), version=4)),
+                trace_id=self._rng.getrandbits(128).to_bytes(16, "big"),
+                interaction_span_id=self._rng.getrandbits(64).to_bytes(8, "big"),
+                clock_ns=time.time_ns(),
+                prompts_left=max(1, int(round(self._rng.expovariate(1.0 / self._prompts_per_session)))),
+            )
+            user.session = session
+            user.sessions_started += 1
+        return session
+
+    def _advance(self, session: Session, low_ms: int, high_ms: int) -> int:
+        now = time.time_ns()
+        stepped = max(session.clock_ns, now - 60_000_000_000) + self._rng.randint(low_ms, high_ms) * 1_000_000
+        session.clock_ns = max(session.clock_ns + 1_000_000, min(stepped, now))
+        return session.clock_ns
+
+    def _common(self, user: VirtualUser, session: Session) -> dict[str, Any]:
+        attrs: dict[str, Any] = {
+            "user.id": user.install_id,
+            "session.id": session.session_id,
+            "terminal.type": "vscode",
+        }
+        if user.email:
+            attrs["user.email"] = user.email
+        return attrs
+
+    def _log_entry(self, user: VirtualUser, session: Session) -> dict[str, Any]:
+        session.sequence += 1
+        if not session.turn_open:
+            session.turn_open = True
+            session.prompt_id = str(uuid.UUID(int=self._rng.getrandbits(128), version=4))
+            session.tools_left_in_turn = self._rng.randint(0, self._tools_per_turn * 2)
+            session.prompts_left -= 1
+            at = self._advance(session, 5_000, 60_000)
+            session.turn_start_ns = at
+            return self._log(
+                "user_prompt", user, session, at, {"prompt_length": "0", "message.uuid": _uuid(self._rng)}, "prompt"
+            )
+        phase = session.sequence % 4
+        if session.tools_left_in_turn > 0 and phase in (0, 1):
+            tool_name = self._rng.choice(TOOLS)
+            tool_use_id = "toolu_" + self._rng.getrandbits(96).to_bytes(12, "big").hex()
+            start = self._advance(session, 50, 2_000)
+            end = self._advance(session, 3, 1_500)
+            session.untraced_tools.append(ToolCall(tool_use_id, tool_name, start, end))
+            session.tools_left_in_turn -= 1
+            return self._log(
+                "tool_result",
+                user,
+                session,
+                end,
+                {
+                    "tool_name": tool_name,
+                    "tool_use_id": tool_use_id,
+                    "success": "true",
+                    "duration_ms": str((end - start) // 1_000_000),
+                    "tool_input_size_bytes": "0",
+                    "tool_result_size_bytes": "0",
+                },
+                "tool_input",
+            )
+        if phase == 2:
+            at = self._advance(session, 500, 8_000)
+            input_tokens = self._rng.randint(5, 50)
+            output_tokens = self._rng.randint(50, 1_500)
+            return self._log(
+                "api_request",
+                user,
+                session,
+                at,
+                {
+                    "model": MODEL,
+                    "input_tokens": input_tokens,
+                    "output_tokens": output_tokens,
+                    "cache_read_tokens": self._rng.randint(5_000, 60_000),
+                    "cache_creation_tokens": self._rng.randint(0, 5_000),
+                    "cost_usd": round(output_tokens * 0.000015, 6),
+                    "duration_ms": self._rng.randint(500, 8_000),
+                    "ttft_ms": self._rng.randint(300, 2_000),
+                    "request_id": "req_" + self._rng.getrandbits(96).to_bytes(12, "big").hex(),
+                    "speed": "normal",
+                    "query_source": "repl_main_thread",
+                },
+                None,
+            )
+        at = self._advance(session, 1, 50)
+        if session.tools_left_in_turn <= 0:
+            session.turn_open = False
+        return self._log(
+            "assistant_response",
+            user,
+            session,
+            at,
+            {"message.uuid": _uuid(self._rng), "model": MODEL, "query_source": "repl_main_thread"},
+            "response",
+        )
+
+    def _log(
+        self,
+        name: str,
+        user: VirtualUser,
+        session: Session,
+        at_ns: int,
+        fields: dict[str, Any],
+        text_key: Optional[str],
+    ) -> dict[str, Any]:
+        attrs = {
+            **self._common(user, session),
+            "event.name": name,
+            "event.timestamp": _iso(at_ns),
+            "event.sequence": session.sequence,
+            "prompt.id": session.prompt_id,
+            **fields,
+        }
+        return {"name": name, "time_ns": at_ns, "attrs": attrs, "text_key": text_key, "trace_id": session.trace_id}
+
+    def _span_entries(self, user: VirtualUser, session: Session, count: int) -> list[dict[str, Any]]:
+        entries: list[dict[str, Any]] = []
+        while len(entries) < count:
+            if session.untraced_tools:
+                tool = session.untraced_tools.pop(0)
+            else:
+                start = self._advance(session, 50, 2_000)
+                end = self._advance(session, 3, 1_500)
+                tool = ToolCall(
+                    "toolu_" + self._rng.getrandbits(96).to_bytes(12, "big").hex(), self._rng.choice(TOOLS), start, end
+                )
+            tool_span_id = self._rng.getrandbits(64).to_bytes(8, "big")
+            common = self._common(user, session)
+            entries.append(
+                self._span(
+                    "claude_code.tool",
+                    session,
+                    tool_span_id,
+                    session.interaction_span_id,
+                    tool.start_ns,
+                    tool.end_ns,
+                    {
+                        **common,
+                        "span.type": "tool",
+                        "tool_name": tool.tool_name,
+                        "tool_name_safe": tool.tool_name,
+                        "tool_use_id": tool.tool_use_id,
+                        "gen_ai.tool.call.id": tool.tool_use_id,
+                        "duration_ms": (tool.end_ns - tool.start_ns) // 1_000_000,
+                    },
+                    "tool.output",
+                )
+            )
+            if len(entries) < count:
+                entries.append(
+                    self._span(
+                        "claude_code.tool.execution",
+                        session,
+                        self._rng.getrandbits(64).to_bytes(8, "big"),
+                        tool_span_id,
+                        tool.start_ns,
+                        tool.end_ns,
+                        {**common, "span.type": "tool.execution", "tool_use_id": tool.tool_use_id, "success": True},
+                        None,
+                    )
+                )
+            if len(entries) < count:
+                llm_end = self._advance(session, 500, 8_000)
+                entries.append(
+                    self._span(
+                        "claude_code.llm_request",
+                        session,
+                        self._rng.getrandbits(64).to_bytes(8, "big"),
+                        session.interaction_span_id,
+                        tool.end_ns,
+                        llm_end,
+                        {
+                            **common,
+                            "span.type": "llm_request",
+                            "model": MODEL,
+                            "gen_ai.system": "anthropic",
+                            "duration_ms": (llm_end - tool.end_ns) // 1_000_000,
+                            "input_tokens": self._rng.randint(5, 50),
+                            "output_tokens": self._rng.randint(50, 1_500),
+                            "success": True,
+                            "attempt": 1,
+                        },
+                        None,
+                    )
+                )
+        if not session.turn_open and session.turn_start_ns:
+            entries[-1] = self._span(
+                "claude_code.interaction",
+                session,
+                session.interaction_span_id,
+                b"",
+                session.turn_start_ns,
+                session.clock_ns,
+                {**self._common(user, session), "span.type": "interaction", "interaction.sequence": session.sequence},
+                None,
+            )
+            session.interaction_span_id = self._rng.getrandbits(64).to_bytes(8, "big")
+            session.turn_start_ns = 0
+        return entries
+
+    def _span(
+        self,
+        name: str,
+        session: Session,
+        span_id: bytes,
+        parent_span_id: bytes,
+        start_ns: int,
+        end_ns: int,
+        attrs: dict[str, Any],
+        text_key: Optional[str],
+    ) -> dict[str, Any]:
+        return {
+            "name": name,
+            "trace_id": session.trace_id,
+            "span_id": span_id,
+            "parent_span_id": parent_span_id,
+            "start_ns": start_ns,
+            "end_ns": end_ns,
+            "attrs": attrs,
+            "text_key": text_key,
+        }
+
+    def _sized(self, entries: list[dict[str, Any]], target_bytes: int, build: Any) -> bytes:
+        bare = build(entries, {})
+        padded = [i for i, entry in enumerate(entries) if entry["text_key"]]
+        deficit = target_bytes - len(bare)
+        if deficit <= 0 or not padded:
+            return bare
+        share = deficit // len(padded)
+        texts = {i: self._text.take(share) for i in padded}
+        return build(entries, texts)
+
+    def _resource_message(self, resource: Any) -> None:
+        for key, value in self._resource.items():
+            resource.attributes.add(key=key).value.string_value = value
+
+    def _logs_message(self, entries: list[dict[str, Any]], texts: dict[int, str]) -> bytes:
+        message = logs_service_pb2.ExportLogsServiceRequest()
+        resource_logs = message.resource_logs.add()
+        self._resource_message(resource_logs.resource)
+        scope_logs = resource_logs.scope_logs.add()
+        scope_logs.scope.name = "com.anthropic.claude_code.events"
+        scope_logs.scope.version = self._client_version
+        for index, entry in enumerate(entries):
+            record = scope_logs.log_records.add()
+            record.time_unix_nano = entry["time_ns"]
+            record.observed_time_unix_nano = entry["time_ns"]
+            record.body.string_value = f"claude_code.{entry['name']}"
+            record.trace_id = entry["trace_id"]
+            attrs = dict(entry["attrs"])
+            if index in texts:
+                attrs[entry["text_key"]] = texts[index]
+                if entry["name"] == "user_prompt":
+                    attrs["prompt_length"] = str(len(texts[index]))
+                if entry["name"] == "assistant_response":
+                    attrs["response_length"] = len(texts[index])
+            _put_attributes(record.attributes, attrs)
+        return message.SerializeToString()
+
+    def _traces_message(self, entries: list[dict[str, Any]], texts: dict[int, str]) -> bytes:
+        message = trace_service_pb2.ExportTraceServiceRequest()
+        resource_spans = message.resource_spans.add()
+        self._resource_message(resource_spans.resource)
+        scope_spans = resource_spans.scope_spans.add()
+        scope_spans.scope.name = "com.anthropic.claude_code.tracing"
+        scope_spans.scope.version = "1.0.0"
+        for index, entry in enumerate(entries):
+            span = scope_spans.spans.add()
+            span.trace_id = entry["trace_id"]
+            span.span_id = entry["span_id"]
+            span.parent_span_id = entry["parent_span_id"]
+            span.name = entry["name"]
+            span.kind = trace_pb2.Span.SPAN_KIND_INTERNAL
+            span.flags = 257
+            span.start_time_unix_nano = entry["start_ns"]
+            span.end_time_unix_nano = entry["end_ns"]
+            _put_attributes(span.attributes, entry["attrs"])
+            if index in texts:
+                event = span.events.add()
+                event.name = entry["text_key"]
+                event.time_unix_nano = entry["end_ns"]
+                _put_attributes(event.attributes, {"content": texts[index]})
+        return message.SerializeToString()
+
+
+def _put_attributes(target: Any, attrs: dict[str, Any]) -> None:
+    for key, value in attrs.items():
+        _set_any(target.add(key=key).value, value)
+
+
+def _set_any(any_value: common_pb2.AnyValue, value: Any) -> None:
+    if isinstance(value, bool):
+        any_value.bool_value = value
+    elif isinstance(value, int):
+        any_value.int_value = value
+    elif isinstance(value, float):
+        any_value.double_value = value
+    else:
+        any_value.string_value = str(value)
+
+
+def _uuid(rng: random.Random) -> str:
+    return str(uuid.UUID(int=rng.getrandbits(128), version=4))
+
+
+def _iso(at_ns: int) -> str:
+    return (
+        datetime.fromtimestamp(at_ns / 1e9, tz=timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    )
+
+
+def _percentile(values: list[float], q: float) -> Optional[float]:
+    if not values:
+        return None
+    ordered = sorted(values)
+    rank = max(0, min(len(ordered) - 1, int(math.ceil(q * len(ordered))) - 1))
+    return round(ordered[rank], 1)
+
+
+@dataclass
+class Tally:
+    attempts_sent: int = 0
+    batches_scheduled: int = 0
+    statuses: Counter = field(default_factory=Counter)
+    refusal_reasons: Counter = field(default_factory=Counter)
+    retry_after: Counter = field(default_factory=Counter)
+    latencies_ms: list[float] = field(default_factory=list)
+    delivered_first_try: int = 0
+    delivered_after_retry: int = 0
+    lost: int = 0
+    lost_reasons: Counter = field(default_factory=Counter)
+    dropped_at_cap: int = 0
+    in_flight_max: int = 0
+    schedule_lag_max_ms: float = 0.0
+    raw_bytes: int = 0
+    wire_bytes: int = 0
+    records: int = 0
+
+    def attempts_done(self) -> int:
+        return sum(self.statuses.values())
+
+    def refused(self) -> int:
+        return sum(
+            count for status, count in self.statuses.items() if status.isdigit() and int(status) in REFUSED_STATUSES
+        )
+
+
+class Recorder:
+    def __init__(self, path: Path, window_seconds: float, steps: list[Step]) -> None:
+        self._path = path
+        self._window = window_seconds
+        self._steps = steps
+        self._windows: dict[int, Tally] = {}
+        self.step_tallies: dict[int, Tally] = {step.index: Tally() for step in steps}
+        self._flushed_through = -1
+        self._fh: Any = None
+        self.run_start = 0.0
+        self.run_start_utc = ""
+
+    def open(self) -> None:
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        if self._path.exists():
+            raise SystemExit(f"{self._path} already exists — pick a new --out so one file describes one run")
+        self._fh = self._path.open("x")
+
+    def close(self) -> None:
+        if self._fh:
+            self._fh.close()
+
+    def start(self) -> None:
+        self.run_start = time.monotonic()
+        self.run_start_utc = datetime.now(timezone.utc).isoformat()
+
+    def elapsed(self) -> float:
+        return time.monotonic() - self.run_start
+
+    def window(self, at: Optional[float] = None) -> Tally:
+        index = int((self.elapsed() if at is None else at - self.run_start) // self._window)
+        return self._windows.setdefault(index, Tally())
+
+    def step(self, index: int) -> Tally:
+        return self.step_tallies[index]
+
+    def both(self, step: int) -> tuple[Tally, Tally]:
+        return self.window(), self.step(step)
+
+    def step_at(self, elapsed: float) -> Step:
+        for step in self._steps:
+            if step.start_s <= elapsed < step.end_s:
+                return step
+        return self._steps[-1]
+
+    def write(self, row: dict[str, Any]) -> None:
+        self._fh.write(json.dumps(row) + "\n")
+        self._fh.flush()
+
+    def flush_windows(self, final: bool = False) -> None:
+        current = int(self.elapsed() // self._window)
+        for index in sorted(self._windows):
+            if index <= self._flushed_through or (index >= current and not final):
+                continue
+            tally = self._windows[index]
+            start = index * self._window
+            step = self.step_at(start)
+            row = {
+                "type": "window",
+                "window_start_s": start,
+                "window_seconds": self._window,
+                "step": step.index,
+                "target_rpm": step.rate_per_minute,
+                **_tally_row(tally, self._window),
+            }
+            self.write(row)
+            self._flushed_through = index
+
+
+def _tally_row(tally: Tally, seconds: float) -> dict[str, Any]:
+    done = tally.attempts_done()
+    return {
+        "batches_scheduled": tally.batches_scheduled,
+        "attempts_sent": tally.attempts_sent,
+        "achieved_rpm": round((tally.batches_scheduled - tally.dropped_at_cap) * 60.0 / seconds, 1)
+        if seconds
+        else None,
+        "attempt_rpm": round(tally.attempts_sent * 60.0 / seconds, 1) if seconds else None,
+        "statuses": dict(tally.statuses),
+        "refusal_reasons": dict(tally.refusal_reasons),
+        "retry_after": dict(tally.retry_after),
+        "refused_share": round(tally.refused() / done, 4) if done else 0.0,
+        "latency_ms": {
+            "p50": _percentile(tally.latencies_ms, 0.50),
+            "p95": _percentile(tally.latencies_ms, 0.95),
+            "p99": _percentile(tally.latencies_ms, 0.99),
+            "max": round(max(tally.latencies_ms), 1) if tally.latencies_ms else None,
+        },
+        "in_flight_max": tally.in_flight_max,
+        "schedule_lag_max_ms": round(tally.schedule_lag_max_ms, 1),
+        "batches": {
+            "delivered_first_try": tally.delivered_first_try,
+            "delivered_after_retry": tally.delivered_after_retry,
+            "lost": tally.lost,
+            "dropped_at_cap": tally.dropped_at_cap,
+        },
+        "lost_reasons": dict(tally.lost_reasons),
+        "raw_bytes": tally.raw_bytes,
+        "wire_bytes": tally.wire_bytes,
+        "records": tally.records,
+    }
+
+
+class LoadRun:
+    def __init__(
+        self, args: argparse.Namespace, users: list[VirtualUser], steps: list[Step], recorder: Recorder
+    ) -> None:
+        self._args = args
+        self._users = users
+        self._steps = steps
+        self._recorder = recorder
+        self._rng = random.Random(args.seed)
+        self._payloads = PayloadFactory(args, random.Random(self._rng.getrandbits(64)))
+        self._in_flight = 0
+        self._tasks: set[asyncio.Task] = set()
+        self._next_user = 0
+        self._client: Optional[httpx.AsyncClient] = None
+
+    async def run(self) -> None:
+        limits = httpx.Limits(
+            max_connections=self._args.max_in_flight, max_keepalive_connections=self._args.max_in_flight
+        )
+        async with httpx.AsyncClient(
+            base_url=self._args.base_url.rstrip("/"),
+            limits=limits,
+            timeout=self._args.request_timeout,
+            follow_redirects=False,
+            headers={"User-Agent": self._args.user_agent},
+        ) as client:
+            self._client = client
+            self._recorder.start()
+            flusher = asyncio.create_task(self._flush_periodically())
+            await self._schedule()
+            if self._tasks:
+                await asyncio.wait(self._tasks)
+            flusher.cancel()
+            self._recorder.flush_windows(final=True)
+
+    async def _flush_periodically(self) -> None:
+        while True:
+            await asyncio.sleep(1.0)
+            self._recorder.flush_windows()
+
+    def _gap(self, rate_per_minute: float) -> float:
+        mean = 60.0 / rate_per_minute
+        if self._args.arrival == "poisson":
+            return self._rng.expovariate(1.0 / mean)
+        return mean * (1.0 + self._rng.uniform(-self._args.jitter, self._args.jitter))
+
+    async def _schedule(self) -> None:
+        for step in self._steps:
+            print(
+                f"[step {step.index}] {step.rate_per_minute:g} requests/min for {step.end_s - step.start_s:g}s",
+                file=sys.stderr,
+            )
+            due = self._recorder.run_start + step.start_s + self._gap(step.rate_per_minute)
+            step_end = self._recorder.run_start + step.end_s
+            while due < step_end:
+                delay = due - time.monotonic()
+                if delay > 0:
+                    await asyncio.sleep(delay)
+                self._arrive(step, due)
+                due += self._gap(step.rate_per_minute)
+
+    def _arrive(self, step: Step, due: float) -> None:
+        window, tally = self._recorder.both(step.index)
+        lag_ms = max(0.0, (time.monotonic() - due) * 1000.0)
+        for t in (window, tally):
+            t.batches_scheduled += 1
+            t.schedule_lag_max_ms = max(t.schedule_lag_max_ms, lag_ms)
+        if self._in_flight >= self._args.max_in_flight:
+            for t in (window, tally):
+                t.dropped_at_cap += 1
+            return
+        user = self._users[self._next_user % len(self._users)]
+        self._next_user += 1
+        signal, body, records, session_id = self._payloads.next_batch(user)
+        raw_bytes = len(body)
+        if self._args.gzip:
+            body = gzip.compress(body, compresslevel=self._args.gzip_level)
+        batch = Batch(signal, body, raw_bytes, records, user, session_id, due, step.index)
+        for t in (window, tally):
+            t.raw_bytes += raw_bytes
+            t.wire_bytes += len(body)
+            t.records += records
+        self._in_flight += 1
+        for t in (window, tally):
+            t.in_flight_max = max(t.in_flight_max, self._in_flight)
+        task = asyncio.create_task(self._deliver(batch))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def _deliver(self, batch: Batch) -> None:
+        try:
+            await self._attempts(batch)
+        finally:
+            self._in_flight -= 1
+
+    async def _attempts(self, batch: Batch) -> None:
+        assert self._client is not None
+        args = self._args
+        headers = {"Authorization": f"Bearer {batch.user.token}", "Content-Type": PROTOBUF}
+        if args.gzip:
+            headers["Content-Encoding"] = "gzip"
+        if args.folder_header:
+            headers["X-Agnes-Folder"] = batch.user.folder_fingerprint
+        started = time.monotonic()
+        deadline = started + args.retry_budget_seconds
+        backoff = args.backoff_initial_seconds
+        attempt = 0
+        while True:
+            attempt += 1
+            remaining = deadline - time.monotonic()
+            timeout = min(args.request_timeout, remaining) if args.retry else args.request_timeout
+            for t in self._recorder.both(batch.step):
+                t.attempts_sent += 1
+            sent_at = time.monotonic()
+            status_label, retry_after, reason = await self._send(batch, headers, timeout)
+            latency_ms = (time.monotonic() - sent_at) * 1000.0
+            for t in self._recorder.both(batch.step):
+                t.statuses[status_label] += 1
+                t.latencies_ms.append(latency_ms)
+                if reason:
+                    t.refusal_reasons[f"{status_label}:{reason}"] += 1
+                if retry_after is not None:
+                    t.retry_after[retry_after] += 1
+            if status_label.isdigit() and 200 <= int(status_label) < 300:
+                for t in self._recorder.both(batch.step):
+                    if attempt == 1:
+                        t.delivered_first_try += 1
+                    else:
+                        t.delivered_after_retry += 1
+                return
+            retryable = status_label.isdigit() and int(status_label) in RETRYABLE_STATUSES
+            if not args.retry or not retryable:
+                self._lose(batch, status_label if not retryable else f"{status_label}_no_retry")
+                return
+            if attempt >= args.max_attempts:
+                self._lose(batch, f"{status_label}_attempts_exhausted")
+                return
+            jittered = backoff * (1.0 + self._rng.uniform(-args.backoff_jitter, args.backoff_jitter))
+            wait = max(jittered, _seconds(retry_after) or 0.0)
+            if time.monotonic() + wait >= deadline:
+                self._lose(batch, f"{status_label}_budget_exhausted")
+                return
+            await asyncio.sleep(wait)
+            backoff = min(backoff * args.backoff_multiplier, args.backoff_max_seconds)
+
+    def _lose(self, batch: Batch, reason: str) -> None:
+        for t in self._recorder.both(batch.step):
+            t.lost += 1
+            t.lost_reasons[reason] += 1
+
+    async def _send(
+        self, batch: Batch, headers: dict[str, str], timeout: float
+    ) -> tuple[str, Optional[str], Optional[str]]:
+        assert self._client is not None
+        try:
+            response = await self._client.post(
+                f"/api/otlp/v1/{batch.signal}", content=batch.body, headers=headers, timeout=max(0.1, timeout)
+            )
+        except httpx.TimeoutException:
+            return "timeout", None, None
+        except httpx.TransportError as exc:
+            return type(exc).__name__, None, None
+        reason = _refusal_reason(response) if response.status_code >= 400 else None
+        return str(response.status_code), response.headers.get("retry-after"), reason
+
+
+def _refusal_reason(response: httpx.Response) -> str:
+    try:
+        payload = response.json()
+    except ValueError:
+        return "non_json_body"
+    detail = payload.get("detail") if isinstance(payload, dict) else None
+    if isinstance(detail, dict) and detail.get("code"):
+        return str(detail["code"])
+    if isinstance(detail, str):
+        return detail[:80]
+    return "no_code"
+
+
+def _seconds(value: Optional[str]) -> Optional[float]:
+    if value is None:
+        return None
+    try:
+        return max(0.0, float(value))
+    except ValueError:
+        return None
+
+
+def _origin(url: str) -> str:
+    parsed = urlparse(url)
+    return f"{parsed.scheme}://{parsed.netloc}".rstrip("/").lower()
+
+
+def check_target(args: argparse.Namespace) -> str:
+    parsed = urlparse(args.base_url)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme not in ("http", "https") or not host:
+        raise SystemExit(f"--base-url {args.base_url!r} is not an http(s) URL")
+    if (args.allow_host or "").lower() != host:
+        raise SystemExit(f"--allow-host must equal the target host exactly: it is {host!r}")
+    if host not in LOCAL_HOSTS and not args.i_know_this_is_not_production:
+        raise SystemExit(
+            f"{host} is not localhost. Never point this at an instance people use; pass "
+            "--i-know-this-is-not-production only for a disposable test instance."
+        )
+    if parsed.scheme == "http" and host not in LOCAL_HOSTS:
+        raise SystemExit(f"refusing to send tokens to {host} over plain http")
+    return host
+
+
+def load_tokens(path: Path, base_url: str, *, allow_host_mismatch: bool) -> list[tuple[str, Optional[str]]]:
+    text = path.read_text()
+    try:
+        raw = json.loads(text)
+    except ValueError:
+        raw = None
+    if isinstance(raw, dict):
+        minted_for = str(raw.get("base_url") or "")
+        if minted_for and _origin(minted_for) != _origin(base_url) and not allow_host_mismatch:
+            raise SystemExit(
+                f"{path} holds tokens minted for {_origin(minted_for)}, but --base-url is {_origin(base_url)}. "
+                "Refusing to send them there. Pass --allow-host-mismatch only if they are valid on both."
+            )
+        identities = raw.get("identities") or []
+        missing = [str(i.get("slug")) for i in identities if not i.get("token")]
+        if missing:
+            raise SystemExit(f"{path} has identities without a token ({', '.join(missing)}) — re-provision")
+        tokens = [(str(i["token"]), str(i.get("email") or "") or None) for i in identities]
+    else:
+        tokens = [(line.strip(), None) for line in text.splitlines() if line.strip() and not line.startswith("#")]
+    if not tokens:
+        raise SystemExit(f"{path} holds no tokens")
+    return tokens
+
+
+def build_users(tokens: list[tuple[str, Optional[str]]], count: int, rng: random.Random) -> list[VirtualUser]:
+    users = []
+    for index in range(count):
+        token, email = tokens[index % len(tokens)]
+        folder = f"/Users/loadtest-{index:04d}/project"
+        fingerprint = hashlib.sha256((FOLDER_DOMAIN + folder).encode()).hexdigest()[:FOLDER_FINGERPRINT_LENGTH]
+        users.append(VirtualUser(index, token, email, _uuid(rng), fingerprint))
+    return users
+
+
+def build_steps(args: argparse.Namespace) -> list[Step]:
+    if args.steps:
+        rates = [float(part) for part in str(args.steps).split(",") if part.strip()]
+        seconds = args.step_seconds
+    elif args.rate:
+        rates, seconds = [float(args.rate)], args.duration
+    else:
+        raise SystemExit("give --steps (with --step-seconds) or --rate (with --duration)")
+    if not seconds or seconds <= 0:
+        raise SystemExit("--step-seconds / --duration must be positive")
+    if any(rate <= 0 for rate in rates):
+        raise SystemExit("every rate must be positive")
+    if seconds % args.window_seconds:
+        raise SystemExit(
+            "--step-seconds / --duration must be a multiple of --window-seconds so no window spans two steps"
+        )
+    return [Step(i + 1, rate, i * seconds, (i + 1) * seconds) for i, rate in enumerate(rates)]
+
+
+def validate(args: argparse.Namespace) -> None:
+    if not 0.0 <= args.logs_share <= 1.0:
+        raise SystemExit("--logs-share must be between 0 and 1")
+    if args.body_p95_bytes < args.body_median_bytes or args.records_p95 < args.records_median:
+        raise SystemExit("a p95 must not be below its median")
+    if (
+        min(args.body_median_bytes, args.records_median, args.virtual_users or 1, args.max_in_flight, args.max_attempts)
+        < 1
+    ):
+        raise SystemExit("sizes, counts, --max-in-flight and --max-attempts must be at least 1")
+    if not 0.0 <= args.max_refused_share <= 1.0:
+        raise SystemExit("--max-refused-share must be between 0 and 1")
+
+
+def print_summary(recorder: Recorder, steps: list[Step]) -> list[dict[str, Any]]:
+    header = (
+        f"{'step':>4} {'target':>7} {'achvd':>7} {'sent':>7} {'2xx':>7} {'refusd':>7} {'other':>6} {'refus%':>7} "
+        f"{'1st':>7} {'retry':>6} {'lost':>6} {'capdrp':>6} {'p50ms':>7} {'p95ms':>7} {'p99ms':>7} {'maxms':>8} {'infl':>5}"
+    )
+    print(header)
+    rows = []
+    for step in steps:
+        tally = recorder.step(step.index)
+        row = _tally_row(tally, step.end_s - step.start_s)
+        ok = sum(n for s, n in tally.statuses.items() if s.isdigit() and 200 <= int(s) < 300)
+        refused = tally.refused()
+        other = tally.attempts_done() - ok - refused
+        lat = row["latency_ms"]
+        print(
+            f"{step.index:>4} {step.rate_per_minute:>7g} {row['achieved_rpm']:>7} {tally.attempts_sent:>7} {ok:>7} "
+            f"{refused:>7} {other:>6} {row['refused_share'] * 100:>6.2f}% {tally.delivered_first_try:>7} "
+            f"{tally.delivered_after_retry:>6} {tally.lost:>6} {tally.dropped_at_cap:>6} {_fmt(lat['p50']):>7} "
+            f"{_fmt(lat['p95']):>7} {_fmt(lat['p99']):>7} {_fmt(lat['max']):>8} {tally.in_flight_max:>5}"
+        )
+        rows.append({"type": "step_summary", "step": step.index, "target_rpm": step.rate_per_minute, **row})
+    print(
+        "target/achvd: batches per minute; sent: attempts incl. retries; refusd: 429/503 answers; "
+        "1st/retry/lost/capdrp: batch outcomes"
+    )
+    return rows
+
+
+def _fmt(value: Optional[float]) -> str:
+    return "-" if value is None else f"{value:.0f}"
+
+
+def build_parser(defaults: Optional[dict[str, Any]] = None) -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(description=DESCRIPTION, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--profile", help="JSON or YAML file of flag values (keys: flag names with underscores)")
+    p.add_argument("--base-url", help="https://<test-host> of a disposable test instance")
+    p.add_argument("--allow-host", help="must equal the host of --base-url")
+    p.add_argument(
+        "--i-know-this-is-not-production",
+        action="store_true",
+        help="allow a host other than localhost; only for a disposable test instance",
+    )
+    p.add_argument("--tokens", help="provision.py state file, or a text file with one token per line")
+    p.add_argument("--allow-host-mismatch", action="store_true", help="send a state file's tokens to another host")
+    p.add_argument(
+        "--virtual-users",
+        type=int,
+        default=None,
+        help="default: one per token; tokens are shared round-robin beyond that",
+    )
+    p.add_argument("--rate", type=float, help="requests/min for a single step (with --duration)")
+    p.add_argument("--duration", type=float, help="seconds of the single --rate step")
+    p.add_argument("--steps", help="comma-separated requests/min, one step each, e.g. 1900,3800,5700")
+    p.add_argument("--step-seconds", type=float, help="seconds per --steps step")
+    p.add_argument("--arrival", choices=("poisson", "uniform"), default="poisson")
+    p.add_argument("--jitter", type=float, default=0.1, help="uniform arrivals: +- fraction of the mean gap")
+    p.add_argument("--logs-share", type=float, default=0.5, help="share of requests that are logs (rest are traces)")
+    p.add_argument("--body-median-bytes", type=int, default=6000, help="median uncompressed protobuf body size")
+    p.add_argument("--body-p95-bytes", type=int, default=24000, help="p95 uncompressed protobuf body size")
+    p.add_argument("--records-median", type=int, default=8, help="median log records / spans per batch")
+    p.add_argument("--records-p95", type=int, default=30, help="p95 log records / spans per batch")
+    p.add_argument(
+        "--prompts-per-session", type=float, default=6.0, help="mean prompts before a user starts a new session"
+    )
+    p.add_argument("--tools-per-turn", type=int, default=3, help="mean tool calls per prompt")
+    p.add_argument(
+        "--gzip",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="gzip bodies (Content-Encoding: gzip); the exporter compresses only with OTEL_EXPORTER_OTLP_COMPRESSION=gzip",
+    )
+    p.add_argument("--gzip-level", type=int, default=6)
+    p.add_argument("--folder-header", action=argparse.BooleanOptionalAction, default=True, help="send X-Agnes-Folder")
+    p.add_argument("--request-timeout", type=float, default=10.0, help="seconds per attempt")
+    p.add_argument(
+        "--retry", action=argparse.BooleanOptionalAction, default=True, help="retry 429/502/503/504 like the exporter"
+    )
+    p.add_argument("--max-attempts", type=int, default=5)
+    p.add_argument(
+        "--retry-budget-seconds", type=float, default=25.0, help="total time per batch, as OTEL_EXPORTER_OTLP_TIMEOUT"
+    )
+    p.add_argument("--backoff-initial-seconds", type=float, default=1.0)
+    p.add_argument("--backoff-multiplier", type=float, default=1.5)
+    p.add_argument("--backoff-max-seconds", type=float, default=5.0)
+    p.add_argument("--backoff-jitter", type=float, default=0.2, help="+- fraction of each backoff")
+    p.add_argument(
+        "--max-in-flight", type=int, default=512, help="arrivals beyond this are dropped and counted, not queued"
+    )
+    p.add_argument("--window-seconds", type=float, default=10.0)
+    p.add_argument(
+        "--max-refused-share",
+        type=float,
+        default=0.01,
+        help="exit 2 when a step's 429/503 share of attempts exceeds this",
+    )
+    p.add_argument("--user-agent", default="agnes-otlp-loadgen/1")
+    p.add_argument("--client-version", default="2.1.280", help="service.version of the simulated Claude Code")
+    p.add_argument("--resource-os-type", default="darwin")
+    p.add_argument("--resource-os-version", default="25.0.0")
+    p.add_argument("--resource-host-arch", default="arm64")
+    p.add_argument("--text-corpus-bytes", type=int, default=1_048_576, help="pseudo-text pool the padding is cut from")
+    p.add_argument("--seed", type=int, default=None)
+    p.add_argument("--out", help="JSONL output path; must not exist")
+    if defaults:
+        known = {action.dest for action in p._actions}
+        unknown = sorted(set(defaults) - known)
+        if unknown:
+            raise SystemExit(f"unknown profile keys: {', '.join(unknown)}")
+        p.set_defaults(**defaults)
+    return p
+
+
+def parse_args(argv: Optional[list[str]]) -> argparse.Namespace:
+    first = build_parser().parse_args(argv)
+    defaults: dict[str, Any] = {}
+    if first.profile:
+        loaded = yaml.safe_load(Path(first.profile).read_text())
+        if not isinstance(loaded, dict):
+            raise SystemExit(f"{first.profile} must hold a mapping of flag names to values")
+        defaults = {str(key).replace("-", "_"): value for key, value in loaded.items()}
+        if "steps" in defaults and isinstance(defaults["steps"], list):
+            defaults["steps"] = ",".join(str(v) for v in defaults["steps"])
+    args = build_parser(defaults).parse_args(argv)
+    missing = [flag for flag in ("base_url", "allow_host", "tokens", "out") if not getattr(args, flag)]
+    if missing:
+        raise SystemExit("missing: " + ", ".join("--" + m.replace("_", "-") for m in missing))
+    return args
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    args = parse_args(argv)
+    host = check_target(args)
+    validate(args)
+    steps = build_steps(args)
+    tokens = load_tokens(Path(args.tokens), args.base_url, allow_host_mismatch=args.allow_host_mismatch)
+    rng = random.Random(args.seed)
+    users = build_users(tokens, args.virtual_users or len(tokens), rng)
+    recorder = Recorder(Path(args.out), args.window_seconds, steps)
+    recorder.open()
+    total = steps[-1].end_s
+    print(
+        f"[target] {args.base_url.rstrip('/')}/api/otlp/v1/{{logs,traces}} (host {host}); "
+        f"{len(users)} virtual users on {len(tokens)} tokens; steps {[s.rate_per_minute for s in steps]} requests/min, "
+        f"{total:g}s total; starting in {SAFETY_PAUSE_SECONDS:g}s — Ctrl-C to stop",
+        file=sys.stderr,
+    )
+    try:
+        time.sleep(SAFETY_PAUSE_SECONDS)
+        load = LoadRun(args, users, steps, recorder)
+        asyncio.run(load.run())
+        recorder.write(
+            {
+                "type": "run",
+                "started_at": recorder.run_start_utc,
+                "ended_at": datetime.now(timezone.utc).isoformat(),
+                "base_url": _origin(args.base_url),
+                "virtual_users": len(users),
+                "tokens": len(tokens),
+                "sessions_started": sum(u.sessions_started for u in users),
+                "gzip": args.gzip,
+                "retry": args.retry,
+                "max_in_flight": args.max_in_flight,
+            }
+        )
+        summaries = print_summary(recorder, steps)
+        for row in summaries:
+            recorder.write(row)
+    finally:
+        recorder.close()
+    over = [row["step"] for row in summaries if row["refused_share"] > args.max_refused_share]
+    if over:
+        print(f"[fail] refused share above {args.max_refused_share:.2%} in step(s) {over}", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
