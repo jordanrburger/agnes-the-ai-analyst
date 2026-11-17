@@ -76,19 +76,26 @@ def source_rights(user_id: str, source_id: str, label: str | None = None) -> Rig
         return RightsResult(
             False, "connection_not_granted", f"connection {connection!r} is not available to this person", source["id"]
         )
-    if str(source.get("scope") or "shared") == "per_user":
-        from app.api.mcp_policy import PerUserCredentialMissing, enforce_per_user_credential
-
-        try:
-            enforce_per_user_credential(source, user_id)
-        except PerUserCredentialMissing:
-            return RightsResult(
-                False,
-                "connection_not_connected",
-                f"this person has not connected their own account to {connection!r}",
-                source["id"],
-            )
+    if not person_connected(source, user_id):
+        return RightsResult(
+            False,
+            "connection_not_connected",
+            f"this person has not connected their own account to {connection!r}",
+            source["id"],
+        )
     return RightsResult(True, "ok", "", source["id"])
+
+
+def person_connected(source: dict[str, Any], user_id: str | None) -> bool:
+    if str(source.get("scope") or "shared") != "per_user":
+        return True
+    from app.api.mcp_policy import PerUserCredentialMissing, enforce_per_user_credential
+
+    try:
+        enforce_per_user_credential(source, user_id)
+    except PerUserCredentialMissing:
+        return False
+    return True
 
 
 @dataclass(frozen=True)
