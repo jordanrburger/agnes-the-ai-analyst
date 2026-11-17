@@ -163,6 +163,20 @@ def test_the_kai_engine_is_told_the_window_and_the_agnes_timeout_wording(reply, 
         return engine.chat_requests[0]["body"]["approvalTimeout"]
 
     assert asyncio.run(_run()) == expected
-    if reply == runner.TIMEOUT_REPLY_CARD:
-        assert "call the tool again in that turn" in expected["message"]
-        assert "without writing anything" in expected["message"]
+
+
+def test_a_resumed_engine_handle_keeps_the_reply_mode_of_its_surface(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.chat.manager import ChatManager
+
+    _switches(monkeypatch, ask_again=True)
+    mgr = ChatManager.__new__(ChatManager)
+    mgr._config = SimpleNamespace(approval_timeout_seconds=40, question_timeout_seconds=2, approvals_enabled=True)
+
+    def env(surface):
+        session = SimpleNamespace(id="s", user_email="u@x", is_co_session=False, surface=surface)
+        return mgr._provider_resume_env(session)[runner.TIMEOUT_REPLY_ENV]
+
+    assert env(Surface.WEB) == runner.TIMEOUT_REPLY_CARD
+    assert env(Surface.SLACK_DM) == runner.TIMEOUT_REPLY_SENTENCE

@@ -779,8 +779,8 @@ def test_manager_resume_env_states_whether_the_session_is_co_driven():
 
     mgr = ChatManager.__new__(ChatManager)
     mgr._config = SimpleNamespace(approval_timeout_seconds=1, question_timeout_seconds=2, approvals_enabled=True)
-    solo = SimpleNamespace(id="s", user_email="u@x", is_co_session=False)
-    co = SimpleNamespace(id="s", user_email="u@x", is_co_session=True)
+    solo = SimpleNamespace(id="s", user_email="u@x", is_co_session=False, surface="web")
+    co = SimpleNamespace(id="s", user_email="u@x", is_co_session=True, surface="web")
 
     assert mgr._provider_resume_env(solo)["AGNES_CO_SESSION"] == ""
     assert mgr._provider_resume_env(co)["AGNES_CO_SESSION"] == "1"

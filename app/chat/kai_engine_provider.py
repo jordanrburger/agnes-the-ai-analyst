@@ -150,17 +150,8 @@ _CONNECT_TIMEOUT_SECONDS = 15.0
 _SSE_READ_TIMEOUT_SECONDS = 120.0
 #: Re-mint the session JWT when it has less runway than one generous turn.
 _TOKEN_REFRESH_MARGIN_SECONDS = 15 * 60
-#: Fallback for the approval card's ``timeout_seconds`` label when the spawn
-#: env carries no ``AGNES_APPROVAL_TIMEOUT_SECONDS`` (the operator knob the
-#: manager threads to every provider). The engine enforces the window, capped
-#: at its own ``_ENGINE_APPROVAL_WINDOW_SECONDS``.
 _APPROVAL_TIMEOUT_FALLBACK_SECONDS = 300
 _ENGINE_APPROVAL_WINDOW_SECONDS = 300.0
-#: Same, for the question card — its own knob (``AGNES_QUESTION_TIMEOUT_
-#: SECONDS``) and, unlike the approval one, a window this provider actually
-#: ENFORCES: the engine never auto-denies an interactive approval, so the
-#: bound has to live here. Six times the approval window because the two
-#: waits want opposite answers — see ``chat.question_timeout_seconds``.
 _QUESTION_TIMEOUT_FALLBACK_SECONDS = 1800
 #: How long teardown will wait for the engine to accept a stop for an
 #: in-flight turn. Bounded because the alternative to a slow stop is a
