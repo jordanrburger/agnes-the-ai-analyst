@@ -10119,7 +10119,6 @@ class ChatManager:
 
     def _plugin_command_prompt(self, chat_id: str, text: str) -> str | None:
         from app.chat.plugin_commands import plugin_command_prompt
-        from src.db import get_system_db
 
         session = self._repo.get_session(chat_id)
         if session is None or is_action_mode_session(session):
@@ -10127,12 +10126,7 @@ class ChatManager:
         user = self._workdir_mgr.session_marketplace_user(session)
         if user is None:
             return None
-        conn = None if use_pg() else get_system_db()
-        try:
-            return plugin_command_prompt(conn, user, text)
-        finally:
-            if conn is not None:
-                conn.close()
+        return plugin_command_prompt(None, user, text)
 
     async def _require_current_session_plugins(self, live: LiveSession) -> None:
         if self._is_kai_session(live) is True:
