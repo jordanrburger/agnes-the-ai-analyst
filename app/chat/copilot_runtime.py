@@ -709,7 +709,10 @@ class CopilotBridge:
                 return {"permissionDecision": "deny", "permissionDecisionReason": refusal}
         if name is not None and (data.get("agentId") or data.get("parentAgentId")):
             agent_type = data.get("agentType")
-            if agent_type not in self.subagent_types or _disallowed(name, self.subagent_denials.get(agent_type)):
+            rules = self.subagent_denials.get(str(agent_type))
+            if agent_type not in self.subagent_types or any(
+                _disallowed(candidate, rules) for candidate in {name, *candidates}
+            ):
                 return {"permissionDecision": "deny", "permissionDecisionReason": "This subagent may not use this tool"}
         if data.get("toolName") == "agnes_tools_search" and self.lazy_tools is None:
             return {"permissionDecision": "deny", "permissionDecisionReason": "Tool discovery is unavailable"}

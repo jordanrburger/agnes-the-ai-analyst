@@ -732,8 +732,9 @@ arrive as ordinary `tool_call`/`tool_result` frames.
   `tools` follows Claude Code: absent or containing `*` inherits the
   session's tools; present but empty (`tools:`, `tools: []`) means no tools;
   otherwise `Bash`, `Read`, `AskUserQuestion`, `Skill`, `ToolSearch` and
-  `mcp__<server>__<tool>` of a server the session already has map to their
-  Copilot names and anything else is dropped. The SDK intersects the list
+  `mcp__<server>__<tool>` of a server the session already has (a plugin's
+  own servers included, as `mcp__plugin_<plugin>_<server>__<tool>`) map to
+  their Copilot names and anything else is dropped. The SDK intersects the list
   with the session's `available_tools` (verified: listing a built-in the
   session does not offer does not grant it), so `tools` only narrows.
   `disallowedTools` removes exactly the named tools, matched the way Claude

@@ -270,6 +270,11 @@ class TestListMarketplaceSkills:
             json.dumps({"mcpServers": {"probe-mcp": server, "agnes": server, **malformed}})
         )
         (get_marketplaces_dir() / "mkt" / "plugins" / "broken" / ".mcp.json").write_text('{"mcpServers": {')
+        (plugin_dir / "agents").mkdir()
+        (plugin_dir / "agents" / "writer.md").write_text(
+            "---\nname: writer\ntools: mcp__plugin_probe_probe-mcp__write, mcp__plugin_probe_agnes__write\n"
+            "disallowedTools: mcp__plugin_probe_agnes\n---\nWrite.\n"
+        )
         workdir = tmp_path / "work"
         export_marketplace_tree(db_conn, {"id": "u1"}, workdir / ".claude" / "agnes-marketplace", skills_only=True)
 
@@ -312,6 +317,37 @@ class TestListMarketplaceSkills:
         assert frames[-1]["tool_use_id"] == "w-1"
         gate.resolve(frames[-1]["request_id"], "allow")
         assert (await pending)["permissionDecision"] == "allow"
+        if fast:
+            assert options["custom_agents"] == []
+            return
+        assert options["custom_agents"][0]["tools"] == ["plugin_probe_probe-mcp-write"]
+        bridge.native_session_id = "root"
+        bridge.observe(
+            {
+                "type": "tool.execution_start",
+                "agentId": "sub",
+                "data": {
+                    "toolCallId": "w-2",
+                    "toolName": "plugin_probe_probe-mcp-write",
+                    "mcpServerName": "plugin_probe_probe-mcp",
+                    "mcpToolName": "write",
+                    "arguments": {"v": 2},
+                },
+            }
+        )
+        child = {"sessionId": "sub", "agentId": "sub", "parentAgentId": "root", "agentType": "probe:writer"}
+        frames.clear()
+        pending = asyncio.create_task(
+            bridge.pre_tool({**child, "toolName": "plugin_probe_probe-mcp-write", "toolArgs": {"v": 2}}, {})
+        )
+        while not frames:
+            await asyncio.sleep(0)
+        assert frames[-1]["type"] == "approval_request"
+        assert frames[-1]["tool_use_id"] == "w-2"
+        gate.resolve(frames[-1]["request_id"], "deny")
+        assert (await pending)["permissionDecision"] == "deny"
+        denied = await bridge.pre_tool({**child, "toolName": "plugin_probe_agnes-write", "toolArgs": {}}, {})
+        assert denied["permissionDecisionReason"] == "This subagent may not use this tool"
 
     def test_copilot_loads_each_plugin_agent_once_under_its_claude_name(self, db_conn, tmp_path, monkeypatch):
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
