@@ -1214,6 +1214,14 @@ Coding-agent sessions Agnes receives over OpenTelemetry.
 Who a coding-agent client says it is — an account id, an e-mail, or an install id — recorded when a session arrives with a shared token. An admin assigns it to an account.
 _Avoid_: user, device
 
+**Identity Hint**:
+The latest e-mails a client identity's sessions sent (`user.email`, `agnes.user`) that matched no account, shown to admins to help them assign it. Never used to attribute a session.
+_Avoid_: claimed e-mail, suggested owner
+
+**Identity Claims**:
+What a client identity's stored telemetry batches from the last 7 days say about who sent them: per batch, the `agnes.user`, `user.email`, `service.name` and `os.type` values and whether no e-mail arrived. Admins read them to decide whom to assign the identity to. Not a Knowledge Graph Claim.
+_Avoid_: identity attributes, sender details
+
 **Claimed Owner**:
 The account a session is attributed to on a client's word (an e-mail sent with a shared token), not on a person's own token. Replaced when the person's own token or upload arrives.
 _Avoid_: verified owner, assumed owner
@@ -1584,6 +1592,10 @@ _Avoid_: Setting flag, option flag
 **Feature**:
 A change that a person, an admin or an agent can newly see or use, or that changes how an existing capability behaves for them: a page, an API endpoint, a command, a tool, an agent behaviour, an integration, or a background job with a visible effect. A Feature is New while its Rollout switch is off by default, Done once its owner judges it finished and ready for every instance (its Rollout switch then turns on by default), and Removed from the switch when, within 30 days, the Rollout switch is deleted or turned into a Kill switch. Not Features: a bug fix that restores intended behaviour, a security fix, a copy change, a refactor, internal tooling, tests, documentation, and a performance change that behaves the same. When in doubt, it is a Feature.
 _Avoid_: Enhancement, improvement (for a change that is a Feature)
+
+**Billing label**:
+A key and value this instance attaches to the AI calls it sends to Google Vertex AI while an admin has turned Vertex billing labels on, which Google copies into its billing export so the cost of one shared Google project can be split per instance and per kind of work. Agnes sends the instance's name and the kind of work; an admin can add fixed labels of their own. Chat models reached through Vertex's OpenAI-compatible endpoint carry none. A billing label never names a person, a conversation or an agent.
+_Avoid_: Tag, cost tag, billing tag, metadata
 
 ## Metrics
 

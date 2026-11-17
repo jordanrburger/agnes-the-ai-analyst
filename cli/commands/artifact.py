@@ -36,7 +36,11 @@ from cli.lib.user_input import read_user_text
 from cli.query_hints import artifact_not_found_hint
 from src.artifacts.reader_menu import READER_MENU_ITEMS
 
-artifact_app = typer.Typer(help="Publish, share and follow HTML and Markdown documents.", no_args_is_help=True)
+artifact_app = typer.Typer(
+    help="Publish, share and follow HTML and Markdown documents.",
+    epilog="To see how a version looks after a publish or an edit, run agnes render ID --version N.",
+    no_args_is_help=True,
+)
 _SECTION_PUBLISH = "Publish"
 _SECTION_VERSIONS = "Versions"
 _SECTION_FIND = "Find & read"
@@ -707,7 +711,8 @@ def edit(
     --from-version edits an older version's page directly and publishes it as the new version.
 
     A Markdown companion is patched the same way, or nothing is published. The answer is a server
-    receipt; how the page looks is not checked.
+    receipt with a summary line to quote as it is; how the page looks is not checked. Check it with
+    agnes render ID --version N, N being the version just published.
 
     A composed version also takes block, data and part operations from --ops-file, and --take-design or
     --take-behaviour copies those parts from another version.
@@ -754,6 +759,16 @@ def edit(
             supported = detail.get("supported_ops")
             if isinstance(supported, list):
                 typer.echo(f"  supported operations: {', '.join(_safe(item) for item in supported)}", err=True)
+            required = detail.get("required_fields")
+            if isinstance(required, list):
+                optional = detail.get("optional_fields") or []
+                typer.echo(
+                    f"  {_safe(detail.get('op'))} fields: {', '.join(_safe(item) for item in required)}"
+                    + (f"; optional: {', '.join(_safe(item) for item in optional)}" if optional else ""),
+                    err=True,
+                )
+            if isinstance(detail.get("example"), dict):
+                typer.echo(f"  example: {_safe(json.dumps(detail['example'], ensure_ascii=False))}", err=True)
         _fail(resp, ref=artifact_id)
     result = resp.json()
     if as_json:
@@ -779,6 +794,8 @@ def edit(
         typer.echo(f"Markdown companion: {parts['companion']['state']}")
     typer.echo(f"markup unchanged: {'yes' if receipt['markup_unchanged'] else 'no'}")
     typer.echo(receipt["notice"])
+    if receipt.get("summary"):
+        typer.echo(f"summary: {receipt['summary']}")
     typer.echo("source: server")
     pinned_head_notice(result, artifact_id, result.get("published_version"))
 
@@ -786,16 +803,32 @@ def edit(
 @artifact_app.command("outline", rich_help_panel=_SECTION_FIND)
 def outline(
     artifact_id: str = _ARTIFACT_REF,
-    version: int = typer.Option(..., "--version", min=1, help="The version whose text spans to list"),
+    version: int | None = typer.Option(
+        None, "--version", min=1, help="The version whose text spans to list; the head version when left out"
+    ),
     cursor: str | None = typer.Option(None, "--cursor", help="next_cursor of the previous page"),
     limit: int = typer.Option(200, "--limit", min=1, max=500),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """List the editable text spans of one version of an HTML artifact.
 
-    Each line is a span id and the text a reader sees. Pass an id to agnes artifact edit with --span and
-    --span-new. Server-only: it reads the artifact's stored version.
+    Each line is a span id, where it sits on the page and the text a reader sees. Pass an id to
+    agnes artifact edit with --span and --span-new; when two spans have the same text, the place,
+    the nearest heading and the neighbouring text tell them apart. Without --version it lists the
+    head version, the one readers see. Server-only: it reads the artifact's stored version.
     """
+    if version is None:
+        head = api_get(f"{_BASE}/{quote(artifact_id, safe='')}")
+        if head.status_code >= 400:
+            _fail(head, ref=artifact_id)
+        row = head.json()
+        version = row.get("head_version")
+        if version is None:
+            typer.echo("This artifact has no live version yet; pass --version.", err=True)
+            raise typer.Exit(2)
+        pinned = row.get("head_mode") == "pinned"
+        note = f" (head, pinned: edit its spans with --from-version {version})" if pinned else " (head)"
+        typer.echo(f"version: {version}{note}", err=True)
     resp = api_get(
         f"/api/artifacts/{quote(artifact_id, safe='')}/versions/{version}/outline",
         params={"limit": limit, **({"cursor": cursor} if cursor else {})},
@@ -818,14 +851,19 @@ def outline(
             typer.echo(f"{part['part']}: {part['sha256']} ({part['bytes']} bytes)")
         typer.echo(f"look locked: {'yes' if body['look_lock']['locked'] else 'no'}")
         if body.get("has_more"):
-            typer.echo(f"More results: repeat with --cursor {shlex.quote(str(body.get('next_cursor')))}")
+            typer.echo(
+                f"More results: repeat with --version {version} --cursor {shlex.quote(str(body.get('next_cursor')))}"
+            )
         typer.echo("source: server")
         return
     for item in body["data"]:
         suffix = " ..." if item["truncated"] else ""
         typer.echo(f"{item['id']}  {_safe(item['text'])}{suffix}")
+        typer.echo(f"    {_span_place(item)}")
     if body.get("has_more"):
-        typer.echo(f"More results: repeat with --cursor {shlex.quote(str(body.get('next_cursor')))}")
+        typer.echo(
+            f"More results: repeat with --version {version} --cursor {shlex.quote(str(body.get('next_cursor')))}"
+        )
     typer.echo(f"{body['total_spans']} span(s) in version {body['version']}")
     typer.echo("source: server")
 
@@ -2155,7 +2193,6 @@ def share(
             typer.echo(json.dumps(state, indent=2, default=str))
             return
         group_ends = state.get("group_ends") or {}
-        levels = state.get("levels") or {}
         group_ids = state.get("group_ids") or []
         people = state.get("users") or []
         audience = state.get("audience")
@@ -2172,19 +2209,7 @@ def share(
             typer.echo(
                 "Not shared with any group. Grant one with: agnes artifact share ARTIFACT --group G --level reader"
             )
-        for gid in group_ids:
-            end = group_ends.get(gid) or {}
-            typer.echo(
-                f"  {gid}  {ROLE_NAMES[levels.get(gid, 'read')]}{_end_suffix(end.get('ends_at'), end.get('ended'))}"
-            )
-        if "everyone" in group_ends and "everyone" not in group_ids and not everyone_end.get("ended"):
-            end = group_ends["everyone"]
-            typer.echo(f"  everyone  Everyone audience{_end_suffix(end.get('ends_at'), end.get('ended'))}")
-        for person in people:
-            email = person.get("email")
-            person_level = person.get("level", "read")
-            role = ROLE_NAMES.get(person_level, person_level)
-            typer.echo(f"  {email}  {role}{_end_suffix(person.get('ends_at'), person.get('ended'))}")
+        _echo_share_rows(state)
         return
 
     if group_op and bool(group) == bool(remove):
@@ -2274,14 +2299,32 @@ def share(
     if as_json:
         typer.echo(json.dumps(result, indent=2, default=str))
         return
-    typer.echo(f"group_ids={result.get('group_ids')} levels={result.get('levels')}")
-    if result.get("users") is not None:
-        typer.echo(f"users={result.get('users')}")
-    for gid, end in sorted((result.get("group_ends") or {}).items()):
-        typer.echo(f"  {gid}{_end_suffix(end.get('ends_at'), end.get('ended'))}")
-    for person in result.get("users") or []:
-        if person.get("ends_at"):
-            typer.echo(f"  {person.get('email')}{_end_suffix(person.get('ends_at'), person.get('ended'))}")
+    typer.echo("Sharing saved.")
+    everyone_end = (result.get("group_ends") or {}).get("everyone") or {}
+    _echo_share_rows(result)
+    if everyone_end.get("ended") and "everyone" not in (result.get("group_ids") or []):
+        ended_on = access_end.stamp_label(everyone_end.get("ends_at"), True).removeprefix("ended on ")
+        typer.echo(f"The Everyone access ended on {ended_on}.")
+
+
+def _role_name(level: str | None) -> str:
+    stored = level or "read"
+    return ROLE_NAMES.get(stored, stored)
+
+
+def _echo_share_rows(state: dict) -> None:
+    group_ends = state.get("group_ends") or {}
+    levels = state.get("levels") or {}
+    group_ids = state.get("group_ids") or []
+    for gid in group_ids:
+        end = group_ends.get(gid) or {}
+        typer.echo(f"  {gid}  {_role_name(levels.get(gid))}{_end_suffix(end.get('ends_at'), end.get('ended'))}")
+    everyone = group_ends.get("everyone") or {}
+    if "everyone" in group_ends and "everyone" not in group_ids and not everyone.get("ended"):
+        typer.echo(f"  everyone  Everyone audience{_end_suffix(everyone.get('ends_at'), everyone.get('ended'))}")
+    for person in state.get("users") or []:
+        role = _role_name(person.get("level"))
+        typer.echo(f"  {person.get('email')}  {role}{_end_suffix(person.get('ends_at'), person.get('ended'))}")
 
 
 def _detail_code(resp) -> str | None:
@@ -2891,6 +2934,20 @@ def _safe(value: Any) -> str:
     return "".join(f"\\x{ord(ch):02x}" if ord(ch) < 32 or 127 <= ord(ch) < 160 else ch for ch in str(value))
 
 
+def _span_place(item: dict) -> str:
+    place = f"in {_safe(item.get('path') or 'the page')}"
+    if item.get("heading"):
+        place += f' under "{_safe(item["heading"])}"'
+    duplicates = item.get("duplicates") or 1
+    if duplicates > 1:
+        place += f"; text {item.get('occurrence')} of {duplicates} with these words"
+        if item.get("before"):
+            place += f'; after "{_safe(item["before"])}"'
+        if item.get("after"):
+            place += f'; before "{_safe(item["after"])}"'
+    return place
+
+
 def _print_import_report(status: dict) -> None:
     report = status.get("report") or {}
     counts = report.get("counts") or {}
@@ -2915,6 +2972,14 @@ def _print_import_report(status: dict) -> None:
         typer.echo(f"  {len(links)} link(s) in the content point at other instances and were not linked")
     for name in report.get("missing_static_assets") or []:
         typer.echo(_safe(f"  missing on this instance: /_static/{name}"))
+    not_kept = report.get("parts_not_kept") or []
+    if not_kept:
+        total = report.get("parts_not_kept_total", len(not_kept))
+        typer.echo(f"  {total} version(s) kept as a page without their composed parts:")
+    for item in not_kept:
+        typer.echo(_safe(f"    v{item.get('version')} (was v{item.get('original')})"))
+    if report.get("parts_not_kept_more"):
+        typer.echo(f"    and {report['parts_not_kept_more']} more not listed")
     for note in report.get("notes") or []:
         typer.echo(_safe(f"  note: {note}"))
     if report.get("provenance"):

@@ -38,6 +38,7 @@ STUCK_UNCHECKED = "stuck_unchecked"
 STUCK_NEIGHBOUR = "stuck_on_neighbour_recheck"
 _MACHINE_KINDS = frozenset({"checking"})
 LEXICAL_FALLBACK = "lexical"
+QUESTION_ASK_WINDOW = timedelta(days=7)
 
 
 def _summary(result: Any) -> dict[str, int | str]:
@@ -200,6 +201,12 @@ def reread_evidence(since: datetime) -> dict[str, int]:
             return out
 
 
+def _question_asks(now: datetime) -> dict | None:
+    from src.corporate_memory.question_inbox import health
+
+    return health(since=now - QUESTION_ASK_WINDOW)
+
+
 def pipeline(*, days: int, now: datetime, config: Mapping) -> dict:
     since = now - timedelta(days=days)
     signals = memory_signals_repo()
@@ -235,4 +242,5 @@ def pipeline(*, days: int, now: datetime, config: Mapping) -> dict:
             limit=UNBACKED_LISTED, reader=MemoryReader.organisation()
         ),
         "question_offers": question_offer_health(since=since),
+        "question_asks": _question_asks(now),
     }

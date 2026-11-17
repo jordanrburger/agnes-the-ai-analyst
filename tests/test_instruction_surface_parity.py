@@ -59,6 +59,7 @@ COUNTERPART = {
     "issue": {"report_issue"},
     "report": {"report_cant_answer", "cant_answer_reports_list"},
     "artifact": {"artifact_list", "artifact_get", "artifact_create", "artifact_update"},
+    "render": {"artifact_render"},
     "content-system": {"content_system_list", "content_system_get", "content_system_check"},
     "graph": {"graph_search", "graph_neighbors", "graph_claims"},
     "wallet": {"wallet_my_purchases", "wallet_status", "wallet_paid_fetch"},

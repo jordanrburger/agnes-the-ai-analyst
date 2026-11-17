@@ -55,6 +55,18 @@ and its style guide. A new version keeps the design
 system of the version it was based on; change it, or remove it, only when
 you publish the version that should differ.
 
+Fonts in an artifact are local: they are served by {{ brand }} itself, never by
+Google Fonts or another font provider, so opening an artifact sends no reader's
+IP address to a third party. Link the bundled stylesheet with
+`<link rel="stylesheet" href="/_static/fonts/fonts.css">` and use a family by
+its name, for example `font-family: 'Inter', sans-serif`. Archivo, Crimson Pro,
+IBM Plex Mono, IBM Plex Sans, Inter, JetBrains Mono, Manrope, Nunito and Source
+Serif 4 are always there; where the browser editor is on, DM Sans, Lato, Lora,
+Merriweather, Montserrat, Open Sans, Playfair Display, Poppins, Raleway, Roboto,
+Source Sans 3 and Work Sans are too. Any other font goes into the document as a
+`data:` URI in an `@font-face` rule. A link to an external font stylesheet does
+not load, and a design system that lists one is refused when it is saved.
+
 A document has three independent axes: a **document type** says how it is
 composed (sections, their order, the question each answers, how long each may
 be, a checklist), a **writing style** says how its sentences are written
@@ -1170,8 +1182,9 @@ the command answers `404`.
 When your administrator has turned on artifact edits, an Editor, or an agent the owner allowed to edit the
 artifact's content, can change chosen text in a version of an HTML artifact without republishing the page.
 Only the text you name changes; markup, styles and scripts stay as they are. How the page looks is not
-checked, so open the new version and look at it: longer words can wrap or overflow, and a script that reads
-the text can behave differently.
+checked, so look at the new version, for example with `agnes render <id> --version 13`: longer words can
+wrap or overflow, and a script that reads the text can behave differently. The answer ends with a summary
+line such as `v13 from v12: 1 text change, markup unchanged; the look was not checked.`
 
 ```bash
 agnes artifact edit <id> --base-version 12 --old "Q3 revenue" --new "Q4 revenue"
@@ -1180,9 +1193,11 @@ agnes artifact edit <id> --base-version 12 --old "Q3 revenue" --new "Q4 revenue"
 Repeat `--old` and `--new` to change several places at once, or put the operations in a JSON file and pass
 `--ops-file`. Your assistant does the same with its edit tool.
 
-To see what can be changed, list the text of a version with `agnes artifact outline <id> --version 12`.
-Each line starts with a span id you can pass instead of the text: `--span <id> --span-new "Q4 revenue"`.
-Anyone who can read the artifact can list it.
+To see what can be changed, list the text of a version with `agnes artifact outline <id> --version 12`
+(without `--version` it lists the version readers see). Each line starts with a span id you can pass
+instead of the text: `--span <id> --span-new "Q4 revenue"`. Under it you see where the text sits: the
+enclosing elements, the nearest heading and, when the same words appear more than once, which occurrence
+it is and the text just before and after it. Anyone who can read the artifact can list it.
 
 - `--base-version` is the newest version; it makes sure nobody published in the meantime.
 - `--from-version` picks the version whose page you edit. Leave it out to edit the newest one. To bring back
@@ -1402,9 +1417,16 @@ What comes across, and what does not:
   and live data is switched off. Queries in the file are kept but inactive and listed in
   the report; publish a new version with them to run them here.
 - A design system, content system or writing style is attached only if you can use the
-  same one here; otherwise the report lists it as detached.
+  same one here; otherwise the report lists it as detached. A document whose HTML links a
+  design system missing here is shown in a default look, with a bar that says so and links
+  its Markdown version, until you import or create that design system and publish again.
 - Links inside the content that point at the source instance are left as they are and
   listed in the report.
+- A version built from parts (a composed artifact) keeps its parts, so you can go on
+  editing its text, data and design. If a version's parts cannot be kept (for example a
+  version published before 17 Nov 2026 whose design listed its tokens out of order, or an
+  instance that does not store parts), the version is imported as a plain page with the
+  same look, and the report lists it under "kept as a page without their composed parts".
 
 This is available when your instance has knowledge spaces turned on.
 

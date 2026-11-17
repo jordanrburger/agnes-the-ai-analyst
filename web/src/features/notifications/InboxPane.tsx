@@ -199,7 +199,10 @@ export function InboxPane({
         </div>
       </div>
       <div style={WRAP_STYLE}>
-        <div style={framedSrc && !frameFailed ? FRAMED_BODY_STYLE : BODY_STYLE}>
+        <div
+          className="inbox-pane__body"
+          style={framedSrc && !frameFailed ? FRAMED_BODY_STYLE : BODY_STYLE}
+        >
           {!item && loading ? (
             <PaneSkeleton />
           ) : !item ? (

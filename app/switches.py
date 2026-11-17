@@ -2402,6 +2402,35 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="memory_question_routing",
+        purpose="rollout",
+        issue=3258,
+        introduced="2026-11-16",
+        config_keys=("corporate_memory_v2", "question_routing"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Asks the person most likely to know an Open Knowledge Question's answer, once a day: the owner of a "
+            "metric the question names, then people who taught or corrected the assistant on the question's "
+            "Conversation Topic, then the curators of its domain, then admins. The person gets an inbox item "
+            "with Answer, Not me and Dismiss, and the question's look-alikes to mark as the same question "
+            "(merged before the answer, so one answer closes them all) or different. At most three asks per "
+            "person in seven days across inbox and chat, most-asked and oldest questions first, and never a "
+            "question the sensitivity screen holds back; Not me passes the question to the next person, and an "
+            "ask nobody settles expires after seven days. Asks go to the inbox only. A suggested domain that "
+            "clears the confidence bar reaches its curators without an admin confirming it, until one of them "
+            "says Not me; a person is asked one of two look-alikes and sees the other under it, and the admins' "
+            "rolled-up open-questions notice leaves out asked questions and those look-alikes. An answer becomes "
+            "a taught signal and goes through proposal, check and approval. Loop health counts asked, "
+            "answered, not-me, dismissed and expired. Needs `corporate_memory_v2` on. Postgres-only. Makes no "
+            "LLM calls. Off: nobody is asked and suggested domains wait for an admin as before."
+        ),
+    ),
+    Switch(
         name="memory_curator_routing",
         purpose="rollout",
         issue=3258,
@@ -6805,6 +6834,52 @@ SWITCHES: tuple[Switch, ...] = (
             "seconds a run. Queued and running jobs stay, and so do agent runs and the SharePoint permission "
             "refresh and folder reindex jobs, whose finished rows other code reads later. Off: finished jobs "
             "are kept forever, as before. Read on every run."
+        ),
+    ),
+    Switch(
+        name="telemetry_identity_hints",
+        purpose="rollout",
+        issue=7623,
+        introduced="2026-11-16",
+        config_keys=("features", "telemetry_identity_hints"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Identity hints: a client identity seen through a shared telemetry token keeps the latest "
+            "`user.email` and `agnes.user` its sessions sent when neither matched an active account, and "
+            "`agnes admin telemetry identities`, its API and MCP tool show them as a hint for `assign`; the hint "
+            "never attributes a session. `agnes admin telemetry claims <identity-id>` reads the identity's "
+            "latest stored telemetry batches. Off: no hint is stored or shown, and "
+            "`GET /api/admin/telemetry/identities/{identity_id}/claims` answers 404. Postgres only. Read on "
+            "every request."
+        ),
+    ),
+    Switch(
+        name="vertex_request_labels",
+        purpose="rollout",
+        issue=7621,
+        introduced="2026-11-17",
+        config_keys=("features", "vertex_request_labels"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="operations",
+        editable=True,
+        description=(
+            "Vertex billing labels: every Claude call to Vertex AI, from the chat broker and from server-side "
+            "clients, carries the X-Vertex-AI-Labels header with agnes_instance (product_events.instance_slug, "
+            "else the host of server.public_url), agnes_workload when the call has a workload, and the static "
+            "labels in ai.vertex.request_labels, plus one x-goog-agent-platform-observability-label-<key> header "
+            "per label for Vertex's inference request log; Gemini calls through the Vertex SDK carry the labels in the "
+            "request body, so the Cloud Billing export splits one Vertex project's spend per instance. Chat "
+            "models on Vertex's OpenAI-compatible endpoint stay unlabelled. A label that breaks Vertex's rules is "
+            "cleaned or dropped, never sent. Off: no label is added. The broker drops a sandbox's own "
+            "X-Vertex-AI-Labels header either way. Read on every call."
         ),
     ),
 )

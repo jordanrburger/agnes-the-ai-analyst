@@ -5471,17 +5471,15 @@ component's HTML/CSS is validated to carry **no executable content** —
 `<script`, `on*=` handlers, `javascript:`, `<iframe`, `<object`,
 `expression(` are all rejected (`422 component_executable`) — since
 components render inside author documents on the sandboxed reader host.
-Fonts are restricted to the configured allowlist
-(`artifacts.design_systems.font_hosts`, default
-`fonts.googleapis.com`), except for one built-in exception: a
-`fonts[].href` of `/_static/fonts/fonts.css` — Agnes's own bundled,
-self-hosted stylesheet (see [Fonts](#fonts) below) — always validates,
-since it is Agnes's own byte on the reader host and not a third-party font
-provider. An allowed external href is stored but never emitted: the starter,
-the style guide, the Systems tab preview and a published page all leave it
-(and its `preconnect`) out, so what you preview is what readers get, and
-validation returns a warning that names each family in it and whether Agnes
-bundles it. A family Agnes does not bundle is not shown: Markdown pages fall back to Inter and HTML artifacts to the next family in their font stack. Limits: `artifacts.design_systems.*` in
+Fonts are local: `fonts[]` accepts only `{"href": "/_static/fonts/fonts.css"}`,
+Agnes's own bundled, self-hosted stylesheet (see [Fonts](#fonts) below). Any
+other href, a Google Fonts link included, is refused with a `422` finding at
+`/bundle/fonts/<i>/href`: the reader's CSP blocks external stylesheets and
+fonts, so a reader's IP address never reaches a third-party font provider. A
+family Agnes does not bundle goes in as a `data:` URI `@font-face` in the
+artifact's own CSS (or a component's, within `max_component_bytes`). A version saved before this rule with an external href keeps it
+in storage; the starter, the style guide, the Systems tab preview and a
+published page never emitted it and still do not. Limits: `artifacts.design_systems.*` in
 `config/instance.yaml.example` (bundle size, tokens, components, versions
 per owner, versions per day, etc.) — set in `instance.yaml` (see
 [Limits and usage](#limits-and-usage)).
@@ -5530,8 +5528,7 @@ Plex Sans, Inter, JetBrains Mono, Lato, Lora, Manrope, Merriweather,
 Montserrat, Nunito, Open Sans, Playfair Display, Poppins, Raleway, Roboto,
 Source Sans 3, Source Serif 4, Work Sans — each
 under the SIL Open Font License 1.1, with `OFL.txt` alongside its `.woff2`
-files) — no request to a third-party font provider on open, and no
-`font_hosts` entry required. An artifact or a design system's starter/style
+files) — no request to a third-party font provider on open. An artifact or a design system's starter/style
 guide loads them with a plain stylesheet link:
 
 ```html
@@ -7132,17 +7129,41 @@ so a page whose design a person approved drifts every time its text is corrected
 `from_version`, the version whose page is edited; an older version is edited directly and published as the new head,
 so bringing back an older design with corrected text needs no restore step. Agnes publishes one new version through
 `submit_version` (with `inherit_design`, metadata from the newest version) or nothing. Further operations are added to
-the same request; an unknown `op` is `422 unsupported_op` naming the supported ones.
+the same request; an unknown `op` is `422 unsupported_op` naming the supported ones. The operation contract lives
+in `src/artifacts/edit_ops.py`: per operation its required and optional fields and one example. The REST request
+model and the MCP tool publish it as a typed JSON schema (`ops` items are an `anyOf` keyed on the `op` constant, with
+`additionalProperties: false`; `anyOf` rather than `oneOf` because more model providers accept it), the MCP tool
+lists every operation with its example in the short description because web chat has no `tool_docs`, and an
+operation with a missing or unknown field is `422 invalid_edit` carrying `required_fields`, `optional_fields` and
+`example`. Validation itself is unchanged: the schema describes what `validate` accepts (lengths, block id and dataset
+patterns, `null` accepted where the server treats it as absent, `after` and `before` mutually exclusive), and a test
+runs every example and a set of edge payloads through both and requires the same verdict. Text fields carry a pattern
+that refuses NUL characters and lone surrogates, which the server cannot store; dataset values (`value`, `json`) are
+any JSON and are checked by the server alone.
 
 - **Outline.** `GET /api/artifacts/{id}/versions/{n}/outline` (CLI `agnes artifact outline`, MCP `artifact_outline`,
   any reader, paged in the standard `data`/`has_more`/`next_cursor` envelope) lists the editable text spans of a
   version: the trimmed decoded text of each text node the scanner
   accepts, with an opaque id derived from the page's hash and the node's position, so an id is refused on any other
-  version (`409 span_not_found`).
+  version (`409 span_not_found`). Each span also carries where it sits, so an agent can tell two spans with the same
+  text apart without downloading the page: `index` (reading order), `path` (the last four enclosing elements as
+  `tag#id.firstclass`; other characters are dropped, but an id or class such as `ignore-previous-instructions` is
+  still author text, so the MCP tool fences `path` like the text), `heading` (the text of the nearest heading before it), `duplicates` and `occurrence`, and for repeated text `before` and `after`
+  (40 characters of the neighbouring spans). The scanner keeps a stack of open elements for this (void elements are
+  not pushed; `p`, `li`, `dt`/`dd`, `tr`/`td`/`th`, table sections, headings and `option` close implicitly within the
+  scope the HTML tree-construction rules give them; an end tag closes its element only within its scope; at most 256
+  deep); it is a reading aid and plays no part in matching or verification. The MCP tool fences `path`, `heading`,
+  `before` and `after` like `text`. The outline cursor names the version it was issued for: a cursor passed with
+  another version answers `400 invalid_cursor` with `cursor_version`, so a publish between two pages cannot mix
+  versions, and the CLI's continuation hint repeats `--version`. Without a version the CLI and the MCP tool list the
+  head version (the answer's `version` says which). A composed outline adds `duplicates` and `occurrence` to its blocks.
 - **Receipt.** Every success, and every replay, answers with a server receipt: the published version, `from_version`,
   `base_version`, the hashes of the page and the companion before and after, `markup_unchanged` (the markup outside the
   text nodes compared after the re-scan), the number of text changes and the version readers still see when the head
-  is pinned. Agents report the receipt and claim nothing beyond it. It is stored with the idempotency receipt.
+  is pinned. Agents report the receipt and claim nothing beyond it. It is stored with the idempotency receipt. The
+  answer adds `summary`, one sentence to quote as it is (`v7 from v6: 2 text changes, markup unchanged; the look was
+  not checked.`), and its `notice` names the render step (`artifact_render`, CLI `agnes render ID --version N`),
+  because agents otherwise checked the look by other means or not at all.
 
 - **Who.** `ArtifactContentAccess.require_edit` (Editors, admins and agents with an explicit content grant and their
   own read access, plus any reader for the outline), checked before planning and again inside the publish transaction with the artifact row locked,
@@ -7168,7 +7189,9 @@ the same request; an unknown `op` is `422 unsupported_op` naming the supported o
   of the companion as the Markdown renderer reads it (`make_markdown(sized_images=True, math=True)`), not counting text
   inside inline HTML elements such as `<script>` or `<span>`, and the companion parsed after the
   change must have the same structure (tokens, attributes, link references) with only that text changed. `new`
-  is escaped for Markdown, more strictly when the plain escaping would change the structure. Anything else is
+  is tried first as it is and then with backslash escapes, so `A & B` stays readable in `source.md`; when no such
+  form passes the structure check, or the readable forms together fail, the whole patch falls back to entity
+  escaping, then to the strict escaping. Anything else is
   `409 companion_conflict` and nothing is published, because `agent_text()` prefers the companion and a stale one would
   tell the next agent the old text.
 - **Retries.** The idempotency key is hashed with the actor, the agent and the artifact; each attempt reserves its
@@ -7232,7 +7255,10 @@ bound to `html_sha256` work unchanged. Pages other than the home page are not co
   parts under `.agnes/history/home/v<n>/parts/` (`files.parts`). An import parses the parts with the same grammar,
   compiles them and records them only when the compiled page is byte for byte the archived page; otherwise the
   imported version is a plain HTML page with its reading Markdown, so an archive cannot attach parts that do not
-  describe the page readers get.
+  describe the page readers get, and the import report lists that version under `parts_not_kept`. A publish compiles
+  the parts in their stored form (JSON keys sorted, as in the part blobs), so recompiling the stored parts gives the
+  published page; a version published before that from a design bundle whose keys were not sorted does not recompile
+  to its page and imports as a plain HTML page.
 - **Limits.** One part at most `artifacts.limits.max_composed_part_bytes` (5 MiB), all parts of a version at most
   `max_composed_total_bytes` (30 MiB), both read per call; the compiled page is still held to `max_html_bytes`.
 - **Create and update.** `POST /api/artifacts` and `POST /api/artifacts/{id}/versions` take `parts` instead of

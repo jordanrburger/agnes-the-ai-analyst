@@ -7439,6 +7439,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/telemetry/identities/{identity_id}/claims": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["identity_claims_view_api_admin_telemetry_identities__identity_id__claims_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/telemetry/ingest": {
         parameters: {
             query?: never;
@@ -16601,6 +16617,86 @@ export interface paths {
         get?: never;
         put: operations["edit_memory_proposal_statement_api_memory_proposals__proposal_id__statement_put"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/memory/question-asks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_my_question_asks_api_memory_question_asks_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/memory/question-asks/{ask_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_my_question_ask_api_memory_question_asks__ask_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/memory/question-asks/{ask_id}/answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["answer_my_question_ask_api_memory_question_asks__ask_id__answer_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/memory/question-asks/{ask_id}/dismissal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["dismiss_my_question_ask_api_memory_question_asks__ask_id__dismissal_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/memory/question-asks/{ask_id}/not-me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["pass_my_question_ask_api_memory_question_asks__ask_id__not_me_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -29586,6 +29682,9 @@ export interface components {
             assigned_at: string | null;
             assigned_by: string | null;
             first_seen_at: string;
+            hint_agnes_user?: string | null;
+            hint_seen_at?: string | null;
+            hint_user_email?: string | null;
             id: string;
             kind: string;
             last_seen_at: string;
@@ -31255,6 +31354,9 @@ export interface components {
             assigned_at: string | null;
             assigned_by: string | null;
             first_seen_at: string;
+            hint_agnes_user?: string | null;
+            hint_seen_at?: string | null;
+            hint_user_email?: string | null;
             id: string;
             kind: string;
             last_seen_at: string;
@@ -31688,7 +31790,9 @@ export interface components {
             chars: number;
             dataset?: string | null;
             depth: number;
+            duplicates: number;
             id: string;
+            occurrence: number;
             parent?: string | null;
             tag: string;
             text: string;
@@ -34417,6 +34521,7 @@ export interface components {
             parts: components["schemas"]["EditParts"] | components["schemas"]["ComposedEditParts"];
             pinned_head?: number | null;
             structure_unchanged?: boolean | null;
+            summary: string;
             taken?: {
                 [key: string]: number;
             } | null;
@@ -34429,11 +34534,50 @@ export interface components {
             from_version?: number | null;
             idempotency_key: string;
             note?: string | null;
-            ops: {
-                [key: string]: unknown;
-            }[];
+            ops: ({
+                new: string;
+                old: string;
+                op: "replace_text";
+                span?: null;
+            } | {
+                new: string;
+                old?: null;
+                op: "replace_text";
+                span: string;
+            } | {
+                block_id: string;
+                op: "set_text";
+                text: string;
+            } | {
+                after?: string | null;
+                before?: string | null;
+                html: string;
+                op: "insert_block";
+            } | {
+                block_id: string;
+                op: "delete_block";
+            } | {
+                block_id: string;
+                html: string;
+                op: "set_block";
+            } | {
+                dataset: string;
+                json_pointer: string;
+                op: "set_data";
+                value: unknown;
+            } | {
+                dataset: string;
+                json: unknown;
+                op: "put_data";
+            } | {
+                new: string;
+                old: string;
+                op: "patch_part";
+                part: "design" | "behaviour";
+            })[];
             take?: {
-                [key: string]: number;
+                behaviour?: number;
+                design?: number;
             } | null;
         };
         EditResult: {
@@ -36550,6 +36694,25 @@ export interface components {
                 [key: string]: string;
             };
             sql: string;
+        };
+        IdentityClaimBatch: {
+            agnes_users: string[];
+            no_email: boolean;
+            os_types: string[];
+            received_at: string;
+            records: number;
+            service_names: string[];
+            signal: string;
+            user_emails: string[];
+        };
+        IdentityClaimsResponse: {
+            batches: components["schemas"]["IdentityClaimBatch"][];
+            id: string;
+            kind: string;
+            last_seen_at: string;
+            past_retention: boolean;
+            retention_days: number;
+            value: string;
         };
         IdentityCounts: {
             total: number;
@@ -40463,6 +40626,7 @@ export interface components {
         };
         OpenQuestionListResponse: {
             questions: components["schemas"]["OpenQuestionOut"][];
+            total?: number | null;
         };
         OpenQuestionMergeIn: {
             question_ids: string[];
@@ -40476,6 +40640,7 @@ export interface components {
             decision_title: string | null;
             distinct_users: number;
             domain: components["schemas"]["OpenQuestionDomainOut"] | null;
+            domain_confident: boolean;
             domain_suggested: boolean;
             first_seen_at: string | null;
             group_id: string | null;
@@ -40681,8 +40846,15 @@ export interface components {
             sha256: string;
         };
         OutlineSpan: {
+            after?: string | null;
+            before?: string | null;
             chars: number;
+            duplicates: number;
+            heading?: string | null;
             id: string;
+            index: number;
+            occurrence: number;
+            path: string;
             text: string;
             truncated: boolean;
         };
@@ -41374,6 +41546,7 @@ export interface components {
             judgement: components["schemas"]["JudgementRowOut"][];
             kai: components["schemas"]["KaiOut"];
             proposals_open: number;
+            question_asks?: components["schemas"]["QuestionAsksHealthOut"] | null;
             question_offers?: components["schemas"]["QuestionOffersOut"] | null;
             reread_evidence?: components["schemas"]["RereadEvidenceOut"] | null;
             review_work?: components["schemas"]["ReviewWorkOut"] | null;
@@ -42023,6 +42196,38 @@ export interface components {
                 [key: string]: unknown;
             } | null;
             dismissed?: boolean | null;
+        };
+        QuestionAskAnswerIn: {
+            answer: string;
+            merge_question_ids?: string[];
+        };
+        QuestionAskDismissIn: {
+            note?: string | null;
+        };
+        QuestionAskListResponse: {
+            asks: components["schemas"]["QuestionAskOut"][];
+        };
+        QuestionAskLookalikeOut: {
+            question_id: string;
+            subject: string;
+        };
+        QuestionAskOut: {
+            ask_id: string;
+            asked_at: string | null;
+            distinct_users?: number | null;
+            lookalikes?: components["schemas"]["QuestionAskLookalikeOut"][];
+            outcome?: ("answered" | "not_me" | "dismissed" | "expired") | null;
+            outcome_at: string | null;
+            question_id: string;
+            reason?: string | null;
+            subject: string;
+        };
+        QuestionAsksHealthOut: {
+            answered: number;
+            asked: number;
+            dismissed: number;
+            expired: number;
+            not_me: number;
         };
         QuestionListOut: {
             data: components["schemas"]["QuestionOut"][];
@@ -44922,6 +45127,8 @@ export interface components {
             distinct_tools?: number | null;
             ended_at?: string | null;
             identity?: string | null;
+            identity_id?: string | null;
+            identity_kind?: string | null;
             input_tokens?: number | null;
             match?: string | null;
             match_role?: string | null;
@@ -47555,6 +47762,8 @@ export interface components {
             counts: components["schemas"]["TranscriptCounts"];
             events: (components["schemas"]["TranscriptTextEvent"] | components["schemas"]["TranscriptToolUseEvent"] | components["schemas"]["TranscriptToolResultEvent"])[];
             freshness?: components["schemas"]["TranscriptFreshness"] | null;
+            identity_id?: string | null;
+            identity_kind?: string | null;
             session_file: string;
             session_meta: components["schemas"]["TranscriptSessionMeta"];
             summary: components["schemas"]["TranscriptSummary"];
@@ -47829,6 +48038,8 @@ export interface components {
             visitors: number;
         };
         UnassignedIdentity: {
+            hint_agnes_user?: string | null;
+            hint_user_email?: string | null;
             id: string;
             kind: string;
             last_seen_at: string;
@@ -69407,6 +69618,7 @@ export interface operations {
                 tag?: string | null;
                 review?: string | null;
                 rating?: string | null;
+                identity_id?: string | null;
                 anchor?: string;
                 sort?: string;
                 limit?: number;
@@ -74603,6 +74815,51 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    identity_claims_view_api_admin_telemetry_identities__identity_id__claims_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                identity_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdentityClaimsResponse"];
+                };
             };
             401: {
                 headers: {
@@ -105261,6 +105518,227 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MemoryStatementEditOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_my_question_asks_api_memory_question_asks_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuestionAskListResponse"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_my_question_ask_api_memory_question_asks__ask_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                ask_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuestionAskOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    answer_my_question_ask_api_memory_question_asks__ask_id__answer_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                ask_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuestionAskAnswerIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuestionAskOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    dismiss_my_question_ask_api_memory_question_asks__ask_id__dismissal_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                ask_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuestionAskDismissIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuestionAskOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    pass_my_question_ask_api_memory_question_asks__ask_id__not_me_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                ask_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuestionAskOut"];
                 };
             };
             401: {

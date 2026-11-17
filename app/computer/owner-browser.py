@@ -11,7 +11,11 @@ EXTENSION_SOURCE = "/usr/local/lib/agnes-vault-extension"
 EXTENSION_DIR = f"{HOME}/.agnes-owner-extension"
 CONFIG_SOURCE = f"{HOME}/.agnes-owner-extension.json"
 PROFILE = f"{HOME}/.agnes-browser/owner"
-BROWSER_GLOBS = ("chromium-*/chrome-linux64/chrome", "chromium-*/chrome-linux/chrome")
+BROWSER_GLOBS = (
+    "chromium-*/chrome-linux64/chrome",
+    "chromium-*/chrome-linux-arm64/chrome",
+    "chromium-*/chrome-linux/chrome",
+)
 
 
 def browser_path():
