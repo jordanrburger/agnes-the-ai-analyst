@@ -108,6 +108,20 @@ export function healthFacts(data: Pipeline, days: number): StripFact[] {
             hint: `Memory proposals created in the last ${days} days that nobody has decided yet.`,
           },
         ]),
+    ...(data.reread_evidence
+      ? [
+          {
+            label: `Evidence after re-reads, last ${days} days`,
+            value: `${data.reread_evidence.kept} kept, ${data.reread_evidence.withdrawn} withdrawn`,
+            hint: 'When a conversation is re-read and a lesson is not found again, its evidence is kept if the quote is still in the conversation and withdrawn otherwise.',
+          },
+          {
+            label: 'Proposals with evidence kept by quote',
+            value: data.unbacked_evidence.kept_by_quote ?? 0,
+            hint: 'Proposals whose evidence a re-read kept because the quote is still in the conversation. No stored signal backs it, so it is not counted as unbacked.',
+          },
+        ]
+      : []),
     {
       label: 'Proposals with unbacked evidence',
       value: data.unbacked_evidence.count,

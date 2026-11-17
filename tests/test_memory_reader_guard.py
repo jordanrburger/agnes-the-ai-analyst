@@ -108,6 +108,7 @@ WRITES = {
     "restamp_source",
     "restore",
     "restore_evidence",
+    "restore_signal_evidence",
     "retire",
     "retire_checks",
     "revert",
