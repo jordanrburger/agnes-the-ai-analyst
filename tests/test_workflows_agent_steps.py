@@ -280,6 +280,33 @@ def test_a_step_session_reads_only_its_admitted_read_tool_without_a_prompt(
     assert agent_claims.admitted_read_tool("chat2", tool_name) is None
 
 
+@pytest.mark.parametrize(
+    ("tool", "sends"),
+    [
+        ({"tool_id": "t_list", "mutating": False}, True),
+        ({"tool_id": "t_list", "mutating": True}, False),
+        ({"tool_id": "t_other", "mutating": False}, False),
+    ],
+)
+def test_a_step_reads_with_its_admitted_tool_without_an_upstream_read_only_hint(
+    sessions, state, monkeypatch, tool, sends
+):
+    from src.artifacts import action_dispatch
+
+    sessions["chat1"] = _session(claim=_claim(tool_ids=("t_list",)))
+    monkeypatch.setattr(mcp_policy, "agent_tool_policy", lambda agent_id: {"t_list": {}, "t_other": {}})
+    monkeypatch.setattr(agent_claims, "note_step_refusal", lambda *a, **k: None)
+    monkeypatch.setattr(
+        "src.repositories.report_action_runs_repo", lambda: types.SimpleNamespace(get_by_session=lambda sid: None)
+    )
+    authority = types.SimpleNamespace(action_mode=True, session_id="chat1")
+    if sends:
+        assert action_dispatch.prepare_guard(authority, tool, {}, {}, lambda *a: None) is None
+    else:
+        with pytest.raises(action_dispatch.DispatchRefused):
+            action_dispatch.prepare_guard(authority, tool, {}, {}, lambda *a: None)
+
+
 def test_a_revoked_step_loses_its_tools_at_the_next_call(sessions, state, monkeypatch):
     sessions["chat1"] = _session()
     monkeypatch.setattr(mcp_policy, "agent_tool_policy", lambda agent_id: {"linear_issues": {}})
