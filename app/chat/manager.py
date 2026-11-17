@@ -10102,10 +10102,11 @@ class ChatManager:
         return f"{seed}\n\n{text}" if seed else text
 
     async def _plugin_command_text(self, live: LiveSession, text: str) -> str:
+        from app.chat.plugin_commands import split_typed_text
         from app.chat.skills_catalog import DELIVERY_SKILLS, marketplace_delivery
 
         if (
-            not text.lstrip().startswith("/")
+            not split_typed_text(text)[1].lstrip().startswith("/")
             or marketplace_delivery(self._config) != DELIVERY_SKILLS
             or self._is_kai_session(live) is True
         ):

@@ -15,6 +15,22 @@ _INVOCATION = re.compile(r"/([^\s/]+)(?:\s+(.*))?", re.DOTALL)
 _PLACEHOLDER = re.compile(r"\$ARGUMENTS\[(\d+)\]|\$ARGUMENTS|\$(\d+)")
 
 
+def split_typed_text(text: str) -> tuple[str, str]:
+    from app.chat import day_context, run_context
+    from app.chat.artifact_attachments import split_attached
+    from app.chat.artifact_selection import split_grounded
+
+    typed = text
+    while True:
+        for split in (split_attached, day_context.split, run_context.split, split_grounded):
+            parsed = split(typed)
+            if parsed is not None:
+                typed = parsed[1]
+                break
+        else:
+            return text[: len(text) - len(typed)], typed
+
+
 def parse_invocation(text: str) -> tuple[str, str] | None:
     match = _INVOCATION.fullmatch(text.strip())
     if match is None:
@@ -42,7 +58,8 @@ def expand_arguments(template: str, arguments: str) -> str:
 
 
 def plugin_command_prompt(conn: duckdb.DuckDBPyConnection | None, user: object, text: str) -> str | None:
-    invocation = parse_invocation(text)
+    prefix, typed = split_typed_text(text)
+    invocation = parse_invocation(typed)
     if invocation is None:
         return None
     token, arguments = invocation
@@ -52,5 +69,5 @@ def plugin_command_prompt(conn: duckdb.DuckDBPyConnection | None, user: object, 
         source = entry["command_md"].read_text(encoding="utf-8", errors="replace")
         span = match_frontmatter(source)
         body = (source[span[2] :] if span else source).lstrip("\r\n")
-        return expand_arguments(body.replace(PLUGIN_ROOT_TOKEN, plugin_root_path(entry["plugin"])), arguments)
+        return prefix + expand_arguments(body.replace(PLUGIN_ROOT_TOKEN, plugin_root_path(entry["plugin"])), arguments)
     return None

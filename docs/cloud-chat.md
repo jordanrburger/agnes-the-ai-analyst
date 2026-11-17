@@ -663,9 +663,12 @@ still raises the card. `updatedInput` from a hook is ignored on Copilot: the
 card must show the call that runs. Action-mode sessions load no plugin hooks.
 
 **Slash commands on Copilot.** The composer offers a plugin's command under the
-same token as on `claude-code`, `/<plugin>:<command>`. When a message starts
-with that token, the server replaces it, before the message reaches the
-sandbox, with the command's body: frontmatter removed,
+same token as on `claude-code`, `/<plugin>:<command>`. When the person's own
+words start with that token, the server replaces them, before the message
+reaches the sandbox, with the command's body. Blocks the server puts ahead of
+those words (attached artifacts, a selection from a document, an item from the
+person's day, a reply to a scheduled run) are recognised by their own parsers
+and kept in front of the body unchanged. The body has its frontmatter removed,
 `${CLAUDE_PLUGIN_ROOT}` rewritten to the plugin's path in the workspace, and
 the arguments substituted the way Claude Code 2.1.286 (the sandbox's CLI)
 does, checked against that CLI rather than its docs (`app/chat/plugin_commands.py`):
