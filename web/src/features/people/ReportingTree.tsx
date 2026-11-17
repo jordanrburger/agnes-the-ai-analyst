@@ -353,25 +353,26 @@ export function ReportingTree({
             !from &&
             'You are not in the directory yet, so the tree opens from the top. '}
           A card is a person; <b>Agent</b> marks an agent under the person who answers for it and{' '}
-          <b>Agent-led</b> an agent that leads a unit. A collapsed card says how many sit under it;
-          open it to load them. Arrow keys follow the drawing: Up to the manager, Down to the first
-          report (it opens a closed card), Left and Right between colleagues, Shift+Up closes a
-          card, Enter opens the person. A line is wrong? Open the person’s card and choose Report a
-          correction.
+          <b>Agent-led</b> an agent that leads a unit. Open a card to see who sits under it; arrow
+          keys follow the drawing and Enter opens the person.
         </>
       }
     >
-      {views}
-      <PersonPicker
-        id={findId}
-        source="reporting-lines"
-        search={findPeople}
-        aria-label="Find a person"
-        placeholder="Find a person…"
-        onChange={(person) => {
-          if (person) onFind(person.email)
-        }}
-      />
+      <div className="index-toolbar" data-slices="">
+        {views}
+        <div className="index-toolbar__search">
+          <PersonPicker
+            id={findId}
+            source="reporting-lines"
+            search={findPeople}
+            aria-label="Find a person"
+            placeholder="Find a person…"
+            onChange={(person) => {
+              if (person) onFind(person.email)
+            }}
+          />
+        </div>
+      </div>
       <ReportingChartControls
         startLabel={startLabel}
         from={Boolean(from)}

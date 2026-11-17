@@ -34,7 +34,7 @@ link lands in the right tab.
 
 Both tabs share one row of views: **Everyone**, **My unit**, **Leads**,
 **Agents** and, for an admin with admin rights active, **Needs fixing**; on the
-List it sits above the search, on the Org chart at the top of the chart. On the
+List and the Org chart alike it sits on one line with the search, the view's line under it. On the
 List a view keeps only those people; on the Org chart it opens the way to them. Hover a view to
 see what it holds; the line under the views says what the chosen one shows and what changed. A **Unit** filter (in **Filter**) narrows either tab
 to one unit and below; on the List it also offers **Not in the directory**, the
