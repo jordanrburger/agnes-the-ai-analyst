@@ -311,6 +311,8 @@ _ARTIFACT_STATE_RECHECK_S = 0.25
 # not lose the lease.
 _ROUTING_LEASE_TTL_SEC = 180
 TURN_FAILED_REASON = "turn_failed"
+DELIVERY_FAILED_AFTER_PERSIST_MESSAGE = "Your message was saved, but the agent did not receive it. Send it again."
+_ROUTING_READY_TIMEOUT_SEC = 30.0
 _UNPERSISTED_TURN_ERRORS = frozenset(
     {
         "human_input_timeout",
@@ -7403,6 +7405,20 @@ class ChatManager:
             )
         except TimeoutError:
             logger.warning("session %s: pending turn %s not redelivered, runner not ready", live.chat_id, last.turn_id)
+            if last.turn_id:
+                await self._durable.settle_failed_delivery(live, last.turn_id, False)
+            await self._broadcast(
+                live,
+                {
+                    "type": "error",
+                    "kind": "delivery_failed",
+                    "message": DELIVERY_FAILED_AFTER_PERSIST_MESSAGE,
+                    "turn_id": last.turn_id,
+                    "persisted": True,
+                    "persisted_message_id": last.id,
+                    "client_msg_id": getattr(last, "client_msg_id", None),
+                },
+            )
         except CompanionTurnRefused:
             # The delivery boundary refused a companion's pending turn: the
             # reader was told on their sinks, the row stays as history, and
@@ -10272,7 +10288,7 @@ class ChatManager:
                     0.0,
                 )
                 if pending_admission is not None
-                else 30.0
+                else _ROUTING_READY_TIMEOUT_SEC
             ),
         )
         original_text = text

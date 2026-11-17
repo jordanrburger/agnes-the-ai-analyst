@@ -943,3 +943,47 @@ def test_routed_delivery_waits_again_when_the_turn_boundary_replaces_the_runner(
         await manager.shutdown(budget_s=2)
 
     _run_routed(provider, run)
+
+
+def test_routed_recovery_settles_an_unredelivered_turn_and_tells_the_person(admission_service, tmp_path, monkeypatch):
+    from app.chat import manager as manager_mod
+    from tests.chat_fakes import FakeWS, _wait_until
+    from tests.test_chat_durable_turns import _crash
+
+    repo, manager, provider, chat, ready_at_write = _routed_copilot_world(
+        admission_service, tmp_path, monkeypatch, announce=True
+    )
+
+    async def run():
+        sink = FakeWS()
+        await manager.attach(chat.id, sink)
+        live = manager._live[chat.id]
+        await asyncio.wait_for(live.routing_ready.wait(), 5)
+        old = live.handle
+        await asyncio.wait_for(
+            manager.send_user_message(chat.id, "first question", sender_email=chat.user_email, turn_id="first"), 5
+        )
+        old.emit({"type": "assistant_message", "content": "first answer"})
+        old.emit({"type": "done"})
+        assert await _wait_until(lambda: chat_turns_repo().get_turn(chat.id, "first")["exec_state"] == "ended")
+        unanswered = repo.append_message(
+            session_id=chat.id, role="user", content="unanswered question", sender_email=chat.user_email
+        )
+        provider.announce = False
+        monkeypatch.setattr(manager_mod, "_ROUTING_READY_TIMEOUT_SEC", 0.5)
+        _crash(live)
+        await asyncio.wait_for(manager._respawn_fresh(live), 5)
+        replacement = live.handle
+        assert replacement is not old
+        assert _user_turns(replacement) == []
+        assert ready_at_write == [True]
+        assert live.current_pump is not None and not live.current_pump.done()
+        assert live.current_wait is not None and not live.current_wait.done()
+        failures = [frame for frame in sink.sent if frame.get("kind") == "delivery_failed"]
+        assert len(failures) == 1
+        assert failures[0]["persisted"] is True
+        assert failures[0]["persisted_message_id"] == unanswered.id
+        assert failures[0]["message"] == manager_mod.DELIVERY_FAILED_AFTER_PERSIST_MESSAGE
+        await manager.shutdown(budget_s=2)
+
+    _run_routed(provider, run)
