@@ -8046,7 +8046,7 @@ in `src/artifacts/viewer_authors.py`.
 - **ART-4 — Author content reaches no network but its own reader host.**
   Every reader response carrying author content is sandboxed (opaque origin,
   no `allow-same-origin`) and its `connect-src` names at most the artifact's
-  own reader host, for its `/data` routes and, on a measured load, its
+  own reader host, for its `/data` routes, its read-only `/head` watch and, on a measured load, its
   `/engagement` route; while the switch `artifact_live_cursors` is on, the
   top-level document also names the same host's `wss://` (`ws://` for an http
   origin) source for its live-cursor socket. The documents the main Agnes
