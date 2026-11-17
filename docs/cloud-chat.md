@@ -729,13 +729,20 @@ arrive as ordinary `tool_call`/`tool_result` frames.
   64 agents and 100,000 characters per prompt; a symlinked file or an agent
   with no body is skipped.
 - **Frontmatter.** `description` is what the main agent reads to choose.
-  `tools` only narrows: `Bash`, `Read`, `AskUserQuestion`, `Skill`,
-  `ToolSearch` and `mcp__<server>__<tool>` of a server the session already has
-  map to their Copilot names, anything else is dropped, and the SDK
-  intersects the list with the session's `available_tools` (verified: listing
-  a built-in the session does not offer does not grant it). `disallowedTools`
-  removes tools from that list; with no `tools`, it leaves the session's
-  non-MCP tools minus the disallowed ones. `model` is not applied: every
+  `tools` follows Claude Code: absent or containing `*` inherits the
+  session's tools; present but empty (`tools:`, `tools: []`) means no tools;
+  otherwise `Bash`, `Read`, `AskUserQuestion`, `Skill`, `ToolSearch` and
+  `mcp__<server>__<tool>` of a server the session already has map to their
+  Copilot names and anything else is dropped. The SDK intersects the list
+  with the session's `available_tools` (verified: listing a built-in the
+  session does not offer does not grant it), so `tools` only narrows.
+  `disallowedTools` removes exactly the named tools, matched the way Claude
+  Code matches them: a tool name (`Bash(rm *)` removes `Bash`),
+  `mcp__<server>__<tool>`, a whole server as `mcp__<server>` or
+  `mcp__<server>__*`, and every MCP tool as `mcp__*`. It is enforced in
+  `CopilotBridge.pre_tool` by the call's `agentType`, so it also covers the
+  inherited MCP tools the SDK's `tools` list cannot name; a subagent call
+  without a known `agentType` is refused. `model` is not applied: every
   subagent runs on the turn's model and effort, because the model relay
   rejects a request for any other model and fails the turn. A `task` call
   asking for another `model`, `reasoning_effort` or `context_tier`, or for

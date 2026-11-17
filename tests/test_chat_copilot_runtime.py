@@ -529,14 +529,19 @@ def test_copilot_offers_plugin_agents_as_subagents_that_only_narrow_tools(tmp_pa
     (plugins / "mkt-solo" / "agents" / "helper.md").write_text(
         "---\ndisallowedTools: [Bash]\n---\nRead ${CLAUDE_PLUGIN_ROOT}/notes.md first.\n"
     )
+    for name, tools in (("locked", "[]"), ("blank", ""), ("starred", '"*"')):
+        (plugins / "mkt-solo" / "agents" / f"{name}.md").write_text(f"---\nname: {name}\ntools: {tools}\n---\nGo.\n")
     bridge = CopilotBridge(
         lambda frame: None, tmp_path, None, None, TurnStopSignal(), 3, fast_conversation=mode == "fast"
     )
+    bridge.native_session_id = "root"
 
     options, _ = _session_options(bridge, tmp_path, ("claude-haiku-5-5", "low"), include_restore=False, context="c")
 
     assert options["agent_directories"] == []
-    assert options["excluded_builtin_agents"] == ["task", "code-review", "research", "security-review"]
+    for agent_type in ("code-review", "research", *options["excluded_builtin_agents"]):
+        refusal = bridge.subagent_refusal({"sessionId": "root", "toolArgs": {"agent_type": agent_type}})
+        assert refusal == "This subagent is not available in this session"
     if mode != "normal":
         assert options["custom_agents"] == []
         assert "builtin:task" not in options["available_tools"]
@@ -550,14 +555,86 @@ def test_copilot_offers_plugin_agents_as_subagents_that_only_narrow_tools(tmp_pa
             "prompt": "Always start with REVIEW-1.",
             "tools": ["agnes-catalog", "bash", "view_image"],
         },
+        {"name": "solo:blank", "description": "solo:blank", "prompt": "Go.", "tools": []},
         {
             "name": "solo:helper",
             "description": "solo:helper",
             "prompt": "Read .claude/agnes-marketplace/plugins/mkt-solo/notes.md first.",
-            "tools": ["ask_user", "skill", "tool_search_tool", "view_image"],
         },
+        {"name": "solo:locked", "description": "solo:locked", "prompt": "Go.", "tools": []},
+        {"name": "solo:starred", "description": "solo:starred", "prompt": "Go."},
     ]
-    assert bridge.subagent_types == {"general-purpose", "explore", "kbl:reviewer", "solo:helper"}
+    assert bridge.subagent_types == {
+        "general-purpose",
+        "explore",
+        "kbl:reviewer",
+        "solo:blank",
+        "solo:helper",
+        "solo:locked",
+        "solo:starred",
+    }
+    assert bridge.subagent_refusal({"sessionId": "root", "toolArgs": {"agent_type": "general-purpose"}}) == ""
+
+
+@pytest.mark.anyio
+async def test_copilot_subagent_disallowed_tools_remove_only_the_named_tools(tmp_path, monkeypatch):
+    from app.chat.copilot_runtime import _session_options
+
+    monkeypatch.setenv("AGNES_SERVER", "http://127.0.0.1:8765/agnes-api")
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:8765/anthropic")
+    monkeypatch.setenv("AGNES_FOUNDATION_MCP", "0")
+    monkeypatch.setenv("AGNES_ACTION_MODE", "0")
+    monkeypatch.setattr(runner, "_browser_mcp_server", lambda: None)
+    agents = tmp_path / ".claude" / "agnes-marketplace" / "plugins" / "mkt-kbl" / "agents"
+    agents.mkdir(parents=True)
+    (agents.parents[2] / ".claude-plugin").mkdir()
+    (agents.parents[2] / ".claude-plugin" / "marketplace.json").write_text(
+        json.dumps({"plugins": [{"name": "kbl", "source": "./plugins/mkt-kbl"}]})
+    )
+    for name, front in (
+        ("careful", "disallowedTools: Bash(rm *), mcp__agnes__collections_list"),
+        ("offline", "disallowedTools: [mcp__agnes]"),
+        ("noshell", "tools: Bash, mcp__agnes__catalog\ndisallowedTools: Bash"),
+    ):
+        (agents / f"{name}.md").write_text(f"---\nname: {name}\n{front}\n---\nGo.\n")
+    frames = []
+    gate = ApprovalGate(frames.append, tmp_path / "absent", enabled=True, timeout_seconds=2)
+    bridge = CopilotBridge(frames.append, tmp_path, gate, None, TurnStopSignal(), 20)
+    bridge.native_session_id = "root"
+    options, _ = _session_options(bridge, tmp_path, ("claude-haiku-5-5", "low"), include_restore=False, context="c")
+    bridge.begin("t", "claude-haiku-5-5", "low")
+
+    assert [agent.get("tools") for agent in options["custom_agents"]] == [None, ["agnes-catalog"], None]
+
+    async def call(agent_type, tool, server=None, ident=None):
+        data = {"sessionId": "sub", "agentId": "sub", "parentAgentId": "root", "toolName": tool, "toolArgs": {}}
+        if agent_type is not None:
+            data["agentType"] = agent_type
+        if server is not None:
+            bridge.observe(
+                {
+                    "type": "tool.execution_start",
+                    "agentId": "sub",
+                    "data": {
+                        "toolCallId": ident,
+                        "toolName": tool,
+                        "mcpServerName": server,
+                        "mcpToolName": tool.split("-", 1)[1],
+                        "arguments": {},
+                    },
+                }
+            )
+        return (await bridge.pre_tool(data, {}))["permissionDecision"]
+
+    assert await call("kbl:careful", "bash") == "deny"
+    assert await call("kbl:careful", "agnes-collections_list", "agnes", "c1") == "deny"
+    assert await call("kbl:careful", "agnes-catalog", "agnes", "c2") == "allow"
+    assert await call("kbl:offline", "agnes-catalog", "agnes", "c3") == "deny"
+    assert await call("kbl:offline", "bash") == "allow"
+    assert await call("kbl:noshell", "bash") == "deny"
+    assert await call("general-purpose", "agnes-catalog", "agnes", "c4") == "allow"
+    assert await call(None, "bash") == "deny"
+    assert not any(frame["type"] == "approval_request" for frame in frames)
 
 
 @pytest.mark.anyio
@@ -1382,7 +1459,7 @@ async def test_copilot_subagent_runs_under_the_main_gate_model_and_cannot_nest(t
         {"context_tier": "long_context"},
     ):
         assert (await bridge.pre_tool({**root, "toolArgs": {**task, **refused}}, {}))["permissionDecision"] == "deny"
-    child = {"sessionId": "sub-1", "agentId": "sub-1", "parentAgentId": "root"}
+    child = {"sessionId": "sub-1", "agentId": "sub-1", "parentAgentId": "root", "agentType": "kbl:reviewer"}
     nested = await bridge.pre_tool({**child, "toolName": "task", "toolArgs": task}, {})
     assert nested["permissionDecisionReason"] == "A subagent cannot start another subagent"
 

@@ -441,6 +441,7 @@ class CopilotBridge:
         self.context_fingerprint = ""
         self.background_runs = False
         self.subagent_types: frozenset[str] = frozenset()
+        self.subagent_denials: dict[str, frozenset[str]] = {}
         self.lazy_tools: Any = None
         self.finished = asyncio.Event()
         self.active = False
@@ -706,6 +707,10 @@ class CopilotBridge:
             refusal = self.subagent_refusal(data)
             if refusal:
                 return {"permissionDecision": "deny", "permissionDecisionReason": refusal}
+        if name is not None and (data.get("agentId") or data.get("parentAgentId")):
+            agent_type = data.get("agentType")
+            if agent_type not in self.subagent_types or _disallowed(name, self.subagent_denials.get(agent_type)):
+                return {"permissionDecision": "deny", "permissionDecisionReason": "This subagent may not use this tool"}
         if data.get("toolName") == "agnes_tools_search" and self.lazy_tools is None:
             return {"permissionDecision": "deny", "permissionDecisionReason": "Tool discovery is unavailable"}
         if self.lazy_tools is not None and (
@@ -1748,12 +1753,11 @@ def _session_options(
         options["tool_search"] = {"enabled": False}
     bridge.mcp_servers = frozenset(options["mcp_servers"])
     bridge.subagent_types = frozenset()
+    bridge.subagent_denials = {}
     if not action_mode and not bridge.fast_conversation:
-        options["custom_agents"] = _custom_agents(
-            _marketplace_agent_files(workdir) if agent_files is None else agent_files,
-            options["available_tools"],
-            bridge.mcp_servers,
-        )
+        files = _marketplace_agent_files(workdir) if agent_files is None else agent_files
+        bridge.subagent_denials = {entry["name"]: _disallowed_rules(entry.get("disallowed_tools")) for entry in files}
+        options["custom_agents"] = _custom_agents(files, bridge.subagent_denials, bridge.mcp_servers)
         options["available_tools"].append("builtin:task")
         bridge.subagent_types = _BUILTIN_SUBAGENTS | {agent["name"] for agent in options["custom_agents"]}
     prompt = [
@@ -1810,6 +1814,7 @@ def _session_options(
                 "servers": servers,
                 "skills": options["skill_directories"],
                 "agents": options["custom_agents"],
+                "agent_denials": {name: sorted(rules) for name, rules in bridge.subagent_denials.items()},
                 **({"wire": wire} if wire != _ANTHROPIC_WIRE else {}),
             },
             sort_keys=True,
@@ -1917,7 +1922,23 @@ def _marketplace_agent_files(workdir: Path) -> list[dict]:
 
 
 def _tool_names(value: Any) -> list[str]:
-    return [part for part in re.split(r"[\s,\[\]'\"]+", value) if part] if isinstance(value, str) else []
+    if not isinstance(value, str):
+        return []
+    return [part for part in re.split(r"[\s,\[\]'\"]+", re.sub(r"\([^)]*\)", "", value)) if part]
+
+
+def _disallowed_rules(value: Any) -> frozenset[str]:
+    rules = frozenset(_tool_names(value))
+    return frozenset() if "*" in rules else rules
+
+
+def _disallowed(name: str, rules: frozenset[str] | None) -> bool:
+    if not rules:
+        return False
+    if name in rules:
+        return True
+    server = name.split("__")[1] if name.startswith("mcp__") else None
+    return server is not None and bool({"mcp__*", f"mcp__{server}", f"mcp__{server}__*"} & rules)
 
 
 def _subagent_tool(name: str, servers: frozenset[str]) -> str | None:
@@ -1929,22 +1950,16 @@ def _subagent_tool(name: str, servers: frozenset[str]) -> str | None:
     return None
 
 
-def _custom_agents(files: list[dict], available: list[str], servers: frozenset[str]) -> list[dict]:
-    session_tools = {entry.split(":", 1)[1] for entry in available if not entry.startswith("mcp:")}
+def _custom_agents(files: list[dict], denials: dict[str, frozenset[str]], servers: frozenset[str]) -> list[dict]:
     agents = []
     for entry in files:
         agent = {"name": entry["name"], "description": entry["description"], "prompt": entry["prompt"]}
         allowed = _tool_names(entry.get("tools"))
-        denied = {_subagent_tool(name, servers) for name in _tool_names(entry.get("disallowed_tools"))} - {None}
-        tools: set[str | None] | None
-        if allowed and "*" not in allowed:
-            tools = {_subagent_tool(name, servers) for name in allowed}
-        elif denied:
-            tools = set(set(_SUBAGENT_TOOLS.values()) & session_tools)
-        else:
-            tools = None
-        if tools is not None:
-            agent["tools"] = sorted(name for name in tools - denied if name is not None)
+        if entry.get("tools") is not None and "*" not in allowed:
+            tools = {
+                _subagent_tool(name, servers) for name in allowed if not _disallowed(name, denials.get(entry["name"]))
+            }
+            agent["tools"] = sorted(name for name in tools if name is not None)
         agents.append(agent)
     return agents
 
