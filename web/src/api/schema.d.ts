@@ -32426,6 +32426,7 @@ export interface components {
             web_url?: string | null;
         };
         ConversationalAgentRequest: {
+            check_before?: string | null;
             connections?: string[];
             description?: string | null;
             greeting?: string | null;

@@ -5380,6 +5380,7 @@ def register_foundation_tools(
         tone: str = "",
         template_entity_id: str = "",
         greeting: str = "",
+        check_before: str = "",
     ) -> dict:
         """Create a lasting Agnes agent for the person: it appears in their Agents list, keeps its own
         conversation and stays after this chat ends. Call it whenever the person asks in this live chat
@@ -5392,10 +5393,15 @@ def register_foundation_tools(
         (two or three words, such as "Invoice Summariser" or "Pipeline Watch"). Leave it empty only when
         they said neither: the agent then gets a generated name they can rename. `instructions`: the
         agent's continuing responsibility, from the person's words; empty when they gave none. Choose a
-        short stable `key` for this creation and reuse it on retry. `greeting`: one sentence the agent
-        opens its conversation with, in the person's language. When the person already said what the
-        agent should check with them before acting, end `instructions` with that check line: the new
-        agent then opens with its greeting and asks no setup questions.
+        short stable `key` for this creation and reuse it on retry. `greeting`: one sentence in which the
+        agent introduces itself to its owner, in the person's language; never a reply to anyone and never
+        the agent's job output. `check_before`: when the person said what the agent should check with them
+        before acting, the closest of `writes` (before any write, send or delete), `outside` (before
+        anything that leaves Agnes: sending, sharing or posting), `deletes` (before deleting anything or
+        spending money) or `every_step` (before every step: show the plan first); the strictest that still
+        lets the job run, `writes` when in doubt. Leave it empty when they said nothing about it: the new
+        agent asks them. With `instructions` and `check_before` set, the agent opens with its greeting and
+        asks no setup questions.
 
         Resolve named knowledge with `library_list(tab="knowledge", query=...)` and confirm its kind and
         id with `library_show(kind=..., item_id=...)`; pass only confirmed ids. Pass specific knowledge,
@@ -5424,6 +5430,7 @@ def register_foundation_tools(
             ("tone", tone),
             ("template_entity_id", template_entity_id),
             ("greeting", greeting),
+            ("check_before", check_before),
         ):
             if value.strip():
                 payload[field] = value
