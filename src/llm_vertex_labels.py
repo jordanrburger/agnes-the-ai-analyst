@@ -11,6 +11,7 @@ logger = logging.getLogger(__name__)
 
 SWITCH = "vertex_request_labels"
 HEADER = "X-Vertex-AI-Labels"
+OBSERVABILITY_HEADER_PREFIX = "x-goog-agent-platform-observability-label-"
 INSTANCE_LABEL = "agnes_instance"
 WORKLOAD_LABEL = "agnes_workload"
 MAX_LABELS = 32
@@ -60,6 +61,18 @@ def encode_header(labels: Mapping[str, str]) -> dict[str, str]:
     return {HEADER: base64.b64encode(payload).decode("ascii")}
 
 
+def encode_headers(labels: Mapping[str, str]) -> dict[str, str]:
+    if not labels:
+        return {}
+    observability = {f"{OBSERVABILITY_HEADER_PREFIX}{key}": value for key, value in labels.items()}
+    return {**encode_header(labels), **observability}
+
+
+def is_label_header(name: str) -> bool:
+    lowered = name.lower()
+    return lowered == HEADER.lower() or lowered.startswith(OBSERVABILITY_HEADER_PREFIX)
+
+
 def _instance_name() -> str | None:
     from urllib.parse import urlparse
 
@@ -104,13 +117,14 @@ def request_labels(workload: str | None = None) -> dict[str, str]:
 
 
 def label_headers(workload: str | None = None) -> dict[str, str]:
-    return encode_header(request_labels(workload))
+    return encode_headers(request_labels(workload))
 
 
 def label_request(request: Any) -> None:
     headers = label_headers()
     if headers:
-        request.headers.pop(HEADER, None)
+        for name in [name for name in request.headers if is_label_header(name)]:
+            del request.headers[name]
         request.headers.update(headers)
 
 

@@ -3,7 +3,7 @@ import base64
 import json
 from pathlib import Path
 
-from src.llm_vertex_labels import HEADER, build_labels, encode_header
+from src.llm_vertex_labels import HEADER, OBSERVABILITY_HEADER_PREFIX, build_labels, encode_header, encode_headers
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCAN_ROOTS = ("app", "src", "connectors", "services", "cli")
@@ -220,7 +220,8 @@ def test_labels_are_cleaned_to_what_vertex_accepts():
         "cost_center": "data-eng",
         "k" * 63: "v" * 63,
     }
-    decoded = json.loads(base64.b64decode(encode_header(labels)[HEADER]))
-    assert decoded == labels
+    headers = encode_headers(labels)
+    assert json.loads(base64.b64decode(headers.pop(HEADER))) == labels
+    assert headers == {f"{OBSERVABILITY_HEADER_PREFIX}{key}": value for key, value in labels.items()}
     assert build_labels(None, "chat", {"agnes_workload": "x"}) == {"agnes_workload": "chat"}
     assert encode_header(build_labels("", None, {"9bad": "x"})) == {}

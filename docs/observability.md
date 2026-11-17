@@ -1078,6 +1078,19 @@ Before several instances share one Vertex project, give each an explicit
 the host fallback is sanitised, so two hosts that differ only in `.` versus
 `-` would share one label.
 
+The same labels also go out as one
+`x-goog-agent-platform-observability-label-<key>: <value>` header each, on
+the same Claude calls (broker and server-side clients), under the same switch
+and the same sanitising. Billing labels never reach the inference request
+metadata log and observability headers never reach billing; with that log
+turned on for the Vertex project (`inferenceEventLoggingConfig`), each
+Claude request's token usage appears per `agnes_instance` and
+`agnes_workload` in Cloud Logging (`aiplatform.googleapis.com/inference_request`,
+under `jsonPayload.httpHeaders`) within about a minute, a near-real-time
+cross-check of the billing export, which lags up to a day. The log keeps at
+most 32 headers per request in alphabetical order, which these few labels do
+not approach. The broker drops any inbound header with that prefix too.
+
 Google allows each label key at most 1,000 distinct values over the billing
 account's lifetime, which is why no label carries a user, session, agent or
 turn id; those stay in `llm_calls`. Provisioned Throughput and batch
