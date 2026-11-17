@@ -74,6 +74,14 @@ class SharePointDriveSyncPgRepository:
         with self._engine.connect() as conn:
             return conn.execute(stmt).first() is not None
 
+    def sync_ages(self) -> list[dict[str, Any]]:
+        d = self._drives
+        stmt = sa.select(
+            d.c.connection_id, d.c.drive_id, d.c.delta_synced_at, d.c.content_synced_at, d.c.acl_read_at
+        ).where(self._managed())
+        with self._engine.connect() as conn:
+            return [dict(r) for r in conn.execute(stmt).mappings()]
+
     def drive_sync(self, connection_id: str, drive_id: str) -> dict[str, Any] | None:
         d = self._drives
         with self._engine.connect() as conn:

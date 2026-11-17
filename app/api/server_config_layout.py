@@ -1589,6 +1589,22 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "How many inline media conversions one server process runs at once, 1 to 16. More are told to retry.",
     },
+    "artifacts.limits.max_composed_part_bytes": {
+        "label": "Largest part of a composed artifact",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The most bytes one part of a composed artifact version may hold (design, behaviour, content or one "
+        "dataset), 64 KiB to 100 MiB. A publish over it is refused.",
+    },
+    "artifacts.limits.max_composed_total_bytes": {
+        "label": "All parts of a composed artifact",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The most bytes all parts of one composed artifact version may hold together, 1 MiB to 100 MiB. "
+        "The compiled page is still held to the largest page.",
+    },
     "artifacts.limits.max_sheet_cells": {
         "label": "Cells per Sheet",
         "area": "server",
@@ -3927,9 +3943,9 @@ FIELDS: dict[str, _Field] = {
         "group": "Edge identity",
         "tier": "advanced",
         "control": "chips",
-        "help": "Tools the agent may list and call. With “Same tools as any MCP connection” on, every tool "
-        "on the list is served and an empty list allows every tool the person may use. Off, only read-only "
-        "tools on the list are served and an empty list serves none.",
+        "help": "Tools the agent may list and call. Every tool on the list is served, and an empty list allows "
+        "every tool the person may use. With “Same tools as any MCP connection” off, only read-only tools on "
+        "the list are served and an empty list serves none.",
     },
     "instance.theme": {
         "label": "Colours",
@@ -4212,6 +4228,16 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Adds the Telemetry health page: whether the receiver refused requests, how close it is to "
         "its limit, how far the reports are behind and who is covered. The receiver counts either way.",
+        "control": "toggle",
+    },
+    "features.telemetry_identity_hints": {
+        "label": "Keep e-mail hints on shared-token identities",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "When a session sent with a shared telemetry token names an e-mail that matches no account, its "
+        "identity keeps that e-mail as a hint for admins assigning it, and admins can read what the identity's "
+        "recent telemetry says about who sent it. A hint never attributes a session.",
         "control": "toggle",
     },
     "features.session_projection_incremental": {
@@ -4709,6 +4735,16 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Knowledge naming an agreed metric or glossary term waits for a person, is not proposed to everyone, "
         "and is offered to the metric's owner as a suggested change. Off by default.",
+        "control": "toggle",
+    },
+    "features.memory_keep_quoted_evidence": {
+        "label": "Keep evidence a re-read misses but the conversation still says",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "When a conversation is re-read and the new read misses a lesson, its evidence stays if the quote is "
+        "still in the conversation word for word, so an applied item is not proposed for retirement over a missed "
+        "read. Off by default.",
         "control": "toggle",
     },
     "features.memory_group_scoped_knowledge": {
@@ -5750,6 +5786,24 @@ FIELDS: dict[str, _Field] = {
         "help": "Send a specific model to a different region when the main region does "
         "not offer it, for example an older Claude model.",
     },
+    "features.vertex_request_labels": {
+        "label": "Vertex billing labels",
+        "area": "ai",
+        "group": "AI provider",
+        "tier": "advanced",
+        "help": "Tag Vertex AI calls with this instance's name and the kind of work, so Google's billing "
+        "export shows each instance's spend. Chat models on Vertex's OpenAI-compatible endpoint are not "
+        "tagged. Off: calls go out without labels.",
+        "control": "toggle",
+    },
+    "ai.vertex.request_labels": {
+        "label": "Extra billing labels",
+        "area": "ai",
+        "group": "AI provider",
+        "tier": "advanced",
+        "help": "Your own fixed labels added to Vertex calls while Vertex billing labels is on, such as a "
+        "cost centre. Setting agnes_instance here replaces the instance's name.",
+    },
     "ai.tiers": {
         "label": "Model tiers",
         "area": "ai",
@@ -6400,6 +6454,17 @@ FIELDS: dict[str, _Field] = {
         "published Sheets stay readable.",
         "control": "toggle",
     },
+    "features.artifact_content_and_design_separation": {
+        "label": "Edit operations for HTML artifacts",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Editors and agents with a content grant change chosen text in any version of an HTML artifact and "
+        "publish it as the new version, with a receipt; markup, styles and scripts stay byte for byte. Also composed "
+        "artifacts, published as design, behaviour, content and data parts and edited part by part, with an owner's "
+        "lock on the look. Off: edits and composed publishing are refused and published versions stay as they are.",
+        "control": "toggle",
+    },
     "features.data_app_query_cost": {
         "label": "Track query cost per data app",
         "area": "server",
@@ -7007,6 +7072,73 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "GiB",
         "help": "Disk each computer gets.",
+    },
+    "render.max_concurrent": {
+        "label": "Renders at once",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Headless-browser renders that run at the same time; the rest wait in the queue.",
+    },
+    "render.max_queued": {
+        "label": "Renders waiting",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Renders that may wait for a free slot; more are refused until one finishes.",
+    },
+    "render.max_per_caller": {
+        "label": "Renders per caller",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Renders one person or agent may have waiting or running at once.",
+    },
+    "render.timeout_seconds": {
+        "label": "Render time limit",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "Longest a single render may take, browser start included.",
+    },
+    "render.retention_minutes": {
+        "label": "Keep render results",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "minutes",
+        "help": "How long screenshots and findings stay available to the person or agent that asked.",
+    },
+    "render.browser_memory_mb": {
+        "label": "Render browser memory",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "MiB",
+        "help": "Memory one render's browser may use.",
+    },
+    "render.browser_cpus": {
+        "label": "Render browser CPUs",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "CPUs one render's browser may use.",
+    },
+    "render.browser_pids": {
+        "label": "Render browser processes",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Processes one render's browser may start.",
+    },
+    "render.browser_tmp_mb": {
+        "label": "Render browser temporary space",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "MiB",
+        "help": "Temporary disk space one render's browser gets, in memory.",
     },
     "computers.max_running": {
         "label": "Computers running at once",
@@ -7856,6 +7988,16 @@ FIELDS: dict[str, _Field] = {
         "proposal only when it clearly got worse, and hold proposals whose only evidence was withdrawn.",
         "control": "toggle",
     },
+    "corporate_memory_v2.keep_unchanged_capture": {
+        "label": "Keep lessons when an unchanged conversation is read again",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "When session analysis reads an unchanged conversation again at the same prompt, keep the lessons it "
+        "already captured, so proposal evidence and used lessons stay as they are. Capture on request still "
+        "replaces them.",
+        "control": "toggle",
+    },
     "corporate_memory_v2.proposal_merge": {
         "label": "Merge related memory proposals",
         "area": "knowledge",
@@ -7865,6 +8007,31 @@ FIELDS: dict[str, _Field] = {
         "task, and let reviewers merge two waiting proposals of one domain.",
         "control": "toggle",
     },
+    "corporate_memory_v2.question_domain_coverage": {
+        "label": "Confident domain: wording covered",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "How much of a domain's wording an open question must cover before its suggested domain reaches the "
+        "domain's curators without an admin confirming it. Between 0.5 and 1.0.",
+    },
+    "corporate_memory_v2.question_domain_margin": {
+        "label": "Confident domain: lead over the next",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "How many times the next domain's score the best domain must reach for a confident suggestion. "
+        "Between 1.0 and 10.0.",
+    },
+    "corporate_memory_v2.question_routing": {
+        "label": "Ask the person most likely to know",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Ask each open question's metric owner, a person who taught on its topic, its domain's curators or an "
+        "admin, in their inbox, with Answer, Not me and Dismiss. Three asks a week at most per person.",
+        "control": "toggle",
+    },
     "corporate_memory_v2.curator_routing": {
         "label": "Route open questions and source gaps to curators",
         "area": "knowledge",
@@ -7872,6 +8039,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Suggest a domain for every open question and source gap for admins to confirm, sort questions by "
         "how many people asked, offer duplicates for merging, and let admins resolve or dismiss source gaps.",
+        "control": "toggle",
+    },
+    "corporate_memory_v2.question_offers": {
+        "label": "Offer open knowledge questions in chat",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "When a person's chat is on the topic of an open knowledge question they may know, show the question under a "
+        "finished answer with Answer and Not me. Once per conversation, three times a week at most.",
         "control": "toggle",
     },
     "corporate_memory_v2.impact_honest_numbers": {
@@ -7933,6 +8109,15 @@ FIELDS: dict[str, _Field] = {
         "help": "Days between re-runs of each memory item's checks, within the daily check budget. A check that "
         "stops passing opens a proposal to update the item. 0 re-checks only when one is requested. Between 0 and "
         "365.",
+    },
+    "corporate_memory_v2.keep_quoted_min_chars": {
+        "label": "Shortest quote that keeps evidence",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "unit": "characters",
+        "help": "When a re-read misses a lesson, its evidence stays only if the quote is still in the conversation "
+        "and at least this long, so a short reply such as \"yes\" never keeps evidence. Between 1 and 500.",
     },
     "corporate_memory_v2.stale_after_days": {
         "label": "Propose retiring unused items after",
@@ -7998,6 +8183,10 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     (
         ("agents.agent_run_cancel_lock_timeout_ms", "agents.agent_run_cancel_teardown_deadline_seconds"),
         {"key": "features.agent_run_cancel", "values": [True]},
+    ),
+    (
+        ("corporate_memory_v2.keep_quoted_min_chars",),
+        {"key": "features.memory_keep_quoted_evidence", "values": [True]},
     ),
     (
         ("corporate_memory_v2.min_distinct_users", "corporate_memory_v2.auto_audience_hints"),

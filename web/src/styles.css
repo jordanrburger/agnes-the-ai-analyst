@@ -10,6 +10,7 @@
 
 [data-theme='dark'] :is(#agnes-spa, [data-agnes-spa-portal], .tailwindcss-preflight) {
   --skeleton: var(--border);
+  color-scheme: dark;
 }
 
 .spa-missing {

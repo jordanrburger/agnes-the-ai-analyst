@@ -399,6 +399,20 @@ SWEEP: dict[str, SweptFlag] = {
         ),
         surface_needs_on=("artifacts",),
     ),
+    "artifact_content_and_design_separation": SweptFlag(
+        ("features", "artifact_content_and_design_separation"),
+        (
+            StatusProbe(
+                "analyst_a",
+                "/api/artifacts/{slug_prefix}none/edits",
+                (404,),
+                (404,),
+                off_code="artifact_content_and_design_separation_disabled",
+                method="POST",
+            ),
+        ),
+        surface_needs_on=("artifacts",),
+    ),
     "artifacts_apps_merged": SweptFlag(("features", "artifacts_apps_merged_enabled")),
     "autonomous_agent": SweptFlag(
         ("features", "autonomous_agent_enabled"),
@@ -438,6 +452,8 @@ SWEEP: dict[str, SweptFlag] = {
     "claude_enterprise_analytics": SweptFlag(("features", "claude_enterprise_analytics")),
     "artifact_reader_version": SweptFlag(("features", "artifact_reader_version")),
     "jobs_retention": SweptFlag(("features", "jobs_retention")),
+    "telemetry_identity_hints": SweptFlag(("features", "telemetry_identity_hints")),
+    "vertex_request_labels": SweptFlag(("features", "vertex_request_labels")),
     "service_accounts_v2": SweptFlag(
         ("features", "service_accounts_v2"),
         (
@@ -534,12 +550,18 @@ SWEEP: dict[str, SweptFlag] = {
     "memory_check_fair_scoring": SweptFlag(
         ("corporate_memory_v2", "check_fair_scoring"), inert_while_off=("corporate_memory_v2",)
     ),
+    "memory_keep_unchanged_capture": SweptFlag(
+        ("corporate_memory_v2", "keep_unchanged_capture"), inert_while_off=("corporate_memory_v2",)
+    ),
     "memory_decision_effects": SweptFlag(("features", "memory_decision_effects")),
     "memory_defined_term_guard": SweptFlag(
         ("features", "memory_defined_term_guard"), inert_while_off=("corporate_memory_v2",)
     ),
     "memory_group_scoped_knowledge": SweptFlag(
         ("features", "memory_group_scoped_knowledge"), inert_while_off=("corporate_memory_v2",)
+    ),
+    "memory_keep_quoted_evidence": SweptFlag(
+        ("features", "memory_keep_quoted_evidence"), inert_while_off=("corporate_memory_v2",)
     ),
     "memory_team_hint_scope": SweptFlag(
         ("features", "memory_team_hint_scope"), inert_while_off=("corporate_memory_v2",)
@@ -550,8 +572,14 @@ SWEEP: dict[str, SweptFlag] = {
     "memory_impact_honest_numbers": SweptFlag(
         ("corporate_memory_v2", "impact_honest_numbers"), inert_while_off=("corporate_memory_v2",)
     ),
+    "memory_question_routing": SweptFlag(
+        ("corporate_memory_v2", "question_routing"), inert_while_off=("corporate_memory_v2",)
+    ),
     "memory_curator_routing": SweptFlag(
         ("corporate_memory_v2", "curator_routing"), inert_while_off=("corporate_memory_v2",)
+    ),
+    "memory_question_offers": SweptFlag(
+        ("corporate_memory_v2", "question_offers"), inert_while_off=("corporate_memory_v2",)
     ),
     "memory_proposal_merge": SweptFlag(
         ("corporate_memory_v2", "proposal_merge"), inert_while_off=("corporate_memory_v2",)

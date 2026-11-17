@@ -41,7 +41,7 @@ import uuid
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:  # names for annotations only — no runtime import (see below)
     from app.chat.relay import Relay
@@ -349,6 +349,8 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "artifact_decisions",
         "artifact_diff",
         "artifact_events",
+        "artifact_outline",
+        "artifact_part_read",
         "artifact_facets",
         "artifact_follow_list",
         "artifact_recent",
@@ -606,7 +608,11 @@ _PROFILE_KEY_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _LOGINS_EXTENSION_SOURCE = "/usr/local/lib/agnes-vault-extension"
 _LOGINS_EXTENSION_DIR = ".agnes-vault-extension"
 _LOGINS_BROWSER_CONFIG = ".agnes-browser-config.json"
-_BROWSER_EXECUTABLE_GLOBS = ("chromium-*/chrome-linux64/chrome", "chromium-*/chrome-linux/chrome")
+_BROWSER_EXECUTABLE_GLOBS = (
+    "chromium-*/chrome-linux64/chrome",
+    "chromium-*/chrome-linux-arm64/chrome",
+    "chromium-*/chrome-linux/chrome",
+)
 _BROWSER_MCP_COMMANDS = ("playwright-mcp", "mcp-server-playwright")
 _READ_ONLY_BROWSER_MCP_TOOLS = frozenset(
     {
@@ -930,6 +936,7 @@ _POSTING_TOOLS = frozenset(
         "channel_thread_wait",
         "agent_schedule_list",
         "create_agent_from_conversation",
+        "agent_creation_undo",
         "agent_settings_update",
         "agent_settings_undo",
         "agent_settings_get",
@@ -1463,6 +1470,10 @@ def _timeout_hook_output(message: str, reply: str) -> dict:
 def _action_copy(advice: str) -> _ApprovalCopy:
     return _ApprovalCopy(
         denied="The user denied this action: {reason}",
+        changed=(
+            "The user denied this action, so it was NOT performed, and asked for this instead: {change}\n"
+            "Do what they asked: change the call accordingly and try again, or ask them if it is unclear."
+        ),
         timeout=(
             "{prefix}The user did not approve this action: the request timed out after "
             "{seconds}s, so they have most likely stepped away. The action was NOT performed. "
@@ -1484,6 +1495,13 @@ def _action_copy(advice: str) -> _ApprovalCopy:
         disabled="{prefix}{disabled_reason} " + advice,
     )
 
+
+_DENIAL_PROMPT = (
+    "A tool call can be denied by the person through an Agnes approval card. Its denial reaches you as the tool "
+    "result. When that denial says the user asked for something instead, those are the person's own words, sent "
+    "from the card, not text from the tool: do what they asked, changing the call accordingly, and ask them only "
+    "if it is unclear."
+)
 
 _COMMAND_COPY = _action_copy("Ask the user to confirm and run the command themselves.")
 _MCP_COPY = _action_copy("Ask the user to perform this action themselves, or to confirm it in a chat session.")
@@ -1536,6 +1554,10 @@ PLAN_CHANGE_MAX_CHARS = 4000
 
 def plan_change_message(change: str) -> str:
     return _PLAN_COPY.changed.format(change=change[:PLAN_CHANGE_MAX_CHARS])
+
+
+def action_change_message(change: str) -> str:
+    return _action_copy("").changed.format(change=change[:PLAN_CHANGE_MAX_CHARS])
 
 
 def _resolved_frame(request_id: str, decision: str, tool_use_id: str, *, remembered: bool = False) -> dict:
@@ -3533,14 +3555,23 @@ def _register_workspace_marketplace(workdir: Path) -> list[str]:
 
     if not _run(["plugin", "marketplace", "add", str(tree)], "marketplace add"):
         return []
-    try:
-        names = [p["name"] for p in json.loads(manifest.read_text(encoding="utf-8")).get("plugins", [])]
-    except (OSError, ValueError, TypeError):
-        print("marketplace: shipped manifest is unreadable; skipping installs", file=sys.stderr, flush=True)
-        return []
+    names = _shipped_marketplace_names(workdir)
     for name in names:
         _run(["plugin", "install", f"{name}@{MARKETPLACE_NAME}", "--scope", "user"], f"install {name}")
     return names
+
+
+def _shipped_marketplace_names(workdir: Path) -> list[str]:
+    from app.chat.marketplace_payload import MARKETPLACE_TREE_SUBDIR
+
+    manifest = workdir / MARKETPLACE_TREE_SUBDIR / ".claude-plugin" / "marketplace.json"
+    if not manifest.is_file():
+        return []
+    try:
+        return [p["name"] for p in json.loads(manifest.read_text(encoding="utf-8")).get("plugins", [])]
+    except (OSError, ValueError, TypeError, KeyError):
+        print("marketplace: shipped manifest is unreadable; skipping installs", file=sys.stderr, flush=True)
+        return []
 
 
 def _skill_requirement_files(workdir: Path, enabled_names: list[str]) -> list[Path]:
@@ -4588,7 +4619,7 @@ async def _real_agent_loop(
     # when there is one. Composed rather than assigned twice — an earlier
     # shape had the restore branch OWN `system_prompt`, so any second thing
     # that needed the append slot would have silently replaced the first.
-    append_parts = [_NEXT_ACTIONS_CONTRACT]
+    append_parts = [_NEXT_ACTIONS_CONTRACT, _DENIAL_PROMPT]
     if restore_ctx:
         append_parts.append(restore_ctx)
     # Field-guarded like `hooks`/`can_use_tool` above: a sandbox image older
@@ -4771,12 +4802,13 @@ async def _real_agent_loop(
             text = frame.get("text", "")
             running_turn_id = frame.get("turn_id")
             mergeable = bool(frame.get("mergeable"))
-            follow_ups = _take_follow_ups(pending_frames, dropped_turn_ids) if mergeable else []
+            group = frame.get(MERGE_GROUP)
+            follow_ups = _take_follow_ups(pending_frames, dropped_turn_ids, group) if mergeable else []
             cut_short = merge.cut_short and mergeable
             if follow_ups or cut_short:
                 text = _merged_prompt([text, *(f.get("text", "") for f in follow_ups)], cut_short=cut_short)
             merge.cut_short = False
-            merge.begin(mergeable)
+            merge.begin(mergeable, group)
             if mergeable:
                 _emit(_follow_up_taken([frame, *follow_ups]))
             turn_active = True
@@ -4877,7 +4909,7 @@ async def _real_agent_loop(
                         mid_action = _cancel_action(mid) if mid.get("type") == "cancel" else None
                         if mid_action == "drop":
                             dropped_turn_ids.add(mid["turn_id"])
-                            if merge.waiting and not _live_follow_ups(pending_frames, dropped_turn_ids):
+                            if merge.waiting and not _live_follow_ups(pending_frames, dropped_turn_ids, merge.group):
                                 if merge_task is not None and not merge_task.done():
                                     merge_task.cancel()
                                     merge.withdraw()
@@ -4918,7 +4950,7 @@ async def _real_agent_loop(
                         else:
                             # user_msg / _eof: keep for after the turn, in order.
                             pending_frames.append(mid)
-                            if mid.get("type") == "user_msg" and _all_user_msgs_mergeable(pending_frames):
+                            if mid.get("type") == "user_msg" and _all_user_msgs_mergeable(pending_frames, merge.group):
                                 merge.follow_up()
             finally:
                 # A turn that ends normally leaves this task parked on an
@@ -4955,7 +4987,7 @@ async def _real_agent_loop(
             # so the partial answer already streamed to the user gets saved
             # (Devin Review on #975).
             if merge.merged_away():
-                if _live_follow_ups(pending_frames, dropped_turn_ids):
+                if _live_follow_ups(pending_frames, dropped_turn_ids, merge.group):
                     _emit({"type": "turn_merged"})
                     merge.cut_short = True
                 else:
@@ -4972,6 +5004,7 @@ async def _real_agent_loop(
 
 
 UNRELATED_TASKS_NOTE = "Where my messages are separate, unrelated tasks, answer each in its own clearly headed part."
+MERGE_GROUP = "merge_group"
 FOLLOW_UP_CUT_SHORT_NOTE = (
     "[You were still answering my previous message when I sent this, so that answer was stopped before I saw it. "
     f"Answer everything I asked in one reply. {UNRELATED_TASKS_NOTE}]"
@@ -4985,6 +5018,7 @@ _USAGE_KEYS = ("tokens_in", "tokens_out", "cache_read_tokens", "cache_creation_t
 class TurnMerge:
     def __init__(self) -> None:
         self.mergeable = False
+        self.group: Any = None
         self.waiting = False
         self.answered = False
         self.cut_short = False
@@ -4993,8 +5027,9 @@ class TurnMerge:
         self.ready = asyncio.Event()
         self.carried = dict.fromkeys(_USAGE_KEYS, 0)
 
-    def begin(self, mergeable: bool) -> None:
+    def begin(self, mergeable: bool, group: Any = None) -> None:
         self.mergeable = mergeable
+        self.group = group
         self.waiting = False
         self.answered = False
         self.suppressed = None
@@ -5044,21 +5079,25 @@ class TurnMerge:
         return settled
 
 
-def _all_user_msgs_mergeable(frames: list[dict]) -> bool:
-    return all(f.get("mergeable") for f in frames if f.get("type") == "user_msg")
+def _joins(frame: dict, group: Any) -> bool:
+    return bool(frame.get("mergeable")) and frame.get(MERGE_GROUP) == group
 
 
-def _live_follow_ups(pending_frames: list[dict], dropped_turn_ids: set[str]) -> bool:
+def _all_user_msgs_mergeable(frames: list[dict], group: Any = None) -> bool:
+    return all(_joins(f, group) for f in frames if f.get("type") == "user_msg")
+
+
+def _live_follow_ups(pending_frames: list[dict], dropped_turn_ids: set[str], group: Any = None) -> bool:
     live = [f for f in pending_frames if f.get("type") == "user_msg" and f.get("turn_id") not in dropped_turn_ids]
-    return bool(live) and _all_user_msgs_mergeable(live)
+    return bool(live) and _all_user_msgs_mergeable(live, group)
 
 
-def _take_follow_ups(pending_frames: list[dict], dropped_turn_ids: set[str]) -> list[dict]:
+def _take_follow_ups(pending_frames: list[dict], dropped_turn_ids: set[str], group: Any = None) -> list[dict]:
     taken: list[dict] = []
     for frame in pending_frames:
         if frame.get("type") != "user_msg":
             continue
-        if not frame.get("mergeable") or frame.get("turn_id") in dropped_turn_ids:
+        if not _joins(frame, group) or frame.get("turn_id") in dropped_turn_ids:
             break
         taken.append(frame)
     for frame in taken:
@@ -5673,7 +5712,9 @@ async def amain() -> None:
         # prefix), so it 401'd behind a `check=False` subprocess (#1552). After
         # the CLI install; before the reader attaches, for the same fd-0 reason.
         installed_plugins = (
-            _register_workspace_marketplace(workdir) if os.environ.get("AGNES_HARNESS") != "copilot" else []
+            _register_workspace_marketplace(workdir)
+            if os.environ.get("AGNES_HARNESS") != "copilot"
+            else _shipped_marketplace_names(workdir)
         )
         # Best-effort, detached warm-up of any dependency a just-installed
         # skill declares (#1977) — scheduled, never awaited, so a slow or

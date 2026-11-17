@@ -496,12 +496,53 @@ back to the last supported revision, or a recheck. Nothing retires an item by
 itself, a rejected proposal stays rejected, and a source gap stays on the
 Source gaps tab. Each proposal touched writes one `memory.evidence_superseded`
 audit row with how many rows were withdrawn and re-pointed, and the proposal's
-evidence history shows the withdrawal. A second capture at the same version
+evidence history shows the withdrawal. With the `memory_keep_quoted_evidence`
+switch on, a row that would be withdrawn is kept live instead when the
+conversation still contains its `evidence_quote` word for word, compared after
+collapsing whitespace, ignoring case and redacting contact details as capture
+does. It reads every message of the conversation rather than the excerpt the
+signal pass read, keeps the signal pass's role rule (a `user_taught` or
+`user_corrected` quote counts only in a user turn, so an assistant echoing the
+words does not), and needs the quote to be at least
+`corporate_memory_v2.keep_quoted_min_chars` characters (default 20) after
+collapsing whitespace, so "yes" or a bare number is withdrawn as before. A kept
+row is marked `kept_reason = 'quote_in_conversation'`, with the lost signal's
+subject in `kept_subject`, files no retire, revert or recheck, and its proposal
+gets one `memory.evidence_kept` audit row with the count and the reason. Later
+re-reads of the same conversation end reconcile kept rows as if their lesson
+were still stored, even a re-read that follows one which stored no signals at
+all: a re-read that finds the lesson again, by subject or statement, re-points
+the row and clears the mark, and one that finds neither the lesson nor the
+quote withdraws it. This holds for every re-read: a newer prompt version
+and an admin's same-end recapture alike. While the switch is on, Loop health
+reports `reread_evidence` (`kept`, `withdrawn`) over its window, summed from
+those two audit actions. `scripts/restore_kept_quote_evidence.py` restores rows
+a re-read withdrew before the switch existed, for the proposals it is given, by
+the same rules: dry run by default, `--apply` only with `--expect` naming the
+exact evidence ids, restored rows marked like kept ones, one
+`memory.evidence_restored` audit row each carrying `--ticket`. It never
+restores a row whose proposal still has live evidence from the same
+conversation (that row was withdrawn as a superseded duplicate), refuses
+`--apply` while an affected item has an open retire or update proposal not
+named in `--allow-open-proposals`, checked again inside the restore
+transaction after it takes the same locks the withdrawal path takes, in the
+same order (proposals, then items), and rolls back when one is open. A second capture at the same version
 finds no older signals and changes nothing. If the reconcile fails, the whole
 capture rolls back, the older signals stay, and the capture is recorded as
 pending, so it is retried like a capture whose signal pass failed (and
 abandoned after the same number of attempts, with the older signals still in
 place).
+
+A capture at the same version and conversation end (the conversation read
+again, for example after a facet prompt bump that leaves the signals prompt
+version alone) replaces the stored signals without this reconcile, so proposal
+evidence can keep wording no stored signal holds. With
+`memory_keep_unchanged_capture` (`corporate_memory_v2.keep_unchanged_capture`)
+on, such a capture of a chat conversation keeps the stored signals instead
+(an analyst session can gain turns without its end moving, so it is captured
+again as before): nothing is replaced, so the
+evidence and the consumed state stay as they are, and personal notes are still
+proposed. The admin capture route always replaces them and reconciles.
 
 This starts with the signals prompt version 5 re-read. The 3 → 4 re-read
 happened before it and deleted the version-3 signals, and the evidence keeps
@@ -510,7 +551,9 @@ be reconciled after the fact. Before an instance moves to
 `approval_policy: auto`, an admin should look at open proposals whose live
 `signal` evidence no longer matches any stored signal of its conversation.
 *Loop health* lists them under *Open memory proposals whose evidence no stored
-signal backs* (`unbacked_evidence` on `GET /api/memory/pipeline`), from this query:
+signal backs* (`unbacked_evidence` on `GET /api/memory/pipeline`), from this
+query. Evidence kept because its quote is still in the conversation is left out
+and counted on its own as `unbacked_evidence.kept_by_quote`:
 
 ```sql
 SELECT p.id, p.subject, p.status, p.support_distinct_users
@@ -519,6 +562,7 @@ WHERE p.target_kind = 'memory' AND p.status IN ('drafted', 'evaluating', 'unveri
   AND EXISTS (
     SELECT 1 FROM improvement_proposal_evidence e
     WHERE e.proposal_id = p.id AND e.evidence_kind = 'signal' AND e.withdrawn_at IS NULL
+      AND e.kept_reason IS NULL
       AND NOT EXISTS (
         SELECT 1 FROM memory_signals s
         WHERE s.source = e.source AND s.thread_id = e.thread_id AND s.signal_kind = e.signal_kind
@@ -1515,6 +1559,75 @@ dismiss <id> [--note …] | reopen <id>`. Audit actions:
 `memory.open_question_reopened`; the list and the single question are
 audited as `memory.signals_browse`.
 
+#### Offered in chat (`memory_question_offers`)
+
+Behind the rollout switch `memory_question_offers` (off by default, needs
+`corporate_memory_v2` and `chat_user_memory`, since the person's off switch
+lives on Settings → Memory; Postgres-only, no LLM calls), an open question is
+offered to a person who may know the answer, in their own web chat, as a line
+under a finished answer: "Colleagues have asked: *question* Do you know?" with
+**Answer** and **Not me**. The server picks the question and renders the line;
+the question text never enters the assistant's context, because it was
+written from another person's conversation.
+
+- **When.** After a turn of the person's own web conversation ends with an
+  answer (`POST /api/chat/{chat_id}/question-offer` with the turn id, called by
+  the web chat). Never in a conversation that is shared, in a channel, private
+  (`private_since`), started without memory, delegated, an agent thread, an
+  authoring profile, or created by an agent run, the API or a schedule; only
+  `effective_origin == "session"` on the web surface. The turn must be the
+  conversation's latest and end with an assistant message.
+- **Which question.** `src/corporate_memory/question_asks.py::eligible_for`
+  (`questions=` takes a precomputed `open_groups()` list). A question must pass
+  `question_is_offerable`: it is open, at least one wording asks rather than
+  states an absence, and no wording trips the screen in
+  `src/corporate_memory/question_screen.py`. The screen reuses the personal
+  capture screens (health, beliefs, sexual orientation or gender identity,
+  politics, union membership, ethnic origin, criminal record, plans to leave a
+  job, secrets) and adds compensation, HR, performance, legal, one client or
+  engagement ("this customer", "the client's…", "for the X POC"), and an
+  individual (a he/she pronoun, an e-mail or @mention, a "First Last's", or the
+  full name or surname of a user of the instance). It is deterministic and makes
+  no LLM call. The person must not be one of its askers, must be inside their
+  memory domains (`audience_for(user).domain_ids`) when the question has a
+  confirmed domain, and must be inside the reach of **every** signal behind it:
+  a `personal` signal reaches nobody; with groups that keep their own knowledge
+  listed, a signal reaches its author's listed group (or everyone when the
+  author is in none, nobody when in several); otherwise a `team` signal reaches
+  the members of its author's groups and any other signal everyone. It matches when the
+  conversation's Conversation Topic is one of the question's, or the person's
+  message is close to the question's wording (bge-small cosine of at least
+  0.62; lexical overlap of at least 0.3 without embeddings).
+- **Limits.** One offer per conversation (a unique index on
+  `memory_question_asks.chat_id`), three asks per person in seven days counted
+  across chat and the inbox, never a question the person asked in the last
+  seven days or ever said **Not me** to, and none for a person who turned
+  offers off (`user_preferences.question_offers`,
+  `PUT /api/me/preferences/question-offers`, Settings → Memory).
+- **Access is checked again** whenever an offer is shown or answered: an
+  unanswered offer whose question no longer reaches the person (domain or group
+  access changed, or the screen now blocks it) is hidden and refuses an answer
+  (`404 ask_not_found`).
+- **Answer** goes through `answer_open_question` exactly like an admin's
+  answer, which takes a per-question advisory lock without waiting
+  (`pg_try_advisory_lock`), so two people answering at once get one accepted
+  answer and one `409 question_decided`, and no request holds a pooled
+  connection while it waits: a confirmed `user_taught` signal with origin `open_question`, then a
+  proposal, its checks and the approval policy. Nothing is applied directly.
+  **Not me** records the decline; ignoring the line records nothing.
+- **The ledger** is `memory_question_asks`, one row per ask with its channel
+  (`chat` or `inbox`), so the inbox asks share the weekly cap and the
+  exclusions; `match` says how a chat offer matched (`topic`, `embedding`,
+  `lexical`) and `routed_as` whom an inbox ask went to (`metric_owner`,
+  `teacher`, `curator`, `admin`). `expire_before(cutoff, channel=…)` closes
+  unanswered asks as `expired` and returns them. Loop health (`GET /api/memory/pipeline`, `agnes admin memory
+  pipeline`) reports `question_offers`: asked, answered, not me and
+  unanswered in the window, null while the switch is off.
+
+Audit actions: `memory.question_offer_requested` (params say whether one was
+offered), `memory.question_offer_answered`, `memory.question_offer_declined`,
+`user.question_offers.update`.
+
 ### Other additions
 
 - `GET /api/memory/proposals?action=<create|update|retire|resolve_conflict>`
@@ -1709,6 +1822,7 @@ Enabling an instance is an admin action on that instance: settings in `/admin/se
 | `corporate_memory_v2.trust_upstream_approval` | `memory_trust_upstream_approval` | `false` | Kai's approval does not count as review by default (spec row 9). |
 | `corporate_memory_v2.settle_unproven` | `memory_settle_unproven` | `false` | Rollout: settles no-gain proposals under `auto` only. |
 | `corporate_memory_v2.check_fair_scoring` | `memory_check_fair_scoring` | `false` | Rollout: flags give-away checks, a reliable neighbour fails a proposal only by the margin, holds proposals whose evidence was withdrawn. |
+| `corporate_memory_v2.keep_unchanged_capture` | `memory_keep_unchanged_capture` | `false` | Rollout: a capture of a chat conversation at the same signals version and conversation end keeps the stored signals instead of replacing them; capture on request still replaces them. |
 | `semantic_layer.annotations_enabled` | `semantic_annotations` | `true` | Source-gap proposals can be applied as semantic annotations (spec §5.10). |
 | `features.chat_user_memory` | `chat_user_memory` | `true` | **Suggest for everyone** on the chat line needs a personal notebook (spec row 19). |
 

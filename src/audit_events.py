@@ -3216,6 +3216,18 @@ CATALOG: dict[str, AuditEvent] = {
         "A conversation re-read at a newer signal prompt version withdrew the proposal evidence it no longer "
         "supports and re-pointed the rest to the new signals.",
     ),
+    "memory.evidence_kept": AuditEvent(
+        "memory.evidence_kept",
+        "mutation",
+        "A conversation re-read did not find a lesson again, but the proposal evidence's quote is still in the "
+        "conversation word for word, so the evidence was kept instead of withdrawn.",
+    ),
+    "memory.evidence_restored": AuditEvent(
+        "memory.evidence_restored",
+        "mutation",
+        "An operator restored proposal evidence that a conversation re-read had withdrawn, because its quote is "
+        "still in the conversation word for word.",
+    ),
     "memory.source_gap_promoted": AuditEvent(
         "memory.source_gap_promoted",
         "mutation",
@@ -3225,6 +3237,44 @@ CATALOG: dict[str, AuditEvent] = {
         "memory.open_question_answered",
         "mutation",
         "An admin answered an open knowledge question; the answer was recorded as a memory signal for review.",
+    ),
+    "memory.question_offer_requested": AuditEvent(
+        "memory.question_offer_requested",
+        "mutation",
+        "A person's web chat asked, after a finished turn, whether to offer them an open knowledge question; params "
+        "say whether one was offered.",
+    ),
+    "memory.question_offer_answered": AuditEvent(
+        "memory.question_offer_answered",
+        "mutation",
+        "A person answered an open knowledge question offered to them in chat; the answer was recorded as a memory "
+        "signal for review.",
+    ),
+    "memory.question_offer_declined": AuditEvent(
+        "memory.question_offer_declined",
+        "mutation",
+        "A person said an open knowledge question offered to them in chat is not for them.",
+    ),
+    "user.question_offers.update": AuditEvent(
+        "user.question_offers.update",
+        "mutation",
+        "A user turned offers of open knowledge questions in chat on or off for themselves.",
+    ),
+    "memory.question_ask_answered": AuditEvent(
+        "memory.question_ask_answered",
+        "mutation",
+        "A person answered an open knowledge question they were asked; any look-alikes they marked were merged "
+        "first and the answer was recorded as a memory signal for review.",
+    ),
+    "memory.question_ask_passed": AuditEvent(
+        "memory.question_ask_passed",
+        "mutation",
+        "A person said they were not the one to answer an open knowledge question they were asked.",
+    ),
+    "memory.question_ask_dismissed": AuditEvent(
+        "memory.question_ask_dismissed",
+        "mutation",
+        "A person dismissed an open knowledge question they were asked.",
     ),
     "memory.open_question_dismissed": AuditEvent(
         "memory.open_question_dismissed",
@@ -4273,6 +4323,11 @@ CATALOG: dict[str, AuditEvent] = {
         "artifact.version.submit", "mutation", "An Editor published a new version of an artifact."
     ),
     "artifact.version.delete": AuditEvent("artifact.version.delete", "mutation", "A version was deleted."),
+    "artifact.look_lock.set": AuditEvent(
+        "artifact.look_lock.set",
+        "mutation",
+        "The owner locked or unlocked the design and behaviour parts of a composed artifact.",
+    ),
     "artifact.head.pin": AuditEvent(
         "artifact.head.pin",
         "mutation",
@@ -5262,6 +5317,11 @@ CATALOG: dict[str, AuditEvent] = {
     "telemetry.identity.unassign": AuditEvent(
         "telemetry.identity.unassign", "mutation", "An admin removed a client identity's assignment."
     ),
+    "telemetry.identity.claims_read": AuditEvent(
+        "telemetry.identity.claims_read",
+        "read",
+        "An admin read what a client identity's stored telemetry batches said about who sent them.",
+    ),
     "product_events.flush": AuditEvent(
         "product_events.flush",
         "system",
@@ -5452,6 +5512,16 @@ CATALOG: dict[str, AuditEvent] = {
         "An admin read one service account's detail: its owner group, groups, rights and tokens.",
     ),
     "computer.create": AuditEvent("computer.create", "mutation", "A computer was created for a person."),
+    "render.request": AuditEvent(
+        "render.request",
+        "mutation",
+        "A person or agent queued a headless-browser render of a URL or an artifact version.",
+    ),
+    "render.evidence.read": AuditEvent(
+        "render.evidence.read",
+        "read",
+        "The caller downloaded a screenshot from one of their own render jobs.",
+    ),
     "computer.start": AuditEvent("computer.start", "mutation", "A computer was started."),
     "computer.hibernate": AuditEvent("computer.hibernate", "mutation", "A computer was hibernated."),
     "computer.reset": AuditEvent(

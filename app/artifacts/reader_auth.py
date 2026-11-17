@@ -177,6 +177,27 @@ def decode_return_cookie(value: str, share_id: str) -> str | None:
         return None
 
 
+PASSAGE_RETURN_COOKIE = "pub_hs_passage"
+PASSAGE_COOKIE_MAX_LENGTH = 3900
+PASSAGE_FRAGMENT_MAX_LENGTH = 4200
+_PASSAGE_FRAGMENT_RE = re.compile(
+    r"(?:[A-Za-z0-9!$&'()*+,\-./:;=?@_~%]{0,512}&)?agnes-passage=[A-Za-z0-9!'()*\-._~%]{1,4100}"
+)
+
+
+def passage_fragment(value: str | None, share_id: str) -> str | None:
+    if not value or not share_id or len(value) > PASSAGE_COOKIE_MAX_LENGTH:
+        return None
+    try:
+        decoded = unquote(value, errors="strict")
+    except UnicodeError:
+        return None
+    share, sep, fragment = decoded.partition("|")
+    if not sep or share != share_id or len(fragment) > PASSAGE_FRAGMENT_MAX_LENGTH:
+        return None
+    return fragment if _PASSAGE_FRAGMENT_RE.fullmatch(fragment) else None
+
+
 #: Unlock-proof cookie prefix; the share id is part of the NAME so several
 #: unlocked artifacts coexist in one browser, and part of the signed
 #: payload so the name is routing rather than authorization.
@@ -1564,6 +1585,10 @@ def _binding_holds(claims: dict, subject: str) -> bool:
             return False
         admin = str(binding.get("cadm") or "") or None
         return live_session_user(subject, admin, issued_ms, origin=origin) is not None
+    if kind == "render":
+        from app.render.grants import binding_holds
+
+        return binding_holds(str(binding.get("job") or ""), subject)
     return False
 
 

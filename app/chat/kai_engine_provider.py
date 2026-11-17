@@ -278,6 +278,7 @@ _POSTING_TOOLS = frozenset(
         "channel_thread_wait",
         "agent_schedule_list",
         "create_agent_from_conversation",
+        "agent_creation_undo",
         "agent_settings_update",
         "agent_settings_undo",
         "agent_settings_get",
@@ -1378,9 +1379,10 @@ class KaiEngineHandle:
     def _approval_body(self, request_id: str, approved: bool, change: str) -> dict[str, Any]:
         state = self._turn_state
         plan = state is not None and state.tool_names.get(request_id, "") == _PLAN_EXIT_TOOL
-        if approved or not plan or not change.strip():
+        if approved or not change.strip():
             return {"toolUseId": request_id, "approved": approved}
-        return {"toolUseId": request_id, "approved": False, "reason": runner.plan_change_message(change.strip())}
+        message = runner.plan_change_message if plan else runner.action_change_message
+        return {"toolUseId": request_id, "approved": False, "reason": message(change.strip())}
 
     async def _post_approval(
         self,

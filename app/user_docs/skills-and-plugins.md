@@ -69,7 +69,16 @@ Once something is in your stack, it follows you:
   has — the built-in ones plus, where your instance delivers them to chat,
   the ones in your stack — and pick one directly.
   A plugin arrives there whole: a helper script or command-line tool it
-  ships beside its skills is available to the chat agent too.
+  ships beside its skills is available to the chat agent too. On an instance
+  whose chat runs on the Copilot engine, a plugin brings its skills, its MCP
+  servers (each call to one of those servers' tools asks for your approval
+  first) and the hooks that run before or after a tool call, when you send a
+  message and when the chat session starts (`PreToolUse`, `PostToolUse`,
+  `PostToolUseFailure`, `UserPromptSubmit`, `SessionStart`). Such a hook can
+  stop a tool call or add context, but it cannot approve one: a call that
+  needs your approval still shows the approval card. Its commands, agents and
+  hooks for other events are not loaded there, so the `/` menu does not list
+  its commands.
 - **Claude Code.** If you use {{ brand }} in Claude Code (see
   [The {{ brand }} CLI and Claude Code](/documentation/cli-and-claude-code)),
   your stack is delivered there as a plugin marketplace and kept up to date

@@ -557,7 +557,10 @@ def protect_graph_content(payload: dict) -> dict:
     for field in ("rows", "groups"):
         if isinstance(payload.get(field), list):
             protected[field] = [
-                {**entry, **{key: _fence_strings(entry[key]) for key in ("aliases", "group") if entry.get(key)}}
+                {
+                    **entry,
+                    **{key: _fence_strings(entry[key]) for key in ("aliases", "group", "attributes") if entry.get(key)},
+                }
                 for entry in payload[field]
             ]
     if isinstance(payload.get("facets"), dict):
@@ -634,6 +637,10 @@ def compact_aggregate_result(
                 )
         return wire_size(finish(candidate)) <= effective
 
+    while not fits() and len(rows) > 1:
+        rows.pop()
+    while not fits() and len(groups) > 1:
+        groups.pop()
     while not fits() and rows:
         rows.pop()
     while not fits() and groups:
@@ -1186,6 +1193,7 @@ def summarize_docstring(doc: str | None) -> tuple[str, bool]:
 # Shared by both MCP surfaces (HTTP foundation + CLI stdio) so a tool cannot be
 # titled two different ways depending on how you connected.
 TITLE_OVERRIDES: dict[str, str] = {
+    "artifact_render": "Create A Browser Render Of A Page",
     "monitoring_sets": "List Indicator Sets",
     "monitoring_set_get": "Read An Indicator Set",
     "monitoring_set_save": "Update An Indicator Set",
@@ -1206,6 +1214,10 @@ TITLE_OVERRIDES: dict[str, str] = {
     "artifact_space_curate": "Update Space Organization",
     "artifact_space_map": "Read Space Map",
     "artifact_page_convert_media": "Update Inline Media Of An Artifact Page",
+    "artifact_edit": "Update An Artifact With Edit Operations",
+    "artifact_outline": "Read The Editable Text Of An Artifact Version",
+    "artifact_part_read": "Read One Part Of A Composed Artifact Version",
+    "artifact_lock": "Update The Look Lock Of A Composed Artifact",
     "artifact_page_reserve_ids": "Get Reserved Ids For New Artifact Pages",
     "workflow_activate": "Activate A Workflow",
     "workflow_restore": "Restore A Workflow Version",
@@ -1287,6 +1299,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "my_settings_undo": "Apply The Previous Version Of My Agent's Setup",
     "agent_settings_update": "Update An Agent's Settings For Its Owner",
     "agent_settings_undo": "Restore An Agent's Settings Before A Change Made In This Chat",
+    "agent_creation_undo": "Delete An Agent Just Made In This Chat",
     "agent_settings_get": "Read An Agent's Settings And What Each Accepts",
     "agent_secret_offer": "Show A Card That Opens A Secure Form For An Agent's Secret",
     "remember_standing_instruction": "Add A Standing Instruction To Remember",

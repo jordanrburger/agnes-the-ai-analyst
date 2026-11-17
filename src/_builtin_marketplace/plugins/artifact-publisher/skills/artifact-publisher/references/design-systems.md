@@ -180,16 +180,20 @@ Every token needs a `$type`. Emitted as CSS: `color`, `dimension`,
 `transition`. Anything else is a `422` with a JSON-Pointer `path` per
 finding. Nothing is edited in place: an update is a new version.
 
-**Fonts.** Use `{"href": "/_static/fonts/fonts.css"}` — the bundled
-families (Archivo, Crimson Pro, DM Sans, IBM Plex Mono, IBM Plex Sans, Inter, JetBrains Mono, Lato, Lora, Manrope, Merriweather, Montserrat, Nunito, Open Sans, Playfair Display, Poppins, Raleway, Roboto, Source Sans 3, Source Serif 4 and Work Sans) load inside a published
-artifact. A bundle may also list Google Fonts stylesheets
-(`fonts.googleapis.com` is the default allowed host); validation accepts them
-with a warning that names each family and whether Agnes bundles it, but they
-are never loaded, in a published artifact or in the preview, so the document
-falls back to the next family in the font stack (Markdown pages fall back to Inter).
+**Fonts.** Fonts are local. The only accepted entry in `fonts` is
+`{"href": "/_static/fonts/fonts.css"}`, the stylesheet of the families Agnes
+bundles on the reader host: Archivo, Crimson Pro, IBM Plex Mono, IBM Plex Sans, Inter, JetBrains Mono, Manrope, Nunito and Source Serif 4 on every instance, plus DM Sans, Lato, Lora, Merriweather, Montserrat, Open Sans, Playfair Display, Poppins, Raleway, Roboto, Source Sans 3 and Work Sans where the
+instance has the browser editor on. Name them in a `fontFamily` token, for
+example `["Inter", "sans-serif"]`. Any other href, a Google Fonts link
+included, is refused with a `422` finding at `/bundle/fonts/<i>/href`: the
+reader blocks external stylesheets and fonts so a reader's IP address is not
+sent to a third party. For a family Agnes does not bundle, embed it as a
+`data:` URI `@font-face` in the artifact's CSS (or a component's, within the
+component size limit). An older version that still lists an external link
+renders as before: the link was never loaded.
 
 Default limits: 20 systems per owner, 50 versions per system (20 per UTC
-day), 5000 tokens, 100 components, a 12-colour palette, 4 font links.
+day), 5000 tokens, 100 components, a 12-colour palette.
 
 ## Reader-host routes
 

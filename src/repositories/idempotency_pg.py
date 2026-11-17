@@ -7,13 +7,13 @@ Mirrors ``src/repositories/idempotency.py`` (the DuckDB impl) on the
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-from src.repositories.idempotency import RESERVATION_TTL_S
+from src.repositories.idempotency import RESERVATION_TTL_S, _creation_of
 
 
 class IdempotencyPgRepository:
@@ -238,6 +238,23 @@ class IdempotencyPgRepository:
                     "expires_at": expires_at,
                 },
             )
+
+    def creation_record(self, owner_user_id: str, created_agent_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT agent_id, response_body, created_at FROM idempotency_keys "
+                        "WHERE owner_user_id = :owner_user_id AND key LIKE 'conversational-agent:%' "
+                        "AND status_code IN (200, 201) AND expires_at > :now "
+                        "ORDER BY created_at DESC"
+                    ),
+                    {"owner_user_id": owner_user_id, "now": datetime.now(UTC)},
+                )
+                .mappings()
+                .all()
+            )
+        return _creation_of(rows, created_agent_id)
 
     def purge_expired(self) -> int:
         with self._engine.begin() as conn:

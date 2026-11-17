@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { TranscriptItem } from './model'
 import { END, groupRuns, placeRuns, type RunRow } from './runCards'
+import { TASK_WAITING_END } from '../../patterns/statusWords'
 
 const run = (id: string, over: Partial<RunRow> = {}): RunRow => ({
   run_id: id,
@@ -64,13 +65,14 @@ describe('groupRuns', () => {
     ])
   })
 
-  it('classifies stopped, fixed and finished runs', () => {
+  it('classifies stopped, fixed, finished and waiting runs', () => {
     const entries = groupRuns([
       run('1', { status: 'cancelled' }),
       run('2', { status: 'failed', superseded_by_run_id: '3' }),
       run('3', { report_kind: null }),
+      run('4', { end_reason: 'task_waiting' }),
     ])
-    expect(entries.map((e) => e.type)).toEqual(['stopped', 'fixed', 'finished'])
+    expect(entries.map((e) => e.type)).toEqual(['stopped', 'fixed', 'finished', 'waiting'])
   })
 })
 
@@ -86,5 +88,18 @@ describe('placeRuns', () => {
     expect(placed.get(0)?.map((e) => e.key)).toEqual(['1'])
     expect(placed.get(1)?.map((e) => e.key)).toEqual(['3'])
     expect(placed.get(END)?.map((e) => e.key)).toEqual(['9'])
+  })
+
+  it('keeps a run still waiting on a handoff last, with only work running now after it', () => {
+    const items = [message('a', '2026-10-02T00:00:00Z'), message('b', '2026-10-05T00:00:00Z')]
+    const entries = groupRuns([
+      run('3', { end_reason: TASK_WAITING_END }),
+      run('4', { live: true, status: 'running' }),
+      run('6'),
+      run('7'),
+    ])
+    const placed = placeRuns(entries, items)
+    expect(placed.get(1)).toBeUndefined()
+    expect(placed.get(END)?.map((e) => e.type)).toEqual(['quiet', 'waiting', 'live'])
   })
 })
