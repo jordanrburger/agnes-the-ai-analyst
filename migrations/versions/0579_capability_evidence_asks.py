@@ -1,7 +1,7 @@
 """The piece of work each Capability evidence ask is about, so an open ask stays answerable.
 
-Revision ID: 0578_capability_evidence_asks
-Revises: 0577_users_lower_email_index
+Revision ID: 0579_capability_evidence_asks
+Revises: 0578_users_lower_email_index
 
 The downgrade stashes every open ask into ``directory_downgrade_stash``, and the upgrade restores them with their
 ids. An ask whose receiver was deleted while the database was rolled back is skipped.
@@ -13,8 +13,8 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "0578_capability_evidence_asks"
-down_revision: str | None = "0577_users_lower_email_index"
+revision: str = "0579_capability_evidence_asks"
+down_revision: str | None = "0578_users_lower_email_index"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

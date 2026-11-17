@@ -16,7 +16,8 @@
     "0569_render_jobs",
     "0570_artifact_composed_parts",
     "0571_memory_question_asks",
-    "0572_client_identity_hints"
+    "0572_client_identity_hints",
+    "0573_evidence_kept_reason"
   ],
-  "stamp": "0578_capability_evidence_asks"
+  "stamp": "0579_capability_evidence_asks"
 }

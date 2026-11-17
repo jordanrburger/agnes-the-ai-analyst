@@ -3216,6 +3216,18 @@ CATALOG: dict[str, AuditEvent] = {
         "A conversation re-read at a newer signal prompt version withdrew the proposal evidence it no longer "
         "supports and re-pointed the rest to the new signals.",
     ),
+    "memory.evidence_kept": AuditEvent(
+        "memory.evidence_kept",
+        "mutation",
+        "A conversation re-read did not find a lesson again, but the proposal evidence's quote is still in the "
+        "conversation word for word, so the evidence was kept instead of withdrawn.",
+    ),
+    "memory.evidence_restored": AuditEvent(
+        "memory.evidence_restored",
+        "mutation",
+        "An operator restored proposal evidence that a conversation re-read had withdrawn, because its quote is "
+        "still in the conversation word for word.",
+    ),
     "memory.source_gap_promoted": AuditEvent(
         "memory.source_gap_promoted",
         "mutation",

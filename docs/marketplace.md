@@ -341,8 +341,11 @@ next request.
 A chat session gets the same per-caller content, written into its workspace by
 the server rather than fetched (`app/chat/marketplace_payload.py`). What a
 session loads from it depends on the engine: on `chat.harness: claude-code` the
-sandbox's CLI installs every plugin whole; on `chat.harness: copilot` only the
-plugins' skills load, and their commands, agents, hooks and MCP servers do not.
+sandbox's CLI installs every plugin whole; on `chat.harness: copilot` the
+plugins' skills and MCP servers load and Agnes runs their `PreToolUse`,
+`PostToolUse`, `PostToolUseFailure`, `UserPromptSubmit` and `SessionStart` hooks
+itself, ahead of its approval gate, while their commands, agents and hooks for
+other events do not load.
 `app.chat.skills_catalog.marketplace_delivery` is the one resolver both the
 workspace and the composer menu follow. Details and the reasons per component:
 [`cloud-chat.md`](cloud-chat.md#marketplace-plugins-in-a-chat-session).
