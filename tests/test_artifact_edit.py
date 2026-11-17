@@ -4,6 +4,7 @@ import pytest
 
 from src.artifacts.errors import ArtifactError
 from src.artifacts.artifact_edit import validate
+from src.artifacts.edit_ops import EXAMPLES, SPAN_EXAMPLE
 from src.artifacts.text_edit import Planned, Replacement, outline, plan
 
 
@@ -228,3 +229,169 @@ def test_companion_raw_text_elements_stay_open_until_their_own_closing_tag():
     ):
         refused = _refused("<p>target_name</p>", [("target_name", "changed_name")], companion)
         assert (refused.code, refused.extra["reason"]) == ("companion_conflict", "unsupported"), companion
+
+
+def test_outline_spans_say_where_they_are_so_repeated_text_can_be_told_apart():
+    document = (
+        '<body><h1>Plán pilotu</h1><div class="card" id="box"><p>Pilot trvá šest týdnů.<p>Více informací</div>'
+        "<h2>Rozpočet <b>&amp;</b> cíle</h2><p>Více informací</p><svg><text>Nic</text></svg></body>"
+    )
+
+    spans = {span["index"]: span for span in outline(document, None, 50)["data"]}
+
+    assert [spans[i]["text"] for i in sorted(spans)] == [
+        "Plán pilotu",
+        "Pilot trvá šest týdnů.",
+        "Více informací",
+        "Rozpočet",
+        "&",
+        "cíle",
+        "Více informací",
+    ]
+    inside, below = spans[2], spans[6]
+    assert (inside["path"], inside["heading"], inside["duplicates"], inside["occurrence"]) == (
+        "body > div#box.card > p",
+        "Plán pilotu",
+        2,
+        1,
+    )
+    assert (inside["before"], inside["after"]) == ("Pilot trvá šest týdnů.", "Rozpočet")
+    assert (below["path"], below["heading"], below["occurrence"], below["after"]) == (
+        "body > p",
+        "Rozpočet & cíle",
+        2,
+        None,
+    )
+    assert spans[1]["duplicates"] == 1 and "before" not in spans[1]
+    second_page = outline(document, outline(document, None, 2)["next_cursor"], 2)["data"]
+    assert (second_page[0]["index"], second_page[0]["before"]) == (2, "Pilot trvá šest týdnů.")
+
+
+def test_a_bad_operation_is_answered_with_its_fields_and_one_valid_example():
+    with pytest.raises(ArtifactError) as refused:
+        validate([{"op": "set_text", "block_id": "b3", "new": "x"}], "key", None, 1, None)
+
+    assert (refused.value.code, refused.value.status) == ("invalid_edit", 422)
+    assert refused.value.extra["example"] == EXAMPLES["set_text"]
+    assert _server_accepts(refused.value.extra["example"])
+
+
+def _server_accepts(item: dict) -> bool:
+    try:
+        validate([item], "key", None, 1, None)
+    except ArtifactError:
+        return False
+    return True
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        {"op": "insert_block", "html": "<p>x</p>", "after": "b3", "before": "b4"},
+        {"op": "insert_block", "html": "<p>x</p>", "after": None},
+        {"op": "insert_block", "html": "<p>x</p>", "after": "b3", "before": None},
+        {"op": "insert_block", "html": "<p>x</p>", "after": ""},
+        {"op": "insert_block", "html": ""},
+        {"op": "replace_text", "old": "x", "span": None, "new": "y"},
+        {"op": "replace_text", "old": None, "span": "s1_000000000000", "new": "y"},
+        {"op": "replace_text", "old": "", "new": "y"},
+        {"op": "replace_text", "old": "x", "span": "s1_000000000000", "new": "y"},
+        {"op": "replace_text", "span": "", "new": "y"},
+        {"op": "replace_text", "span": "s" * 65, "new": "y"},
+        {"op": "replace_text", "old": "x"},
+        {"op": "replace_text", "old": "x", "new": "y", "text": "z"},
+        {"op": "set_text", "block_id": "3b", "text": "x"},
+        {"op": "set_text", "block_id": "b3", "text": ""},
+        {"op": "set_text", "block_id": "b3\n", "text": "x"},
+        {"op": "set_data", "dataset": "phases", "json_pointer": "1/weeks", "value": 1},
+        {"op": "set_data", "dataset": "phases", "json_pointer": "", "value": [1]},
+        {"op": "set_data", "dataset": "phases", "json_pointer": "/0"},
+        {"op": "set_data", "dataset": "Phases", "json_pointer": "/0", "value": 1},
+        {"op": "put_data", "dataset": "phases", "json": None},
+        {"op": "patch_part", "part": "content", "old": "a", "new": "b"},
+        {"op": "patch_part", "part": "design", "old": "", "new": "b"},
+        {"op": "patch_part", "part": "design", "old": "a", "new": ""},
+        {"op": "delete_block", "block_id": "b5", "html": "<p>x</p>"},
+        {"op": "rewrite_page", "html": "<p>x</p>"},
+        {"op": "replace_text", "old": "x", "new": "a\u0000b"},
+        {"op": "set_text", "block_id": "b1", "text": "\ud800"},
+        {"op": "set_text", "block_id": "b1", "text": "emoji \U0001f600 ok"},
+    ]
+    + [*EXAMPLES.values(), SPAN_EXAMPLE],
+)
+def test_the_published_schema_and_the_server_give_the_same_verdict(item):
+    import jsonschema
+
+    from src.artifacts.edit_ops import ops_schema
+
+    schema_accepts = jsonschema.Draft202012Validator(ops_schema()["items"]).is_valid(item)
+
+    assert schema_accepts == _server_accepts(item), item
+
+
+def test_the_mcp_edit_tool_publishes_the_typed_operations():
+    from app.api import mcp_http
+    from src.artifacts.edit_ops import ops_schema
+
+    tool = {t.name: t for t in mcp_http.mcp._tool_manager.list_tools()}["artifact_edit"]
+
+    assert tool.parameters["properties"]["ops"]["items"] == ops_schema()["items"]
+
+
+def test_the_companion_keeps_new_text_readable_where_markdown_allows_it():
+    companion = "# Plán pilotu\n\nPilot trvá šest týdnů.\n"
+
+    plain = _plan("<h1>Plán pilotu</h1>", companion, [("Plán pilotu", "Plán A & B")]).companion
+    markup = _plan("<h1>Plán pilotu</h1>", companion, [("Plán pilotu", "Plán & cíle <pilotu>")]).companion
+
+    assert plain.splitlines()[0] == "# Plán A & B"
+    assert markup.splitlines()[0] == "# Plán \\& cíle \\<pilotu\\>"
+
+
+@pytest.mark.parametrize(
+    ("document", "paths"),
+    [
+        ('<ul><li id="first"><p>One<li id="second">Two</ul><p>After', ["ul > li#first > p", "ul > li#second", "p"]),
+        ("<table><tr><td>A<th>B<tr><td>C</table><p>D", ["table > tr > td", "table > tr > th", "table > tr > td", "p"]),
+        ("<dl><dt>T<dd>D<dt>U</dl>", ["dl > dt", "dl > dd", "dl > dt"]),
+        ("<div><p>x</div>y", ["div > p", ""]),
+        ("<p>a<button>b</button>c", ["p", "p"]),
+        ("<template><table><tr><td>Hidden</template><p>Visible</p>", ["p"]),
+    ],
+)
+def test_outline_paths_close_elements_the_way_a_browser_does(document, paths):
+    spans = outline(document, None, 50)["data"]
+    edited = _plan(document, None, [(spans[0]["text"], "Z")])
+
+    assert [span["path"] for span in spans] == paths
+    assert edited.html == document.replace(spans[0]["text"], "Z", 1)
+
+
+def test_outline_headings_keep_the_text_a_reader_sees_across_inline_tags():
+    listed = outline("<h2>Revenue: $<strong>4.3</strong>M</h2><p>Total</p>", None, 50)["data"]
+    broken = outline("<h2>Revenue<br>Forecast</h2><p>Total</p>", None, 50)["data"]
+    hidden = outline('<h2>Rev<span title="<br>">enue</span><!-- <br> --></h2><p>Total</p>', None, 50)["data"]
+
+    assert listed[-1]["heading"] == "Revenue: $4.3M"
+    assert broken[-1]["heading"] == "Revenue Forecast"
+    assert hidden[-1]["heading"] == "Revenue"
+
+
+def test_an_outline_cursor_only_continues_the_version_it_was_issued_for():
+    document = "<p>one</p><p>two</p><p>three</p>"
+    first = outline(document, None, 1, version=7)
+
+    assert outline(document, first["next_cursor"], 1, version=7)["data"][0]["text"] == "two"
+    with pytest.raises(ArtifactError) as refused:
+        outline(document, first["next_cursor"], 1, version=8)
+    assert (refused.value.code, refused.value.status, refused.value.extra["cursor_version"]) == (
+        "invalid_cursor",
+        400,
+        7,
+    )
+    with pytest.raises(ArtifactError) as unbound:
+        outline(document, outline(document, None, 1)["next_cursor"], 1, version=7)
+    assert unbound.value.code == "invalid_cursor"
+    with pytest.raises(ArtifactError) as odd:
+        outline(document, "dDp2Nx_Csg", 1, version=7)
+    assert (odd.value.code, odd.value.status) == ("invalid_cursor", 400)

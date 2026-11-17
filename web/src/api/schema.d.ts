@@ -31688,7 +31688,9 @@ export interface components {
             chars: number;
             dataset?: string | null;
             depth: number;
+            duplicates: number;
             id: string;
+            occurrence: number;
             parent?: string | null;
             tag: string;
             text: string;
@@ -34417,6 +34419,7 @@ export interface components {
             parts: components["schemas"]["EditParts"] | components["schemas"]["ComposedEditParts"];
             pinned_head?: number | null;
             structure_unchanged?: boolean | null;
+            summary: string;
             taken?: {
                 [key: string]: number;
             } | null;
@@ -34429,11 +34432,50 @@ export interface components {
             from_version?: number | null;
             idempotency_key: string;
             note?: string | null;
-            ops: {
-                [key: string]: unknown;
-            }[];
+            ops: ({
+                new: string;
+                old: string;
+                op: "replace_text";
+                span?: null;
+            } | {
+                new: string;
+                old?: null;
+                op: "replace_text";
+                span: string;
+            } | {
+                block_id: string;
+                op: "set_text";
+                text: string;
+            } | {
+                after?: string | null;
+                before?: string | null;
+                html: string;
+                op: "insert_block";
+            } | {
+                block_id: string;
+                op: "delete_block";
+            } | {
+                block_id: string;
+                html: string;
+                op: "set_block";
+            } | {
+                dataset: string;
+                json_pointer: string;
+                op: "set_data";
+                value: unknown;
+            } | {
+                dataset: string;
+                json: unknown;
+                op: "put_data";
+            } | {
+                new: string;
+                old: string;
+                op: "patch_part";
+                part: "design" | "behaviour";
+            })[];
             take?: {
-                [key: string]: number;
+                behaviour?: number;
+                design?: number;
             } | null;
         };
         EditResult: {
@@ -40681,8 +40723,15 @@ export interface components {
             sha256: string;
         };
         OutlineSpan: {
+            after?: string | null;
+            before?: string | null;
             chars: number;
+            duplicates: number;
+            heading?: string | null;
             id: string;
+            index: number;
+            occurrence: number;
+            path: string;
             text: string;
             truncated: boolean;
         };

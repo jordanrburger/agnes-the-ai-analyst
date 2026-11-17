@@ -36,7 +36,11 @@ from cli.lib.user_input import read_user_text
 from cli.query_hints import artifact_not_found_hint
 from src.artifacts.reader_menu import READER_MENU_ITEMS
 
-artifact_app = typer.Typer(help="Publish, share and follow HTML and Markdown documents.", no_args_is_help=True)
+artifact_app = typer.Typer(
+    help="Publish, share and follow HTML and Markdown documents.",
+    epilog="To see how a version looks after a publish or an edit, run agnes render ID --version N.",
+    no_args_is_help=True,
+)
 _SECTION_PUBLISH = "Publish"
 _SECTION_VERSIONS = "Versions"
 _SECTION_FIND = "Find & read"
@@ -707,7 +711,8 @@ def edit(
     --from-version edits an older version's page directly and publishes it as the new version.
 
     A Markdown companion is patched the same way, or nothing is published. The answer is a server
-    receipt; how the page looks is not checked.
+    receipt with a summary line to quote as it is; how the page looks is not checked. Check it with
+    agnes render ID --version N, N being the version just published.
 
     A composed version also takes block, data and part operations from --ops-file, and --take-design or
     --take-behaviour copies those parts from another version.
@@ -754,6 +759,16 @@ def edit(
             supported = detail.get("supported_ops")
             if isinstance(supported, list):
                 typer.echo(f"  supported operations: {', '.join(_safe(item) for item in supported)}", err=True)
+            required = detail.get("required_fields")
+            if isinstance(required, list):
+                optional = detail.get("optional_fields") or []
+                typer.echo(
+                    f"  {_safe(detail.get('op'))} fields: {', '.join(_safe(item) for item in required)}"
+                    + (f"; optional: {', '.join(_safe(item) for item in optional)}" if optional else ""),
+                    err=True,
+                )
+            if isinstance(detail.get("example"), dict):
+                typer.echo(f"  example: {_safe(json.dumps(detail['example'], ensure_ascii=False))}", err=True)
         _fail(resp, ref=artifact_id)
     result = resp.json()
     if as_json:
@@ -779,6 +794,8 @@ def edit(
         typer.echo(f"Markdown companion: {parts['companion']['state']}")
     typer.echo(f"markup unchanged: {'yes' if receipt['markup_unchanged'] else 'no'}")
     typer.echo(receipt["notice"])
+    if receipt.get("summary"):
+        typer.echo(f"summary: {receipt['summary']}")
     typer.echo("source: server")
     pinned_head_notice(result, artifact_id, result.get("published_version"))
 
@@ -786,16 +803,32 @@ def edit(
 @artifact_app.command("outline", rich_help_panel=_SECTION_FIND)
 def outline(
     artifact_id: str = _ARTIFACT_REF,
-    version: int = typer.Option(..., "--version", min=1, help="The version whose text spans to list"),
+    version: int | None = typer.Option(
+        None, "--version", min=1, help="The version whose text spans to list; the head version when left out"
+    ),
     cursor: str | None = typer.Option(None, "--cursor", help="next_cursor of the previous page"),
     limit: int = typer.Option(200, "--limit", min=1, max=500),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """List the editable text spans of one version of an HTML artifact.
 
-    Each line is a span id and the text a reader sees. Pass an id to agnes artifact edit with --span and
-    --span-new. Server-only: it reads the artifact's stored version.
+    Each line is a span id, where it sits on the page and the text a reader sees. Pass an id to
+    agnes artifact edit with --span and --span-new; when two spans have the same text, the place,
+    the nearest heading and the neighbouring text tell them apart. Without --version it lists the
+    head version, the one readers see. Server-only: it reads the artifact's stored version.
     """
+    if version is None:
+        head = api_get(f"{_BASE}/{quote(artifact_id, safe='')}")
+        if head.status_code >= 400:
+            _fail(head, ref=artifact_id)
+        row = head.json()
+        version = row.get("head_version")
+        if version is None:
+            typer.echo("This artifact has no live version yet; pass --version.", err=True)
+            raise typer.Exit(2)
+        pinned = row.get("head_mode") == "pinned"
+        note = f" (head, pinned: edit its spans with --from-version {version})" if pinned else " (head)"
+        typer.echo(f"version: {version}{note}", err=True)
     resp = api_get(
         f"/api/artifacts/{quote(artifact_id, safe='')}/versions/{version}/outline",
         params={"limit": limit, **({"cursor": cursor} if cursor else {})},
@@ -818,14 +851,19 @@ def outline(
             typer.echo(f"{part['part']}: {part['sha256']} ({part['bytes']} bytes)")
         typer.echo(f"look locked: {'yes' if body['look_lock']['locked'] else 'no'}")
         if body.get("has_more"):
-            typer.echo(f"More results: repeat with --cursor {shlex.quote(str(body.get('next_cursor')))}")
+            typer.echo(
+                f"More results: repeat with --version {version} --cursor {shlex.quote(str(body.get('next_cursor')))}"
+            )
         typer.echo("source: server")
         return
     for item in body["data"]:
         suffix = " ..." if item["truncated"] else ""
         typer.echo(f"{item['id']}  {_safe(item['text'])}{suffix}")
+        typer.echo(f"    {_span_place(item)}")
     if body.get("has_more"):
-        typer.echo(f"More results: repeat with --cursor {shlex.quote(str(body.get('next_cursor')))}")
+        typer.echo(
+            f"More results: repeat with --version {version} --cursor {shlex.quote(str(body.get('next_cursor')))}"
+        )
     typer.echo(f"{body['total_spans']} span(s) in version {body['version']}")
     typer.echo("source: server")
 
@@ -2889,6 +2927,20 @@ class _FileChunks:
 
 def _safe(value: Any) -> str:
     return "".join(f"\\x{ord(ch):02x}" if ord(ch) < 32 or 127 <= ord(ch) < 160 else ch for ch in str(value))
+
+
+def _span_place(item: dict) -> str:
+    place = f"in {_safe(item.get('path') or 'the page')}"
+    if item.get("heading"):
+        place += f' under "{_safe(item["heading"])}"'
+    duplicates = item.get("duplicates") or 1
+    if duplicates > 1:
+        place += f"; text {item.get('occurrence')} of {duplicates} with these words"
+        if item.get("before"):
+            place += f'; after "{_safe(item["before"])}"'
+        if item.get("after"):
+            place += f'; before "{_safe(item["after"])}"'
+    return place
 
 
 def _print_import_report(status: dict) -> None:
