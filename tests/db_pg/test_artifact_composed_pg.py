@@ -319,6 +319,7 @@ def _bundled_parts() -> dict:
     import app.api.design_systems as ds_api
 
     bundle = json.loads((ds_api.EXAMPLE_DESIGN_SYSTEMS_DIR / "tech-docs.json").read_text())["bundle"]
+    bundle = json.loads(json.dumps(bundle, sort_keys=True))
     return {**PARTS, "design": {"bundle": bundle, "css": PARTS["design"]["css"]}}
 
 
@@ -343,8 +344,10 @@ def test_an_import_keeps_composed_parts_whose_bundle_lists_an_external_font(
     design["bundle"]["fonts"].append({"href": GOOGLE_FONT})
     legacy = {**blobs, "design": json.dumps(design).encode("utf-8")}
     page = _service().repo.get_version(aid, 1)
+    composed = ComposedArtifacts(_service())
+    assert composed._imported_build(blobs, page["html_sha256"], page["title"]) is not None
 
-    built = ComposedArtifacts(_service())._imported_build(legacy, page["html_sha256"], page["title"])
+    built = composed._imported_build(legacy, page["html_sha256"], page["title"])
 
     assert built is not None
     assert "fonts.googleapis.com" not in built.html
