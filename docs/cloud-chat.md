@@ -704,12 +704,16 @@ sandbox image's CLI on 2026-11-17) in a real chat:
   Copilot a `bash` command whose arguments name an existing file inside the
   session, or a `view_image` path, counts as that read: the hook result of the
   call carries the rule or the `CLAUDE.md`. Each is added once per agent (the
-  main agent and each subagent separately), again after a compaction, and again
-  with its new text on the next tool call after the file changed, as Claude
-  Code reports a changed file on its next request. Whether a rule applies is
-  always decided from its current `paths` against the files the agent has
-  touched, so a rule whose `paths` moved elsewhere is not sent until a
-  matching file is touched. Everything one call adds shares one
+  main agent and each subagent separately) and again after a compaction. One
+  rule decides every call, read from the files on disk at that moment, as
+  Claude Code 2.1.326 does (checked by editing rules mid-session under the
+  CLI): a delivered file whose text changed is sent again, whatever its new
+  `paths` (moved, unscoped or rescoped), and a deleted one is forgotten; an
+  undelivered rule is sent when a file touched in this call matches its
+  current `paths`, including a rule created mid-session; an undelivered rule
+  without `paths` is not sent mid-session and joins the always-loaded text
+  when the system message is next built (each turn on Copilot; Claude Code
+  reads it when its process starts). Everything one call adds shares one
   200,000-character budget; a file that does not fit stays pending and goes
   out on the next tool call of any kind, budget permitting. An `@path` import in a path-scoped rule loads with the always-
   loaded text, as in Claude Code 2.1.326, and the rule itself arrives as

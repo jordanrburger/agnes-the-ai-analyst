@@ -1527,25 +1527,53 @@ def test_copilot_scoped_rule_imports_load_like_unconditional_ones(tmp_path):
     assert "Scoped EUR\n@../../guidance.md" in instructions.context_for([touched], Delivery())
 
 
-def test_copilot_redelivers_a_scoped_rule_that_changed_and_only_then(tmp_path):
-    from app.chat.copilot_runtime import _session_context_files
+def _rule(paths, body):
+    return (f"---\npaths: {paths}\n---\n" if paths else "") + body + "\n"
 
-    rules, _touched = _scoped_workspace(tmp_path, a="Scoped EUR\n")
-    bridge = CopilotBridge(lambda frame: None, tmp_path, None, None, TurnStopSignal(), 4)
-    _session_context_files(bridge, tmp_path, include_restore=False)
-    assert "Scoped EUR" in bridge.instructions_for("Bash", {"command": "cat src/app.py"}, {})
-    assert bridge.instructions_for("Bash", {"command": "cat src/app.py"}, {}) == ""
-    (rules / "a.md").write_text("---\npaths: src/**\n---\nScoped USD\n")
-    _session_context_files(bridge, tmp_path, include_restore=False)
-    assert "Scoped USD" in bridge.instructions_for("Bash", {"command": "ls"}, {})
-    assert bridge.instructions_for("Bash", {"command": "cat src/app.py"}, {}) == ""
-    (tmp_path / "docs").mkdir()
-    (tmp_path / "docs" / "guide.md").write_text("x")
-    (rules / "a.md").write_text("---\npaths: docs/**\n---\nScoped GBP\n")
-    _session_context_files(bridge, tmp_path, include_restore=False)
-    assert bridge.instructions_for("Bash", {"command": "ls"}, {}) == ""
-    assert bridge.instructions_for("Bash", {"command": "cat src/app.py"}, {}) == ""
-    assert "Scoped GBP" in bridge.instructions_for("Bash", {"command": "cat docs/guide.md"}, {})
+
+@pytest.mark.parametrize(
+    ("delivered_first", "edits", "calls", "expected"),
+    [
+        pytest.param(True, [("r", "docs/**", "R-V2")], [[]], ["R-V2"], id="delivered-moved-unrelated-call"),
+        pytest.param(
+            True, [("r", "docs/**", "R-V2")], [[], ["docs/guide.md"]], ["R-V2"], id="delivered-moved-then-new-scope"
+        ),
+        pytest.param(True, [("r", None, "R-V2")], [[]], ["R-V2"], id="delivered-unscoped"),
+        pytest.param(True, [("r", "src/**", "R-V2")], [[]], ["R-V2"], id="delivered-content-changed"),
+        pytest.param(True, [], [["src/app.py"]], [], id="delivered-unchanged-touched-again"),
+        pytest.param(True, [("r", "delete", "")], [["src/app.py"]], [], id="delivered-deleted"),
+        pytest.param(
+            False, [("r", "docs/**", "R-V2")], [["docs/guide.md"]], ["R-V2"], id="undelivered-rescoped-to-touched"
+        ),
+        pytest.param(False, [("n", "docs/**", "N-NEW")], [["docs/guide.md"]], ["N-NEW"], id="new-rule-mid-session"),
+        pytest.param(False, [("r", None, "R-V2")], [["lib/l.py"], ["src/app.py"]], [], id="undelivered-unscoped"),
+        pytest.param(False, [], [["docs/guide.md"]], [], id="undelivered-not-matched"),
+    ],
+)
+def test_copilot_scoped_rule_delivery_follows_the_rule_on_disk(tmp_path, delivered_first, edits, calls, expected):
+    from app.chat.copilot_instructions import Delivery, load_instructions
+
+    rules = tmp_path / ".claude" / "rules"
+    rules.mkdir(parents=True)
+    for name in ("src/app.py", "docs/guide.md", "lib/l.py"):
+        (tmp_path / name).parent.mkdir(exist_ok=True)
+        (tmp_path / name).write_text("x")
+    (rules / "r.md").write_text(_rule("src/**" if delivered_first else "lib/**", "R-V1"))
+    instructions = load_instructions(tmp_path, tmp_path / "home")
+    state = Delivery()
+    if delivered_first:
+        assert "R-V1" in instructions.context_for([tmp_path / "src" / "app.py"], state)
+    for name, paths, body in edits:
+        if paths == "delete":
+            (rules / f"{name}.md").unlink()
+        else:
+            (rules / f"{name}.md").write_text(_rule(paths, body))
+    out = [instructions.context_for([tmp_path / touched for touched in call], state) for call in calls]
+    delivered = "\n".join(out)
+    for marker in ("R-V1", "R-V2", "N-NEW"):
+        assert delivered.count(marker) == (1 if marker in expected else 0)
+    if edits and edits[0][1] == "delete":
+        assert rules / "r.md" not in state.delivered
 
 
 def test_copilot_scoped_rules_share_one_budget_and_wait_when_it_runs_out(tmp_path):

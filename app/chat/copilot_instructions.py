@@ -37,7 +37,6 @@ _MAX_RULE_FILES = 256
 _MAX_COMMAND_TOKENS = 256
 _MAX_GLOB_EXPANSIONS = 256
 _MAX_GLOB_LENGTH = 1_000
-_MAX_TOUCHED = 4_096
 _MAX_PROJECT_SERVERS = 64
 _SERVER_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _ENV_REFERENCE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
@@ -264,52 +263,76 @@ class WorkspaceInstructions:
     text: str = ""
     rules: tuple[ConditionalRule, ...] = ()
 
-    def _current(self, key: Path, touched: Iterable[str]) -> str:
-        if not any(rule.path == key for rule in self.rules):
-            if key.name != "CLAUDE.md":
-                return ""
+    parsed: dict[tuple[Path, str], tuple[tuple[re.Pattern[str], ...] | None, str]] = field(default_factory=dict)
+
+    def _rule_dirs(self) -> list[tuple[Path, list[Path]]]:
+        return [
+            (self.home / ".claude" / "rules", [self.home / ".claude"]),
+            (self.workdir / ".claude" / "rules", self.roots),
+        ]
+
+    def _rule(self, path: Path, allowed: list[Path]) -> tuple[tuple[re.Pattern[str], ...] | None, str] | None:
+        raw = read_confined(path, allowed)
+        if raw is None:
+            return None
+        key = (path, hashlib.sha256(raw.encode()).hexdigest())
+        if key not in self.parsed:
+            if len(self.parsed) >= _MAX_RULE_FILES * 4:
+                self.parsed.clear()
+            front, body = _strip_frontmatter(raw)
+            self.parsed[key] = (_patterns(front.get("paths"), path), strip_comments(body).strip()[:_FILE_LIMIT])
+        return self.parsed[key]
+
+    def _rule_root(self, key: Path) -> list[Path] | None:
+        return next((allowed for directory, allowed in self._rule_dirs() if key.is_relative_to(directory)), None)
+
+    def _text(self, key: Path) -> str:
+        allowed = self._rule_root(key)
+        if allowed is None:
             return "\n\n".join(_Loader(self.roots, self.home).memory(key, None, [self.workdir]))
-        raw = read_confined(key, [*self.roots, self.home / ".claude"])
-        if not raw:
-            return ""
-        front, body = _strip_frontmatter(raw)
-        patterns = _patterns(front.get("paths"), key)
-        if not patterns or not any(pattern.match(posix) for posix in touched for pattern in patterns):
-            return ""
-        text = strip_comments(body).strip()[:_FILE_LIMIT]
-        return f"Contents of {key}:\n\n{text}" if text else ""
+        rule = self._rule(key, allowed)
+        return f"Contents of {key}:\n\n{rule[1]}" if rule is not None and rule[1] else ""
+
+    def _matching(self, touched: list[str]) -> list[Path]:
+        if not touched:
+            return []
+        found: list[Path] = []
+        for directory, allowed in self._rule_dirs():
+            for path in _rule_files(directory, allowed):
+                rule = self._rule(path, allowed)
+                if rule is not None and rule[0] and any(p.match(posix) for posix in touched for p in rule[0]):
+                    found.append(path)
+        return found
 
     def context_for(self, paths: Iterable[Path], state: Delivery) -> str:
-        keys = [*state.delivered, *state.pending]
+        touched: list[str] = []
+        nested: list[Path] = []
         for path in paths:
             relative = os.path.relpath(path, self.workdir)
             if relative.startswith(".."):
                 continue
-            posix = Path(relative).as_posix()
-            state.touched.pop(posix, None)
-            state.touched[posix] = None
-            while len(state.touched) > _MAX_TOUCHED:
-                state.touched.pop(next(iter(state.touched)))
-            keys.extend(rule.path for rule in self.rules if any(pattern.match(posix) for pattern in rule.patterns))
+            touched.append(Path(relative).as_posix())
             directory = Path(relative).parent
-            keys.extend(
+            nested.extend(
                 self.workdir.joinpath(*directory.parts[:depth], "CLAUDE.md")
                 for depth in range(1, len(directory.parts) + 1)
             )
         parts: list[str] = []
         remaining = _TOTAL_LIMIT
-        for key in dict.fromkeys(keys):
-            text = self._current(key, state.touched)
-            state.pending.pop(key, None)
+        for key in dict.fromkeys([*state.delivered, *state.pending, *self._matching(touched), *nested]):
+            text = self._text(key)
             if not text:
                 state.delivered.pop(key, None)
+                state.pending.pop(key, None)
                 continue
             digest = hashlib.sha256(text.encode()).hexdigest()
             if state.delivered.get(key) == digest:
+                state.pending.pop(key, None)
                 continue
             if len(text) > remaining:
                 state.pending[key] = None
                 continue
+            state.pending.pop(key, None)
             state.delivered[key] = digest
             remaining -= len(text)
             parts.append(text)
@@ -320,7 +343,6 @@ class WorkspaceInstructions:
 class Delivery:
     delivered: dict[Path, str] = field(default_factory=dict)
     pending: dict[Path, None] = field(default_factory=dict)
-    touched: dict[str, None] = field(default_factory=dict)
 
 
 def _rules(
