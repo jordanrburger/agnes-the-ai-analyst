@@ -345,21 +345,41 @@ def _level(user: Any, artifact_id: str) -> str | None:
     return effective_level(user, artifact) if artifact else None
 
 
-def authorize_run(user: Any, run: dict[str, Any], caller_user_id: str, *, whole_tree: bool = False) -> dict[str, Any]:
+def deputy_of(artifact_id: str, user_id: str) -> bool:
+    from datetime import UTC
+
+    from src.repositories import artifacts_repo, workflow_authority_repo
+
+    artifact = artifacts_repo().get(artifact_id)
+    if artifact is None or artifact.get("status") == "trashed":
+        return False
+    return workflow_authority_repo().is_active_deputy(artifact_id, user_id, datetime.now(UTC))
+
+
+def authorize_run(
+    user: Any,
+    run: dict[str, Any],
+    caller_user_id: str,
+    *,
+    whole_tree: bool = False,
+    deputy_may_view: bool = False,
+) -> dict[str, Any]:
     from app.artifacts.access import PRINCIPAL_TYPES, at_least
 
     from src.workflows import exposure
 
     root = run if run["id"] == run["root_run_id"] else run_for(run["root_run_id"])
     level = _level(user, root["artifact_id"])
-    if level is None:
+    is_person = not isinstance(user, PRINCIPAL_TYPES)
+    deputy = deputy_may_view and is_person and deputy_of(root["artifact_id"], caller_user_id)
+    if level is None and not deputy:
         raise RunRefused("run_not_found", "no such run", 404)
     if exposure.is_instance_owner(root["owner_user_id"]) and not exposure.is_instance_admin(user):
         raise RunRefused("insufficient_level", "only an admin operates an instance workflow", 403)
-    is_person = not isinstance(user, PRINCIPAL_TYPES)
     submitted_by_other = root["trigger_kind"] == "form" and root["initiator_user_id"] != root["owner_user_id"]
     if not (
         at_least(level, "manage")
+        or deputy
         or (
             is_person
             and not submitted_by_other
@@ -523,7 +543,7 @@ def _inspect_full(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, A
     from src.workflows.reconcile import can_reconcile
 
     run = run_for(run_id)
-    authorize_run(user, run, caller_user_id)
+    authorize_run(user, run, caller_user_id, deputy_may_view=True)
     root_id = run["root_run_id"]
     engine = workflow_engine_repo()
     from src.workflows.engine import console
@@ -559,6 +579,8 @@ def _inspect_full(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, A
         "paths": paths_report(tree, definitions, steps, tree[0]["mode"]),
     }
     result["console"] = console.detail_view(snapshot, shown, invocations)
+    if not at_least(_level(user, tree[0]["artifact_id"]), "read"):
+        result["console"]["definition"] = None
     return result
 
 

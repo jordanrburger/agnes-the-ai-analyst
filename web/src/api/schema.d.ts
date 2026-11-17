@@ -41452,6 +41452,7 @@ export interface components {
         };
         PausedOut: {
             at: string;
+            deputy_name?: string | null;
             reason: string;
         };
         PendingRestart: {

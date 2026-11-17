@@ -479,6 +479,8 @@ export function useWorkflowControls(
 
 export function pausedNote(show: WorkflowShow): string | null {
   if (!show.paused) return null
+  if (show.paused.deputy_name)
+    return `Paused because ${show.paused.deputy_name} paused it as a deputy.`
   const why = pauseReasonText(show.paused.reason)
   return why ? `Paused because ${why}.` : 'Paused.'
 }

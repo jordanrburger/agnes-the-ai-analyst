@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import OperationalError
 
@@ -27,6 +27,19 @@ def require_artifacts(user: Any = Depends(get_current_user)) -> None:
 router = APIRouter(tags=["workflows"], dependencies=[Depends(require_artifacts)])
 
 _require_manage = require_artifact_level("manage")
+
+
+def _manage_or_deputy(request: Request, artifact_id: str = Path(), user: Any = Depends(get_current_user)):
+    from app.auth.session_principal import PRINCIPAL_TYPES
+    from src.repositories import artifacts_repo
+
+    try:
+        return _require_manage(request, artifact_id, user)
+    except HTTPException:
+        if isinstance(user, PRINCIPAL_TYPES) or not engine_runs.deputy_of(artifact_id, human_id(user)):
+            raise
+    artifact = artifacts_repo().get(artifact_id)
+    return user, artifact, pub_access.effective_level(user, artifact)
 
 
 class RunStart(BaseModel):
@@ -376,9 +389,9 @@ def list_runs(
         default=None, ge=1, le=2147483647, description="Only runs whose activation ran this saved version."
     ),
     flt: RunFilter = Depends(),
-    ctx: Any = Depends(_require_manage),
+    ctx: Any = Depends(_manage_or_deputy),
 ) -> dict:
-    """The workflow's runs, newest first, optionally filtered by date, status group, mode and saved version. An Editor sees them; stays available when workflows are turned off."""
+    """The workflow's runs, newest first, optionally filtered by date, status group, mode and saved version. An Editor or an active deputy sees them; stays available when workflows are turned off."""
     from app.instance_config import get_agent_workflows_works
 
     user, pub, _level = ctx
@@ -415,7 +428,7 @@ def list_runs(
 def runs_summary(
     artifact_id: str,
     flt: RunFilter = Depends(),
-    ctx: Any = Depends(_require_manage),
+    ctx: Any = Depends(_manage_or_deputy),
     _enabled: None = Depends(require_workflows_surface),
 ) -> dict:
     """Runs, steps executed and cost of the runs created in a period (default: the last 30 days). Cost is each run's lifetime cost, reserved amounts included."""
@@ -435,7 +448,7 @@ def runs_summary(
 
 @router.get("/api/workflow-runs/{run_id}", response_model=RunDetailConsoleOut)
 def show_run(run_id: str, user: Any = Depends(get_current_user)) -> dict:
-    """One run: its steps, nested runs, every attempt and receipt, and which paths it exercised."""
+    """One run: its steps, nested runs, every attempt and receipt, and which paths it exercised. An Editor, the person who started it or an active deputy may open it; a deputy who cannot read the workflow gets no definition."""
     try:
         result = engine_runs.inspect_run(user=user, caller_user_id=human_id(user), run_id=run_id)
     except RunRefused as exc:

@@ -677,6 +677,34 @@ def test_the_owner_activates_over_http_and_everyone_else_is_refused(api, switch,
     assert c.post(f"{path}/resume", headers=owner).json()["changed"] is True
 
 
+def test_a_deputy_sees_runs_but_cannot_cancel_them_and_a_deputy_pause_names_the_deputy(api, switch, monkeypatch):
+    monkeypatch.setattr(readiness_mod, "default_prober", Prober())
+    c, owner, deputy = api.client, api.tokens[OWNER], api.tokens[DEPUTY]
+    aid = c.post("/api/workflows", json={"definition": _definition()}, headers=owner).json()["artifact_id"]
+    path = f"/api/workflows/{aid}"
+    pair = c.get(f"{path}/readiness", headers=owner).json()["disclosure"]["acknowledgements_required"][0]["pair_id"]
+    activation = c.post(f"{path}/activation", json={"acknowledged": [pair]}, headers=owner).json()
+    run_id = _run(activation)["id"]
+    assert c.get(f"{path}/runs", headers=deputy).status_code == 404
+    until = (datetime.now(UTC) + timedelta(days=2)).isoformat()
+    assert c.put(f"{path}/deputies/{DEPUTY}", json={"ends_at": until}, headers=owner).status_code == 200
+
+    listed = c.get(f"{path}/runs", headers=deputy)
+    assert listed.status_code == 200 and [r["id"] for r in listed.json()["data"]] == [run_id]
+    assert c.get(f"{path}/runs/summary", headers=deputy).status_code == 200
+    detail = c.get(f"/api/workflow-runs/{run_id}", headers=deputy)
+    assert detail.status_code == 200 and detail.json()["console"]["definition"] is None
+    assert c.get(f"/api/workflow-runs/{run_id}", headers=owner).json()["console"]["definition"]
+    assert c.post(f"/api/workflow-runs/{run_id}/cancel", headers=deputy).status_code == 404
+    assert c.get(f"{path}/runs", headers=api.tokens[STRANGER]).status_code == 404
+
+    assert c.post(f"{path}/pause", headers=deputy).status_code == 200
+    assert c.get(path, headers=owner).json()["paused"]["deputy_name"] == DEPUTY
+    assert c.post(f"{path}/resume", headers=owner).status_code == 200
+    assert c.post(f"{path}/pause", headers=owner).status_code == 200
+    assert c.get(path, headers=owner).json()["paused"]["deputy_name"] is None
+
+
 def test_activation_note_baseline_precondition_and_return_to_an_earlier_version(api, switch, monkeypatch):
     monkeypatch.setattr(readiness_mod, "default_prober", Prober())
     c, owner = api.client, api.tokens[OWNER]

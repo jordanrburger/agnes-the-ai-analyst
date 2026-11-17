@@ -359,6 +359,11 @@ function WorkflowRoute() {
                     title: 'Readiness',
                     content: <ReadinessTab api={api} show={show} reduced />,
                   },
+                  {
+                    id: 'runs',
+                    title: 'Runs',
+                    content: <RunsTab api={api} show={show} isOwner={false} />,
+                  },
                 ]
               : [
                   {

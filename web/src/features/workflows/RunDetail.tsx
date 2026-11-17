@@ -498,6 +498,7 @@ export function RunDetail({
   const steps = detail.steps as unknown as RunStep[]
   const invocations = detail.invocations as unknown as RunInvocation[]
   const paths = detail.paths as unknown as RunPaths
+  const deputyOnly = show.viewer_is_deputy === true && show.can_manage !== true
   const ownerCanRerun = isOwner && show.active_version != null && isSettled(run)
   const sameActivation = show.active_activation_id === run.activation_id
   const canRerun = ownerCanRerun && sameActivation
@@ -596,12 +597,14 @@ export function RunDetail({
                 {replay.isPending ? 'Starting…' : 'Replay as test run'}
               </Button>
             )}
-            <AppLink
-              href={`/workflows/${encodeURIComponent(id)}?tab=diagram&run=${encodeURIComponent(run.id)}`}
-            >
-              Show on diagram
-            </AppLink>
-            {canCancel(run) && (
+            {!show.deputy_view && (
+              <AppLink
+                href={`/workflows/${encodeURIComponent(id)}?tab=diagram&run=${encodeURIComponent(run.id)}`}
+              >
+                Show on diagram
+              </AppLink>
+            )}
+            {canCancel(run) && !deputyOnly && (
               <Button
                 type="button"
                 variant="danger"
