@@ -11566,6 +11566,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "OFF by default. Takes effect immediately."
             ),
         },
+        "sharepoint_site_registration": {
+            "kind": "bool",
+            "default": _flag_default("features", "sharepoint_site_registration", False),
+            "hint": (
+                "Lets a service account named on a SharePoint connection add, remove and list that connection's "
+                "sites by URL with a token Agnes mints for it. A removed site, or one whose grant Graph confirms is "
+                "revoked, is purged. OFF by default. Takes effect immediately."
+            ),
+        },
         "google_group_source": {
             "kind": "bool",
             "default": _flag_default("features", "google_group_source", False),

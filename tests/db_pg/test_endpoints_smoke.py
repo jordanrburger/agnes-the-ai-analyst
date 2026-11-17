@@ -2445,6 +2445,29 @@ class TestSyncSmoke:
         assert again.status_code == 409
         assert again.json()["detail"]["error"] == "sync_not_active"
 
+    def test_sharepoint_sites(self, seeded_app_both, monkeypatch):
+        from app import switches
+
+        monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "true")
+        c = seeded_app_both["client"]
+        path = "/api/sharepoint/connections/missing/sites"
+        assert c.get(path, headers=_admin_headers(seeded_app_both)).status_code == 404
+        original = switches.switch_value
+        monkeypatch.setattr(
+            switches,
+            "switch_value",
+            lambda name: True if name == "sharepoint_site_registration" else original(name),
+        )
+        assert c.get(path, headers=_analyst_headers(seeded_app_both)).status_code == 403
+        r = c.get(path, headers=_admin_headers(seeded_app_both))
+        assert r.status_code == 404 and r.json()["detail"] == "connection_not_found"
+        r = c.put(
+            "/api/admin/sharepoint/connections/missing/site-registration",
+            json={"service_account_ids": [], "group_ids": []},
+            headers=_admin_headers(seeded_app_both),
+        )
+        assert r.status_code == 404
+
     def test_sync_settings(self, seeded_app_both):
         r = seeded_app_both["client"].get("/api/sync/settings", headers=_admin_headers(seeded_app_both))
         assert r.status_code == 200

@@ -113,6 +113,11 @@ without token scopes reaches everything its account may. A request
 the scopes do not cover is refused with "Token scope does not allow this
 request".
 
+With `features.sharepoint_site_registration` on, the dialog also has the kind
+**SharePoint site registration**: pick a SharePoint connection that names the
+account as a site registrar, and the token can only add, remove and list that
+connection's sites. See [SharePoint](/documentation/admin-sharepoint).
+
 ## Running an app as a service account
 
 A hosted [app](/documentation/data-apps) that does a job for everyone, such

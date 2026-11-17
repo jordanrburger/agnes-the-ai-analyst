@@ -4892,6 +4892,15 @@ FIELDS: dict[str, _Field] = {
         "The next scheduled sync starts as usual; the Admin guide says what data a cancelled run keeps.",
         "control": "toggle",
     },
+    "features.sharepoint_site_registration": {
+        "label": "Register SharePoint sites by API",
+        "area": "server",
+        "group": "Data sources",
+        "tier": "advanced",
+        "help": "Lets a service account named on a SharePoint connection add, remove and list its sites by URL. "
+        "A removed site, or one whose grant SharePoint confirms is revoked, is purged from Agnes.",
+        "control": "toggle",
+    },
     "features.google_group_source": {
         "label": "Manage Google group sync here",
         "area": "access",
