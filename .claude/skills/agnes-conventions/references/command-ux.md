@@ -56,6 +56,7 @@ work — that is worse than not having the flag.
 | `agnes app alerts [show] <slug>` and `agnes app alerts log <slug>` | an app's alert settings, destinations and delivery log are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes directory person\|unit\|units\|search\|capabilities` | the directory is imported by an admin and its people, units, Responsibilities and Capabilities are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes directory reporting-lines` | the reporting lines are built on the server from the imported directory, the accounts and the agents the caller may see, never pulled locally; text output ends with `source: server`. |
+| `agnes admin directory differences` | admin edits and the imported directory sources are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes app labels` | the caller's private labels on apps are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes artifact list` | artifacts, their readership and the caller's tags are server app-state, never pulled locally; output ends with `source: server`. |
 | `agnes artifact knowledge` | the bundle is assembled on the server from an artifact's versions, decisions, comments and links, all server app-state never pulled locally; text output ends with `source: server`. |

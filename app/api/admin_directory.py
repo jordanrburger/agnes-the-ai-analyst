@@ -271,10 +271,10 @@ class DirectoryDifference(BaseModel):
     email: str
     field: Literal["unit", "manager_email", "title", "name"]
     admin_value: Any = Field(description="What the admin edit says; a unit is its path as a list.")
-    source_value: Any = Field(
-        description="What the sources alone would give; `null` when no source speaks for the field."
+    source_value: Any = Field(description="What the sources alone would give; `null` when they give no value.")
+    source: str | None = Field(
+        description="The source that gives `source_value`, also when it says the field is empty; `null` when no source speaks for the field."
     )
-    source: str | None = Field(description="The source that gives `source_value`.")
 
 
 class DirectoryDifferences(BaseModel):
@@ -772,7 +772,7 @@ def list_directory_differences(
     user: dict = Depends(require_admin),
     _gate: None = Depends(require_directory),
 ) -> DirectoryDifferences:
-    """The admin edits whose value differs from what the sources alone would give, by email and field, a page of `limit` (at most 200) paged by `cursor` from `next_cursor`. Each item has the person, the `field`, the `admin_value`, the `source_value` the sources give without the edit (`null` when no source speaks for the field) and the `source` that gives it. Release an edit with `DELETE /api/admin/directory/people/{person}/edits/{field}` to take the source value. While the directory is switched off on the instance it answers `409 directory_disabled`."""
+    """The admin edits whose value differs from what the sources alone would give, by email and field, a page of `limit` (at most 200) paged by `cursor` from `next_cursor`. Each item has the person, the `field`, the `admin_value`, the `source_value` the sources give without the edit (`null` when they give no value) and the `source` that gives it (`null` when no source speaks for the field). Release an edit with `DELETE /api/admin/directory/people/{person}/edits/{field}` to take the source value. While the directory is switched off on the instance it answers `409 directory_disabled`."""
     try:
         after = decode_key_cursor(cursor, parts=2)
     except ValueError:
