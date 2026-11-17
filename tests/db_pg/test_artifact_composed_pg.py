@@ -310,6 +310,70 @@ def test_imported_parts_are_kept_only_when_they_compile_to_the_imported_page(
     assert composed._imported_build(tampered, page["html_sha256"], page["title"]) is None
 
 
+GOOGLE_FONT = "https://fonts.googleapis.com/css2?family=Inter&display=swap"
+
+
+def _bundled_parts() -> dict:
+    import json
+
+    import app.api.design_systems as ds_api
+
+    bundle = json.loads((ds_api.EXAMPLE_DESIGN_SYSTEMS_DIR / "tech-docs.json").read_text())["bundle"]
+    return {**PARTS, "design": {"bundle": bundle, "css": PARTS["design"]["css"]}}
+
+
+def test_an_import_keeps_composed_parts_whose_bundle_lists_an_external_font(
+    state_backend, seeded_app_both, monkeypatch, store
+):
+    import json
+
+    from src.artifacts.composed_publish import ComposedArtifacts, part_key
+
+    _pg(state_backend)
+    _switch(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    made = c.post("/api/artifacts", json={"title": "Plan", "parts": _bundled_parts()}, headers=tok)
+    assert made.status_code == 201, made.text
+    aid = made.json()["id"]
+    blobs = {
+        (f"data-{row['name']}" if row["role"] == "data" else row["role"]): store.objects[part_key(aid, row["sha256"])]
+        for row in _sql_rows(aid)
+    }
+    design = json.loads(blobs["design"].decode("utf-8"))
+    design["bundle"]["fonts"].append({"href": GOOGLE_FONT})
+    legacy = {**blobs, "design": json.dumps(design).encode("utf-8")}
+    page = _service().repo.get_version(aid, 1)
+
+    built = ComposedArtifacts(_service())._imported_build(legacy, page["html_sha256"], page["title"])
+
+    assert built is not None
+    assert "fonts.googleapis.com" not in built.html
+
+
+def test_complete_parts_whose_bundle_lists_an_external_font_publish_a_new_version(
+    state_backend, seeded_app_both, monkeypatch
+):
+    import copy
+
+    _pg(state_backend)
+    _switch(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    parts = _bundled_parts()
+    made = c.post("/api/artifacts", json={"title": "Plan", "parts": parts}, headers=tok)
+    assert made.status_code == 201, made.text
+    aid = made.json()["id"]
+    resent = copy.deepcopy(parts)
+    resent["design"]["bundle"]["fonts"].append({"href": GOOGLE_FONT})
+    resent["content"] = parts["content"].replace("six weeks", "seven weeks")
+
+    r = c.post(f"/api/artifacts/{aid}/versions", json={"base_version": 1, "parts": resent}, headers=tok)
+
+    assert r.status_code == 201, r.text
+    page = _page(aid, 2)
+    assert "seven weeks" in page and "fonts.googleapis.com" not in page
+    assert page.count('href="/_static/fonts/fonts.css"') == 1
+
+
 def _sql_rows(aid: str) -> list[dict]:
     from tests.db_pg.test_artifact_import_pg import _sql
 
