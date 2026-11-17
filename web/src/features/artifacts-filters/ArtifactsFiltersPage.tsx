@@ -181,7 +181,6 @@ import {
   type Place,
 } from './state'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
-import './ArtifactsPage.css'
 
 const NARROW_QUERY = '(max-width: 760px)'
 const COMPACT_TABLE_MAX = 1100
@@ -1649,7 +1648,7 @@ export function ArtifactsFiltersPage({
             [...selectedTags, ...tags.map((t) => t.tag)],
             undefined,
             lookNext,
-          ) ?? (lookNext ? spaceGroups(drawn) : undefined)
+          ) ?? (lookNext && spacesFirst ? spaceGroups(drawn) : undefined)
         }
       />
     )
@@ -2441,7 +2440,7 @@ export function ArtifactsFiltersPage({
                 )}
               </>
             )}
-            {!lookNext && !isLibrary && !isRecent && instanceSettings?.web_editor && (
+            {!headerSearch && !isLibrary && !isRecent && instanceSettings?.web_editor && (
               <WorkingCopiesSection client={client} />
             )}
             {isLibrary && (

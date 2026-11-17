@@ -206,7 +206,7 @@ function ContextGate({
           data.request && Date.now() - Date.parse(data.request.created_at) >= 60_000 ? (
             <>
               Request sent{' '}
-              <Timestamp value={data.request.created_at} mode="relative" focusable={false} />
+              <Timestamp value={data.request.created_at} focusable={false} />
             </>
           ) : data.request ? (
             'Request sent just now'
@@ -249,7 +249,7 @@ function ContextGate({
               ? [
                   {
                     label: 'Last updated',
-                    value: <Timestamp value={context.updated_at} mode="relative" />,
+                    value: <Timestamp value={context.updated_at} />,
                   },
                 ]
               : []),

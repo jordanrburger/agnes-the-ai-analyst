@@ -2,7 +2,8 @@ import { Button, Popover } from '@keboola/design'
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
-import { ListRow, ListSearch } from '../../patterns'
+import { ListRow, ListSearch, StatusMark } from '../../patterns'
+import { formatNumber } from '../../patterns/numberFormat'
 import { relativeAgo } from '../../patterns/moment'
 import { ConfirmAction } from '../../patterns/ConfirmAction'
 import { matchesAllTerms, QUICK_FILTER_THRESHOLD } from '../../patterns/quickFilter'
@@ -209,9 +210,11 @@ export function WorkingCopiesSection({
       <>
         <Popover>
           <Popover.Trigger asChild>
-            <Button type="button" variant="secondary" size="small" className="unpublished-chip">
-              <span aria-hidden className="unpublished-chip__dot" />
-              {`${all.length}${list.hasNextPage ? '+' : ''} unpublished`}
+            <Button type="button" variant="secondary" size="small">
+              <StatusMark
+                tone="unpublished"
+                label={`${formatNumber(all.length)}${list.hasNextPage ? '+' : ''} unpublished`}
+              />
             </Button>
           </Popover.Trigger>
           <Popover.Content align="end" collisionPadding={16} className="tw:w-96">

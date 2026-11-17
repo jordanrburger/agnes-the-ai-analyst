@@ -2,7 +2,7 @@
   --sheet-tone: var(--ds-kind-page);
   --sheet-ease: cubic-bezier(0.22, 1, 0.36, 1);
   --folder-tab: 24px;
-  --folder-radius: 14px;
+  --folder-radius: var(--ds-radius-card);
   --folder-back: color-mix(in oklch, var(--sheet-tone) 22%, var(--ds-surface));
   --folder-back-deep: color-mix(in oklch, var(--sheet-tone) 30%, var(--ds-surface));
   --folder-glass: color-mix(in oklch, var(--ds-surface) 72%, transparent);
@@ -81,7 +81,7 @@
   left: 50%;
   width: 66%;
   margin-left: -33%;
-  border-radius: 10px;
+  border-radius: var(--ds-radius-lg);
   transform-origin: 50% 100%;
   transition: transform 460ms var(--sheet-ease);
 }

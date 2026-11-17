@@ -42,7 +42,16 @@ export function SpaceFolderCard({
             data-cover={sheet.cover ? '' : undefined}
           >
             {sheet.cover ? (
-              <img src={sheet.cover} alt="" loading="lazy" decoding="async" />
+              <img
+                src={sheet.cover}
+                srcSet={`${sheet.cover}&w=480 480w, ${sheet.cover} 1200w`}
+                sizes="(max-width: 640px) 100vw, 33vw"
+                width={1200}
+                height={630}
+                alt=""
+                loading="lazy"
+                decoding="async"
+              />
             ) : (
               <>
                 <span className="space-folder-card__sheet-title">
