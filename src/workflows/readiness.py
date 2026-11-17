@@ -1555,6 +1555,7 @@ def _tool_checks(run: _Run, report: ReadinessReport, definition: dict[str, Any],
             )
             continue
         run.ok("tool_pinned", f"step {step} uses tool {tool}, pinned with its inputs", path=where, subject=step)
+    agent_of = {found.name: found for found in view.agent_steps(definition)}
     for step, binding, tool in view.agent_tool_reads(definition):
         where = f"do.{step}.tools"
         key = view.agent_tool_key(step, binding, tool)
@@ -1581,6 +1582,15 @@ def _tool_checks(run: _Run, report: ReadinessReport, definition: dict[str, Any],
                 path=where,
                 subject=step,
             )
+            continue
+        stepper = agent_of.get(step)
+        policy_gap = (
+            rights.agent_tool_gap(owner, stepper.slug, str(row["tool_id"]))
+            if stepper is not None and stepper.owner_ref is None
+            else None
+        )
+        if policy_gap:
+            run.red("agent_tool_not_allowed", f"step {step}: {policy_gap}", path=where, subject=step)
             continue
         run.ok("tool_pinned", f"step {step}'s agent may read with tool {tool}, pinned", path=where, subject=step)
     report.pins["tools"] = pins

@@ -227,6 +227,26 @@ def agent_rights(
     return _OK, agent
 
 
+def agent_tool_gap(owner_user_id: str, slug: str, tool_id: str) -> str | None:
+    from app.api.mcp_policy import agent_tool_policy
+    from src.repositories import agents_repo
+
+    agent = agents_repo().get_by_slug(owner_user_id, slug)
+    if agent is None:
+        return None
+    if agent.get("is_default"):
+        return (
+            "the default agent cannot be given a connection's tools; bind an agent whose action policy lists this tool"
+        )
+    try:
+        policy = agent_tool_policy(str(agent["id"])) or {}
+    except Exception:
+        return f"the action policy of agent {slug!r} could not be read"
+    if tool_id not in policy:
+        return f"agent {slug!r} may not use this tool; add it to the agent's action policy"
+    return None
+
+
 def _instruction_source(agent: dict[str, Any]) -> dict[str, Any] | None:
     from src.voice.instructions import InstructionsUnavailable, bound_artifact_id, resolve_agent_instructions
 

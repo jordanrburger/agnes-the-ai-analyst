@@ -298,6 +298,9 @@ DEFAULT_REMEDIES: dict[str, Rule] = {
     "tool_unavailable": _designer("name a tool the connection offers, or ask an admin to enable it"),
     "tool_not_readable": _designer("use tool.write with an approval, or ask an admin to mark the tool read-only"),
     "tool_drift": _designer("check the step against the tool's current inputs and activate the workflow again"),
+    "agent_tool_not_allowed": _designer(
+        "bind an agent whose action policy lists the tool, or add the tool to the agent's action policy"
+    ),
     "data_table_access": _designer("query only tables the owner may read"),
     "data_tables_unresolved": _designer("name tables that exist"),
     "binding_collection": _designer("point the binding at a collection the owner may read"),

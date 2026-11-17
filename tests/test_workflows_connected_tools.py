@@ -175,3 +175,27 @@ def test_the_step_claim_admits_only_a_pinned_tool_an_admin_marked_read_only(monk
     assert resolve(["$bindings.crm.list_accounts"], tool_pins={})[3]
     drifted = {k: {**v, "schema_digest": "sha256:old"} for k, v in pins.items()}
     assert "changed" in resolve(["$bindings.crm.list_accounts"], tool_pins=drifted)[3]
+
+
+@pytest.mark.parametrize(
+    ("agent", "policy", "gap"),
+    [
+        ({"id": "a1", "is_default": False}, {"t_list": {}}, None),
+        ({"id": "a1", "is_default": False}, {"t_other": {}}, "add it to the agent's action policy"),
+        ({"id": "a1", "is_default": False}, None, "add it to the agent's action policy"),
+        ({"id": "a0", "is_default": True}, None, "the default agent cannot"),
+        (None, None, None),
+    ],
+)
+def test_readiness_names_an_agent_that_may_not_use_its_step_tool(monkeypatch, agent, policy, gap):
+    import types
+
+    from app.api import mcp_policy
+    from src.workflows import rights
+
+    monkeypatch.setattr(
+        "src.repositories.agents_repo", lambda: types.SimpleNamespace(get_by_slug=lambda owner, slug: agent)
+    )
+    monkeypatch.setattr(mcp_policy, "agent_tool_policy", lambda agent_id: policy)
+    found = rights.agent_tool_gap("u1", "reader", "t_list")
+    assert (found is None) if gap is None else (gap in found)
