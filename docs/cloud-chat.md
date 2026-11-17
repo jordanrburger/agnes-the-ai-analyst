@@ -758,15 +758,29 @@ arrive as ordinary `tool_call`/`tool_result` frames.
   agent's; its shell commands run through the same `bash` handler. A subagent
   cannot start another subagent: `task` from a subagent is refused. Its model
   requests reach the same relay with `parent_agent_id` set and count toward
-  the turn's model-call limit; with tier routing on, only a direct child of
-  the session is let through.
+  the turn's model-call limit; with tier routing on, and in the lightweight
+  conversation, only a direct child of the session is let through.
 - **Usage and Stop.** The subagent's `assistant.usage` events count toward
   the turn, and its completions go through the same broker, so turn usage and
   cost include it. Stop aborts the session; the SDK ends a running subagent
   with it (`subagent.completed` with `cancelled: true`), and unfinished steps
   get the usual interrupted result.
-- **Not offered** in action mode or in the lightweight conversation, which
-  delegates through background runs instead.
+- **Lightweight conversation.** A person's private web chat (relay
+  protocol 4, `fast_conversation_allowed`) offers the same `task` tool and
+  agents. The subagent runs in the foreground of the turn on the
+  conversation's fixed model and effort (Haiku 5.5, low): the broker pins the
+  `copilot_fast_model` ticket to that model and refuses any other body, and a
+  subagent's requests reach it through the same relay and ticket, so nothing
+  about the broker changes. The relay lets a model request through only from
+  the session itself or from its direct child (`parent_agent_id` is the
+  session, `agent_id` is the subagent's own id), on an open turn that was not
+  stopped. The foundation tools the lightweight conversation registers
+  lazily (`agnes-foundation-<tool>`) work in a subagent too, as
+  `mcp__agnes-foundation__<tool>` in its `tools` and `disallowedTools`, with
+  the same pairing and approval; discovering more tools
+  (`agnes_tools_search`) and the background-run tools stay with the main
+  agent. Longer work still goes to a background run.
+- **Not offered** in action mode.
 
 Three notes on the flattened shape:
 
