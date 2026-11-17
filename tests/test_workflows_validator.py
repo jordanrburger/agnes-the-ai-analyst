@@ -716,7 +716,7 @@ def test_every_gallery_template_validates_without_warnings_in_a_known_department
             "workflow_web_reads",
         },
     )
-    monkeypatch.setattr("app.instance_config.get_workflow_jira_actions_enabled", lambda: True)
+    monkeypatch.setattr("app.instance_config.get_workflow_jira_actions_enabled", lambda: True, raising=False)
     from src.workflows.templates import DEPARTMENTS, TEMPLATE_ID, templates_dir
 
     import yaml
