@@ -385,12 +385,13 @@ def write_backend_state(target: BackendState, *, url: "str | None" = ...) -> Non
 
     from app.instance_overlay import replace_overlay_file
 
-    replace_overlay_file(overlay, yaml.safe_dump(data, default_flow_style=False, sort_keys=True))
-
-    # Invalidate the parse-once cache so an in-process write is
-    # observed by the next read — most write_backend_state callers are the
-    # migrator, but tests and any same-process flip rely on this.
-    reset_backend_state_cache()
+    try:
+        replace_overlay_file(overlay, yaml.safe_dump(data, default_flow_style=False, sort_keys=True))
+    finally:
+        # Invalidate the parse-once cache so an in-process write is
+        # observed by the next read — most write_backend_state callers are the
+        # migrator, but tests and any same-process flip rely on this.
+        reset_backend_state_cache()
 
 
 class MigrationInProgressError(RuntimeError):
