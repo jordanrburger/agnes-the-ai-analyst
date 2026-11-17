@@ -109,7 +109,7 @@ enough to put either back:
 | **Gemini app (Spark)** | Yes, with DCR | **Not listed** — needs a Gemini Spark entitlement, a *personal* Google account (explicitly unavailable on Workspace accounts), and is US-only. An enterprise reader following it would hit a wall none of the copy could usefully warn them about. |
 | **Gemini Enterprise** | Yes, but | OAuth 2.0 + optional PKCE and **no** dynamic client registration — a *team administrator* registers the server and supplies a client id/secret by hand. Not a self-service picker path. Supporting it would mean accepting a statically registered OAuth client, which Agnes does not do today. |
 | **Copilot Studio** | Yes, with DCR | A *maker* adds the server to an agent's Tools; it is an agent-building surface, not an end-user chat client, and access rides Power Platform DLP policy. |
-| **Microsoft 365 Copilot** | No | Both routes (federated connector, or BYO MCP via Agent 365) are gated on a partner submission plus tenant-admin approval, and the federated path accepts read/search tools only. |
+| **Microsoft 365 Copilot** | Yes, with DCR | **Not listed**: a tenant admin registers the server once as a custom federated connector in the Microsoft 365 admin center, then each user signs in on first use. Microsoft authenticates at the token endpoint with HTTP Basic, and the instance's redirect allowlist needs `https://teams.microsoft.com/api/platform/v1.0/oAuthRedirect`. First proven against a pilot instance in November 2026. |
 
 So: nothing in the UI changed. The distinction that decides it is **self-service
 versus admin-gated** — a picker entry promises "paste your URL and go", and

@@ -1304,6 +1304,54 @@ synchronously on Haiku 5.5; two paid runs cost $0.21 each.
 `python -m scripts.eval.coverage_check second-pass --dry-run` rebuilds those
 requests from a pinned build and prints the estimate.
 
+### Empty replies on long documents
+
+The model sometimes answers a long, dense document with the `NODES` and
+`EDGES` headings and nothing under them. Taken as a result, that reply marks
+the document done with no facts, is cached for every later pass at the same
+version, and, because ingest replaces a document's claims, deletes the facts
+an earlier pass found on every copy of the document. The
+`extraction_facts_empty_reply_guard` switch (off by default) treats it as a
+failure instead:
+
+- A reply whose facts name nothing beyond the document's own node, on a
+  document of at least `extraction.facts.empty_reply_min_chars` characters
+  sent (default 10000), is an empty reply. A cached empty reply counts too.
+- The empty reply is not cached and the document is not shipped, so its
+  existing claims stay.
+- The document is read once more in sections cut at paragraph or line
+  boundaries, never inside a line: up to `extraction.facts.table_part_rows`
+  lines and `extraction.facts.table_part_chars` characters a section, so a
+  long list of short lines is cut as small as a markdown table would be.
+  Every section after the first starts with the document's opening text (up
+  to 1,500 characters and a quarter of a section, stopping at the first
+  table) and, when it continues a markdown table, the table's header row. The metadata row says which section it is. This works for any
+  long document, tables or not, and uses the table parts' machinery: each
+  section has its own cache entry, gate and corrective retry, and the facts
+  are merged under the one document.
+- Facts from the sections make the document done as usual. Still none: the
+  ledger status is `empty_reply` (with `attempts`) and the existing claims
+  stay. A later pass reads the document again only once its content, the
+  model or the prompt changes, so a document that truly states nothing is not
+  paid for on every pass. Its claims from before stay until then, even when
+  they came from an older version of the document.
+- The run report counts `empty_replies`, `empty_replies_rescued` and
+  `empty_replies_still_empty`.
+
+On the batch transport the sections are read with synchronous calls when the
+initial batch result is collected, priced at the synchronous rate; with the
+pass deadline already gone the document is left `empty_reply` for the next
+pass. The coverage second pass does not run on a document still empty. A
+document already read in table parts is not checked, because each of its
+calls covers only a part.
+
+The default threshold is one section's character budget, the default of
+`extraction.facts.table_part_chars`. Below it a document fits one section by
+size, though more than 50 lines still split it, and the guard leaves it alone:
+a short document with no facts more likely states none. Above it a split costs
+about one more read of the document. The number follows the rescue, not a
+benchmark; dense text has come back empty from well under 20,000 characters.
+
 ### Parallel passes (TCRD-296 gap #67)
 
 

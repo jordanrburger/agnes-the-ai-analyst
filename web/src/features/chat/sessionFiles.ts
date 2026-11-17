@@ -1,7 +1,7 @@
 import { ApiError } from '../../api/errors'
 import { momentText } from '../../patterns/moment'
 import { formatBytes } from '../catalog-common/format'
-import type { DeckRef } from '../../islands/deck-preview/events'
+import type { DeckRef } from '../../deck-preview/events'
 import type { SessionFile } from './api'
 
 export type FileRef = Pick<SessionFile, 'name' | 'path' | 'size_bytes'> &

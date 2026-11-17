@@ -22,6 +22,7 @@ Three layers here, cheapest first:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 from datetime import UTC, datetime
 from pathlib import Path
@@ -135,6 +136,7 @@ def runs_repo(monkeypatch):
 
     repo = FakeRunsRepo()
     monkeypatch.setattr(repositories, "use_pg", lambda: True)
+    monkeypatch.setattr("app.chat.agent_use.using_agent", lambda agent_id: contextlib.nullcontext())
     monkeypatch.setattr(repositories, "agent_runs_repo", lambda: repo)
     monkeypatch.setattr(
         "src.routed_usage.llm_calls_repo",

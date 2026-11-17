@@ -2356,6 +2356,7 @@ class TestFactsExtractionTrigger:
         assert "extraction.facts.enabled" in r.json()["detail"]["message"]
 
     def test_409_when_the_facts_surface_is_off(self, seeded_app, monkeypatch):
+        monkeypatch.setenv("AGNES_GRAPH_ENABLED", "0")
         monkeypatch.setattr(
             "app.instance_config.get_value",
             _config_get_value({"sharepoint": {"enabled": True}, "extraction": {"facts": {"enabled": True}}}),
@@ -2435,7 +2436,10 @@ class TestFactsExtractionTrigger:
         one partition enqueues several jobs, additively reported
         (``jobs``/``partitions_total``) alongside the SAME ``job_id``/
         ``status`` keys (the first partition's) an existing caller reads."""
-        unlimited = {**_ENABLED_FACTS_CONFIG, "extraction": {"facts": {"enabled": True, "max_documents_per_pass": 0}}}
+        unlimited = {
+            **_ENABLED_FACTS_CONFIG,
+            "extraction": {"facts": {"enabled": True, "max_documents_per_pass": 0, "transport": "sync"}},
+        }
         monkeypatch.setattr("app.instance_config.get_value", _config_get_value(unlimited))
         monkeypatch.setattr(
             "connectors.sharepoint.facts_extraction.count_pending_documents", lambda connection_id, **_: 9000
@@ -6121,6 +6125,7 @@ class TestFactsExtractionRefusalNamesTheSwitch:
         assert detail["switch"] == "extraction.facts.enabled"
 
     def test_surface_off_names_facts_enabled(self, seeded_app, monkeypatch):
+        monkeypatch.setenv("AGNES_GRAPH_ENABLED", "0")
         monkeypatch.setattr(
             "app.instance_config.get_value",
             _config_get_value({"sharepoint": {"enabled": True}, "extraction": {"facts": {"enabled": True}}}),

@@ -1092,15 +1092,16 @@ async def answer_session_approval(
     decision = body.decision
     if decision not in APPROVAL_DECISIONS:
         raise HTTPException(status_code=400, detail={"code": "invalid_decision"})
-    try:
-        from app.auth.critical_actions import is_person_credential
+    from app.auth.critical_actions import ANSWER_CARD_HINT, PERSON_REQUIRED, is_agent_credential, is_person_credential
 
+    try:
         result = await manager.deliver_approval_decision(
             session_id,
             request_id,
             decision,
             sender_email=principal.user["email"],
             by_person=is_person_credential(request, principal.user),
+            by_agent=is_agent_credential(request, principal.user),
         )
     except SessionNotFound:
         # Defensive only — neither `deliver_approval_decision` nor
@@ -1116,6 +1117,8 @@ async def answer_session_approval(
         resource=f"session:{session_id}",
         params={"request_id": request_id, "decision": decision, "outcome": result.outcome.value},
     )
+    if result.reason == PERSON_REQUIRED:
+        raise HTTPException(status_code=403, detail={"code": PERSON_REQUIRED, "message": ANSWER_CARD_HINT})
     return _answer_response(result)
 
 

@@ -613,7 +613,7 @@ def _pin_session_time_zone(dbapi_connection, connection_record) -> None:
 
 
 def create_pg_engine(url: str | sa.URL, **kwargs: Any) -> sa.Engine:
-    engine = sa.create_engine(url, **kwargs)
+    engine = sa.create_engine(url, hide_parameters=True, **kwargs)
     sa.event.listen(engine, "connect", _pin_session_time_zone)
     return engine
 

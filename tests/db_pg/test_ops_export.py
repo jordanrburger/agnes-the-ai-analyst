@@ -553,10 +553,10 @@ def test_graph_reads_daily_counts_empty_searches_and_skips_calls_without_a_resul
     users_repo().create_service_account(id="svc1", email="svc1@service.local", name="Svc")
     searches = [
         ("g7", "svc1", "success", '{"result_count": 3}'),
-        ("g1", "u1", "success", '{"result_count": 0}'),
+        ("g1", "u1", None, '{"result_count": 0}'),
         ("g2", "u1", "success", '{"result_count": 0}'),
         ("g3", "u2", "success", '{"result_count": 5}'),
-        ("g4", "u3", "success", '{"result_count": 12}'),
+        ("g4", "u3", None, '{"result_count": 12}'),
         ("g5", "u3", "success", '{"limit": 10}'),
         ("g6", "u3", "error", '{"result_count": 7}'),
     ]
