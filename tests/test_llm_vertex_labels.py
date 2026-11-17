@@ -43,15 +43,24 @@ ALLOWED: dict[tuple[str, str, str], str] = {
 TRACKED = CLIENT_CONSTRUCTORS | RAW_VERTEX_URLS | {GENAI_CLIENT}
 
 
+GENAI_MODULES = {"google.genai", "google.genai.client"}
+
+
+def _dotted(node: ast.AST) -> str | None:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        base = _dotted(node.value)
+        return f"{base}.{node.attr}" if base else None
+    return None
+
+
 def _is_genai_module(node: ast.AST, modules: set[str]) -> bool:
+    if isinstance(node, ast.NamedExpr):
+        return _is_genai_module(node.value, modules)
     if isinstance(node, ast.Name):
         return node.id == "genai" or node.id in modules
-    return (
-        isinstance(node, ast.Attribute)
-        and node.attr == "genai"
-        and isinstance(node.value, ast.Name)
-        and node.value.id == "google"
-    )
+    return _dotted(node) in GENAI_MODULES
 
 
 def _canonical(node: ast.AST, aliases: dict[str, set[str]], modules: set[str]) -> set[str]:
@@ -106,12 +115,12 @@ def _bindings(tree: ast.AST) -> tuple[dict[str, set[str]], set[str]]:
                 bound = alias.asname or alias.name
                 if alias.name in CLIENT_CONSTRUCTORS | RAW_VERTEX_URLS:
                     aliases.setdefault(bound, set()).add(alias.name)
-                elif alias.name == "Client" and (node.module or "").endswith("genai"):
+                elif alias.name == "Client" and (node.module or "") in GENAI_MODULES | {"genai"}:
                     aliases.setdefault(bound, set()).add(GENAI_CLIENT)
-                elif alias.name == "genai" and node.module == "google":
+                elif f"{node.module}.{alias.name}" in GENAI_MODULES:
                     modules.add(bound)
         elif isinstance(node, ast.Import):
-            modules.update(alias.asname for alias in node.names if alias.name == "google.genai" and alias.asname)
+            modules.update(alias.asname for alias in node.names if alias.name in GENAI_MODULES and alias.asname)
     pairs = _assignment_pairs(tree)
     changed = True
     while changed:

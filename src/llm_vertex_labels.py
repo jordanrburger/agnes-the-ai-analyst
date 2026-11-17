@@ -120,12 +120,22 @@ def label_headers(workload: str | None = None) -> dict[str, str]:
     return encode_headers(request_labels(workload))
 
 
+def labels_enabled() -> bool:
+    try:
+        from app.switches import switch_value
+
+        return bool(switch_value(SWITCH))
+    except Exception:
+        logger.warning("vertex request labels switch could not be read; treated as off", exc_info=True)
+        return False
+
+
 def label_request(request: Any) -> None:
-    headers = label_headers()
-    if headers:
-        for name in [name for name in request.headers if is_label_header(name)]:
-            del request.headers[name]
-        request.headers.update(headers)
+    if not labels_enabled():
+        return
+    for name in [name for name in request.headers if is_label_header(name)]:
+        del request.headers[name]
+    request.headers.update(label_headers())
 
 
 async def label_request_async(request: Any) -> None:
