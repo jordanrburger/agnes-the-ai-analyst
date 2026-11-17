@@ -2,7 +2,8 @@
   "apply": [
     "0570_artifact_composed_parts",
     "0571_memory_question_asks",
-    "0572_evidence_kept_reason"
+    "0572_client_identity_hints",
+    "0573_evidence_kept_reason"
   ],
-  "stamp": "0572_evidence_kept_reason"
+  "stamp": "0573_evidence_kept_reason"
 }
