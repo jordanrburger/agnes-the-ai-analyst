@@ -1978,6 +1978,10 @@ _Avoid_: Interval (that counts from activation), cooldown
 The one service app job an Instance Workflow may start, set by an admin and bound to the app's service account at that moment. Revoking it, or a change of the app's service account, stops new runs.
 _Avoid_: Job permission, job binding
 
+**Recipient List**:
+The people a Workflow contacts in one run, returned by the author's own query in an `agnes.recipients` step: each with a key, an email address or a phone number, and a name. A person approves the whole list once per run before anyone is contacted, and a send may address only someone on that approved list. It is not an Audience, which is who may read an Artifact.
+_Avoid_: Mailing list, contact list, distribution list
+
 **Workflow Version**:
 One saved, immutable form of a Workflow's definition, identified by its digest. Saving a version never makes it run; only a Workflow Activation does.
 _Avoid_: Revision, draft, release

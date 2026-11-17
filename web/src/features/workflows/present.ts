@@ -211,6 +211,8 @@ export interface StepDetail {
 
 export interface StepSummary {
   path: string
+  name: string
+  call: string
   kind: StepKind
   text: string
   line: string
@@ -248,6 +250,13 @@ function describe(
       const input = isObj(body.input) ? body.input : {}
       if (call === 'agnes.query')
         return `Runs a read-only data query, ${approvalText(body.approval)}`
+      if (call === 'agnes.recipients') {
+        const most =
+          typeof input.max === 'number'
+            ? ` (at most ${pluralize(input.max, 'person', 'people')} a run)`
+            : ''
+        return `Finds the people to contact with a fixed query${most}; the list is approved once per run, ${approvalText(body.approval)}`
+      }
       if (call === 'agnes.search_collection') {
         const query = clip(describeReferences(str(input.query), loops), 80)
         const top = typeof input.top_k === 'number' ? `, top ${input.top_k}` : ''
@@ -384,6 +393,13 @@ function details(
     if (call === 'agnes.query') {
       const sql = str(input.sql).trim()
       if (sql) out.push({ label: 'Query', text: sql, code: true })
+    } else if (call === 'agnes.recipients') {
+      const sql = str(input.sql).trim()
+      if (sql) out.push({ label: 'Query', text: sql, code: true })
+      const columns = (['key', 'email', 'phone', 'name'] as const)
+        .filter((field) => str(input[field]))
+        .map((field) => `${field} ${str(input[field])}`)
+      if (columns.length > 0) out.push({ label: 'Columns', text: columns.join(', ') })
     } else if (call === 'agnes.search_collection') {
       const collection = resolve(definition, input.collection)
       const query = describeReferences(str(input.query), loops)
@@ -482,6 +498,8 @@ export function summarizeSteps(definition: Definition): StepSummary[] {
         const cases = found.find((detail) => detail.lines)?.lines
         out.push({
           path,
+          name,
+          call: str(body.call) || str(body.action),
           kind,
           text,
           line: cases

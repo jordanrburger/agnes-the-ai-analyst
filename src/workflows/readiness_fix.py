@@ -295,6 +295,7 @@ DEFAULT_REMEDIES: dict[str, Rule] = {
     "budget_redo_unfundable": _designer("lower the budget of the step that is rewritten or raise the workflow budget"),
     "step_budget_exceeds_run": _designer("lower the step budgets or raise the workflow budget"),
     "data_sql_invalid": _designer("correct the SQL"),
+    "recipients_over_ceiling": _designer("lower the step's max to the instance limit"),
     "data_table_access": _designer("query only tables the owner may read"),
     "data_tables_unresolved": _designer("name tables that exist"),
     "binding_collection": _designer("point the binding at a collection the owner may read"),

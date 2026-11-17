@@ -106959,6 +106959,52 @@
         "title": "PreviewNewAccess",
         "type": "object"
       },
+      "PreviewRecipient": {
+        "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "title": "PreviewRecipient",
+        "type": "object"
+      },
       "PreviewRequest": {
         "properties": {
           "content": {
@@ -110957,6 +111003,102 @@
           "name"
         ],
         "title": "RecipeRelatedTable",
+        "type": "object"
+      },
+      "RecipientsPreviewIn": {
+        "properties": {
+          "step": {
+            "description": "The agnes.recipients step to preview.",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Step",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The saved version; omitted, the newest one.",
+            "title": "Version"
+          }
+        },
+        "required": [
+          "step"
+        ],
+        "title": "RecipientsPreviewIn",
+        "type": "object"
+      },
+      "RecipientsPreviewOut": {
+        "properties": {
+          "cap": {
+            "description": "The most it may contact in one run: its max, cut to the instance limit.",
+            "title": "Cap",
+            "type": "integer"
+          },
+          "count": {
+            "description": "How many people the step would contact now.",
+            "title": "Count",
+            "type": "integer"
+          },
+          "over_cap": {
+            "description": "True when a run now would fail before anyone is contacted.",
+            "title": "Over Cap",
+            "type": "boolean"
+          },
+          "recipients": {
+            "description": "The first 100 of them.",
+            "items": {
+              "$ref": "#/components/schemas/PreviewRecipient"
+            },
+            "title": "Recipients",
+            "type": "array"
+          },
+          "skipped": {
+            "description": "Rows left out (no key, no valid address, a duplicate), first 100.",
+            "items": {
+              "$ref": "#/components/schemas/SkippedRow"
+            },
+            "title": "Skipped",
+            "type": "array"
+          },
+          "skipped_count": {
+            "title": "Skipped Count",
+            "type": "integer"
+          },
+          "sources": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "step": {
+            "title": "Step",
+            "type": "string"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "step",
+          "count",
+          "cap",
+          "over_cap",
+          "truncated",
+          "recipients",
+          "skipped",
+          "skipped_count",
+          "sources"
+        ],
+        "title": "RecipientsPreviewOut",
         "type": "object"
       },
       "ReconcileBody": {
@@ -133563,6 +133705,30 @@
           "artifact_id"
         ],
         "title": "SkippedEventOut",
+        "type": "object"
+      },
+      "SkippedRow": {
+        "properties": {
+          "key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "SkippedRow",
         "type": "object"
       },
       "SlackSecretBody": {
@@ -159076,7 +159242,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.46.0"
+    "version": "2026.47.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -293107,6 +293273,81 @@
           }
         },
         "summary": "Get Readiness",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflows/{artifact_id}/recipients-preview": {
+      "post": {
+        "description": "Who a recipients step would contact if it ran now: its query, run read-only with the owner's data access. Nothing is sent. The owner only.",
+        "operationId": "preview_recipients_api_workflows__artifact_id__recipients_preview_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecipientsPreviewIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecipientsPreviewOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Recipients",
         "tags": [
           "workflows"
         ]

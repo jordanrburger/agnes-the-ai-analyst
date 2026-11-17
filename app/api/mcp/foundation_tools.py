@@ -1664,6 +1664,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "artifact_decision_delete",
     "artifact_decision_suggest",
     "workflow_dsl",
+    "workflow_recipients_preview",
     "workflow_validate",
     "workflow_import_bpmn",
     "workflow_list",
@@ -2139,6 +2140,7 @@ DECISION_TOOL_NAMES: frozenset[str] = frozenset(
 WORKFLOW_TOOL_NAMES: frozenset[str] = frozenset(
     {
         "workflow_dsl",
+        "workflow_recipients_preview",
         "workflow_validate",
         "workflow_import_bpmn",
         "workflow_list",
@@ -19644,6 +19646,30 @@ def register_foundation_tools(
         "inputs", "fingerprint", ...}]}``. Mirrors ``GET /api/workflows/dsl`` and ``agnes workflow dsl``.
         """
         return await _artifact_call("get", "/api/workflows/dsl")
+
+    @tool(read_only=True, title="Preview Who A Workflow Would Contact")
+    async def workflow_recipients_preview(artifact_id: str, step: str, version: int | None = None) -> dict:
+        """Preview who an ``agnes.recipients`` step would contact if the workflow ran now. Nothing is sent.
+
+        Runs the step's query read-only with the owner's data access and applies the same rules as a run:
+        addresses are checked and normalised, rows without a key or a valid address and duplicates are
+        skipped, and a list longer than the step's ``max`` (cut to the instance limit) is ``over_cap``.
+        The owner only.
+
+        Args:
+            artifact_id: The workflow's artifact id, share id, or reader link.
+            step:        The name of the ``agnes.recipients`` step.
+            version:     A saved version number; omitted, the newest saved version.
+
+        Returns ``{"step", "count", "cap", "over_cap", "truncated", "recipients": [{"key", "name", "email",
+        "phone"}] (first 100), "skipped": [{"key", "reason"}], "skipped_count", "sources"}``. Mirrors
+        ``POST /api/workflows/{id}/recipients-preview`` and ``agnes workflow recipients``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        body: dict[str, Any] = {"step": step, **({"version": version} if version else {})}
+        return await _artifact_call(
+            "post", f"/api/workflows/{_path_segment(artifact_id)}/recipients-preview", json=body
+        )
 
     @tool(read_only=True, title="Check A Workflow Definition")
     async def workflow_validate(definition: dict[str, Any] | None = None, yaml: str | None = None) -> dict:

@@ -2,6 +2,8 @@ export const RUNS_PAGE = 50
 export const APPROVALS_CAP = 200
 export const TASKS_CAP = 200
 export const LIST_KEY = ['workflows', 'list'] as const
+export const RECIPIENTS_PREVIEW_KEY = (id: string, step: string, version: number | null) =>
+  ['workflows', id, 'recipients-preview', step, version] as const
 export const ALL_OF = (id: string) => ['workflows', id] as const
 export const SHOW_KEY = (id: string) => ['workflows', id, 'show'] as const
 export const VERSION_KEY = (id: string, version: number | null) =>

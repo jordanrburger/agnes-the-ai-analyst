@@ -217,7 +217,10 @@ def fresh_plan(ctx: StepContext) -> EffectPlan:
         "limits": values["limits"],
     }
     content.update(voice_content(values, str(language), agent_name, owner_name))
-    return build_plan(ctx, contract, content=content, destination={"to": number})
+    destination: dict[str, Any] = {"to": number}
+    if destinations[0].source_step:
+        destination["from_data"] = destinations[0].source_step
+    return build_plan(ctx, contract, content=content, destination=destination)
 
 
 def stored_plan(row: Mapping[str, Any]) -> EffectPlan:
@@ -272,7 +275,9 @@ class PhoneCall:
             if not rights.user_is_active(ctx.owner_user_id):
                 return AuthorityVerdict(False, "the workflow's owner is not an active account")
             return AuthorityVerdict(True, credential_subject_user_id=ctx.owner_user_id)
-        return authorize_resources(plan, ctx, connection=None, resources=(str(plan.destination["to"]),))
+        step = plan.destination.get("from_data")
+        resource = f"data:{step}" if step else str(plan.destination["to"])
+        return authorize_resources(plan, ctx, connection=None, resources=(resource,))
 
     def simulate(self, ctx: StepContext, plan: EffectPlan) -> Mapping[str, Any]:
         return {

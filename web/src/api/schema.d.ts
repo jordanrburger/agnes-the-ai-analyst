@@ -24735,6 +24735,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workflows/{artifact_id}/recipients-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["preview_recipients_api_workflows__artifact_id__recipients_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workflows/{artifact_id}/resume": {
         parameters: {
             query?: never;
@@ -41708,6 +41724,12 @@ export interface components {
             total_count: number;
             unchecked_count: number;
         };
+        PreviewRecipient: {
+            email?: string | null;
+            key: string;
+            name?: string | null;
+            phone?: string | null;
+        };
         PreviewRequest: {
             content: string;
             surface: "setup" | "llms_txt";
@@ -42313,6 +42335,21 @@ export interface components {
         RecipeRelatedTable: {
             id: string;
             name: string;
+        };
+        RecipientsPreviewIn: {
+            step: string;
+            version?: number | null;
+        };
+        RecipientsPreviewOut: {
+            cap: number;
+            count: number;
+            over_cap: boolean;
+            recipients: components["schemas"]["PreviewRecipient"][];
+            skipped: components["schemas"]["SkippedRow"][];
+            skipped_count: number;
+            sources: string[];
+            step: string;
+            truncated: boolean;
         };
         ReconcileBody: {
             note?: string | null;
@@ -45799,6 +45836,10 @@ export interface components {
             event_id: string;
             kind?: string | null;
             reported: boolean;
+        };
+        SkippedRow: {
+            key?: string | null;
+            reason: string;
         };
         SlackSecretBody: {
             value: string;
@@ -132240,6 +132281,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkflowReadinessOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_recipients_api_workflows__artifact_id__recipients_preview_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecipientsPreviewIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecipientsPreviewOut"];
                 };
             };
             401: {

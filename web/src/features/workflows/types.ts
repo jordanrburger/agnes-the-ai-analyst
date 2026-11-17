@@ -21,6 +21,7 @@ export type FormReceipt = components['schemas']['FormReceipt']
 export type FormSubmitted = components['schemas']['FormSubmitOut']
 export type WorkflowPause = components['schemas']['WorkflowPauseOut']
 export type WorkflowHandover = components['schemas']['WorkflowHandoverOut']
+export type RecipientsPreview = components['schemas']['RecipientsPreviewOut']
 
 export type WorkflowRun = components['schemas']['RunConsoleOut']
 export type RunsSummary = components['schemas']['RunsSummaryOut']

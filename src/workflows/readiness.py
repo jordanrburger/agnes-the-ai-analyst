@@ -200,6 +200,10 @@ def _describe_pair(pair: dict[str, Any], destination_title: str | None = None) -
         target_value = f"\u201c{destination_title}\u201d ({target_value})"
     lead = _SOURCE_WORDS.get(source["kind"])
     where = _DESTINATION_WORDS.get(destination["kind"])
+    if isinstance(destination.get("value"), str) and destination["value"].startswith("data:") and where is not None:
+        step = destination["value"][len("data:") :]
+        target_value = f"the people step {step} finds (up to its max per run, on a list a person approves each run)"
+        where = (where[0], "Everyone on that list would receive the shared data.")
     if lead is None or where is None:
         return f"{destination['kind']} {target_value} may see {source['kind']} {seen_value}"
     return f"{lead} {seen_value} may be shared {where[0]} {target_value}. {where[1]}"
@@ -737,8 +741,10 @@ def _data_read_checks(run: _Run, report: ReadinessReport, definition: dict[str, 
         return
     tables: dict[str, list[str]] = {}
     for name, contract_name, call_input in view.call_steps(definition):
-        if contract_name != data_sources.QUERY:
+        if contract_name not in data_sources.SQL_CONTRACTS:
             continue
+        if contract_name == data_sources.RECIPIENTS:
+            _recipients_cap_check(run, name, call_input)
         where = f"do.{name}.input.sql"
         sql = call_input.get("sql") if isinstance(call_input, dict) else None
         problem = data_sources.static_sql_problem(sql)
@@ -780,6 +786,21 @@ def _data_read_checks(run: _Run, report: ReadinessReport, definition: dict[str, 
             run.red("binding_collection", f"the owner cannot read collection {collection}", path=path)
     report.pins["tables"] = tables
     report.pins["collections"] = collections
+
+
+def _recipients_cap_check(run: _Run, name: str, call_input: Any) -> None:
+    from src.workflows.actions.recipients import ceiling
+
+    limit = call_input.get("max") if isinstance(call_input, dict) else None
+    allowed = ceiling()
+    if isinstance(limit, int) and not isinstance(limit, bool) and limit > allowed:
+        run.red(
+            "recipients_over_ceiling",
+            f"step {name} may contact up to {limit} people per run, but this instance allows at most {allowed}: "
+            f"set max to {allowed} or less, or ask an admin to raise workflows.recipients_max_per_run",
+            path=f"do.{name}.input.max",
+            subject=name,
+        )
 
 
 def _web_read_checks(run: _Run, report: ReadinessReport, definition: dict[str, Any]) -> None:
