@@ -472,19 +472,20 @@ def llm_provision(
     by the instance's `X-Bootstrap-Token`. Creates no account and no session.
     Writes only `chat.llm` and `ai` provider, Vertex project and region,
     `chat.enabled = true` when `chat_enabled` is sent and the overlay holds no
-    admin's `chat.enabled: false`, and,
+    admin's `chat.enabled: false`, `chat.llm.model`, `ai.model` and
+    `chat.vertex_background_model` only while unset, and,
     when `request_labels` is sent, `ai.vertex.request_labels` and
     `features.vertex_request_labels`, through the server-config save path. An
     identical repeat changes nothing; only the keys whose effective value
     differs are saved."""
     from app.api.admin import ServerConfigUpdateRequest, update_server_config
     from src.audit_helpers import log_safe
-    from src.llm_provision import pending_sections, sections_for
+    from src.llm_provision import plan
     from src.ops_export.provision import bootstrap_token_matches
 
     if not bootstrap_token_matches(request.headers.get("x-bootstrap-token", "")):
         raise HTTPException(status_code=403, detail={"error": "forbidden"})
-    sections, chat_outcome = pending_sections(sections_for(body))
+    sections, outcomes = plan(body)
     if not sections:
         result = LlmProvisionResult(changed=False, restart_required=False)
     else:
@@ -501,7 +502,7 @@ def llm_provision(
             "vertex_project_id": body.vertex.project_id,
             "vertex_region": body.vertex.region,
             "request_label_keys": sorted(body.request_labels or {}),
-            "chat_enabled": chat_outcome,
+            **outcomes,
             "changed": result.changed,
             "restart_required": result.restart_required,
         },

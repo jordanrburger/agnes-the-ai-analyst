@@ -352,9 +352,10 @@ turning `maintainer_ops` off does not stop it.
   /auth/llm/provision`, which points chat and the main AI provider at a Vertex
   project. It writes only `chat.llm` and `ai` provider, Vertex project and
   region, Vertex request labels, the `vertex_request_labels` switch and
-  `chat.enabled = true` (it can turn chat on, never off), through
-  the server-config save with its validation and audit; it cannot set a model,
-  a key, a URL or any other section, and creates no account or session.
+  `chat.enabled = true` (it can turn chat on, never off) and, only while
+  unset, `chat.llm.model`, `ai.model` and `chat.vertex_background_model`, through
+  the server-config save with its validation and audit; it cannot replace a
+  model already set, set a key, a URL or any other section, and creates no account or session.
 - **The organization's control.** Switching `ops_export.enabled` off in
   `/admin/server-config`, or clearing the token (`DELETE
   /api/admin/ops-export/token`, which also writes `enabled: false`), stops the

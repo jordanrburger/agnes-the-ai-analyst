@@ -13,6 +13,9 @@ _RESERVED_LABEL_KEYS = frozenset({"agnes_workload"})
 _MAX_LABELS = 32
 LABELS_SWITCH_KEY = "vertex_request_labels"
 _OVERLAY_ONLY_SECTIONS = frozenset({"chat"})
+_MODEL_ID = re.compile(r"claude-[a-z0-9]+(?:-[a-z0-9]+)*(?:@[a-z0-9]+)?")
+_MAX_MODEL_ID_CHARS = 100
+_FILL_IF_UNSET = ("model", "background_model")
 
 
 class LlmProvisionVertex(BaseModel):
@@ -45,13 +48,27 @@ class LlmProvisionBody(BaseModel):
     vertex: LlmProvisionVertex
     request_labels: dict[str, str] | None = Field(default=None, max_length=_MAX_LABELS)
     chat_enabled: Literal[True] | SkipJsonSchema[None] = None
+    model: str | SkipJsonSchema[None] = Field(default=None, max_length=_MAX_MODEL_ID_CHARS)
+    background_model: str | SkipJsonSchema[None] = Field(default=None, max_length=_MAX_MODEL_ID_CHARS)
 
     @model_validator(mode="before")
     @classmethod
-    def _chat_enabled_only_true(cls, data: Any) -> Any:
-        if isinstance(data, dict) and "chat_enabled" in data and data["chat_enabled"] is not True:
+    def _no_explicit_nulls(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        if "chat_enabled" in data and data["chat_enabled"] is not True:
             raise ValueError("chat_enabled accepts only true; turning chat off is an admin action")
+        for key in _FILL_IF_UNSET:
+            if key in data and not isinstance(data[key], str):
+                raise ValueError(f"{key} must be a Claude model id; leave it out to keep the current model")
         return data
+
+    @field_validator("model", "background_model")
+    @classmethod
+    def _model_id(cls, value: str | None) -> str | None:
+        if value is not None and not _MODEL_ID.fullmatch(value):
+            raise ValueError("a Claude model id such as claude-opus-5-5, optionally with @<version>")
+        return value
 
     @field_validator("request_labels")
     @classmethod
@@ -108,22 +125,52 @@ def _admin_turned_chat_off(overlay: dict[str, Any]) -> bool:
     return coerce_flag_value(chat["enabled"], default=False) is False
 
 
-def pending_sections(sections: dict[str, dict[str, Any]]) -> tuple[dict[str, dict[str, Any]], str]:
+def _unset(config: dict[str, Any], *path: str) -> bool:
+    node: Any = config
+    for key in path:
+        node = node.get(key) if isinstance(node, dict) else None
+    return not (isinstance(node, str) and node.strip())
+
+
+def _fill_if_unset(
+    sections: dict[str, dict[str, Any]], body: LlmProvisionBody, snapshot: dict[str, Any]
+) -> dict[str, str]:
+    outcomes = {key: "not_requested" for key in _FILL_IF_UNSET}
+    if body.model is not None:
+        filled = False
+        if _unset(snapshot, "chat", "llm", "model"):
+            sections["chat"]["llm"]["model"] = body.model
+            filled = True
+        if _unset(snapshot, "ai", "model"):
+            sections["ai"]["model"] = body.model
+            filled = True
+        outcomes["model"] = "applied" if filled else "kept_existing"
+    if body.background_model is not None:
+        if _unset(snapshot, "chat", "vertex_background_model"):
+            sections["chat"]["vertex_background_model"] = body.background_model
+            outcomes["background_model"] = "applied"
+        else:
+            outcomes["background_model"] = "kept_existing"
+    return outcomes
+
+
+def plan(body: LlmProvisionBody) -> tuple[dict[str, dict[str, Any]], dict[str, str]]:
     from app.instance_config import load_instance_config, reset_cache
     from app.instance_overlay import load_raw_overlay
 
     reset_cache()
     snapshot = load_instance_config()
     overlay = load_raw_overlay()
-    chat_requested = sections.get("chat", {}).get("enabled") is True
-    chat_outcome = "not_requested"
-    if chat_requested and _admin_turned_chat_off(overlay):
-        sections = {**sections, "chat": {k: v for k, v in sections["chat"].items() if k != "enabled"}}
-        chat_outcome = "skipped_admin_off"
+    sections = sections_for(body)
+    outcomes = _fill_if_unset(sections, body, snapshot)
+    outcomes["chat_enabled"] = "not_requested"
+    if body.chat_enabled and _admin_turned_chat_off(overlay):
+        del sections["chat"]["enabled"]
+        outcomes["chat_enabled"] = "skipped_admin_off"
     pending = {
         section: _pending(patch, (overlay if section in _OVERLAY_ONLY_SECTIONS else snapshot).get(section))
         for section, patch in sections.items()
     }
-    if chat_outcome == "not_requested" and chat_requested:
-        chat_outcome = "applied" if "enabled" in pending.get("chat", {}) else "already_on"
-    return {section: patch for section, patch in pending.items() if patch}, chat_outcome
+    if body.chat_enabled and outcomes["chat_enabled"] == "not_requested":
+        outcomes["chat_enabled"] = "applied" if "enabled" in pending.get("chat", {}) else "already_on"
+    return {section: patch for section, patch in pending.items() if patch}, outcomes

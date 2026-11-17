@@ -37,6 +37,10 @@ REFUSED = [
     ({**BODY, "chat_enabled": None}, BOOTSTRAP, 422),
     ({**BODY, "chat_enabled": "true"}, BOOTSTRAP, 422),
     ({**BODY, "chat_enabled": 1}, BOOTSTRAP, 422),
+    ({**BODY, "model": "gpt-5"}, BOOTSTRAP, 422),
+    ({**BODY, "model": "Claude-Opus-5-5"}, BOOTSTRAP, 422),
+    ({**BODY, "model": None}, BOOTSTRAP, 422),
+    ({**BODY, "background_model": "claude-" + "a" * 100}, BOOTSTRAP, 422),
 ]
 
 
@@ -47,10 +51,11 @@ def test_refused_calls_change_nothing(client):
     assert get_value("chat", "llm", "vertex", "project_id") is None
     assert get_value("ai", "vertex", "project_id") is None
     assert get_value("chat", "enabled") is None
+    assert get_value("ai", "model") is None
 
 
 def test_provision_is_idempotent_reports_restart_only_for_chat_and_keeps_an_admin_chat_off(client):
-    body = {**BODY, "chat_enabled": True}
+    body = {**BODY, "chat_enabled": True, "model": "claude-opus-5-5", "background_model": "claude-haiku-5-5"}
     first = _post(client, body)
     assert first.status_code == 200, first.text
     assert first.json() == {"changed": True, "restart_required": True}
@@ -60,13 +65,17 @@ def test_provision_is_idempotent_reports_restart_only_for_chat_and_keeps_an_admi
     assert get_value("chat", "llm", "vertex") == {"project_id": "agnes-fleet-vertex", "region": "eu"}
     assert get_value("ai", "provider") == "vertex"
     assert get_value("ai", "vertex", "region") == "eu"
+    assert get_value("chat", "llm", "model") == get_value("ai", "model") == "claude-opus-5-5"
+    assert get_value("chat", "vertex_background_model") == "claude-haiku-5-5"
 
     assert _post(client, body).json() == {"changed": False, "restart_required": False}
 
     admin = {"Authorization": f"Bearer {client['admin_token']}"}
     moved = client["client"].post(
         "/api/admin/server-config",
-        json={"sections": {"ai": {"vertex": {"region": "us"}}, "chat": {"enabled": False}}},
+        json={
+            "sections": {"ai": {"vertex": {"region": "us"}, "model": "claude-sonnet-5-5"}, "chat": {"enabled": False}}
+        },
         headers=admin,
     )
     assert moved.status_code == 200, moved.text
@@ -74,6 +83,7 @@ def test_provision_is_idempotent_reports_restart_only_for_chat_and_keeps_an_admi
     reset_cache()
     assert get_value("chat", "enabled") is False
     assert get_value("ai", "vertex", "region") == "eu"
+    assert get_value("ai", "model") == "claude-sonnet-5-5"
 
 
 @pytest.mark.skipif(
