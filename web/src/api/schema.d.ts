@@ -43404,11 +43404,13 @@ export interface components {
                 [key: string]: unknown;
             } | null;
             definition_version?: number | null;
+            disclosure_not_acknowledged?: string[];
             field_origins?: {
                 [key: string]: components["schemas"]["FieldOriginOut"][];
             };
             initiator_name?: string | null;
             progress: components["schemas"]["ProgressOut"];
+            version_test: boolean;
         };
         RunConsoleOut: {
             activation_id: string;
@@ -47416,6 +47418,7 @@ export interface components {
             } | null;
             replay_run_id?: string | null;
             seed_run_id?: string | null;
+            version?: number | null;
         };
         ThemeRow: {
             cost: number;
@@ -49288,6 +49291,7 @@ export interface components {
             artifact_status?: string | null;
             authority_epoch: number;
             can_manage: boolean;
+            can_test_versions: boolean;
             deputy_view: boolean;
             instance: boolean;
             job_grant?: {
@@ -49349,6 +49353,9 @@ export interface components {
                 [key: string]: unknown;
             } | null;
             digest: string;
+            form_fields?: {
+                [key: string]: unknown;
+            } | null;
             last_activation?: components["schemas"]["LastActivationOut"] | null;
             restored_from?: number | null;
             version_number: number;

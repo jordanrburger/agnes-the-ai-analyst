@@ -2068,7 +2068,7 @@ The check, without a model, that everything an activated Workflow depends on exi
 _Avoid_: Health check, preflight
 
 **Test Run**:
-A Workflow Run of the active Workflow Version that reads for real and sends nothing: every write is simulated, and the run detail shows for each write step what it would have sent and where.
+A Workflow Run that reads for real and sends nothing: every write is simulated, and the run detail shows for each write step what it would have sent and where. It runs the active Workflow Version or any other saved Workflow Version; testing a version activates nothing and confirms none of its disclosures.
 _Avoid_: Dry run, simulation
 
 **Workflow Approval**:

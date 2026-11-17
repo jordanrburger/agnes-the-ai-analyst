@@ -59,6 +59,12 @@ class TestRunStart(RunStart):
         max_length=100,
         description="With replay_run_id: refuse with version_changed if the active activation is another one.",
     )
+    version: int | None = Field(
+        default=None,
+        ge=1,
+        description="A saved version to test instead of the active one. Its readiness check must show no problem "
+        "except the data-sharing acknowledgements. Not combined with from_step, seed_run_id or replay_run_id.",
+    )
 
 
 class RunOut(BaseModel):
@@ -150,6 +156,14 @@ class RunConsoleDetailOut(BaseModel):
         default_factory=dict,
         description="Per call step of this run's own pinned definition: where the workflow takes each input from.",
     )
+    version_test: bool = Field(
+        default=False, description="True for a test run of a saved version that was not active when it started."
+    )
+    disclosure_not_acknowledged: list[str] = Field(
+        default_factory=list,
+        description="For a test run of a version that was not active: the data-sharing sentences an activation "
+        "would ask the owner to acknowledge. Nothing was acknowledged; the run only simulated those writes.",
+    )
 
 
 class RunDetailOut(BaseModel):
@@ -226,7 +240,7 @@ def start_test_run(
     ctx: Any = Depends(_require_manage),
     _enabled: None = Depends(require_workflows_surface),
 ) -> dict:
-    """Start a test run: reads run live, writes are simulated. With from_step and seed_run_id it starts at that step; with replay_run_id it runs the active version over that run's input."""
+    """Start a test run: reads run live, writes are simulated. With from_step and seed_run_id it starts at that step; with replay_run_id it runs the active version over that run's input; with version it tests that saved version."""
     user, pub, _level = ctx
     pub_access.require_person(user)
     request = body or TestRunStart()
@@ -241,6 +255,7 @@ def start_test_run(
             input_value=request.input,
             replay_run_id=request.replay_run_id,
             expected_activation_id=request.expected_activation_id,
+            version_number=request.version,
         )
     except RunRefused as exc:
         raise _refused(exc) from exc
@@ -253,6 +268,7 @@ def start_test_run(
             "from_step": request.from_step,
             "seed_run_id": request.seed_run_id,
             "replay_run_id": request.replay_run_id,
+            "version": request.version,
             "created": run["created"],
         },
     )

@@ -39,6 +39,7 @@ from src.workflows.errors import (
     WorkflowPaused,
 )
 from src.workflows.fence import Fence, LeaseLost
+from src.workflows.locks import activation_runs
 
 logger = logging.getLogger(__name__)
 
@@ -333,7 +334,7 @@ class Coordinator:
                 WORKFLOW_PAUSED,
             )
         if (
-            row["activation_state"] != "active"
+            not activation_runs(row["activation_state"], run.get("mode"))
             or row["activation_epoch"] != row["current_epoch"]
             or run["authority_epoch"] != row["current_epoch"]
         ):

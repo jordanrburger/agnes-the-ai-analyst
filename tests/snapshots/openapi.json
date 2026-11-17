@@ -117645,6 +117645,14 @@
             ],
             "title": "Definition Version"
           },
+          "disclosure_not_acknowledged": {
+            "description": "For a test run of a version that was not active: the data-sharing sentences an activation would ask the owner to acknowledge. Nothing was acknowledged; the run only simulated those writes.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Disclosure Not Acknowledged",
+            "type": "array"
+          },
           "field_origins": {
             "additionalProperties": {
               "items": {
@@ -117669,6 +117677,12 @@
           },
           "progress": {
             "$ref": "#/components/schemas/ProgressOut"
+          },
+          "version_test": {
+            "default": false,
+            "description": "True for a test run of a saved version that was not active when it started.",
+            "title": "Version Test",
+            "type": "boolean"
           }
         },
         "required": [
@@ -143767,6 +143781,19 @@
             ],
             "description": "The saved run whose step outputs seed the test run.",
             "title": "Seed Run Id"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A saved version to test instead of the active one. Its readiness check must show no problem except the data-sharing acknowledgements. Not combined with from_step, seed_run_id or replay_run_id.",
+            "title": "Version"
           }
         },
         "title": "TestRunStart",
@@ -156958,6 +156985,12 @@
             "title": "Can Manage",
             "type": "boolean"
           },
+          "can_test_versions": {
+            "default": false,
+            "description": "True when the caller may start a test run of any saved version, not only the active one.",
+            "title": "Can Test Versions",
+            "type": "boolean"
+          },
           "deputy_view": {
             "default": false,
             "title": "Deputy View",
@@ -157318,6 +157351,19 @@
           "digest": {
             "title": "Digest",
             "type": "string"
+          },
+          "form_fields": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With the definition: the form this version starts from, as the JSON Schema a test run's input is checked against; null when it does not start from a form.",
+            "title": "Form Fields"
           },
           "last_activation": {
             "anyOf": [
@@ -294696,7 +294742,7 @@
     },
     "/api/workflows/{artifact_id}/test-runs": {
       "post": {
-        "description": "Start a test run: reads run live, writes are simulated. With from_step and seed_run_id it starts at that step; with replay_run_id it runs the active version over that run's input.",
+        "description": "Start a test run: reads run live, writes are simulated. With from_step and seed_run_id it starts at that step; with replay_run_id it runs the active version over that run's input; with version it tests that saved version.",
         "operationId": "start_test_run_api_workflows__artifact_id__test_runs_post",
         "parameters": [
           {

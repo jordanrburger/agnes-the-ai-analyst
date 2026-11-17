@@ -382,8 +382,11 @@ def _version_view(
         "last_activation": _last_activation_view(last_activation),
     }
     if with_definition:
+        from src.workflows import form as form_rules
+
         out["definition"] = row["definition"]
         out["yaml"] = to_yaml(row["definition"])
+        out["form_fields"] = form_rules.schema_for(row["definition"])
     return out
 
 

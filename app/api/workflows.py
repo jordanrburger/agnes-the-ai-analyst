@@ -196,6 +196,11 @@ class WorkflowVersionOut(BaseModel):
     last_activation: LastActivationOut | None = None
     definition: dict[str, Any] | None = None
     yaml: str | None = None
+    form_fields: dict[str, Any] | None = Field(
+        default=None,
+        description="With the definition: the form this version starts from, as the JSON Schema a test run's "
+        "input is checked against; null when it does not start from a form.",
+    )
 
 
 class PausedOut(BaseModel):
@@ -221,6 +226,10 @@ class WorkflowShow(BaseModel):
         default=False, description="True when the caller is an active deputy of the workflow's owner."
     )
     can_manage: bool = False
+    can_test_versions: bool = Field(
+        default=False,
+        description="True when the caller may start a test run of any saved version, not only the active one.",
+    )
     versions: list[WorkflowVersionOut]
     versions_next_before: int | None = None
     undo_target: int | None = Field(
@@ -340,6 +349,16 @@ def create_workflow(body: WorkflowCreate, user: Any = Depends(get_current_user),
     return saved
 
 
+def _may_test_versions(user: Any, artifact_id: str) -> bool:
+    from app.auth.session_principal import PRINCIPAL_TYPES
+    from src.repositories import workflows_repo
+    from src.workflows.engine import runs as engine_runs
+
+    if isinstance(user, PRINCIPAL_TYPES):
+        return False
+    return engine_runs.may_test_versions(user, workflows_repo().get(artifact_id), human_id(user))
+
+
 @router.get("/{artifact_id}", response_model=WorkflowShow)
 def show_workflow(
     version: int | None = Query(default=None, ge=1, description="A version number; the latest when omitted."),
@@ -369,6 +388,9 @@ def show_workflow(
         "active_activation_id": active["id"] if active else None,
         "needs_reactivation": active_epoch is not None and active_epoch != shown["authority_epoch"],
         "can_manage": level is not None and pub_access.at_least(level, "manage"),
+        "can_test_versions": level is not None
+        and pub_access.at_least(level, "manage")
+        and _may_test_versions(user, pub["id"]),
         "undo_target": workflows.undo_target(pub["id"]) if level is not None else None,
         "viewer_is_deputy": level is None
         or (

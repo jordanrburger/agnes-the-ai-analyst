@@ -17,6 +17,7 @@ import { workflowsApi } from './api'
 import { workflowError } from './errors'
 import { VERSION_KEY } from './keys'
 import type { WorkflowShow, WorkflowVersion } from './types'
+import { useVersionTest } from './useVersionTest'
 
 function versionLabel(version: WorkflowVersion, active: number | null | undefined): string {
   return `Version ${version.version_number}${version.version_number === active ? ' (active)' : ''}`
@@ -91,6 +92,7 @@ export function DefinitionTab({
     })
   }, [show.versions, extra])
   const shown = picked ?? latestNumber
+  const versionTest = useVersionTest(client, show)
   const current = useVersionYaml(api, show, shown)
   const base = useVersionYaml(api, show, compare)
 
@@ -194,6 +196,16 @@ export function DefinitionTab({
                 disabledReason: 'This is the version shown.',
                 onSelect: () => setCompare(v.version_number),
               },
+              ...(show.can_test_versions
+                ? [
+                    {
+                      label: 'Test this version',
+                      disabled: versionTest.isPending,
+                      disabledReason: 'A test run is starting.',
+                      onSelect: () => versionTest.mutate(v.version_number),
+                    },
+                  ]
+                : []),
               ...(onActivate
                 ? [
                     {

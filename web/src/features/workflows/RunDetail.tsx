@@ -516,6 +516,8 @@ export function RunDetail({
       }`
     : undefined
   const blockedChecks = detail.console?.blocked_checks ?? []
+  const versionTest = detail.console?.version_test === true
+  const notAcknowledged = detail.console?.disclosure_not_acknowledged ?? []
   const items: CollapsibleListItem[] = steps.map((step) => {
     const mark = stepMark(step)
     return {
@@ -619,6 +621,19 @@ export function RunDetail({
         />
       </SectionCard>
       {detail.console && <RunConsoleView data={detail.console} run={run} />}
+      {versionTest && notAcknowledged.length > 0 && (
+        <SectionCard
+          id="workflow-run-disclosure"
+          title="Where data would go"
+          description={`${usedVersion != null ? `Version ${usedVersion}` : 'This version'} was not active, so nobody confirmed these yet. This test only simulated the writes; activating the version asks the owner to confirm each one.`}
+        >
+          <ul className="tw:m-0 tw:pl-5 tw:text-sm">
+            {notAcknowledged.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        </SectionCard>
+      )}
       {run.mode === 'test' && (
         <SectionCard
           id="workflow-run-paths"
@@ -631,8 +646,9 @@ export function RunDetail({
       <SectionCard id="workflow-run-steps" title="Steps">
         {ownerCanRerun && !sameActivation && (
           <Note tone="neutral" heading="Running from a step is not offered here">
-            This run was made before the workflow was activated again. Open a newer run to start
-            from one of its steps.
+            {versionTest
+              ? 'This test ran a version that was not active. Start a new test of that version to run it again.'
+              : 'This run was made before the workflow was activated again. Open a newer run to start from one of its steps.'}
           </Note>
         )}
         {items.length === 0 ? (
