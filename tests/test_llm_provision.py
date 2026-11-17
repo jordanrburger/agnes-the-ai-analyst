@@ -49,7 +49,7 @@ def test_refused_calls_change_nothing(client):
     assert get_value("chat", "enabled") is None
 
 
-def test_provision_is_idempotent_and_reports_restart_only_for_chat(client):
+def test_provision_is_idempotent_reports_restart_only_for_chat_and_keeps_an_admin_chat_off(client):
     body = {**BODY, "chat_enabled": True}
     first = _post(client, body)
     assert first.status_code == 200, first.text
@@ -65,10 +65,15 @@ def test_provision_is_idempotent_and_reports_restart_only_for_chat(client):
 
     admin = {"Authorization": f"Bearer {client['admin_token']}"}
     moved = client["client"].post(
-        "/api/admin/server-config", json={"sections": {"ai": {"vertex": {"region": "us"}}}}, headers=admin
+        "/api/admin/server-config",
+        json={"sections": {"ai": {"vertex": {"region": "us"}}, "chat": {"enabled": False}}},
+        headers=admin,
     )
     assert moved.status_code == 200, moved.text
     assert _post(client, body).json() == {"changed": True, "restart_required": False}
+    reset_cache()
+    assert get_value("chat", "enabled") is False
+    assert get_value("ai", "vertex", "region") == "eu"
 
 
 @pytest.mark.skipif(

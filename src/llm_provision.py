@@ -4,6 +4,7 @@ import re
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic.json_schema import SkipJsonSchema
 
 _PROJECT_ID = re.compile(r"[a-z][a-z0-9-]{4,28}[a-z0-9]")
 _LABEL_KEY = re.compile(r"[a-z][a-z0-9_-]{0,62}")
@@ -43,7 +44,7 @@ class LlmProvisionBody(BaseModel):
     provider: Literal["vertex"]
     vertex: LlmProvisionVertex
     request_labels: dict[str, str] | None = Field(default=None, max_length=_MAX_LABELS)
-    chat_enabled: bool | None = None
+    chat_enabled: Literal[True] | SkipJsonSchema[None] = None
 
     @model_validator(mode="before")
     @classmethod
@@ -98,15 +99,31 @@ def _pending(patch: dict[str, Any], current: Any) -> dict[str, Any]:
     return out
 
 
-def pending_sections(sections: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+def _admin_turned_chat_off(overlay: dict[str, Any]) -> bool:
+    from app.instance_config import coerce_flag_value
+
+    chat = overlay.get("chat")
+    if not isinstance(chat, dict) or chat.get("enabled") is None:
+        return False
+    return coerce_flag_value(chat["enabled"], default=False) is False
+
+
+def pending_sections(sections: dict[str, dict[str, Any]]) -> tuple[dict[str, dict[str, Any]], str]:
     from app.instance_config import load_instance_config, reset_cache
     from app.instance_overlay import load_raw_overlay
 
     reset_cache()
     snapshot = load_instance_config()
     overlay = load_raw_overlay()
+    chat_requested = sections.get("chat", {}).get("enabled") is True
+    chat_outcome = "not_requested"
+    if chat_requested and _admin_turned_chat_off(overlay):
+        sections = {**sections, "chat": {k: v for k, v in sections["chat"].items() if k != "enabled"}}
+        chat_outcome = "skipped_admin_off"
     pending = {
         section: _pending(patch, (overlay if section in _OVERLAY_ONLY_SECTIONS else snapshot).get(section))
         for section, patch in sections.items()
     }
-    return {section: patch for section, patch in pending.items() if patch}
+    if chat_outcome == "not_requested" and chat_requested:
+        chat_outcome = "applied" if "enabled" in pending.get("chat", {}) else "already_on"
+    return {section: patch for section, patch in pending.items() if patch}, chat_outcome
