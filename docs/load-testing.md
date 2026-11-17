@@ -313,7 +313,7 @@ underscores); the command line wins.
   the payload sequence) but lands as new sessions (the server keeps an already-stored
   event key and skips the insert and the projection work, so reused ids would make
   a repeat cheaper than the first run). The exit code is `3` when the run is not a
-  measurement (any `4xx` other than `429`, a connect error or connect timeout, no
+  measurement (any `3xx`, any `4xx` other than `429`, a connect error or connect timeout, no
   HTTP answer at all, which includes a run that sent nothing or whose every attempt
   timed out, or a client-side error such as a bad token); otherwise read timeouts
   stay `timeout` and are a saturation result. Otherwise it is `2` when a step's share

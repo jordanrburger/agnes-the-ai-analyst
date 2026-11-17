@@ -1523,7 +1523,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             status
             for step in steps
             for status in recorder.step(step.index).statuses
-            if status.isdigit() and 400 <= int(status) < 500 and int(status) != 429
+            if status.isdigit() and (300 <= int(status) < 400 or (400 <= int(status) < 500 and int(status) != 429))
         }
     )
     answered = sum(n for step in steps for status, n in recorder.step(step.index).statuses.items() if status.isdigit())
@@ -1531,7 +1531,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     if load.client_errors or load.connect_errors or rejected or unreachable:
         print(
             f"[fail] the run is not a measurement: {load.client_errors} client error(s), "
-            f"{load.connect_errors} connect error(s), 4xx other than 429: {rejected or 'none'}"
+            f"{load.connect_errors} connect error(s), 3xx or 4xx other than 429: {rejected or 'none'}"
             f"{', no HTTP answer at all' if unreachable else ''} — check the URL, tokens and payload settings",
             file=sys.stderr,
         )
