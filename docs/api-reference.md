@@ -5964,7 +5964,8 @@ holds every word, ignoring case and accents; `#42` or `42` also matches report 4
 `limit` (default 100, at most 500) and `cursor` (the previous page's
 `next_cursor`, null when no older move matches). `moves` are newest first, each
 the panel's move fields (`move`, `from_name`, `to_name`, `to_kind`, `reason`,
-`actor`, `actor_source`, `from_support`, `created_at`) plus `id`, `report_id`,
+`actor`, `actor_email`, `actor_source`, `from_support`, `created_at`; `actor`
+is a user's name, or their email when they have none) plus `id`, `report_id`,
 `number`, `title`, `from_id` and `to_id`; `total` counts the moves the filters
 match. `responders` and `total` come on the first page only (empty and null
 with a `cursor`). `responders` ignores the `responder`, `move` and `q` filters: each live
@@ -5979,7 +5980,9 @@ admin issue triage-history`; MCP `admin_issue_triage_history`.
 
 `GET /api/issues/assigned` (a member of a responder group) lists the reports
 assigned to the caller's responder groups, as `/api/issues/mine` does the
-caller's own; `403 not_a_responder` for anyone in none. `POST
+caller's own; `403 not_a_responder` for anyone in none. Its rows, those of
+`GET /api/admin/issues` and a report a responder or admin opens carry
+`created_by_name`, the reporter's account name when it has one. `POST
 /api/issues/{issue_id}/resolve` resolves one of them with the admin Resolve's
 rules and `{resolution_note?, version}` (`409 changed_meanwhile` for a stale
 `version`), `POST /api/issues/{issue_id}/awaiting-reporter` marks it waiting on its

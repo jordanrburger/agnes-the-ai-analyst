@@ -75781,6 +75781,18 @@
             ],
             "title": "Created By Email"
           },
+          "created_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The reporter's name on their account, when it has one; `created_by_email` otherwise.",
+            "title": "Created By Name"
+          },
           "duplicate_of": {
             "anyOf": [
               {
@@ -77163,7 +77175,20 @@
                 "type": "null"
               }
             ],
+            "description": "Who made the move: an Agnes user's name, or their email when they have none.",
             "title": "Actor"
+          },
+          "actor_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The email of the Agnes user in `actor`.",
+            "title": "Actor Email"
           },
           "actor_source": {
             "anyOf": [
@@ -77409,6 +77434,18 @@
               }
             ],
             "title": "Created By Email"
+          },
+          "created_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The reporter's name on their account, when it has one; `created_by_email` otherwise.",
+            "title": "Created By Name"
           },
           "external_attempts": {
             "title": "External Attempts",
@@ -115465,7 +115502,20 @@
                 "type": "null"
               }
             ],
+            "description": "Who made the move: an Agnes user's name, or their email when they have none.",
             "title": "Actor"
+          },
+          "actor_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The email of the Agnes user in `actor`.",
+            "title": "Actor Email"
           },
           "actor_source": {
             "anyOf": [

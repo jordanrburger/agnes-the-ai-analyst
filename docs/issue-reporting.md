@@ -3,19 +3,34 @@
 Lets any signed-in user report a problem — a bug, a wrong answer, something
 missing, or a question — from wherever they are in Agnes, with the context a
 tracker needs (page, session, version, recent client errors, an optional
-screenshot) attached automatically instead of re-typed into a Slack thread.
-
-This is step 1 of a three-step effort — file, store, look up your own
-reports, and mirror a summary to an operator's chat channel — plus the
-`/me/issues` and `/admin/issues` web pages pulled forward from step 3. Later
-steps add a support agent that tries to help first, and status/comments
-flowing back from an external tracker. See "What comes next" below.
+screenshot) attached automatically instead of re-typed into a chat thread.
+Each capability on top of filing has its own switch, listed under
+[Switches](#switches).
 
 **Requires the Postgres app-state backend.** Issue reports are stored in a
 Postgres-only table pair (`issue_reports`, `issue_comments` — the A3
 PG-first ratchet described in [`migrations.md`](migrations.md)). On a
 DuckDB-backed instance the "Report a problem" button and menu item do not
 render at all — there is no button that would answer a 501.
+
+## Switches
+
+Each is off by default.
+
+| Switch | Needs first | Section |
+| --- | --- | --- |
+| `issue_reports_enabled` | Postgres app-state | [What it does](#what-it-does) |
+| `issue_triage` | A rubric, turned on | [Triage](#triage-who-answers-a-report) |
+| `issue_responders` | `issue_triage` | [Responder queues](#responder-queues-who-works-a-report) |
+| `issue_withdraw`, `issue_relink`, `issue_responder_reply_items` | `issue_responders` | [Responder queues](#responder-queues-who-works-a-report) |
+| `issue_awaiting_reporter` | Nothing for admins; `issue_responders` for responders | [Waiting on the reporter](#waiting-on-the-reporter) |
+| `issue_participants` | Nothing | [Participants](#participants-people-besides-the-reporter) |
+| `issue_duplicates` | `issue_responders`, `issue_participants` | [Duplicates](#duplicates-the-same-problem-reported-twice) |
+| `issue_connectors` | Nothing | [Issue connectors](#issue-connectors) |
+| `issue_answer_first` | `issue_connectors`, `issue_triage` | [Automated answers](#automated-answers) |
+| `admin_queue_skips_linked_reports`, `issue_reply_follow_up` | A support tracker | [Looking up your own reports](#looking-up-your-own-reports) |
+| `support_pull_inbound` | A support tracker | [Pull](#when-the-support-tracker-cannot-reach-the-instance-pull) |
+| `session_analysis.failure_issues.enabled` | Session analysis | [Recurring failures](session-analysis.md#recurring-failures-become-issues) |
 
 ## What it does
 
@@ -1349,16 +1364,10 @@ report is filed so a down channel never blocks or loses a report. Leave
 
 ## What comes next
 
-Named here so nobody accidentally re-designs them as part of step 1:
-
-- **Step 2** — a `support` agent profile, opened from the dialog with the
-  captured context already loaded, that tries to help before a human has
-  to; the dialog grows an "Ask the support agent first" path.
-- **Step 3** — the `/me/issues` and `/admin/issues` web pages shipped early
-  (above); still open: an unread badge, comments and status flowing back
-  from an external tracker (e.g. Linear or Jira) via webhook, and the
-  existing `semantic_feedback` ("that answer looked wrong") mechanism
-  folded in as `kind='wrong_answer'` with its old routes kept as aliases.
+- An "Ask the support agent first" path in the dialog.
+- An unread badge on `/me/issues`.
+- Metric feedback (`semantic_feedback`) folded into issue reports, with its
+  routes kept as aliases.
 
 ## See also
 
