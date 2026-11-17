@@ -377,6 +377,47 @@ def test_complete_parts_whose_bundle_lists_an_external_font_publish_a_new_versio
     assert page.count('href="/_static/fonts/fonts.css"') == 1
 
 
+def test_a_repeated_bundled_font_link_is_kept_so_the_page_and_its_import_do_not_change(
+    state_backend, seeded_app_both, monkeypatch, store
+):
+    import hashlib
+    import json
+
+    from src.artifacts import composed as model
+    from src.artifacts.composed_publish import ComposedArtifacts, part_key
+
+    _pg(state_backend)
+    _switch(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    parts = _bundled_parts()
+    parts["design"]["bundle"]["fonts"] = [{"href": "/_static/fonts/fonts.css"}] * 2
+    made = c.post("/api/artifacts", json={"title": "Plan", "parts": parts}, headers=tok)
+    assert made.status_code == 201, made.text
+    aid = made.json()["id"]
+    assert _page(aid, 1).count('href="/_static/fonts/fonts.css"') == 2
+    blobs = {
+        (f"data-{row['name']}" if row["role"] == "data" else row["role"]): store.objects[part_key(aid, row["sha256"])]
+        for row in _sql_rows(aid)
+    }
+    page = _service().repo.get_version(aid, 1)
+    composed = ComposedArtifacts(_service())
+    assert composed._imported_build(blobs, page["html_sha256"], page["title"]) is not None
+
+    design = json.loads(blobs["design"].decode("utf-8"))
+    design["bundle"]["fonts"] = [{"href": "/_static/fonts/fonts.css"}] * 3
+    stored = model.Parts(
+        design=design,
+        behaviour=blobs["behaviour"].decode("utf-8"),
+        content=blobs["content"].decode("utf-8"),
+        data={label[len("data-") :]: json.loads(raw) for label, raw in blobs.items() if label.startswith("data-")},
+    )
+    resolved = model.resolve_design(design, _service().design_systems, _service().store)
+    legacy_sha = hashlib.sha256(model.compile_html(stored, page["title"], resolved).encode("utf-8")).hexdigest()
+    legacy = {**blobs, "design": json.dumps(design).encode("utf-8")}
+
+    assert composed._imported_build(legacy, legacy_sha, page["title"]) is not None
+
+
 def _sql_rows(aid: str) -> list[dict]:
     from tests.db_pg.test_artifact_import_pg import _sql
 

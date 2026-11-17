@@ -1,7 +1,7 @@
 """Design-system bundle validation.
 
 A design system's *bundle* -- DTCG token document, role aliases, component
-library, chart/diagram library choice and bundled font stylesheet -- is validated
+library, chart/diagram library choice and Google Fonts links -- is validated
 and normalised in one pass by :func:`validate_bundle`. Every rule below is
 one branch of the spec's *Bundle* section; fatal findings are collected per
 section rather than raised one at a time, so a caller sees everything wrong
@@ -417,7 +417,7 @@ def validate_bundle(raw: Any, *, limits: DesignLimits) -> tuple[dict, list[dict[
         href = item.get("href") if isinstance(item, dict) else None
         if href != BUNDLED_FONTS_HREF:
             findings.append(_f(f"/bundle/fonts/{i}/href", EXTERNAL_FONT_MESSAGE))
-    out["fonts"] = [{"href": BUNDLED_FONTS_HREF}] if fonts else []
+    out["fonts"] = [{"href": BUNDLED_FONTS_HREF} for _ in fonts]
 
     if findings:
         raise BundleError(findings)
