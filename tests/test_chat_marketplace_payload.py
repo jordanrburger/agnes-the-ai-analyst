@@ -707,6 +707,7 @@ def test_store_bundle_and_root_skill_shapes_are_shadowed_in_the_installed_tree(
     assert not (dest / "plugins" / "ai-kit-rootskill" / "SKILL.md").exists()
 
 
+
 def test_both_delivery_modes_agree_on_every_shape(db_conn, tmp_path):
     plugins = _foreign_shape_plugins(tmp_path)
     dest = tmp_path / "tree"

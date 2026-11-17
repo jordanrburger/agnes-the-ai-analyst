@@ -173,6 +173,33 @@ describe('ImportWizard', () => {
     expect(second?.body?.columns).toEqual({ Login: 'email', 'Cost centre': null })
   })
 
+  it('says a missing source at its field and takes the source a JSON file names', async () => {
+    guards = []
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ImportWizard open onOpenChange={() => {}} />
+      </QueryClientProvider>,
+    )
+    const user = userEvent.setup()
+    const field = document.getElementById('dir-import-source') as HTMLInputElement
+    const input = document.getElementById('dir-import-file') as HTMLInputElement
+    await user.upload(
+      input,
+      new File(['Email\neve@example.com\n'], 'people.csv', { type: 'text/csv' }),
+    )
+    await user.click(screen.getByRole('button', { name: 'Read the file' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Name the source/)
+    expect(screen.getAllByText(/Name the source/)).toHaveLength(1)
+    expect(calls).toHaveLength(0)
+
+    const json = JSON.stringify({ source: 'crm', rows: [{ email: 'eve@example.com' }] })
+    await user.upload(input, new File([json], 'people.json', { type: 'application/json' }))
+    await waitFor(() => expect(field.value).toBe('crm'))
+    expect(screen.queryByText(/Name the source/)).toBeNull()
+  })
+
   it('shows the revert plan for review, says later imports are discarded and applies only on the button', async () => {
     guards = []
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })

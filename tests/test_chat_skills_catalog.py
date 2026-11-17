@@ -201,6 +201,34 @@ class TestListMarketplaceSkills:
         out = list_marketplace_skills(db_conn, {"id": "u1"})
         assert out == [{"name": "my-skill", "description": "Does a thing.", "source": "marketplace"}]
 
+    def test_copilot_loads_the_duplicate_skill_the_menu_offers(self, db_conn, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        from app.chat.copilot_runtime import _marketplace_skill_roots
+        from app.chat.marketplace_payload import export_marketplace_tree
+        from app.chat.skills_catalog import DELIVERY_SKILLS
+        from app.utils import get_marketplaces_dir
+
+        _register_marketplace(
+            db_conn, id="mkt", plugins=[{"name": "a-reports", "version": "1.0"}, {"name": "z-reports", "version": "1.0"}]
+        )
+        _make_user(db_conn, user_id="u1", email="u1@x")
+        for plugin in ("a-reports", "z-reports"):
+            _grant_and_subscribe(db_conn, user_id="u1", marketplace="mkt", plugin=plugin)
+            _write_skill_md(
+                get_marketplaces_dir() / "mkt" / "plugins" / plugin / "skills" / "monthly-report" / "SKILL.md",
+                name="monthly-report",
+                description=f"from {plugin}",
+            )
+        workdir = tmp_path / "work"
+
+        menu = list_marketplace_skills(db_conn, {"id": "u1"}, delivery=DELIVERY_SKILLS)
+        export_marketplace_tree(db_conn, {"id": "u1"}, workdir / ".claude" / "agnes-marketplace", skills_only=True)
+        roots = _marketplace_skill_roots(workdir)
+
+        assert [s["name"] for s in menu] == ["monthly-report"]
+        assert len(roots) == 1
+        assert f"description: {menu[0]['description']}\n" in (roots[0] / "SKILL.md").read_text(encoding="utf-8")
+
     def test_root_level_skill_md_convention(self, db_conn, tmp_path, monkeypatch):
         """Single-skill plugins (e.g. the built-in marketplace) ship SKILL.md
         directly at the plugin root, not under skills/<name>/."""
@@ -479,6 +507,11 @@ class TestMarketplaceDelivery:
 
         assert marketplace_delivery(_Cfg(True, "kai-agent")) == DELIVERY_PROJECT
 
+    def test_the_copilot_harness_gets_plugin_skills_only(self):
+        from app.chat.skills_catalog import DELIVERY_SKILLS, marketplace_delivery
+
+        assert marketplace_delivery(_Cfg(True, "docker", "copilot")) == DELIVERY_SKILLS
+
 
 class TestMenuNeverOffersAnUndeliveredSkill:
     def test_delivery_none_omits_the_marketplace_source(self, db_conn, tmp_path, monkeypatch):
@@ -524,6 +557,27 @@ class TestMenuNeverOffersAnUndeliveredSkill:
         out = merged_skills(tmp_path / "empty", db_conn, {"id": "u1"}, delivery=DELIVERY_PROJECT)
 
         assert [s["name"] for s in out] == ["keboola-cli"]
+
+    def test_delivery_skills_offers_only_what_copilot_loads(self, db_conn, tmp_path, monkeypatch):
+        from app.chat.skills_catalog import DELIVERY_SKILLS
+
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        _register_marketplace(db_conn, id="mkt", plugins=[{"name": "p1", "version": "1.0"}])
+        _make_user(db_conn, user_id="u1", email="u1@x")
+        _grant_and_subscribe(db_conn, user_id="u1", marketplace="mkt", plugin="p1")
+
+        from app.utils import get_marketplaces_dir
+
+        plugin_dir = get_marketplaces_dir() / "mkt" / "plugins" / "p1"
+        _write_skill_md(plugin_dir / "skills" / "keboola-cli" / "SKILL.md", name="keboola-cli")
+        (plugin_dir / "skills" / "bare").mkdir(parents=True)
+        (plugin_dir / "skills" / "bare" / "SKILL.md").write_text("No frontmatter here.\n")
+        _write_command_md(plugin_dir / "commands" / "kbl-ship.md", description="Ship it.")
+
+        out = merged_skills(tmp_path / "empty", db_conn, {"id": "u1"}, delivery=DELIVERY_SKILLS)
+
+        assert [s["name"] for s in out] == ["keboola-cli"]
+        assert merged_commands(db_conn, {"id": "u1"}, delivery=DELIVERY_SKILLS) == []
 
 
 class TestSkillNamesStayBare:
