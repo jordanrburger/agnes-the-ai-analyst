@@ -44,26 +44,26 @@ TRACKED = CLIENT_CONSTRUCTORS | RAW_VERTEX_URLS | {GENAI_CLIENT}
 
 
 GENAI_MODULES = {"google.genai", "google.genai.client"}
+GOOGLE_ROOT = "google"
 
 
-def _dotted(node: ast.AST) -> str | None:
-    if isinstance(node, ast.Name):
-        return node.id
-    if isinstance(node, ast.Attribute):
-        base = _dotted(node.value)
-        return f"{base}.{node.attr}" if base else None
-    return None
-
-
-def _is_genai_module(node: ast.AST, modules: set[str]) -> bool:
+def _module_paths(node: ast.AST, modules: dict[str, set[str]]) -> set[str]:
     if isinstance(node, ast.NamedExpr):
-        return _is_genai_module(node.value, modules)
+        return _module_paths(node.value, modules)
     if isinstance(node, ast.Name):
-        return node.id == "genai" or node.id in modules
-    return _dotted(node) in GENAI_MODULES
+        if node.id in modules:
+            return modules[node.id]
+        return {"google.genai"} if node.id == "genai" else {node.id}
+    if isinstance(node, ast.Attribute):
+        return {f"{base}.{node.attr}" for base in _module_paths(node.value, modules)}
+    return set()
 
 
-def _canonical(node: ast.AST, aliases: dict[str, set[str]], modules: set[str]) -> set[str]:
+def _is_genai_module(node: ast.AST, modules: dict[str, set[str]]) -> bool:
+    return bool(_module_paths(node, modules) & GENAI_MODULES)
+
+
+def _canonical(node: ast.AST, aliases: dict[str, set[str]], modules: dict[str, set[str]]) -> set[str]:
     if isinstance(node, ast.Name):
         return aliases.get(node.id, set()) | ({node.id} & TRACKED)
     if isinstance(node, ast.Attribute):
@@ -106,28 +106,37 @@ def _assignment_pairs(tree: ast.AST) -> list[tuple[str, ast.AST]]:
     return pairs
 
 
-def _bindings(tree: ast.AST) -> tuple[dict[str, set[str]], set[str]]:
+def _google_paths(paths: set[str]) -> set[str]:
+    return {path for path in paths if path == GOOGLE_ROOT or path.startswith(f"{GOOGLE_ROOT}.")}
+
+
+def _bindings(tree: ast.AST) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
     aliases: dict[str, set[str]] = {}
-    modules: set[str] = set()
+    modules: dict[str, set[str]] = {}
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom):
             for alias in node.names:
                 bound = alias.asname or alias.name
+                qualified = f"{node.module}.{alias.name}"
                 if alias.name in CLIENT_CONSTRUCTORS | RAW_VERTEX_URLS:
                     aliases.setdefault(bound, set()).add(alias.name)
                 elif alias.name == "Client" and (node.module or "") in GENAI_MODULES | {"genai"}:
                     aliases.setdefault(bound, set()).add(GENAI_CLIENT)
-                elif f"{node.module}.{alias.name}" in GENAI_MODULES:
-                    modules.add(bound)
+                elif _google_paths({qualified}):
+                    modules.setdefault(bound, set()).add(qualified)
         elif isinstance(node, ast.Import):
-            modules.update(alias.asname for alias in node.names if alias.name in GENAI_MODULES and alias.asname)
+            for alias in node.names:
+                if _google_paths({alias.name}):
+                    bound = alias.asname or alias.name.split(".", 1)[0]
+                    modules.setdefault(bound, set()).add(alias.name if alias.asname else bound)
     pairs = _assignment_pairs(tree)
     changed = True
     while changed:
         changed = False
         for target, value in pairs:
-            if target not in modules and _is_genai_module(value, modules):
-                modules.add(target)
+            paths = _google_paths(_module_paths(value, modules)) - modules.get(target, set())
+            if paths:
+                modules.setdefault(target, set()).update(paths)
                 changed = True
             new = _canonical(value, aliases, modules) - aliases.get(target, set())
             if new:
@@ -137,7 +146,7 @@ def _bindings(tree: ast.AST) -> tuple[dict[str, set[str]], set[str]]:
 
 
 class _VertexSites(ast.NodeVisitor):
-    def __init__(self, docstrings: set[int], aliases: dict[str, set[str]], modules: set[str]) -> None:
+    def __init__(self, docstrings: set[int], aliases: dict[str, set[str]], modules: dict[str, set[str]]) -> None:
         self.docstrings = docstrings
         self.aliases = aliases
         self.modules = modules

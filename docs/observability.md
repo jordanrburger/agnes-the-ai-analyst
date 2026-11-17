@@ -1108,8 +1108,9 @@ per enclosing function, a reference to or import of `AnthropicVertex` /
 `AsyncAnthropicVertex` (import, module and assignment aliases or a
 `getattr` by name included), a Vertex
 URL helper, a string literal holding a Vertex API host, and a
-`vertexai=` / `enterprise=` client, and any `genai.Client` construction
-(the SDK can switch one to Vertex from its environment). It is a syntactic
+`vertexai=` / `enterprise=` client, and any `google.genai` / `google.genai.client`
+`Client` construction, however the module is aliased (the SDK can switch one
+to Vertex from its environment). It is a syntactic
 ratchet: a host assembled from
 fragments at runtime is outside it; a new Claude client is built with
 `connectors.llm.vertex_provider.create_vertex_client` or
