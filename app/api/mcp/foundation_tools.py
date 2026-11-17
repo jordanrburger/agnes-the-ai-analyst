@@ -2319,6 +2319,13 @@ PEOPLE_TOOL_NAMES = frozenset(
         "admin_directory_corrections",
         "admin_directory_correction_decide",
         "admin_directory_orphans",
+        "admin_directory_person_get",
+        "admin_directory_unmatched",
+        "admin_directory_link",
+        "admin_directory_unlink",
+        "admin_directory_alias_add",
+        "admin_directory_alias_remove",
+        "admin_directory_departed",
     }
 )
 DIRECTORY_TOOL_NAMES = frozenset(
@@ -2327,14 +2334,7 @@ DIRECTORY_TOOL_NAMES = frozenset(
         "directory_unit",
         "admin_directory_person_set",
         "admin_directory_person_release",
-        "admin_directory_person_get",
         "admin_directory_differences",
-        "admin_directory_unmatched",
-        "admin_directory_link",
-        "admin_directory_unlink",
-        "admin_directory_alias_add",
-        "admin_directory_alias_remove",
-        "admin_directory_departed",
         "admin_directory_source_rank",
         "admin_directory_source_update",
         "admin_directory_import_plan",
