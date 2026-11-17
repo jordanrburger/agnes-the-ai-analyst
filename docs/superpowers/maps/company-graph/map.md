@@ -56,9 +56,9 @@ each artifact publishes its entities and connections as part of publishing.
 - **Document mode is ready for source anchors (ticket 13).** #6703, #6705 and #6704 have merged. #6704's switch,
   `graph_source_anchors_document_mode`, is off by default. Turning it on for an instance is Jordan's call, and only once #6705 is
   released there.
-- **Exact answers (ticket 14): slices 0 and 1 are done, and a bounded second hop is being built.** Slice 1 answered all 84 runs
-  of its 7 questions exactly and ships off by default. Jordan chose a bounded second hop next, for questions 10, 11, 12 and 15,
-  which customers asked for directly. Slice 3 is undecided. The frontier query lists ticket 14, but nobody should pick it up
+- **Exact answers (ticket 14): slices 0, 1 and 2 are done.** Slice 1 answered all 84 runs of its 7 questions exactly. Slice 2, a
+  bounded second hop for questions 10, 11, 12 and 15, which customers asked for directly, merged on 16 Nov (#6689) with 48 of 48
+  exact. Both sit behind `graph_exact_answers`, off by default. Slice 3 is undecided. The frontier query lists ticket 14, but nobody should pick it up
   unasked.
 - **Rulings on order (Jordan, 5 Nov)** are in ticket 10: the record route waits for the next weekly cut, and `<instance>`'s
   re-extraction waits for the cheaper-model work.

@@ -90,15 +90,7 @@ export function documentHash(hash: string): string {
 }
 
 export function reviewHref(reviewUrl: string, version?: number | null): string {
-  return stayOnReader(`${reviewUrl}${version ? `?v=${version}` : ''}`)
-}
-
-export function stayOnReader(url: string): string {
-  const cut = url.indexOf('#')
-  const base = cut < 0 ? url : url.slice(0, cut)
-  const hash = cut < 0 ? '' : url.slice(cut + 1)
-  const joiner = base.includes('?') ? '&' : '?'
-  return `${base}${joiner}reader=1${hash ? `#${hash}` : ''}`
+  return `${reviewUrl}${version ? `?v=${version}` : ''}`
 }
 
 const UTM_PARAMS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content'] as const

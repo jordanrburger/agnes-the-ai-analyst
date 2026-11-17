@@ -140,6 +140,7 @@ Read the linked file before changing the area.
 | `src/data_apps/**`, `services/apps_runner/**` | [`docs/architecture.md`](docs/architecture.md#hosted-data-apps), [`hosted-data-apps.md`](.claude/rules/hosted-data-apps.md) |
 | Marketplace ingestion and serving, the Library | [`docs/marketplace.md`](docs/marketplace.md), [`docs/cli-library.md`](docs/cli-library.md) |
 | LLM pricing, budgets, telemetry (`src/llm_pricing.py`, `src/observability/**`) | [`docs/observability.md`](docs/observability.md), [`llm-cost-accounting.md`](.claude/rules/llm-cost-accounting.md) |
+| A Prometheus metric, its Datadog scrape label (`app/observability/metrics.py`, `com.datadoghq.ad.checks`) | [`docs/observability.md`](docs/observability.md#publishing-a-new-metric) |
 | The analyst prompt (`config/claude_md_template.txt`, `app/initial_workspace_default/CLAUDE.md`, `cli/skills/**`) | [`CONTRIBUTING.md`](CONTRIBUTING.md#sync-map) (the template rows); analyst query rails live in `cli/skills/agnes-data-querying.md` |
 | `infra/**`, the VM startup script, release channels | [`docs/ecosystem-map.md`](docs/ecosystem-map.md) |
 | Setting up an instance for a person | [`docs/QUICKSTART.md`](docs/QUICKSTART.md#what-to-decide-first), [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md), [`docs/ONBOARDING.md`](docs/ONBOARDING.md) |
@@ -194,21 +195,12 @@ Running the app locally: [`docs/local-development.md`](docs/local-development.md
 
 ## Landing a PR
 
-1. Open it ready, not draft, once the change, its changelog fragment and your
-   lane are done and the person you work for wants it shipped (unsure: leave
-   it in draft and ask); ready is what starts the automated review.
-2. Arm autofix and auto-merge (`gh pr merge <N> --merge --auto`); after every
-   push run `pr-next-step`. A push dismisses Devin's approval until Devin passes
-   the new head.
-3. Address the review comments; a clean verdict approves an organization
-   member's PR, and an outside collaborator's needs a human approval.
-4. The merge queue tests `main` + the PR and merges it; never merge `main`
-   into a PR because `main` moved.
-5. Before any PR, [resolve its ticket](CONTRIBUTING.md#pr-ticket-requirement); ask the user and wait if unknown.
-6. After merge, watch the `release.yml` run: success is `smoke-test` green and
-   `rollback-on-smoke-fail` skipped; if the rollback fired, investigate its
-   tracking issue before any further push.
-
-Detail: [`CONTRIBUTING.md`](CONTRIBUTING.md#landing-a-pr--the-merge-queue-is-the-gate-not-the-review-badge),
-[`docs/RELEASING.md`](docs/RELEASING.md#landing-prs-through-the-merge-queue),
-[post-merge smoke and rollback](docs/RELEASING.md#releaseyml--auto-build-on-every-push).
+Ready, not draft, once the change, its changelog fragment and your lane are
+done and the person you work for wants it shipped (unsure: draft, and ask);
+before it, [resolve its ticket](CONTRIBUTING.md#pr-ticket-requirement). Then
+arm autofix and `gh pr merge <N> --merge --auto`, run `pr-next-step` after
+every push, never merge `main` into the PR, and after merge watch
+`release.yml` until `smoke-test` is green; a fired rollback: read its tracking
+issue before any push. Every step and Devin's approval:
+[`CONTRIBUTING.md`](CONTRIBUTING.md#landing-a-pr--the-merge-queue-is-the-gate-not-the-review-badge),
+[`docs/RELEASING.md`](docs/RELEASING.md#landing-prs-through-the-merge-queue).

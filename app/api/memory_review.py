@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.api.semantic_annotations import SemanticAnnotationAdminOut
 from app.auth.access import is_user_admin, require_admin
+from app.auth.group_sources import group_labels
 from app.auth.dependencies import get_current_user, require_person_credential
 from app.auth.elevation import elevation_paused
 from app.auth.super_admin import can_read_transcripts
@@ -1097,7 +1098,7 @@ def _gap_route(
 def _team_group(raw: Any) -> dict[str, str] | None:
     if not isinstance(raw, Mapping) or not raw.get("id") or not raw.get("name"):
         return None
-    return {"id": str(raw["id"]), "name": str(raw["name"])}
+    return {"id": str(raw["id"]), "name": group_labels.group_label(str(raw["name"]))}
 
 
 def _reaches_everyone(shared_with: Mapping[str, Any]) -> bool:

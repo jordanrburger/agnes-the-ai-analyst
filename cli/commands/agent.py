@@ -161,6 +161,22 @@ from cli.commands.agent_exchange import exchange_app
 
 agent_app.add_typer(exchange_app, name="exchange", rich_help_panel=_SECTION_RUNS)
 
+from cli.commands.agent_handoff import handoff_app  # noqa: E402
+
+agent_app.add_typer(handoff_app, name="handoff", rich_help_panel=_SECTION_RUNS)
+
+from cli.commands.agent_approval_level import approval_level_app  # noqa: E402
+
+agent_app.add_typer(approval_level_app, name="approval-level", rich_help_panel=_SECTION_ACCESS)
+
+from cli.commands.agent_settings_change import settings_change_app  # noqa: E402
+
+agent_app.add_typer(settings_change_app, name="settings-change", rich_help_panel=_SECTION_AGENTS)
+
+from cli.commands.agent_connection import connection_app  # noqa: E402
+
+agent_app.add_typer(connection_app, name="connection", rich_help_panel=_SECTION_ACCESS)
+
 credential_app = typer.Typer(help="Manage the credentials an agent holds in its own right.")
 agent_app.add_typer(credential_app, name="credential", rich_help_panel=_SECTION_ACCESS)
 
@@ -971,7 +987,8 @@ def delete_agent(
     """Delete an agent and revoke its access tokens.
 
     The default agent cannot be deleted — the server rejects that with
-    `default_agent_undeletable`.
+    `default_agent_undeletable` — and neither can your personal agent
+    (`chief_of_staff_undeletable` or `personal_agent_undeletable`).
 
     Needs an interactive (web) sign-in; the server refuses personal access tokens.
     """

@@ -7,6 +7,7 @@ pytestmark = pytest.mark.pg_only
 
 REPORTS = "/api/issue-connector/v1/reports"
 COMMENTS = "/api/issue-connector/v1/comments"
+RESOLVE = "/api/issue-connector/v1/resolve"
 
 
 def _auth(token: str) -> dict:
@@ -84,6 +85,7 @@ def test_an_external_reporter_files_and_replays_return_the_first_result(env, mon
         "comment_id": said.json()["comment_id"],
         "replayed": True,
         "echo": False,
+        "verdict_applied": None,
     }
 
     queue = env["client"].get("/api/admin/issues", headers=env["admin"]).json()["data"]
@@ -107,14 +109,14 @@ def _group_with(name: str, *user_ids: str) -> str:
     return str(group["id"])
 
 
-def _responders_on(env, monkeypatch) -> None:
+def _responders_on(env, monkeypatch, pick: str = "data", coordinators: bool = True) -> dict:
     from src.repositories import users_repo
 
     class _Picks:
         model = "instance-model"
 
         def extract_json(self, *_a, **_kw):
-            return {"responder_id": "data", "confidence": 0.9, "reason": "fits"}
+            return {"responder_id": pick, "confidence": 0.9, "reason": "fits"}
 
     for user_id, email in (("member1", "member@test.com"), ("other1", "other@test.com"), ("coord1", "coord@x.org")):
         users_repo().create(id=user_id, email=email, name=user_id)
@@ -131,11 +133,12 @@ def _responders_on(env, monkeypatch) -> None:
                 "group_id": _group_with("data-team", "member1"),
             },
         ],
-        "coordinators_group_id": _group_with("coordinators", "coord1"),
+        "coordinators_group_id": _group_with("coordinators", "coord1") if coordinators else None,
         "enabled": True,
     }
     r = env["client"].put("/api/admin/issue-triage/rubric", json=rubric, headers=env["admin"])
     assert r.status_code == 200, r.text
+    return rubric
 
 
 def test_each_poster_gets_the_identity_the_table_names(env, monkeypatch):
@@ -151,11 +154,11 @@ def test_each_poster_gets_the_identity_the_table_names(env, monkeypatch):
     assert detail["external_reporter"] is None and detail["triage"]["responder"]["id"] == "data"
 
     cases = [
-        ({"user_id": "UA", "name": "Analyst", "email": "analyst@test.com"}, "reporter", "analyst1", None),
-        ({"user_id": "UR", "name": "Member", "email": "member@test.com"}, "admin", "member1", None),
-        ({"user_id": "UO", "name": "Other", "email": "other@test.com"}, "participant", "other1", None),
+        ({"user_id": "UA", "name": "Analyst", "email": "analyst@test.com"}, "reporter", "analyst1", "Analyst"),
+        ({"user_id": "UR", "name": "Member", "email": "member@test.com"}, "admin", "member1", "member1"),
+        ({"user_id": "UO", "name": "Other", "email": "other@test.com"}, "participant", "other1", "other1"),
         ({"user_id": "UB", "name": " Bo Outside "}, "participant", None, "Bo Outside"),
-        ({"user_id": "UM", "name": "Admin", "email": "admin@test.com"}, "participant", None, "Admin"),
+        ({"user_id": "UM", "name": "Admin", "email": "admin@test.com"}, "participant", "admin1", "Admin"),
         ({"user_id": "UX", "name": "Elsewhere", "email": "x@elsewhere.org"}, "participant", None, "Elsewhere"),
     ]
     for index, (poster, _kind, _author, _shown) in enumerate(cases):
@@ -165,7 +168,7 @@ def test_each_poster_gets_the_identity_the_table_names(env, monkeypatch):
     detail = _detail(env, issue_id)
     got = [(c["author_kind"], c["author_id"], c["author_display_name"]) for c in detail["comments"]]
     assert got == [(kind, author, shown) for _, kind, author, shown in cases]
-    assert [p["user_id"] for p in detail["participants"]["people"]] == ["other1"]
+    assert [p["user_id"] for p in detail["participants"]["people"]] == ["other1", "admin1"]
 
     blank = _say(env, "C8", {"user_id": "UB", "name": "   "}, thread="T2")
     assert blank.status_code == 400 and blank.json()["detail"]["error"] == "invalid_payload", blank.text
@@ -281,10 +284,96 @@ def test_over_the_filing_cap_then_the_breaker(env):
     assert issue_connectors_repo().get(connector_id)["filing_paused_at"] is None
 
 
+def _resolve(env, actor, thread="T1"):
+    return env["client"].post(
+        RESOLVE, json={"thread_ref": thread, "actor": actor, "note": "Fixed"}, headers=env["token"]
+    )
+
+
+def test_only_a_responder_resolves_and_the_move_names_them(env, monkeypatch):
+    import sqlalchemy as sa
+
+    from app.worker.kinds_issue_triage import run
+    from src.db_pg import get_engine
+
+    _responders_on(env, monkeypatch)
+    member = {"user_id": "UR", "name": "Member", "email": "member@test.com"}
+    issue_id = _file(env).json()["report"]["id"]
+    own_id = _file(env, thread="T2", message="M2", poster=member).json()["report"]["id"]
+    run({"issue_id": issue_id})
+    run({"issue_id": own_id})
+
+    refused = [
+        (member, "T2"),
+        ({"user_id": "U1", "name": "Ana Outside"}, "T1"),
+        ({"user_id": "UO", "name": "Other", "email": "other@test.com"}, "T1"),
+    ]
+    for actor, thread in refused:
+        r = _resolve(env, actor, thread)
+        assert r.status_code == 403 and r.json()["detail"]["error"] == "actor_cannot_resolve", (actor, r.text)
+
+    done = _resolve(env, member)
+    assert done.status_code == 200 and done.json()["report"]["status"] == "resolved", done.text
+    again = _resolve(env, member)
+    assert again.status_code == 409 and again.json()["detail"]["error"] == "already_resolved", again.text
+    detail = _detail(env, issue_id)
+    assert detail["resolved_by"] == "member@test.com" and detail["resolution_note"] == "Fixed"
+    with get_engine().connect() as conn:
+        move = conn.execute(
+            sa.text("SELECT actor_id FROM issue_responder_moves WHERE issue_id = :i AND move = 'resolve'"),
+            {"i": issue_id},
+        ).scalar_one()
+        audit = conn.execute(
+            sa.text("SELECT user_id, params FROM audit_log WHERE resource = :i AND action LIKE 'issue.%resolved'"),
+            {"i": issue_id},
+        ).all()
+    assert move == "member1"
+    assert [(a.user_id, a.params["actor_user_id"]) for a in audit] == [
+        (env["connector"]["service_account_id"], "member1")
+    ]
+
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("UPDATE issue_reports SET external_key = 'SUP-1' WHERE id = :i"), {"i": issue_id})
+    held = _resolve(env, member)
+    assert held.status_code == 409 and held.json()["detail"]["error"] == "externally_managed", held.text
+
+
+def test_a_matched_admin_acts_with_the_rights_of_a_non_admin(env, monkeypatch):
+    from app.worker.kinds_issue_triage import run
+
+    rubric = _responders_on(env, monkeypatch, pick="default", coordinators=False)
+    admin = {"user_id": "UM", "name": "Admin", "email": "admin@test.com"}
+    own = _file(env, thread="T3", message="M3", poster=admin)
+    assert own.status_code == 201, own.text
+    own_id = own.json()["report"]["id"]
+    detail = _detail(env, own_id)
+    assert detail["created_by"] == "admin1" and detail["created_by_email"] == "admin@test.com"
+    assert _say(env, "C1", admin, thread="T3").status_code == 201
+
+    issue_id = _file(env).json()["report"]["id"]
+    run({"issue_id": issue_id})
+    assert _detail(env, issue_id)["triage"]["responder"]["id"] == "default"
+    assert _say(env, "C2", admin).status_code == 201
+    refused = _resolve(env, admin)
+    assert refused.status_code == 403 and refused.json()["detail"]["error"] == "actor_cannot_resolve", refused.text
+    assert [(c["author_kind"], c["author_id"]) for c in _detail(env, own_id)["comments"]] == [("reporter", "admin1")]
+    assert [(c["author_kind"], c["author_id"]) for c in _detail(env, issue_id)["comments"]] == [
+        ("participant", "admin1")
+    ]
+
+    rubric["coordinators_group_id"] = _group_with("coordinators", "admin1")
+    assert env["client"].put("/api/admin/issue-triage/rubric", json=rubric, headers=env["admin"]).status_code == 200
+    assert _say(env, "C3", admin).json()["comment_id"]
+    assert _detail(env, issue_id)["comments"][-1]["author_kind"] == "admin"
+    done = _resolve(env, admin)
+    assert done.status_code == 200 and done.json()["report"]["status"] == "resolved", done.text
+
+
 def test_switched_off_every_new_route_answers_404(env):
     issue_id = _file(env).json()["report"]["id"]
     env["flags"](issue_connectors=False)
     assert _file(env, thread="T5", message="M5").status_code == 404
     assert _say(env, "M6", {"user_id": "U1", "name": "Ana"}).status_code == 404
+    assert _resolve(env, {"user_id": "U1", "name": "Ana"}).status_code == 404
     detail = env["client"].get(f"/api/issues/{issue_id}", headers=env["admin"]).json()
     assert detail["via"] is None and detail["external_reporter"] is None

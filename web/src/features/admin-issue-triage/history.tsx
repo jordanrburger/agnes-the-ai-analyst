@@ -56,6 +56,8 @@ const MOVE_KINDS: readonly MoveKind[] = [
   'await_reporter',
   'await_undone',
   'reporter_replied',
+  'answer_routed',
+  'answer_solved',
 ]
 
 const PERIOD_PRESETS = [

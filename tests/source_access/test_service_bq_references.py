@@ -9,6 +9,8 @@ import pytest
 
 from src.db import snapshot_local_views
 from src.source_access.bq_references import (
+    UNREPORTED_HINT,
+    UNVERIFIED_HINT,
     DryRun,
     RegistryTargets,
     UnparseableStatement,
@@ -192,21 +194,23 @@ def test_an_unknown_data_project_matches_passthrough_targets_in_any_project():
 
 
 @pytest.mark.parametrize(
-    "refs, statement_type",
+    "refs, statement_type, hint",
     [
-        (None, "SELECT"),
-        ((), "SELECT"),
-        ((SVC_REF,), "SCRIPT"),
-        ((SVC_REF,), None),
-        (tuple((PROJECT, "ops", f"t{i}") for i in range(50)), "SELECT"),
+        (None, "SELECT", UNVERIFIED_HINT),
+        ((), "SELECT", UNREPORTED_HINT),
+        ((SVC_REF,), "SCRIPT", UNVERIFIED_HINT),
+        ((SVC_REF,), None, UNVERIFIED_HINT),
+        ((), None, UNVERIFIED_HINT),
+        (tuple((PROJECT, "ops", f"t{i}") for i in range(50)), "SELECT", UNVERIFIED_HINT),
     ],
-    ids=["unknown", "empty", "script", "no-statement-type", "incomplete-list"],
+    ids=["unknown", "empty", "script", "no-statement-type", "empty-no-statement-type", "incomplete-list"],
 )
-def test_an_unverifiable_dry_run_fails_closed(refs, statement_type):
+def test_an_unverifiable_dry_run_fails_closed(refs, statement_type, hint):
     assert _referenced(refs, statement_type=statement_type).unverified
     with pytest.raises(SourceAccessRefusal) as exc:
         _statement("SELECT * FROM ops.svc_src", refs, statement_type=statement_type)
     assert exc.value.reason == "passthrough_path_unsupported"
+    assert exc.value.hint == hint
 
 
 def test_layer_one_refuses_before_the_dry_run():

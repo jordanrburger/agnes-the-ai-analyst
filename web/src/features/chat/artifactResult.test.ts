@@ -35,7 +35,9 @@ describe('createdAgentOf', () => {
       name: 'Invoice reviewer',
       conversationId: 'chat-7',
       href: '/agents?open=agent-42',
+      undoAvailable: false,
     })
+    expect(createdAgentOf(part(tool, { ...saved, undo_available: true }))?.undoAvailable).toBe(true)
     expect(createdAgentOf(part(tool, { ...saved, created: false }))).toMatchObject({
       href: '/agents?open=agent-42',
     })

@@ -51,7 +51,7 @@ admins, or through triage to your teams and coordinators.
 | Where | Who | What it shows |
 | --- | --- | --- |
 | [My reports](/me/issues) | everyone | Your own reports. [**Shared with me**](/me/issues?scope=shared): reports you were added to. [**Assigned to my teams**](/me/issues?scope=assigned): the reports your team holds, or the coordinators if you are one. |
-| [Inbox](/inbox) | everyone | Notifications about reports you filed or were added to, including replies and resolves from the team that answers it here, and a Needs you item when one waits for your reply. A team member gets a Needs you item for each report assigned to their team, and another when its reporter replies, with that turned on below. |
+| [Inbox](/inbox) | everyone | Notifications about reports you filed or were added to, including replies and resolves from the team that answers it here, and a Needs you item when one waits for your reply. A team member gets a Needs you item for each report assigned to their team, except their own report when someone else can take it, and another when its reporter replies, with that turned on below. |
 | [Issue reports](/admin/issues) | admins | Every report, its conversation, its status and who holds it. |
 | [Issue triage](/admin/issues/triage), opened from [Issue reports](/admin/issues) | admins | How each team is doing, and every move between teams. |
 
@@ -158,6 +158,18 @@ prints to whoever runs the connector.
 Name the email domains whose posters should be recognised as users with
 `--domain` (repeatable, on `create` or `update`); with none, everyone posts as
 an external reporter.
+Admins are recognised too, but through a connector the Admin group gives them
+no rights: to reply as a responder or resolve from there, they need to be in
+the responder's group.
+Add `--opens-threads` to have the connector open a thread for each report
+filed in Agnes.
+Add `--shares-people` to tell the connector the names and email addresses of
+the people in the team that holds each report.
+With triage and **Automated answers** (`issue_answer_first`) on,
+`agnes admin issue connector update <name> --answers-first` has that connector
+answer each report before it reaches its responder, and
+`--answer-timeout <minutes>` sets how long a report waits for it.
+Add `"sensitive": true` to a rubric responder to send its reports straight to it.
 
 ## Setting up triage
 

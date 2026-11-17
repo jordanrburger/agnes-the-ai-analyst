@@ -422,7 +422,7 @@ export function ProseView<T>({
   notFound,
   title,
 }: ProseViewProps<T>) {
-  if (query.isPending) return <PageSkeleton kind="prose" label={loading} />
+  if (query.isPending) return <PageSkeleton kind="prose" nav={nav !== undefined} label={loading} />
   if (query.isError) {
     const state = isNotFound(query.error) ? notFound : failed
     if (state === undefined) return null
