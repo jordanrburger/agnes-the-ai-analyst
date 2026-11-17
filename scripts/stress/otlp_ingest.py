@@ -954,8 +954,6 @@ class LoadRun:
             t.wire_bytes += len(body)
             t.records += records
         self._recorder.change_in_flight(1)
-        for t in (window, tally):
-            t.in_flight_max = max(t.in_flight_max, self._recorder.in_flight)
         task = asyncio.create_task(self._deliver(batch))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
@@ -1034,7 +1032,12 @@ class LoadRun:
         assert self._client is not None
         try:
             response = await asyncio.wait_for(
-                self._client.post(f"/api/otlp/v1/{batch.signal}", content=batch.body, headers=headers, timeout=timeout),
+                self._client.post(
+                    f"/api/otlp/v1/{batch.signal}",
+                    content=batch.body,
+                    headers=headers,
+                    timeout=httpx.Timeout(timeout, connect=min(timeout, self._args.connect_timeout)),
+                ),
                 timeout=timeout,
             )
         except httpx.ConnectError:
@@ -1198,6 +1201,7 @@ POSITIVE_FLOATS = (
     "window_seconds",
     "prompts_per_session",
     "request_timeout",
+    "connect_timeout",
     "retry_budget_seconds",
     "backoff_initial_seconds",
     "backoff_max_seconds",
@@ -1357,6 +1361,12 @@ def build_parser(defaults: Optional[dict[str, Any]] = None) -> argparse.Argument
         help="wall-clock seconds per attempt, always capped by what is left of --retry-budget-seconds",
     )
     p.add_argument(
+        "--connect-timeout",
+        type=float,
+        default=5.0,
+        help="seconds to open a connection; a connect timeout or error makes the run not a measurement (exit 3)",
+    )
+    p.add_argument(
         "--retry", action=argparse.BooleanOptionalAction, default=True, help="retry 429/502/503/504 like the exporter"
     )
     p.add_argument("--max-attempts", type=int, default=5)
@@ -1465,15 +1475,18 @@ def main(argv: Optional[list[str]] = None) -> int:
     previous_sigterm = signal.signal(signal.SIGTERM, _raise_keyboard_interrupt)
     try:
         time.sleep(SAFETY_PAUSE_SECONDS)
+        load = LoadRun(args, users, steps, recorder, run_id)
     except KeyboardInterrupt:
         print("[interrupt] stopped before the first request", file=sys.stderr)
         return 130
     finally:
         signal.signal(signal.SIGTERM, previous_sigterm)
     recorder.open()
-    load = LoadRun(args, users, steps, recorder, run_id)
     try:
         asyncio.run(load.run())
+        previous_handlers = {
+            signum: signal.signal(signum, signal.SIG_IGN) for signum in (signal.SIGINT, signal.SIGTERM)
+        }
         recorder.write(
             {
                 "type": "run",
@@ -1499,6 +1512,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         summaries = print_summary(recorder, steps)
         for row in summaries:
             recorder.write({**row, "interrupted": load.interrupted})
+        for signum, handler in previous_handlers.items():
+            signal.signal(signum, handler)
     finally:
         recorder.close()
     if load.interrupted:

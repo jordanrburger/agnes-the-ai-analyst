@@ -318,7 +318,10 @@ underscores); the command line wins.
   stay `timeout` and are a saturation result. Otherwise it is `2` when a step's share
   of `429`/`503` answers exceeds `--max-refused-share`. Ctrl-C (or SIGTERM) stops new arrivals, cancels open
   requests and counts their batches as `interrupted`, writes the remaining windows,
-  then the run and step-summary rows with `interrupted: true`, and exits `130`.
+  then the run and step-summary rows with `interrupted: true`, and exits `130`;
+  before the first request it exits `130` with no rows, and a signal while the
+  final rows are being written is ignored so they complete. A connection that
+  is not open within `--connect-timeout` (5 s) counts as a connect timeout.
 - **Server side.** `GET /api/admin/telemetry/health` and
   `GET /api/admin/telemetry/ingest` show what landed and what waits in the inbox;
   requests carry the user agent `agnes-otlp-loadgen/1` (`--user-agent`), so access
