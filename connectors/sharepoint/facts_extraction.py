@@ -79,7 +79,6 @@ Cost: this is the expensive stage, so it is off by default
 (``facts_usage``, into the run report and ``extraction_runs.usage``).
 
 Two transports share everything above except step 3's actual model call.
-``extraction.facts.transport: sync`` (default) is the flow just described.
 ``transport: batch`` submits pending documents through the Anthropic
 Batches API instead — no per-minute rate ceiling and half the price, at
 the cost of latency (usually under an hour, up to 24h per batch): the
@@ -141,8 +140,9 @@ from connectors.sharepoint.facts_counts import count_pending_documents, facts_do
 from connectors.sharepoint.facts_ledger import is_up_to_date
 from connectors.sharepoint.facts_exclusions import collection_ids_for, included_files
 from connectors.sharepoint.facts_model import model as _model
+from connectors.sharepoint.facts_transport import default_transport, pass_resolves_to_batch
 from connectors.sharepoint import facts_coverage as coverage, facts_second_pass as second_pass
-from connectors.sharepoint import facts_table_parts as table_parts
+from connectors.sharepoint import facts_empty_reply as empty_reply, facts_table_parts as table_parts
 from connectors.sharepoint.facts_ontology import drop_off_ontology, ontology_vocabulary, render_ontology, vocabulary_for
 from connectors.sharepoint.facts_prompt import build_system_prompt, table_relationships_enabled
 from connectors.sharepoint.facts_quotes import node_key as _node_key
@@ -309,16 +309,6 @@ DEFAULT_BATCH_CLAIMS = 1_000
 DEFAULT_CONCURRENCY = 3
 MIN_CONCURRENCY = 1
 MAX_CONCURRENCY = 64
-
-#: ``extraction.facts.transport``. The synchronous Messages API is bound by
-#: the model account's tokens-per-minute limit — measured on a live
-#: instance at ~13k input + ~4.3k output tokens/document, 285 documents/min
-#: needs ~1.2M output tokens/min, well above what most accounts allow. The
-#: Batches API has no per-minute ceiling and is half the price; the cost is
-#: latency (usually under an hour, up to 24h per batch) rather than rate
-#: limiting, which is the right trade for a bulk pass over an existing
-#: corpus and the wrong one for "extract this one document now".
-DEFAULT_TRANSPORT = "sync"
 
 #: ``extraction.facts.provider`` — which LLM provider this stage's client is
 #: built against. ``inherit`` (the default) follows the instance's own
@@ -770,9 +760,9 @@ def facts_surface_enabled() -> bool:
     ``app.api.admin_sharepoint``'s standalone-trigger readiness check reads
     it too, before a job is even enqueued.
     """
-    from app.instance_config import feature_enabled_with_legacy
+    from app.instance_config import graph_enabled
 
-    return bool(feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False))
+    return graph_enabled()
 
 
 def _standalone_timeout_seconds() -> float:
@@ -947,17 +937,10 @@ def resolve_concurrency() -> Tuple[int, str]:
 
 
 def _transport_mode() -> str:
-    """``extraction.facts.transport``: ``sync`` (default) or ``batch``.
-
-    An unrecognized value falls back to ``sync`` rather than raising — the
-    same "loudly named, quietly corrected" posture :func:`resolve_
-    concurrency` takes for an out-of-range value, since a typo in an
-    optional cost-shape knob must never turn into a run that refuses to
-    start.
-    """
     from app.instance_config import get_value
 
-    raw = get_value("extraction", "facts", "transport", default=DEFAULT_TRANSPORT)
+    fallback = default_transport()
+    raw = get_value("extraction", "facts", "transport", default=fallback)
     value = str(raw or "").strip().lower()
     if value in ("sync", "batch"):
         return value
@@ -965,9 +948,9 @@ def _transport_mode() -> str:
         logger.warning(
             "facts extraction: extraction.facts.transport=%r is neither sync nor batch — using %s",
             raw,
-            DEFAULT_TRANSPORT,
+            fallback,
         )
-    return DEFAULT_TRANSPORT
+    return fallback
 
 
 def _retry_transport_mode() -> str:
@@ -2983,6 +2966,7 @@ class _Report:
         self.docs_skipped_too_large_tabular = 0
         self.docs_truncated = 0
         self.docs_in_parts = self.document_parts = self.table_parts_empty = 0
+        self.empty_replies = self.empty_replies_rescued = self.empty_replies_still_empty = 0
         self.facts_failed = 0
         #: Per-document PERMANENT model-call failures
         #: (:class:`FactsDocumentError`), keyed by their short reason class
@@ -3177,6 +3161,7 @@ class _Report:
             "docs_in_parts": self.docs_in_parts,
             "document_parts": self.document_parts,
             "table_parts_empty": self.table_parts_empty,
+            **empty_reply.render(self),
             **coverage.render(self),
             "facts_failed": self.facts_failed,
             "facts_failed_reasons": dict(self.facts_failed_reasons),
@@ -3533,6 +3518,8 @@ def _fold_accepted_result(
     report.facts_quotes_repaired += result.repaired
     report.facts_cache_hits += result.cache_hits
     report.facts_evidence_doc_id_rewritten += result.evidence_doc_id_rewritten
+    if empty_reply.fold(report, docs_state, result, model=model, fingerprint=fingerprint):
+        return
     # The LAST point both transports share before `shipper.add` below hands
     # these facts to ingest — and therefore the only place a citation can be
     # guaranteed present no matter which transport produced `result`.
@@ -3681,6 +3668,8 @@ class _Work:
 class _DocResult:
     """What one worker produced: the accepted facts, plus the counters the
     main thread folds into the report."""
+
+    empty_reply = ""
 
     def __init__(
         self,
@@ -3911,18 +3900,14 @@ def extract_one(
     else:
         meta: Dict[str, Any] = {}
         reply = extractor.call(work.user_message, subject_id=work.file_id, cache_prefix=work.user_message, meta=meta)
-        # A reply the model cut off at `max_tokens` is a PREFIX of the
-        # answer, and the content-hash cache is keyed on the document, not
-        # on the reply — so storing one would replay the same incomplete
-        # facts for every byte-identical document from then on, silently
-        # and without even re-counting the truncation. The truncation is
-        # already counted and logged for THIS document; it must not become
-        # the cached answer for others.
-        if not meta.get("truncated"):
+        if not meta.get("truncated") and not empty_reply.reply_is_empty(work, reply):
             _cache_store(
                 cache, sha256=work.sha256, model=extractor.model, fingerprint=fingerprint, suffix=suffix, reply=reply
             )
     nodes, edges, parse_errors = parse_streams(reply)
+    if empty_reply.is_empty(work, nodes, edges):
+        kwargs = {"retry_mode": retry_mode, "fingerprint": fingerprint, "cache": cache, "cache_hits": cache_hits}
+        return empty_reply.rescue(extract_one, extractor, work, parse_errors=parse_errors, started=started, **kwargs)
     # See `_normalize_evidence_doc_ids`'s docstring: a cache hit replays a
     # PRIOR reply verbatim, including whatever `doc_id` that reply cited —
     # which is only guaranteed correct when the cache key's content hash
@@ -4954,12 +4939,6 @@ def run_facts_extraction(
             _persist_facts_docs(connection_id, state, docs_state, partition=partition)
 
     def _accept(result: _DocResult) -> None:
-        """Fold one finished document into the report, the batch and the
-        state file. Main thread only — which is what makes the report
-        counters, the shipper and ``docs_state`` need no locks of their
-        own. The fold itself is :func:`_fold_accepted_result`, shared with
-        :func:`_run_batch_pass` so a document's final "done" shape can
-        never drift between transports."""
         _fold_accepted_result(
             report=report, shipper=shipper, docs_state=docs_state, result=result, model=model, fingerprint=fingerprint
         )
@@ -5044,12 +5023,8 @@ def run_facts_extraction(
                 type(exc).__name__,
                 exc,
             )
-        # Reported for BOTH branches above (and the hard-stop one): a
-        # document that errored, or the one whose failure just set
-        # `hard_stop`, is still one fewer left in flight — the checkpoint
-        # this drives must move even on a run that is about to fail.
         _report_progress(
-            docs_done=report.docs_extracted + report.facts_failed + docs_unavailable,
+            docs_done=report.docs_extracted + report.facts_failed + docs_unavailable + report.empty_replies_still_empty,
             current_path=work.path or work.filename,
         )
 
@@ -5324,6 +5299,7 @@ def _run_batch_pass(
         retried: bool,
         repaired: int,
         parse_errors: int,
+        empty: str = "",
     ) -> None:
         nonlocal docs_done
         result = _DocResult(
@@ -5336,6 +5312,7 @@ def _run_batch_pass(
             parse_errors=parse_errors,
             seconds=0.0,
         )
+        result.empty_reply = empty
         second_pass.before_batch_fold(report, result, client, resolved_model, system_prompt, deadline, _record_usage)
         _fold_accepted_result(
             report=report, shipper=shipper, docs_state=docs_state, result=result, model=model, fingerprint=fingerprint
@@ -5399,8 +5376,13 @@ def _run_batch_pass(
     # produced them finishes collecting.
     pending_retries: List[table_parts.PendingRetry] = []
 
+    rescue = empty_reply.BatchRescue(system_prompt, resolved_model, client, usage, deadline, retry_mode, fingerprint)
+
     def _finalize_initial(work: "_Work", reply_text: str) -> None:
         nodes, edges, parse_errors, failures, repaired = table_parts.gate_initial_reply(work, reply_text)
+        if empty_reply.reply_is_empty(work, reply_text):
+            _accept(*rescue.run(extract_one, work, parse_errors))
+            return
         if not failures:
             _accept(work, nodes, edges, 0, False, repaired, parse_errors)
             return
@@ -6111,7 +6093,11 @@ def enqueue_facts_extraction_passes(
     )
     limit = resolve_document_limit(extras.get("max_documents"))
     count = plan_facts_partition_count(resolved_pending if limit is None else min(resolved_pending, limit))
-    if named or extras.get("reread") or (count > 1 and unpartitioned_pass_in_flight(connection_id)):
+    if (
+        named
+        or extras.get("reread")
+        or (count > 1 and (unpartitioned_pass_in_flight(connection_id) or pass_resolves_to_batch(connection_id)))
+    ):
         count = 1
 
     from app.worker.registry import job_max_attempts

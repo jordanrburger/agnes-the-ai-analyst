@@ -11,6 +11,12 @@ export type AccountAppJob = Schemas['ServiceAccountAppJob']
 export type AccountChange = Schemas['UpdateServiceAccountRequest']
 export type NewServiceAccount = Schemas['CreateServiceAccountRequest']
 
+export interface PolicyTableAllowance {
+  table_id: string
+  table_name: string
+  granted_at: string
+}
+
 export const READ_DATA_SCOPE = 'read:data'
 
 export type MintRequest =

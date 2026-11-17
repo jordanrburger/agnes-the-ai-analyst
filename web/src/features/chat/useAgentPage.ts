@@ -33,6 +33,8 @@ export const openAgentRunDetails = (agentId: string | null, runId: string, inCha
   }
 }
 
+export const PERSONAL_AGENT_SETTINGS_HREF = '/me/personal-agent'
+
 export function agentPageMenu(
   agent: AgentIndexRow,
   tell: (message: Record<string, unknown>) => void,
@@ -42,6 +44,9 @@ export function agentPageMenu(
   const named = !agent.is_default
   const say = (type: string) => () => tell({ type, agentId: agent.id })
   return [
+    ...(owner && agent.personal_agent
+      ? [{ label: 'Agent settings', onSelect: () => goTo(PERSONAL_AGENT_SETTINGS_HREF) }]
+      : []),
     ...(owner && named && !agent.personal_agent
       ? [{ label: 'Share…', onSelect: say(SHARE_MESSAGE) }]
       : []),

@@ -291,6 +291,15 @@ class KnowledgeRepositoryIndexPgRepository:
             ).all()
         return [row.path for row in rows]
 
+    def owner_labels(self, *, reader: RepositoryReader) -> list[dict[str, Any]]:
+        user_id = reader.require_owner()
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text("SELECT path, label FROM knowledge_repository_files WHERE user_id = :u ORDER BY path"),
+                {"u": user_id},
+            ).all()
+        return [{"path": row.path, "label": _json(row.label) or {}} for row in rows]
+
     def shared_owner_ids(self, *, reader: RepositoryReader) -> list[str]:
         me = reader.require_shared_directory()
         if not reader.principals:

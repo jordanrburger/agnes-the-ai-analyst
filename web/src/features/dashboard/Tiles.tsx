@@ -7,7 +7,7 @@ import {
   useQueryClient,
   type UseQueryResult,
 } from '@tanstack/react-query'
-import { useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
 import { ApiError } from '../../api/errors'
 import { apiErrorCode, humanError } from '../../api/errorMessages'
 import { AppLink, DialogShell, ListRow, StateView, matchesAllTerms } from '../../patterns'
@@ -37,6 +37,7 @@ import {
   type UsageCandidate,
   type homeDashboardApi,
 } from './api'
+import { MONITORING_KEY, useMonitoringHome } from './MonitoringHome'
 import { UsageCard } from './UsageCard'
 import { MetricCard } from './MetricCard'
 import { UnpinnableMetrics } from './UnpinnableMetrics'
@@ -195,6 +196,9 @@ function PinnedTile({
   brand: string
   onRemove: (pin: HomePin) => void
 }) {
+  const monitoring = useMonitoringHome()
+  const monitored = !!monitoring?.matches(pin)
+  const after = monitoring?.decoration(pin, () => onRemove(pin))
   const label = tileLabel(pin.query_name, pin.query_description)
   const href = pinHref(pin)
   const retry = () => void data.refetch()
@@ -214,6 +218,7 @@ function PinnedTile({
     const why = unavailableOf(pin)
     return (
       <MetricTile
+        after={after}
         label={label}
         state={{
           kind: 'unavailable',
@@ -221,7 +226,7 @@ function PinnedTile({
           message: why.message,
           action: (
             <Button variant="secondary" size="small" onClick={remove}>
-              Remove
+              {monitored ? 'Unpin and stop tracking this pin' : 'Remove'}
             </Button>
           ),
         }}
@@ -229,7 +234,15 @@ function PinnedTile({
     )
   }
   if (data.isPending)
-    return <MetricTile label={label} href={href} onRemove={remove} state={{ kind: 'loading' }} />
+    return (
+      <MetricTile
+        after={after}
+        label={label}
+        href={href}
+        onRemove={monitored ? undefined : remove}
+        state={{ kind: 'loading' }}
+      />
+    )
   const value = data.data
   const source = pinSource(pin, value?.title ?? pin.artifact_title ?? 'Artifact')
   if (!value) {
@@ -239,10 +252,11 @@ function PinnedTile({
     if (known)
       return (
         <MetricTile
+          after={after}
           label={label}
           href={href}
           source={source}
-          onRemove={remove}
+          onRemove={monitored ? undefined : remove}
           state={{
             kind: 'unavailable',
             title: blocked.title,
@@ -257,10 +271,11 @@ function PinnedTile({
     const reason = failure(data.error)
     return (
       <MetricTile
+        after={after}
         label={label}
         href={href}
         source={source}
-        onRemove={remove}
+        onRemove={monitored ? undefined : remove}
         state={{
           kind: 'unavailable',
           title: FAILED_TITLE,
@@ -275,10 +290,11 @@ function PinnedTile({
   if (view.state.kind === 'unavailable')
     return (
       <MetricTile
+        after={after}
         label={label}
         href={href}
         source={source}
-        onRemove={remove}
+        onRemove={monitored ? undefined : remove}
         updated={value.refreshed_at}
         state={{
           ...view.state,
@@ -293,10 +309,11 @@ function PinnedTile({
     (view.state.change?.movement === 'up' || view.state.change?.movement === 'down')
   return (
     <MetricTile
+      after={after}
       label={label}
       href={href}
       source={source}
-      onRemove={remove}
+      onRemove={monitored ? undefined : remove}
       onAsk={moved ? () => askInChat(whyQuestion(label, pin)) : undefined}
       state={view.state}
       stale={view.stale || data.isError}
@@ -519,6 +536,7 @@ export function AddTileDialog({
   startAsking?: boolean
 }) {
   const queryClient = useQueryClient()
+  const monitoring = useMonitoringHome()
   const guided = !!client.features.guidedAdd
   const [asking, setAsking] = useState(false)
   useEffect(() => {
@@ -541,6 +559,7 @@ export function AddTileDialog({
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: PINS_KEY })
     void queryClient.invalidateQueries({ queryKey: CANDIDATES_KEY })
+    void queryClient.invalidateQueries({ queryKey: MONITORING_KEY })
   }
   const pin = useMutation({
     mutationFn: (c: TileCandidate) => client.pin(c.artifact_id, c.query_name),
@@ -801,6 +820,17 @@ export function AddTileDialog({
       }
       actions={
         <>
+          {monitoring && (
+            <ButtonInline
+              color="link"
+              onClick={() => {
+                onClose()
+                monitoring.followSets()
+              }}
+            >
+              Follow indicator sets
+            </ButtonInline>
+          )}
           <span className="metric-gallery__count" aria-live="polite">
             {count} of {limit} on Home
           </span>
@@ -913,6 +943,7 @@ export function Tiles({
   onTrack?: (text: string) => void
 }) {
   const queryClient = useQueryClient()
+  const monitoring = useMonitoringHome()
   const [adding, setAdding] = useState(false)
   const [askFirst, setAskFirst] = useState(false)
   const guided = !!client.features.guidedAdd
@@ -939,12 +970,17 @@ export function Tiles({
   })
   const unpin = useMutation({
     mutationFn: (pin: HomePin) => client.unpin(pin.id),
-    onSettled: () => void queryClient.invalidateQueries({ queryKey: PINS_KEY }),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: PINS_KEY })
+      void queryClient.invalidateQueries({ queryKey: MONITORING_KEY })
+    },
   })
   const list = pins.data?.pins ?? []
   const limit = pins.data?.limit ?? 8
   const suggested = suggestedNumbers(results, ROW - list.length)
-  const filled = list.length + suggested.length
+  const monitoredExtras = monitoring?.extras(list) ?? []
+  const numberSearch = monitoring?.search ?? ''
+  const filled = list.length + suggested.length + monitoredExtras.length
   const canAdd = list.length < limit
   const addTile = canAdd && list.length < ROW && filled % ROW !== 0
   const starters = useQuery({
@@ -980,6 +1016,7 @@ export function Tiles({
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: PINS_KEY })
       void queryClient.invalidateQueries({ queryKey: CANDIDATES_KEY })
+      void queryClient.invalidateQueries({ queryKey: MONITORING_KEY })
     },
     onError: () => toast.error('Could not pin this number. Try again.'),
   })
@@ -987,7 +1024,11 @@ export function Tiles({
     queries: list.map((pin) => tileQuery(client, pin)),
   })
   const waiting = list.filter(
-    (pin, i) => pin.available && !tiles[i]?.data && waitsForApproval(apiErrorCode(tiles[i]?.error)),
+    (pin, i) =>
+      pin.available &&
+      !monitoring?.matches(pin) &&
+      !tiles[i]?.data &&
+      waitsForApproval(apiErrorCode(tiles[i]?.error)),
   )
   const grouped = waiting.length >= 2 ? new Set(waiting.map((pin) => pin.id)) : new Set<string>()
   const arrange = (keys: string[]) => {
@@ -1008,21 +1049,27 @@ export function Tiles({
     const order = list.map((p) => p.id)
     unpin.mutate(pin, {
       onSuccess: () =>
-        toast(`Removed “${tileLabel(pin.query_name, pin.query_description)}” from Home`, '', {
-          action: {
-            label: 'Undo',
-            onClick: () =>
-              void client
-                .repin(pin)
-                .then((restored) =>
-                  client.reorder(order.map((id) => (id === pin.id ? restored.id : id))),
-                )
-                .then((data) =>
-                  queryClient.setQueryData<HomePinList>(PINS_KEY, (old) => keepValues(data, old)),
-                )
-                .catch(() => toast.error('Could not put the tile back.')),
+        toast(
+          monitoring?.matches(pin)
+            ? `Unpinned “${tileLabel(pin.query_name, pin.query_description)}”; pinned tracking stopped`
+            : `Removed “${tileLabel(pin.query_name, pin.query_description)}” from Home`,
+          '',
+          {
+            action: {
+              label: 'Undo',
+              onClick: () =>
+                void client
+                  .repin(pin)
+                  .then((restored) =>
+                    client.reorder(order.map((id) => (id === pin.id ? restored.id : id))),
+                  )
+                  .then((data) =>
+                    queryClient.setQueryData<HomePinList>(PINS_KEY, (old) => keepValues(data, old)),
+                  )
+                  .catch(() => toast.error('Could not put the tile back.')),
+            },
           },
-        }),
+        ),
       onError: () => toast.error('Could not remove the tile. Try again.'),
     })
   }
@@ -1073,6 +1120,14 @@ export function Tiles({
       },
     ]
   })
+  const matchedPins = new Set(
+    list.filter((pin) => monitoring?.matchesSearch(pin)).map((pin) => pin.id),
+  )
+  const shownCells = cells.filter(
+    (cell) => matchesAllTerms([cell.label], numberSearch) || matchedPins.has(cell.key),
+  )
+  const shownExtras = monitoredExtras
+  const shownSuggested = suggested.filter((item) => matchesAllTerms([item.label], numberSearch))
   const noneYet = (
     <SectionEmpty
       icon={<ChartLine />}
@@ -1111,26 +1166,55 @@ export function Tiles({
       id={NUMBERS_ID}
       title="Your numbers"
       aside={
-        filled > 0 && !addTile ? (
-          canAdd ? (
-            <Button
-              variant="invisible"
-              size="small"
-              aria-label="Add a number"
-              onClick={() => setAdding(true)}
-            >
-              <Plus size={14} aria-hidden />
-              Add
-            </Button>
-          ) : (
-            <Button variant="invisible" size="small" onClick={() => setAdding(true)}>
-              <Pencil size={14} aria-hidden />
-              Edit numbers
-            </Button>
-          )
-        ) : undefined
+        <>
+          {monitoring?.controls}
+          {filled > 0 && !addTile ? (
+            canAdd ? (
+              <Button
+                variant="invisible"
+                size="small"
+                aria-label="Add a number"
+                onClick={() => setAdding(true)}
+              >
+                <Plus size={14} aria-hidden />
+                Add
+              </Button>
+            ) : (
+              <Button variant="invisible" size="small" onClick={() => setAdding(true)}>
+                <Pencil size={14} aria-hidden />
+                Edit numbers
+              </Button>
+            )
+          ) : undefined}
+        </>
       }
     >
+      {monitoring?.status}
+      {monitoring && (filled > 6 || !!numberSearch) && (
+        <DebouncedSearchInput
+          q={numberSearch}
+          onCommit={monitoring.onSearch}
+          label="Find your numbers"
+          placeholder="Find your numbers"
+        />
+      )}
+      {numberSearch &&
+        monitoring?.settled &&
+        !pins.isPending &&
+        !pins.isError &&
+        shownCells.length === 0 &&
+        shownExtras.length === 0 &&
+        shownSuggested.length === 0 && (
+          <StateView
+            state="nothing_found"
+            message="No numbers match."
+            action={
+              <ButtonInline color="link" onClick={() => monitoring?.onSearch('')}>
+                Clear search
+              </ButtonInline>
+            }
+          />
+        )}
       {pins.isPending ? (
         <MetricTileGrid label="Your numbers">
           {[0, 1, 2, 3].map((i) => (
@@ -1180,12 +1264,15 @@ export function Tiles({
         <LandingArrange
           kind="tiles"
           label="Your numbers"
-          items={cells}
-          editing={editing && cells.length > 1}
+          items={shownCells}
+          editing={editing && cells.length > 1 && !numberSearch}
           onReorder={arrange}
           trailing={
             <>
-              {suggested.map((n) => (
+              {shownExtras.map((cell) => (
+                <Fragment key={cell.key}>{cell.node}</Fragment>
+              ))}
+              {shownSuggested.map((n) => (
                 <MetricTileSuggested
                   key={n.key}
                   label={n.label}

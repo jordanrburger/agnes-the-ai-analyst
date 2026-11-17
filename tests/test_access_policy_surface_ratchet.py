@@ -472,15 +472,10 @@ EXEMPT: frozenset[str] = frozenset(
         # Additive evolve re-creates the same inner glob view (DDL text only).
         "src/data_apps/tables_store.py::write_schema_part",
         "src/data_apps/tables_store.py::_create_inner_view",
+        "app/api/admin.py::apply_table_update",
         # ── admin-only (require_admin gates the whole route; §12's admin
         # bypass is not an omission for these, it is the design) ──────────
-        # PUT /registry/{id} -- the get_analytics_db_readonly() call is
-        # Task 12's save-time LIMIT-0 policy probe, run by the admin
-        # AUTHORING the policy against the table they are about to gate,
-        # not a caller reading its content.
-        "app/api/admin.py::update_table",
         # Task 14 -- POST /registry/{id}/policy/preview (design doc §13.1).
-        # UNLIKE update_table's probe above, this endpoint DOES intentionally
         # hand back real row content -- that is the feature, not an
         # accidental leak: an admin choosing a persona (as_user/as_groups)
         # to check a stored or candidate policy before trusting it, audited

@@ -13,6 +13,7 @@ admin_issue_connector_app = typer.Typer(
 )
 
 _PATH = "/api/admin/issue-connectors"
+_SHARES_PEOPLE_HELP = "Tell the connector the names and email addresses of each group responder's people"
 
 
 def _fail(resp) -> None:
@@ -51,7 +52,12 @@ def _print(row: dict) -> None:
     domains = ", ".join(row.get("match_email_domains") or []) or "none (every poster is an external reporter)"
     typer.echo(f"  email domains:   {domains}")
     typer.echo(f"  caps per minute: {row.get('filing_cap_per_min')} reports, {row.get('comment_cap_per_min')} comments")
+    typer.echo(f"  shares people:   {'yes' if row.get('shares_people') else 'no'}")
+    if row.get("answers_first"):
+        typer.echo(f"  answers first:   yes, reports wait up to {row.get('answer_timeout_minutes')} min for it")
     typer.echo(f"  last feed read:  {row.get('last_feed_read_at') or 'never'}")
+    if row.get("unacked_events") is not None:
+        typer.echo(f"  unacked events:  {row['unacked_events']}")
 
 
 def _emit(resp, expected: int, as_json: bool) -> dict:
@@ -83,6 +89,7 @@ def create(
         [], "--domain", help="Email domain whose posters are matched to users, repeatable; none: nobody is matched"
     ),
     opens_threads: bool = typer.Option(False, "--opens-threads", help="Open a thread for each report filed here"),
+    shares_people: bool = typer.Option(False, "--shares-people/--no-shares-people", help=_SHARES_PEOPLE_HELP),
     expires_in_days: int | None = typer.Option(None, "--expires-in-days", help="Token lifetime, at most 365"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
@@ -90,7 +97,12 @@ def create(
 
     Needs an interactive admin session.
     """
-    payload: dict = {"name": name, "match_email_domains": domain, "opens_threads": opens_threads}
+    payload: dict = {
+        "name": name,
+        "match_email_domains": domain,
+        "opens_threads": opens_threads,
+        "shares_people": shares_people,
+    }
     if expires_in_days is not None:
         payload["token_expires_in_days"] = expires_in_days
     body = _emit(api_post(_PATH, json=payload), 201, as_json)
@@ -138,6 +150,7 @@ def update(
     opens_threads: bool | None = typer.Option(
         None, "--opens-threads/--no-opens-threads", help="Open a thread for each report filed here"
     ),
+    shares_people: bool | None = typer.Option(None, "--shares-people/--no-shares-people", help=_SHARES_PEOPLE_HELP),
     domain: list[str] | None = typer.Option(None, "--domain", help="Replace the email domains, repeatable"),
     clear_domains: bool = typer.Option(
         False, "--clear-domains", help="Match nobody: every poster is an external reporter"
@@ -145,6 +158,14 @@ def update(
     filing_cap: int | None = typer.Option(None, "--filing-cap", help="Reports per minute"),
     comment_cap: int | None = typer.Option(None, "--comment-cap", help="Comments per minute"),
     resume_filing: bool = typer.Option(False, "--resume-filing", help="Clear a filing pause"),
+    answers_first: bool | None = typer.Option(
+        None,
+        "--answers-first/--no-answers-first",
+        help="Answer each report before it reaches its responder; one connector per instance",
+    ),
+    answer_timeout: int | None = typer.Option(
+        None, "--answer-timeout", help="Minutes a report waits for the answer before it is routed, 1 to 120"
+    ),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """Change an Issue Connector's settings; an option left out stays as it is."""
@@ -153,8 +174,11 @@ def update(
         ("name", name),
         ("enabled", enabled),
         ("opens_threads", opens_threads),
+        ("shares_people", shares_people),
         ("filing_cap_per_min", filing_cap),
         ("comment_cap_per_min", comment_cap),
+        ("answers_first", answers_first),
+        ("answer_timeout_minutes", answer_timeout),
     ):
         if value is not None:
             payload[key] = value
