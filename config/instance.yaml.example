@@ -1111,12 +1111,6 @@ ai:
 #   vertex:
 #     project_id: "my-gcp-project"   # or env ANTHROPIC_VERTEX_PROJECT_ID
 #     region: "global"               # or "us-east5", "europe-west1", ...; env CLOUD_ML_REGION
-#     # Billing labels on every Vertex call while features.vertex_request_labels
-#     # is on. agnes_instance (product_events.instance_slug, else the public URL
-#     # host) and agnes_workload are always sent; keys here are added, and
-#     # agnes_instance here replaces the slug. Keep values few and fixed.
-#     request_labels:
-#       cost_center: "analytics"
 
 # --- Maintained digests (optional, K4) ---
 # Admin-defined digest documents (title + standing instructions + source

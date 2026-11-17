@@ -1327,7 +1327,7 @@ class TestVertexProvider:
         assert ext._model == "claude-haiku-4-5@20251001"
         assert ext._TRACE_PROVIDER == "gcp.vertex_ai"  # bills through Google Cloud, not a direct Anthropic call
         ctor = dict(mock_vertex_cls.call_args.kwargs)
-        assert len(ctor.pop("middleware")) == 1
+        assert ctor.pop("http_client") is not None
         assert ctor == {"project_id": "proj-1", "region": "europe-west1"}
 
     @patch("connectors.llm.vertex_provider.anthropic.AnthropicVertex")

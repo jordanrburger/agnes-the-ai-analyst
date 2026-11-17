@@ -176,8 +176,8 @@ def resolve_vertex_settings(vertex_cfg: dict | None) -> tuple[str, str]:
     return project_id, region
 
 
-def _vertex_client_kwargs(project_id: str, region: str, options: dict[str, Any], middleware: Any) -> dict[str, Any]:
-    kwargs: dict[str, Any] = {**options, "project_id": project_id, "region": region, "middleware": [middleware]}
+def _vertex_client_kwargs(project_id: str, region: str, options: dict[str, Any], http_client: Any) -> dict[str, Any]:
+    kwargs: dict[str, Any] = {**options, "project_id": project_id, "region": region, "http_client": http_client}
     if (region or "").strip().lower() in MULTI_REGIONS:
         kwargs["base_url"] = f"{vertex_api_base(region)}/v1"
     return kwargs
@@ -196,17 +196,19 @@ def create_vertex_client(*, project_id: str, region: str, timeout: float | None 
         options["timeout"] = timeout
     if max_retries is not None:
         options["max_retries"] = max_retries
-    from src.llm_vertex_labels import sync_middleware
+    from src.llm_vertex_labels import label_request
 
-    return anthropic.AnthropicVertex(**_vertex_client_kwargs(project_id, region, options, sync_middleware))
+    http_client = anthropic.DefaultHttpxClient(event_hooks={"request": [label_request]})
+    return anthropic.AnthropicVertex(**_vertex_client_kwargs(project_id, region, options, http_client))
 
 
 def create_async_vertex_client(*, project_id: str, region: str, **options: Any):
     import anthropic
 
-    from src.llm_vertex_labels import async_middleware
+    from src.llm_vertex_labels import label_request_async
 
-    return anthropic.AsyncAnthropicVertex(**_vertex_client_kwargs(project_id, region, options, async_middleware))
+    http_client = anthropic.DefaultAsyncHttpxClient(event_hooks={"request": [label_request_async]})
+    return anthropic.AsyncAnthropicVertex(**_vertex_client_kwargs(project_id, region, options, http_client))
 
 
 def _is_google_auth_error(exc: BaseException) -> bool:

@@ -1051,13 +1051,13 @@ sends to Vertex AI carries the `X-Vertex-AI-Labels` header (base64 of a JSON
 object, the only form Vertex accepts for Anthropic models on `rawPredict` and
 `streamRawPredict`; a `labels` field in the body is rejected), and every
 Gemini call through `genai.Client(vertexai=True)` carries the same labels in
-the request body. Vertex copies them into the `labels` column of the Cloud
+the request body, resolved per request inside the call's workload context. Vertex copies them into the `labels` column of the Cloud
 Billing export, so one Vertex project shared by several instances can still be
 split per instance:
 
 | Label | Value |
 |---|---|
-| `agnes_instance` | `product_events.instance_slug`, else the host of the public URL; `ai.vertex.request_labels.agnes_instance` replaces it |
+| `agnes_instance` | `product_events.instance_slug`, else the host of `server.public_url` (`get_public_url()`); `ai.vertex.request_labels.agnes_instance` replaces it; left out when none of them is set |
 | `agnes_workload` | the workload of the bound `LlmCallContext` (`chat`, `extraction`, `ocr`, ...); left out when none is bound |
 | anything in `ai.vertex.request_labels` | the static value set there |
 
@@ -1081,11 +1081,13 @@ Calls that stay unlabelled: the OpenAI-compatible Vertex endpoint
 provider through `app/api/broker_openai.py`), for which Google documents no
 label support, and anything not on Vertex.
 
-`tests/test_llm_vertex_labels.py` refuses a new `AnthropicVertex` /
-`AsyncAnthropicVertex` construction, a Vertex URL helper or a
-`vertexai=True` client outside the labelled call sites; a new Claude client is
-built with `connectors.llm.vertex_provider.create_vertex_client` or
-`create_async_vertex_client`, which attach the label middleware.
+`tests/test_llm_vertex_labels.py` refuses, outside the labelled call sites,
+a reference to or import of `AnthropicVertex` / `AsyncAnthropicVertex` (an
+alias included), a Vertex URL helper, a string literal holding a Vertex API
+host, and a `vertexai=True` client; a new Claude client is built with
+`connectors.llm.vertex_provider.create_vertex_client` or
+`create_async_vertex_client`, whose HTTP client sets the header on every
+request.
 
 ## Web journey metrics — client-measured, no content, no user id
 

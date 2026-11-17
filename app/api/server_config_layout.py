@@ -5771,8 +5771,9 @@ FIELDS: dict[str, _Field] = {
         "area": "ai",
         "group": "AI provider",
         "tier": "advanced",
-        "help": "Tag every Vertex AI call with this instance's name and the kind of work, so Google's billing "
-        "export shows each instance's spend. Off: calls go out without labels.",
+        "help": "Tag Vertex AI calls with this instance's name and the kind of work, so Google's billing "
+        "export shows each instance's spend. Chat models on Vertex's OpenAI-compatible endpoint are not "
+        "tagged. Off: calls go out without labels.",
         "control": "toggle",
     },
     "ai.vertex.request_labels": {
@@ -5780,7 +5781,7 @@ FIELDS: dict[str, _Field] = {
         "area": "ai",
         "group": "AI provider",
         "tier": "advanced",
-        "help": "Your own fixed labels added to every Vertex call while Vertex billing labels is on, such as a "
+        "help": "Your own fixed labels added to Vertex calls while Vertex billing labels is on, such as a "
         "cost centre. Setting agnes_instance here replaces the instance's name.",
     },
     "ai.tiers": {

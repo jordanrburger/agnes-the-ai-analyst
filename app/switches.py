@@ -6823,11 +6823,12 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Vertex billing labels: every Claude call to Vertex AI, from the chat broker and from server-side "
             "clients, carries the X-Vertex-AI-Labels header with agnes_instance (product_events.instance_slug, "
-            "else the public URL host) and agnes_workload, plus the static labels in ai.vertex.request_labels, "
-            "and Gemini calls on Vertex carry the same labels in the request body, so the Cloud Billing export "
-            "splits one Vertex project's spend per instance. A label that breaks Vertex's rules is cleaned or "
-            "dropped, never sent. Off: Vertex requests go out exactly as before. The broker drops a sandbox's "
-            "own X-Vertex-AI-Labels header either way. Read on every call."
+            "else the host of server.public_url), agnes_workload when the call has a workload, and the static "
+            "labels in ai.vertex.request_labels; Gemini calls through the Vertex SDK carry the same labels in the "
+            "request body, so the Cloud Billing export splits one Vertex project's spend per instance. Chat "
+            "models on Vertex's OpenAI-compatible endpoint stay unlabelled. A label that breaks Vertex's rules is "
+            "cleaned or dropped, never sent. Off: no label is added. The broker drops a sandbox's own "
+            "X-Vertex-AI-Labels header either way. Read on every call."
         ),
     ),
 )

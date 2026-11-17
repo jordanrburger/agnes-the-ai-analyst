@@ -132,11 +132,25 @@ def _anthropic_model(model: str, client: Any) -> Any:
     return AnthropicModel(model, provider=AnthropicProvider(anthropic_client=client))
 
 
-def _google_model(model: str, client: Any, settings: Any = None) -> Any:
+def _google_model(model: str, client: Any, *, vertex_labels: bool = False) -> Any:
     from pydantic_ai.models.google import GoogleModel
     from pydantic_ai.providers.google import GoogleProvider
 
-    return GoogleModel(model, provider=GoogleProvider(client=client), settings=settings)
+    model_cls = _vertex_labelled_google_model() if vertex_labels else GoogleModel
+    return model_cls(model, provider=GoogleProvider(client=client))
+
+
+def _vertex_labelled_google_model() -> type:
+    from pydantic_ai.models.google import GoogleModel
+
+    from src.llm_vertex_labels import labelled_google_settings
+
+    class VertexLabelledGoogleModel(GoogleModel):
+        def prepare_request(self, model_settings: Any, model_request_parameters: Any) -> Any:
+            settings, parameters = super().prepare_request(model_settings, model_request_parameters)
+            return labelled_google_settings(settings), parameters
+
+    return VertexLabelledGoogleModel
 
 
 def _build_anthropic(spec: ModelSpec, timeout: float | None) -> Any:
@@ -169,9 +183,7 @@ def _build_vertex(spec: ModelSpec, timeout: float | None) -> Any:
         gemini_client = genai.Client(
             vertexai=True, project=project_id, location=region, http_options=_google_http_options(timeout)
         )
-        from src.llm_vertex_labels import google_model_settings
-
-        return _google_model(spec.model, gemini_client, settings=google_model_settings())
+        return _google_model(spec.model, gemini_client, vertex_labels=True)
     claude_client = create_async_vertex_client(project_id=project_id, region=region, **_client_options(timeout))
     return _anthropic_model(spec.wire_model, claude_client)
 

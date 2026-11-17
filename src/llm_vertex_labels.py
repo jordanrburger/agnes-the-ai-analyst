@@ -55,6 +55,15 @@ def encode_header(labels: Mapping[str, str]) -> dict[str, str]:
     return {HEADER: base64.b64encode(payload).decode("ascii")}
 
 
+def _instance_name() -> str | None:
+    from urllib.parse import urlparse
+
+    from app.instance_config import get_public_url, get_value
+
+    configured = str(get_value("product_events", "instance_slug", default="") or "").strip()
+    return configured or urlparse(get_public_url()).hostname or None
+
+
 def request_labels(workload: str | None = None) -> dict[str, str]:
     try:
         from app.instance_config import get_value
@@ -63,10 +72,9 @@ def request_labels(workload: str | None = None) -> dict[str, str]:
         if not switch_value(SWITCH):
             return {}
         from src.observability.llm_context import current_llm_context
-        from src.product_events.emit import instance_slug
 
         extra = get_value("ai", "vertex", "request_labels", default={})
-        return build_labels(instance_slug(), workload or current_llm_context().workload, extra)
+        return build_labels(_instance_name(), workload or current_llm_context().workload, extra)
     except Exception:
         logger.warning("vertex request labels could not be built; the call goes out unlabelled", exc_info=True)
         return {}
@@ -76,22 +84,17 @@ def label_headers(workload: str | None = None) -> dict[str, str]:
     return encode_header(request_labels(workload))
 
 
-def without_label_header(headers: Mapping[str, Any]) -> dict[str, Any]:
-    return {key: value for key, value in headers.items() if key.lower() != HEADER.lower()}
+def label_request(request: Any) -> None:
+    request.headers.pop(HEADER, None)
+    request.headers.update(label_headers())
 
 
-def labelled_headers(headers: Mapping[str, Any], workload: str | None = None) -> dict[str, Any]:
-    return {**without_label_header(headers), **label_headers(workload)}
+async def label_request_async(request: Any) -> None:
+    label_request(request)
 
 
-def sync_middleware(request: Any, call_next: Any) -> Any:
-    return call_next(request.copy(headers=labelled_headers(request.headers)))
-
-
-async def async_middleware(request: Any, call_next: Any) -> Any:
-    return await call_next(request.copy(headers=labelled_headers(request.headers)))
-
-
-def google_model_settings() -> dict[str, Any] | None:
+def labelled_google_settings(model_settings: Any) -> Any:
     labels = request_labels()
-    return {"google_labels": labels} if labels else None
+    if not labels:
+        return model_settings
+    return {**(model_settings or {}), "google_labels": labels}
