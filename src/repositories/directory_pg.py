@@ -341,6 +341,21 @@ class DirectoryPgRepository:
             )
         return {r["email"]: _row(r) for r in rows}
 
+    def members_of_unit(self, unit: str) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        f"SELECT {_ATTRIBUTE_COLUMNS} FROM user_org_attributes "
+                        "WHERE unit = :unit OR unit_path @> CAST(:member AS jsonb) ORDER BY email"
+                    ),
+                    {"unit": unit, "member": json.dumps([unit])},
+                )
+                .mappings()
+                .all()
+            )
+        return [_row(r) for r in rows]
+
     def get(self, email: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             row = (
