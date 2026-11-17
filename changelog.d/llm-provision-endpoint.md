@@ -5,4 +5,4 @@
   on and fills chat's and the main provider's model and chat's background model when they are unset, through
   the same validated and audited save as `/admin/server-config`. It writes nothing else, an identical repeat
   changes nothing, it does not turn on chat an admin has turned off, and it answers `{changed, restart_required}` so
-  the operator restarts only when chat's provider or its on/off state changed.
+  the operator restarts only when chat's provider, model or on/off state changed.
