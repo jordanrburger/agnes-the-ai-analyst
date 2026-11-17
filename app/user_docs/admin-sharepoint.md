@@ -308,9 +308,10 @@ nothing else. This needs `features.sharepoint_site_registration` on.
 1. Create a service account for the script, then name it on the connection
    with the groups that should read each new site:
    `agnes admin sharepoint site registration <connection-id> --service-account <id> --group <group-id>`.
-2. Mint its token while signed in to {{ brand }} in the browser:
-   `POST /api/admin/sharepoint/connections/<connection-id>/site-registration/tokens`.
-   The token can only add, remove and list this connection's sites.
+2. Mint its token on **Admin → Users**: open the service account, choose
+   **Mint token**, pick the kind **SharePoint site registration** and the
+   connection. The token can only add, remove and list that connection's
+   sites. Copy it and give it to your IT; it is shown once.
 3. The script calls `POST /api/sharepoint/connections/<connection-id>/sites`
    with the site's URL after it grants the site, and `DELETE` with the same
    URL after it revokes it. You can do the same with

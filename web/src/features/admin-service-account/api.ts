@@ -8,13 +8,32 @@ import type {
   NewServiceAccount,
   PolicyTableAllowance,
   ServiceAccountDetail,
+  SiteRegistrarConnection,
 } from './types'
+import { SHAREPOINT_SITES_SCOPE } from './types'
 
 export function serviceAccountHref(service_account_id: string): string {
   return `/admin/service-accounts/${encodeURIComponent(service_account_id)}`
 }
 
-function mintBody(request: MintRequest) {
+function registrarIds(config: unknown): string[] {
+  const parsed: unknown = typeof config === 'string' ? safeJson(config) : config
+  if (!parsed || typeof parsed !== 'object') return []
+  const registration = (parsed as Record<string, unknown>).site_registration
+  if (!registration || typeof registration !== 'object') return []
+  const ids = (registration as Record<string, unknown>).service_account_ids
+  return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : []
+}
+
+function safeJson(text: string): unknown {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return null
+  }
+}
+
+function mintBody(request: Exclude<MintRequest, { kind: 'sharepoint_sites' }>) {
   if (request.kind === 'telemetry')
     return { name: request.name, surface: 'all', scope: 'telemetry', expires_in_days: null }
   return {
@@ -40,13 +59,46 @@ export function serviceAccountApi(api: ApiClient) {
           body,
         }),
       ),
-    mintToken: (service_account_id: string, request: MintRequest): Promise<CreatedToken> =>
-      unwrap(
+    mintToken: async (service_account_id: string, request: MintRequest): Promise<CreatedToken> => {
+      if (request.kind === 'sharepoint_sites') {
+        const minted = await unwrap(
+          api.POST('/api/admin/sharepoint/connections/{connection_id}/site-registration/tokens', {
+            params: { path: { connection_id: request.connectionId } },
+            body: {
+              service_account_id,
+              ...(request.expiresInDays === null ? {} : { expires_in_days: request.expiresInDays }),
+            },
+          }),
+        )
+        return {
+          id: minted.id,
+          name: '',
+          prefix: minted.prefix,
+          token: minted.token,
+          expires_at: minted.expires_at ?? null,
+          created_at: '',
+          scopes: [SHAREPOINT_SITES_SCOPE],
+        }
+      }
+      return unwrap(
         api.POST('/api/admin/service-accounts/{service_account_id}/tokens', {
           ...path(service_account_id),
           body: mintBody(request),
         }),
-      ),
+      )
+    },
+    siteRegistrarConnections: async (
+      service_account_id: string,
+    ): Promise<SiteRegistrarConnection[]> => {
+      const connections = await unwrap(
+        api.GET('/api/admin/source-connections', {
+          params: { query: { source_type: 'sharepoint' } },
+        }),
+      )
+      return connections
+        .filter((connection) => registrarIds(connection.config).includes(service_account_id))
+        .map((connection) => ({ id: connection.id, name: connection.name }))
+    },
     boundApps: (service_account_id: string): Promise<AccountBoundApp[]> =>
       unwrap(
         api.GET(
