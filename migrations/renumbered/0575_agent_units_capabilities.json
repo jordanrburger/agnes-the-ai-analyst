@@ -1,0 +1,6 @@
+{
+  "apply": [
+    "0574_resolve_stale_review_holds"
+  ],
+  "stamp": "0576_agent_units_capabilities"
+}
