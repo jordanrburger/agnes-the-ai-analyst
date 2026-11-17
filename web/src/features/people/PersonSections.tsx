@@ -186,49 +186,44 @@ function Responsibilities({ person }: { person: DirectoryPerson }) {
 export function personSections(person: DirectoryPerson, actions: PersonActions): DetailSection[] {
   const sections: DetailSection[] = []
   const description = person.job_description?.trim()
+  const first = firstName(person)
+  const edit = person.is_self ? (
+    <Button variant="inline" onClick={actions.onEditJobDescription}>
+      Edit job description
+    </Button>
+  ) : undefined
+  const lines = person.responsibilities.length > 0
   if (description)
     sections.push({
       id: 'job-description',
-      title: '',
+      title: `Job description · written by ${first}`,
+      actions: edit,
       frame: false,
       body: <ProseBlock source={description} />,
     })
-  const first = firstName(person)
-  if (person.responsibilities.length > 0)
+  if (lines)
     sections.push({
       id: 'answers-for',
-      title: `Responsibilities · written by ${first}`,
-      actions: person.is_self ? (
-        <Button variant="inline" onClick={actions.onEditJobDescription}>
-          Edit job description
-        </Button>
-      ) : undefined,
+      title: 'Responsibilities',
+      description: person.is_self
+        ? 'What colleagues can come to you for'
+        : `What colleagues can come to ${first} for`,
+      actions: description ? undefined : edit,
       frame: false,
       body: <Responsibilities person={person} />,
     })
-  else if (person.is_self)
+  if (!description && !lines)
     sections.push({
-      id: 'answers-for',
-      title: 'Responsibilities',
+      id: 'job-description',
+      title: 'Job description',
       frame: false,
-      body: (
+      body: person.is_self ? (
         <StateView
           state="empty"
-          message="No responsibilities yet"
-          action={
-            <Button variant="inline" onClick={actions.onEditJobDescription}>
-              Edit job description
-            </Button>
-          }
+          message="You have not written your Job Description yet: what you do and what colleagues can come to you for."
+          action={edit}
         />
-      ),
-    })
-  else
-    sections.push({
-      id: 'answers-for',
-      title: 'Responsibilities',
-      frame: false,
-      body: (
+      ) : (
         <StateView
           state="empty"
           message={`${first} has not written down what colleagues can come to them for yet.`}
