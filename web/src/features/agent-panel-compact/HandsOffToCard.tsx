@@ -13,6 +13,7 @@ import {
 } from '../agent-handoffs/permissionsApi'
 import { CardFailed } from './CardFailed'
 import { HandoffPickerDialog } from './HandoffPickerDialog'
+import { REFRESH_MS } from './model'
 import { PanelCard } from './PanelCard'
 
 const allowedOn = (at: string | null | undefined) =>
@@ -35,6 +36,7 @@ export function HandsOffToCard({
   const query = useQuery({
     queryKey: handoffPermissionKeys.forAgent(agentId),
     queryFn: () => api.forAgent(agentId),
+    refetchInterval: REFRESH_MS,
     retry: false,
     meta: { errorShownInline: true },
   })
