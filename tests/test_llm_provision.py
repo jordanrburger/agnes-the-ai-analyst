@@ -1,0 +1,77 @@
+from __future__ import annotations
+
+import pytest
+
+from app.instance_config import get_value, reset_cache
+from app.switches import SWITCHES
+
+PROVISION = "/auth/llm/provision"
+BOOTSTRAP = "b" * 40
+BODY = {"provider": "vertex", "vertex": {"project_id": "agnes-fleet-vertex", "region": "eu"}}
+
+
+@pytest.fixture
+def client(seeded_app, monkeypatch):
+    monkeypatch.setenv("AGNES_BOOTSTRAP_TOKEN", BOOTSTRAP)
+    reset_cache()
+    yield seeded_app
+    reset_cache()
+
+
+def _post(client, body=BODY, token=BOOTSTRAP):
+    headers = {"X-Bootstrap-Token": token} if token is not None else {}
+    return client["client"].post(PROVISION, json=body, headers=headers)
+
+
+@pytest.mark.parametrize(
+    ("body", "token", "status"),
+    [
+        (BODY, None, 403),
+        (BODY, "w" * 40, 403),
+        ({**BODY, "chat": {"enabled": True}}, BOOTSTRAP, 422),
+        ({**BODY, "vertex": {**BODY["vertex"], "model": "claude-opus-5-5"}}, BOOTSTRAP, 422),
+        ({**BODY, "vertex": {"project_id": "Bad_Project", "region": "eu"}}, BOOTSTRAP, 422),
+        ({**BODY, "vertex": {"project_id": "agnes-fleet-vertex", "region": "eu/../x"}}, BOOTSTRAP, 422),
+        ({**BODY, "provider": "anthropic"}, BOOTSTRAP, 422),
+        ({**BODY, "request_labels": {"agnes_workload": "chat"}}, BOOTSTRAP, 422),
+        ({**BODY, "request_labels": {"agnes_instance": "Not Valid"}}, BOOTSTRAP, 422),
+    ],
+)
+def test_refused_calls_change_nothing(client, body, token, status):
+    assert _post(client, body, token).status_code == status
+    reset_cache()
+    assert get_value("chat", "llm", "vertex", "project_id") is None
+    assert get_value("ai", "vertex", "project_id") is None
+
+
+def test_provision_is_idempotent_and_reports_restart_only_for_chat(client):
+    first = _post(client)
+    assert first.status_code == 200, first.text
+    assert first.json() == {"changed": True, "restart_required": True}
+    reset_cache()
+    assert get_value("chat", "llm", "provider") == "vertex"
+    assert get_value("chat", "llm", "vertex") == {"project_id": "agnes-fleet-vertex", "region": "eu"}
+    assert get_value("ai", "provider") == "vertex"
+    assert get_value("ai", "vertex", "region") == "eu"
+
+    assert _post(client).json() == {"changed": False, "restart_required": False}
+
+    admin = {"Authorization": f"Bearer {client['admin_token']}"}
+    moved = client["client"].post(
+        "/api/admin/server-config", json={"sections": {"ai": {"vertex": {"region": "us"}}}}, headers=admin
+    )
+    assert moved.status_code == 200, moved.text
+    assert _post(client).json() == {"changed": True, "restart_required": False}
+
+
+@pytest.mark.skipif(
+    not any(switch.name == "vertex_request_labels" for switch in SWITCHES),
+    reason="the vertex_request_labels switch ships with keboola/agnes-the-ai-analyst#7622",
+)
+def test_request_labels_turn_on_the_label_switch(client):
+    body = {**BODY, "request_labels": {"agnes_instance": "llm-test-b"}}
+    assert _post(client, body).json() == {"changed": True, "restart_required": True}
+    reset_cache()
+    assert get_value("ai", "vertex", "request_labels") == {"agnes_instance": "llm-test-b"}
+    assert get_value("features", "vertex_request_labels") is True
+    assert _post(client, body).json() == {"changed": False, "restart_required": False}

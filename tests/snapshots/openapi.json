@@ -82030,6 +82030,77 @@
         "title": "LlmProviderStatus",
         "type": "object"
       },
+      "LlmProvisionBody": {
+        "additionalProperties": false,
+        "properties": {
+          "provider": {
+            "const": "vertex",
+            "title": "Provider",
+            "type": "string"
+          },
+          "request_labels": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "maxProperties": 32,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Labels"
+          },
+          "vertex": {
+            "$ref": "#/components/schemas/LlmProvisionVertex"
+          }
+        },
+        "required": [
+          "provider",
+          "vertex"
+        ],
+        "title": "LlmProvisionBody",
+        "type": "object"
+      },
+      "LlmProvisionResult": {
+        "properties": {
+          "changed": {
+            "title": "Changed",
+            "type": "boolean"
+          },
+          "restart_required": {
+            "title": "Restart Required",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "changed",
+          "restart_required"
+        ],
+        "title": "LlmProvisionResult",
+        "type": "object"
+      },
+      "LlmProvisionVertex": {
+        "additionalProperties": false,
+        "properties": {
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "region": {
+            "title": "Region",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id",
+          "region"
+        ],
+        "title": "LlmProvisionVertex",
+        "type": "object"
+      },
       "LlmRoutePreviewResponse": {
         "properties": {
           "cached_input_share": {
@@ -159318,7 +159389,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.46.0"
+    "version": "2026.47.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -295133,6 +295204,48 @@
           }
         },
         "summary": "Keboola Login",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/auth/llm/provision": {
+      "post": {
+        "description": "Point chat and the main AI provider at a Vertex project, authenticated\nby the instance's `X-Bootstrap-Token`. Creates no account and no session.\nWrites only `chat.llm` and `ai` provider, Vertex project and region and,\nwhen `request_labels` is sent, `ai.vertex.request_labels` and\n`features.vertex_request_labels`, through the server-config save path. An\nidentical repeat changes nothing.",
+        "operationId": "llm_provision_auth_llm_provision_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LlmProvisionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LlmProvisionResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Llm Provision",
         "tags": [
           "auth"
         ]

@@ -348,6 +348,12 @@ turning `maintainer_ops` off does not stop it.
   creates no account or session. It writes the settings and the token and sets
   `ops_export.enabled` to `true` only when the instance has never stated a
   value.
+- **LLM provisioning.** The same bootstrap token also authorizes `POST
+  /auth/llm/provision`, which points chat and the main AI provider at a Vertex
+  project. It writes only `chat.llm` and `ai` provider, Vertex project and
+  region, Vertex request labels and the `vertex_request_labels` switch, through
+  the server-config save with its validation and audit; it cannot set a model,
+  a key, a URL or any other section, and creates no account or session.
 - **The organization's control.** Switching `ops_export.enabled` off in
   `/admin/server-config`, or clearing the token (`DELETE
   /api/admin/ops-export/token`, which also writes `enabled: false`), stops the

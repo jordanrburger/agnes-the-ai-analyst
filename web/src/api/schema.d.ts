@@ -25151,6 +25151,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/llm/provision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["llm_provision_auth_llm_provision_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/logout": {
         parameters: {
             query?: never;
@@ -38038,6 +38054,21 @@ export interface components {
             models: string[];
             provider: string;
             subprocessor: string;
+        };
+        LlmProvisionBody: {
+            provider: "vertex";
+            request_labels?: {
+                [key: string]: string;
+            } | null;
+            vertex: components["schemas"]["LlmProvisionVertex"];
+        };
+        LlmProvisionResult: {
+            changed: boolean;
+            restart_required: boolean;
+        };
+        LlmProvisionVertex: {
+            project_id: string;
+            region: string;
         };
         LlmRoutePreviewResponse: {
             cached_input_share: number | null;
@@ -133309,6 +133340,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+        };
+    };
+    llm_provision_auth_llm_provision_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LlmProvisionBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LlmProvisionResult"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

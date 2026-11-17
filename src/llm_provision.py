@@ -1,0 +1,87 @@
+from __future__ import annotations
+
+import re
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+_PROJECT_ID = re.compile(r"[a-z][a-z0-9-]{4,28}[a-z0-9]")
+_LABEL_KEY = re.compile(r"[a-z][a-z0-9_-]{0,62}")
+_LABEL_VALUE = re.compile(r"[a-z0-9_-]{1,63}")
+_RESERVED_LABEL_KEYS = frozenset({"agnes_workload"})
+_MAX_LABELS = 32
+LABELS_SWITCH_KEY = "vertex_request_labels"
+
+
+class LlmProvisionVertex(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    project_id: str
+    region: str
+
+    @field_validator("project_id")
+    @classmethod
+    def _project_id(cls, value: str) -> str:
+        if not _PROJECT_ID.fullmatch(value):
+            raise ValueError("a Google Cloud project id: 6-30 lowercase letters, digits and hyphens")
+        return value
+
+    @field_validator("region")
+    @classmethod
+    def _region(cls, value: str) -> str:
+        from connectors.llm.vertex_provider import is_valid_vertex_region
+
+        if value != value.strip().lower() or not is_valid_vertex_region(value):
+            raise ValueError("a Vertex region such as eu, us, global or europe-west1")
+        return value
+
+
+class LlmProvisionBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    provider: Literal["vertex"]
+    vertex: LlmProvisionVertex
+    request_labels: dict[str, str] | None = Field(default=None, max_length=_MAX_LABELS)
+
+    @field_validator("request_labels")
+    @classmethod
+    def _labels(cls, value: dict[str, str] | None) -> dict[str, str] | None:
+        if value is None:
+            return None
+        for key, label in value.items():
+            if not _LABEL_KEY.fullmatch(key) or key in _RESERVED_LABEL_KEYS:
+                raise ValueError(f"label key {key!r} must match [a-z][a-z0-9_-]{{0,62}} and not be agnes_workload")
+            if not _LABEL_VALUE.fullmatch(label):
+                raise ValueError(f"label {key!r} must have a value matching [a-z0-9_-]{{1,63}}")
+        return value
+
+
+class LlmProvisionResult(BaseModel):
+    changed: bool
+    restart_required: bool
+
+
+def sections_for(body: LlmProvisionBody) -> dict[str, dict[str, Any]]:
+    vertex = {"project_id": body.vertex.project_id, "region": body.vertex.region}
+    ai_vertex: dict[str, Any] = dict(vertex)
+    sections: dict[str, dict[str, Any]] = {
+        "chat": {"llm": {"provider": body.provider, "vertex": dict(vertex)}},
+        "ai": {"provider": body.provider, "vertex": ai_vertex},
+    }
+    if body.request_labels:
+        ai_vertex["request_labels"] = dict(body.request_labels)
+        sections["features"] = {LABELS_SWITCH_KEY: True}
+    return sections
+
+
+def _already_applied(patch: Any, current: Any) -> bool:
+    if isinstance(patch, dict):
+        return isinstance(current, dict) and all(_already_applied(v, current.get(k)) for k, v in patch.items())
+    return patch == current
+
+
+def already_applied(sections: dict[str, dict[str, Any]]) -> bool:
+    from app.instance_config import get_value, reset_cache
+
+    reset_cache()
+    return all(_already_applied(patch, get_value(section, default={})) for section, patch in sections.items())
