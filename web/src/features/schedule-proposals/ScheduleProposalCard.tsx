@@ -6,6 +6,7 @@ import {
   ChatCardHead,
   ChatCardStage,
   dateTime,
+  localTimeZone,
   StateView,
   StatusMark,
   Timestamp,
@@ -53,12 +54,10 @@ function Footer({ row }: { row: ScheduleProposal }) {
   )
 }
 
-const viewerZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone
-
 const zoneName = (zone: string) => (zone.split('/').pop() ?? zone).replaceAll('_', ' ')
 
 const inZone = (time: string, zone: string) =>
-  zone === viewerZone() ? time : `${time} ${zoneName(zone)}`
+  zone === localTimeZone() ? time : `${time} ${zoneName(zone)}`
 
 function rhythmRows(row: ScheduleProposal): WeekStripRow[] | null {
   const action = actionOf(row)
@@ -83,7 +82,7 @@ function rhythmSentence(row: ScheduleProposal): string {
   const zone = terms?.timezone ?? row.timezone
   const first = row.next_runs[0]
   if (!first) return `${label}.`
-  return `${label}. Next run ${dateTime(first)}${zone === viewerZone() ? '' : ', your time'}.`
+  return `${label}. Next run ${dateTime(first)}${zone === localTimeZone() ? '' : ', your time'}.`
 }
 
 export function ScheduleProposalCard({
