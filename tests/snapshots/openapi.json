@@ -82033,6 +82033,17 @@
       "LlmProvisionBody": {
         "additionalProperties": false,
         "properties": {
+          "chat_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Enabled"
+          },
           "provider": {
             "const": "vertex",
             "title": "Provider",
@@ -295211,7 +295222,7 @@
     },
     "/auth/llm/provision": {
       "post": {
-        "description": "Point chat and the main AI provider at a Vertex project, authenticated\nby the instance's `X-Bootstrap-Token`. Creates no account and no session.\nWrites only `chat.llm` and `ai` provider, Vertex project and region and,\nwhen `request_labels` is sent, `ai.vertex.request_labels` and\n`features.vertex_request_labels`, through the server-config save path. An\nidentical repeat changes nothing; only the keys whose effective value\ndiffers are saved.",
+        "description": "Point chat and the main AI provider at a Vertex project, authenticated\nby the instance's `X-Bootstrap-Token`. Creates no account and no session.\nWrites only `chat.llm` and `ai` provider, Vertex project and region,\n`chat.enabled = true` when `chat_enabled` is sent, and,\nwhen `request_labels` is sent, `ai.vertex.request_labels` and\n`features.vertex_request_labels`, through the server-config save path. An\nidentical repeat changes nothing; only the keys whose effective value\ndiffers are saved.",
         "operationId": "llm_provision_auth_llm_provision_post",
         "requestBody": {
           "content": {

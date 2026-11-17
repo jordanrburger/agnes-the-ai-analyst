@@ -33,6 +33,10 @@ REFUSED = [
     ({**BODY, "provider": "anthropic"}, BOOTSTRAP, 422),
     ({**BODY, "request_labels": {"agnes_workload": "chat"}}, BOOTSTRAP, 422),
     ({**BODY, "request_labels": {"agnes_instance": "Not Valid"}}, BOOTSTRAP, 422),
+    ({**BODY, "chat_enabled": False}, BOOTSTRAP, 422),
+    ({**BODY, "chat_enabled": None}, BOOTSTRAP, 422),
+    ({**BODY, "chat_enabled": "true"}, BOOTSTRAP, 422),
+    ({**BODY, "chat_enabled": 1}, BOOTSTRAP, 422),
 ]
 
 
@@ -42,26 +46,29 @@ def test_refused_calls_change_nothing(client):
     reset_cache()
     assert get_value("chat", "llm", "vertex", "project_id") is None
     assert get_value("ai", "vertex", "project_id") is None
+    assert get_value("chat", "enabled") is None
 
 
 def test_provision_is_idempotent_and_reports_restart_only_for_chat(client):
-    first = _post(client)
+    body = {**BODY, "chat_enabled": True}
+    first = _post(client, body)
     assert first.status_code == 200, first.text
     assert first.json() == {"changed": True, "restart_required": True}
     reset_cache()
+    assert get_value("chat", "enabled") is True
     assert get_value("chat", "llm", "provider") == "vertex"
     assert get_value("chat", "llm", "vertex") == {"project_id": "agnes-fleet-vertex", "region": "eu"}
     assert get_value("ai", "provider") == "vertex"
     assert get_value("ai", "vertex", "region") == "eu"
 
-    assert _post(client).json() == {"changed": False, "restart_required": False}
+    assert _post(client, body).json() == {"changed": False, "restart_required": False}
 
     admin = {"Authorization": f"Bearer {client['admin_token']}"}
     moved = client["client"].post(
         "/api/admin/server-config", json={"sections": {"ai": {"vertex": {"region": "us"}}}}, headers=admin
     )
     assert moved.status_code == 200, moved.text
-    assert _post(client).json() == {"changed": True, "restart_required": False}
+    assert _post(client, body).json() == {"changed": True, "restart_required": False}
 
 
 @pytest.mark.skipif(

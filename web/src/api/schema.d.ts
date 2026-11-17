@@ -38056,6 +38056,7 @@ export interface components {
             subprocessor: string;
         };
         LlmProvisionBody: {
+            chat_enabled?: boolean | null;
             provider: "vertex";
             request_labels?: {
                 [key: string]: string;

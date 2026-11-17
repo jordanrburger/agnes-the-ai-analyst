@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 _PROJECT_ID = re.compile(r"[a-z][a-z0-9-]{4,28}[a-z0-9]")
 _LABEL_KEY = re.compile(r"[a-z][a-z0-9_-]{0,62}")
@@ -11,6 +11,7 @@ _LABEL_VALUE = re.compile(r"[a-z0-9_-]{1,63}")
 _RESERVED_LABEL_KEYS = frozenset({"agnes_workload"})
 _MAX_LABELS = 32
 LABELS_SWITCH_KEY = "vertex_request_labels"
+_OVERLAY_ONLY_SECTIONS = frozenset({"chat"})
 
 
 class LlmProvisionVertex(BaseModel):
@@ -42,6 +43,14 @@ class LlmProvisionBody(BaseModel):
     provider: Literal["vertex"]
     vertex: LlmProvisionVertex
     request_labels: dict[str, str] | None = Field(default=None, max_length=_MAX_LABELS)
+    chat_enabled: bool | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _chat_enabled_only_true(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "chat_enabled" in data and data["chat_enabled"] is not True:
+            raise ValueError("chat_enabled accepts only true; turning chat off is an admin action")
+        return data
 
     @field_validator("request_labels")
     @classmethod
@@ -68,6 +77,8 @@ def sections_for(body: LlmProvisionBody) -> dict[str, dict[str, Any]]:
         "chat": {"llm": {"provider": body.provider, "vertex": dict(vertex)}},
         "ai": {"provider": body.provider, "vertex": ai_vertex},
     }
+    if body.chat_enabled:
+        sections["chat"]["enabled"] = True
     if body.request_labels is not None:
         ai_vertex["request_labels"] = dict(body.request_labels)
         sections["features"] = {LABELS_SWITCH_KEY: True}
@@ -89,8 +100,13 @@ def _pending(patch: dict[str, Any], current: Any) -> dict[str, Any]:
 
 def pending_sections(sections: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
     from app.instance_config import load_instance_config, reset_cache
+    from app.instance_overlay import load_raw_overlay
 
     reset_cache()
     snapshot = load_instance_config()
-    pending = {section: _pending(patch, snapshot.get(section)) for section, patch in sections.items()}
+    overlay = load_raw_overlay()
+    pending = {
+        section: _pending(patch, (overlay if section in _OVERLAY_ONLY_SECTIONS else snapshot).get(section))
+        for section, patch in sections.items()
+    }
     return {section: patch for section, patch in pending.items() if patch}

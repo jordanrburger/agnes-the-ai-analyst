@@ -470,7 +470,8 @@ def llm_provision(
 ):
     """Point chat and the main AI provider at a Vertex project, authenticated
     by the instance's `X-Bootstrap-Token`. Creates no account and no session.
-    Writes only `chat.llm` and `ai` provider, Vertex project and region and,
+    Writes only `chat.llm` and `ai` provider, Vertex project and region,
+    `chat.enabled = true` when `chat_enabled` is sent, and,
     when `request_labels` is sent, `ai.vertex.request_labels` and
     `features.vertex_request_labels`, through the server-config save path. An
     identical repeat changes nothing; only the keys whose effective value
@@ -499,6 +500,7 @@ def llm_provision(
             "vertex_project_id": body.vertex.project_id,
             "vertex_region": body.vertex.region,
             "request_label_keys": sorted(body.request_labels or {}),
+            "chat_enabled": bool(body.chat_enabled),
             "changed": result.changed,
             "restart_required": result.restart_required,
         },
