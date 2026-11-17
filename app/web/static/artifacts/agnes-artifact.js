@@ -732,7 +732,7 @@
           cache = {};
           announce();
         }, function () { /* a transient failure keeps the last state on screen */ });
-      }, pollSeconds * 1000);
+      }, Math.min(pollSeconds, 86400) * 1000);
     },
 
     /* The one query entry, for a document that wants a description or a row
@@ -901,7 +901,7 @@
     };
     var screenSoon = function () {
       if (screenTimer || disconnected) { return; }
-      screenTimer = window.setTimeout(screenTick, (manifest ? minInterval() : 60) * 1000);
+      screenTimer = window.setTimeout(screenTick, Math.min(manifest ? minInterval() : 60, 86400) * 1000);
     };
     var manifestSettled = false;
     var screenWhenLoaded = function () {

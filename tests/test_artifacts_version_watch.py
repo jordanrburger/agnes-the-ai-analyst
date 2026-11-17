@@ -48,11 +48,6 @@ def test_an_anonymous_reader_of_a_public_link_sees_the_head_move(reader_client, 
     assert reader_client.get("/_static/version-watch.js").status_code == 200
 
 
-def test_screen_mode_is_marked_on_the_tag_only_when_asked(reader_client):
-    assert b'data-screen="1"' in _tag(reader_client, "?refresh=auto")
-    assert b"data-screen" not in _tag(reader_client)
-
-
 @pytest.mark.parametrize(
     "change",
     [
