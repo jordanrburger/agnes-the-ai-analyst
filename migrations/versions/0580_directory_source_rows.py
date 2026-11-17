@@ -426,7 +426,6 @@ def _sync_precedence(row):
 
 
 def _load_contributions(conn, person_ids):
-    """Load, per person, the admin edits, the import rows by source rank and the sync rows."""
     found = {
         r[0]: {"email": r[1], "edits": {}, "imports": [], "syncs": []}
         for r in conn.execute(
@@ -500,7 +499,7 @@ def _resolve(contribution):
                         break
         chosen = chosen or _columns_of({}, name)
         values.update(chosen)
-        if origin == "admin" or (origin and origin != source and _field_value(chosen, name) is not None):
+        if origin == "admin" or (origin and origin != source):
             provenance[name] = origin
     path = values.get("unit_path")
     return {
@@ -515,12 +514,6 @@ def _resolve(contribution):
 
 
 def _rederive(bind, emails):
-    """The directory's derive rule as of this revision, frozen so the migration does not follow later app changes.
-
-    For each restored person the visible row in ``user_org_attributes`` is rebuilt per field: an admin edit wins,
-    then the first import source by rank that speaks for the field, then directory sync for what is still empty.
-    A hidden person has no visible row.
-    """
     if not emails:
         return
     ids = [

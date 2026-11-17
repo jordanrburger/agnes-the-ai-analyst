@@ -84,7 +84,10 @@ export function directorySourceRows(
   const admin = sources.filter((source) => source.kind === 'admin').map(adminRow)
   const imports = sources
     .filter((source) => source.kind !== 'admin' && source.kind !== 'sync')
-    .sort((a, b) => b.imported_at.localeCompare(a.imported_at))
+    .sort(
+      (a, b) =>
+        (a.rank ?? Infinity) - (b.rank ?? Infinity) || b.imported_at.localeCompare(a.imported_at),
+    )
     .map(importRow)
   const providers = sync?.providers ?? []
   const synced = providers.filter((row) => row.configured).map(syncRow)
