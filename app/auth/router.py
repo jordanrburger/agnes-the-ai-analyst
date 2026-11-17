@@ -467,7 +467,6 @@ def llm_provision(
     request: Request,
     body: LlmProvisionBody,
     background: BackgroundTasks,
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Point chat and the main AI provider at a Vertex project, authenticated
     by the instance's `X-Bootstrap-Token`. Creates no account and no session.
@@ -488,7 +487,7 @@ def llm_provision(
         result = LlmProvisionResult(changed=False, restart_required=False)
     else:
         saved = update_server_config(
-            ServerConfigUpdateRequest(sections=sections), background, user={"id": None}, conn=conn
+            ServerConfigUpdateRequest(sections=sections), background, user={"id": None}, conn=None
         )
         result = LlmProvisionResult(changed=saved["diff_count"] > 0, restart_required=saved["restart_required"])
     log_safe(
