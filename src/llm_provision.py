@@ -6,11 +6,13 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
+from src.llm_vertex_labels import INSTANCE_LABEL, MAX_LABELS, WORKLOAD_LABEL
+
 _PROJECT_ID = re.compile(r"[a-z][a-z0-9-]{4,28}[a-z0-9]")
 _LABEL_KEY = re.compile(r"[a-z][a-z0-9_-]{0,62}")
-_LABEL_VALUE = re.compile(r"[a-z0-9_-]{1,63}")
-_RESERVED_LABEL_KEYS = frozenset({"agnes_workload"})
-_MAX_LABELS = 32
+_LABEL_VALUE = re.compile(r"[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?")
+_RESERVED_LABEL_KEYS = frozenset({WORKLOAD_LABEL})
+_MAX_EXTRA_LABELS = MAX_LABELS - 2
 LABELS_SWITCH_KEY = "vertex_request_labels"
 _OVERLAY_ONLY_SECTIONS = frozenset({"chat"})
 _MODEL_ID = re.compile(r"claude-[a-z0-9]+(?:-[a-z0-9]+)*(?:@[a-z0-9]+)?")
@@ -46,7 +48,7 @@ class LlmProvisionBody(BaseModel):
 
     provider: Literal["vertex"]
     vertex: LlmProvisionVertex
-    request_labels: dict[str, str] | None = Field(default=None, max_length=_MAX_LABELS)
+    request_labels: dict[str, str] | None = Field(default=None, max_length=_MAX_EXTRA_LABELS)
     chat_enabled: Literal[True] | SkipJsonSchema[None] = None
     model: str | SkipJsonSchema[None] = Field(default=None, max_length=_MAX_MODEL_ID_CHARS)
     background_model: str | SkipJsonSchema[None] = Field(default=None, max_length=_MAX_MODEL_ID_CHARS)
@@ -79,8 +81,14 @@ class LlmProvisionBody(BaseModel):
             if not _LABEL_KEY.fullmatch(key) or key in _RESERVED_LABEL_KEYS:
                 raise ValueError(f"label key {key!r} must match [a-z][a-z0-9_-]{{0,62}} and not be agnes_workload")
             if not _LABEL_VALUE.fullmatch(label):
-                raise ValueError(f"label {key!r} must have a value matching [a-z0-9_-]{{1,63}}")
+                raise ValueError(
+                    f"label {key!r} must have a value of 1-63 lowercase letters, digits, _ or -, not starting or ending with -"
+                )
         return value
+
+
+class TooManyLabels(ValueError):
+    pass
 
 
 class LlmProvisionResult(BaseModel):
@@ -154,6 +162,17 @@ def _fill_if_unset(
     return outcomes
 
 
+def _check_label_budget(body: LlmProvisionBody, snapshot: dict[str, Any]) -> None:
+    if not body.request_labels:
+        return
+    ai = snapshot.get("ai") if isinstance(snapshot.get("ai"), dict) else {}
+    vertex = ai.get("vertex") if isinstance(ai.get("vertex"), dict) else {}
+    current = vertex.get("request_labels") if isinstance(vertex.get("request_labels"), dict) else {}
+    merged = (set(current) | set(body.request_labels)) - {INSTANCE_LABEL}
+    if len(merged) > _MAX_EXTRA_LABELS:
+        raise TooManyLabels(f"at most {_MAX_EXTRA_LABELS} request labels in total, merged with those already set")
+
+
 def plan(body: LlmProvisionBody) -> tuple[dict[str, dict[str, Any]], dict[str, str]]:
     from app.instance_config import load_instance_config, reset_cache
     from app.instance_overlay import load_raw_overlay
@@ -161,6 +180,7 @@ def plan(body: LlmProvisionBody) -> tuple[dict[str, dict[str, Any]], dict[str, s
     reset_cache()
     snapshot = load_instance_config()
     overlay = load_raw_overlay()
+    _check_label_budget(body, snapshot)
     sections = sections_for(body)
     outcomes = _fill_if_unset(sections, body, snapshot)
     outcomes["chat_enabled"] = "not_requested"

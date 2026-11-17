@@ -3,7 +3,6 @@ from __future__ import annotations
 import pytest
 
 from app.instance_config import get_value, reset_cache
-from app.switches import SWITCHES
 
 PROVISION = "/auth/llm/provision"
 BOOTSTRAP = "b" * 40
@@ -33,6 +32,8 @@ REFUSED = [
     ({**BODY, "provider": "anthropic"}, BOOTSTRAP, 422),
     ({**BODY, "request_labels": {"agnes_workload": "chat"}}, BOOTSTRAP, 422),
     ({**BODY, "request_labels": {"agnes_instance": "Not Valid"}}, BOOTSTRAP, 422),
+    ({**BODY, "request_labels": {"agnes_instance": "-prod-"}}, BOOTSTRAP, 422),
+    ({**BODY, "request_labels": {f"k{i}": "v" for i in range(31)}}, BOOTSTRAP, 422),
     ({**BODY, "chat_enabled": False}, BOOTSTRAP, 422),
     ({**BODY, "chat_enabled": None}, BOOTSTRAP, 422),
     ({**BODY, "chat_enabled": "true"}, BOOTSTRAP, 422),
@@ -86,10 +87,6 @@ def test_provision_is_idempotent_reports_restart_only_for_chat_and_keeps_an_admi
     assert get_value("ai", "model") == "claude-sonnet-5-5"
 
 
-@pytest.mark.skipif(
-    not any(switch.name == "vertex_request_labels" for switch in SWITCHES),
-    reason="the vertex_request_labels switch ships with keboola/agnes-the-ai-analyst#7622",
-)
 def test_request_labels_turn_on_the_label_switch(client):
     body = {**BODY, "request_labels": {"agnes_instance": "llm-test-b"}}
     assert _post(client, body).json() == {"changed": True, "restart_required": True}
@@ -97,3 +94,6 @@ def test_request_labels_turn_on_the_label_switch(client):
     assert get_value("ai", "vertex", "request_labels") == {"agnes_instance": "llm-test-b"}
     assert get_value("features", "vertex_request_labels") is True
     assert _post(client, body).json() == {"changed": False, "restart_required": False}
+    assert _post(client, {**BODY, "request_labels": {"team": "x"}}).status_code == 200
+    overflow = _post(client, {**BODY, "request_labels": {f"k{i}": "v" for i in range(30)}})
+    assert overflow.status_code == 422 and overflow.json()["detail"]["error"] == "too_many_labels"

@@ -480,12 +480,15 @@ def llm_provision(
     differs are saved."""
     from app.api.admin import ServerConfigUpdateRequest, update_server_config
     from src.audit_helpers import log_safe
-    from src.llm_provision import plan
+    from src.llm_provision import TooManyLabels, plan
     from src.ops_export.provision import bootstrap_token_matches
 
     if not bootstrap_token_matches(request.headers.get("x-bootstrap-token", "")):
         raise HTTPException(status_code=403, detail={"error": "forbidden"})
-    sections, outcomes = plan(body)
+    try:
+        sections, outcomes = plan(body)
+    except TooManyLabels as exc:
+        raise HTTPException(status_code=422, detail={"error": "too_many_labels", "message": str(exc)}) from exc
     if not sections:
         result = LlmProvisionResult(changed=False, restart_required=False)
     else:

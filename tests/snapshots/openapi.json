@@ -82059,7 +82059,7 @@
                 "additionalProperties": {
                   "type": "string"
                 },
-                "maxProperties": 32,
+                "maxProperties": 30,
                 "type": "object"
               },
               {
