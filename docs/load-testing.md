@@ -233,8 +233,20 @@ shared-credential ingest path (ownership from the batch's e-mail claims), which 
 what an analyst's machine exercises. The state file is the `--tokens` input; a text
 file with one token per line also works. Tokens are never printed. With more
 `--virtual-users` than tokens, tokens are shared round-robin (one person, several
-sessions). Tear down with `provision.py teardown --state ... --purge-identities`,
-which deactivates the accounts and so revokes the tokens.
+sessions).
+
+**Teardown, in this order.** With store-first ingest (`otlp_store_first`) a `200`
+only means the batch is in the inbox, and the drain discards rows whose account no
+longer exists, so purging right after a saturated run corrupts the server-side
+measurements:
+
+1. `provision.py teardown --state ...` deactivates the accounts. Their tokens stop
+   working but are only suspended: reactivating an account revives its telemetry
+   token, which has no expiry.
+2. Wait until `GET /api/admin/telemetry/ingest` reports no pending rows, and capture
+   the server-side measurements.
+3. `provision.py teardown --state ... --purge-identities --purge-group` deletes the
+   accounts, which revokes their tokens.
 
 **A ramp.** One invocation can hold several steps; each runs for `--step-seconds`
 at its rate in requests per minute:
@@ -242,6 +254,7 @@ at its rate in requests per minute:
 ```bash
 python scripts/stress/otlp_ingest.py \
     --base-url https://<test-host> --allow-host <test-host> \
+    --i-know-this-is-not-production \
     --tokens /path/otlp-identities.json --virtual-users 200 \
     --steps 1900,3800,5700 --step-seconds 300 \
     --out /path/otlp-ramp.jsonl
@@ -257,7 +270,8 @@ underscores); the command line wins.
 - **Retries like the exporter.** With `--retry` (default) a `429`/`502`/`503`/`504`
   is retried, honouring `Retry-After`, with backoff from 1 s by 1.5x up to 5 s, at
   most `--max-attempts` 5 within `--retry-budget-seconds` 25
-  (`OTEL_EXPORTER_OTLP_TIMEOUT`); then the batch is lost. Attempts and batches are
+  (`OTEL_EXPORTER_OTLP_TIMEOUT`), a wall-clock deadline over every attempt and wait;
+  then the batch is lost. Attempts and batches are
   counted separately: delivered first try, delivered after retry, lost (with the
   reason), dropped at cap.
 - **Payloads.** Sessions of `user_prompt`, `api_request`, `assistant_response`,
@@ -274,9 +288,13 @@ underscores); the command line wins.
   status counts, `503` reasons from the body, `Retry-After` values, latency
   p50/p95/p99/max, in-flight max, lost and dropped batches, target and achieved
   rate; an attempt counts in the window it was sent in, its answer in the window it
-  arrived in), then a `run` row and one `step_summary` row per step; the same per-step
-  table is printed. The exit code is `2` when a step's share of `429`/`503` answers
-  exceeds `--max-refused-share`.
+  arrived in; empty windows are written too, windows after the last step are
+  `phase: drain`, and the last window carries its real length), then a `run` row and
+  one `step_summary` row per step; the same per-step table is printed. The exit code
+  is `2` when a step's share of `429`/`503` answers exceeds `--max-refused-share`.
+  Ctrl-C (or SIGTERM) stops new arrivals, cancels open requests and counts their
+  batches as `interrupted`, writes the windows and summaries with `interrupted: true`,
+  and exits `130`.
 - **Server side.** `GET /api/admin/telemetry/health` and
   `GET /api/admin/telemetry/ingest` show what landed and what waits in the inbox;
   requests carry the user agent `agnes-otlp-loadgen/1` (`--user-agent`), so access

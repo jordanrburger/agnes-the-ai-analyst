@@ -741,8 +741,8 @@ def build_parser() -> argparse.ArgumentParser:
         choices=("pat", "telemetry"),
         default="pat",
         help="'telemetry' mints the token `agnes telemetry enable` uses (POST /auth/tokens/telemetry, "
-        "valid only on /api/otlp, no expiry; teardown revokes it by deactivating the user) — "
-        "--identity-kind user only, for scripts/stress/otlp_ingest.py",
+        "valid only on /api/otlp, no expiry): teardown only suspends it by deactivating the user, "
+        "teardown --purge-identities revokes it — --identity-kind user only, for scripts/stress/otlp_ingest.py",
     )
     c.add_argument(
         "--grant",

@@ -7,12 +7,14 @@ import hashlib
 import json
 import math
 import random
+import signal
 import sys
 import time
 import uuid
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import urlparse
@@ -29,8 +31,8 @@ Open-loop OTLP ingest load generator for /api/otlp/v1/{logs,traces}.
 
 Sends OTLP http/protobuf export requests shaped like Claude Code's OpenTelemetry
 exporter: every virtual user holds a telemetry token and walks a stream of
-sessions (user_prompt, api_request, assistant_response, tool_decision,
-tool_result log events; interaction, llm_request and tool spans), each with
+sessions (user_prompt, api_request, assistant_response and tool_result log
+events; interaction, llm_request and tool spans), each with
 increasing event.sequence and timestamps. Arrivals are scheduled by the clock at
 the target rate whatever the server answers; when the in-flight cap is reached
 an arrival is dropped and counted (dropped_at_cap), never silently delayed.
@@ -45,13 +47,21 @@ scripts/stress/provision.py and pass the state file as --tokens:
 
 --token-kind telemetry mints the same token `agnes telemetry enable` uses
 (POST /auth/tokens/telemetry). A plain text file with one token per line works
-too. Tokens are read from the file and never printed. Tear the accounts down
-afterwards with `provision.py teardown --state ... --purge-identities`.
+too. Tokens are read from the file and never printed.
+
+Teardown, in this order: `provision.py teardown --state ...` deactivates the
+accounts (their tokens stop working but are only suspended); wait until
+GET /api/admin/telemetry/ingest shows no pending rows and the server-side
+measurements are captured, because with store-first ingest a 200 only means the
+batch is in the inbox and the drain drops rows of a deleted account; then
+`provision.py teardown --state ... --purge-identities --purge-group` deletes the
+accounts, which revokes their tokens.
 
 Example, a three-step ramp:
 
     python scripts/stress/otlp_ingest.py \\
         --base-url https://<test-host> --allow-host <test-host> \\
+        --i-know-this-is-not-production \\
         --tokens /path/otlp-identities.json --virtual-users 200 \\
         --steps 1900,3800,5700 --step-seconds 300 \\
         --out /path/otlp-ramp.jsonl
@@ -153,6 +163,7 @@ class VirtualUser:
     install_id: str
     folder_fingerprint: str
     session: Optional[Session] = None
+    retired: list[Session] = field(default_factory=list)
     sessions_started: int = 0
 
 
@@ -200,6 +211,8 @@ class PayloadFactory:
     def _session_for(self, user: VirtualUser) -> Session:
         session = user.session
         if session is None or (session.prompts_left <= 0 and not session.turn_open):
+            if session is not None and self._logs_share < 1.0 and (session.untraced_tools or session.turn_start_ns):
+                user.retired.append(session)
             session = Session(
                 session_id=str(uuid.UUID(int=self._rng.getrandbits(128), version=4)),
                 trace_id=self._rng.getrandbits(128).to_bytes(16, "big"),
@@ -245,7 +258,8 @@ class PayloadFactory:
             tool_use_id = "toolu_" + self._rng.getrandbits(96).to_bytes(12, "big").hex()
             start = self._advance(session, 50, 2_000)
             end = self._advance(session, 3, 1_500)
-            session.untraced_tools.append(ToolCall(tool_use_id, tool_name, start, end))
+            if self._logs_share < 1.0:
+                session.untraced_tools.append(ToolCall(tool_use_id, tool_name, start, end))
             session.tools_left_in_turn -= 1
             return self._log(
                 "tool_result",
@@ -317,78 +331,96 @@ class PayloadFactory:
         }
         return {"name": name, "time_ns": at_ns, "attrs": attrs, "text_key": text_key, "trace_id": session.trace_id}
 
-    def _span_entries(self, user: VirtualUser, session: Session, count: int) -> list[dict[str, Any]]:
+    def _span_entries(self, user: VirtualUser, current: Session, count: int) -> list[dict[str, Any]]:
         entries: list[dict[str, Any]] = []
+        while user.retired and len(entries) < count:
+            old = user.retired[0]
+            while old.untraced_tools and len(entries) < count:
+                self._tool_spans(user, old, old.untraced_tools.pop(0), entries, count)
+            if not old.untraced_tools:
+                self._close_interaction(user, old, entries)
+                user.retired.pop(0)
         while len(entries) < count:
-            if session.untraced_tools:
-                tool = session.untraced_tools.pop(0)
-            else:
-                start = self._advance(session, 50, 2_000)
-                end = self._advance(session, 3, 1_500)
-                tool = ToolCall(
-                    "toolu_" + self._rng.getrandbits(96).to_bytes(12, "big").hex(), self._rng.choice(TOOLS), start, end
-                )
-            tool_span_id = self._rng.getrandbits(64).to_bytes(8, "big")
-            common = self._common(user, session)
+            tool = current.untraced_tools.pop(0) if current.untraced_tools else self._fresh_tool(current)
+            self._tool_spans(user, current, tool, entries, count)
+        if not current.turn_open:
+            self._close_interaction(user, current, entries)
+        return entries
+
+    def _fresh_tool(self, session: Session) -> ToolCall:
+        start = self._advance(session, 50, 2_000)
+        end = self._advance(session, 3, 1_500)
+        tool_use_id = "toolu_" + self._rng.getrandbits(96).to_bytes(12, "big").hex()
+        return ToolCall(tool_use_id, self._rng.choice(TOOLS), start, end)
+
+    def _tool_spans(
+        self, user: VirtualUser, session: Session, tool: ToolCall, entries: list[dict[str, Any]], count: int
+    ) -> None:
+        tool_span_id = self._rng.getrandbits(64).to_bytes(8, "big")
+        common = self._common(user, session)
+        entries.append(
+            self._span(
+                "claude_code.tool",
+                session,
+                tool_span_id,
+                session.interaction_span_id,
+                tool.start_ns,
+                tool.end_ns,
+                {
+                    **common,
+                    "span.type": "tool",
+                    "tool_name": tool.tool_name,
+                    "tool_name_safe": tool.tool_name,
+                    "tool_use_id": tool.tool_use_id,
+                    "gen_ai.tool.call.id": tool.tool_use_id,
+                    "duration_ms": (tool.end_ns - tool.start_ns) // 1_000_000,
+                },
+                "tool.output",
+            )
+        )
+        if len(entries) < count:
             entries.append(
                 self._span(
-                    "claude_code.tool",
+                    "claude_code.tool.execution",
                     session,
+                    self._rng.getrandbits(64).to_bytes(8, "big"),
                     tool_span_id,
-                    session.interaction_span_id,
                     tool.start_ns,
                     tool.end_ns,
-                    {
-                        **common,
-                        "span.type": "tool",
-                        "tool_name": tool.tool_name,
-                        "tool_name_safe": tool.tool_name,
-                        "tool_use_id": tool.tool_use_id,
-                        "gen_ai.tool.call.id": tool.tool_use_id,
-                        "duration_ms": (tool.end_ns - tool.start_ns) // 1_000_000,
-                    },
-                    "tool.output",
+                    {**common, "span.type": "tool.execution", "tool_use_id": tool.tool_use_id, "success": True},
+                    None,
                 )
             )
-            if len(entries) < count:
-                entries.append(
-                    self._span(
-                        "claude_code.tool.execution",
-                        session,
-                        self._rng.getrandbits(64).to_bytes(8, "big"),
-                        tool_span_id,
-                        tool.start_ns,
-                        tool.end_ns,
-                        {**common, "span.type": "tool.execution", "tool_use_id": tool.tool_use_id, "success": True},
-                        None,
-                    )
+        if len(entries) < count:
+            llm_end = self._advance(session, 500, 8_000)
+            entries.append(
+                self._span(
+                    "claude_code.llm_request",
+                    session,
+                    self._rng.getrandbits(64).to_bytes(8, "big"),
+                    session.interaction_span_id,
+                    tool.end_ns,
+                    llm_end,
+                    {
+                        **common,
+                        "span.type": "llm_request",
+                        "model": MODEL,
+                        "gen_ai.system": "anthropic",
+                        "duration_ms": (llm_end - tool.end_ns) // 1_000_000,
+                        "input_tokens": self._rng.randint(5, 50),
+                        "output_tokens": self._rng.randint(50, 1_500),
+                        "success": True,
+                        "attempt": 1,
+                    },
+                    None,
                 )
-            if len(entries) < count:
-                llm_end = self._advance(session, 500, 8_000)
-                entries.append(
-                    self._span(
-                        "claude_code.llm_request",
-                        session,
-                        self._rng.getrandbits(64).to_bytes(8, "big"),
-                        session.interaction_span_id,
-                        tool.end_ns,
-                        llm_end,
-                        {
-                            **common,
-                            "span.type": "llm_request",
-                            "model": MODEL,
-                            "gen_ai.system": "anthropic",
-                            "duration_ms": (llm_end - tool.end_ns) // 1_000_000,
-                            "input_tokens": self._rng.randint(5, 50),
-                            "output_tokens": self._rng.randint(50, 1_500),
-                            "success": True,
-                            "attempt": 1,
-                        },
-                        None,
-                    )
-                )
-        if not session.turn_open and session.turn_start_ns:
-            entries[-1] = self._span(
+            )
+
+    def _close_interaction(self, user: VirtualUser, session: Session, entries: list[dict[str, Any]]) -> None:
+        if not session.turn_start_ns:
+            return
+        entries.append(
+            self._span(
                 "claude_code.interaction",
                 session,
                 session.interaction_span_id,
@@ -398,9 +430,9 @@ class PayloadFactory:
                 {**self._common(user, session), "span.type": "interaction", "interaction.sequence": session.sequence},
                 None,
             )
-            session.interaction_span_id = self._rng.getrandbits(64).to_bytes(8, "big")
-            session.turn_start_ns = 0
-        return entries
+        )
+        session.interaction_span_id = self._rng.getrandbits(64).to_bytes(8, "big")
+        session.turn_start_ns = 0
 
     def _span(
         self,
@@ -534,6 +566,7 @@ class Tally:
     lost: int = 0
     lost_reasons: Counter = field(default_factory=Counter)
     dropped_at_cap: int = 0
+    interrupted: int = 0
     in_flight_max: int = 0
     schedule_lag_max_ms: float = 0.0
     raw_bytes: int = 0
@@ -548,6 +581,10 @@ class Tally:
             count for status, count in self.statuses.items() if status.isdigit() and int(status) in REFUSED_STATUSES
         )
 
+    def refused_share(self) -> float:
+        done = self.attempts_done()
+        return self.refused() / done if done else 0.0
+
 
 class Recorder:
     def __init__(self, path: Path, window_seconds: float, steps: list[Step]) -> None:
@@ -560,11 +597,16 @@ class Recorder:
         self._fh: Any = None
         self.run_start = 0.0
         self.run_start_utc = ""
+        self.ended_s: Optional[float] = None
+        self.load_end_s = steps[-1].end_s
+
+    def check_new(self) -> None:
+        if self._path.exists():
+            raise SystemExit(f"{self._path} already exists — pick a new --out so one file describes one run")
 
     def open(self) -> None:
         self._path.parent.mkdir(parents=True, exist_ok=True)
-        if self._path.exists():
-            raise SystemExit(f"{self._path} already exists — pick a new --out so one file describes one run")
+        self.check_new()
         self._fh = self._path.open("x")
 
     def close(self) -> None:
@@ -588,31 +630,47 @@ class Recorder:
     def both(self, step: int) -> tuple[Tally, Tally]:
         return self.window(), self.step(step)
 
-    def step_at(self, elapsed: float) -> Step:
+    def step_at(self, elapsed: float) -> Optional[Step]:
         for step in self._steps:
             if step.start_s <= elapsed < step.end_s:
                 return step
-        return self._steps[-1]
+        return None
+
+    def note_in_flight(self, in_flight: int) -> None:
+        window = self.window()
+        window.in_flight_max = max(window.in_flight_max, in_flight)
+        step = self.step_at(self.elapsed())
+        if step is not None:
+            tally = self.step(step.index)
+            tally.in_flight_max = max(tally.in_flight_max, in_flight)
+
+    def step_seconds(self, step: Step) -> float:
+        end = step.end_s if self.ended_s is None else min(step.end_s, self.ended_s)
+        return max(0.0, end - step.start_s)
 
     def write(self, row: dict[str, Any]) -> None:
         self._fh.write(json.dumps(row) + "\n")
         self._fh.flush()
 
     def flush_windows(self, final: bool = False) -> None:
-        current = int(self.elapsed() // self._window)
-        for index in sorted(self._windows):
-            if index <= self._flushed_through or (index >= current and not final):
-                continue
-            tally = self._windows[index]
+        elapsed = self.elapsed()
+        current = int(elapsed // self._window)
+        last = current if final else current - 1
+        for index in range(self._flushed_through + 1, last + 1):
             start = index * self._window
+            seconds = min(self._window, elapsed - start) if final and index == current else self._window
+            tally = self._windows.get(index) or Tally()
+            if seconds <= 0 and tally == Tally():
+                continue
             step = self.step_at(start)
             row = {
                 "type": "window",
                 "window_start_s": start,
-                "window_seconds": self._window,
-                "step": step.index,
-                "target_rpm": step.rate_per_minute,
-                **_tally_row(tally, self._window),
+                "window_seconds": round(seconds, 3),
+                "phase": "load" if step is not None else "drain",
+                "step": step.index if step is not None else None,
+                "target_rpm": step.rate_per_minute if step is not None else 0.0,
+                **_tally_row(tally, seconds),
             }
             self.write(row)
             self._flushed_through = index
@@ -624,13 +682,13 @@ def _tally_row(tally: Tally, seconds: float) -> dict[str, Any]:
         "batches_scheduled": tally.batches_scheduled,
         "attempts_sent": tally.attempts_sent,
         "achieved_rpm": round((tally.batches_scheduled - tally.dropped_at_cap) * 60.0 / seconds, 1)
-        if seconds
+        if seconds > 0
         else None,
-        "attempt_rpm": round(tally.attempts_sent * 60.0 / seconds, 1) if seconds else None,
+        "attempt_rpm": round(tally.attempts_sent * 60.0 / seconds, 1) if seconds > 0 else None,
         "statuses": dict(tally.statuses),
         "refusal_reasons": dict(tally.refusal_reasons),
         "retry_after": dict(tally.retry_after),
-        "refused_share": round(tally.refused() / done, 4) if done else 0.0,
+        "refused_share": round(tally.refused_share(), 4) if done else 0.0,
         "latency_ms": {
             "p50": _percentile(tally.latencies_ms, 0.50),
             "p95": _percentile(tally.latencies_ms, 0.95),
@@ -644,6 +702,7 @@ def _tally_row(tally: Tally, seconds: float) -> dict[str, Any]:
             "delivered_after_retry": tally.delivered_after_retry,
             "lost": tally.lost,
             "dropped_at_cap": tally.dropped_at_cap,
+            "interrupted": tally.interrupted,
         },
         "lost_reasons": dict(tally.lost_reasons),
         "raw_bytes": tally.raw_bytes,
@@ -666,6 +725,14 @@ class LoadRun:
         self._tasks: set[asyncio.Task] = set()
         self._next_user = 0
         self._client: Optional[httpx.AsyncClient] = None
+        self._stop = asyncio.Event()
+        self.interrupted = False
+
+    def _interrupt(self) -> None:
+        if not self.interrupted:
+            print("[interrupt] stopping: no new arrivals, cancelling open requests", file=sys.stderr)
+        self.interrupted = True
+        self._stop.set()
 
     async def run(self) -> None:
         limits = httpx.Limits(
@@ -679,17 +746,32 @@ class LoadRun:
             headers={"User-Agent": self._args.user_agent},
         ) as client:
             self._client = client
+            loop = asyncio.get_running_loop()
+            for signum in (signal.SIGINT, signal.SIGTERM):
+                loop.add_signal_handler(signum, self._interrupt)
             self._recorder.start()
             flusher = asyncio.create_task(self._flush_periodically())
-            await self._schedule()
-            if self._tasks:
-                await asyncio.wait(self._tasks)
-            flusher.cancel()
-            self._recorder.flush_windows(final=True)
+            try:
+                await self._schedule()
+                stopper = asyncio.create_task(self._stop.wait())
+                while self._tasks and not self._stop.is_set():
+                    await asyncio.wait({*self._tasks, stopper}, return_when=asyncio.FIRST_COMPLETED)
+                stopper.cancel()
+                for task in list(self._tasks):
+                    task.cancel()
+                if self._tasks:
+                    await asyncio.wait(self._tasks)
+            finally:
+                for signum in (signal.SIGINT, signal.SIGTERM):
+                    loop.remove_signal_handler(signum)
+                flusher.cancel()
+                self._recorder.ended_s = self._recorder.elapsed()
+                self._recorder.flush_windows(final=True)
 
     async def _flush_periodically(self) -> None:
         while True:
             await asyncio.sleep(1.0)
+            self._recorder.note_in_flight(self._in_flight)
             self._recorder.flush_windows()
 
     def _gap(self, rate_per_minute: float) -> float:
@@ -709,7 +791,14 @@ class LoadRun:
             while due < step_end:
                 delay = due - time.monotonic()
                 if delay > 0:
-                    await asyncio.sleep(delay)
+                    try:
+                        await asyncio.wait_for(self._stop.wait(), timeout=delay)
+                    except TimeoutError:
+                        pass
+                else:
+                    await asyncio.sleep(0)
+                if self._stop.is_set():
+                    return
                 self._arrive(step, due)
                 due += self._gap(step.rate_per_minute)
 
@@ -719,6 +808,7 @@ class LoadRun:
         for t in (window, tally):
             t.batches_scheduled += 1
             t.schedule_lag_max_ms = max(t.schedule_lag_max_ms, lag_ms)
+            t.in_flight_max = max(t.in_flight_max, self._in_flight)
         if self._in_flight >= self._args.max_in_flight:
             for t in (window, tally):
                 t.dropped_at_cap += 1
@@ -744,6 +834,9 @@ class LoadRun:
     async def _deliver(self, batch: Batch) -> None:
         try:
             await self._attempts(batch)
+        except asyncio.CancelledError:
+            for t in self._recorder.both(batch.step):
+                t.interrupted += 1
         finally:
             self._in_flight -= 1
 
@@ -755,14 +848,15 @@ class LoadRun:
             headers["Content-Encoding"] = "gzip"
         if args.folder_header:
             headers["X-Agnes-Folder"] = batch.user.folder_fingerprint
-        started = time.monotonic()
-        deadline = started + args.retry_budget_seconds
+        deadline = time.monotonic() + args.retry_budget_seconds
         backoff = args.backoff_initial_seconds
         attempt = 0
         while True:
             attempt += 1
-            remaining = deadline - time.monotonic()
-            timeout = min(args.request_timeout, remaining) if args.retry else args.request_timeout
+            timeout = min(args.request_timeout, deadline - time.monotonic())
+            if timeout <= 0:
+                self._lose(batch, "budget_exhausted")
+                return
             for t in self._recorder.both(batch.step):
                 t.attempts_sent += 1
             sent_at = time.monotonic()
@@ -774,7 +868,7 @@ class LoadRun:
                 if reason:
                     t.refusal_reasons[f"{status_label}:{reason}"] += 1
                 if retry_after is not None:
-                    t.retry_after[retry_after] += 1
+                    t.retry_after[_retry_after_label(retry_after)] += 1
             if status_label.isdigit() and 200 <= int(status_label) < 300:
                 for t in self._recorder.both(batch.step):
                     if attempt == 1:
@@ -790,7 +884,7 @@ class LoadRun:
                 self._lose(batch, f"{status_label}_attempts_exhausted")
                 return
             jittered = backoff * (1.0 + self._rng.uniform(-args.backoff_jitter, args.backoff_jitter))
-            wait = max(jittered, _seconds(retry_after) or 0.0)
+            wait = max(jittered, _retry_after_seconds(retry_after) or 0.0)
             if time.monotonic() + wait >= deadline:
                 self._lose(batch, f"{status_label}_budget_exhausted")
                 return
@@ -807,10 +901,11 @@ class LoadRun:
     ) -> tuple[str, Optional[str], Optional[str]]:
         assert self._client is not None
         try:
-            response = await self._client.post(
-                f"/api/otlp/v1/{batch.signal}", content=batch.body, headers=headers, timeout=max(0.1, timeout)
+            response = await asyncio.wait_for(
+                self._client.post(f"/api/otlp/v1/{batch.signal}", content=batch.body, headers=headers, timeout=timeout),
+                timeout=timeout,
             )
-        except httpx.TimeoutException:
+        except (TimeoutError, httpx.TimeoutException):
             return "timeout", None, None
         except httpx.TransportError as exc:
             return type(exc).__name__, None, None
@@ -831,25 +926,47 @@ def _refusal_reason(response: httpx.Response) -> str:
     return "no_code"
 
 
-def _seconds(value: Optional[str]) -> Optional[float]:
+def _retry_after_label(value: str) -> str:
+    seconds = _retry_after_seconds(value)
+    return "unparseable" if seconds is None else f"{round(seconds)}s"
+
+
+def _retry_after_seconds(value: Optional[str]) -> Optional[float]:
     if value is None:
         return None
     try:
-        return max(0.0, float(value))
+        seconds = float(value)
     except ValueError:
-        return None
+        try:
+            when = parsedate_to_datetime(value)
+        except (TypeError, ValueError):
+            return None
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=timezone.utc)
+        return max(0.0, (when - datetime.now(timezone.utc)).total_seconds())
+    return max(0.0, seconds) if math.isfinite(seconds) else None
 
 
 def _origin(url: str) -> str:
     parsed = urlparse(url)
-    return f"{parsed.scheme}://{parsed.netloc}".rstrip("/").lower()
+    host = (parsed.hostname or "").lower()
+    if ":" in host:
+        host = f"[{host}]"
+    port = f":{parsed.port}" if parsed.port else ""
+    return f"{parsed.scheme.lower()}://{host}{port}"
 
 
 def check_target(args: argparse.Namespace) -> str:
     parsed = urlparse(args.base_url)
+    if "@" in parsed.netloc:
+        raise SystemExit("--base-url must not carry credentials (user:password@); tokens come from --tokens only")
+    try:
+        parsed.port
+    except ValueError:
+        raise SystemExit("--base-url has an invalid port")
     host = (parsed.hostname or "").lower()
     if parsed.scheme not in ("http", "https") or not host:
-        raise SystemExit(f"--base-url {args.base_url!r} is not an http(s) URL")
+        raise SystemExit("--base-url must be an http(s) URL with a host")
     if (args.allow_host or "").lower() != host:
         raise SystemExit(f"--allow-host must equal the target host exactly: it is {host!r}")
     if host not in LOCAL_HOSTS and not args.i_know_this_is_not_production:
@@ -916,9 +1033,35 @@ def build_steps(args: argparse.Namespace) -> list[Step]:
     return [Step(i + 1, rate, i * seconds, (i + 1) * seconds) for i, rate in enumerate(rates)]
 
 
+POSITIVE_FLOATS = (
+    "window_seconds",
+    "prompts_per_session",
+    "request_timeout",
+    "retry_budget_seconds",
+    "backoff_initial_seconds",
+    "backoff_max_seconds",
+)
+FRACTIONS_BELOW_ONE = ("jitter", "backoff_jitter")
+
+
 def validate(args: argparse.Namespace) -> None:
-    if not 0.0 <= args.logs_share <= 1.0:
-        raise SystemExit("--logs-share must be between 0 and 1")
+    for name, value in vars(args).items():
+        if isinstance(value, float) and not math.isfinite(value):
+            raise SystemExit(f"--{name.replace('_', '-')} must be a finite number")
+    for name in POSITIVE_FLOATS:
+        if getattr(args, name) <= 0:
+            raise SystemExit(f"--{name.replace('_', '-')} must be positive")
+    for name in FRACTIONS_BELOW_ONE:
+        if not 0.0 <= getattr(args, name) < 1.0:
+            raise SystemExit(f"--{name.replace('_', '-')} must be at least 0 and below 1")
+    if args.backoff_multiplier < 1.0:
+        raise SystemExit("--backoff-multiplier must be at least 1")
+    if not 0.0 < args.logs_share <= 1.0:
+        raise SystemExit(
+            "--logs-share must be above 0 and at most 1: sessions advance on log events, so traces-only load is refused"
+        )
+    if args.tools_per_turn < 0 or not 0 <= args.gzip_level <= 9 or args.text_corpus_bytes < 1024:
+        raise SystemExit("--tools-per-turn must be >= 0, --gzip-level 0-9, --text-corpus-bytes >= 1024")
     if args.body_p95_bytes < args.body_median_bytes or args.records_p95 < args.records_median:
         raise SystemExit("a p95 must not be below its median")
     if (
@@ -939,21 +1082,29 @@ def print_summary(recorder: Recorder, steps: list[Step]) -> list[dict[str, Any]]
     rows = []
     for step in steps:
         tally = recorder.step(step.index)
-        row = _tally_row(tally, step.end_s - step.start_s)
+        row = _tally_row(tally, recorder.step_seconds(step))
         ok = sum(n for s, n in tally.statuses.items() if s.isdigit() and 200 <= int(s) < 300)
         refused = tally.refused()
         other = tally.attempts_done() - ok - refused
         lat = row["latency_ms"]
         print(
-            f"{step.index:>4} {step.rate_per_minute:>7g} {row['achieved_rpm']:>7} {tally.attempts_sent:>7} {ok:>7} "
+            f"{step.index:>4} {step.rate_per_minute:>7g} {_fmt(row['achieved_rpm']):>7} {tally.attempts_sent:>7} {ok:>7} "
             f"{refused:>7} {other:>6} {row['refused_share'] * 100:>6.2f}% {tally.delivered_first_try:>7} "
             f"{tally.delivered_after_retry:>6} {tally.lost:>6} {tally.dropped_at_cap:>6} {_fmt(lat['p50']):>7} "
             f"{_fmt(lat['p95']):>7} {_fmt(lat['p99']):>7} {_fmt(lat['max']):>8} {tally.in_flight_max:>5}"
         )
-        rows.append({"type": "step_summary", "step": step.index, "target_rpm": step.rate_per_minute, **row})
+        rows.append(
+            {
+                "type": "step_summary",
+                "step": step.index,
+                "target_rpm": step.rate_per_minute,
+                "seconds": round(recorder.step_seconds(step), 3),
+                **row,
+            }
+        )
     print(
         "target/achvd: batches per minute; sent: attempts incl. retries; refusd: 429/503 answers; "
-        "1st/retry/lost/capdrp: batch outcomes"
+        "1st/retry/lost/capdrp: batch outcomes; interrupted batches are in the JSONL"
     )
     return rows
 
@@ -1003,13 +1154,21 @@ def build_parser(defaults: Optional[dict[str, Any]] = None) -> argparse.Argument
     )
     p.add_argument("--gzip-level", type=int, default=6)
     p.add_argument("--folder-header", action=argparse.BooleanOptionalAction, default=True, help="send X-Agnes-Folder")
-    p.add_argument("--request-timeout", type=float, default=10.0, help="seconds per attempt")
+    p.add_argument(
+        "--request-timeout",
+        type=float,
+        default=25.0,
+        help="wall-clock seconds per attempt, always capped by what is left of --retry-budget-seconds",
+    )
     p.add_argument(
         "--retry", action=argparse.BooleanOptionalAction, default=True, help="retry 429/502/503/504 like the exporter"
     )
     p.add_argument("--max-attempts", type=int, default=5)
     p.add_argument(
-        "--retry-budget-seconds", type=float, default=25.0, help="total time per batch, as OTEL_EXPORTER_OTLP_TIMEOUT"
+        "--retry-budget-seconds",
+        type=float,
+        default=25.0,
+        help="wall-clock deadline per batch, all attempts and waits included, as OTEL_EXPORTER_OTLP_TIMEOUT",
     )
     p.add_argument("--backoff-initial-seconds", type=float, default=1.0)
     p.add_argument("--backoff-multiplier", type=float, default=1.5)
@@ -1034,12 +1193,34 @@ def build_parser(defaults: Optional[dict[str, Any]] = None) -> argparse.Argument
     p.add_argument("--seed", type=int, default=None)
     p.add_argument("--out", help="JSONL output path; must not exist")
     if defaults:
-        known = {action.dest for action in p._actions}
-        unknown = sorted(set(defaults) - known)
+        actions = {action.dest: action for action in p._actions if action.dest not in ("help", "profile")}
+        unknown = sorted(set(defaults) - set(actions))
         if unknown:
             raise SystemExit(f"unknown profile keys: {', '.join(unknown)}")
-        p.set_defaults(**defaults)
+        p.set_defaults(**{key: _profile_value(actions[key], key, value) for key, value in defaults.items()})
     return p
+
+
+def _profile_value(action: argparse.Action, key: str, value: Any) -> Any:
+    if value is None and action.default is None:
+        return None
+    if action.nargs == 0:
+        if not isinstance(value, bool):
+            raise SystemExit(f"profile key {key} must be true or false (unquoted)")
+        return value
+    if action.type is int:
+        ok = isinstance(value, int) and not isinstance(value, bool)
+    elif action.type is float:
+        ok = isinstance(value, (int, float)) and not isinstance(value, bool)
+        value = float(value) if ok else value
+    else:
+        ok = isinstance(value, str)
+    if not ok:
+        expected = "an integer" if action.type is int else "a number" if action.type is float else "a string"
+        raise SystemExit(f"profile key {key} must be {expected}")
+    if action.choices is not None and value not in action.choices:
+        raise SystemExit(f"profile key {key} must be one of {', '.join(map(str, action.choices))}")
+    return value
 
 
 def parse_args(argv: Optional[list[str]]) -> argparse.Namespace:
@@ -1050,8 +1231,13 @@ def parse_args(argv: Optional[list[str]]) -> argparse.Namespace:
         if not isinstance(loaded, dict):
             raise SystemExit(f"{first.profile} must hold a mapping of flag names to values")
         defaults = {str(key).replace("-", "_"): value for key, value in loaded.items()}
-        if "steps" in defaults and isinstance(defaults["steps"], list):
-            defaults["steps"] = ",".join(str(v) for v in defaults["steps"])
+        if (
+            "steps" in defaults
+            and isinstance(defaults["steps"], (list, int, float))
+            and not isinstance(defaults["steps"], bool)
+        ):
+            values = defaults["steps"] if isinstance(defaults["steps"], list) else [defaults["steps"]]
+            defaults["steps"] = ",".join(str(v) for v in values)
     args = build_parser(defaults).parse_args(argv)
     missing = [flag for flag in ("base_url", "allow_host", "tokens", "out") if not getattr(args, flag)]
     if missing:
@@ -1068,23 +1254,29 @@ def main(argv: Optional[list[str]] = None) -> int:
     rng = random.Random(args.seed)
     users = build_users(tokens, args.virtual_users or len(tokens), rng)
     recorder = Recorder(Path(args.out), args.window_seconds, steps)
-    recorder.open()
+    recorder.check_new()
     total = steps[-1].end_s
     print(
-        f"[target] {args.base_url.rstrip('/')}/api/otlp/v1/{{logs,traces}} (host {host}); "
+        f"[target] {_origin(args.base_url)}/api/otlp/v1/{{logs,traces}} (host {host}); "
         f"{len(users)} virtual users on {len(tokens)} tokens; steps {[s.rate_per_minute for s in steps]} requests/min, "
         f"{total:g}s total; starting in {SAFETY_PAUSE_SECONDS:g}s — Ctrl-C to stop",
         file=sys.stderr,
     )
     try:
         time.sleep(SAFETY_PAUSE_SECONDS)
-        load = LoadRun(args, users, steps, recorder)
+    except KeyboardInterrupt:
+        print("[interrupt] stopped before the first request", file=sys.stderr)
+        return 130
+    recorder.open()
+    load = LoadRun(args, users, steps, recorder)
+    try:
         asyncio.run(load.run())
         recorder.write(
             {
                 "type": "run",
                 "started_at": recorder.run_start_utc,
                 "ended_at": datetime.now(timezone.utc).isoformat(),
+                "interrupted": load.interrupted,
                 "base_url": _origin(args.base_url),
                 "virtual_users": len(users),
                 "tokens": len(tokens),
@@ -1096,10 +1288,13 @@ def main(argv: Optional[list[str]] = None) -> int:
         )
         summaries = print_summary(recorder, steps)
         for row in summaries:
-            recorder.write(row)
+            recorder.write({**row, "interrupted": load.interrupted})
     finally:
         recorder.close()
-    over = [row["step"] for row in summaries if row["refused_share"] > args.max_refused_share]
+    if load.interrupted:
+        print(f"[interrupt] partial run; summaries written to {args.out}", file=sys.stderr)
+        return 130
+    over = [step.index for step in steps if recorder.step(step.index).refused_share() > args.max_refused_share]
     if over:
         print(f"[fail] refused share above {args.max_refused_share:.2%} in step(s) {over}", file=sys.stderr)
         return 2
