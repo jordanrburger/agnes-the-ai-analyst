@@ -3223,29 +3223,14 @@ FIELDS: dict[str, _Field] = {
         "help": "Pages that explain what Agnes can do and what is new, reached from the Help menu. Off by default.",
         "control": "toggle",
     },
-    "features.workflow_rework_loops": {
-        "label": "Workflow rework loops",
-        "area": "server",
-        "group": "AI",
-        "tier": "advanced",
-        "help": "Lets a workflow return to the start of a declared block when an approval inside it is rejected, "
-        "and lets an approver agent hand an approval to a person. Needs Agentic workflows. Off by default.",
-    },
-    "features.workflow_email_send": {
-        "label": "Workflow email",
-        "area": "server",
-        "group": "AI",
-        "tier": "advanced",
-        "help": "Lets a workflow send an email from the instance's mail relay in a named person's name, after that "
-        "person approves the exact text. Needs agentic workflows and a configured mail relay. Off by default.",
-    },
     "features.agent_workflows": {
         "label": "Agentic workflows",
         "area": "server",
         "group": "AI",
         "tier": "advanced",
         "help": "Lets people write, validate and list workflows: processes in a declarative language stored as "
-        "Artifacts. Needs Artifacts. Off by default.",
+        "Artifacts, with email, Jira, data and web reads, rework loops, other people's agents and phone calls. "
+        "Needs Artifacts. Off by default.",
     },
     "features.agent_workflows_engine": {
         "label": "Workflows engine only",
@@ -3254,46 +3239,6 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Runs workflows (schedules, actions, signed triggers) while agentic workflows stay hidden: "
         "people get 404, admins see only instance workflows. Off by default.",
-    },
-    "features.workflow_shared_agents": {
-        "label": "Other people's agents in workflows",
-        "area": "server",
-        "group": "AI",
-        "tier": "advanced",
-        "help": "Lets a person lend an agent to run or approve steps of a workflow; the workflow's owner runs a copy "
-        "under their own account. Needs Agentic workflows. Off by default.",
-    },
-    "features.workflow_data_reads": {
-        "label": "Data for workflow agents",
-        "area": "server",
-        "group": "AI",
-        "tier": "advanced",
-        "help": "Lets workflows read a fixed query over catalog tables and search a collection, and hand the "
-        "result to an agent step. Needs agentic workflows. Off by default.",
-    },
-    "features.workflow_web_reads": {
-        "label": "Web pages for workflow agents",
-        "area": "server",
-        "group": "AI",
-        "tier": "advanced",
-        "help": "Lets workflows read public web pages from domains they bind, and hand the text to an agent "
-        "step. Needs agentic workflows. Off by default.",
-    },
-    "features.workflow_jira_actions": {
-        "label": "Workflow Jira action",
-        "area": "server",
-        "group": "AI",
-        "tier": "advanced",
-        "help": "Lets workflows create Jira issues through the Atlassian connection, in a project and issue type "
-        "fixed by the workflow. Needs agentic workflows. Off by default.",
-    },
-    "features.workflow_phone_calls": {
-        "label": "Workflow phone calls",
-        "area": "server",
-        "group": "AI",
-        "tier": "advanced",
-        "help": "Lets a workflow have an agent ring a number and ask fixed questions, after a person approves "
-        "the exact call. Needs agentic workflows and voice calls. Off by default.",
     },
     "features.desktop_app_download": {
         "label": "macOS app download",

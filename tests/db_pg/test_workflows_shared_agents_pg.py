@@ -35,17 +35,8 @@ APPROVE_NOTIFY = "agent:chief"
 
 
 @pytest.fixture
-def shared(monkeypatch, switch):  # noqa: F811
-    from app import switches
-
-    state = {"on": True}
-    inner = switches.switch_value
-    monkeypatch.setattr(
-        switches,
-        "switch_value",
-        lambda name, *a, **k: state["on"] if name == "workflow_shared_agents" else inner(name, *a, **k),
-    )
-    return state
+def shared(switch):  # noqa: F811
+    return switch
 
 
 def _lent_definition(*, approver: bool = True, step_agent: bool = False) -> dict:
@@ -215,7 +206,7 @@ def _claimable(run: dict, key: str):
     return invocation["id"], tuple(r["id"] for r in workflow_approvals_repo().for_invocation(invocation["id"]))
 
 
-def _stop(world, how: str, run: dict, shared) -> None:  # noqa: F811
+def _stop(world, how: str, run: dict) -> None:  # noqa: F811
     if how == "revoked":
         from datetime import UTC, datetime
 
@@ -233,22 +224,16 @@ def _stop(world, how: str, run: dict, shared) -> None:  # noqa: F811
             "UPDATE workflow_consents SET expires_at = CURRENT_TIMESTAMP - interval '1 minute' "
             "WHERE connection_ref = 'agent:chief'",
         )
-    elif how == "lender deactivated":
-        _sql(world, "UPDATE users SET active = FALSE WHERE id = :u", u=LENDER)
     else:
-        shared["on"] = False
+        _sql(world, "UPDATE users SET active = FALSE WHERE id = :u", u=LENDER)
 
 
-STOPS = ["revoked", "expired", "lender deactivated", "switched off"]
+STOPS = ["revoked", "expired", "lender deactivated"]
 
 
-def test_a_lent_approver_is_ready_only_with_the_switch_the_agent_and_a_live_consent(world, shared):  # noqa: F811
+def test_a_lent_approver_is_ready_only_with_the_agent_and_a_live_consent(world, shared):  # noqa: F811
     aid = _save_raw(world, _lent_definition())
     _grant(aid)
-
-    shared["on"] = False
-    assert "shared_agents_off" in _codes(_ready(aid))
-    shared["on"] = True
 
     assert "agent_missing" in _codes(_ready(aid))
     _lender_agent()
@@ -265,7 +250,7 @@ def test_a_lent_approver_is_ready_only_with_the_switch_the_agent_and_a_live_cons
     assert _ready(aid).ready
 
 
-def test_the_lenders_grant_is_refused_when_it_is_not_theirs_not_asked_or_switched_off(world, shared):  # noqa: F811
+def test_the_lenders_grant_is_refused_when_it_is_not_theirs_or_not_asked(world, shared):  # noqa: F811
     aid = _save_raw(world, _lent_definition())
 
     with pytest.raises(cons.ConsentConnectionUnavailable):
@@ -277,10 +262,6 @@ def test_the_lenders_grant_is_refused_when_it_is_not_theirs_not_asked_or_switche
         _lend(aid, connection="agent:linear-reviewer")
     with pytest.raises(cons.ConsentNotRequested):
         _lend(aid, person_user_id=STRANGER)
-    shared["on"] = False
-    with pytest.raises(cons.ConsentNotRequested):
-        _lend(aid)
-    shared["on"] = True
     assert _lend(aid)["connection_ref"] == APPROVE_NOTIFY
 
 
@@ -346,7 +327,7 @@ def test_every_stop_condition_denies_the_next_approval_and_a_reused_one(lent_run
     ctx = _ctx(lent_run, BINDINGS, _Budget())
     invocation, plan = _invocation(lent_run, "s1")
     assert gate.evaluate(ctx, invocation, plan).status == "ready"
-    _stop(world, how, lent_run, shared)
+    _stop(world, how, lent_run)
     assert gate.evaluate(ctx, invocation, plan).status == "denied"
     fresh, fresh_plan = _invocation(lent_run, "s2")
     assert gate.evaluate(ctx, fresh, fresh_plan).status == "denied" and len(called) == 1
@@ -360,7 +341,7 @@ def test_the_claim_refuses_an_approval_once_the_loan_has_ended(lent_run, world, 
     first, first_ids = _claimable(lent_run, "c1")
     second, second_ids = _claimable(lent_run, "c2")
     assert dispatch.claim_attempt(first, worker="w1", approval_ids=first_ids)
-    _stop(world, how, lent_run, shared)
+    _stop(world, how, lent_run)
     with pytest.raises(E.AuthorityRevoked):
         dispatch.claim_attempt(second, worker="w1", approval_ids=second_ids)
 
@@ -508,13 +489,7 @@ def test_one_copy_per_workflow_and_a_deleted_copy_is_made_again_on_activation(le
     assert agents_repo().get_by_id(renewed, include_managed=True)["deleted_at"] is None
 
 
-@pytest.fixture
-def rework_on(monkeypatch):
-    monkeypatch.setattr("src.workflows.rework.rework_enabled", lambda: True)
-    monkeypatch.setattr("src.workflows.readiness.rework_enabled", lambda: True)
-
-
-def test_a_rework_approval_by_a_lent_agent_or_the_owner_runs_under_the_borrower(rework_on, lent_run):  # noqa: F811
+def test_a_rework_approval_by_a_lent_agent_or_the_owner_runs_under_the_borrower(lent_run):  # noqa: F811
     from src.repositories import agent_runs_repo, workflow_activations_repo, workflow_approvals_repo, workflow_dispatch_repo
 
     pin = _pins(lent_run)["cos"]
@@ -554,7 +529,6 @@ def test_a_rework_approval_by_a_lent_agent_or_the_owner_runs_under_the_borrower(
 def test_a_lent_approver_in_an_agent_or_person_stage_needs_the_consent_for_that_step(world, shared, monkeypatch):  # noqa: F811
     import copy
 
-    monkeypatch.setattr("src.workflows.rework.rework_enabled", lambda: True)
     raw = _lent_definition()
     for name, body in iter_steps(raw["do"]):
         if name == "route":
@@ -578,17 +552,6 @@ def test_a_lender_who_does_not_exist_is_replaced_by_the_owner(world, shared):  #
     assert shown["fix_actor"] == "owner" and shown["fix_link"] == f"/workflows/{aid}?designer=1"
 
 
-def test_an_agent_of_someone_else_is_swapped_by_the_owner_and_an_admin_may_switch_sharing_on(world, shared):  # noqa: F811
-    shared["on"] = False
-    _lender_agent("analyst", "wfa-analyst")
-    aid = _save_raw(world, _lent_definition(approver=False, step_agent=True))
-    check = next(c for c in readiness(aid, 1, prober=Prober()).checks if c.code == "agent_other_owner")
-    plain = check.public(admin=False)
-    assert plain["fix_actor"] == "owner" and plain["fix_link"] == f"/workflows/{aid}?designer=1"
-    admin = check.public(admin=True)
-    assert admin["fix_link"] == "/admin/server-config" and admin["fix_text"] != plain["fix_text"]
-
-
 @pytest.mark.parametrize("how", ["revoked", "expired"])
 def test_a_loan_that_ends_during_the_probes_refuses_the_activation_and_leaves_no_copy(world, shared, how):  # noqa: F811
     from src.repositories import agents_repo, notifications_inbox_repo
@@ -603,7 +566,7 @@ def test_a_loan_that_ends_during_the_probes_refuses_the_activation_and_leaves_no
     def end_loan() -> None:
         if not fired:
             fired.append(True)
-            _stop(world, how, {"artifact_id": aid}, shared)
+            _stop(world, how, {"artifact_id": aid})
 
     with pytest.raises(E.WorkflowError):
         _activate(aid, Prober(hook=end_loan))
@@ -619,7 +582,7 @@ def test_a_loan_that_ends_during_the_probes_refuses_the_activation_and_leaves_no
         pytest.param({"model": "not-a-real-model"}, id="unsupported model"),
     ],
 )
-def test_a_lent_approver_the_runtime_would_refuse_is_not_ready(rework_on, world, shared, change):  # noqa: F811
+def test_a_lent_approver_the_runtime_would_refuse_is_not_ready(world, shared, change):  # noqa: F811
     _lender_agent()
     column, value = next(iter(change.items()))
     _sql(world, f"UPDATE agents SET {column} = :v WHERE id = 'wfa-chief'", v=value)

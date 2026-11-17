@@ -201,14 +201,6 @@ RETIRING_SQL = (
 )
 
 
-def require_rework_switch() -> None:
-    from src.workflows.errors import ReworkSwitchedOff
-    from src.workflows.rework import rework_enabled
-
-    if not rework_enabled():
-        raise ReworkSwitchedOff("workflow rework loops are switched off")
-
-
 def iteration_retiring_in(conn: Connection, step_run_id: str) -> bool:
     return bool(
         conn.execute(
@@ -1106,7 +1098,6 @@ class WorkflowEnginePgRepository:
             assert_fence(conn, fence)
             if cancel_requested_in(conn, root_run_id):
                 raise CancelPending("a cancel is pending")
-            require_rework_switch()
             conn.execute(
                 sa.text(
                     "UPDATE workflow_step_runs SET state = 'running', decision = CAST(:decision AS jsonb), "
@@ -1124,7 +1115,6 @@ class WorkflowEnginePgRepository:
             assert_fence(conn, fence)
             if cancel_requested_in(conn, root_run_id):
                 raise CancelPending("a cancel is pending")
-            require_rework_switch()
             result = conn.execute(
                 sa.text(
                     "UPDATE workflow_step_runs SET state = 'running', decision = CAST(:decision AS jsonb), "

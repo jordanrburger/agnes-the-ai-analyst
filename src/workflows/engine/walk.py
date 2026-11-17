@@ -60,7 +60,6 @@ from src.workflows.errors import (
     IterationRetired,
     OutcomeUnknown,
     PayloadConflict,
-    ReworkSwitchedOff,
     RunCancelled,
     WorkflowPaused,
 )
@@ -477,10 +476,6 @@ class Walk:
             stopped = self.guard()
             if stopped is not None:
                 return stopped
-        if rework_rules.in_rework_branch(ctx.branch) and not rework_rules.rework_enabled():
-            return S.blocked(
-                "workflow rework loops are switched off", self.co.after(S.SWITCH_OFF_RECHECK_SECONDS), FEATURE_DISABLED
-            )
         try:
             outcome = executor.run(sctx)
         except LeaseLost:
@@ -850,12 +845,6 @@ class Walk:
             stopped = self.guard()
             if stopped is not None:
                 return stopped
-            if self.rework_off(sctx, plan):
-                return S.blocked(
-                    "workflow rework loops are switched off",
-                    self.co.after(S.SWITCH_OFF_RECHECK_SECONDS),
-                    FEATURE_DISABLED,
-                )
             again = self.verdict(getattr(executor, "authorize", None), plan, sctx)
             if isinstance(again, Status):
                 return again
@@ -921,13 +910,6 @@ class Walk:
         self.finish(sr, "succeeded", {"asynchronous": True, "invocation_id": invocation["id"]}, output)
         self.record_step(scope, name, "succeeded", output)
         return S.DONE
-
-    @staticmethod
-    def rework_off(sctx: StepContext, plan: EffectPlan) -> bool:
-        uses = rework_rules.in_rework_branch(sctx.branch) or any(
-            spec.escalate_person or spec.offer_escalation for spec in plan.approvals
-        )
-        return uses and not rework_rules.rework_enabled()
 
     @staticmethod
     def denial_feedback(name: str, sctx: StepContext, gate: Any, plan: EffectPlan) -> dict[str, Any] | None:
@@ -1067,10 +1049,6 @@ class Walk:
             return S.CANCEL
         except IterationRetired:
             return S.waiting("the round is being retired", self.co.after(S.CLAIM_CONTENTION_SECONDS))
-        except ReworkSwitchedOff:
-            return S.blocked(
-                "workflow rework loops are switched off", self.co.after(S.SWITCH_OFF_RECHECK_SECONDS), FEATURE_DISABLED
-            )
         except WorkflowPaused:
             return S.blocked("the workflow is paused", self.co.after(S.BLOCKED_RECHECK_SECONDS), WORKFLOW_PAUSED)
         except ActivationInactive as exc:
@@ -1314,24 +1292,13 @@ class Walk:
                 "feedback": saved.get("feedback"),
             }
         while True:
-            if not rework_rules.rework_enabled():
-                return S.blocked(
-                    "workflow rework loops are switched off",
-                    self.co.after(S.SWITCH_OFF_RECHECK_SECONDS),
-                    FEATURE_DISABLED,
-                )
             iteration = int(decision.get("iteration", 0))
             if decision.get("phase") == "retiring":
                 waiting = self.drain_iteration(name, ctx, iteration)
                 if waiting is not None:
                     return waiting
                 decision = {"iteration": iteration + 1, "phase": "running", "feedback": decision.get("feedback")}
-                try:
-                    self.repo.advance_iteration(self.root_id, sr["id"], decision, fence=self.co.fence)
-                except ReworkSwitchedOff:
-                    return S.blocked(
-                        "workflow rework loops are switched off", self.co.after(S.SWITCH_OFF_RECHECK_SECONDS)
-                    )
+                self.repo.advance_iteration(self.root_id, sr["id"], decision, fence=self.co.fence)
                 continue
             ref = ReworkRef(name, sr["id"], f"{ctx.branch}{name}{rework_rules.BRANCH_MARK}")
             inner = scope.child()
@@ -1345,19 +1312,14 @@ class Walk:
                 if stopped is not None:
                     return stopped
                 decision = {"iteration": iteration, "phase": "retiring", "feedback": result.feedback}
-                try:
-                    self.repo.start_retirement(
-                        self.root_id,
-                        self.run["id"],
-                        sr["id"],
-                        decision,
-                        rework_rules.iteration_branch(ctx.branch, name, iteration),
-                        fence=self.co.fence,
-                    )
-                except ReworkSwitchedOff:
-                    return S.blocked(
-                        "workflow rework loops are switched off", self.co.after(S.SWITCH_OFF_RECHECK_SECONDS)
-                    )
+                self.repo.start_retirement(
+                    self.root_id,
+                    self.run["id"],
+                    sr["id"],
+                    decision,
+                    rework_rules.iteration_branch(ctx.branch, name, iteration),
+                    fence=self.co.fence,
+                )
                 continue
             if result.finished:
                 scope.steps.update(inner.steps)

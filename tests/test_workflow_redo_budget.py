@@ -167,7 +167,6 @@ def _publish(approval="person($bindings.boss)", text="$draft.output.text"):
 
 
 def _normalized(do, budget, monkeypatch):
-    monkeypatch.setattr("src.workflows.rework.rework_enabled", lambda: True)
     raw = {
         "workflow": "w",
         "goal": "g",

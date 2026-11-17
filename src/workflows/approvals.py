@@ -469,9 +469,6 @@ class WorkflowApprovalGate:
             return ApprovalState("not_required")
         if not get_agent_workflows_works():
             return ApprovalState("pending", detail={"reason": "workflows are switched off"})
-        escalating = any(spec.escalate_person or spec.offer_escalation for spec in plan.approvals)
-        if escalating and not rework_rules.rework_enabled():
-            return ApprovalState("pending", detail={"reason": "workflow rework loops are switched off"})
         repo = workflow_approvals_repo()
         drift = self._approver_drift(ctx, invocation, plan, repo)
         if drift:
@@ -487,8 +484,6 @@ class WorkflowApprovalGate:
                     row = self._open(ctx, invocation, spec, stage, now)
                 if row["state"] == "pending" and row["policy"] == "agent" and row["expires_at"] > now:
                     row = self._ask_agent(ctx, row, action, now, spec)
-                    if escalating and not rework_rules.rework_enabled():
-                        return ApprovalState("pending", detail={"reason": "workflow rework loops are switched off"})
                     drift = self._approver_drift(ctx, invocation, plan, repo)
                     if drift:
                         return ApprovalState("pending", detail={"reason": drift})
@@ -841,8 +836,6 @@ def pin_problem(ctx: StepContext, plan: EffectPlan) -> str | None:
     from src.repositories import agents_repo
     from src.workflows.rights import agent_digest
 
-    if not rework_rules.rework_enabled():
-        return None
     pinned = ctx.execution_snapshot.get("approvers") or {}
     for spec in plan.approvals:
         pin = pinned.get(spec.approver_binding) if spec.policy == "agent" and spec.approver_binding else None

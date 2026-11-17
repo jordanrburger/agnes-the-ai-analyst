@@ -70,7 +70,7 @@ Serverless Workflow 1.0 so import and export can follow.
 |---|---|
 | `workflow`, `goal` | The name and the one sentence the workflow always heads for |
 | `trigger` | `manual`, or `schedule: every <N>m\|h` (at least 15 minutes, at most 366 days) or `cron <5 fields>` or `after <N>m\|h` (the next run starts N after the previous live run of the workflow finished, whatever its result and whoever started it; at least 1 minute, at most 366 days; `budget.minutes` is required, `time_limit_required` otherwise), or `webhook: true` (a signed call from outside starts a run once the owner arms it), or `form: {fields, by?}` (a person submits a form, see [Start from a form](#start-from-a-form)), or `event: {jira: issue_created, site: <host>.atlassian.net, project: <KEY>}` (a new issue in that Jira project starts a run once the owner arms it; see *Event start (Jira)*) |
-| `bindings` | Named links to an `agent`, `person`, `slack_channel`, `linear_project`, `linear_issue`, `jira_project`, `email`, `phone`, `artifact`, `collection` (only with `workflow_data_reads`), `web_domain` (only with `workflow_web_reads`) or `connection` |
+| `bindings` | Named links to an `agent`, `person`, `slack_channel`, `linear_project`, `linear_issue`, `jira_project`, `email`, `phone`, `artifact`, `collection`, `web_domain` or `connection` |
 | `bindings` of kind `connection` | A binding named after the provider (`linear`, `slack`) holds a connection's id or its name; the id wins, then an exact name, then a name that differs only by case when exactly one source matches. Readiness and the executor resolve it the same way |
 | `consents` | Permissions other people give the workflow to use their own connection |
 | `budget` | `usd`, `tokens`, `minutes` for the whole run, nested runs included |
@@ -83,7 +83,7 @@ Serverless Workflow 1.0 so import and export can follow.
 | step `workflow` | Another workflow of the same owner, pinned by `digest` |
 | step `by` | Dedupe by a business-event key (`by`, `scope: workflow`) |
 | control `switch`, `fork`, `for`, `do` | Cases with `when` and a `default`; 2 to 8 fixed branches joined when all finish; a loop with a required `max_iterations` (at most 20) |
-| control `rework` | A block that starts again from its first step when an approval inside it is rejected: `rework: {max_repeats: 1-5, do: [steps]}`. Behind `workflow_rework_loops`, see [Rework loops](#rework-loops) |
+| control `rework` | A block that starts again from its first step when an approval inside it is rejected: `rework: {max_repeats: 1-5, do: [steps]}`. See [Rework loops](#rework-loops) |
 
 Expressions (`when`, `while`, `dedupe_by`) are bounded: references
 (`$bindings.x`, `$run.previous_success`, `$step.output.field`), literals,
@@ -98,8 +98,8 @@ Rules the validator enforces beyond the schema:
   taken from a step's output, the run or an embedded reference is refused: agent
   output may fill content, never a destination.
 - A write needs an explicit `approval`: `none`, `agent`, `person`,
-  `agent($bindings.x)`, `person($bindings.x)` or one agent plus one person. With
-  `workflow_rework_loops` on, a stage may also read `agent($bindings.x) or person($bindings.y)`.
+  `agent($bindings.x)`, `person($bindings.x)` or one agent plus one person. A
+  stage may also read `agent($bindings.x) or person($bindings.y)`.
 - An agent step may only declare `read` tools; writes go through `call` steps.
 - A step `profile` narrows only. The template and the egress hosts must be ones
   the admin allows (`agents.execution`); when the agent's own profile is known,
@@ -174,14 +174,14 @@ releases refuse to activate or dispatch it.
 | `linear.read_issues`, `linear.read_comments` | read | safe | `project` |
 | `linear.create_comment` | write | once | `issue` |
 | `slack.post_message` | write | once | `channel` |
-| `jira.create_issue` (switch `workflow_jira_actions`) | write | once | `project`, a `jira_project` binding only |
-| `phone.call` (switch `workflow_phone_calls`, also needs `voice_calls`) | write | once | `to`, a `phone` binding only; asynchronous: the step finishes when the call's result is published |
+| `jira.create_issue` | write | once | `project`, a `jira_project` binding only |
+| `phone.call` (needs `voice_calls`) | write | once | `to`, a `phone` binding only; asynchronous: the step finishes when the call's result is published |
 | `app.run_job` (switch `data_app_jobs`; instance workflows only) | write | once | none: `app` and `job` name the one granted job; asynchronous: the step finishes when the job run ends |
 | `artifact.update` | write | keyed | `artifact` |
 | `agent.start` | write | once | `agent`; written as an `agent` step |
-| `agnes.query` | read | safe | none: the tables it reads are pinned at activation; needs `workflow_data_reads` |
-| `agnes.search_collection` | read | safe | `collection`, a `collection` binding; needs `workflow_data_reads` |
-| `web.fetch` | read | safe | `domains[]`, `web_domain` bindings; needs `workflow_web_reads` |
+| `agnes.query` | read | safe | none: the tables it reads are pinned at activation |
+| `agnes.search_collection` | read | safe | `collection`, a `collection` binding |
+| `web.fetch` | read | safe | `domains[]`, `web_domain` bindings |
 
 Retry classes: `safe` reads may be retried; `keyed` writes carry a key the
 service honours; `once` writes get at most one attempt, and a lost reply is an
@@ -189,7 +189,7 @@ unknown outcome that a person or a reconciliation settles.
 
 ### Data for agents
 
-With the `workflow_data_reads` switch on, two read contracts give a workflow Agnes's own data. An agent step has no
+Two read contracts give a workflow Agnes's own data. An agent step has no
 data tool of its own: the data reaches it as the `input` of the step, produced by a `call` step before it. Naming
 either contract in an agent step's `tools` is refused at save (`tool_not_agent_readable`).
 
@@ -222,11 +222,11 @@ The answer holds `results` (`text`, `filename`, `score`, `source_url`) and `sour
 **Disclosure.** Each table is a source `agnes_table:<id>` and each collection a source `collection:<id>`. Like any
 read source, each pair of source and destination the workflow can reach (a Slack channel, a Linear issue, an
 artifact) needs the owner's acknowledgement at activation. A query whose tables cannot be identified at that moment
-is an unknown source and blocks the destination. With `workflow_email_send` on, data read from tables or a collection may also reach an email recipient, and with `workflow_jira_actions` on a Jira project; a reply read with `email.find_replies` may reach a Slack channel, a Jira project or an artifact. These pairs need the owner's acknowledgement like the others, and the sender's consent digest covers every source that can reach an email.
+is an unknown source and blocks the destination. Data read from tables or a collection may also reach an email recipient or a Jira project, and a phone call where `voice_calls` is on; a reply read with `email.find_replies` may reach a Slack channel, a Jira project or an artifact. These pairs need the owner's acknowledgement like the others, and the sender's consent digest covers every source that can reach an email.
 
 ### Web pages for agents
 
-With the `workflow_web_reads` switch on, the `web.fetch` read contract lets a workflow read public web pages and hand their
+The `web.fetch` read contract lets a workflow read public web pages and hand their
 text to an agent step as input, the same way data reads do. There is no web search: a workflow names the pages itself.
 Naming `web.fetch` in an agent step's `tools` is refused at save. It uses `credential_source: owner_service` only so
 that the owner's activation and authority are checked like any other read; it sends no credentials of any kind.
@@ -269,8 +269,8 @@ pages. `retry: safe` means a fetch may be repeated, so a crash after the pages w
 reads them again. A test run fetches the live pages (only writes are simulated); a step seeded from an earlier run keeps
 its original content and timestamps.
 
-**Disclosure.** `web` is a source kind (`web:<domain>` from the pinned domains). Web pages may reach an artifact, and an
-email when `workflow_email_send` is on, with the owner's acknowledgement like any other source; they may not reach a Slack
+**Disclosure.** `web` is a source kind (`web:<domain>` from the pinned domains). Web pages may reach an artifact or an
+email, with the owner's acknowledgement like any other source; they may not reach a Slack
 channel, a Linear issue or a Jira project. Because page text can try to steer an agent, a workflow that contains a
 `web.fetch` (or a nested workflow that does) must give every outside write an unconditional `person` approval: `agent` and
 `agent ... or person ...` do not count, including inside nested workflows, switches, forks and loops
@@ -607,7 +607,7 @@ Decisions worth knowing:
 - Upstream failures keep the connector's scrubbed diagnosis (error class, HTTP status, scrubbed message).
 - A nested workflow that fails validation or calls a contract that no longer exists is an unidentifiable source.
 - Upstream tool names: Linear `list_issues`, `list_comments`, `save_comment`; Slack `slack_send_message`; Jira `createJiraIssue`, with `getJiraProjectIssueTypesMetadata` and `getJiraIssueTypeMetaWithFields` for readiness.
-- **Jira (`workflow_jira_actions`).** `jira.create_issue` takes `project` (a `$bindings.<name>` of kind `jira_project`, never a literal), `summary` (at most 255 characters) and an optional `description`. The binding value is `<site id>/<PROJECT KEY>/<issue type name>`, so the site, the project and the issue type are fixed in the definition (the design called for pinned ids; the Atlassian tool takes a project key and an issue type name, so those are pinned and readiness resolves the type id) and cannot come from a step's output. The connection is the binding named `jira` of kind `connection`, the Atlassian source, used with the credential subject like any other owner connection, and the tool needs a mutating grant. A reply is accepted only with an issue key; `errors` or `errorMessages` is a refusal; anything else is an unknown outcome and is not retried (retry `once`). The receipt's provider reference is the issue key. A test run simulates the call and does not reach Jira. Readiness reads the issue type's fields and refuses a type that requires fields other than summary, description, project, issue type and reporter (a required field with a default value does not count). If the issue type requires a description, readiness is red unless every step for that project gives a non-blank `description`, and dispatch rejects a missing one; if Jira cannot be asked the check is unknown. Disclosure: a Linear project read together with a Jira project write is a supported pair that the owner acknowledges at activation. With the switch off the contract does not exist, so a definition using it or a `jira_project` binding does not validate and an activated workflow that pinned it shows contract drift.
+- **Jira.** `jira.create_issue` takes `project` (a `$bindings.<name>` of kind `jira_project`, never a literal), `summary` (at most 255 characters) and an optional `description`. The binding value is `<site id>/<PROJECT KEY>/<issue type name>`, so the site, the project and the issue type are fixed in the definition (the design called for pinned ids; the Atlassian tool takes a project key and an issue type name, so those are pinned and readiness resolves the type id) and cannot come from a step's output. The connection is the binding named `jira` of kind `connection`, the Atlassian source, used with the credential subject like any other owner connection, and the tool needs a mutating grant. A reply is accepted only with an issue key; `errors` or `errorMessages` is a refusal; anything else is an unknown outcome and is not retried (retry `once`). The receipt's provider reference is the issue key. A test run simulates the call and does not reach Jira. Readiness reads the issue type's fields and refuses a type that requires fields other than summary, description, project, issue type and reporter (a required field with a default value does not count). If the issue type requires a description, readiness is red unless every step for that project gives a non-blank `description`, and dispatch rejects a missing one; if Jira cannot be asked the check is unknown. Disclosure: a Linear project read together with a Jira project write is a supported pair that the owner acknowledges at activation.
 
 ## Start from a form
 
@@ -623,10 +623,6 @@ Decisions worth knowing:
 - **Surfaces**: `GET /api/workflows/{id}/form`, `POST` and `GET /api/workflows/{id}/form-runs`, `agnes workflow form show|submit|list`, MCP `workflow_form`, `workflow_form_submit`, `workflow_form_runs`; the web page `/workflows/{id}/form` and a Start form on the workflow page for the owner.
 
 ## Rework loops
-
-Switch `workflow_rework_loops` (default off, needs `agent_workflows`). Off: saving a definition with a `rework` block
-or an `agent(...) or person(...)` approval is refused with `rework_disabled`, the published schema omits `rework`, and
-a run that already holds one waits (`blocked`) until the switch is on again.
 
 ```yaml
 - round:
@@ -678,8 +674,7 @@ a run that already holds one waits (`blocked`) until the switch is on again.
   recognised by its run having ended; an ended run whose sandbox may still be shutting down cannot produce a late
   effect, because every claim, agent request and result of the retired round is refused by the fences above. Advancing
   to round k+1 is one conditional update that checks the cancel flag in the same transaction, so a cancel always wins
-  over starting the next round. `workflow_rework_loops` is read again at every advance, before an agent step starts
-  and before a send is claimed, also after an approver call.
+  over starting the next round.
 - "Run from this step" (a seeded test run) may not start inside a rework block.
 - A person who rejects an action inside a block must give a reason (`reason_required` on the approval item);
   `decide_by_person` refuses an empty one with `reason_required`.
@@ -740,10 +735,10 @@ and `job` (a job name from the app's `agnes-config/jobs.json`). Output: `job_run
   running job runs refuses a second start of the same job.
 - **Test runs and replays** simulate the step and start nothing.
 
-## Phone calls (`workflow_phone_calls`)
+## Phone calls
 
-Switch `workflow_phone_calls` (rollout, default off; also needs `agent_workflows` and `voice_calls`). Off: `phone.call`
-is not in the contract list, the validator answers `unknown_action` and readiness is red, and no new call is placed.
+Part of `agent_workflows`; also needs `voice_calls`. With `voice_calls` off, `phone.call` is not in the contract
+list, the validator answers `unknown_action`, readiness is red (`voice_switched_off`) and no new call is placed.
 Calls already placed keep working: Twilio status callbacks, cancellation, the sweep, the result job and cost
 settlement do not read the switch, and a step whose call is in flight still observes it to the end.
 
@@ -761,7 +756,7 @@ settlement do not read the switch, and a step whose call is in flight still obse
   disclosure and the duration and cost limits, so a change to any of them is a different payload. Just before the
   dial the executor plans again, compares the digest, checks authority and requires a consumed `person` approval of
   exactly this payload for this attempt; otherwise it dials nothing.
-- Anti-abuse: there is no number list. The protection is the person approval on every call, the rollout switch, the
+- Anti-abuse: there is no number list. The protection is the person approval on every call, the `voice_calls` switch, the
   audit trail (`voice.outbound.place`, `.outcome`, `.cancel`, `.quarantine`), a cap on dial attempts per 24 hours
   (`voice.outbound.max_calls_per_day`, default 20, reserved atomically under an advisory lock, counting unanswered
   and uncertain attempts); the same number may be rung again right away. A call held back by the cap blocks the run
@@ -850,11 +845,10 @@ settlement do not read the switch, and a step whose call is in flight still obse
   The organisation deploying Agnes decides its recording and retention policy; Twilio and Gemini are third-party
   processors that its data-protection officer assesses.
 
-## Email in a person's name (`workflow_email_send`)
+## Email in a person's name
 
-Switch `workflow_email_send` (rollout, default off; also needs `agent_workflows`). Off: `email.send` and
-`email.find_replies` are not in the contract list, the validator answers `unknown_action`, readiness is red and
-`authorize_operation` and `claim_check` refuse.
+Part of `agent_workflows`. `email.send` needs the instance's mail relay, and `email.find_replies` the reply mailbox
+below; readiness is red while either is missing.
 
 - Transport (`src/workflows/mail_send.py`): the instance's SMTP relay (`SMTP_HOST` and friends, the operator
   configuration that already serves sign-in links). It is a separate sender from `send_smtp_email`, which is
@@ -1083,7 +1077,7 @@ Deactivating, pausing and withdrawing a consent only reduce authority and keep w
 
 **Consents.** Granted by the person for their own connection, only for what the definition asks; a narrower scope is accepted. Granting and withdrawing move the authority epoch, so an active workflow has to be activated again; withdrawing pauses it.
 
-**Other people's agents (`workflow_shared_agents`).** An agent binding may carry an `owner` (a person binding). The workflow owner borrows the agent: the agent runs as a copy that belongs to the workflow's owner, so there is one execution model for owned and borrowed agents. Off while the switch is off (readiness red `agent_other_owner` or `shared_agents_off`; a running workflow denies the approval or blocks the step).
+**Other people's agents.** An agent binding may carry an `owner` (a person binding). The workflow owner borrows the agent: the agent runs as a copy that belongs to the workflow's owner, so there is one execution model for owned and borrowed agents.
 
 - *Lending is a consent.* The agent's owner grants it through the ordinary consent route with `connection: agent:<slug>` and operations `approve:<step name>` (the agent may approve that step) or `run:<step name>` (the agent may run that step). The row is a `workflow_consents` row with `scope.kind = agent_loan`, `scope.agent_id`, `discloses_instructions: true` and the disclosure sentence "The resolved instructions of this agent are copied into runs of this workflow." There is no new table, column or digest: the consent does not bind to the agent's current text.
 - *Activation makes the copy.* Readiness resolves the lender's agent as the lender (ready, not paused, the lender active, the consent live and covering every step that uses it) and builds an execution spec: the resolved instruction text, the model and provider, the action policy and the execution profile. If the agent's instructions come from an artifact, the lender must be allowed to hand it out (Editor level), not only to read it. The spec digest is pinned in the activation (`pins.borrowed_agents`: source agent, lender, consent, spec digest, copy id and slug). Activation creates an ordinary agent that belongs to the workflow's owner from the spec (`bw-...`), with no lender credentials, memory, sessions or webhooks, and the step snapshot points at it (`agent_id`, `exec_slug`, `borrowed`). The source agent is provenance only; the lender gets a notice.

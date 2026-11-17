@@ -62,7 +62,7 @@ The rules that matter most:
 
 - A step that writes outside {{ brand }} (a Slack message, a Linear comment)
   must say how it is approved: `none`, `agent` or `person`.
-- A Jira issue (when your administrator has turned on the Jira action) is created with `call: jira.create_issue`. The site, project and issue type come from a binding such as `ticket: {jira_project: "<site id>/SUP/Task"}`, and the step gives a `summary` and, optionally, a `description`. Readiness refuses an issue type that asks for other required fields, because the workflow could not fill them in. The Jira connection is the binding named `jira` of kind `connection`; without that binding, the connection named `jira` is used.
+- A Jira issue is created with `call: jira.create_issue`. The site, project and issue type come from a binding such as `ticket: {jira_project: "<site id>/SUP/Task"}`, and the step gives a `summary` and, optionally, a `description`. Readiness refuses an issue type that asks for other required fields, because the workflow could not fill them in. The Jira connection is the binding named `jira` of kind `connection`; without that binding, the connection named `jira` is used.
 - Where a message goes is always fixed in the workflow or taken from a binding.
   It is never decided by an agent's answer.
 - An agent step may only read. Writing goes through a `call` step.
@@ -87,7 +87,7 @@ The rules that matter most:
   run starts, before any step runs, and its readiness shows the definition as
   invalid until you fix it in the workflow designer.
 
-A fuller starting point is the `campaign-with-partner-email` example in the workflow designer skill: two analyst agents fed by a query and a collection search, a compliance check that can end the run, a rework block with a reviewer or owner hand-off, a human step, a Jira issue and an email sent in the sender's name with a reply check. It needs the data, Jira, email, rework and shared-agent features to be turned on; the designer agent can start from it and you change the placeholders.
+A fuller starting point is the `campaign-with-partner-email` example in the workflow designer skill: two analyst agents fed by a query and a collection search, a compliance check that can end the run, a rework block with a reviewer or owner hand-off, a human step, a Jira issue and an email sent in the sender's name with a reply check. It needs a mail relay for the email and an Atlassian connection for the Jira issue; the designer agent can start from it and you change the placeholders.
 
 ## Agent steps
 
@@ -111,12 +111,11 @@ What an agent step may and may not do:
 - It runs only where chat sandboxes use the docker provider; on any other
   provider the readiness check is red and the workflow cannot be activated.
 - It has no shell, files, web, delegation or wallet tools, and cannot reach other
-  data than the listed tools. Where your administrator has turned it on, a step
-  before it can read {{ brand }} tables or a collection and pass the result in as
-  input; see [Data for workflow agents](/documentation/workflow-data). BigQuery
-  tables there need full dataset paths, and CTEs are not supported. It has no
-  web tools either, but where your administrator has allowed it a step before
-  it can read public pages from domains you name; see
+  data than the listed tools. A step before it can read {{ brand }} tables or a
+  collection and pass the result in as input; see
+  [Data for workflow agents](/documentation/workflow-data). BigQuery tables
+  there need full dataset paths, and CTEs are not supported. It has no web tools
+  either, but a step before it can read public pages from domains you name; see
   [Web pages for workflow agents](/documentation/workflow-web).
 - It costs at most the step's budget. Without its own `budget: {usd: …}` a step is bounded at 5 USD, which must fit the workflow's `budget.usd`; the readiness check is red when it does not. {{ brand }} sets that amount aside
   before the agent starts and settles it when the agent has finished; if a run is
@@ -315,7 +314,7 @@ When the workflow's owner activates it, {{ brand }} makes a copy of the agent fo
 
 ## Phone calls
 
-When an administrator has turned on workflow phone calls, a workflow can have an agent ring a person and ask a few questions with `phone.call`. The step waits for the call and returns what happened.
+Where an administrator has turned on voice calls, a workflow can have an agent ring a person and ask a few questions with `phone.call`. The step waits for the call and returns what happened.
 
 - The number comes from a `phone` binding written in international form, for example `+420000000000`; it is never typed into the step and never taken from another step's output. `agent` is an `agent` binding: the agent that speaks (its voice and number; its own instructions are not used). `questions` holds one to five questions, `brief` explains what the call is for, and `language` is `cs` or `en`.
 - Every call needs a person's approval. The step's `approval` names a person binding, for example `approval: person($bindings.approver)`. The person approves the exact number, agent, questions, brief, language, the spoken opening and the limits. If any of them changes, the approval no longer applies.
@@ -328,7 +327,7 @@ When an administrator has turned on workflow phone calls, a workflow can have an
 
 ## Email in a person's name
 
-When an administrator has turned on workflow email, a workflow can send a plain-text email with `email.send`. {{ brand }} sends it itself from the instance's own mail relay, the one used for sign-in links and invitations. The recipient sees it from "<Person> via <instance>"; the address is the instance's, and Reply-To is the named person's own {{ brand }} account email, so replies go to that person. {{ brand }} cannot guarantee how a recipient's mail system treats a message that carries one person's name from the instance's address; check your relay's SPF and DKIM before relying on it.
+A workflow can send a plain-text email with `email.send`. {{ brand }} sends it itself from the instance's own mail relay, the one used for sign-in links and invitations. The recipient sees it from "<Person> via <instance>"; the address is the instance's, and Reply-To is the named person's own {{ brand }} account email, so replies go to that person. {{ brand }} cannot guarantee how a recipient's mail system treats a message that carries one person's name from the instance's address; check your relay's SPF and DKIM before relying on it.
 
 - The workflow declares a person binding named `sender_person`. The recipients are fixed in the definition or by `email` bindings: one to five in `to`, up to five in `cc`, no Bcc, no attachments, no HTML. A step's output can fill only the subject (up to 200 characters) and the body (up to 50,000 characters), never a recipient.
 - The approval must include `person($bindings.sender_person)`. That person approves the exact subject and text; an agent they lend, for example their chief-of-staff agent, may approve before them, but never instead of them.
@@ -424,7 +423,7 @@ if it changes, the approval no longer matches and you are asked again. An approv
 
 ### Sending a part back for rework
 
-When an administrator has turned on workflow rework loops, a workflow can wrap steps in a `rework` block with a
+A workflow can wrap steps in a `rework` block with a
 number of repeats from 1 to 5. If someone rejects an approval inside the block, the workflow goes back to the start
 of the block and the agents there see your reason and the rejected content as marked values, as text to take into account and never as instructions. So when
 you reject something inside such a block, {{ brand }} asks you to say why. After the last repeat another rejection
