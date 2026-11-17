@@ -168,6 +168,7 @@ _SOURCE_WORDS = {
     "collection": "Data from the collection",
     "web": "Content from the web page",
     "email_reply": "Email replies from",
+    "connection": "Data read with a tool of the connection",
 }
 
 _DESTINATION_WORDS = {
@@ -177,6 +178,10 @@ _DESTINATION_WORDS = {
     "artifact": ("in the artifact", "Anyone who can open that artifact could read the shared data."),
     "email": ("by email to", "That recipient would receive the shared data."),
     "phone": ("in a phone call to", "Whoever answers that call could hear the shared data."),
+    "connection": (
+        "through a tool the workflow calls on the connection",
+        "Wherever that tool puts it, people with access there could see the shared data.",
+    ),
 }
 
 
@@ -397,6 +402,7 @@ def _evaluate(
         rights.norm_connection(name): source["id"] for (_who, name), source in connection_sources.items()
     }
     _mutation_checks(run, definition, owner)
+    _tool_checks(run, report, definition, owner)
     _jira_checks(run, definition, owner, probe)
     _nested_checks(run, report, definition, owner, probe, prober, depth, visited | {run.artifact_id})
     _disclosure_checks(run, report, validated.disclosure, acknowledged, definition)
@@ -1459,6 +1465,57 @@ def _reply_mailbox_checks(run: _Run, probe: bool) -> None:
         run.ok("replies_mailbox_reachable", "the reply mailbox accepts the login and opens read-only")
 
 
+def _tool_checks(run: _Run, report: ReadinessReport, definition: dict[str, Any], owner: str) -> None:
+    from src.repositories import workflows_repo
+    from src.workflows.actions.tools import tool_pin
+
+    pins: dict[str, dict[str, Any]] = {}
+    active = ((report.active_snapshot or {}).get("pins") or {}).get("tools") or {}
+    for step, binding, tool, contract_name in view.tool_steps(definition):
+        where = f"do.{step}.input.tool"
+        source = rights.find_connection(view.connection_ref(definition, binding))
+        if source is None:
+            continue
+        with workflows_repo().engine.connect() as conn:
+            row, problem = rights.registered_tool(conn, str(source["id"]), tool)
+            if row is None:
+                run.red("tool_unavailable", problem or f"tool {tool} is not available", path=where, subject=step)
+                continue
+            read_gap = write_gap = None
+            if contract_name == contract_registry.TOOL_READ:
+                read_gap = rights.read_tool_gap(conn, str(source["id"]), owner, tool)
+            else:
+                contract = view.effective_contract(definition, step, contract_registry.get_contract(contract_name))
+                write_gap = rights.mutating_tool_gap_detail(conn, str(source["id"]), owner, contract)
+        if read_gap:
+            run.red("tool_not_readable", f"step {step}: {read_gap}", path=where, subject=step)
+            continue
+        if write_gap:
+            whose = f"the owner {person_name(owner)}"
+            run.red(
+                "mutating_tool_not_granted",
+                f"Step '{step}' uses tool {tool}, which changes things outside: {write_gap.message} (missing for {whose})",
+                path=where,
+                subject=step,
+                fix=fixes.mutating_fix(write_gap, source, whose, ((step, step),)),
+            )
+            continue
+        pin = tool_pin(str(source["id"]), tool, row)
+        pins[step] = pin
+        before = active.get(step)
+        if isinstance(before, dict) and before.get("tool") == tool and before != pin:
+            run.red(
+                "tool_drift",
+                f"tool {tool} of step {step} changed since the active version was activated (its inputs or whether "
+                "it changes things); check the step and activate again",
+                path=where,
+                subject=step,
+            )
+            continue
+        run.ok("tool_pinned", f"step {step} uses tool {tool}, pinned with its inputs", path=where, subject=step)
+    report.pins["tools"] = pins
+
+
 def _mutation_checks(run: _Run, definition: dict[str, Any], owner: str) -> None:
     from src.repositories import workflows_repo
     from src.workflows.consents import operation_matches, required_consents
@@ -1470,7 +1527,7 @@ def _mutation_checks(run: _Run, definition: dict[str, Any], owner: str) -> None:
             continue
         for operation in sorted(used):
             contract = contract_registry.get_contract(operation)
-            if contract is None or contract.effect != "write":
+            if contract is None or contract.effect != "write" or contract.name in contract_registry.GENERIC_TOOLS:
                 continue
             lender_req = next(
                 (

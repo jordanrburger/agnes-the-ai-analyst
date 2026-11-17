@@ -64,6 +64,7 @@ PHONE_MAX_QUESTION_CHARS = 300
 PHONE_MAX_BRIEF_CHARS = 2000
 _SEND_REF = re.compile(r"^\$([a-z][a-z0-9_]*)\.output$")
 _BINDING_REF = re.compile(r"^\$bindings\.([a-z][a-z0-9_]*)$")
+_TOOL_NAME = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
 
 _ALLOWED_KEYS: dict[str, frozenset[str]] = {
     "agent": frozenset(
@@ -104,7 +105,14 @@ def supported_disclosure_pairs() -> frozenset[tuple[str, str]]:
     pairs = pairs | {("email_reply", "jira_project")}
     if phone_calls_enabled():
         pairs = pairs | PHONE_DISCLOSURE_PAIRS | {("email_reply", "phone")}
-    return pairs | data_sources.data_disclosure_pairs() | web_sources.web_disclosure_pairs()
+    pairs = pairs | data_sources.data_disclosure_pairs() | web_sources.web_disclosure_pairs()
+    return pairs | tool_disclosure_pairs(pairs)
+
+
+def tool_disclosure_pairs(pairs: frozenset[tuple[str, str]]) -> frozenset[tuple[str, str]]:
+    sources = {source for source, _ in pairs} | {"connection"}
+    destinations = {destination for _, destination in pairs} | {"connection"}
+    return frozenset({(source, "connection") for source in sources} | {("connection", d) for d in destinations})
 
 
 @dataclass(frozen=True)
@@ -754,6 +762,8 @@ class _Walk:
         else:
             self.check_destinations(contract, input_value, path)
         self.step_calls[name] = (tool, out["input"])
+        if contract.name in contract_registry.GENERIC_TOOLS:
+            self.check_generic_tool(input_value, path)
         self.check_data_read(contract, input_value, path)
         self.check_web_read(contract, input_value, path)
         if contract.effect == "write":
@@ -785,6 +795,13 @@ class _Walk:
                     f"{path}.approval",
                     f"{tool!r} writes outside and cannot be repeated: inside a rework block it needs an approval",
                 )
+        if contract.name == contract_registry.TOOL_WRITE and body.get("approval") is not None and out["approval"] == "none":
+            self.error(
+                "approval_required",
+                f"{path}.approval",
+                "tool.write changes something with a tool the workflow cannot check: approve each call with "
+                "approval: agent(...) or person(...)",
+            )
         self.check_sender_contract(contract, input_value, out["approval"], path)
         self.check_person_approval(contract, out["approval"], path)
         if contract.name == contract_registry.APP_JOB_CONTRACT and not (self.definition.get("budget") or {}).get(
@@ -902,6 +919,19 @@ class _Walk:
         problem = data_sources.static_sql_problem(sql)
         if problem is not None:
             self.error("sql_not_select", where, problem)
+
+    def check_generic_tool(self, input_value: dict[str, Any], path: str) -> None:
+        tool = input_value.get("tool")
+        if not isinstance(tool, str) or not _TOOL_NAME.match(tool):
+            self.error(
+                "tool_name",
+                f"{path}.input.tool",
+                "tool is the name of one tool of the connection, written in the definition "
+                "(letters, digits, '_', '-', '.', ':')",
+            )
+        arguments = input_value.get("arguments")
+        if arguments is not None and not isinstance(arguments, dict):
+            self.error("tool_arguments", f"{path}.input.arguments", "arguments is an object of the tool's inputs")
 
     def check_web_read(self, contract, input_value: dict[str, Any], path: str) -> None:
         if contract.name != web_sources.FETCH:

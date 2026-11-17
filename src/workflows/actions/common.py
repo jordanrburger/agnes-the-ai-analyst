@@ -68,6 +68,11 @@ def validate_input(
                 raise ActionRefused(f"{name!r} must be a whole number{bound}", code="invalid_input")
             out[name] = value
             continue
+        if spec.schema == "object":
+            if not isinstance(value, Mapping):
+                raise ActionRefused(f"{name!r} must be an object", code="invalid_input")
+            out[name] = dict(value)
+            continue
         if spec.schema == "string_list":
             cap = (limits or {}).get(name)
             if (

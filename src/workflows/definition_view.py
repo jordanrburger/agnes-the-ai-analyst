@@ -39,6 +39,9 @@ def resolve_value(definition: dict[str, Any], value: Any) -> Any:
     return value
 
 
+_BINDING_NAME = re.compile(r"^\$bindings\.([a-z][a-z0-9_]*)$")
+
+
 def agent_steps(definition: dict[str, Any]) -> list[AgentStep]:
     out: list[AgentStep] = []
     for name, body in iter_steps(definition.get("do") or []):
@@ -79,12 +82,39 @@ def used_contracts(definition: dict[str, Any]) -> set[str]:
     return {n for n in names if contract_registry.get_contract(n) is not None}
 
 
+def tool_steps(definition: dict[str, Any]) -> list[tuple[str, str, str, str]]:
+    out: list[tuple[str, str, str, str]] = []
+    for step, contract_name, call_input in call_steps(definition):
+        if contract_name not in contract_registry.GENERIC_TOOLS:
+            continue
+        match = _BINDING_NAME.match(str(call_input.get("connection") or ""))
+        tool = call_input.get("tool")
+        if match is not None and isinstance(tool, str) and tool:
+            out.append((step, match.group(1), tool, contract_name))
+    return out
+
+
+def effective_contract(definition: dict[str, Any], step: str | None, contract: Any) -> Any:
+    from dataclasses import replace
+
+    if contract is None or contract.name not in contract_registry.GENERIC_TOOLS or step is None:
+        return contract
+    for name, binding, tool, contract_name in tool_steps(definition):
+        if name == step and contract_name == contract.name:
+            return replace(contract, provider=binding, mcp_tool=tool)
+    return contract
+
+
 def used_operations_by_provider(definition: dict[str, Any]) -> dict[str, set[str]]:
     out: dict[str, set[str]] = {}
     for name in used_contracts(definition):
         contract = contract_registry.get_contract(name)
-        if contract is not None and contract.credential_source == "owner_connection":
+        if contract is None or contract.name in contract_registry.GENERIC_TOOLS:
+            continue
+        if contract.credential_source == "owner_connection":
             out.setdefault(contract.provider.lower(), set()).add(name)
+    for _step, binding, _tool, contract_name in tool_steps(definition):
+        out.setdefault(binding.lower(), set()).add(contract_name)
     return out
 
 
@@ -102,8 +132,12 @@ def owner_connections(definition: dict[str, Any]) -> dict[str, str]:
     out: dict[str, str] = {}
     for name in used_contracts(definition):
         contract = contract_registry.get_contract(name)
-        if contract is not None and contract.credential_source == "owner_connection":
+        if contract is None or contract.name in contract_registry.GENERIC_TOOLS:
+            continue
+        if contract.credential_source == "owner_connection":
             out[contract.provider] = connection_ref(definition, contract.provider)
+    for _step, binding, _tool, _contract in tool_steps(definition):
+        out[binding] = connection_ref(definition, binding)
     return out
 
 

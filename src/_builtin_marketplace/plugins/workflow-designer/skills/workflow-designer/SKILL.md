@@ -56,7 +56,13 @@ destinations). Use only actions listed there. Today they are
 `slack.post_message`, `artifact.update` and `agent.start`, plus `agnes.query`
 and `agnes.search_collection` when the contracts list them (the instance turned
 on data reads): an agent step has no data tool, so read the data in a `call`
-step and pass the result to the agent as `input`. `web.fetch` (when listed) reads
+step and pass the result to the agent as `input`. When none of these fits but the person has a connection with a suitable tool,
+use `tool.read` (only for a tool an admin marked read-only) or `tool.write` (any
+other tool, always with `approval: agent(...)` or `person(...)`): `input:
+{connection: $bindings.<connection binding>, tool: <tool name>, arguments:
+{...}}`, plus `output_schema` on a read when later steps use fields of its
+answer. Ask the person which tool does the job; never guess a tool's name.
+`web.fetch` (when listed) reads
 up to five public https pages from domains bound with `web_domain` bindings; the
 urls are written in the workflow or taken from a link an earlier fetch returned,
 and every outside write in such a workflow needs `approval: person`. If the user needs

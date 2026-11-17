@@ -428,6 +428,24 @@ Things to know:
 
 An administrator turns this on with the settings `workflows.email_reply_address_template` (an address containing `{token}`, for example `agnes-replies+{token}@example.com`, delivered to the mailbox; the plus-address delivery needs a manual check) and `workflows.email_trusted_authserv_id`, and sets the mailbox login with `agnes workflow reply-mailbox set` (`check` and `clear` too; the password is read from a prompt, never from the command line). Readiness shows what is missing.
 
+## Use any tool of a connection
+
+A step can call a tool you pick from one of your connections, for example "list the accounts" of a SaaS admin tool
+or "create a ticket" in a helpdesk, even when the workflow has no ready-made action for it.
+
+- Write `call: tool.read` for a tool that only reads, or `call: tool.write` for one that changes something, then
+  the connection binding, the tool's name and its arguments.
+- **Reads.** A tool counts as a read only when your administrator marked it read-only for that connection. Any
+  other tool is a change, so use `tool.write`.
+- **Changes need an approval.** Every `tool.write` step needs `approval: agent(...)` or `approval: person(...)`.
+  The approval shows the connection, the tool and exactly what is sent.
+- **If the tool changes.** When an administrator changes the tool's inputs, or whether it counts as a change, the
+  workflow stops before calling it and the Readiness tab says so; check the step and activate again.
+- **If the tool doesn't answer.** A change that times out after it may have happened is marked "Not sure it was
+  sent"; check the other system and choose "Carry on, it was sent" or "Mark as not sent". It is never repeated by
+  itself.
+- When you activate the workflow you confirm where data read with one tool may go.
+
 ## Deputies and handover
 
 The owner names a deputy until an end date with `agnes workflow deputy add <workflow> <user> --until <date>`. A deputy can pause and resume, rerun a failed run, settle an unknown outcome and answer approvals routed to the owner. Each of these is recorded under the deputy's name and the owner is told. A deputy never activates, changes consents or uses their own accounts.

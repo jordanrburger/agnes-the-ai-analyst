@@ -149,6 +149,51 @@ def mutating_tool_gap_detail(conn: Any, source_id: str, user_id: str, contract: 
     return None
 
 
+def registered_tool(conn: Any, source_id: str, tool: str) -> tuple[dict[str, Any] | None, str | None]:
+    import sqlalchemy as sa
+
+    rows = list(
+        conn.execute(
+            sa.text(
+                "SELECT tool_id, enabled, mode, mutating, input_schema FROM tool_registry "
+                "WHERE source_id = :s AND original_name = :n ORDER BY tool_id"
+            ),
+            {"s": source_id, "n": tool},
+        ).mappings()
+    )
+    usable = [dict(r) for r in rows if r["enabled"] and r["mode"] == "passthrough"]
+    if not usable:
+        return None, f"tool {tool} is not an enabled passthrough tool on that connection"
+    if len(usable) > 1:
+        return None, f"tool {tool} is registered more than once on that connection"
+    return usable[0], None
+
+
+def read_tool_gap(conn: Any, source_id: str, user_id: str, tool: str) -> str | None:
+    import sqlalchemy as sa
+
+    from app.auth.access import everyone_tool_group_for
+
+    row, problem = registered_tool(conn, source_id, tool)
+    if row is None:
+        return problem
+    if row["mutating"]:
+        return (
+            f"tool {tool} is not marked read-only by an admin, so a workflow treats it as a change: "
+            "use tool.write with an approval, or ask an admin to mark it read-only"
+        )
+    granted = conn.execute(
+        sa.text(
+            "SELECT 1 FROM tool_grants g WHERE g.tool_id = :t AND (g.group_id = :everyone OR EXISTS ("
+            "SELECT 1 FROM user_group_members m WHERE m.group_id = g.group_id AND m.user_id = :u))"
+        ),
+        {"t": row["tool_id"], "u": user_id, "everyone": everyone_tool_group_for(user_id)},
+    ).first()
+    if granted is None:
+        return f"tool {tool} is not granted to this person"
+    return None
+
+
 def mutating_tool_gap(conn: Any, source_id: str, user_id: str, contract: Any) -> str | None:
     gap = mutating_tool_gap_detail(conn, source_id, user_id, contract)
     return gap.message if gap else None

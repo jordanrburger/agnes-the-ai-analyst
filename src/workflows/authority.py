@@ -142,6 +142,7 @@ def _authorize(op: Operation, now: datetime) -> AuthorityDecision:
     if not rights.user_is_active(owner):
         gate.refuse("owner_inactive", "the workflow's owner is not an active account")
     _check_contract(gate, contract, activation)
+    contract = view.effective_contract(definition, op.step, contract)
     _check_instance(gate, contract, owner)
 
     if op.operation not in (None, contract.name):
@@ -273,6 +274,10 @@ def _check_subject(
 
                 with workflows_repo().engine.connect() as probe:
                     gap = rights.mutating_tool_gap(probe, pinned, subject, contract)
+                    if contract.name == contract_registry.TOOL_READ and contract.mcp_tool:
+                        read_gap = rights.read_tool_gap(probe, pinned, subject, contract.mcp_tool)
+                        if read_gap:
+                            gate.refuse("tool_not_readable", read_gap)
                 if gap:
                     gate.refuse("mutating_tool_not_granted", gap)
     if contract.audience_kind == "artifact" and contract.effect == "write":
@@ -391,6 +396,21 @@ def _permitted(pins: dict[str, Any], contract: Any, owner: str) -> tuple[str, di
     return pin["person_user_id"], pin
 
 
+def _step_of(conn: Any, inv: Any) -> str | None:
+    step_run_id = inv.get("step_run_id") if hasattr(inv, "get") else None
+    if not step_run_id:
+        return None
+    if conn is not None:
+        from sqlalchemy import text
+
+        return conn.execute(
+            text("SELECT step_path FROM workflow_step_runs WHERE id = :id"), {"id": step_run_id}
+        ).scalar()
+    from src.repositories import workflow_engine_repo
+
+    return (workflow_engine_repo().get_step(step_run_id) or {}).get("step_path")
+
+
 def claim_precheck(inv: Any) -> None:
     from src.repositories import workflow_activations_repo, workflow_runs_repo, workflows_repo
     from src.workflows.errors import AuthorityRevoked
@@ -406,6 +426,7 @@ def claim_precheck(inv: Any) -> None:
     )
     if activation is None or workflow is None or version is None:
         raise AuthorityRevoked("the run's activation is gone")
+    contract = view.effective_contract(version["definition"] or {}, _step_of(None, inv), contract)
     subject, _pin = _permitted(activation["pins"] or {}, contract, workflow["owner_user_id"])
     if contract.credential_source == "owner_service":
         return
@@ -496,6 +517,7 @@ def claim_check(conn: Any, inv: Any) -> None:
         raise AuthorityRevoked(f"{contract.name} is not part of the activation as it is now")
     if contract.switch is not None and not contract_registry.switch_on(contract):
         raise AuthorityRevoked(f"{contract.name} is turned off on this instance")
+    contract = view.effective_contract(head["definition"] or {}, _step_of(conn, inv), contract)
     if contract.name == "email.send":
         from src.workflows import sender_identity
 
