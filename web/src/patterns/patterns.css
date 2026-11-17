@@ -893,7 +893,9 @@ a[role='menuitem'].page-action-menu__item:focus-visible {
   padding: 8px 4px;
 }
 
-:where(#agnes-spa) :is(.split-view__column, .inbox-pane__body) > .state-panel {
+:where(#agnes-spa)
+  :is(.split-view:not(.split-view--framed) .split-view__column, .inbox-pane__body)
+  > .state-panel {
   margin: 20px 24px;
 }
 
