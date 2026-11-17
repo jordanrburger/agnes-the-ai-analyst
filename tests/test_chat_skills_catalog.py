@@ -346,6 +346,19 @@ class TestListMarketplaceSkills:
         assert frames[-1]["tool_use_id"] == "w-2"
         gate.resolve(frames[-1]["request_id"], "deny")
         assert (await pending)["permissionDecision"] == "deny"
+        bridge.observe(
+            {
+                "type": "tool.execution_start",
+                "agentId": "sub",
+                "data": {
+                    "toolCallId": "w-3",
+                    "toolName": "plugin_probe_agnes-write",
+                    "mcpServerName": "plugin_probe_agnes",
+                    "mcpToolName": "write",
+                    "arguments": {},
+                },
+            }
+        )
         denied = await bridge.pre_tool({**child, "toolName": "plugin_probe_agnes-write", "toolArgs": {}}, {})
         assert denied["permissionDecisionReason"] == "This subagent may not use this tool"
 

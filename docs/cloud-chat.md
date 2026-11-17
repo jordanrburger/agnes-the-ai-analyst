@@ -742,8 +742,11 @@ arrive as ordinary `tool_call`/`tool_result` frames.
   `mcp__<server>__<tool>`, a whole server as `mcp__<server>` or
   `mcp__<server>__*`, and every MCP tool as `mcp__*`. It is enforced in
   `CopilotBridge.pre_tool` by the call's `agentType`, so it also covers the
-  inherited MCP tools the SDK's `tools` list cannot name; a subagent call
-  without a known `agentType` is refused. `model` is not applied: every
+  inherited MCP tools the SDK's `tools` list cannot name: a native tool is
+  checked before execution, an MCP tool against the server and tool of the
+  execution it is paired with (the identity the approval gate uses, since a
+  flattened name such as `agnes-foundation-catalog` can be read as two
+  servers); a subagent call without a known `agentType` is refused. `model` is not applied: every
   subagent runs on the turn's model and effort, because the model relay
   rejects a request for any other model and fails the turn. A `task` call
   asking for another `model`, `reasoning_effort` or `context_tier`, or for

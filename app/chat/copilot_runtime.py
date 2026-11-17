@@ -707,13 +707,17 @@ class CopilotBridge:
             refusal = self.subagent_refusal(data)
             if refusal:
                 return {"permissionDecision": "deny", "permissionDecisionReason": refusal}
-        if name is not None and (data.get("agentId") or data.get("parentAgentId")):
-            agent_type = data.get("agentType")
-            rules = self.subagent_denials.get(str(agent_type))
-            if agent_type not in self.subagent_types or any(
-                _disallowed(candidate, rules) for candidate in {name, *candidates}
-            ):
-                return {"permissionDecision": "deny", "permissionDecisionReason": "This subagent may not use this tool"}
+        child = bool(data.get("agentId") or data.get("parentAgentId"))
+        rules = self.subagent_denials.get(str(data.get("agentType"))) if child else None
+        if (
+            name is not None
+            and child
+            and (
+                data.get("agentType") not in self.subagent_types
+                or (not name.startswith("mcp__") and _disallowed(name, rules))
+            )
+        ):
+            return {"permissionDecision": "deny", "permissionDecisionReason": "This subagent may not use this tool"}
         if data.get("toolName") == "agnes_tools_search" and self.lazy_tools is None:
             return {"permissionDecision": "deny", "permissionDecisionReason": "Tool discovery is unavailable"}
         if self.lazy_tools is not None and (
@@ -764,6 +768,8 @@ class CopilotBridge:
                     "permissionDecisionReason": "The tool call cannot be uniquely paired with its registered execution",
                 }
             self.claimed_calls.add(tool_id)
+            if _disallowed(name, rules):
+                return {"permissionDecision": "deny", "permissionDecisionReason": "This subagent may not use this tool"}
         allowed = await self.pre_tool_hooks(name, args)
         if allowed["permissionDecision"] == "deny":
             return allowed

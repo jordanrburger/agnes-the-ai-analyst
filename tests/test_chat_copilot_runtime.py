@@ -582,7 +582,7 @@ async def test_copilot_subagent_disallowed_tools_remove_only_the_named_tools(tmp
 
     monkeypatch.setenv("AGNES_SERVER", "http://127.0.0.1:8765/agnes-api")
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:8765/anthropic")
-    monkeypatch.setenv("AGNES_FOUNDATION_MCP", "0")
+    monkeypatch.setenv("AGNES_FOUNDATION_MCP", "1")
     monkeypatch.setenv("AGNES_ACTION_MODE", "0")
     monkeypatch.setattr(runner, "_browser_mcp_server", lambda: None)
     agents = tmp_path / ".claude" / "agnes-marketplace" / "plugins" / "mkt-kbl" / "agents"
@@ -594,6 +594,7 @@ async def test_copilot_subagent_disallowed_tools_remove_only_the_named_tools(tmp
     for name, front in (
         ("careful", "disallowedTools: Bash(rm *), mcp__agnes__collections_list"),
         ("offline", "disallowedTools: [mcp__agnes]"),
+        ("noagnes", "tools: mcp__agnes-foundation__catalog\ndisallowedTools: mcp__agnes"),
         ("noshell", "tools: Bash, mcp__agnes__catalog\ndisallowedTools: Bash"),
     ):
         (agents / f"{name}.md").write_text(f"---\nname: {name}\n{front}\n---\nGo.\n")
@@ -604,9 +605,15 @@ async def test_copilot_subagent_disallowed_tools_remove_only_the_named_tools(tmp
     options, _ = _session_options(bridge, tmp_path, ("claude-haiku-5-5", "low"), include_restore=False, context="c")
     bridge.begin("t", "claude-haiku-5-5", "low")
 
-    assert [agent.get("tools") for agent in options["custom_agents"]] == [None, ["agnes-catalog"], None]
+    assert {"agnes", "agnes-foundation"} <= bridge.known_servers()
+    assert [agent.get("tools") for agent in options["custom_agents"]] == [
+        None,
+        ["agnes-foundation-catalog"],
+        ["agnes-catalog"],
+        None,
+    ]
 
-    async def call(agent_type, tool, server=None, ident=None):
+    async def call(agent_type, tool, server=None, ident=None, mcp_tool=None):
         data = {"sessionId": "sub", "agentId": "sub", "parentAgentId": "root", "toolName": tool, "toolArgs": {}}
         if agent_type is not None:
             data["agentType"] = agent_type
@@ -619,7 +626,7 @@ async def test_copilot_subagent_disallowed_tools_remove_only_the_named_tools(tmp
                         "toolCallId": ident,
                         "toolName": tool,
                         "mcpServerName": server,
-                        "mcpToolName": tool.split("-", 1)[1],
+                        "mcpToolName": mcp_tool or tool.split("-", 1)[1],
                         "arguments": {},
                     },
                 }
@@ -634,6 +641,11 @@ async def test_copilot_subagent_disallowed_tools_remove_only_the_named_tools(tmp
     assert await call("kbl:noshell", "bash") == "deny"
     assert await call("general-purpose", "agnes-catalog", "agnes", "c4") == "allow"
     assert await call(None, "bash") == "deny"
+    foundation = "agnes-foundation-catalog"
+    assert await call("kbl:noagnes", foundation, "agnes-foundation", "f1", "catalog") == "allow"
+    assert await call("kbl:noagnes", foundation, "agnes", "f2", "foundation-catalog") == "deny"
+    assert await call("kbl:noagnes", foundation) == "deny"
+    assert await call("kbl:careful", foundation, "agnes-foundation", "f3", "catalog") == "allow"
     assert not any(frame["type"] == "approval_request" for frame in frames)
 
 
