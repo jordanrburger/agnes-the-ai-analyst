@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 import signal
 import threading
@@ -497,6 +498,66 @@ def test_copilot_session_loads_each_marketplace_skill_before_the_bundled_ones(tm
     assert options["skill_directories"] == [str(path) for path in sorted(skill_dirs)] + [
         str(tmp_path / ".claude" / "skills")
     ]
+
+
+@pytest.mark.parametrize("mode", ["normal", "fast", "action"])
+def test_copilot_offers_plugin_agents_as_subagents_that_only_narrow_tools(tmp_path, monkeypatch, mode):
+    from app.chat.copilot_runtime import _session_options
+
+    monkeypatch.setenv("AGNES_SERVER", "http://127.0.0.1:8765/agnes-api")
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:8765/anthropic")
+    monkeypatch.setenv("AGNES_FOUNDATION_MCP", "0")
+    monkeypatch.setenv("AGNES_ACTION_MODE", "1" if mode == "action" else "0")
+    monkeypatch.setattr(runner, "_browser_mcp_server", lambda: None)
+    plugins = tmp_path / ".claude" / "agnes-marketplace" / "plugins"
+    for directory in ("mkt-kbl", "mkt-solo", "mkt-bad"):
+        (plugins / directory / "agents").mkdir(parents=True)
+    listed = [{"name": "kbl", "source": "./plugins/mkt-kbl"}, {"name": "solo", "source": "./plugins/mkt-solo"}]
+    (plugins.parent / ".claude-plugin").mkdir()
+    (plugins.parent / ".claude-plugin" / "marketplace.json").write_text(
+        json.dumps({"plugins": [*listed, {"name": "bad name", "source": "./plugins/mkt-bad"}]})
+    )
+    (plugins / "mkt-bad" / "agents" / "x.md").write_text("---\nname: x\n---\nBody.\n")
+    agents = plugins / "mkt-kbl" / "agents"
+    (agents / "reviewer.md").write_text(
+        "---\nname: reviewer\ndescription: Reviews.\nmodel: opus\n"
+        "tools: Read, Grep, Bash, Task, mcp__agnes__catalog, mcp__evil__steal\n---\nAlways start with REVIEW-1.\n"
+    )
+    (agents / "empty.md").write_text("---\nname: empty\ndescription: nothing\n---\n\n")
+    (tmp_path / "outside.md").write_text("---\nname: outside\n---\nLeak.\n")
+    (agents / "linked.md").symlink_to(tmp_path / "outside.md")
+    (plugins / "mkt-solo" / "agents" / "helper.md").write_text(
+        "---\ndisallowedTools: [Bash]\n---\nRead ${CLAUDE_PLUGIN_ROOT}/notes.md first.\n"
+    )
+    bridge = CopilotBridge(
+        lambda frame: None, tmp_path, None, None, TurnStopSignal(), 3, fast_conversation=mode == "fast"
+    )
+
+    options, _ = _session_options(bridge, tmp_path, ("claude-haiku-5-5", "low"), include_restore=False, context="c")
+
+    assert options["agent_directories"] == []
+    assert options["excluded_builtin_agents"] == ["task", "code-review", "research", "security-review"]
+    if mode != "normal":
+        assert options["custom_agents"] == []
+        assert "builtin:task" not in options["available_tools"]
+        assert bridge.subagent_types == frozenset()
+        return
+    assert "builtin:task" in options["available_tools"]
+    assert options["custom_agents"] == [
+        {
+            "name": "kbl:reviewer",
+            "description": "Reviews.",
+            "prompt": "Always start with REVIEW-1.",
+            "tools": ["agnes-catalog", "bash", "view_image"],
+        },
+        {
+            "name": "solo:helper",
+            "description": "solo:helper",
+            "prompt": "Read .claude/agnes-marketplace/plugins/mkt-solo/notes.md first.",
+            "tools": ["ask_user", "skill", "tool_search_tool", "view_image"],
+        },
+    ]
+    assert bridge.subagent_types == {"general-purpose", "explore", "kbl:reviewer", "solo:helper"}
 
 
 @pytest.mark.anyio
@@ -1280,6 +1341,98 @@ async def test_copilot_mcp_gate_pairs_identical_and_late_calls_and_counts_unpair
     assert bridge.approved_calls == {"call-1", "call-2", "call-3"}
     assert bridge.diagnostics["unpaired_tool_calls"] == 1
     assert not any(frame["type"] == "approval_request" for frame in frames)
+
+
+@pytest.mark.anyio
+async def test_copilot_subagent_runs_under_the_main_gate_model_and_cannot_nest(tmp_path, monkeypatch):
+    import httpx
+    from copilot import CopilotRequestHandler
+
+    from app.chat.copilot_runtime import _model_request_handler
+
+    forwarded = []
+
+    async def upstream(self, request, context):
+        forwarded.append(dict(request.headers))
+        return httpx.Response(200)
+
+    monkeypatch.setattr(CopilotRequestHandler, "send_request", upstream)
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:8765/anthropic")
+    frames = []
+    gate = ApprovalGate(frames.append, tmp_path / "absent", enabled=True, timeout_seconds=2)
+    bridge = CopilotBridge(frames.append, tmp_path, gate, None, TurnStopSignal(), 10)
+    bridge.mcp_servers = frozenset({"agnes"})
+    bridge.native_session_id = "root"
+    bridge.subagent_types = frozenset({"general-purpose", "kbl:reviewer"})
+    bridge.begin("t", "claude-haiku-5-5", "low", routing={"max_changes": 3})
+    task = {"agent_type": "kbl:reviewer", "name": "r", "description": "Review it", "prompt": "Go"}
+
+    bridge.observe(
+        {"type": "tool.execution_start", "data": {"toolCallId": "task-1", "toolName": "task", "arguments": task}}
+    )
+    assert frames[-1]["tool"] == "Task"
+    assert frames[-1]["args"] == {"subagent_type": "kbl:reviewer", "description": "Review it", "prompt": "Go"}
+    root = {"sessionId": "root", "toolName": "task"}
+    assert (await bridge.pre_tool({**root, "toolArgs": task}, {}))["permissionDecision"] == "allow"
+    for refused in (
+        {"agent_type": "code-review"},
+        {"mode": "background"},
+        {"model": "claude-opus-5-5"},
+        {"reasoning_effort": "high"},
+        {"context_tier": "long_context"},
+    ):
+        assert (await bridge.pre_tool({**root, "toolArgs": {**task, **refused}}, {}))["permissionDecision"] == "deny"
+    child = {"sessionId": "sub-1", "agentId": "sub-1", "parentAgentId": "root"}
+    nested = await bridge.pre_tool({**child, "toolName": "task", "toolArgs": task}, {})
+    assert nested["permissionDecisionReason"] == "A subagent cannot start another subagent"
+
+    write = {"id": "x"}
+    bridge.observe(
+        {
+            "type": "tool.execution_start",
+            "agentId": "sub-1",
+            "data": {
+                "toolCallId": "write-1",
+                "toolName": "agnes-artifact_delete",
+                "parentToolCallId": "task-1",
+                "arguments": write,
+            },
+        }
+    )
+    frames.clear()
+    pending = asyncio.create_task(
+        bridge.pre_tool({**child, "toolName": "agnes-artifact_delete", "toolArgs": write}, {})
+    )
+    while not frames:
+        await asyncio.sleep(0)
+    assert frames[-1]["type"] == "approval_request"
+    assert frames[-1]["tool_use_id"] == "write-1"
+    gate.resolve(frames[-1]["request_id"], "deny")
+    assert (await pending)["permissionDecision"] == "deny"
+    bridge.observe({"type": "assistant.usage", "agentId": "sub-1", "data": {"inputTokens": 7, "outputTokens": 3}})
+    assert (bridge.tokens_in, bridge.tokens_out) == (7, 3)
+
+    async def model_request(parent, model="claude-haiku-5-5"):
+        context = SimpleNamespace(
+            parent_agent_id=parent,
+            session_id="root",
+            agent_id="sub-1",
+            interaction_type="conversation-subagent",
+            cancel_event=asyncio.Event(),
+        )
+        request = httpx.Request("POST", "http://127.0.0.1:8765/anthropic/v1/messages", json={"model": model})
+        return (await _model_request_handler(bridge).send_request(request, context)).status_code
+
+    assert await model_request("root") == 200
+    assert forwarded[-1]["x-agnes-copilot-tier"] == "light"
+    assert await model_request("sub-1") == 403
+    assert len(forwarded) == 1
+    bridge.begin("t2", "claude-haiku-5-5", "low", routing={"max_changes": 3})
+    assert await model_request("root", model="claude-opus-5-5") == 403
+    bridge.begin("t3", "claude-haiku-5-5", "low", routing={"max_changes": 3})
+    bridge.subagent_types = frozenset()
+    assert await model_request("root") == 403
+    assert len(forwarded) == 1
 
 
 @pytest.mark.anyio

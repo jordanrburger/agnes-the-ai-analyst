@@ -313,6 +313,29 @@ class TestListMarketplaceSkills:
         gate.resolve(frames[-1]["request_id"], "allow")
         assert (await pending)["permissionDecision"] == "allow"
 
+    def test_copilot_loads_each_plugin_agent_once_under_its_claude_name(self, db_conn, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        from app.chat.copilot_runtime import _marketplace_agent_files
+        from app.chat.marketplace_payload import export_marketplace_tree, skills_only_unloaded_components
+        from app.utils import get_marketplaces_dir
+
+        _register_marketplace(db_conn, id="mkt", plugins=[{"name": "reports", "version": "1.0"}])
+        _make_user(db_conn, user_id="u1", email="u1@x")
+        _grant_and_subscribe(db_conn, user_id="u1", marketplace="mkt", plugin="reports")
+        agents = get_marketplaces_dir() / "mkt" / "plugins" / "reports" / "agents"
+        (agents / "old").mkdir(parents=True)
+        (agents / "old" / "checker.md").write_text("---\nname: checker\ndescription: old\n---\nOld.\n")
+        (agents / "z-checker.md").write_text("---\nname: checker\ndescription: new\n---\nNew.\n")
+        tree = tmp_path / "work" / ".claude" / "agnes-marketplace"
+
+        export_marketplace_tree(db_conn, {"id": "u1"}, tree, skills_only=True)
+
+        assert [(a["name"], a["prompt"]) for a in _marketplace_agent_files(tmp_path / "work")] == [
+            ("reports:checker", "New.")
+        ]
+        assert not any(tree.rglob("old/checker.md"))
+        assert skills_only_unloaded_components(tree) == {}
+
     def test_root_level_skill_md_convention(self, db_conn, tmp_path, monkeypatch):
         """Single-skill plugins (e.g. the built-in marketplace) ship SKILL.md
         directly at the plugin root, not under skills/<name>/."""
