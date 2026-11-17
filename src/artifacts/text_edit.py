@@ -249,7 +249,10 @@ def outline(document: str, cursor: str | None, limit: int, *, version: int | Non
     scan = _scan(document)
     digest = hashlib.sha256(document.encode("utf-8")).hexdigest()
     listed: list[tuple[TextNode, str]] = []
+    raw_headings: dict[int, str] = {}
     for node in scan.nodes:
+        if node.heading is not None:
+            raw_headings[node.heading] = raw_headings.get(node.heading, "") + node.decoded
         lead, end = _trimmed(node)
         if end != lead:
             listed.append((node, node.decoded[lead:end]))
@@ -263,9 +266,7 @@ def outline(document: str, cursor: str | None, limit: int, *, version: int | Non
         seen[text] += 1
         heading = current
         if node.heading is not None:
-            known = headings.get(node.heading, "")
-            if len(known) < CONTEXT_HEADING_CHARS:
-                headings[node.heading] = f"{known} {text}".strip()
+            headings.setdefault(node.heading, " ".join(raw_headings[node.heading].split())[:CONTEXT_HEADING_CHARS])
             current = headings[node.heading]
             heading = next((value for key, value in reversed(headings.items()) if key != node.heading), None)
         if not offset <= position < offset + limit:

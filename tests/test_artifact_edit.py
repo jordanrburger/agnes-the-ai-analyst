@@ -367,6 +367,12 @@ def test_outline_paths_close_elements_the_way_a_browser_does(document, paths):
     assert edited.html == document.replace(spans[0]["text"], "Z", 1)
 
 
+def test_outline_headings_keep_the_text_a_reader_sees_across_inline_tags():
+    listed = outline("<h2>Revenue: $<strong>4.3</strong>M</h2><p>Total</p>", None, 50)["data"]
+
+    assert listed[-1]["heading"] == "Revenue: $4.3M"
+
+
 def test_an_outline_cursor_only_continues_the_version_it_was_issued_for():
     document = "<p>one</p><p>two</p><p>three</p>"
     first = outline(document, None, 1, version=7)
