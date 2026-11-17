@@ -70991,29 +70991,6 @@
         "title": "HandoffPermissionListOut",
         "type": "object"
       },
-      "HandoffPermissionRevokeOut": {
-        "properties": {
-          "from_agent_id": {
-            "title": "From Agent Id",
-            "type": "string"
-          },
-          "revoked": {
-            "title": "Revoked",
-            "type": "boolean"
-          },
-          "to_agent_id": {
-            "title": "To Agent Id",
-            "type": "string"
-          }
-        },
-        "required": [
-          "from_agent_id",
-          "to_agent_id",
-          "revoked"
-        ],
-        "title": "HandoffPermissionRevokeOut",
-        "type": "object"
-      },
       "HandoffView": {
         "properties": {
           "created_at": {
@@ -262463,14 +262440,7 @@
           }
         ],
         "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HandoffPermissionRevokeOut"
-                }
-              }
-            },
+          "204": {
             "description": "Successful Response"
           },
           "401": {

@@ -376,7 +376,7 @@ def test_the_person_lists_pre_allows_and_revokes_pairs_over_rest(world):
     assert [(p["from_agent"], p["to_agent"]) for p in listed.json()["data"]] == [("Pipeline Watch", "Deal Desk")]
     path = f"/api/v1/agent-handoff-permissions/{world.pipeline}/{world.deals}"
     assert client.delete(path, headers=_sandbox(world.session_id)).status_code == 403
-    assert client.delete(path, headers=connector).json()["revoked"] is True
+    assert client.delete(path, headers=connector).status_code == 204
     assert client.delete(path, headers=connector).status_code == 404
 
 

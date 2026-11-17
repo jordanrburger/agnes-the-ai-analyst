@@ -828,13 +828,12 @@ def allow_pair(person_id: str, from_ref: str, to_ref: str) -> dict[str, Any]:
     return {**_pair_view(from_agent, target), "allowed_at": _iso(allowed.get("allowed_at")), "started": started}
 
 
-def revoke_pair(person_id: str, from_agent_id: str, to_agent_id: str) -> dict[str, Any]:
+def revoke_pair(person_id: str, from_agent_id: str, to_agent_id: str) -> None:
     require_enabled()
     person = str(person_id)
     if not _repo().revoke(person, str(from_agent_id), str(to_agent_id)):
         raise TaskRefusal(404, "handoff_permission_not_found")
     _audit(person, "agent.handoff.permission.revoke", f"agent:{from_agent_id}", {"to_agent_id": str(to_agent_id)})
-    return {"from_agent_id": str(from_agent_id), "to_agent_id": str(to_agent_id), "revoked": True}
 
 
 def _chain_agents(rows: list[dict[str, Any]], person_id: str) -> list[dict[str, Any]]:

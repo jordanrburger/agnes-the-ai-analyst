@@ -9,8 +9,8 @@ from cli.client import api_delete, api_get, api_post
 from cli.error_render import render_error
 
 handoff_permission_app = typer.Typer(
-    help="See, allow and take back which of your agents may hand work to which without asking.\n\n"
-    "Unattended runs (schedules, webhooks, API and task runs) hand work only to agents allowed here; "
+    help="See, allow and take back which agents may hand work to which.\n\n"
+    "Allowed pairs hand work on without asking. Unattended runs (schedules, webhooks, API and task runs) hand work only to agents allowed here; "
     "a run that tries another waits until you allow or deny it."
 )
 
@@ -76,9 +76,9 @@ def allow(
     to_agent: str = typer.Argument(..., help="The agent it may hand work to (id or slug)"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Allow one agent to hand work to another without asking, unattended runs included.
+    """Allow one agent to hand work to another without asking.
 
-    Needs a full-surface personal token (`agnes auth import-token`): the token `agnes auth login` stores
+    Unattended runs of the first agent then hand work to the second too. Needs a full-surface personal token (`agnes auth import-token`): the token `agnes auth login` stores
     cannot give agents new permissions."""
     resp = api_post(
         "/api/v1/agent-handoff-permissions", json={"from_agent": from_agent.strip(), "to_agent": to_agent.strip()}
@@ -114,10 +114,9 @@ def revoke(
     from_id = _match(from_agent, pairs, "from")
     to_id = _match(to_agent, [p for p in pairs if p["from_agent_id"] == from_id], "to")
     resp = api_delete(f"/api/v1/agent-handoff-permissions/{quote(from_id, safe='')}/{quote(to_id, safe='')}")
-    if resp.status_code != 200:
+    if resp.status_code != 204:
         _fail(resp)
-    body = resp.json()
     if as_json:
-        _echo_json(body)
+        _echo_json({"from_agent_id": from_id, "to_agent_id": to_id, "revoked": True})
         return
     typer.echo("Taken back: the next handoff between these two agents asks you again.")

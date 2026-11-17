@@ -36301,11 +36301,6 @@ export interface components {
             data: components["schemas"]["HandoffPairOut"][];
             waiting: components["schemas"]["HandoffWaitingOut"][];
         };
-        HandoffPermissionRevokeOut: {
-            from_agent_id: string;
-            revoked: boolean;
-            to_agent_id: string;
-        };
         HandoffView: {
             created_at?: string | null;
             finished_at?: string | null;
@@ -113619,13 +113614,11 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            200: {
+            204: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": components["schemas"]["HandoffPermissionRevokeOut"];
-                };
+                content?: never;
             };
             401: {
                 headers: {

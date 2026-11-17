@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
 from app.api.agent_exchanges import require_asking_principal
@@ -224,12 +224,6 @@ class HandoffPermissionAllowOut(HandoffPairOut):
     started: list[str]
 
 
-class HandoffPermissionRevokeOut(BaseModel):
-    from_agent_id: str
-    to_agent_id: str
-    revoked: bool
-
-
 @router.get(
     "/agent-handoff-permissions", response_model=HandoffPermissionListOut, dependencies=[Depends(request_memo_scope)]
 )
@@ -253,12 +247,13 @@ def allow_handoff_pair(body: HandoffPermissionBody, user: dict = Depends(require
         raise _refuse(exc) from exc
 
 
-@router.delete("/agent-handoff-permissions/{from_agent_id}/{to_agent_id}", response_model=HandoffPermissionRevokeOut)
+@router.delete("/agent-handoff-permissions/{from_agent_id}/{to_agent_id}", status_code=204)
 def revoke_handoff_pair(
     from_agent_id: str, to_agent_id: str, user: dict = Depends(require_person_credential_for_agents)
-) -> dict:
+) -> Response:
     """Take back your permission for one agent to hand work to another: its next handoff to it asks you again, and an unattended run waits for your answer. `404 handoff_permission_not_found` when there is none. With `agent_surface_parity` on, the person may also use the CLI token or their Claude connector; an agent run never can. Needs `agent_handoffs`."""
     try:
-        return service.revoke_pair(str(user["id"]), from_agent_id, to_agent_id)
+        service.revoke_pair(str(user["id"]), from_agent_id, to_agent_id)
     except TaskRefusal as exc:
         raise _refuse(exc) from exc
+    return Response(status_code=204)
