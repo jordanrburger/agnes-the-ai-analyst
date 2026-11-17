@@ -69,9 +69,21 @@ def _instance_name() -> str | None:
     if configured:
         return configured
     try:
-        return urlparse(get_public_url()).hostname or None
+        host = urlparse(get_public_url()).hostname
     except ValueError:
         return None
+    return None if host is None or _is_loopback(host) else host
+
+
+def _is_loopback(host: str) -> bool:
+    import ipaddress
+
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
 
 
 def request_labels(workload: str | None = None) -> dict[str, str]:
@@ -95,8 +107,10 @@ def label_headers(workload: str | None = None) -> dict[str, str]:
 
 
 def label_request(request: Any) -> None:
-    request.headers.pop(HEADER, None)
-    request.headers.update(label_headers())
+    headers = label_headers()
+    if headers:
+        request.headers.pop(HEADER, None)
+        request.headers.update(headers)
 
 
 async def label_request_async(request: Any) -> None:

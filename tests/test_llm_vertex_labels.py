@@ -15,6 +15,7 @@ GOOGLE_API_DOMAIN = "googleapis.com"
 VERTEX_URL_LITERAL = "Vertex URL literal"
 VERTEX_GENAI = "genai.Client(vertexai=True)"
 VERTEX_KEYWORDS = {"vertexai", "enterprise"}
+GENAI_CLIENT = "genai.Client"
 
 MODULE = "<module>"
 
@@ -26,6 +27,8 @@ ALLOWED: dict[tuple[str, str, str], str] = {
     ("connectors/llm/vertex_provider.py", "_vertex_client_kwargs", "vertex_api_base"): "multi-region base URL",
     ("connectors/llm/runtime.py", "_build_vertex", VERTEX_GENAI): "Gemini on Vertex runs as VertexLabelledGoogleModel",
     ("connectors/llm/runtime.py", "_build_google", VERTEX_GENAI): "labels follow the client's actual vertexai flag",
+    ("connectors/llm/runtime.py", "_build_vertex", GENAI_CLIENT): "Gemini on Vertex runs as VertexLabelledGoogleModel",
+    ("connectors/llm/runtime.py", "_build_google", GENAI_CLIENT): "labels follow the client's actual vertexai flag",
     ("app/api/broker_vertex.py", MODULE, "vertex_api_base"): "import",
     ("app/api/broker_vertex.py", MODULE, "vertex_upstream_base"): "definition",
     ("app/api/broker_vertex.py", "vertex_upstream_base", "vertex_api_base"): "delegates to the shared host builder",
@@ -60,17 +63,22 @@ class _VertexSites(ast.NodeVisitor):
     def visit_Attribute(self, node: ast.Attribute) -> None:
         if node.attr in CLIENT_CONSTRUCTORS | RAW_VERTEX_URLS:
             self._add(node.attr)
+        elif node.attr == "Client" and isinstance(node.value, ast.Name) and node.value.id == "genai":
+            self._add(GENAI_CLIENT)
         self.generic_visit(node)
 
     def visit_Name(self, node: ast.Name) -> None:
         name = self.aliases.get(node.id, node.id)
-        if name in CLIENT_CONSTRUCTORS | RAW_VERTEX_URLS:
+        if name in CLIENT_CONSTRUCTORS | RAW_VERTEX_URLS | {GENAI_CLIENT}:
             self._add(name)
 
     def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
         for alias in node.names:
             if alias.name in CLIENT_CONSTRUCTORS | RAW_VERTEX_URLS:
                 self._add(alias.name)
+            elif alias.name == "Client" and (node.module or "").endswith("genai"):
+                self._add(GENAI_CLIENT)
+                self.aliases[alias.asname or alias.name] = GENAI_CLIENT
 
     def visit_Constant(self, node: ast.Constant) -> None:
         if not isinstance(node.value, str) or id(node) in self.docstrings:
@@ -102,14 +110,39 @@ def _docstring_nodes(tree: ast.AST) -> set[int]:
     }
 
 
+def _reference_name(node: ast.AST) -> str | None:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        return node.attr
+    return None
+
+
 def _import_aliases(tree: ast.AST) -> dict[str, str]:
-    return {
+    tracked = CLIENT_CONSTRUCTORS | RAW_VERTEX_URLS | {GENAI_CLIENT}
+    aliases = {
         alias.asname: alias.name
         for node in ast.walk(tree)
         if isinstance(node, ast.ImportFrom)
         for alias in node.names
-        if alias.asname and alias.name in CLIENT_CONSTRUCTORS | RAW_VERTEX_URLS
+        if alias.asname and alias.name in tracked
     }
+    assignments = [
+        (target.id, _reference_name(node.value))
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Assign)
+        for target in node.targets
+        if isinstance(target, ast.Name)
+    ]
+    changed = True
+    while changed:
+        changed = False
+        for target, source in assignments:
+            canonical = aliases.get(source or "", source)
+            if canonical in tracked and aliases.get(target) != canonical:
+                aliases[target] = canonical
+                changed = True
+    return aliases
 
 
 def _vertex_sites(path: Path) -> set[tuple[str, str]]:
