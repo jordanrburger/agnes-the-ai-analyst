@@ -47,12 +47,14 @@ export function HandsOffToCard({
   const failed = () => setError('That didn’t work. Try again.')
   const revoke = useMutation({
     mutationFn: (toAgentId: string) => api.revokePair(agentId, toAgentId),
+    meta: { success: { inPlace: true } },
     onSuccess: refresh,
     onError: failed,
   })
   const decide = useMutation({
     mutationFn: ({ handoffId, allow }: { handoffId: string; allow: boolean }) =>
       api.decide(handoffId, allow),
+    meta: { success: { inPlace: true } },
     onSuccess: refresh,
     onError: failed,
   })
