@@ -121,21 +121,18 @@ def restore(
     items = memory_items_repo()
     wanted = sorted(f.evidence_id for f in findings if f.outcome == "restore")
     with items.transaction() as conn:
+        restored = improvement_proposals_repo().restore_signal_evidence(wanted, conn=conn)
         items.lock_items(
             items.active_ids_from_proposals(list(proposal_ids), conn=conn, reader=MemoryReader.organisation()),
             conn=conn,
         )
-        before = _open_follow_ups(conn, proposal_ids)
-        blocking = sorted({item_id for item_id, _ in before} - set(allowed))
+        blocking = sorted({item_id for item_id, _ in _open_follow_ups(conn, proposal_ids)} - set(allowed))
         if blocking:
             raise Refused(
                 f"open retire or update proposals on {blocking}; decide them or name them in --allow-open-proposals"
             )
-        restored = improvement_proposals_repo().restore_signal_evidence(wanted, conn=conn)
         if sorted(str(row["id"]) for row in restored) != sorted(expect):
             raise RuntimeError("restored rows differ from --expect; rolled back")
-        if _open_follow_ups(conn, proposal_ids) - before:
-            raise RuntimeError("restoring would file a retire or update proposal; rolled back")
     for row in restored:
         log_safe(
             user_id=None,
