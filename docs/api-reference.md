@@ -11612,6 +11612,11 @@ answered meanwhile.
 - /api/memory/open-questions/{question_id}/domain
 - /api/memory/open-questions/{question_id}/split
 - /api/memory/open-questions/domain-confirmations
+- /api/memory/question-asks
+- /api/memory/question-asks/{ask_id}
+- /api/memory/question-asks/{ask_id}/answer
+- /api/memory/question-asks/{ask_id}/not-me
+- /api/memory/question-asks/{ask_id}/dismissal
 - /api/memory/source-gaps
 - /api/memory/source-gaps/domain-confirmations
 - /api/memory/source-gaps/merge
@@ -11686,7 +11691,8 @@ them, or because a closed group keeps the questions it closed. The response is
 distinct_users, conversations, versions, topics, paraphrases, wordings,
 group_id, split, domain, first_seen_at, last_seen_at, samples, decided_by,
 decided_at, answer_signal_id, note, decision_id, decision_title,
-suggested_merges}]}`.
+suggested_merges, domain_suggested, domain_confident}], total}`, where `total`
+counts every matching group before `limit`.
 `question_id` and `subject` are the most-asked wording's; `signals`,
 `distinct_users` and `conversations` count the whole group, each person and
 conversation once. `wordings` lists every question in the group as
@@ -11767,11 +11773,46 @@ the open source gaps asked in the same conversations or worded alike).
 `suggested_merges` then names every other open group in the same cluster of
 alike wordings, most people first. A suggested domain is shown to admins only:
 `GET /api/memory/curated-questions` lists a group only once an admin set or
-confirmed its domain. `POST /api/memory/open-questions/domain-confirmations`
+confirmed its domain, or, while question asks are on (`memory_question_routing`),
+once its suggested domain clears the confidence bar (`domain_confident`: it
+comes from source gaps asked in the same conversations, or the wording covers
+at least `corporate_memory_v2.question_domain_coverage` (default 0.75) of a
+domain's words and scores `question_domain_margin` (default 1.5) times the
+runner-up; a neighbouring source gap counts only when a person set its domain).
+A curator's Not me on a question reached that way drops the suggestion for it. `POST /api/memory/open-questions/domain-confirmations`
 (`{"question_ids"}`, 1-500 ids) stores each listed group's suggested domain as
 its domain and answers `{confirmed}`, the number that took it (audited as
 `memory.open_question_domains_confirmed`). The rule for alike wordings is the one above, with
 plural endings stripped more carefully. Nothing is written until an admin acts.
+
+`GET /api/memory/question-asks` lists the open knowledge questions the
+caller was asked because they may know the answer and has not settled yet,
+newest first: `{asks: [{ask_id, question_id, subject, reason, asked_at,
+outcome, outcome_at, distinct_users, lookalikes}]}`. `reason` says why they
+were asked: `metric_owner` (they own a metric the question names), `teacher`
+(they taught or corrected the assistant on the question's Conversation
+Topic), `curator` (they curate its domain) or `admin`. A daily job picks, for
+each open question with no waiting ask, most people first and then the oldest,
+the first of those candidates who may still be asked: at most three asks per
+person in seven days across inbox and chat, never a question they asked, said
+Not me to or were asked this week. The person gets a `memory_question_ask`
+inbox item. Inbox asks pass the same sensitivity screen as chat offers. An
+ask nobody settles expires after seven days, and while asks are on the admins'
+rolled-up open-questions count leaves out the questions currently asked and
+the look-alikes shown under them. A look-alike shown under a waiting ask is
+not asked to that person separately. `GET
+/api/memory/question-asks/{ask_id}` adds the question's `lookalikes`
+(`{question_id, subject}`, the other open groups worded alike) while the ask
+waits. `POST .../answer` (`{"answer", "merge_question_ids"}`) merges the named
+look-alikes into the question first (each must be one of its `lookalikes`,
+`422 not_a_suggested_merge` otherwise) and then answers it as an admin's answer
+would: a memory signal that reaches review as a proposal. `POST .../not-me`
+records that the caller is not the one to answer and asks the next candidate.
+`POST .../dismissal` (`{"note"}`) dismisses the question for everyone. Only
+the person asked can read or settle an ask (`404 ask_not_found`); a settled one
+answers `409 ask_settled`. Every route is `404 not_found` while
+`memory_question_routing` is off. Audited as `memory.question_ask_answered`,
+`memory.question_ask_passed` and `memory.question_ask_dismissed`.
 
 `GET /api/memory/source-gaps` (`status`: `open`, the default, `resolved` or
 `dismissed`) lists the source gaps found in conversations, admin only (with

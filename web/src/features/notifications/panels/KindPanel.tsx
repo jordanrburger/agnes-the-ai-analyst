@@ -7,6 +7,7 @@ import { DeclinesPanel } from './DeclinesPanel'
 import { HelpRecordPanel } from './HelpRecordPanel'
 import { MentionPanel } from './MentionPanel'
 import { OwnershipOfferPanel } from './OwnershipOfferPanel'
+import { QuestionAskPanel } from './QuestionAskPanel'
 import { ReviewQueuePanel } from './ReviewQueuePanel'
 import type { PanelSpec } from './panelFor'
 import { SharePanel } from './SharePanel'
@@ -83,6 +84,9 @@ export function KindPanel({
         now={now}
       />
     )
+  }
+  if (panel.name === 'question_ask') {
+    return <QuestionAskPanel key={item.id} api={api} item={item} askId={panel.askId} now={now} />
   }
   if (panel.name === 'agent_shared') {
     return (

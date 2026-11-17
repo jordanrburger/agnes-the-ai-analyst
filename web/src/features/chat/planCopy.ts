@@ -17,12 +17,14 @@ export const PLAN_COPY = {
   changeRequestSubmitLabel: 'Send the change',
 } as const
 
+export const CHANGE_EDITING_HINTS: KeyHint[] = [
+  { keys: ['↵'], label: 'send the change' },
+  { keys: ['Esc'], label: 'back' },
+]
+
 export const planHints = (editing: boolean): KeyHint[] =>
   editing
-    ? [
-        { keys: ['↵'], label: 'send the change' },
-        { keys: ['Esc'], label: 'back' },
-      ]
+    ? CHANGE_EDITING_HINTS
     : [
         { keys: ['1'], label: 'start' },
         { keys: ['2'], label: 'change the plan' },
