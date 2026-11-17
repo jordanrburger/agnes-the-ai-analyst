@@ -39,6 +39,7 @@ class _VertexSites(ast.NodeVisitor):
     def __init__(self, docstrings: set[int]) -> None:
         self.docstrings = docstrings
         self.scope = [MODULE]
+        self.aliases: dict[str, str] = {}
         self.found: set[tuple[str, str]] = set()
 
     def _add(self, site: str) -> None:
@@ -60,13 +61,15 @@ class _VertexSites(ast.NodeVisitor):
         self.generic_visit(node)
 
     def visit_Name(self, node: ast.Name) -> None:
-        if node.id in CLIENT_CONSTRUCTORS | RAW_VERTEX_URLS:
-            self._add(node.id)
+        name = self.aliases.get(node.id, node.id)
+        if name in CLIENT_CONSTRUCTORS | RAW_VERTEX_URLS:
+            self._add(name)
 
     def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
         for alias in node.names:
             if alias.name in CLIENT_CONSTRUCTORS | RAW_VERTEX_URLS:
                 self._add(alias.name)
+                self.aliases[alias.asname or alias.name] = alias.name
 
     def visit_Constant(self, node: ast.Constant) -> None:
         if not isinstance(node.value, str) or id(node) in self.docstrings:
@@ -80,7 +83,7 @@ class _VertexSites(ast.NodeVisitor):
 
     def visit_Call(self, node: ast.Call) -> None:
         if any(
-            kw.arg == "vertexai" and isinstance(kw.value, ast.Constant) and kw.value.value is True
+            kw.arg == "vertexai" and not (isinstance(kw.value, ast.Constant) and kw.value.value is False)
             for kw in node.keywords
         ):
             self._add(VERTEX_GENAI)
@@ -125,7 +128,14 @@ def test_labels_are_cleaned_to_what_vertex_accepts():
     labels = build_labels(
         "Agnes.Example.COM",
         "chat",
-        {"Cost Center": "Data/Eng", "9team": "x", "empty": "  ", "k" * 80: "v" * 80, "agnes_workload": "spoof", "Agnes_Workload ": "spoof"},
+        {
+            "Cost Center": "Data/Eng",
+            "9team": "x",
+            "empty": "  ",
+            "k" * 80: "v" * 80,
+            "agnes_workload": "spoof",
+            "Agnes_Workload ": "spoof",
+        },
     )
     assert labels == {
         "agnes_instance": "agnes-example-com",

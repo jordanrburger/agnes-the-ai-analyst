@@ -446,7 +446,10 @@ def _test_vertex_sync(project_id: str, region: str, timeout: float) -> dict:
 
     try:
         client = create_vertex_client(
-            project_id=project_id, region=vertex_region_for_model(_TITLE_MODEL, region), timeout=timeout
+            project_id=project_id,
+            region=vertex_region_for_model(_TITLE_MODEL, region),
+            timeout=timeout,
+            pin_multi_region=False,
         )
         model = to_vertex_model_id(_TITLE_MODEL)
         with (
