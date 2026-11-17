@@ -392,7 +392,7 @@ class DirectoryPgRepository:
             rows = (
                 conn.execute(
                     sa.text(
-                        f"SELECT {_ATTRIBUTE_COLUMNS} FROM user_org_attributes "
+                        f"SELECT {_ATTRIBUTE_COLUMNS}, filled_from FROM user_org_attributes "
                         "WHERE manager_email = :manager_email ORDER BY email"
                     ),
                     {"manager_email": manager_email},
