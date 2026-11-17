@@ -92,14 +92,16 @@ def notify_deputy_action(operator: Operator, event_id: str | None, action: str) 
     if not operator.acting_as_deputy or event_id is None:
         return False
     from src.repositories import workflow_authority_repo
-    from src.workflows.notify import deliver
+    from src.workflows.notify import deliver, workflow_title
+    from src.workflows.readiness import person_name
 
+    title = workflow_title(operator.artifact_id)
     delivered = deliver(
         operator.owner_user_id,
         {
             "kind": "workflow_deputy_action",
-            "title": "A deputy acted on your workflow",
-            "body": action,
+            "title": f"A deputy acted on {title}" if title else "A deputy acted on your workflow",
+            "body": f"{person_name(operator.user_id)} {action}.",
             "event_key": f"workflow-deputy:{event_id}",
             "url": f"/artifacts/{operator.artifact_id}",
             "target_type": "artifact",

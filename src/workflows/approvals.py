@@ -51,7 +51,6 @@ APPROVER_FRAMING_TOKENS = 2000
 MAX_AGENT_POLICY_CHARS = 4000
 VERDICT_KEY = "workflow_approval"
 MAX_REASON_CHARS = 500
-MAX_NOTICE_TITLE_CHARS = 80
 MAX_NOTICE_STEP_CHARS = 120
 APPROVAL_KIND = "workflow_approval"
 APPROVAL_TARGET = "workflow_approval"
@@ -325,18 +324,11 @@ def notice_context(artifact_id: Any, step_name: Any) -> str | None:
     step = " ".join(leaf.replace("_", " ").split())[:MAX_NOTICE_STEP_CHARS]
     if not step or not artifact_id:
         return None
-    try:
-        from src.repositories import artifacts_repo
+    from src.workflows.notify import workflow_title
 
-        raw = (artifacts_repo().get(str(artifact_id)) or {}).get("title")
-    except Exception:
-        logger.warning("the title of workflow %s could not be read for a notice", artifact_id, exc_info=True)
-        return None
-    title = " ".join(raw.split()) if isinstance(raw, str) else ""
+    title = workflow_title(str(artifact_id))
     if not title:
         return None
-    if len(title) > MAX_NOTICE_TITLE_CHARS:
-        title = title[: MAX_NOTICE_TITLE_CHARS - 1] + "\u2026"
     return f"{title} \u00b7 step {step}"
 
 
