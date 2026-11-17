@@ -203,6 +203,14 @@ to such a host is refused too. If a refusal stands in the way of something
 you need, say what you want to achieve rather than which command to run;
 there is usually another route.
 
+### When {{ brand }} asks you a question
+
+When {{ brand }} needs a decision from you, it can ask up to four questions in
+one card. Pick an option for each, or several where the question allows it,
+or type your own answer. If you skip the questions, {{ brand }} carries on
+with its best judgment. If nobody answers for a long time, it stops and waits
+for your reply.
+
 ### When {{ brand }} asks for permission
 
 Foreground commands have an execution time limit. If a command exceeds it,

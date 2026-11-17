@@ -487,6 +487,17 @@ contract `10` or newer; startup refuses an unsupported or incomplete selection. 
 The seam governs the native sandbox runner on the `docker` provider; the
 kai-agent engine owns its own agent loop.
 
+Questions to the person behave the same on both harnesses. The `copilot`
+adapter replaces the Copilot SDK's built-in `ask_user` (one question with
+plain choices) with its own `ask_user` tool that takes the
+`AskUserQuestion` shape: one to four `questions`, each with a `header`,
+`multiSelect` and two to four `options` carrying a `label` and a
+`description`. Its handler runs the same `QuestionGate` (*Question gate* below),
+so the web card, the answers and the model-facing texts for a dismissal,
+an unattended session and a timeout are the Claude harness's. A dismissal
+lets the turn continue; a timeout ends it through the gate as it does
+there. Action-mode sessions get no question tool on either harness.
+
 Provider and harness selection require a restart. A running manager keeps
 its loaded `ChatConfig` until restart, even when an admin has saved another
 selection. Workers without a local manager load the same writable overlay;

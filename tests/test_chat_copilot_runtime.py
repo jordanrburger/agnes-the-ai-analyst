@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from app.chat import runner
 from app.chat.copilot_runtime import CopilotBridge, canonical_tool
 from app.chat.runner import ApprovalGate, QuestionGate, TurnStopSignal
 
@@ -464,7 +465,7 @@ def test_copilot_lazy_foundation_options_preserve_other_modes(tmp_path, monkeypa
     else:
         assert bridge.lazy_tools is None
         assert set(options["mcp_servers"]) == ({"agnes", "agnes-foundation"} if mode == "normal" else {"agnes"})
-        assert [tool.name for tool in options["tools"]] == ([] if mode == "action" else ["bash"])
+        assert [tool.name for tool in options["tools"]] == ([] if mode == "action" else ["bash", "ask_user"])
 
 
 @pytest.mark.anyio
@@ -945,19 +946,41 @@ async def test_copilot_mcp_gate_normalizes_and_refuses_unknown(tmp_path):
 
 
 @pytest.mark.anyio
-async def test_copilot_question_unattended_sets_stop(tmp_path):
+async def test_copilot_questions_carry_several_answers_and_a_dismissal_continues_the_turn(tmp_path):
     frames = []
     signal = TurnStopSignal()
     questions = QuestionGate(frames.append, timeout_seconds=2, stop_signal=signal)
     bridge = CopilotBridge(frames.append, tmp_path, None, questions, signal, 3)
     bridge.begin("question-turn", "claude-sonnet-5-5", "low")
-    pending = asyncio.create_task(bridge.ask({"question": "Choose", "choices": ["One", "Two"]}, {}))
-    while not frames:
-        await asyncio.sleep(0)
-    questions.resolve(frames[-1]["request_id"], "unattended")
-    with pytest.raises(RuntimeError, match="unattended"):
-        await pending
-    assert signal.stop_requested.is_set()
+    asked = [
+        {
+            "question": "Which regions?",
+            "header": "Regions",
+            "multiSelect": True,
+            "options": [{"label": "EU", "description": "Europe"}, {"label": "US", "description": "Americas"}],
+        },
+        {
+            "question": "Which period?",
+            "header": "Period",
+            "multiSelect": False,
+            "options": [{"label": "Q3", "description": ""}, {"label": "Q4", "description": "Latest"}],
+        },
+    ]
+
+    async def answer(outcome):
+        count = len(frames)
+        pending = asyncio.create_task(bridge.ask(SimpleNamespace(arguments={"questions": asked})))
+        while len(frames) == count:
+            await asyncio.sleep(0)
+        assert frames[-1]["type"] == "question_request" and frames[-1]["questions"] == asked
+        questions.resolve(frames[-1]["request_id"], outcome)
+        return (await pending).text_result_for_llm
+
+    text = await answer({"Which regions?": "EU, US", "Which period?": "Čtvrtletí 4"})
+    assert '"Which regions?"="EU, US"' in text and '"Which period?"="Čtvrtletí 4"' in text
+    assert await answer(None) == runner.QUESTION_DISMISSED_MESSAGE
+    assert await answer("unattended") == runner.QUESTION_UNATTENDED_MESSAGE
+    assert not signal.stop_requested.is_set()
 
 
 def test_copilot_instructions_keep_scoped_memory_and_contain_links(tmp_path, monkeypatch):
@@ -2083,8 +2106,10 @@ async def test_copilot_prepares_idle_without_a_question_and_revalidates_dispatch
         assert first["infinite_sessions"] == {"enabled": True, "background_compaction_threshold": 0.8}
         denied = await first["hooks"]["on_pre_tool_use"]({"toolName": "bash", "toolArgs": {"command": "forbidden"}}, {})
         assert denied["permissionDecision"] == "deny"
-        with pytest.raises(RuntimeError, match="not active"):
-            await first["on_user_input_request"]({"question": "Premature question"}, {})
+        assert "on_user_input_request" not in first and "builtin:ask_user" not in first["available_tools"]
+        ask = next(tool for tool in first["tools"] if tool.name == "ask_user")
+        premature = await ask.handler(SimpleNamespace(arguments={"questions": []}))
+        assert premature.result_type == "denied" and premature.text_result_for_llm == "Turn is not active"
         if case in {"metadata_cancel", "metadata_eof", "resume_cancel", "resume_eof"}:
             release.set()
             async with asyncio.timeout(2):
@@ -2786,7 +2811,7 @@ async def test_copilot_fast_role_checks_native_identity_without_inline_routing(t
         bridge, tmp_path, (bridge.model, bridge.effort), include_restore=False, context="fast"
     )
     assert "custom:request_model_tier" not in options["available_tools"]
-    assert [tool.name for tool in options["tools"]] == ["bash"]
+    assert [tool.name for tool in options["tools"]] == ["bash", "ask_user"]
     with pytest.raises(ValueError, match="fixed"):
         bridge.begin("mutation", "claude-opus-5-5", "high")
     context = SimpleNamespace(
