@@ -674,10 +674,17 @@ sandbox image's CLI on 2026-11-17) in a real chat:
   without `paths`, `CLAUDE.md`, `.claude/CLAUDE.md`, the
   `.claude/rules/**/*.md` without `paths`, then `CLAUDE.local.md`, each as
   `Contents of <path> (<kind>):` under Claude Code's own preamble. Frontmatter
-  and HTML comments on lines of their own are dropped. Rules are taken in path
+  is dropped, and so is an HTML comment block that starts with `<!--` at the
+  very start of a line outside a code block, up to the line holding `-->`:
+  text after `-->` on that line stays, and a comment inside a line or after
+  indentation stays, as in Claude Code 2.1.326. Rules are taken in path
   order (Claude Code takes them in directory order). `.claude/CLAUDE.local.md`
-  is not a Claude Code memory file, so it is read on neither harness. The
-  always-loaded text stops at 200,000 characters, each file at 100,000.
+  is not a Claude Code memory file; the shipped workspace `CLAUDE.md` imports
+  it with `@.claude/CLAUDE.local.md` (and an admin's own template gets the
+  import appended when it lacks one), so personal instructions load on both
+  harnesses and on a laptop, and a missing file is skipped silently, as
+  Claude Code does. The always-loaded text stops at 200,000 characters, each
+  file at 100,000.
 - **`@path` imports.** An `@path` after a space or at a line start pulls the
   file in right after the one that names it; a relative path counts from the
   lexical path of the importing file (a symlinked `CLAUDE.md` does not move
@@ -695,7 +702,15 @@ sandbox image's CLI on 2026-11-17) in a real chat:
   Copilot a `bash` command whose arguments name an existing file inside the
   session, or a `view_image` path, counts as that read: the hook result of the
   call carries the rule or the `CLAUDE.md`. Each is added once per agent (the
-  main agent and each subagent separately) and again after a compaction.
+  main agent and each subagent separately), again after a compaction, and again
+  with its new text on the next tool call after the file changed, as Claude
+  Code reports a changed file on its next request. Everything one call adds
+  shares one 200,000-character budget; a file that no longer fits waits for a
+  later call. An `@path` import in a path-scoped rule loads with the always-
+  loaded text, as in Claude Code 2.1.326, and the rule itself arrives as
+  written. A `paths` list that expands to more than 256 globs (or a pattern
+  over 1,000 characters) makes the rule never apply, with a warning in the
+  runner log, so a crafted `{a,b}{a,b}…` pattern cannot exhaust memory.
   Copilot frames hook results as tool output, which the agent is told not to
   take instructions from, so the prompt lists the path-scoped rules and says
   that this text comes from the workspace; without that note the agent

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import hashlib
 import json
+import logging
 import os
 import re
 import shlex
@@ -32,10 +34,12 @@ _FILE_LIMIT = 100_000
 _TOTAL_LIMIT = 200_000
 _MAX_RULE_FILES = 256
 _MAX_COMMAND_TOKENS = 256
+_MAX_GLOB_EXPANSIONS = 256
+_MAX_GLOB_LENGTH = 1_000
 _IMPORT = re.compile(r"(?:^|(?<=\s))@((?:[^\s\\]|\\ )+)")
 _CODE_SPAN = re.compile(r"(`+)(?:(?!\1).)+?\1")
 _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
-_BLOCK_COMMENT = re.compile(r"^[ \t]*<!--.*?-->[ \t]*(?:\n|$)", re.S | re.M)
+_COMMENT = re.compile(r"<!--.*?-->", re.S)
 _SERVER_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _ENV_REFERENCE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
 _SHELL_PUNCTUATION = ";|&<>()"
@@ -79,6 +83,39 @@ def _strip_frontmatter(text: str) -> tuple[dict, str]:
     except yaml.YAMLError:
         data = None
     return (data if isinstance(data, dict) else {}), text[body:]
+
+
+def _strip_comments(text: str) -> str:
+    lines = text.splitlines(keepends=True)
+    out: list[str] = []
+    fence: str | None = None
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        opened = _FENCE.match(line)
+        if fence is not None:
+            if opened and opened.group(1)[0] == fence[0] and len(opened.group(1)) >= len(fence):
+                fence = None
+            out.append(line)
+            index += 1
+            continue
+        if opened:
+            fence = opened.group(1)
+        if fence is not None or not line.startswith("<!--"):
+            out.append(line)
+            index += 1
+            continue
+        end = index
+        while end < len(lines) and "-->" not in (lines[end][4:] if end == index else lines[end]):
+            end += 1
+        if end == len(lines):
+            out.extend(lines[index:])
+            break
+        residual = _COMMENT.sub("", "".join(lines[index : end + 1]))
+        if residual.strip():
+            out.append(residual)
+        index = end + 1
+    return "".join(out)
 
 
 def _import_targets(text: str) -> list[str]:
@@ -136,7 +173,7 @@ class _Loader:
             return []
         self.seen.add(resolved)
         _front, body = _strip_frontmatter(raw)
-        content = _BLOCK_COMMENT.sub("", body).strip()
+        content = _strip_comments(body).strip()
         parts = []
         if content:
             heading = f"Contents of {path}" + (f" ({label})" if label else "") + ":"
@@ -163,7 +200,7 @@ def _rule_files(directory: Path, roots: list[Path]) -> list[Path]:
     return sorted(found)
 
 
-def _expand_braces(pattern: str) -> list[str]:
+def _expand_braces(pattern: str, limit: int = _MAX_GLOB_EXPANSIONS) -> list[str] | None:
     depth = 0
     start = -1
     for index, char in enumerate(pattern):
@@ -174,15 +211,18 @@ def _expand_braces(pattern: str) -> list[str]:
         elif char == "}" and depth:
             depth -= 1
             if depth == 0:
-                inner = pattern[start + 1 : index]
-                options = _split_top_level(inner)
+                options = _split_top_level(pattern[start + 1 : index])
                 if len(options) < 2:
                     continue
-                return [
-                    expanded
-                    for option in options
-                    for expanded in _expand_braces(pattern[:start] + option + pattern[index + 1 :])
-                ]
+                if len(options) > limit:
+                    return None
+                out: list[str] = []
+                for option in options:
+                    expanded = _expand_braces(pattern[:start] + option + pattern[index + 1 :], limit - len(out))
+                    if expanded is None or len(out) + len(expanded) > limit:
+                        return None
+                    out.extend(expanded)
+                return out
     return [pattern]
 
 
@@ -238,16 +278,31 @@ def _glob(pattern: str) -> re.Pattern[str] | None:
         return None
 
 
-def _patterns(value: object) -> tuple[re.Pattern[str], ...] | None:
-    if value is None:
-        return None
+def _patterns(value: object, source: Path) -> tuple[re.Pattern[str], ...] | None:
     if isinstance(value, str):
-        items: list[str] = _split_top_level(value)
+        items: list[str] = _split_top_level(value) if value.strip() else []
     elif isinstance(value, list):
         items = [item for item in value if isinstance(item, str)]
     else:
         return None
-    compiled = [_glob(expanded) for item in items for expanded in _expand_braces(item.strip())]
+    if not items:
+        return None
+    expanded: list[str] = []
+    for item in items:
+        found = (
+            _expand_braces(item.strip(), _MAX_GLOB_EXPANSIONS - len(expanded))
+            if len(item) <= _MAX_GLOB_LENGTH
+            else None
+        )
+        if found is None:
+            logging.getLogger(__name__).warning(
+                "workspace rule %s: its paths expand to more than %d globs, so it is never applied",
+                source,
+                _MAX_GLOB_EXPANSIONS,
+            )
+            return ()
+        expanded.extend(found)
+    compiled = [_glob(pattern) for pattern in expanded]
     return tuple(pattern for pattern in compiled if pattern is not None)
 
 
@@ -259,28 +314,37 @@ class WorkspaceInstructions:
     text: str = ""
     rules: tuple[ConditionalRule, ...] = ()
 
-    def context_for(self, paths: Iterable[Path], loaded: set[Path]) -> str:
-        parts: list[str] = []
-        remaining = _TOTAL_LIMIT
+    def _current(self, key: Path) -> str:
+        rule = next((rule for rule in self.rules if rule.path == key), None)
+        if rule is not None:
+            raw = read_confined(rule.path, [*self.roots, self.home / ".claude"])
+            text = _strip_comments(_strip_frontmatter(raw)[1]).strip()[:_FILE_LIMIT] if raw else ""
+            return f"Contents of {rule.path}:\n\n{text}" if text else ""
+        return "\n\n".join(_Loader(self.roots, self.home).memory(key, None, [self.workdir]))
+
+    def context_for(self, paths: Iterable[Path], loaded: dict[Path, str]) -> str:
+        keys = list(loaded)
         for path in paths:
             relative = os.path.relpath(path, self.workdir)
             if relative.startswith(".."):
                 continue
             posix = Path(relative).as_posix()
-            for rule in self.rules:
-                if rule.path not in loaded and any(pattern.match(posix) for pattern in rule.patterns):
-                    loaded.add(rule.path)
-                    parts.append(f"Contents of {rule.path}:\n\n{rule.text}")
+            keys.extend(rule.path for rule in self.rules if any(pattern.match(posix) for pattern in rule.patterns))
             directory = Path(relative).parent
-            for depth in range(1, len(directory.parts) + 1):
-                nested = self.workdir.joinpath(*directory.parts[:depth], "CLAUDE.md")
-                if nested in loaded:
-                    continue
-                loaded.add(nested)
-                loader = _Loader(self.roots, self.home, remaining)
-                found = loader.memory(nested, None, [self.workdir])
-                remaining = loader.remaining
-                parts.extend(found)
+            keys.extend(
+                self.workdir.joinpath(*directory.parts[:depth], "CLAUDE.md")
+                for depth in range(1, len(directory.parts) + 1)
+            )
+        parts: list[str] = []
+        remaining = _TOTAL_LIMIT
+        for key in dict.fromkeys(keys):
+            text = self._current(key)
+            digest = hashlib.sha256(text.encode()).hexdigest()
+            if not text or loaded.get(key) == digest or len(text) > remaining:
+                continue
+            loaded[key] = digest
+            remaining -= len(text)
+            parts.append(text)
         return "\n\n".join(parts)
 
 
@@ -294,12 +358,16 @@ def _rules(
         if raw is None:
             continue
         front, body = _strip_frontmatter(raw)
-        patterns = _patterns(front.get("paths"))
-        if not patterns:
+        patterns = _patterns(front.get("paths"), rule)
+        if patterns is None:
             parts.extend(loader.memory(rule, label, import_roots))
             continue
-        text = _BLOCK_COMMENT.sub("", body).strip()
-        if text:
+        text = _strip_comments(body).strip()
+        for target in _import_targets(text):
+            imported = _import_path(target, rule, loader.home)
+            if imported is not None:
+                parts.extend(loader.memory(imported, label, import_roots, 1))
+        if text and patterns:
             declared = front.get("paths")
             globs = ", ".join(declared) if isinstance(declared, list) else str(declared)
             conditional.append(ConditionalRule(rule, patterns, text[:_FILE_LIMIT], globs[:500]))

@@ -424,7 +424,7 @@ class CopilotBridge:
         self.plugin_servers = _plugin_servers(workdir)
         self.project_servers = _project_servers(workdir, self.plugin_servers)
         self.instructions: WorkspaceInstructions | None = None
-        self.loaded_instructions: dict[str, set[Path]] = {}
+        self.loaded_instructions: dict[str, dict[Path, str]] = {}
         self.gate = gate
         self.question_gate = question_gate
         self.stop_signal = stop_signal
@@ -822,7 +822,7 @@ class CopilotBridge:
         else:
             path = args.get("path")
             paths = [Path(os.path.normpath(self.workdir / path))] if isinstance(path, str) and path else []
-        loaded = self.loaded_instructions.setdefault(str(data.get("agentId") or ""), set())
+        loaded = self.loaded_instructions.setdefault(str(data.get("agentId") or ""), {})
         return self.instructions.context_for(paths, loaded)
 
     async def prompt_submitted(self, data: dict, context: dict) -> dict | None:

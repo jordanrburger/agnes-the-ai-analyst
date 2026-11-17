@@ -1478,6 +1478,92 @@ def test_copilot_instructions_follow_claude_code_imports_and_rules(tmp_path, mon
         assert _read_context(session / "CLAUDE.md", workspace, 17) == "x" * 17
 
 
+def test_copilot_instructions_drop_html_comments_as_claude_code_does(tmp_path):
+    from app.chat.copilot_instructions import load_instructions
+
+    (tmp_path / "CLAUDE.md").write_text(
+        "A1 <!-- c1 --> keep-A1\n<!-- c2 --> keep-A2\nkeep-A3\n<!-- c3 -->\nkeep-A4\n  <!-- c4 -->  \n"
+        "<!--\nmulti c5\n-->\nkeep-A5 <!-- c6\nspans --> keep-A6\n```\n<!-- incode -->\n```\n"
+        "`<!-- inspan -->` keep-A7\n<!-- c7 --><!-- c8 -->\nend\n"
+    )
+    text = load_instructions(tmp_path, tmp_path / "home").text
+    assert text.split("checked into the codebase):\n\n", 1)[1] == (
+        "A1 <!-- c1 --> keep-A1\n keep-A2\nkeep-A3\nkeep-A4\n  <!-- c4 -->  \nkeep-A5 <!-- c6\nspans --> keep-A6\n"
+        "```\n<!-- incode -->\n```\n`<!-- inspan -->` keep-A7\nend"
+    )
+    (tmp_path / "CLAUDE.md").write_text(
+        "<!-- note --> Keep amounts in EUR.\nAlways cite sources.\n<!-- another note -->\nAfterwards."
+    )
+    text = load_instructions(tmp_path, tmp_path / "home").text
+    assert "Keep amounts in EUR.\nAlways cite sources.\nAfterwards." in text
+
+
+def _scoped_workspace(tmp_path, **bodies):
+    rules = tmp_path / ".claude" / "rules"
+    rules.mkdir(parents=True)
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "app.py").write_text("print(1)")
+    for name, body in bodies.items():
+        (rules / f"{name}.md").write_text("---\npaths: src/**\n---\n" + body)
+    return rules, tmp_path / "src" / "app.py"
+
+
+def test_copilot_scoped_rule_imports_load_like_unconditional_ones(tmp_path):
+    from app.chat.copilot_instructions import load_instructions
+
+    rules, touched = _scoped_workspace(tmp_path, a="Scoped EUR\n@../../guidance.md\n")
+    (tmp_path / "guidance.md").write_text("Imported guidance marker")
+    instructions = load_instructions(tmp_path, tmp_path / "home")
+    assert f"Contents of {tmp_path / 'guidance.md'} (project instructions" in instructions.text
+    assert "Scoped EUR" not in instructions.text
+    assert "Scoped EUR\n@../../guidance.md" in instructions.context_for([touched], {})
+
+
+def test_copilot_redelivers_a_scoped_rule_that_changed_and_only_then(tmp_path):
+    from app.chat.copilot_runtime import _session_context_files
+
+    rules, _touched = _scoped_workspace(tmp_path, a="Scoped EUR\n")
+    bridge = CopilotBridge(lambda frame: None, tmp_path, None, None, TurnStopSignal(), 4)
+    _session_context_files(bridge, tmp_path, include_restore=False)
+    assert "Scoped EUR" in bridge.instructions_for("Bash", {"command": "cat src/app.py"}, {})
+    assert bridge.instructions_for("Bash", {"command": "cat src/app.py"}, {}) == ""
+    (rules / "a.md").write_text("---\npaths: src/**\n---\nScoped USD\n")
+    _session_context_files(bridge, tmp_path, include_restore=False)
+    assert "Scoped USD" in bridge.instructions_for("Bash", {"command": "ls"}, {})
+    assert bridge.instructions_for("Bash", {"command": "cat src/app.py"}, {}) == ""
+
+
+def test_copilot_scoped_rules_share_one_budget_and_wait_when_it_runs_out(tmp_path):
+    from app.chat.copilot_instructions import load_instructions
+
+    rules, touched = _scoped_workspace(tmp_path, b="b" * 80_000, c="c" * 80_000, d="d" * 80_000)
+    instructions = load_instructions(tmp_path, tmp_path / "home")
+    loaded: dict = {}
+    first = instructions.context_for([touched], loaded)
+    assert len(first) <= 200_000
+    assert "b" * 80_000 in first and "c" * 80_000 in first and "d" * 80_000 not in first
+    assert rules / "d.md" not in loaded
+    assert "d" * 80_000 in instructions.context_for([touched], loaded)
+
+
+def test_copilot_rule_paths_that_expand_too_far_fail_closed(tmp_path, caplog):
+    import time
+
+    from app.chat.copilot_instructions import load_instructions
+
+    rules = tmp_path / ".claude" / "rules"
+    rules.mkdir(parents=True)
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "a.py").write_text("x")
+    (rules / "bomb.md").write_text("---\npaths: src/" + "{a,b}" * 30 + "*\n---\nBomb rule marker\n")
+    started = time.monotonic()
+    instructions = load_instructions(tmp_path, tmp_path / "home")
+    assert time.monotonic() - started < 2
+    assert "Bomb rule marker" not in instructions.text
+    assert instructions.context_for([tmp_path / "src" / "a.py"], {}) == ""
+    assert "bomb.md" in caplog.text and "never applied" in caplog.text
+
+
 @pytest.mark.anyio
 async def test_copilot_runs_project_mcp_servers_and_settings_hooks_behind_agnes_gates(tmp_path, monkeypatch):
     from app.chat.copilot_runtime import _session_options
