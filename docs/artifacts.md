@@ -4504,7 +4504,7 @@ selection chip (`review-helper.js` in viewer mode, next to Comment; `guest-frame
 guest frame) builds only the fragment with `passage.js` and posts it to the outer page, which
 re-validates it, pins it to the version or Page version on screen and writes the clipboard;
 the author document never touches the clipboard. The outer page offers the action only when
-`copy_link` is not hidden, not while presenting and not on a Space home, and shows the link
+`copy_link` is not hidden and not while presenting, a Space home included, and shows the link
 to copy by hand when the browser blocks the clipboard. It runs before the
 author's scripts, puts the authored fragment back with `history.replaceState` (falling back
 to `location.replace`) so the author's own routing never sees the envelope, then waits up to
