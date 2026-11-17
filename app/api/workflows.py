@@ -201,6 +201,9 @@ class WorkflowVersionOut(BaseModel):
 class PausedOut(BaseModel):
     at: datetime
     reason: str
+    deputy_name: str | None = Field(
+        default=None, description="The deputy who paused the workflow, when a deputy paused it; empty otherwise."
+    )
 
 
 class WorkflowShow(BaseModel):
@@ -359,6 +362,14 @@ def show_workflow(
     from src.repositories import workflow_activations_repo, workflow_authority_repo
 
     owner = people_info([shown["owner_user_id"]]).get(shown["owner_user_id"]) or {}
+    paused = shown["paused"]
+    if paused and paused["reason"] == "owner_request":
+        from src.workflows.operators import pausing_deputy
+
+        deputy_id = pausing_deputy(pub["id"], paused["at"])
+        if deputy_id:
+            deputy = people_info([deputy_id]).get(deputy_id) or {}
+            shown["paused"] = {**paused, "deputy_name": deputy.get("name") or deputy.get("email") or "a deputy"}
     active = workflow_activations_repo().get_active(pub["id"])
     active_epoch = active["authority_epoch"] if active else None
     out = {

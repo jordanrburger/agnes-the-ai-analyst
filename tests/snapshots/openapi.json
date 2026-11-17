@@ -104061,6 +104061,18 @@
             "title": "At",
             "type": "string"
           },
+          "deputy_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The deputy who paused the workflow, when a deputy paused it; empty otherwise.",
+            "title": "Deputy Name"
+          },
           "reason": {
             "title": "Reason",
             "type": "string"
@@ -290742,7 +290754,7 @@
     },
     "/api/workflow-runs/{run_id}": {
       "get": {
-        "description": "One run: its steps, nested runs, every attempt and receipt, and which paths it exercised.",
+        "description": "One run: its steps, nested runs, every attempt and receipt, and which paths it exercised. An Editor, the person who started it or an active deputy may open it; a deputy who cannot read the workflow gets no definition.",
         "operationId": "show_run_api_workflow_runs__run_id__get",
         "parameters": [
           {
@@ -293179,7 +293191,7 @@
     },
     "/api/workflows/{artifact_id}/runs": {
       "get": {
-        "description": "The workflow's runs, newest first, optionally filtered by date, status group, mode and saved version. An Editor sees them; stays available when workflows are turned off.",
+        "description": "The workflow's runs, newest first, optionally filtered by date, status group, mode and saved version. An Editor or an active deputy sees them; stays available when workflows are turned off.",
         "operationId": "list_runs_api_workflows__artifact_id__runs_get",
         "parameters": [
           {

@@ -143,6 +143,15 @@ def resume(*, user_id: str, artifact_id: str, principal: Any = None) -> dict[str
     return {"paused": False, "changed": result["changed"], "by": result["role"]}
 
 
+def pausing_deputy(artifact_id: str, paused_at: datetime) -> str | None:
+    from src.repositories import workflow_authority_repo
+
+    for event in workflow_authority_repo().deputy_events(artifact_id, 20):
+        if event["action"] == "pause" and (event.get("detail") or {}).get("changed") and event["at"] == paused_at:
+            return str(event["deputy_user_id"])
+    return None
+
+
 def set_deputy(
     *, owner_user_id: str, artifact_id: str, deputy_user_id: str, ends_at: datetime | None
 ) -> dict[str, Any]:
