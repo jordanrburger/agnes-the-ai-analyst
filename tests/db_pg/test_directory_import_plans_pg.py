@@ -425,6 +425,18 @@ def test_an_unchanged_file_still_saves_the_column_map_and_a_naive_timestamp_plan
     saved = next(s for s in client.get(BASE, headers=admin).json()["sources"] if s["source"] == "hr")
     assert saved["columns"] == {"login": "email", "dept": "unit"}
 
+    shorthand = client.put(
+        f"{BASE}/hr",
+        json={
+            "generated_at": NEW,
+            "csv": "Mail,Dept\nann@example.com,Sales\n",
+            "columns": {"Mail": "email", "Dept": "unit"},
+        },
+        headers=admin,
+    )
+    assert shorthand.status_code == 200, shorthand.text
+    assert shorthand.json()["no_change"] is False
+
     naive = client.post(f"{BASE}/hr/imports", json={"generated_at": "2026-11-10T08:00:00", "rows": rows}, headers=admin)
     assert naive.status_code == 201, naive.text
 
@@ -477,3 +489,16 @@ def test_a_two_step_refusal_is_recorded_and_the_history_pages_and_searches(tmp_p
 
     shown = client.get(f"{BASE}/hr/imports/{plan['plan_id']}?q=P2", headers=admin).json()
     assert len(shown["changes"]) == 10 and all("p2" in c["email"] for c in shown["changes"])
+
+
+def test_a_revert_plan_counts_the_later_imports_it_discards(tmp_path, monkeypatch, pg_engine):
+    client, admin = _client(tmp_path, monkeypatch, pg_engine)
+    ids = []
+    for unit in ("Sales", "Ops", "Legal"):
+        planned = _plan(client, admin, rows=_rows(3, unit=unit)).json()
+        assert _apply(client, admin, planned["plan_id"]).status_code == 200
+        ids.append(planned["plan_id"])
+    revert = client.post(f"{BASE}/hr/imports/{ids[0]}/revert", headers=admin)
+    assert revert.json()["summary"]["discards"] == 2
+    last = client.post(f"{BASE}/hr/imports/{ids[2]}/revert", headers=admin)
+    assert last.json()["summary"]["discards"] == 0

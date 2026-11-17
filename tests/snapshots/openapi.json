@@ -78661,6 +78661,12 @@
             ],
             "title": "Columns"
           },
+          "discards": {
+            "default": 0,
+            "description": "On a revert plan: the later applied imports of the source that applying it discards.",
+            "title": "Discards",
+            "type": "integer"
+          },
           "duplicates": {
             "default": 0,
             "title": "Duplicates",
