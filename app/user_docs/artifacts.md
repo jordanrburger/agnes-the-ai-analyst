@@ -1422,6 +1422,11 @@ What comes across, and what does not:
   its Markdown version, until you import or create that design system and publish again.
 - Links inside the content that point at the source instance are left as they are and
   listed in the report.
+- A version built from parts (a composed artifact) keeps its parts, so you can go on
+  editing its text, data and design. If a version's parts cannot be kept (for example a
+  version published before 17 Nov 2026 whose design listed its tokens out of order, or an
+  instance that does not store parts), the version is imported as a plain page with the
+  same look, and the report lists it under "kept as a page without their composed parts".
 
 This is available when your instance has knowledge spaces turned on.
 
