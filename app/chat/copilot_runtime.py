@@ -1648,14 +1648,30 @@ def _session_context_files(
     restore_path = Path(runner._CONTEXT_RESTORE_PATH)
     restore_root = Path("/tmp")
     roots = _context_roots(workdir)
+    candidates = [
+        *_marketplace_skill_roots(workdir),
+        workdir / ".claude" / "skills",
+        workdir / ".agents" / "skills",
+    ]
     return (
         _session_instructions(workdir),
         _read_context(restore_path, restore_root) if include_restore else "",
         [
             str(path)
-            for path in (workdir / ".claude" / "skills", workdir / ".agents" / "skills")
+            for path in candidates
             if path.is_dir() and any(path.resolve().is_relative_to(root) for root in roots)
         ],
+    )
+
+
+def _marketplace_skill_roots(workdir: Path) -> list[Path]:
+    from app.chat.marketplace_payload import MARKETPLACE_TREE_SUBDIR
+
+    plugins = workdir / MARKETPLACE_TREE_SUBDIR / "plugins"
+    if not plugins.is_dir() or plugins.is_symlink():
+        return []
+    return sorted(
+        {skill_md.parent for skill_md in plugins.rglob("SKILL.md") if skill_md.is_file() and not skill_md.is_symlink()}
     )
 
 

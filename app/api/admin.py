@@ -5773,7 +5773,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Chat engine inside Docker sandboxes: claude-code or copilot. Copilot requires Postgres, "
                 "the copilot_conversations rollout switch and its durable-turn, agent-job "
-                "and cancellation prerequisites. Changing the engine needs a restart."
+                "and cancellation prerequisites. Changing the engine needs a restart. On copilot a marketplace "
+                "plugin contributes only its skills: its slash commands, agents, hooks and MCP servers are not "
+                "loaded, and the server log names each plugin that ships them."
             ),
         },
         "copilot": {
@@ -5906,6 +5908,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "their chat session, so the composer's /<skill-name> menu entries "
                 "actually resolve. Turning it OFF removes marketplace skills from "
                 "that menu too — the menu never offers what nothing delivers. "
+                "With chat.harness copilot only plugin skills are delivered. "
                 "Resolved from the same overlay-only source as chat.enabled."
             ),
         },

@@ -3555,14 +3555,23 @@ def _register_workspace_marketplace(workdir: Path) -> list[str]:
 
     if not _run(["plugin", "marketplace", "add", str(tree)], "marketplace add"):
         return []
-    try:
-        names = [p["name"] for p in json.loads(manifest.read_text(encoding="utf-8")).get("plugins", [])]
-    except (OSError, ValueError, TypeError):
-        print("marketplace: shipped manifest is unreadable; skipping installs", file=sys.stderr, flush=True)
-        return []
+    names = _shipped_marketplace_names(workdir)
     for name in names:
         _run(["plugin", "install", f"{name}@{MARKETPLACE_NAME}", "--scope", "user"], f"install {name}")
     return names
+
+
+def _shipped_marketplace_names(workdir: Path) -> list[str]:
+    from app.chat.marketplace_payload import MARKETPLACE_TREE_SUBDIR
+
+    manifest = workdir / MARKETPLACE_TREE_SUBDIR / ".claude-plugin" / "marketplace.json"
+    if not manifest.is_file():
+        return []
+    try:
+        return [p["name"] for p in json.loads(manifest.read_text(encoding="utf-8")).get("plugins", [])]
+    except (OSError, ValueError, TypeError, KeyError):
+        print("marketplace: shipped manifest is unreadable; skipping installs", file=sys.stderr, flush=True)
+        return []
 
 
 def _skill_requirement_files(workdir: Path, enabled_names: list[str]) -> list[Path]:
@@ -5703,7 +5712,9 @@ async def amain() -> None:
         # prefix), so it 401'd behind a `check=False` subprocess (#1552). After
         # the CLI install; before the reader attaches, for the same fd-0 reason.
         installed_plugins = (
-            _register_workspace_marketplace(workdir) if os.environ.get("AGNES_HARNESS") != "copilot" else []
+            _register_workspace_marketplace(workdir)
+            if os.environ.get("AGNES_HARNESS") != "copilot"
+            else _shipped_marketplace_names(workdir)
         )
         # Best-effort, detached warm-up of any dependency a just-installed
         # skill declares (#1977) — scheduled, never awaited, so a slow or
