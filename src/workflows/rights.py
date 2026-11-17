@@ -77,9 +77,11 @@ def source_rights(user_id: str, source_id: str, label: str | None = None) -> Rig
             False, "connection_not_granted", f"connection {connection!r} is not available to this person", source["id"]
         )
     if str(source.get("scope") or "shared") == "per_user":
-        from src.repositories import mcp_user_oauth_tokens_repo
+        from app.api.mcp_policy import PerUserCredentialMissing, enforce_per_user_credential
 
-        if not mcp_user_oauth_tokens_repo().has(source["id"], user_id):
+        try:
+            enforce_per_user_credential(source, user_id)
+        except PerUserCredentialMissing:
             return RightsResult(
                 False,
                 "connection_not_connected",
