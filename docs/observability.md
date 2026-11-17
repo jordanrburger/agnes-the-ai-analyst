@@ -1106,10 +1106,11 @@ label support, and anything not on Vertex.
 `tests/test_llm_vertex_labels.py` is a tripwire for ordinary new call sites: it
 fails when a file outside the shared factory (`connectors/llm/vertex_provider.py`)
 and the Gemini runtime (`connectors/llm/runtime.py`) constructs
-`AnthropicVertex(` / `AsyncAnthropicVertex(` or `genai.Client(`, passes
-`vertexai=True`, or holds a Vertex API URL. A new Claude client is built with
+`AnthropicVertex(` / `AsyncAnthropicVertex(` or a `google.genai` `Client`
+(`genai.Client(`, `genai.client.Client(`, a direct `Client` import), passes
+`vertexai=True` or `enterprise=True`, or holds a Vertex API URL. A new Claude client is built with
 `create_vertex_client` or `create_async_vertex_client`, whose HTTP client sets
-the label headers on every request. Deliberate indirection is left to review.
+the label headers on every request. Aliases and other indirection are left to review.
 
 ## Web journey metrics — client-measured, no content, no user id
 

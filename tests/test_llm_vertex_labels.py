@@ -7,7 +7,10 @@ from src.llm_vertex_labels import HEADER, OBSERVABILITY_HEADER_PREFIX, build_lab
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCAN_ROOTS = ("app", "src", "connectors", "services", "cli")
-VERTEX_CALL_SITE = re.compile(r"AnthropicVertex\(|vertexai=True|genai\.Client\(|https://[^\s\"']*aiplatform")
+VERTEX_CALL_SITE = re.compile(
+    r"AnthropicVertex\s*\(|(?:vertexai|enterprise)\s*=\s*True|genai(?:\.client)?\.Client\s*\("
+    r"|from google\.genai(?:\.client)? import [^\n]*\bClient\b|https://[^\s\"']*aiplatform"
+)
 ALLOWED = {
     "connectors/llm/vertex_provider.py": "the shared client factory, whose HTTP client sets the label headers",
     "connectors/llm/runtime.py": "Gemini clients, built as VertexLabelledGoogleModel when on Vertex",
