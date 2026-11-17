@@ -804,6 +804,15 @@ needs a region that serves it; the built-in Haiku default is Haiku 5.5, which
 `eu` serves. A key matches every snapshot of the model, and the change applies to the next
 call. To remove a mapping, send `null` for it through the API.
 
+With the **vertex_request_labels** switch on, Vertex calls carry billing
+labels: `agnes_instance` (the instance's name) and, when the call has one,
+`agnes_workload` (chat, extraction, OCR and so on), which Google copies into
+the billing export. Chat models reached through Vertex's OpenAI-compatible
+endpoint are not labelled. **AI → vertex → request_labels** adds your own fixed labels, such as
+a cost centre, or replaces `agnes_instance`. Keys and values use lowercase
+letters, digits, `_` and `-`; anything else is cleaned up. Keep the values few
+and fixed: Google allows 1,000 different values per label key.
+
 If you host data apps, the files those apps let people upload (pictures,
 PDFs) go to a store of their own, chosen by **Backend** under the **Data apps**
 section here. The apps never hold a storage credential: they ask {{ brand }},

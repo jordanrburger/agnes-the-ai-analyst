@@ -5766,6 +5766,24 @@ FIELDS: dict[str, _Field] = {
         "help": "Send a specific model to a different region when the main region does "
         "not offer it, for example an older Claude model.",
     },
+    "features.vertex_request_labels": {
+        "label": "Vertex billing labels",
+        "area": "ai",
+        "group": "AI provider",
+        "tier": "advanced",
+        "help": "Tag Vertex AI calls with this instance's name and the kind of work, so Google's billing "
+        "export shows each instance's spend. Chat models on Vertex's OpenAI-compatible endpoint are not "
+        "tagged. Off: calls go out without labels.",
+        "control": "toggle",
+    },
+    "ai.vertex.request_labels": {
+        "label": "Extra billing labels",
+        "area": "ai",
+        "group": "AI provider",
+        "tier": "advanced",
+        "help": "Your own fixed labels added to Vertex calls while Vertex billing labels is on, such as a "
+        "cost centre. Setting agnes_instance here replaces the instance's name.",
+    },
     "ai.tiers": {
         "label": "Model tiers",
         "area": "ai",
