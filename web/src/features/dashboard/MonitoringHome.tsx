@@ -23,9 +23,11 @@ import { LandingList } from '../../patterns/LandingPage'
 import { MetricTile } from '../../patterns/MetricTile'
 import { ProseBlock } from '../../patterns/ProseView'
 import { SectionFailed } from '../../patterns/SectionEmpty'
+import { RangeChart } from '../../patterns/RangeChart'
 import { SidePanel, SidePanelSection } from '../../patterns/SidePanel'
 import { toast } from '../../patterns/toast'
-import { changeOf, formatValue, tileLabel } from './tileView'
+import { changeOf, formatValue, planOf, tileLabel } from './tileView'
+import { TellSomeone } from './TellSomeone'
 import { metricHref } from './metricTiles'
 import { PINS_KEY, type HomePin, type HomePinList } from './api'
 
@@ -137,6 +139,7 @@ interface MonitoringSurface {
   matchesSearch: (pin: HomePin) => boolean
   decoration: (pin: HomePin) => ReactNode
   describeFinding: (findingId: string) => { name: string; headline: string } | undefined
+  openFinding: (findingId: string) => void
   extras: (pins: HomePin[]) => Array<{ key: string; label: string; node: ReactNode }>
   controls: ReactNode
   followSets: () => void
@@ -502,6 +505,11 @@ export function MonitoringHome({
         )
         return !finding || (!finding.acknowledged && !finding.snoozed)
       }),
+    openFinding: (findingId) => {
+      setShownName(surface.describeFinding(findingId)?.name)
+      setSelected(null)
+      onQuery({ finding: findingId, set: undefined })
+    },
     describeFinding: (findingId) => {
       const finding = brief.data?.findings.find((row) => row.id === findingId)
       if (!finding) return undefined
@@ -945,6 +953,19 @@ export function MonitoringHome({
                   </p>
                 )}
               </SidePanelSection>
+              {openFinding && (
+                <SidePanelSection
+                  title="Tell someone"
+                  description="Ask the people behind this number what happened."
+                >
+                  <TellSomeone
+                    key={openFinding.id}
+                    name={panelName}
+                    headline={panelHeadline ?? undefined}
+                    about={`monitoring set ${opened.set.id}${opened.indicator ? `, indicator ${opened.indicator.id}` : ''}`}
+                  />
+                </SidePanelSection>
+              )}
               {evidence.length > 0 && (
                 <SidePanelSection title="Sources">
                   <LandingList label="Sources">
@@ -992,9 +1013,33 @@ export function MonitoringHome({
                         ? formatValue(observation.value, observation.unit ?? null)
                         : 'Couldn’t read the value'}
                     </span>
-                    {snapshotChanges.target && <DeltaChip {...snapshotChanges.target} />}
-                    {snapshotChanges.previous && <DeltaChip {...snapshotChanges.previous} />}
+                    {typeof observation.value === 'number' &&
+                      planOf(
+                        observation.value,
+                        observation.target ?? null,
+                        observation.unit ?? null,
+                      ) && (
+                        <span className="tw:text-sm tw:font-medium">
+                          {planOf(
+                            observation.value,
+                            observation.target ?? null,
+                            observation.unit ?? null,
+                          )}
+                        </span>
+                      )}
+                    {snapshotChanges.previous && (
+                      <DeltaChip {...snapshotChanges.previous} short={undefined} />
+                    )}
                   </span>
+                  {observation.series && observation.series.length > 1 && (
+                    <RangeChart
+                      alert={assessment?.status === 'attention'}
+                      series={observation.series}
+                      target={observation.target}
+                      format={(value) => formatValue(value, observation.unit ?? null)}
+                      label={panelName}
+                    />
+                  )}
                   <StatusMark
                     tone={verification(observation) === 'Verified' ? 'ready' : 'unavailable'}
                     label={

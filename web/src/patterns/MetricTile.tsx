@@ -37,6 +37,7 @@ export type MetricTileState =
       value: string
       count?: MetricCount
       change?: MetricChange
+      plan?: string
       spark?: number[]
       note?: ReactNode
     }
@@ -310,6 +311,7 @@ function ReadyTile({
         ) : undefined
       }
     >
+      {state.plan && <p className="metric-tile__plan">{state.plan}</p>}
       {state.note && <p className="metric-tile__why">{state.note}</p>}
       {problem && <Problem problem={problem} />}
       {props.after}

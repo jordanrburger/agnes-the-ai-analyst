@@ -154,6 +154,20 @@ export function changeOf(
   }
 }
 
+export function planOf(
+  value: number,
+  target: number | null,
+  unit: string | null,
+): string | undefined {
+  if (target === null || target === 0) return undefined
+  if (unit === '%') {
+    const gap = value - target
+    if (Math.abs(gap) < 0.05) return 'On target'
+    return `${formatNumber(Math.abs(gap), { digits: 1, fixed: true })} pt ${gap > 0 ? 'over' : 'under'} target`
+  }
+  return `${formatPercent(value / target, { digits: 0, fixed: true })} of target`
+}
+
 export interface TileView {
   state: MetricTileState
   stale: boolean
@@ -195,6 +209,7 @@ export function tileView(result: QueryResult, dataMode?: 'shared' | 'viewer'): T
     series,
   })
   const spark = series ? rows.map(valueOf).filter((v): v is number => v !== null) : undefined
+  const plan = series ? planOf(value, asNumber(current.target), unit) : undefined
   return {
     stale,
     previous,
@@ -206,6 +221,7 @@ export function tileView(result: QueryResult, dataMode?: 'shared' | 'viewer'): T
         format: (n: number) => formatValue(Number.isInteger(value) ? Math.round(n) : n, unit),
       },
       change,
+      plan,
       spark,
       note: asText(current.note) ?? undefined,
     },

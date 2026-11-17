@@ -282,3 +282,21 @@ describe('givesOneNumber', () => {
     expect(tileLabel('kpi_summary', null)).toBe('KPI summary')
   })
 })
+
+describe('Target line on a tile', () => {
+  it('shows only when the latest row of a series carries a target', () => {
+    const rows = (target: number | null) => ({
+      columns: ['period', 'value', 'target'],
+      rows: [
+        ['2026-10', 90, target],
+        ['2026-11', 98, target],
+      ],
+    })
+    const plan = (target: number | null) => {
+      const view = tileView(rows(target) as never)
+      return view.state.kind === 'ready' ? view.state.plan : 'not ready'
+    }
+    expect(plan(100)).toBeDefined()
+    expect(plan(null)).toBeUndefined()
+  })
+})
