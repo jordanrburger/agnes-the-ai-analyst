@@ -309,7 +309,8 @@ underscores); the command line wins.
   behind that a step's arrivals are still due at its end skips them and counts them
   as `scheduler_dropped`. The run row carries a fresh `run_id`; session, trace, tool
   and message ids are drawn from it, so a repeat with the same `--seed` keeps the
-  workload's shape but lands as new sessions (the server keeps an already-stored
+  arrival schedule (and, when nothing is dropped at the cap or by the scheduler,
+  the payload sequence) but lands as new sessions (the server keeps an already-stored
   event key and skips the insert and the projection work, so reused ids would make
   a repeat cheaper than the first run). The exit code is `3` when the run is not a
   measurement (any `4xx` other than `429`, a connect error or connect timeout, no

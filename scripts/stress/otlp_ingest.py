@@ -869,6 +869,7 @@ class LoadRun:
             finally:
                 for signum in (signal.SIGINT, signal.SIGTERM):
                     loop.remove_signal_handler(signum)
+                    signal.signal(signum, signal.SIG_IGN)
                 flusher.cancel()
                 self._recorder.ended_s = self._recorder.elapsed()
                 self._recorder.flush_windows(final=True)
@@ -1482,11 +1483,9 @@ def main(argv: Optional[list[str]] = None) -> int:
     finally:
         signal.signal(signal.SIGTERM, previous_sigterm)
     recorder.open()
+    previous_handlers = {signum: signal.getsignal(signum) for signum in (signal.SIGINT, signal.SIGTERM)}
     try:
         asyncio.run(load.run())
-        previous_handlers = {
-            signum: signal.signal(signum, signal.SIG_IGN) for signum in (signal.SIGINT, signal.SIGTERM)
-        }
         recorder.write(
             {
                 "type": "run",
@@ -1512,10 +1511,10 @@ def main(argv: Optional[list[str]] = None) -> int:
         summaries = print_summary(recorder, steps)
         for row in summaries:
             recorder.write({**row, "interrupted": load.interrupted})
-        for signum, handler in previous_handlers.items():
-            signal.signal(signum, handler)
     finally:
         recorder.close()
+        for signum, handler in previous_handlers.items():
+            signal.signal(signum, handler)
     if load.interrupted:
         print(f"[interrupt] partial run; summaries written to {args.out}", file=sys.stderr)
         return 130
