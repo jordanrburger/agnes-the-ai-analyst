@@ -6,7 +6,14 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
-from src.llm_vertex_labels import INSTANCE_LABEL, MAX_LABELS, WORKLOAD_LABEL
+from src.llm_vertex_labels import (
+    INSTANCE_LABEL,
+    MAX_LABELS,
+    WORKLOAD_LABEL,
+    build_labels,
+    sanitize_label_key,
+    sanitize_label_value,
+)
 
 _PROJECT_ID = re.compile(r"[a-z][a-z0-9-]{4,28}[a-z0-9]")
 _LABEL_KEY = re.compile(r"[a-z][a-z0-9_-]{0,62}")
@@ -87,8 +94,10 @@ class LlmProvisionBody(BaseModel):
         return value
 
 
-class TooManyLabels(ValueError):
-    pass
+class LabelsRefused(ValueError):
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
 
 
 class LlmProvisionResult(BaseModel):
@@ -162,15 +171,27 @@ def _fill_if_unset(
     return outcomes
 
 
-def _check_label_budget(body: LlmProvisionBody, snapshot: dict[str, Any]) -> None:
-    if not body.request_labels:
+def _check_labels(body: LlmProvisionBody, snapshot: dict[str, Any]) -> None:
+    if body.request_labels is None:
         return
-    ai = snapshot.get("ai") if isinstance(snapshot.get("ai"), dict) else {}
-    vertex = ai.get("vertex") if isinstance(ai.get("vertex"), dict) else {}
-    current = vertex.get("request_labels") if isinstance(vertex.get("request_labels"), dict) else {}
-    merged = (set(current) | set(body.request_labels)) - {INSTANCE_LABEL}
-    if len(merged) > _MAX_EXTRA_LABELS:
-        raise TooManyLabels(f"at most {_MAX_EXTRA_LABELS} request labels in total, merged with those already set")
+    node: Any = snapshot
+    for key in ("ai", "vertex", "request_labels"):
+        node = node.get(key) if isinstance(node, dict) else None
+    merged = {**(node if isinstance(node, dict) else {}), **body.request_labels}
+    kept = {sanitize_label_key(key) for key, value in merged.items() if sanitize_label_value(value) is not None}
+    extras = kept - {None, INSTANCE_LABEL, WORKLOAD_LABEL}
+    if len(extras) > _MAX_EXTRA_LABELS:
+        raise LabelsRefused(
+            "too_many_labels",
+            f"at most {_MAX_EXTRA_LABELS} request labels besides agnes_instance, merged with those already set",
+        )
+    sent = build_labels(INSTANCE_LABEL, WORKLOAD_LABEL, merged)
+    conflicts = sorted(key for key, value in body.request_labels.items() if sent.get(key) != value)
+    if conflicts:
+        raise LabelsRefused(
+            "label_conflict",
+            f"labels already set would override {', '.join(conflicts)}; change them in the server config",
+        )
 
 
 def plan(body: LlmProvisionBody) -> tuple[dict[str, dict[str, Any]], dict[str, str]]:
@@ -180,7 +201,7 @@ def plan(body: LlmProvisionBody) -> tuple[dict[str, dict[str, Any]], dict[str, s
     reset_cache()
     snapshot = load_instance_config()
     overlay = load_raw_overlay()
-    _check_label_budget(body, snapshot)
+    _check_labels(body, snapshot)
     sections = sections_for(body)
     outcomes = _fill_if_unset(sections, body, snapshot)
     outcomes["chat_enabled"] = "not_requested"
