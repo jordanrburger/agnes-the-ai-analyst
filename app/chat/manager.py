@@ -7781,6 +7781,7 @@ class ChatManager:
             self._computer_provider is None
             or session.is_co_session
             or getattr(session, "channel_thread_id", None)
+            or is_action_mode_session(session)
             or self._current_runtime() != "docker"
         ):
             return None
