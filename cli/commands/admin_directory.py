@@ -32,6 +32,10 @@ def _fail(resp) -> None:
     raise typer.Exit(1)
 
 
+def _source() -> None:
+    typer.echo("source: server")
+
+
 def _people(count: int) -> str:
     return f"{count} person" if count == 1 else f"{count} people"
 
@@ -261,7 +265,11 @@ def corrections(
     cursor: str | None = typer.Option(None, "--cursor", help="next_cursor of the previous page"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ) -> None:
-    """List the reports people made about a wrong manager, unit, title or name."""
+    """List the reports people made about a wrong manager, unit, title or name.
+
+    Reports live only on the server, so there is no local copy to choose; the output ends with
+    `source: server`.
+    """
     params: dict = {"state": "all" if show_all else "open", "limit": limit}
     if cursor:
         params["cursor"] = cursor
@@ -275,8 +283,10 @@ def corrections(
     if not body["data"]:
         if body["total"] > 0:
             typer.echo("No reports on this page; run again without --cursor.")
+            _source()
             return
         typer.echo("No correction reports yet." if show_all else "No correction reports wait for a decision.")
+        _source()
         return
     shown = len(body["data"])
     typer.echo(f"{body['open_count']} open; {shown} of {body['total']} reports shown on this page")
@@ -293,6 +303,7 @@ def corrections(
     if body["has_more"]:
         typer.echo(f"More reports: add --cursor {body['next_cursor']}")
     typer.echo("Decide with: agnes admin directory decide CORRECTION_ID apply|decline")
+    _source()
 
 
 @admin_directory_app.command("decide")
@@ -314,7 +325,11 @@ def decide(
 
 @admin_directory_app.command("orphans")
 def orphans(as_json: bool = typer.Option(False, "--json", help="Machine-readable output")) -> None:
-    """List agents whose owner was deactivated, with who could take each over."""
+    """List agents whose owner was deactivated, with who could take each over.
+
+    Agents and their owners live only on the server, so there is no local copy to choose; the output ends
+    with `source: server`.
+    """
     resp = api_get(f"{BASE}/orphans")
     if resp.status_code != 200:
         _fail(resp)
@@ -324,6 +339,7 @@ def orphans(as_json: bool = typer.Option(False, "--json", help="Machine-readable
         return
     if not body["data"]:
         typer.echo("Every agent has an active owner.")
+        _source()
         return
     for item in body["data"]:
         agent = item["agent"]
@@ -339,6 +355,7 @@ def orphans(as_json: bool = typer.Option(False, "--json", help="Machine-readable
                 f"  {candidate['role']}: {_who(person)}; transfer with: "
                 f"agnes admin agents transfer {agent['id']} --to {person['email']}"
             )
+    _source()
 
 
 admin_directory_app.add_typer(admin_directory_sync_app, name="sync")

@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from src.directory.names import display_name
-from src.directory.units import placed_units
+from src.directory.units import placed_unit, placed_units, unit_branches
 from src.people.status import not_reported_by_email, status_fields
 from src.repositories import RequiresPostgresBackend, directory_repo, users_repo
 from src.user_identity import normalize_email
@@ -130,11 +130,21 @@ def _units_reaching(leaf: str) -> list[str]:
     return sorted(reaching)
 
 
+def _placements(attributes: dict[str, dict[str, Any]], skip: frozenset[str]) -> dict[str, list[str] | None]:
+    if not skip:
+        return placed_units(attributes)
+    visible = (
+        a.get("unit_path") for e, a in directory_repo().attributes_by_email().items() if normalize_email(e) not in skip
+    )
+    branches = unit_branches(visible)
+    return {email: placed_unit(attrs, branches)[0] for email, attrs in attributes.items()}
+
+
 def _branches(leaf: str, skip: frozenset[str]) -> dict[tuple[str, ...], list[_Row]]:
     found = directory_repo().attributes_for_unit(leaf, _units_reaching(leaf))
     attributes = {e: a for e, a in found.items() if normalize_email(e) not in skip}
     branches: dict[tuple[str, ...], list[_Row]] = {}
-    for email, path in placed_units(attributes).items():
+    for email, path in _placements(attributes, skip).items():
         if not path:
             continue
         for index, part in enumerate(path):
