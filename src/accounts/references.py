@@ -130,6 +130,7 @@ _ACCOUNT_REFS: tuple[Ref, ...] = (
     *_moves("setup_tokens", "user_id"),
     *_moves("client_identities", "user_id", "assigned_by"),
     _handler("client_identities", "value", "client_identity_emails"),
+    *_keeps("client_identities", "email", IDENTITY_CACHE, "hint_user_email", "hint_agnes_user"),
     *_moves("client_sessions", "owner_user_id"),
     *_moves("client_session_projections", "owner_user_id"),
     *_moves("private_client_sessions", "user_id"),

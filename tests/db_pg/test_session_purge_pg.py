@@ -546,10 +546,17 @@ def test_purging_a_user_leaves_nothing_of_theirs_and_everything_of_others(store,
         )
 
     from src.session_telemetry.ownership import ClientIdentity
+    from src.repositories.client_sessions_pg import IdentityHint
 
     with client_sessions_repo().engine.begin() as conn:
         alice_identity, _ = client_sessions_repo().upsert_identity_in(
             conn, ClientIdentity("email", "alice@example.com"), NOW
+        )
+        hinted_identity, _ = client_sessions_repo().upsert_identity_in(
+            conn,
+            ClientIdentity("account", "acct-a"),
+            NOW,
+            hint=IdentityHint("alice@example.com", "alice@example.com", NOW),
         )
 
     agents_repo().record_scope_snapshot(
@@ -613,6 +620,8 @@ def test_purging_a_user_leaves_nothing_of_theirs_and_everything_of_others(store,
     assert client_sessions_repo().find("claude_code", "cc-tel-1") is None
     assert client_sessions_repo().find("claude_code", "cc-tel-9") is not None
     assert client_sessions_repo().get_identity(alice_identity) is None
+    hinted = client_sessions_repo().get_identity(hinted_identity)
+    assert (hinted["hint_user_email"], hinted["hint_agnes_user"], hinted["hint_seen_at"]) == (None, None, None)
     assert not (store / OWNER).exists()
     assert not legacy.exists()
     assert others.exists()

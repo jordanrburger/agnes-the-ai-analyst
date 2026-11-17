@@ -10,26 +10,22 @@ from typing import Any
 import sqlalchemy as sa
 
 from src.artifacts import text_edit
+from src.artifacts.edit_ops import (
+    MAX_OPS,
+    MAX_SPAN_CHARS,
+    MAX_TEXT_CHARS,
+    SUPPORTED_OPS,
+    accepted,
+    error_extra,
+    example,
+)
 from src.artifacts.errors import ArtifactError, BaseNotHead, Finalized, InvalidState, NotFound, StorageFailed
 from src.artifacts.text_edit import Planned, Replacement
 from src.artifacts.text_scan import SEPARATOR
 
 SWITCH = "artifact_content_and_design_separation"
 PREFIX = "txt:"
-SUPPORTED_OPS = (
-    "replace_text",
-    "set_text",
-    "insert_block",
-    "delete_block",
-    "set_block",
-    "set_data",
-    "put_data",
-    "patch_part",
-)
-MAX_OPS = 50
-MAX_TEXT_CHARS = 10_000
 MAX_KEY_CHARS = 200
-MAX_SPAN_CHARS = 64
 MAX_OUTLINE_LIMIT = 500
 NOTICE = (
     "Only the selected text changed; markup, styles and scripts are unchanged. How the page looks has not been checked."
@@ -81,8 +77,9 @@ def _op(index: int, item: Any) -> dict[str, Any]:
         raise ArtifactError(
             "unsupported_op",
             422,
-            f"Operation {index + 1} is not a supported operation",
-            hint="send one of the supported operations",
+            f"Operation {index + 1} is not a supported operation; send one of {', '.join(SUPPORTED_OPS)}, "
+            f"for example {example('replace_text')}",
+            hint="every operation is an object whose op field names one of the supported operations",
             extra={"operation": index, "supported_ops": list(SUPPORTED_OPS)},
         )
     if item["op"] != "replace_text":
@@ -93,10 +90,15 @@ def _op(index: int, item: Any) -> dict[str, Any]:
     unknown = sorted(set(item) - {"op", "old", "span", "new"})
     if unknown:
         raise _invalid(
-            f"Operation {index + 1} has fields replace_text does not take: {', '.join(unknown)}", operation=index
+            f"Operation {index + 1} has fields replace_text does not take: {', '.join(unknown)}. "
+            f"{accepted('replace_text')}, for example {example('replace_text')}",
+            **error_extra(index, "replace_text"),
         )
     if not isinstance(new, str) or (old is None) == (span is None):
-        raise _invalid(f"Operation {index + 1} needs new and exactly one of old or span", operation=index)
+        raise _invalid(
+            f"Operation {index + 1} needs new and exactly one of old or span, for example {example('replace_text')}",
+            **error_extra(index, "replace_text"),
+        )
     if old is not None and (not isinstance(old, str) or not old):
         raise _invalid(f"Operation {index + 1} has an empty or non-text old", operation=index)
     if span is not None and (not isinstance(span, str) or not 1 <= len(span) <= MAX_SPAN_CHARS):
@@ -192,6 +194,37 @@ def _refuse_final(artifact: dict) -> None:
         raise Finalized("this artifact is final: it cannot be edited", hint="set status back to draft to reopen it")
 
 
+def render_step(artifact_id: str, version: int) -> str:
+    return (
+        f"Check it with artifact_render (CLI: agnes render {artifact_id} --version {version}) "
+        "and report its outcome and every error it lists."
+    )
+
+
+def _count(number: int, word: str) -> str:
+    return f"{number} {word}" if number == 1 else f"{number} {word}s"
+
+
+def receipt_summary(receipt: dict[str, Any]) -> str:
+    source = receipt.get("from_version")
+    head = f"v{receipt['version']}" + (f" from v{source}" if source is not None else "")
+    facts = [_count(int(receipt["text_changes"]), "text change")]
+    if receipt.get("kind") == "composed":
+        for label in ("design", "behaviour", "structure"):
+            facts.append(f"{label} {'unchanged' if receipt.get(f'{label}_unchanged') else 'changed'}")
+        changed = receipt.get("data_changed") or []
+        facts.append(f"data changed: {', '.join(changed)}" if changed else "data unchanged")
+    else:
+        facts.append("markup unchanged" if receipt.get("markup_unchanged") else "markup changed")
+        companion = (receipt.get("parts") or {}).get("companion") or {}
+        if companion.get("state") == "patched":
+            facts.append("Markdown companion patched")
+    tail = "; the look was not checked"
+    if receipt.get("pinned_head") is not None:
+        tail += f"; readers still see v{receipt['pinned_head']}"
+    return f"{head}: {', '.join(facts)}{tail}."
+
+
 def _sha(value: str | None) -> str | None:
     return None if value is None else hashlib.sha256(value.encode("utf-8")).hexdigest()
 
@@ -282,7 +315,7 @@ class ArtifactEditor:
             self.artifacts.charge_export(artifact_id, self.artifacts._actor_key(actor), once_per=f"v{version}:outline")
             return composed.outline(artifact_id, version, loaded, row.get("html_sha256"), cursor, limit)
         document, _ = self._load(row)
-        result = text_edit.outline(document, cursor, limit)
+        result = text_edit.outline(document, cursor, limit, version=version)
         self.artifacts.charge_export(artifact_id, self.artifacts._actor_key(actor), once_per=f"v{version}:outline")
         return {"artifact_id": artifact_id, "version": version, "kind": "html", **result}
 
@@ -300,7 +333,7 @@ class ArtifactEditor:
             "parts": details.get("parts") or {},
             "markup_unchanged": bool(details.get("markup_unchanged")),
             "text_changes": int(record["replacements"]),
-            "notice": NOTICE,
+            "notice": f"{NOTICE} {render_step(artifact_id, published)}",
         }
         if details.get("kind") == "composed":
             from src.artifacts.composed_edit import NOTICE as COMPOSED_NOTICE
@@ -314,8 +347,9 @@ class ArtifactEditor:
                 taken=details.get("taken"),
                 against_base=details.get("against_base"),
                 warnings=list(details.get("warnings") or []),
-                notice=COMPOSED_NOTICE,
+                notice=f"{COMPOSED_NOTICE} {render_step(artifact_id, published)}",
             )
+        receipt["summary"] = receipt_summary(receipt)
         return {
             "artifact_id": artifact_id,
             "published_version": published,

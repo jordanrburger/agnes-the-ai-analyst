@@ -7439,6 +7439,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/telemetry/identities/{identity_id}/claims": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["identity_claims_view_api_admin_telemetry_identities__identity_id__claims_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/telemetry/ingest": {
         parameters: {
             query?: never;
@@ -29672,6 +29688,9 @@ export interface components {
             assigned_at: string | null;
             assigned_by: string | null;
             first_seen_at: string;
+            hint_agnes_user?: string | null;
+            hint_seen_at?: string | null;
+            hint_user_email?: string | null;
             id: string;
             kind: string;
             last_seen_at: string;
@@ -31346,6 +31365,9 @@ export interface components {
             assigned_at: string | null;
             assigned_by: string | null;
             first_seen_at: string;
+            hint_agnes_user?: string | null;
+            hint_seen_at?: string | null;
+            hint_user_email?: string | null;
             id: string;
             kind: string;
             last_seen_at: string;
@@ -31785,7 +31807,9 @@ export interface components {
             chars: number;
             dataset?: string | null;
             depth: number;
+            duplicates: number;
             id: string;
+            occurrence: number;
             parent?: string | null;
             tag: string;
             text: string;
@@ -34514,6 +34538,7 @@ export interface components {
             parts: components["schemas"]["EditParts"] | components["schemas"]["ComposedEditParts"];
             pinned_head?: number | null;
             structure_unchanged?: boolean | null;
+            summary: string;
             taken?: {
                 [key: string]: number;
             } | null;
@@ -34526,11 +34551,50 @@ export interface components {
             from_version?: number | null;
             idempotency_key: string;
             note?: string | null;
-            ops: {
-                [key: string]: unknown;
-            }[];
+            ops: ({
+                new: string;
+                old: string;
+                op: "replace_text";
+                span?: null;
+            } | {
+                new: string;
+                old?: null;
+                op: "replace_text";
+                span: string;
+            } | {
+                block_id: string;
+                op: "set_text";
+                text: string;
+            } | {
+                after?: string | null;
+                before?: string | null;
+                html: string;
+                op: "insert_block";
+            } | {
+                block_id: string;
+                op: "delete_block";
+            } | {
+                block_id: string;
+                html: string;
+                op: "set_block";
+            } | {
+                dataset: string;
+                json_pointer: string;
+                op: "set_data";
+                value: unknown;
+            } | {
+                dataset: string;
+                json: unknown;
+                op: "put_data";
+            } | {
+                new: string;
+                old: string;
+                op: "patch_part";
+                part: "design" | "behaviour";
+            })[];
             take?: {
-                [key: string]: number;
+                behaviour?: number;
+                design?: number;
             } | null;
         };
         EditResult: {
@@ -36670,6 +36734,25 @@ export interface components {
                 [key: string]: string;
             };
             sql: string;
+        };
+        IdentityClaimBatch: {
+            agnes_users: string[];
+            no_email: boolean;
+            os_types: string[];
+            received_at: string;
+            records: number;
+            service_names: string[];
+            signal: string;
+            user_emails: string[];
+        };
+        IdentityClaimsResponse: {
+            batches: components["schemas"]["IdentityClaimBatch"][];
+            id: string;
+            kind: string;
+            last_seen_at: string;
+            past_retention: boolean;
+            retention_days: number;
+            value: string;
         };
         IdentityCounts: {
             total: number;
@@ -40801,8 +40884,15 @@ export interface components {
             sha256: string;
         };
         OutlineSpan: {
+            after?: string | null;
+            before?: string | null;
             chars: number;
+            duplicates: number;
+            heading?: string | null;
             id: string;
+            index: number;
+            occurrence: number;
+            path: string;
             text: string;
             truncated: boolean;
         };
@@ -45037,6 +45127,8 @@ export interface components {
             distinct_tools?: number | null;
             ended_at?: string | null;
             identity?: string | null;
+            identity_id?: string | null;
+            identity_kind?: string | null;
             input_tokens?: number | null;
             match?: string | null;
             match_role?: string | null;
@@ -47671,6 +47763,8 @@ export interface components {
             counts: components["schemas"]["TranscriptCounts"];
             events: (components["schemas"]["TranscriptTextEvent"] | components["schemas"]["TranscriptToolUseEvent"] | components["schemas"]["TranscriptToolResultEvent"])[];
             freshness?: components["schemas"]["TranscriptFreshness"] | null;
+            identity_id?: string | null;
+            identity_kind?: string | null;
             session_file: string;
             session_meta: components["schemas"]["TranscriptSessionMeta"];
             summary: components["schemas"]["TranscriptSummary"];
@@ -47945,6 +48039,8 @@ export interface components {
             visitors: number;
         };
         UnassignedIdentity: {
+            hint_agnes_user?: string | null;
+            hint_user_email?: string | null;
             id: string;
             kind: string;
             last_seen_at: string;
@@ -69523,6 +69619,7 @@ export interface operations {
                 tag?: string | null;
                 review?: string | null;
                 rating?: string | null;
+                identity_id?: string | null;
                 anchor?: string;
                 sort?: string;
                 limit?: number;
@@ -74719,6 +74816,51 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    identity_claims_view_api_admin_telemetry_identities__identity_id__claims_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                identity_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdentityClaimsResponse"];
+                };
             };
             401: {
                 headers: {

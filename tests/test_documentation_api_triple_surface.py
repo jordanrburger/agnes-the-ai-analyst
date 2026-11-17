@@ -242,6 +242,10 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/admin/telemetry/health": ("admin telemetry health", "admin_telemetry_health"),
     "/api/me/telemetry": ("telemetry status", "telemetry_status"),
     "/api/admin/telemetry/identities/{identity_id}": ("admin telemetry assign", "admin_telemetry_identity_assign"),
+    "/api/admin/telemetry/identities/{identity_id}/claims": (
+        "admin telemetry claims",
+        "admin_telemetry_identity_claims",
+    ),
     # Cross-domain, cross-source completeness (F4.1) — deliberately a
     # DIFFERENT path from the Keboola-only report above, which it aggregates
     # rather than replaces. The tag/untag mutations are in the cohort, not

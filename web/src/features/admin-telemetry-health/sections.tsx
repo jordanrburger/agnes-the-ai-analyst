@@ -290,6 +290,17 @@ const PERSON_COLUMNS: Column<RequiredPerson>[] = [
 const IDENTITY_COLUMNS: Column<UnassignedIdentity>[] = [
   { id: 'kind', header: 'Kind', cell: (row) => row.kind },
   { id: 'value', header: 'Identity', cell: (row) => row.value },
+  {
+    id: 'hint',
+    header: 'Identity hint',
+    cell: (row) =>
+      [
+        row.hint_user_email && `user.email ${row.hint_user_email}`,
+        row.hint_agnes_user && `agnes.user ${row.hint_agnes_user}`,
+      ]
+        .filter(Boolean)
+        .join(', ') || '—',
+  },
   { id: 'sessions', header: 'Sessions in the period', cell: (row) => formatNumber(row.sessions) },
   { id: 'seen', header: 'Last seen', cell: (row) => <Timestamp value={row.last_seen_at} /> },
 ]
@@ -403,7 +414,11 @@ function WithoutAccountBlock({ report }: { report: TelemetryHealth }) {
       />
       {nobody.identities.length > 0 && (
         <IndexBody<UnassignedIdentity>
-          columns={IDENTITY_COLUMNS}
+          columns={
+            nobody.identities.some((row) => row.hint_user_email || row.hint_agnes_user)
+              ? IDENTITY_COLUMNS
+              : IDENTITY_COLUMNS.filter((column) => column.id !== 'hint')
+          }
           rows={nobody.identities}
           rowKey={(row) => row.id}
           state="ready"
