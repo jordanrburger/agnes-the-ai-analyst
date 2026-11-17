@@ -24,6 +24,7 @@ from app.auth.access import require_admin
 from app.auth.token_scopes import directory_import_scope, require_directory_import_scope
 from app.cursor import decode_key_cursor, encode_key_cursor, raise_invalid_cursor
 from src.audit_helpers import client_kind_from_user, log_safe
+from src.directory.import_plan import matches_terms
 from src.directory.import_parse import ImportParseError, ParsedImport, parse_csv, parse_json_rows, validate_columns
 from src.directory.import_service import effective_columns, plan_import, plan_removal, plan_revert, saved_columns
 from src.repositories import directory_imports_repo
@@ -146,7 +147,8 @@ class ImportPlanRequest(BaseModel):
         description="`replace`: the rows are everyone the source holds. `upsert`: add or update these people, keep the rest. `delete`: remove the people these rows name from this source only.",
     )
     generated_at: datetime | None = Field(
-        default=None, description="When the source produced the rows; the time of the request when left out."
+        default=None,
+        description="When the source produced the rows, read as UTC when it has no offset; the time of the request when left out.",
     )
     rows: list[dict[str, Any]] | None = Field(default=None, max_length=100_000)
     csv: str | None = Field(default=None, description="The CSV text; the header is matched case-insensitively.")
@@ -233,14 +235,17 @@ def _summary(record: dict[str, Any]) -> ImportSummary:
 
 
 def _page(
-    record: dict[str, Any], kind: str | None, limit: int, offset: int
+    record: dict[str, Any], kind: str | None, limit: int, offset: int, query: str | None = None
 ) -> tuple[list[ImportChange], bool, str | None]:
     items = [
         c
         for c in record.get("changes", [])
-        if kind is None
-        or c["kind"] == kind
-        or (kind == "without_account" and c["kind"] != "removed" and not c["has_account"])
+        if (
+            kind is None
+            or c["kind"] == kind
+            or (kind == "without_account" and c["kind"] != "removed" and not c["has_account"])
+        )
+        and matches_terms(c["email"], query)
     ]
     page = items[offset : offset + limit]
     more = offset + limit < len(items)
@@ -252,10 +257,16 @@ def _page(
 
 
 def plan_out(
-    record: dict[str, Any], *, with_changes: bool = True, kind: str | None = None, limit: int = _PAGE, offset: int = 0
+    record: dict[str, Any],
+    *,
+    with_changes: bool = True,
+    kind: str | None = None,
+    limit: int = _PAGE,
+    offset: int = 0,
+    query: str | None = None,
 ) -> ImportPlanOut:
     summary = record["summary"]
-    changes, more, cursor = _page(record, kind, limit, offset) if with_changes else ([], False, None)
+    changes, more, cursor = _page(record, kind, limit, offset, query) if with_changes else ([], False, None)
     return ImportPlanOut(
         plan_id=record["id"],
         source=record["source"],
@@ -330,6 +341,7 @@ def _apply(
         )
     except DirectoryImportError as exc:
         if exc.code == "import_guard_not_accepted":
+            repo.mark_refused(import_id)
             before = repo.get(import_id, with_changes=False)
             if before is not None:
                 _audit_refuse(user, before, exc.detail.get("guards", []))
@@ -378,6 +390,11 @@ def list_imports(
     source: SourceName = Path(description="Name of the imported source."),
     limit: int = Query(default=20, ge=1, le=50),
     cursor: str | None = Query(default=None, description="`next_cursor` of the previous page."),
+    q: str | None = Query(
+        default=None,
+        max_length=200,
+        description="Only imports whose mode, channel, status or creation date contain every word; case and accents are ignored.",
+    ),
     user: dict = Depends(require_admin),
     _gate: None = Depends(require_directory),
 ) -> ImportHistory:
@@ -386,7 +403,7 @@ def list_imports(
         after = decode_key_cursor(cursor, parts=2)
     except ValueError:
         raise_invalid_cursor()
-    items, has_more = directory_imports_repo().history(source, limit, after)
+    items, has_more = directory_imports_repo().history(source, limit, after, q)
     log_safe(
         user_id=user.get("id"), action="directory.import_history_read", resource=RESOURCE, params={"source": source}
     )
@@ -440,6 +457,11 @@ def get_import(
     ),
     limit: int = Query(default=_PAGE, ge=1, le=500),
     cursor: str | None = Query(default=None, description="`changes_cursor` of the previous page."),
+    q: str | None = Query(
+        default=None,
+        max_length=200,
+        description="Only the people whose email contains every word; case and accents are ignored.",
+    ),
     user: dict = Depends(require_admin),
     _gate: None = Depends(require_directory),
 ) -> ImportPlanOut:
@@ -455,7 +477,7 @@ def get_import(
         resource=RESOURCE,
         params={"source": source, "plan_id": import_id},
     )
-    return plan_out(record, kind=kind, limit=limit, offset=offset)
+    return plan_out(record, kind=kind, limit=limit, offset=offset, query=q)
 
 
 @router.post("/sources/{source}/imports/{import_id}/apply", response_model=ImportPlanOut)
@@ -506,6 +528,15 @@ def _header(source: str) -> dict[str, Any]:
     return found.model_dump()
 
 
+def _notices_out(summary: dict[str, Any], *, counts_only: bool) -> list[ImportNotice]:
+    return [
+        ImportNotice(
+            **{**n, "detail": {k: v for k, v in n.get("detail", {}).items() if k != "emails"}} if counts_only else n
+        )
+        for n in summary.get("notices", [])
+    ]
+
+
 def run_shorthand(
     body: DirectoryImport,
     source: str,
@@ -554,7 +585,7 @@ def run_shorthand(
             would_remove_emails=shown_removed,
             would_remove_truncated=removed_cut or (counts_only and summary["removed"] > 0),
             guards=[ImportGuard(**g) for g in record["guards"]],
-            notices=[ImportNotice(**n) for n in summary.get("notices", [])],
+            notices=_notices_out(summary, counts_only=counts_only),
         )
     pending = [g for g in record["guards"] if g["code"] not in set(body.accept)]
     if pending:
