@@ -1032,6 +1032,24 @@ auto-allowed: with no one able to approve the exit the agent would be
 trapped in a mode it could never leave, and auto-allowing the exit would be
 the very hole this closes.
 
+**A denial with a change.** An `approval_decision` frame with `decision:
+"deny"` may carry `change`, what the person wants instead (up to 4 000
+characters; the WebSocket keeps it only with the `quick_choices` rollout on).
+The gate puts it in the deny reason the agent reads: for a plan the agent
+revises the plan, for any other call the agent is told the call was not
+performed and to change it the way the person asked. Both harnesses pass it
+through the same gate, so on `copilot` the change reaches the model through
+the pre-tool hook's deny reason (and through the `bash` tool's denied result),
+as it does through the PreToolUse hook on `claude-code`. A model reads a tool
+result as untrusted, so without more it took the person's words for an
+injection and refused to retry, on both harnesses. The system prompt therefore
+says (`runner._DENIAL_PROMPT`, appended on `claude-code` and part of the
+Copilot system message) that a denial naming what the user asked for instead
+carries the person's own words from the card, and the workspace CLAUDE.md's
+"if it is declined, stop" rule makes the same exception. In the web chat the
+plan card's **Change the plan** box and, with `quick_choices` on, the
+**Something else** box under an ordinary approval card send it.
+
 The gate is armed on every surface. Whether a given request can be
 answered is decided per request, at the manager's fan-out, from the
 sinks attached at that moment — the web WebSocket's `GapReplayGate` is

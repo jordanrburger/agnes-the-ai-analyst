@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.chat import runner
-from app.chat.copilot_runtime import CopilotBridge, canonical_tool
+from app.chat.copilot_runtime import CopilotBridge, _control, canonical_tool
 from app.chat.runner import ApprovalGate, QuestionGate, TurnStopSignal
 
 
@@ -937,8 +937,19 @@ async def test_copilot_mcp_gate_normalizes_and_refuses_unknown(tmp_path):
     request = frames[-1]
     assert request["type"] == "approval_request"
     assert request["tool_use_id"] == "write-1"
-    gate.resolve(request["request_id"], "deny")
-    assert (await pending)["permissionDecision"] == "deny"
+    assert _control(
+        {
+            "type": "approval_decision",
+            "request_id": request["request_id"],
+            "decision": "deny",
+            "change": "use the 2025 table instead",
+        },
+        gate,
+        None,
+    )
+    denied = await pending
+    assert denied["permissionDecision"] == "deny"
+    assert "use the 2025 table instead" in denied["permissionDecisionReason"]
     over_budget = await bridge.pre_tool({"toolName": "tool_search_tool", "toolArgs": {"pattern": "query"}}, {})
     assert over_budget["permissionDecision"] == "deny"
     assert frames[-1]["type"] == "confirmation_required"
