@@ -35258,12 +35258,14 @@ export interface components {
             updated_at?: string | null;
         };
         DirectoryRowIn: {
-            email: string;
+            email?: string | null;
             manager_email?: string | null;
             name?: string | null;
             title?: string | null;
             unit?: string | null;
             unit_path?: string[] | null;
+        } & {
+            [key: string]: unknown;
         };
         DirectorySource: {
             columns?: {
@@ -57888,6 +57890,7 @@ export interface operations {
             query?: {
                 limit?: number;
                 cursor?: string | null;
+                q?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -57983,6 +57986,7 @@ export interface operations {
                 kind?: ("added" | "changed" | "removed" | "without_account") | null;
                 limit?: number;
                 cursor?: string | null;
+                q?: string | null;
             };
             header?: {
                 authorization?: string | null;
