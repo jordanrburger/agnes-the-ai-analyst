@@ -419,7 +419,6 @@ _CONTRACTS: tuple[ActionContract, ...] = (
         output_schema=_RECIPIENTS_RESULT,
         source_label="agnes_table",
         requires_person_approval=True,
-        switch="workflow_data_reads",
     ),
     ActionContract(
         name="agnes.search_collection",

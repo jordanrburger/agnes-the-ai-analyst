@@ -16,7 +16,8 @@ from src.workflows.actions.common import (
     rendered_input,
     validate_input,
 )
-from src.workflows.actions.data_reads import activation_pins, require_data_reads
+from src.workflows.actions.common import require_switch
+from src.workflows.actions.data_reads import activation_pins
 from src.workflows.actions.errors import ActionBlocked, ActionRefused
 from src.workflows.engine.executors import AttemptRef, EffectPlan, SendResult, StepContext
 
@@ -146,7 +147,7 @@ def _snapshot(ctx: StepContext, content: Mapping[str, Any], tables: list[str]) -
 
 class AgnesRecipients:
     def plan(self, ctx: StepContext) -> EffectPlan:
-        require_data_reads()
+        require_switch()
         contract = contract_for(ctx)
         content = validate_input(
             contract,
