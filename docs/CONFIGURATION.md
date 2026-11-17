@@ -366,6 +366,7 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Store the git access token of a private-repository semantic source in the vault, on the source or with `agnes admin semantic source set-secret`, instead of naming a server environment variable. Off: only `config.token_env` gives a source a credential. See [`feature-flags.md`](feature-flags.md) | — | `features.semantic_source_vault_token_enabled` | `false` | `app.instance_config.get_semantic_source_vault_token_enabled()` |
 | Ask before a dialog or side panel with typed input is dismissed (Escape, a click outside, its close button) or the browser tab closes. Off: they close at once. See [`feature-flags.md`](feature-flags.md) | — | `features.unsaved_changes_guard` | `false` | `get_unsaved_changes_guard_enabled()` |
 | Confirm an action whose success the page declares (`meta.success` on a mutation) with a short success message. Off: no message, as before. See [`feature-flags.md`](feature-flags.md) | — | `features.mutation_success_toast` | `false` | `get_mutation_success_toast_enabled()` |
+| Tell a browser tab left open across an upgrade that a new version is live, with Reload. Off: the tab keeps the version it loaded. See [`feature-flags.md`](feature-flags.md) | — | `features.new_version_notice` | `false` | `get_new_version_notice_enabled()` |
 | Show an app's state in Admin → Apps with the shared status marks; a running app stays unmarked. Off: the coloured state badges. See [`feature-flags.md`](feature-flags.md) | — | `features.admin_apps_status_marks` | `false` | `get_admin_apps_status_marks_enabled()` |
 | Show each waiting proposal's check result on Brain › Learned and offer Approve there only on verified ones; Review stops leading with Approve on failed or unchecked proposals. Off: one-click Approve on every waiting proposal. See [`feature-flags.md`](feature-flags.md) | — | `features.learned_check_results` | `false` | `get_learned_check_results_enabled()` |
 | Let people edit their watch channels: Edit on My watches, and a new receiver URL for a URL channel through the API, CLI and MCP (the channel keeps its id, watches and signing secret). Off: no Edit, and a new URL answers `409 watch_channel_edit_disabled`. See [`feature-flags.md`](feature-flags.md) | — | `features.watch_channel_edit` | `false` | `get_watch_channel_edit_enabled()` |
@@ -413,7 +414,7 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Vertex GCP project for chat (required when `chat.llm.provider: vertex`; pinned server-side by the broker) | — | `chat.llm.vertex.project_id` | unset | `load_chat_config()` |
 | Vertex region for chat (`global` or a specific region; required when `chat.llm.provider: vertex`) | — | `chat.llm.vertex.region` | unset | `load_chat_config()` |
 | Chat LLM gateway address (required when `chat.llm.provider: gateway`): the Anthropic-compatible base URL before `/v1/messages`, its host on `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`; its key is the vault row `chat/llm_gateway/api_key` (`agnes admin ai-key set --chat-gateway`), never part of the configuration. Read on every call | — | `chat.llm.gateway.base_url` | unset | `app/chat/llm_gateway.py::resolve()` |
-| Vertex model for the chat CLI's background work (reading a web page it fetched and the like), e.g. `claude-haiku-4-5@20251001`; blank keeps the CLI's default `claude-sonnet-4-5@20250929`, which answers 404 in a project that has not enabled it. Read when a chat session starts; editable in `/admin/server-config` | — | `chat.vertex_background_model` | blank | `vertex_background_model()` |
+| Vertex model for the chat CLI's background work (reading a web page it fetched and the like), e.g. `claude-haiku-5-5`; blank keeps the CLI's default `claude-sonnet-4-5@20250929`, which answers 404 in a project that has not enabled it. Read when a chat session starts; editable in `/admin/server-config` | — | `chat.vertex_background_model` | blank | `vertex_background_model()` |
 | Allowed login email domains | — | `auth.allowed_domain` | `[]` | `get_allowed_domains()` |
 | Full auth block | — | `auth` | `{}` | `get_auth_config()` |
 | SSRF allowlist — hostnames exempt from the private/reserved-network guard on **all** admin URLs routed through the shared validator (marketplace + initial-workspace clone URLs, Keboola `stack_url`, server-config URL fields), not just clone URLs; use for an internal git host on a private network (e.g. on-prem GitHub Enterprise). List or comma-string. Empty = guard fail-closed. | `AGNES_SSRF_ALLOWED_HOSTS` | `security.ssrf_allowed_hosts` | `""` (fail-closed) | `get_ssrf_allowed_hosts()` |
@@ -674,6 +675,8 @@ and `agent_scope_snapshots` is pruned while the `agents` rows are not.
 | Tables, comma-separated, whose rows the daily quick check does not load; also list any table that references one of them through a foreign key, or the check fails on a healthy dump | `backup.quick_check_skip_table_data` | `corpus_chunks` | read by the host script on every run |
 | Session transcript retention (days since last activity, `0` = keep forever) — uploaded Claude Code sessions and exported chat transcripts, each removed with the rows derived from it; see `docs/observability.md` | `retention.session_transcripts_days` | `0` | `get_session_transcripts_retention_days()` |
 
+**Composed artifact limits.** `artifacts.limits.max_composed_part_bytes` (64 KiB to 100 MiB, default 5 MiB) caps one part of a composed artifact version (its design, behaviour, content or one dataset) and `artifacts.limits.max_composed_total_bytes` (1 MiB to 100 MiB, default 30 MiB) all its parts together; both are editable in Server config and read on every publish, and the compiled page is still held to `max_html_bytes`.
+
 **Artifact size limit and a reverse proxy.** `artifacts.limits.max_html_bytes` (Server config, 1 MiB to 100 MiB, default 30 MiB) is read on every request. A request to `/api/artifacts*` or `/api/mcp*` carries serialized bytes, with JSON escaping and the envelope, so a reverse proxy in front of Agnes needs a request body limit above up to 6 x the value + 1 MiB (the bundled Caddyfile sets none). Agnes refuses a larger body with `413` before parsing it (a chunked body is read until a chunk takes it over the cap); that check bounds request body bytes, not process memory, and it reads the setting separately from the publish check, so a save in between can let one request see the old value at one step. A publish near the limit needs several times its size in memory while it is built, indexed and stored; the artifact code review sends a bounded excerpt to the model but scans the whole page, and an agent reading a page in 200,000-character chunks loads the whole page on every chunk (measured: about 1.5 GB peak server memory for a 29 MB page and 2.2 GB for a 50 MB page while one reader reads it to the end), so size memory for it before raising the limit. Asset uploads and working copies have their own caps.
 
 ### Conversation corpus export (push sink)
@@ -729,6 +732,30 @@ key is read on each call, so an admin changes it without a restart, on
 | `computers.idle_stop_minutes` | `60` | Minutes without activity before a running machine is stopped. |
 | `computers.terminate_idle_days` | `0` | Days stopped before a machine is deleted; `0` never deletes. |
 | `computers.runner_url` | `http://computers-runner:8791` | Address of the computers runner sidecar. |
+
+### Render service
+
+Headless-browser renders of artifact versions and URLs (`POST /api/render-jobs`,
+MCP `artifact_render`, CLI `agnes render`), behind the
+`artifact_content_and_design_separation` switch. Every key is read on each
+call, on `/admin/server-config` (Integrations → Artifacts) or in
+`instance.yaml`; reader: `app.render.settings.settings()`. Renders run in the
+apps-runner sidecar (compose profile `apps`), from the Agnes image itself,
+which carries Chromium; URL renders follow `chat.docker_egress_mode` and
+`chat.docker_egress_allow_hosts`. See
+[`architecture.md` → Render service](architecture.md#render-service).
+
+| `instance.yaml` key | Default | Meaning |
+|---|---|---|
+| `render.max_concurrent` | `2` | Renders running at once (1 to 16); the rest wait in the queue. |
+| `render.max_queued` | `10` | Renders that may wait (1 to 200); one more answers `429 render_queue_full`. |
+| `render.max_per_caller` | `2` | Renders one caller may have queued or running (`429 render_caller_busy`). |
+| `render.timeout_seconds` | `60` | Hard limit for one render, browser start included (10 to 110). |
+| `render.retention_minutes` | `60` | How long results and screenshots stay readable to their caller. |
+| `render.browser_memory_mb` | `1024` | Memory limit of one browser container, in MiB (256 to 8192). |
+| `render.browser_cpus` | `1.0` | CPUs of one browser container (0.25 to 8). |
+| `render.browser_pids` | `512` | Process limit of one browser container (64 to 4096). |
+| `render.browser_tmp_mb` | `256` | In-memory temporary space of one browser container, in MiB (64 to 4096). |
 
 ### AI model routing
 
@@ -972,6 +999,7 @@ share are privacy floors: a setting can make them stricter, never looser. See
 | Apply an upstream-approved note without a person | `corporate_memory_v2.trust_upstream_approval` | `false` | `get_memory_config()` |
 | Under `approval_policy: auto`, settle proposals whose checks show no gain | `corporate_memory_v2.settle_unproven` | `false` | `get_memory_config()` |
 | Flag memory checks that may give their answer away, let a reliable neighbouring-item check fail a proposal only by the margin, hold proposals whose only evidence was withdrawn | `corporate_memory_v2.check_fair_scoring` | `false` | `get_memory_config()` |
+| Keep the captured lessons when an unchanged conversation is read again at the same signals prompt | `corporate_memory_v2.keep_unchanged_capture` | `false` | `get_memory_config()` |
 
 Off by default. Setting `enabled: true` has session analysis record what
 users teach or correct, where the written-down description of the data is
@@ -1438,7 +1466,7 @@ When the `mcp_edge_identity` switch is on (see [`feature-flags.md`](feature-flag
 | Issuer | `mcp_edge_identity.issuer` | empty (feature inert) | same |
 | Audience | `mcp_edge_identity.audience` | empty (feature inert) | same |
 | Allowed email domains | `mcp_edge_identity.allowed_email_domains` | none (feature inert) | same |
-| Tool allowlist | `mcp_edge_identity.tool_allowlist` | none (no tool served) | same |
+| Tool allowlist | `mcp_edge_identity.tool_allowlist` | none (every tool the account may use; no tool with `features.mcp_edge_full_tools` off) | same |
 
 ### Chat message length
 

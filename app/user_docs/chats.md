@@ -203,6 +203,14 @@ to such a host is refused too. If a refusal stands in the way of something
 you need, say what you want to achieve rather than which command to run;
 there is usually another route.
 
+### When {{ brand }} asks you a question
+
+When {{ brand }} needs a decision from you, it can ask up to four questions in
+one card. Pick an option for each, or several where the question allows it,
+or type your own answer. If you skip the questions, {{ brand }} carries on
+with its best judgment. If nobody answers for a long time, it stops and waits
+for your reply.
+
 ### When {{ brand }} asks for permission
 
 Foreground commands have an execution time limit. If a command exceeds it,
@@ -396,11 +404,15 @@ While an answer is being written, the send button is **Stop**, and you send
 your next message once the answer is done. When your administrator has turned
 on answering follow-up messages together, you can send while {{ brand }} is
 answering: with text in the box, Enter sends it, and with the box empty the
-button still stops the answer. A message you send mid-answer stops that answer
-at the next safe point, never in the middle of a step that is running. The
-unfinished answer disappears, and {{ brand }} answers your earlier and your new
-message together in one reply. Several messages sent during one answer are
-answered together too. This works in the web chat only.
+button still stops the answer. A message you send mid-answer shows as
+**Waiting** until {{ brand }} takes it at the next safe point, never in the
+middle of a step that is running. The unfinished answer then disappears, and
+{{ brand }} answers your earlier and your new message together in one reply.
+Several messages sent during one answer are answered together too. When they
+are separate tasks, the reply answers each in its own part. This works in the
+web chat, in conversations with agents too. Stop still stops the answer. In a
+chat shared with other people, only your own messages join your answer; a
+message someone else sends waits for its own turn and is answered as them.
 
 ### If you send messages very quickly
 

@@ -29,6 +29,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
+from app.services.connection_popularity import source_catalog_entry
 from src import mcp_catalog
 
 logger = logging.getLogger(__name__)
@@ -128,6 +129,7 @@ class SharePreviewItem(BaseModel):
     catalog_slug: str | None = None
     #: Whether a logo file ships for ``catalog_slug``.
     has_icon: bool = False
+    display_name: str | None = None
 
 
 class AreaCounts(BaseModel):
@@ -715,6 +717,7 @@ def build_share_preview(
         change: bool | None = None
         own_today: bool | None = None
         catalog_slug: str | None = None
+        service_name: str | None = None
         table_names: list[str] | None = None
         table_count: int | None = None
         if item_type == "data_package":
@@ -722,8 +725,10 @@ def build_share_preview(
             if tables is not None:
                 table_names, table_count = tables
         if item_type == "connection":
-            match = mcp_catalog.match_catalog_entry((lk.sources.get(item_id) or {}).get("url"))
+            source = lk.sources.get(item_id) or {}
+            match = source_catalog_entry(source)
             catalog_slug = match["slug"] if match else None
+            service_name = mcp_catalog.source_display_name({**source, "id": item_id}, match)
             tools = tools_by_source.get(item_id, [])
             reads = sum(1 for t in tools if not t.get("mutating"))
             writes = len(tools) - reads
@@ -759,6 +764,7 @@ def build_share_preview(
                 else None,
                 "catalog_slug": catalog_slug,
                 "has_icon": bool(catalog_slug) and (_CATALOG_ICON_DIR / f"{catalog_slug}.svg").is_file(),
+                "display_name": service_name,
             }
         )
 

@@ -6,8 +6,8 @@ import sqlalchemy as sa
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-_HEAD = "0566_directory_names"
-_BASE = "0559_issue_connector_filing"
+_HEAD = "0579_directory_names"
+_BASE = "0572_client_identity_hints"
 
 
 def _cfg(db_url: str):

@@ -91,6 +91,8 @@ class ChatPageData(BaseModel):
     stream_block_sealing: bool
     merge_follow_ups: bool
     quick_choices: bool
+    approval_ask_again: bool
+    question_offers: bool = False
 
 
 class PersonalAgentPageData(BaseModel):
@@ -102,6 +104,7 @@ class HomePageData(BaseModel):
     artifacts: bool
     agents: bool
     guided_add: bool
+    monitored_indicators: bool = False
 
 
 class NotSharedReason(BaseModel):
@@ -198,6 +201,8 @@ def chat_page_data(request: Request, user: dict = Depends(get_current_user)):
         "stream_block_sealing": bool(switch_value("chat_stream_block_sealing")),
         "merge_follow_ups": bool(switch_value("chat_merge_follow_ups")),
         "quick_choices": bool(switch_value("quick_choices")),
+        "approval_ask_again": bool(switch_value("approval_ask_again")),
+        "question_offers": bool(switch_value("corporate_memory_v2") and switch_value("memory_question_offers")),
     }
 
 

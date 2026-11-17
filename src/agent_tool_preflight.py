@@ -7,7 +7,7 @@ from typing import Any, Callable, Literal
 
 from pydantic import BaseModel
 
-from src.request_memo import memoized
+from src.request_memo import ensure_request_memo, memoized
 
 logger = logging.getLogger(__name__)
 
@@ -673,13 +673,14 @@ def run_start_toolset(
         return None
     try:
         owner_id = str(agent.get("owner_user_id") or "")
-        toolset = resolve_agent_toolset(
-            agent,
-            evaluated_user_id=person,
-            surface=surface,
-            viewer="owner" if person == owner_id else "person",
-        )
-        fallback = tools_unavailable_to_caller(agent, person) if toolset.check == "not_supported" else None
+        with ensure_request_memo():
+            toolset = resolve_agent_toolset(
+                agent,
+                evaluated_user_id=person,
+                surface=surface,
+                viewer="owner" if person == owner_id else "person",
+            )
+            fallback = tools_unavailable_to_caller(agent, person) if toolset.check == "not_supported" else None
         return snapshot_from_toolset(toolset, fallback)
     except Exception:
         logger.warning("run-start tool snapshot failed for agent %s", agent.get("id"), exc_info=True)

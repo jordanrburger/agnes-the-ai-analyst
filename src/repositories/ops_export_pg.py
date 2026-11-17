@@ -57,7 +57,7 @@ _GRAPH_SEARCH_DAILY = (
     "percentile_disc(0.95) WITHIN GROUP (ORDER BY (a.params->>'result_count')::int) AS results_p95, "
     f"count(DISTINCT a.user_id) FILTER (WHERE u.kind = '{HUMAN_KIND}') AS distinct_users "
     "FROM audit_log a LEFT JOIN users u ON u.id = a.user_id "
-    "WHERE a.timestamp >= :since AND a.action = 'graph.search' AND a.result = 'success' "
+    "WHERE a.timestamp >= :since AND a.action = 'graph.search' AND (a.result IS NULL OR a.result = 'success') "
     "AND a.params->>'result_count' ~ '^[0-9]{1,9}$' GROUP BY 1, 2 ORDER BY 1, 2"
 )
 
