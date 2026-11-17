@@ -465,6 +465,7 @@ export function ViewerPage<T>({
               onPanelChange(null)
             }}
           >
+            {panelResize.handle(`Resize ${active.label}`)}
             <SidePanel
               docked
               open
@@ -493,7 +494,6 @@ export function ViewerPage<T>({
             >
               {active.body}
             </SidePanel>
-            {panelResize.handle(`Resize ${active.label}`)}
           </aside>
         )}
       </div>

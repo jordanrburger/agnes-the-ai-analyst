@@ -141,6 +141,12 @@ body:has(.view-as-banner) .viewer-page {
   outline: none;
 }
 
+.viewer-page__resize:focus-visible::after {
+  left: 3px;
+  width: 3px;
+  box-shadow: var(--ds-focus-halo);
+}
+
 :root[data-viewer-resizing] {
   cursor: col-resize;
   user-select: none;
