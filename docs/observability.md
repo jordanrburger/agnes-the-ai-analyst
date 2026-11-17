@@ -1071,20 +1071,29 @@ labels on or changing a value needs no restart. The broker drops a header of
 that name sent by a sandbox whether or not the switch is on, so a label always
 comes from the instance.
 
+Before several instances share one Vertex project, give each an explicit
+`product_events.instance_slug` (or `ai.vertex.request_labels.agnes_instance`):
+the host fallback is sanitised, so two hosts that differ only in `.` versus
+`-` would share one label.
+
 Google allows each label key at most 1,000 distinct values over the billing
 account's lifetime, which is why no label carries a user, session, agent or
 turn id; those stay in `llm_calls`. Provisioned Throughput and batch
 predictions ignore labels.
 
-Calls that stay unlabelled: the OpenAI-compatible Vertex endpoint
+Calls that stay unlabelled: Gemini token counting (`count_tokens`, which
+Google does not bill and whose config pydantic-ai builds without labels), the
+OpenAI-compatible Vertex endpoint
 (`.../endpoints/openapi`, used for non-Claude chat models on a named Vertex
 provider through `app/api/broker_openai.py`), for which Google documents no
 label support, and anything not on Vertex.
 
 `tests/test_llm_vertex_labels.py` refuses, outside the labelled call sites,
-a reference to or import of `AnthropicVertex` / `AsyncAnthropicVertex` (an
-alias included), a Vertex URL helper, a string literal holding a Vertex API
-host, and a `vertexai=True` client; a new Claude client is built with
+per enclosing function, a reference to or import of `AnthropicVertex` /
+`AsyncAnthropicVertex` (an alias or a `getattr` by name included), a Vertex
+URL helper, a string literal holding a Vertex API host, and a
+`vertexai=True` client. It is a syntactic ratchet: a host assembled from
+fragments at runtime is outside it; a new Claude client is built with
 `connectors.llm.vertex_provider.create_vertex_client` or
 `create_async_vertex_client`, whose HTTP client sets the header on every
 request.

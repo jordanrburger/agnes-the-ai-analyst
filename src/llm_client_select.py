@@ -36,7 +36,11 @@ def build_messages_client(
 
         region = vertex_region_for_model(model, credentials.vertex[1])
         vertex_client = create_vertex_client(
-            project_id=credentials.vertex[0], region=region, timeout=timeout, max_retries=max_retries
+            project_id=credentials.vertex[0],
+            region=region,
+            timeout=timeout,
+            max_retries=max_retries,
+            pin_multi_region=False,
         )
         return vertex_client, to_vertex_model_id(model)
     if credentials.auth_token:

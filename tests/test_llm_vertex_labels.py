@@ -15,17 +15,76 @@ GOOGLE_API_DOMAIN = "googleapis.com"
 VERTEX_URL_LITERAL = "Vertex URL literal"
 VERTEX_GENAI = "genai.Client(vertexai=True)"
 
-ALLOWED: dict[tuple[str, str], str] = {
-    ("connectors/llm/vertex_provider.py", "AnthropicVertex"): "the shared factory attaches the label hook",
-    ("connectors/llm/vertex_provider.py", "AsyncAnthropicVertex"): "the shared factory attaches the label hook",
-    ("connectors/llm/vertex_provider.py", "vertex_api_base"): "definition and the factory's multi-region base URL",
-    ("connectors/llm/vertex_provider.py", VERTEX_URL_LITERAL): "vertex_api_base builds the hosts",
-    ("connectors/llm/runtime.py", VERTEX_GENAI): "Gemini on Vertex runs as VertexLabelledGoogleModel",
-    ("app/api/broker_vertex.py", "vertex_api_base"): "defines vertex_upstream_base",
-    ("app/api/broker_vertex.py", "vertex_upstream_base"): "definition",
-    ("app/api/broker.py", "vertex_upstream_base"): "the broker sets X-Vertex-AI-Labels on its Vertex forward",
-    ("app/chat/copilot_providers.py", "vertex_api_base"): "OpenAI-wire Vertex endpoint, listed as unlabelled",
+MODULE = "<module>"
+
+ALLOWED: dict[tuple[str, str, str], str] = {
+    ("connectors/llm/vertex_provider.py", "create_vertex_client", "AnthropicVertex"): "labelled HTTP client",
+    ("connectors/llm/vertex_provider.py", "create_async_vertex_client", "AsyncAnthropicVertex"): "labelled HTTP client",
+    ("connectors/llm/vertex_provider.py", MODULE, "vertex_api_base"): "definition",
+    ("connectors/llm/vertex_provider.py", "vertex_api_base", VERTEX_URL_LITERAL): "the one place hosts are built",
+    ("connectors/llm/vertex_provider.py", "_vertex_client_kwargs", "vertex_api_base"): "multi-region base URL",
+    ("connectors/llm/runtime.py", "_build_vertex", VERTEX_GENAI): "Gemini on Vertex runs as VertexLabelledGoogleModel",
+    ("app/api/broker_vertex.py", MODULE, "vertex_api_base"): "import",
+    ("app/api/broker_vertex.py", MODULE, "vertex_upstream_base"): "definition",
+    ("app/api/broker_vertex.py", "vertex_upstream_base", "vertex_api_base"): "delegates to the shared host builder",
+    ("app/api/broker.py", MODULE, "vertex_upstream_base"): "import",
+    ("app/api/broker.py", "_anthropic_forward", "vertex_upstream_base"): "the forward sets X-Vertex-AI-Labels",
+    ("app/chat/copilot_providers.py", "_endpoint", "vertex_api_base"): "OpenAI-wire Vertex endpoint, unlabelled",
+    ("src/personal_agent/model_client.py", "call_messages", "AnthropicVertex"): "type-name check, builds nothing",
+    ("src/workflows/watcher.py", "_call_model", "AnthropicVertex"): "type-name check, builds nothing",
 }
+
+
+class _VertexSites(ast.NodeVisitor):
+    def __init__(self, docstrings: set[int]) -> None:
+        self.docstrings = docstrings
+        self.scope = [MODULE]
+        self.found: set[tuple[str, str]] = set()
+
+    def _add(self, site: str) -> None:
+        self.found.add((self.scope[-1], site))
+
+    def _visit_function(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
+        if node.name in RAW_VERTEX_URLS:
+            self._add(node.name)
+        self.scope.append(node.name)
+        self.generic_visit(node)
+        self.scope.pop()
+
+    visit_FunctionDef = _visit_function
+    visit_AsyncFunctionDef = _visit_function
+
+    def visit_Attribute(self, node: ast.Attribute) -> None:
+        if node.attr in CLIENT_CONSTRUCTORS | RAW_VERTEX_URLS:
+            self._add(node.attr)
+        self.generic_visit(node)
+
+    def visit_Name(self, node: ast.Name) -> None:
+        if node.id in CLIENT_CONSTRUCTORS | RAW_VERTEX_URLS:
+            self._add(node.id)
+
+    def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
+        for alias in node.names:
+            if alias.name in CLIENT_CONSTRUCTORS | RAW_VERTEX_URLS:
+                self._add(alias.name)
+
+    def visit_Constant(self, node: ast.Constant) -> None:
+        if not isinstance(node.value, str) or id(node) in self.docstrings:
+            return
+        if node.value in CLIENT_CONSTRUCTORS:
+            self._add(node.value)
+        elif node.value == "vertexai":
+            self._add(VERTEX_GENAI)
+        elif VERTEX_HOST in node.value and GOOGLE_API_DOMAIN in node.value:
+            self._add(VERTEX_URL_LITERAL)
+
+    def visit_Call(self, node: ast.Call) -> None:
+        if any(
+            kw.arg == "vertexai" and isinstance(kw.value, ast.Constant) and kw.value.value is True
+            for kw in node.keywords
+        ):
+            self._add(VERTEX_GENAI)
+        self.generic_visit(node)
 
 
 def _docstring_nodes(tree: ast.AST) -> set[int]:
@@ -39,43 +98,21 @@ def _docstring_nodes(tree: ast.AST) -> set[int]:
     }
 
 
-def _vertex_sites(path: Path) -> set[str]:
+def _vertex_sites(path: Path) -> set[tuple[str, str]]:
     tree = ast.parse(path.read_text(encoding="utf-8"))
-    docstrings = _docstring_nodes(tree)
-    found: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Attribute) and node.attr in CLIENT_CONSTRUCTORS | RAW_VERTEX_URLS:
-            found.add(node.attr)
-        elif isinstance(node, ast.Name) and node.id in CLIENT_CONSTRUCTORS | RAW_VERTEX_URLS:
-            found.add(node.id)
-        elif isinstance(node, (ast.Import, ast.ImportFrom)):
-            found.update(alias.name for alias in node.names if alias.name in CLIENT_CONSTRUCTORS | RAW_VERTEX_URLS)
-        elif isinstance(node, ast.FunctionDef) and node.name in RAW_VERTEX_URLS:
-            found.add(node.name)
-        elif (
-            isinstance(node, ast.Constant)
-            and isinstance(node.value, str)
-            and id(node) not in docstrings
-            and VERTEX_HOST in node.value
-            and GOOGLE_API_DOMAIN in node.value
-        ):
-            found.add(VERTEX_URL_LITERAL)
-        elif isinstance(node, ast.Call) and any(
-            kw.arg == "vertexai" and isinstance(kw.value, ast.Constant) and kw.value.value is True
-            for kw in node.keywords
-        ):
-            found.add(VERTEX_GENAI)
-    return found
+    visitor = _VertexSites(_docstring_nodes(tree))
+    visitor.visit(tree)
+    return visitor.found
 
 
 def test_every_vertex_client_is_built_where_labels_are_attached():
     unexpected = sorted(
-        f"{rel}: {site}"
+        f"{rel}: {function}: {site}"
         for root in SCAN_ROOTS
         for path in (REPO_ROOT / root).rglob("*.py")
         for rel in [path.relative_to(REPO_ROOT).as_posix()]
-        for site in _vertex_sites(path)
-        if (rel, site) not in ALLOWED
+        for function, site in _vertex_sites(path)
+        if (rel, function, site) not in ALLOWED
     )
     assert not unexpected, (
         "A Vertex client or URL outside the labelled call sites; build Claude clients with "
@@ -88,7 +125,7 @@ def test_labels_are_cleaned_to_what_vertex_accepts():
     labels = build_labels(
         "Agnes.Example.COM",
         "chat",
-        {"Cost Center": "Data/Eng", "9team": "x", "empty": "  ", "k" * 80: "v" * 80, "agnes_workload": "spoof"},
+        {"Cost Center": "Data/Eng", "9team": "x", "empty": "  ", "k" * 80: "v" * 80, "agnes_workload": "spoof", "Agnes_Workload ": "spoof"},
     )
     assert labels == {
         "agnes_instance": "agnes-example-com",
@@ -98,4 +135,5 @@ def test_labels_are_cleaned_to_what_vertex_accepts():
     }
     decoded = json.loads(base64.b64decode(encode_header(labels)[HEADER]))
     assert decoded == labels
+    assert build_labels(None, "chat", {"agnes_workload": "x"}) == {"agnes_workload": "chat"}
     assert encode_header(build_labels("", None, {"9bad": "x"})) == {}

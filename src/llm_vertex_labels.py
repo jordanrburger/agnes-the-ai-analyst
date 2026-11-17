@@ -31,18 +31,23 @@ def sanitize_label_value(raw: object) -> str | None:
 
 
 def build_labels(instance: object, workload: object, extra: object) -> dict[str, str]:
-    wanted: dict[str, object] = {INSTANCE_LABEL: instance}
-    if isinstance(extra, Mapping):
-        wanted.update({str(key): value for key, value in sorted(extra.items(), key=lambda item: str(item[0]))})
-    wanted[WORKLOAD_LABEL] = workload
     labels: dict[str, str] = {}
-    for raw_key, raw_value in wanted.items():
+    instance_value = sanitize_label_value(instance)
+    if instance_value is not None:
+        labels[INSTANCE_LABEL] = instance_value
+    extras = sorted(extra.items(), key=lambda item: str(item[0])) if isinstance(extra, Mapping) else []
+    for raw_key, raw_value in extras:
         key = sanitize_label_key(raw_key)
-        value = sanitize_label_value(raw_value)
-        if key is None or value is None:
-            labels.pop(key or "", None)
+        if key is None or key == WORKLOAD_LABEL:
             continue
-        labels[key] = value
+        value = sanitize_label_value(raw_value)
+        if value is None:
+            labels.pop(key, None)
+        else:
+            labels[key] = value
+    workload_value = sanitize_label_value(workload)
+    if workload_value is not None:
+        labels[WORKLOAD_LABEL] = workload_value
     fixed = [key for key in (INSTANCE_LABEL, WORKLOAD_LABEL) if key in labels]
     rest = [key for key in labels if key not in (INSTANCE_LABEL, WORKLOAD_LABEL)]
     return {key: labels[key] for key in (fixed + rest)[:MAX_LABELS]}
@@ -61,7 +66,12 @@ def _instance_name() -> str | None:
     from app.instance_config import get_public_url, get_value
 
     configured = str(get_value("product_events", "instance_slug", default="") or "").strip()
-    return configured or urlparse(get_public_url()).hostname or None
+    if configured:
+        return configured
+    try:
+        return urlparse(get_public_url()).hostname or None
+    except ValueError:
+        return None
 
 
 def request_labels(workload: str | None = None) -> dict[str, str]:
