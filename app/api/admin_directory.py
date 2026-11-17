@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from app.api.directory import require_directory
 from app.auth.access import require_admin
@@ -27,9 +27,11 @@ _ROW_FIELDS = ("unit", "unit_path", "manager_email", "title", "name")
 
 
 class DirectoryRowIn(BaseModel):
-    """One person as a source has them. `unit_path` lists the units from the top of the company down to the person's own unit; `unit` alone names just that unit. A key you leave out of a row means the source says nothing about that field; a key sent as `null` or empty means the source says the field is empty."""
+    """One person as a source has them. `unit_path` lists the units from the top of the company down to the person's own unit; `unit` alone names just that unit. A key you leave out of a row means the source says nothing about that field; a key sent as `null` or empty means the source says the field is empty. Other keys, such as `department` or a header you map with `columns`, are kept and read by the same column mapping as a CSV file."""
 
-    email: str = Field(min_length=1, max_length=320)
+    model_config = ConfigDict(extra="allow")
+
+    email: str | None = Field(default=None, min_length=1, max_length=320)
     unit: str | None = Field(default=None, max_length=200)
     unit_path: list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]] | None = (
         Field(default=None, max_length=16)
@@ -47,7 +49,8 @@ class DirectoryImport(BaseModel):
     """Every person one source knows. In the default mode `replace` it replaces what an earlier import from the same source stored."""
 
     generated_at: datetime | None = Field(
-        default=None, description="When the source produced the rows; the time of the request when left out."
+        default=None,
+        description="When the source produced the rows, read as UTC when it has no offset; the time of the request when left out.",
     )
     rows: list[DirectoryRowIn] | None = Field(
         default=None, max_length=_MAX_ROWS, description="The rows. Send `rows` or `csv`, not both."
@@ -56,7 +59,8 @@ class DirectoryImport(BaseModel):
         default=None, description="The text of a CSV file with a header row, read on the server like `rows`."
     )
     columns: dict[str, str | None] | None = Field(
-        default=None, description="Map from a CSV header to a field, or to `null` to leave the column out; the source's saved map when left out."
+        default=None,
+        description="Map from a CSV header to a field, or to `null` to leave the column out; the source's saved map when left out.",
     )
     unit_path_separator: str | None = Field(
         default=None, max_length=8, description="Splits a `unit_path` cell of the CSV into levels; `/` when left out."
@@ -94,7 +98,8 @@ class DirectorySource(BaseModel):
     )
     version: int = Field(default=0, description="How many times the source was imported.")
     columns: dict[str, str | None] | None = Field(
-        default=None, description="The saved map from a file header to a field (`null`: left out), used when an upload names none."
+        default=None,
+        description="The saved map from a file header to a field (`null`: left out), used when an upload names none.",
     )
     stale_after_hours: int | None = Field(
         default=None, description="Hours after the last import when the source counts as stale; `null` means never."

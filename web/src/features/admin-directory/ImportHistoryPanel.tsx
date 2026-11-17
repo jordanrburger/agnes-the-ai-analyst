@@ -1,6 +1,15 @@
 import { Alert, Button } from '@keboola/design'
-import { useQuery } from '@tanstack/react-query'
-import { FactList, SidePanel, StateView, Timestamp, type Fact } from '../../patterns'
+import { useInfiniteQuery } from '@tanstack/react-query'
+import { useState } from 'react'
+import {
+  DebouncedSearchInput,
+  FactList,
+  QUICK_FILTER_THRESHOLD,
+  SidePanel,
+  StateView,
+  Timestamp,
+  type Fact,
+} from '../../patterns'
 import { ADMIN_DIRECTORY_KEY, importHistory, type ImportHistoryItem } from './api'
 import { laterApplied, type RevertTarget } from './revertTarget'
 
@@ -31,11 +40,14 @@ export function ImportHistoryPanel({
   onClose: () => void
   onRevert: (target: RevertTarget) => void
 }) {
-  const history = useQuery({
-    queryKey: [...ADMIN_DIRECTORY_KEY, 'history', source],
-    queryFn: () => importHistory(source),
+  const [q, setQ] = useState('')
+  const history = useInfiniteQuery({
+    queryKey: [...ADMIN_DIRECTORY_KEY, 'history', source, q],
+    queryFn: ({ pageParam }) => importHistory(source, { cursor: pageParam, q }),
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => (last.has_more ? (last.next_cursor ?? null) : null),
   })
-  const items = history.data?.data ?? []
+  const items = history.data?.pages.flatMap((page) => page.data) ?? []
   const facts: Fact[] = items.map((item, index) => ({
     label: STATUS[item.status],
     key: item.plan_id,
@@ -64,11 +76,31 @@ export function ImportHistoryPanel({
       title={`History of ${source}`}
       subtitle="The last 20 applied imports. Revert shows what changes before anything is written."
     >
+      {(items.length > QUICK_FILTER_THRESHOLD || history.hasNextPage || q !== '') && (
+        <DebouncedSearchInput
+          q={q}
+          label="Search the imports"
+          placeholder="Search by mode, channel, status or date"
+          onCommit={setQ}
+        />
+      )}
       {history.isPending && <StateView state="loading" message="Loading the history…" />}
       {history.isError && <Alert variant="error">The history did not load.</Alert>}
-      {history.isSuccess && items.length === 0 && <p>No imports of {source} yet.</p>}
+      {history.isSuccess && items.length === 0 && (
+        <p>{q ? 'No import matches.' : `No imports of ${source} yet.`}</p>
+      )}
       {facts.length > 0 && (
         <FactList layout="properties" wrapLabels label={`Imports of ${source}`} facts={facts} />
+      )}
+      {history.hasNextPage && (
+        <Button
+          type="button"
+          variant="secondary"
+          isLoading={history.isFetchingNextPage}
+          onClick={() => void history.fetchNextPage()}
+        >
+          Load more
+        </Button>
       )}
     </SidePanel>
   )
