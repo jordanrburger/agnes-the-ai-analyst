@@ -289,7 +289,8 @@ underscores); the command line wins.
   assumed (the median mirrored against p90), and the knot just below p99 is fitted
   so the mean matches the measured one. Records per batch follow the size
   (`--bytes-per-record`, capped at `--max-records` 512, the OpenTelemetry batch
-  processor's default), so a large body is many records rather than padding. `--gzip` is off by default, as the
+  processor's default, plus the `interaction` spans that close finished turns in a
+  traces batch), so a large body is many records rather than padding. `--gzip` is off by default, as the
   exporter compresses only with `OTEL_EXPORTER_OTLP_COMPRESSION=gzip`.
 - **Output.** JSONL: one `window` row per `--window-seconds` (attempts, batches,
   status counts, `503` reasons from the body, `Retry-After` values, latency
@@ -297,7 +298,10 @@ underscores); the command line wins.
   rate; an attempt counts in the window it was sent in, its answer in the window it
   arrived in; empty windows are written too, windows after the last step are
   `phase: drain`, and the last window carries its real length), then a `run` row and
-  one `step_summary` row per step; the same per-step table is printed. Window
+  one `step_summary` row per step; the same per-step table is printed. A step
+  summary counts the batches that arrived in that step, wherever their attempts and
+  answers landed in time, so a retry or a slow answer that crosses into the next
+  step stays with its batch's step while the window rows place it by time. Window
   latencies are exact; step latencies come from 1 % log buckets, so a step
   percentile is the bucket's upper bound, at most 1 % above the true value, except
   that anything under 0.01 ms reports as 0.01 ms (`latency_ms.exact` says which).
@@ -308,9 +312,10 @@ underscores); the command line wins.
   workload's shape but lands as new sessions (the server keeps an already-stored
   event key and skips the insert and the projection work, so reused ids would make
   a repeat cheaper than the first run). The exit code is `3` when the run is not a
-  measurement (any `4xx` other than `429`, a connect or TLS error, no HTTP answer at
-  all, or a client-side error such as a bad token); read timeouts stay `timeout`
-  and are a saturation result, not exit `3`. Otherwise it is `2` when a step's share
+  measurement (any `4xx` other than `429`, a connect error or connect timeout, no
+  HTTP answer at all, which includes a run that sent nothing or whose every attempt
+  timed out, or a client-side error such as a bad token); otherwise read timeouts
+  stay `timeout` and are a saturation result. Otherwise it is `2` when a step's share
   of `429`/`503` answers exceeds `--max-refused-share`. Ctrl-C (or SIGTERM) stops new arrivals, cancels open
   requests and counts their batches as `interrupted`, writes the remaining windows,
   then the run and step-summary rows with `interrupted: true`, and exits `130`.

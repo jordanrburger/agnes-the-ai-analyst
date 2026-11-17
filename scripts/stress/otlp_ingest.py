@@ -119,13 +119,14 @@ class SizeModel:
 
 def parse_quantiles(text: str, flag: str) -> tuple[tuple[float, int], ...]:
     try:
-        knots = tuple((float(u), int(v)) for u, v in (part.split(":") for part in str(text).split(",") if part.strip()))
+        knots = tuple((float(u), int(v)) for u, v in (part.split(":") for part in str(text).split(",")))
     except ValueError:
         raise SystemExit(f"{flag} must be comma-separated quantile:bytes pairs, e.g. 0:1000,0.5:7000,1:400000")
     us = [u for u, _ in knots]
     sizes = [v for _, v in knots]
     if (
         len(knots) < 2
+        or not all(math.isfinite(u) for u in us)
         or us[0] != 0.0
         or us[-1] != 1.0
         or any(b <= a for a, b in zip(us, us[1:]))
@@ -713,8 +714,13 @@ class Recorder:
         return self._windows[index]
 
     def change_in_flight(self, delta: int) -> None:
-        self.window()
+        window = self.window()
         self.in_flight += delta
+        window.in_flight_max = max(window.in_flight_max, self.in_flight)
+        step = self.step_at(self.elapsed())
+        if step is not None:
+            step_tally = self.step(step.index)
+            step_tally.in_flight_max = max(step_tally.in_flight_max, self.in_flight)
 
     def step(self, index: int) -> Tally:
         return self.step_tallies[index]
@@ -815,6 +821,7 @@ class LoadRun:
         self._recorder = recorder
         self._rng = random.Random(args.seed)
         self._payloads = PayloadFactory(args, random.Random(self._rng.getrandbits(64)), random.Random(run_id))
+        self._retry_rng = random.Random(self._rng.getrandbits(64))
         self._tasks: set[asyncio.Task] = set()
         self._next_user = 0
         self._client: Optional[httpx.AsyncClient] = None
@@ -840,6 +847,7 @@ class LoadRun:
             limits=limits,
             timeout=self._args.request_timeout,
             follow_redirects=False,
+            trust_env=False,
             headers={"User-Agent": self._args.user_agent},
         ) as client:
             self._client = client
@@ -899,6 +907,9 @@ class LoadRun:
                     await asyncio.sleep(0)
                 if self._stop.is_set():
                     return
+                if time.monotonic() >= step_end:
+                    self._drop_overdue(step, due, step_end)
+                    break
                 self._arrive(step, due)
                 due += self._gap(step.rate_per_minute)
             remaining = step_end - time.monotonic()
@@ -1004,7 +1015,7 @@ class LoadRun:
             if attempt >= args.max_attempts:
                 self._lose(batch, f"{status_label}_attempts_exhausted")
                 return
-            jittered = backoff * (1.0 + self._rng.uniform(-args.backoff_jitter, args.backoff_jitter))
+            jittered = backoff * (1.0 + self._retry_rng.uniform(-args.backoff_jitter, args.backoff_jitter))
             wait = max(jittered, _retry_after_seconds(retry_after) or 0.0)
             if time.monotonic() + wait >= deadline:
                 self._lose(batch, f"{status_label}_budget_exhausted")
@@ -1030,6 +1041,7 @@ class LoadRun:
             self.connect_errors += 1
             return "connect_error", None, None
         except httpx.ConnectTimeout:
+            self.connect_errors += 1
             return "connect_timeout", None, None
         except (TimeoutError, httpx.TimeoutException):
             return "timeout", None, None
@@ -1429,6 +1441,10 @@ def parse_args(argv: Optional[list[str]]) -> argparse.Namespace:
     return args
 
 
+def _raise_keyboard_interrupt(signum: int, frame: Any) -> None:
+    raise KeyboardInterrupt
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     args = parse_args(argv)
     host = check_target(args)
@@ -1446,11 +1462,14 @@ def main(argv: Optional[list[str]] = None) -> int:
         f"{total:g}s total; starting in {SAFETY_PAUSE_SECONDS:g}s — Ctrl-C to stop",
         file=sys.stderr,
     )
+    previous_sigterm = signal.signal(signal.SIGTERM, _raise_keyboard_interrupt)
     try:
         time.sleep(SAFETY_PAUSE_SECONDS)
     except KeyboardInterrupt:
         print("[interrupt] stopped before the first request", file=sys.stderr)
         return 130
+    finally:
+        signal.signal(signal.SIGTERM, previous_sigterm)
     recorder.open()
     load = LoadRun(args, users, steps, recorder, run_id)
     try:
@@ -1494,8 +1513,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         }
     )
     answered = sum(n for step in steps for status, n in recorder.step(step.index).statuses.items() if status.isdigit())
-    attempted = sum(recorder.step(step.index).attempts_sent for step in steps)
-    unreachable = attempted > 0 and answered == 0
+    unreachable = answered == 0
     if load.client_errors or load.connect_errors or rejected or unreachable:
         print(
             f"[fail] the run is not a measurement: {load.client_errors} client error(s), "
