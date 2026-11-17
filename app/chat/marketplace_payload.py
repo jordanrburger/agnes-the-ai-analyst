@@ -189,7 +189,7 @@ def plugin_mcp_server_name(plugin: str, server: str) -> str:
 def plugin_mcp_servers(tree: Path) -> dict[str, dict]:
     try:
         manifest = json.loads((tree / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except Exception:
         return {}
     entries = manifest.get("plugins") if isinstance(manifest, dict) else None
     servers: dict[str, dict] = {}
@@ -198,9 +198,17 @@ def plugin_mcp_servers(tree: Path) -> dict[str, dict]:
         if root is None:
             continue
         plugin = {"manifest_name": entry["name"]}
-        for server, config in _plugin_mcp_entries(root, plugin):
+        try:
+            declared = _plugin_mcp_entries(root, plugin)
+        except Exception:
+            logger.warning("marketplace payload: unreadable MCP servers in plugin %s", entry["name"])
+            continue
+        for server, config in declared:
             name = plugin_mcp_server_name(entry["name"], server)
-            session_config = _session_mcp_config(config, root)
+            try:
+                session_config = _session_mcp_config(config, root)
+            except Exception:
+                session_config = None
             if name in servers or session_config is None:
                 logger.warning(
                     "marketplace payload: not starting MCP server %r of plugin %s — %s",
@@ -251,6 +259,8 @@ def _session_mcp_config(config: object, root: Path) -> dict | None:
     if not isinstance(expanded, dict):
         return None
     kind = expanded.get("type", "stdio")
+    if not isinstance(kind, str):
+        return None
     if kind == "stdio":
         command, args, env = expanded.get("command"), expanded.get("args", []), expanded.get("env", {})
         if not isinstance(command, str) or not command or not _is_string_list(args) or not _is_string_map(env):

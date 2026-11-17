@@ -1021,6 +1021,47 @@ async def test_copilot_mcp_gate_normalizes_and_refuses_unknown(tmp_path):
 
 
 @pytest.mark.anyio
+async def test_copilot_mcp_gate_pairs_overlapping_server_names_by_execution(tmp_path):
+    frames = []
+    gate = ApprovalGate(frames.append, tmp_path / "absent", enabled=True, timeout_seconds=2)
+    bridge = CopilotBridge(frames.append, tmp_path, gate, None, TurnStopSignal(), 4)
+    bridge.mcp_servers = frozenset({"plugin_p_db", "plugin_p_db-admin"})
+    bridge.begin("t", "claude-opus-5-5", "high")
+
+    def start(call_id, server, tool):
+        bridge.observe(
+            {
+                "type": "tool.execution_start",
+                "data": {
+                    "toolCallId": call_id,
+                    "toolName": "plugin_p_db-admin-stats",
+                    "mcpServerName": server,
+                    "mcpToolName": tool,
+                    "arguments": {"q": 1},
+                },
+            }
+        )
+
+    start("db-1", "plugin_p_db", "admin-stats")
+    frames.clear()
+    pending = asyncio.create_task(bridge.pre_tool({"toolName": "plugin_p_db-admin-stats", "toolArgs": {"q": 1}}, {}))
+    while not frames:
+        await asyncio.sleep(0)
+    assert frames[-1]["type"] == "approval_request"
+    assert frames[-1]["tool_use_id"] == "db-1"
+    assert frames[-1]["command"].startswith("plugin_p_db.admin-stats(")
+    gate.resolve(frames[-1]["request_id"], "allow")
+    assert (await pending)["permissionDecision"] == "allow"
+
+    start("db-2", "plugin_p_db", "admin-stats")
+    start("admin-2", "plugin_p_db-admin", "stats")
+    frames.clear()
+    ambiguous = await bridge.pre_tool({"toolName": "plugin_p_db-admin-stats", "toolArgs": {"q": 1}}, {})
+    assert ambiguous["permissionDecision"] == "deny"
+    assert not any(frame["type"] == "approval_request" for frame in frames)
+
+
+@pytest.mark.anyio
 async def test_copilot_questions_carry_several_answers_and_a_dismissal_continues_the_turn(tmp_path):
     frames = []
     signal = TurnStopSignal()

@@ -247,13 +247,29 @@ class TestListMarketplaceSkills:
         from app.utils import get_marketplaces_dir
 
         monkeypatch.setattr(runner, "_browser_mcp_server", lambda: None)
-        _register_marketplace(db_conn, id="mkt", plugins=[{"name": "probe", "version": "1.0"}])
+        _register_marketplace(
+            db_conn, id="mkt", plugins=[{"name": "probe", "version": "1.0"}, {"name": "broken", "version": "1.0"}]
+        )
         _make_user(db_conn, user_id="u1", email="u1@x")
-        _grant_and_subscribe(db_conn, user_id="u1", marketplace="mkt", plugin="probe")
+        for name in ("probe", "broken"):
+            _grant_and_subscribe(db_conn, user_id="u1", marketplace="mkt", plugin=name)
+            _write_skill_md(get_marketplaces_dir() / "mkt" / "plugins" / name / "skills" / name / "SKILL.md", name=name)
         plugin_dir = get_marketplaces_dir() / "mkt" / "plugins" / "probe"
-        _write_skill_md(plugin_dir / "skills" / "probe" / "SKILL.md", name="probe")
         server = {"command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/server.py"]}
-        (plugin_dir / ".mcp.json").write_text(json.dumps({"mcpServers": {"probe-mcp": server, "agnes": server}}))
+        malformed = {
+            "list-type": {"type": ["stdio"], "command": "python3"},
+            "object-type": {"type": {"stdio": True}, "command": "python3"},
+            "no-command": {"args": ["x"]},
+            "no-url": {"type": "http"},
+            "bad-args": {"command": "python3", "args": "server.py"},
+            "bad-env": {"command": "python3", "env": {"A": 1}},
+            "websocket": {"type": "ws", "url": "ws://example.test"},
+            "not-an-object": "python3 server.py",
+        }
+        (plugin_dir / ".mcp.json").write_text(
+            json.dumps({"mcpServers": {"probe-mcp": server, "agnes": server, **malformed}})
+        )
+        (get_marketplaces_dir() / "mkt" / "plugins" / "broken" / ".mcp.json").write_text('{"mcpServers": {')
         workdir = tmp_path / "work"
         export_marketplace_tree(db_conn, {"id": "u1"}, workdir / ".claude" / "agnes-marketplace", skills_only=True)
 
@@ -265,6 +281,10 @@ class TestListMarketplaceSkills:
         root = (workdir / ".claude" / "agnes-marketplace" / "plugins" / "mkt-probe").absolute()
         assert options["mcp_servers"]["plugin_probe_probe-mcp"]["args"] == [f"{root}/server.py"]
         assert options["mcp_servers"]["plugin_probe_probe-mcp"]["env"]["CLAUDE_PLUGIN_ROOT"] == str(root)
+        assert {name for name in options["mcp_servers"] if name.startswith("plugin_")} == {
+            "plugin_probe_probe-mcp",
+            "plugin_probe_agnes",
+        }
         assert {"plugin_probe_probe-mcp", "plugin_probe_agnes"} <= bridge.known_servers()
         assert ("agnes" in options["mcp_servers"]) is not fast
         assert "mcp:*" in options["available_tools"]

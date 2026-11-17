@@ -95,6 +95,18 @@ def canonical_tool(
     return None
 
 
+def mcp_tool_candidates(name: str, *, servers: Iterable[str]) -> list[str]:
+    known = frozenset(servers)
+    candidates: list[str] = []
+    for source in sorted(known, key=len, reverse=True):
+        for prefix in (f"mcp__{source}__", f"{source}-"):
+            if name.startswith(prefix):
+                candidate = canonical_tool("", source, name[len(prefix) :], servers=known)
+                if candidate is not None and candidate not in candidates:
+                    candidates.append(candidate)
+    return candidates
+
+
 def _questions(value: Any) -> list[dict]:
     if not isinstance(value, list) or not 1 <= len(value) <= _MAX_QUESTIONS:
         return []
@@ -646,7 +658,10 @@ class CopilotBridge:
             root = root and not data.get("agentId") and not data.get("parentAgentId")
             root = root and self.native_session_id is not None and data.get("sessionId") == self.native_session_id
             return {"permissionDecision": "allow" if self.routing_active() and root else "deny"}
-        name = canonical_tool(str(data.get("toolName", "")), servers=self.known_servers())
+        candidates = mcp_tool_candidates(str(data.get("toolName", "")), servers=self.known_servers())
+        name = canonical_tool(str(data.get("toolName", "")), servers=self.known_servers()) or next(
+            iter(candidates), None
+        )
         if name in {"BackgroundRun", "BackgroundRunUpdate"}:
             root = isinstance(context, dict) and context.get("agent_id", context.get("agentId")) is None
             if (
@@ -691,8 +706,11 @@ class CopilotBridge:
             or name in {"BackgroundRun", "BackgroundRunUpdate"}
             or (self.fast_conversation and data.get("toolName") == "agnes_tools_search")
         ):
-            tool_id = await self.paired_call(self.permission_key(name, args))
-            if self.halted():
+            keys = [self.permission_key(candidate, args) for candidate in candidates or [name]]
+            tool_id = await self.paired_call(*(keys if name.startswith("mcp__") else [self.permission_key(name, args)]))
+            if tool_id and name.startswith("mcp__"):
+                name = self.tools.get(tool_id, "")
+            if self.halted() or (self.action_mode() and not runner._action_mode_tool_allowed(name)):
                 return {
                     "permissionDecision": "deny",
                     "permissionDecisionReason": "Tool is not authorized for this session",
@@ -733,17 +751,17 @@ class CopilotBridge:
         self.call_registered.set()
         self.call_registered = asyncio.Event()
 
-    async def paired_call(self, key: str) -> str:
+    async def paired_call(self, *keys: str) -> str:
         deadline = time.monotonic() + _PAIRING_WAIT_SECONDS
         while not self.halted():
-            ident = next(
-                (
-                    ident
-                    for ident, value in self.call_inputs.items()
-                    if value == key and ident not in self.claimed_calls
-                ),
-                "",
-            )
+            matches = [
+                (ident, value)
+                for ident, value in self.call_inputs.items()
+                if value in keys and ident not in self.claimed_calls
+            ]
+            if len({value for _ident, value in matches}) > 1:
+                return ""
+            ident = matches[0][0] if matches else ""
             remaining = deadline - time.monotonic()
             if ident or remaining <= 0:
                 return ident
