@@ -141,9 +141,12 @@ def identity_hints(
 
 
 def mask_hints(rows: list[dict]) -> None:
-    if not hints_enabled():
-        for row in rows:
+    enabled = hints_enabled()
+    for row in rows:
+        if not enabled:
             row.update(dict.fromkeys(("hint_user_email", "hint_agnes_user", "hint_seen_at")))
+        elif "hint_seen_at" in row and not (row.get("hint_user_email") or row.get("hint_agnes_user")):
+            row["hint_seen_at"] = None
 
 
 def resolve_owner(

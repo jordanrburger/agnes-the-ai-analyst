@@ -1218,6 +1218,10 @@ _Avoid_: user, device
 The latest e-mails a client identity's sessions sent (`user.email`, `agnes.user`) that matched no account, shown to admins to help them assign it. Never used to attribute a session.
 _Avoid_: claimed e-mail, suggested owner
 
+**Identity Claims**:
+What a client identity's stored telemetry batches from the last 7 days say about who sent them: per batch, the `agnes.user`, `user.email`, `service.name` and `os.type` values and whether no e-mail arrived. Admins read them to decide whom to assign the identity to. Not a Knowledge Graph Claim.
+_Avoid_: identity attributes, sender details
+
 **Claimed Owner**:
 The account a session is attributed to on a client's word (an e-mail sent with a shared token), not on a person's own token. Replaced when the person's own token or upload arrives.
 _Avoid_: verified owner, assumed owner

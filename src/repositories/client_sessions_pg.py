@@ -263,7 +263,7 @@ def _hint_is_news(known: Any, hint: IdentityHint) -> bool:
     if known.hint_seen_at is not None and hint.seen_at < known.hint_seen_at:
         return False
     if not (hint.user_email or hint.agnes_user):
-        return known.hint_seen_at is not None
+        return bool(known.hint_user_email or known.hint_agnes_user)
     changed = (hint.user_email, hint.agnes_user) != (known.hint_user_email, known.hint_agnes_user)
     return changed or known.hint_seen_at is None or known.hint_seen_at < hint.seen_at - _IDENTITY_SEEN_REFRESH
 
@@ -739,7 +739,7 @@ class ClientSessionsPgRepository:
             hinted = {
                 "hu": hint.user_email,
                 "ha": hint.agnes_user,
-                "hat": _utc(hint.seen_at) if hint.user_email or hint.agnes_user else None,
+                "hat": _utc(hint.seen_at),
             }
         known = conn.execute(
             sa.text(

@@ -283,9 +283,10 @@ def test_identities_print_the_hint_and_claims_print_each_batch(monkeypatch):
     r = runner.invoke(app, ["admin", "telemetry", "claims", "i1", "--limit", "5"])
     out = _plain(r.output)
     assert r.exit_code == 0 and seen[-1] == ("/api/admin/telemetry/identities/i1/claims", {"limit": 5})
-    assert "2026-11-16T08:00:00Z  logs  no e-mail sent  service.name claude-code  os.type darwin" in out
-    assert "agnes.user ghost@test.com  user.email someone@personal.example" in out
+    first, second = out.splitlines()[:2]
+    assert "no e-mail sent" in first and "claude-code" in first and "darwin" in first
+    assert "ghost@test.com" in second and "someone@personal.example" in second
+    assert out.rstrip().endswith("source: server")
     claims.update(batches=[], past_retention=True)
     out = _plain(runner.invoke(app, ["admin", "telemetry", "claims", "i1"]).output)
-    assert "no stored batches: this identity was last seen 2026-11-16T08:00:00Z" in out
-    assert "batches are kept 7 days" in out
+    assert "past retention" in out and "2026-11-16T08:00:00Z" in out

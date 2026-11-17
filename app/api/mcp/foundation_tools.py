@@ -9765,7 +9765,7 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return {"unassigned": True}
 
-    @tool(read_only=True, title="Read Client Identity Claims")
+    @tool(read_only=True, title="Read Identity Claims")
     async def admin_telemetry_identity_claims(identity_id: str, limit: int = 20) -> dict:
         """What a client identity's latest stored telemetry batches said about who sent them: `agnes.user`, `user.email`, `service.name` and `os.type` per batch (admin only).
 

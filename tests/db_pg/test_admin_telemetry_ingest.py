@@ -1,3 +1,5 @@
+from datetime import UTC, datetime, timedelta
+
 import pytest
 import sqlalchemy as sa
 
@@ -206,7 +208,6 @@ def test_required_overview_marks_members_without_sessions_stale(admin_client, st
 
 
 def test_quiet_lists_an_active_person_whose_telemetry_stopped_until_it_arrives(env, monkeypatch):
-    from datetime import UTC, datetime, timedelta
 
     from app import switches
     from src.repositories import access_token_repo, audit_repo
@@ -247,8 +248,6 @@ def test_sessions_assigned_from_a_shared_token_are_not_uploads_only(env, monkeyp
     from app import switches
     from src.session_telemetry.upload_only import upload_only
 
-    from datetime import UTC, datetime, timedelta
-
     real = switches.switch_value
     monkeypatch.setattr(switches, "switch_value", lambda name: name == "telemetry_off_notice" or real(name))
     week = datetime.now(UTC) - timedelta(days=7)
@@ -270,7 +269,7 @@ def hints_on(monkeypatch):
     monkeypatch.setattr(switches, "switch_value", lambda name: name == "telemetry_identity_hints" or real(name))
 
 
-def _shared_prompt(session_id, *, account, email=None, agnes_user=None, grouped=False):
+def _shared_prompt(session_id, *, account, email=None, agnes_user=None, grouped=False, received_at=None):
     from src.session_telemetry.ingest import ingest_group, prepare_batch
     from tests.session_telemetry_fixtures import claude_prompt_batch
 
@@ -280,7 +279,7 @@ def _shared_prompt(session_id, *, account, email=None, agnes_user=None, grouped=
     if grouped:
         ingest_group([prepare_batch("logs", body, token_user=SERVICE, token_id="tok")], lambda conn: None)
     else:
-        ingest("logs", body, token_user=SERVICE, token_id="tok")
+        ingest("logs", body, token_user=SERVICE, token_id="tok", received_at=received_at)
 
 
 def _identities(client):
@@ -308,6 +307,10 @@ def test_an_identity_keeps_the_emails_that_matched_no_account_as_a_hint(admin_cl
     _shared_prompt("s5", account="acct-1", agnes_user="analyst@test.com", grouped=True)
     cleared = _identities(admin_client)["acct-1"]
     assert (cleared["hint_user_email"], cleared["hint_agnes_user"], cleared["hint_seen_at"]) == (None, None, None)
+    _shared_prompt(
+        "s6", account="acct-1", email="late@personal.example", received_at=datetime.now(UTC) - timedelta(hours=1)
+    )
+    assert _identities(admin_client)["acct-1"]["hint_user_email"] is None
 
 
 def test_no_hint_is_kept_or_shown_while_the_switch_is_off(admin_client, monkeypatch):
