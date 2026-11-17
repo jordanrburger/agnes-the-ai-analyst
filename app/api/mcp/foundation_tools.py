@@ -249,19 +249,35 @@ def _updated_at(row: dict) -> datetime:
     return stamp if stamp.tzinfo else stamp.replace(tzinfo=UTC)
 
 
+def _text(value: Any) -> str:
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _message_error(detail: dict, message: str) -> str:
+    code_key = next((key for key in ("code", "error") if _text(detail.get(key))), None)
+    code = _text(detail.get(code_key)) if code_key else ""
+    hint = _text(detail.get("hint"))
+    used = {"message", code_key, "hint" if hint else None}
+    rest = {key: value for key, value in detail.items() if key not in used and value not in (None, "")}
+    sentence = f"{message} Hint: {hint}" if hint else message
+    if code:
+        sentence = f"{sentence} ({code})"
+    if rest:
+        sentence = f"{sentence} Details: {json.dumps(rest, ensure_ascii=False, default=str)}"
+    return sentence
+
+
 def _plain_error(detail: Any) -> str | None:
-    if not isinstance(detail, dict) or not set(detail) <= {"code", "message"}:
+    if not isinstance(detail, dict):
         return None
-    code = detail.get("code")
-    code = code.strip() if isinstance(code, str) else ""
-    message = detail.get("message")
-    sentence = message.strip() if isinstance(message, str) else ""
-    if not sentence and code:
-        words = code.replace("_", " ")
-        sentence = f"{words[:1].upper()}{words[1:]}."
-    if not sentence:
+    message = _text(detail.get("message"))
+    if message:
+        return _message_error(detail, message)
+    code = _text(detail.get("code"))
+    if not code or not set(detail) <= {"code", "message"}:
         return None
-    return f"{sentence} ({code})" if code else sentence
+    words = code.replace("_", " ")
+    return f"{words[:1].upper()}{words[1:]}. ({code})"
 
 
 def _raise_for_status_with_detail(r: httpx.Response) -> None:
