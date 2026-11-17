@@ -253,18 +253,24 @@ def _text(value: Any) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
+_ERROR_BODY_LIMIT = 600
+
+
 def _message_error(detail: dict, message: str) -> str:
     code_key = next((key for key in ("code", "error") if _text(detail.get(key))), None)
     code = _text(detail.get(code_key)) if code_key else ""
     hint = _text(detail.get("hint"))
-    used = {"message", code_key, "hint" if hint else None}
-    rest = {key: value for key, value in detail.items() if key not in used and value not in (None, "")}
-    sentence = f"{message} Hint: {hint}" if hint else message
-    if code:
-        sentence = f"{sentence} ({code})"
-    if rest:
-        sentence = f"{sentence} Details: {json.dumps(rest, ensure_ascii=False, default=str)}"
-    return sentence
+    blank_machine_keys = {key for key in ("code", "error", "hint") if detail.get(key) in (None, "")}
+    used = {"message", code_key, "hint" if hint else None} | blank_machine_keys
+    rest = {key: value for key, value in detail.items() if key not in used}
+    head = f"{message} Hint: {hint}" if hint else message
+    tail = f" ({code})" if code else ""
+    details = f" Details: {json.dumps(rest, ensure_ascii=False, default=str)}" if rest else ""
+    room = max(_ERROR_BODY_LIMIT - len(tail), 0)
+    head = head if len(head) <= room else f"{head[: max(room - 1, 0)]}…"
+    room = max(_ERROR_BODY_LIMIT - len(head) - len(tail), 0)
+    details = details if len(details) <= room else details[:room]
+    return f"{head}{tail}{details}"
 
 
 def _plain_error(detail: Any) -> str | None:
@@ -313,7 +319,7 @@ def _raise_for_status_with_detail(r: httpx.Response) -> None:
         body = detail
     else:
         body = json.dumps(detail, ensure_ascii=False)
-    suffix = f" — {body[:600]}" if body.strip() else ""
+    suffix = f" — {body[:_ERROR_BODY_LIMIT]}" if body.strip() else ""
     raise httpx.HTTPStatusError(
         f"{r.status_code} {r.reason_phrase}{suffix}",
         request=r.request,
