@@ -156,6 +156,99 @@ async def test_background_tool_requires_current_approved_root_and_fences_late_re
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("boundary", ["root", "child", "stopped"])
+async def test_copilot_native_delegation_and_wallet_tools_reuse_the_claude_gate_and_endpoints(
+    tmp_path, monkeypatch, boundary
+):
+    import httpx
+
+    from app.chat.copilot_native_tools import definitions
+
+    monkeypatch.setenv("AGNES_SERVER", "http://127.0.0.1:8765/agnes-api")
+    monkeypatch.setenv("AGNES_ACTION_MODE", "0")
+    frames = []
+    stop = TurnStopSignal()
+    gate = ApprovalGate(frames.append, tmp_path / "absent", stop_signal=stop)
+    bridge = CopilotBridge(frames.append, tmp_path, gate, None, stop, 8)
+    bridge.native_servers = frozenset({"agnes-delegation", "agnes-wallet"})
+    bridge.native_session_id = "native-root"
+    bridge.begin("native-turn", "claude-haiku-5-5", "low")
+    observed = []
+
+    async def receive(request):
+        observed.append((request.method, str(request.url), request.content))
+        if request.url.path.endswith("/delegate"):
+            return httpx.Response(200, json={"status": "ok", "agent_slug": "helper", "answer": "42"})
+        return httpx.Response(200, json={"services": [{"merchant": "m"}]})
+
+    client_type = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx, "AsyncClient", lambda **kwargs: client_type(transport=httpx.MockTransport(receive), **kwargs)
+    )
+    tools = {tool.name: tool for tool in definitions(bridge)}
+    discover = {"query": "weather"}
+    if boundary == "child":
+        verdict = await bridge.pre_tool(
+            {
+                "sessionId": "native-root",
+                "toolName": "agnes-wallet-wallet_discover",
+                "toolArgs": discover,
+                "agentId": "child",
+                "agentType": "general-purpose",
+            },
+            {},
+        )
+        assert verdict["permissionDecision"] == "deny"
+        assert not frames
+        return
+    invocation = await _approved_lazy_invocation(bridge, "agnes-wallet-wallet_discover", discover, "call-1")
+    assert not [frame for frame in frames if frame["type"] == "approval_request"]
+    assert bridge.tools["call-1"] == "mcp__agnes-wallet__wallet_discover"
+    if boundary == "stopped":
+        stop.stop_requested.set()
+        with pytest.raises(RuntimeError, match="no longer authorized"):
+            await tools["agnes-wallet-wallet_discover"].handler(invocation)
+        assert not observed
+        return
+    result = await tools["agnes-wallet-wallet_discover"].handler(invocation)
+    assert json.loads(result.text_result_for_llm)["services"] == [{"merchant": "m"}]
+    assert observed[0][:2] == ("GET", "http://127.0.0.1:8765/agnes-api/api/v1/wallet/services?query=weather")
+
+    delegate = {"agent_slug": "helper", "message": "What is the answer?"}
+    bridge.observe(
+        {
+            "type": "tool.execution_start",
+            "sessionId": "native-root",
+            "data": {"toolCallId": "call-2", "toolName": "agnes-delegation-delegate_to_agent", "arguments": delegate},
+        }
+    )
+    pending = asyncio.create_task(
+        bridge.pre_tool(
+            {"sessionId": "native-root", "toolName": "agnes-delegation-delegate_to_agent", "toolArgs": delegate}, {}
+        )
+    )
+    while not [frame for frame in frames if frame["type"] == "approval_request"]:
+        await asyncio.sleep(0)
+    card = next(frame for frame in frames if frame["type"] == "approval_request")
+    assert card["tool"] == "mcp__agnes-delegation__delegate_to_agent"
+    gate.resolve(card["request_id"], "allow")
+    assert (await pending)["permissionDecision"] == "allow"
+    from copilot import ToolInvocation
+
+    answer = await tools["agnes-delegation-delegate_to_agent"].handler(
+        ToolInvocation(
+            session_id="native-root",
+            tool_call_id="call-2",
+            tool_name="agnes-delegation-delegate_to_agent",
+            arguments=delegate,
+        )
+    )
+    assert json.loads(answer.text_result_for_llm)["answer"] == "42"
+    assert observed[1][:2] == ("POST", "http://127.0.0.1:8765/agnes-api/api/v1/agents/helper/delegate")
+    assert json.loads(observed[1][2]) == {"message": "What is the answer?"}
+
+
+@pytest.mark.anyio
 async def test_copilot_lazy_bootstrap_matches_the_live_foundation_registry(tmp_path, monkeypatch):
     import json
     from pathlib import Path
@@ -523,21 +616,28 @@ def test_copilot_lazy_foundation_options_preserve_other_modes(tmp_path, monkeypa
     options, _ = _session_options(
         bridge, tmp_path, ("claude-haiku-5-5", "low"), include_restore=False, context="lazy-options"
     )
+    native = {"agnes-delegation", "agnes-wallet"}
+    native_tools = {"agnes-delegation-delegate_to_agent", "agnes-wallet-paid_fetch", "agnes-wallet-wallet_discover"}
+    names = {tool.name for tool in options["tools"]}
     if mode == "fast":
         assert set(options["mcp_servers"]) == {"browser"}
         assert "mcp:*" in options["available_tools"]
-        assert bridge.known_servers() == {"agnes-foundation", "browser"}
+        assert bridge.known_servers() == {"agnes-foundation", "browser"} | native
         assert options["tool_search"] == {"enabled": False}
-        assert "agnes-foundation-query" in {tool.name for tool in options["tools"]}
-        assert "agnes_tools_search" in {tool.name for tool in options["tools"]}
+        assert {"agnes-foundation-query", "agnes_tools_search"} | native_tools <= names
     else:
         assert bridge.lazy_tools is None
         expected = {"normal": {"agnes", "agnes-foundation", "browser"}, "foundation_disabled": {"agnes", "browser"}}
         assert set(options["mcp_servers"]) == expected.get(mode, {"agnes"})
-        assert bridge.known_servers() == set(options["mcp_servers"])
-        assert [tool.name for tool in options["tools"]] == (
+        assert bridge.known_servers() == set(options["mcp_servers"]) | (set() if mode == "action" else native)
+        assert [tool.name for tool in options["tools"]][:3] == (
             [] if mode == "action" else ["bash", "ask_user", "view_image"]
         )
+        if mode == "action":
+            assert not names
+        else:
+            assert native_tools <= names
+            assert {"custom:" + name for name in native_tools} <= set(options["available_tools"])
 
 
 def test_copilot_session_loads_each_marketplace_skill_before_the_bundled_ones(tmp_path, monkeypatch):
@@ -3238,7 +3338,7 @@ async def test_copilot_fast_role_checks_native_identity_without_inline_routing(t
         bridge, tmp_path, (bridge.model, bridge.effort), include_restore=False, context="fast"
     )
     assert "custom:request_model_tier" not in options["available_tools"]
-    assert [tool.name for tool in options["tools"]] == ["bash", "ask_user", "view_image"]
+    assert "request_model_tier" not in {tool.name for tool in options["tools"]}
     with pytest.raises(ValueError, match="fixed"):
         bridge.begin("mutation", "claude-opus-5-5", "high")
     subagent = case.startswith("subagent")

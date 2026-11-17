@@ -3426,8 +3426,29 @@ the Claude Agent SDK harness, so the `browser` server's read tools run without
 a card and its other tools ask for approval. The SDK reports a tool as
 `<server>-<tool>`; the longest configured server name wins, and the call must
 still pair with an execution the SDK attributed to that same server, so a
-misread name is denied as unpaired. The Claude-only in-process servers
-(`agnes-delegation`, `agnes-wallet`) are not configured for Copilot sessions.
+misread name is denied as unpaired.
+
+The Claude harness's in-process servers `agnes-delegation` and `agnes-wallet`
+reach Copilot as custom tools (`app/chat/copilot_native_tools.py`) named
+`agnes-delegation-delegate_to_agent`, `agnes-wallet-paid_fetch`,
+`agnes-wallet-wallet_status`, `agnes-wallet-wallet_discover` and the Purchased
+Access tools (`agnes-wallet-wallet_buy_access`, `agnes-wallet-wallet_access_*`
+and the adapter tools such as `agnes-wallet-apify_call_actor`). Both server
+names count as known servers, so each tool resolves to the same canonical
+`mcp__agnes-delegation__…` or `mcp__agnes-wallet__…` name as on the Claude
+harness and takes the same `ApprovalGate.check` decision: `delegate_to_agent`
+asks for approval, and the wallet tools the Spending Mandate covers run without
+a card. The handlers are the Claude harness's own (`_call_delegation_endpoint`,
+`_paid_fetch`, `_wallet_discover`, `_access_tool_specs` in `app/chat/runner.py`),
+so they call the same relay-routed endpoints under the session's own identity,
+and every limit (depth-1, one delegation per turn, the caller binding, the
+Spending Mandate) stays server-side. They are offered in every Copilot session
+except action mode, as on the Claude harness. In a Channel Thread the tools are
+present but the session's `channel_session` ticket reaches only the read
+allowlist in `src/chat_channels/capabilities.py`, so the delegate and wallet
+routes are refused on both harnesses. A handler runs
+only for the root session's current, paired and approved call; a subagent's call
+is denied.
 
 The packaged core definitions are checked with
 `python3 scripts/generate_copilot_core_tools.py --root . --output app/chat/copilot_core_tools.json --check`. Generation runs

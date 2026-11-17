@@ -467,6 +467,7 @@ class CopilotBridge:
         self.wire = _ANTHROPIC_WIRE
         self.effort = ""
         self.mcp_servers: frozenset[str] = frozenset()
+        self.native_servers: frozenset[str] = frozenset()
         self.tools: dict[str, str] = {}
         self.completed_tools: set[str] = set()
         self.call_inputs: dict[str, str] = {}
@@ -510,7 +511,11 @@ class CopilotBridge:
         return {**self.plugin_servers, **runner._agnes_mcp_servers()}
 
     def known_servers(self) -> frozenset[str]:
-        return self.mcp_servers | ({"agnes-foundation"} if self.lazy_tools is not None else frozenset())
+        return (
+            self.mcp_servers
+            | self.native_servers
+            | ({"agnes-foundation"} if self.lazy_tools is not None else frozenset())
+        )
 
     def action_mode(self) -> bool:
         from app.chat import runner
@@ -684,7 +689,7 @@ class CopilotBridge:
         )
 
     async def pre_tool(self, data: dict, context: dict) -> dict:
-        from app.chat import runner
+        from app.chat import copilot_native_tools, runner
 
         if data.get("toolName") == _ROUTING_TOOL:
             root = isinstance(context, dict) and context.get("agent_id", context.get("agentId")) is None
@@ -722,6 +727,8 @@ class CopilotBridge:
             )
         ):
             return {"permissionDecision": "deny", "permissionDecisionReason": "This subagent may not use this tool"}
+        if child and str(data.get("toolName", "")).startswith(copilot_native_tools.PREFIXES):
+            return {"permissionDecision": "deny", "permissionDecisionReason": "The root session is required"}
         if data.get("toolName") == "agnes_tools_search" and self.lazy_tools is None:
             return {"permissionDecision": "deny", "permissionDecisionReason": "Tool discovery is unavailable"}
         if self.lazy_tools is not None and (
@@ -1570,7 +1577,7 @@ def _session_options(
 ) -> tuple[dict[str, Any], str]:
     from copilot import Tool
 
-    from app.chat import copilot_view_image, runner
+    from app.chat import copilot_native_tools, copilot_view_image, runner
 
     if bridge.fast_conversation:
         _policy(
@@ -1739,6 +1746,11 @@ def _session_options(
     if routing is not None:
         options["tools"].append(routing_tool)
         options["available_tools"].append("custom:" + _ROUTING_TOOL)
+    bridge.native_servers = frozenset() if action_mode else copilot_native_tools.SERVERS
+    if not action_mode:
+        native_tools = copilot_native_tools.definitions(bridge)
+        options["tools"].extend(native_tools)
+        options["available_tools"].extend("custom:" + tool.name for tool in native_tools)
     bridge.background_runs = bridge.fast_conversation and background_runs and not action_mode
     if bridge.background_runs:
         from app.chat.copilot_background_tools import definitions
