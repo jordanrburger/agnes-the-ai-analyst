@@ -181,10 +181,14 @@ def _same_owner(agent: dict[str, Any] | None, other: dict[str, Any] | None) -> b
     return str(agent.get("owner_user_id")) == str(other.get("owner_user_id"))
 
 
+def _reaches(person_id: str, from_agent: dict[str, Any], target: dict[str, Any]) -> bool:
+    return _same_owner(target, from_agent) or _caller_is_owner(from_agent, person_id)
+
+
 def _pool(person_id: str, from_agent: dict[str, Any], *, chains: bool) -> list[dict[str, Any]]:
     if not chains:
         return _owner_agents(person_id)
-    return [a for a in _usable_agents(person_id) if _same_owner(a, from_agent)]
+    return [a for a in _usable_agents(person_id) if _reaches(person_id, from_agent, a)]
 
 
 def _resolve_target(owner_id: str, ref: str, from_agent: dict[str, Any], *, chains: bool = False) -> dict[str, Any]:
@@ -208,7 +212,7 @@ def _resolve_target(owner_id: str, ref: str, from_agent: dict[str, Any], *, chai
             )
         agent = matches[0]
     if agent.get("deleted_at") is not None or not (
-        may_open(owner_id, agent) and _same_owner(agent, from_agent)
+        may_open(owner_id, agent) and _reaches(owner_id, from_agent, agent)
         if chains
         else str(agent.get("owner_user_id")) == str(owner_id)
     ):
@@ -690,7 +694,7 @@ def decide_permission(handoff_id: str, user_id: str, *, allow: bool) -> dict[str
         target is None
         or from_agent is None
         or not may_open(str(user_id), target)
-        or not _same_owner(from_agent, target)
+        or not _reaches(str(user_id), from_agent, target)
     ):
         raise TaskRefusal(409, "handoff_agent_unavailable")
     resumed = False
@@ -748,22 +752,23 @@ def _openable_agent(person_id: str, ref: str) -> dict[str, Any]:
     return dict(agent)
 
 
-def _pair_view(from_agent: dict[str, Any], target: dict[str, Any]) -> dict[str, Any]:
+def _pair_view(from_agent: dict[str, Any], target: dict[str, Any], person_id: str) -> dict[str, Any]:
     return {
         "from_agent_id": str(from_agent["id"]),
         "from_agent": agent_label(from_agent),
         "to_agent_id": str(target["id"]),
         "to_agent": agent_label(target),
+        "to_agent_owner": other_owner_name(target, person_id),
     }
 
 
-def _waiting_view(row: dict[str, Any]) -> dict[str, Any] | None:
+def _waiting_view(row: dict[str, Any], person_id: str) -> dict[str, Any] | None:
     from_agent, target = _agent(row["from_agent_id"]), _agent(row["to_agent_id"])
     if from_agent is None or target is None:
         return None
     return {
         "handoff_id": str(row["id"]),
-        **_pair_view(from_agent, target),
+        **_pair_view(from_agent, target, person_id),
         "goal": row["goal"],
         "origin": row["origin"],
         "created_at": _iso(row.get("created_at")),
@@ -779,17 +784,38 @@ def permissions_for(person_id: str, *, agent_ref: str | None = None) -> dict[str
     for row in _repo().permissions_for(person, from_agent_id=from_id):
         source, target = _agent(row["from_agent_id"]), _agent(row["to_agent_id"])
         if source is not None and target is not None:
-            pairs.append({**_pair_view(source, target), "allowed_at": _iso(row.get("allowed_at"))})
-    waiting = [v for v in map(_waiting_view, _repo().awaiting_for(person, from_agent_id=from_id)) if v is not None]
+            pairs.append({**_pair_view(source, target, person), "allowed_at": _iso(row.get("allowed_at"))})
+    waiting = [
+        v
+        for v in (_waiting_view(r, person) for r in _repo().awaiting_for(person, from_agent_id=from_id))
+        if v is not None
+    ]
     out: dict[str, Any] = {"data": pairs, "waiting": waiting, "candidates": []}
     if from_agent is not None and _may_hand_off_from(person, from_agent):
         held = {p["to_agent_id"] for p in pairs}
         out["candidates"] = [
-            {"id": str(a["id"]), "name": agent_label(a)}
+            {"id": str(a["id"]), "name": agent_label(a), "owner": other_owner_name(a, person)}
             for a in _pool(person, from_agent, chains=settings.chains_enabled())
             if str(a["id"]) != from_id and str(a["id"]) not in held and (a.get("status") or "") != "scratch"
         ]
     return out
+
+
+def _pair_target(person_id: str, from_agent: dict[str, Any], ref: str) -> dict[str, Any]:
+    try:
+        return _openable_agent(str(from_agent.get("owner_user_id")), ref)
+    except TaskRefusal:
+        if not settings.chains_enabled():
+            raise
+    wanted = _fold(ref)
+    matches = [
+        a
+        for a in _pool(person_id, from_agent, chains=True)
+        if wanted and wanted in (_fold(a.get("slug") or ""), _fold(a.get("name") or ""))
+    ]
+    if len(matches) != 1:
+        raise TaskRefusal(404, "handoff_agent_not_found")
+    return dict(matches[0])
 
 
 def _may_hand_off_from(person_id: str, from_agent: dict[str, Any]) -> bool:
@@ -804,10 +830,10 @@ def allow_pair(person_id: str, from_ref: str, to_ref: str) -> dict[str, Any]:
     from_agent = _openable_agent(person, from_ref)
     if not _may_hand_off_from(person, from_agent):
         raise TaskRefusal(403, "handoff_owner_only")
-    target = _openable_agent(str(from_agent.get("owner_user_id")), to_ref)
+    target = _pair_target(person, from_agent, to_ref)
     if not may_open(person, target):
         raise TaskRefusal(404, "handoff_agent_not_found")
-    if not _same_owner(from_agent, target):
+    if not (_reaches(person, from_agent, target) if settings.chains_enabled() else _same_owner(from_agent, target)):
         raise TaskRefusal(403, "handoff_agent_not_yours")
     if str(target["id"]) == str(from_agent["id"]):
         raise TaskRefusal(422, "handoff_to_self")
@@ -836,7 +862,7 @@ def allow_pair(person_id: str, from_ref: str, to_ref: str) -> dict[str, Any]:
         ),
         {},
     )
-    return {**_pair_view(from_agent, target), "allowed_at": _iso(allowed.get("allowed_at")), "started": started}
+    return {**_pair_view(from_agent, target, person), "allowed_at": _iso(allowed.get("allowed_at")), "started": started}
 
 
 def revoke_pair(person_id: str, from_agent_id: str, to_agent_id: str) -> None:

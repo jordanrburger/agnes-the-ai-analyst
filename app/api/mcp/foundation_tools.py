@@ -5993,7 +5993,7 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def agent_handoff_permissions_list(agent_id: str = "") -> dict:
-        """Which of the person's agents may hand work to which without asking (`data`, each pair with `allowed_at`), and handoffs waiting for the person to allow them (`waiting`). With `agent_id`, only the pairs where that agent hands work on, plus `candidates`: the agents it could still be allowed to hand work to. For the person themselves from their Claude connector; an agent run gets `sandbox_credential_not_allowed`. Read-only: the person allows a pair on the agent's page or with `agnes agent handoff-permission allow`, and takes one back there or with `agnes agent handoff-permission revoke`. Free.
+        """Which of the person's agents may hand work to which without asking (`data`, each pair with `allowed_at` and, when the receiving agent is someone else's, `to_agent_owner`: that owner's name), and handoffs waiting for the person to allow them (`waiting`). With `agent_id`, only the pairs where that agent hands work on, plus `candidates`: the agents it could still be allowed to hand work to, each with `owner` when it is someone else's agent shared with the person. For the person themselves from their Claude connector; an agent run gets `sandbox_credential_not_allowed`. Read-only: the person allows a pair on the agent's page or with `agnes agent handoff-permission allow`, and takes one back there or with `agnes agent handoff-permission revoke`. Free.
 
         Args:
             agent_id: An agent the person may use, by id or slug.

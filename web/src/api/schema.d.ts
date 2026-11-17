@@ -36265,6 +36265,7 @@ export interface components {
         HandoffCandidateOut: {
             id: string;
             name: string;
+            owner?: string | null;
         };
         HandoffListOut: {
             data: components["schemas"]["HandoffView"][];
@@ -36283,6 +36284,7 @@ export interface components {
             from_agent_id: string;
             to_agent: string;
             to_agent_id: string;
+            to_agent_owner?: string | null;
         };
         HandoffPermissionAllowOut: {
             allowed_at?: string | null;
@@ -36291,6 +36293,7 @@ export interface components {
             started: string[];
             to_agent: string;
             to_agent_id: string;
+            to_agent_owner?: string | null;
         };
         HandoffPermissionBody: {
             from_agent: string;
@@ -36323,6 +36326,7 @@ export interface components {
             origin: "chat" | "channel" | "unattended";
             to_agent: string;
             to_agent_id: string;
+            to_agent_owner?: string | null;
         };
         HarnessConnectionOut: {
             id: string;

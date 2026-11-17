@@ -7,6 +7,8 @@ export type HandoffPair = components['schemas']['HandoffPairOut']
 export type HandoffWaiting = components['schemas']['HandoffWaitingOut']
 export type HandoffCandidate = components['schemas']['HandoffCandidateOut']
 
+export const ownerMeta = (owner: string | null | undefined) => (owner ? `${owner}’s` : undefined)
+
 export const handoffPermissionKeys = {
   all: ['agent-handoff-permissions'] as const,
   forAgent: (agentId: string) => ['agent-handoff-permissions', agentId] as const,

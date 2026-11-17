@@ -13,6 +13,7 @@
   or off.
 - **A shared agent hands work only to its own owner's agents.** With `features.agent_handoff_chains` on, an agent
   someone shared with you can no longer hand work to your own agents or a third person's
-  (`403 handoff_agent_not_yours`).
+  (`403 handoff_agent_not_yours`). Your own agent may still hand work to an agent shared with you: the first time,
+  a card names that agent's owner, and "Hands off to" lists and pre-allows such agents with their owner.
 - **The permission card names the other owner.** When the receiving agent belongs to someone else, the card says
   they will be able to read the goal.

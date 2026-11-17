@@ -8,6 +8,7 @@ import { shortDate } from '../../patterns/moment'
 import { handoffKeys } from '../agent-handoffs/api'
 import {
   handoffPermissionKeys,
+  ownerMeta,
   type HandoffCandidate,
   type HandoffPermissionsApi,
 } from '../agent-handoffs/permissionsApi'
@@ -101,6 +102,7 @@ export function HandsOffToCard({
                 mark={<AgentAvatar seed={request.to_agent_id} size={24} state="attention" />}
                 title={`Wants to hand off to ${request.to_agent}`}
                 sub={request.goal}
+                meta={ownerMeta(request.to_agent_owner)}
                 clamp={2}
                 interactive={false}
                 action={
@@ -136,6 +138,7 @@ export function HandsOffToCard({
                   mark={<AgentAvatar seed={pair.to_agent_id} size={24} />}
                   title={pair.to_agent}
                   sub={allowedOn(pair.allowed_at)}
+                  meta={ownerMeta(pair.to_agent_owner)}
                   interactive={false}
                   action={
                     <IconButton

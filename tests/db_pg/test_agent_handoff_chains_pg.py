@@ -45,16 +45,18 @@ def world(state_backend, seeded_app_both, monkeypatch):
     monkeypatch.setattr(agent_jobs, "durable_runs_enabled", lambda: True)
     monkeypatch.setenv("AGNES_CHAT_ENABLED", "true")
     users_repo().create(id="sharer1", email="sharer@test.com", name="Sharer")
+    users_repo().create(id="third1", email="third@test.com", name="Third")
     everyone = next(g for g in user_groups_repo().list_all() if g["name"] == "Everyone")
-    for uid in (PERSON, "sharer1"):
+    for uid in (PERSON, "sharer1", "third1"):
         with contextlib.suppress(Exception):
             user_group_members_repo().add_member(uid, everyone["id"], source="system_seed")
-    pipeline, deals, shared, ops = (str(uuid.uuid4()) for _ in range(4))
+    pipeline, deals, shared, ops, third = (str(uuid.uuid4()) for _ in range(5))
     agents_repo().create(id=pipeline, owner_user_id=PERSON, name="Pipeline Watch", slug="pipeline", status="ready")
     agents_repo().create(id=deals, owner_user_id=PERSON, name="Deal Desk", slug="deal-desk", status="ready")
     agents_repo().create(id=shared, owner_user_id="sharer1", name="Shared Desk", slug="shared-desk", status="ready")
     agents_repo().create(id=ops, owner_user_id="sharer1", name="Sharer Ops", slug="sharer-ops", status="ready")
-    for agent_id in (shared, ops):
+    agents_repo().create(id=third, owner_user_id="third1", name="Third Desk", slug="third-desk", status="ready")
+    for agent_id in (shared, ops, third):
         resource_grants_repo().create(everyone["id"], "agent", agent_id, assigned_by="test")
     email = users_repo().get_by_id(PERSON)["email"]
     session = chat_session_repo().create_session(user_email=email, surface=Surface.API, agent_id=pipeline)
@@ -64,6 +66,7 @@ def world(state_backend, seeded_app_both, monkeypatch):
         deals=deals,
         shared=shared,
         ops=ops,
+        third=third,
         session_id=session.id,
         shared_session_id=shared_session.id,
         flags=flags,
@@ -268,9 +271,11 @@ def test_a_shared_agent_hands_work_only_to_its_own_owner_s_agents(world):
         )
     assert to_mine.value.code == "handoff_agent_not_found"
     assert [c["name"] for c in to_mine.value.candidates] == ["Sharer Ops"]
-    with pytest.raises(TaskRefusal) as to_shared:
-        service.hand_off(session_id=world.session_id, caller_user_id=PERSON, agent_ref=world.shared, goal="Check it.")
-    assert to_shared.value.code == "handoff_agent_not_yours"
+    with pytest.raises(TaskRefusal) as to_third:
+        service.hand_off(
+            session_id=world.shared_session_id, caller_user_id=PERSON, agent_ref=world.third, goal="Check it."
+        )
+    assert to_third.value.code == "handoff_agent_not_yours"
 
     asked = service.hand_off(
         session_id=world.shared_session_id, caller_user_id=PERSON, agent_ref="sharer-ops", goal="Price it."
@@ -281,6 +286,26 @@ def test_a_shared_agent_hands_work_only_to_its_own_owner_s_agents(world):
     assert "Sharer" in post["content"]
     cards = service.message_cards({post["id"]: post["client_msg_id"]}, PERSON)
     assert cards[post["id"]]["permission"]["other_owner"] == "Sharer"
+
+
+def test_the_person_s_own_agent_hands_off_to_an_agent_shared_with_them_after_a_card(world):
+    from src.agent_handoffs import service
+
+    asked = service.hand_off(
+        session_id=world.session_id, caller_user_id=PERSON, agent_ref="Shared Desk", goal="Check it."
+    )
+
+    assert asked["status"] == "needs_permission"
+    post = _permission_post(asked["handoff_id"])
+    assert "Sharer" in post["content"]
+    service.decide_permission(asked["handoff_id"], PERSON, allow=True)
+    assert _task_state(asked["handoff_id"]) == "queued"
+    again = service.hand_off(session_id=world.session_id, caller_user_id=PERSON, agent_ref=world.shared, goal="More.")
+    assert again["status"] == "handed_off"
+    pairs = service.permissions_for(PERSON, agent_ref=world.pipeline)
+    assert [(p["to_agent"], p["to_agent_owner"]) for p in pairs["data"]] == [("Shared Desk", "Sharer")]
+    owners = {c["name"]: c["owner"] for c in pairs["candidates"]}
+    assert owners["Deal Desk"] is None and owners["Third Desk"] == "Third"
 
 
 def _permission_post(handoff_id: str) -> dict:
@@ -366,10 +391,15 @@ def test_the_person_lists_pre_allows_and_revokes_pairs_over_rest(world):
     )
     created = client.post("/api/v1/agent-handoff-permissions", json=body, headers=own)
     assert created.status_code == 201, created.text
-    other = {"from_agent": world.pipeline, "to_agent": world.shared}
-    assert client.post("/api/v1/agent-handoff-permissions", json=other, headers=own).json()["detail"]["code"] == (
+    to_shared = {"from_agent": world.pipeline, "to_agent": "shared-desk"}
+    shared_pair = client.post("/api/v1/agent-handoff-permissions", json=to_shared, headers=own)
+    assert shared_pair.status_code == 201, shared_pair.text
+    assert shared_pair.json()["to_agent_owner"] == "Sharer"
+    onward = {"from_agent": world.shared, "to_agent": world.third}
+    assert client.post("/api/v1/agent-handoff-permissions", json=onward, headers=own).json()["detail"]["code"] == (
         "handoff_agent_not_yours"
     )
+    client.delete(f"/api/v1/agent-handoff-permissions/{world.pipeline}/{world.shared}", headers=own)
 
     listed = client.get("/api/v1/agent-handoff-permissions", params={"agent_id": world.pipeline}, headers=connector)
     assert listed.status_code == 200, listed.text

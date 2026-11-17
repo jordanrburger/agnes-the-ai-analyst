@@ -3,12 +3,12 @@ import { useState } from 'react'
 import { DialogShell, ListRow, StateView } from '../../patterns'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { matchesAllTerms } from '../../patterns/quickFilter'
-import type { HandoffCandidate } from '../agent-handoffs/permissionsApi'
+import { ownerMeta, type HandoffCandidate } from '../agent-handoffs/permissionsApi'
 
 const SEARCH_ID = 'handoff-picker-search'
 
 const matching = (candidates: readonly HandoffCandidate[], query: string) =>
-  candidates.filter((c) => matchesAllTerms(c.name, query))
+  candidates.filter((c) => matchesAllTerms([c.name, c.owner ?? ''], query))
 
 export const HandoffPickerDialog = ({
   agentName,
@@ -76,6 +76,7 @@ export const HandoffPickerDialog = ({
             size="large"
             mark={<AgentAvatar seed={candidate.id} size={32} />}
             title={candidate.name}
+            meta={ownerMeta(candidate.owner)}
             disabled={busy}
             onClick={() => pick(candidate)}
           />

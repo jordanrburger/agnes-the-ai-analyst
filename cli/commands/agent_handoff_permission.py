@@ -28,9 +28,14 @@ def _echo_json(body: object) -> None:
     typer.echo(json.dumps(body, indent=2, default=str, ensure_ascii=False))
 
 
+def _with_owner(name: str, owner: str | None) -> str:
+    return f"{name} [{owner}'s]" if owner else name
+
+
 def _pair_line(pair: dict) -> str:
     allowed = f"  allowed {pair['allowed_at'][:10]}" if pair.get("allowed_at") else ""
-    return f"{pair['from_agent']} -> {pair['to_agent']}  ({pair['from_agent_id']} -> {pair['to_agent_id']}){allowed}"
+    target = _with_owner(pair["to_agent"], pair.get("to_agent_owner"))
+    return f"{pair['from_agent']} -> {target}  ({pair['from_agent_id']} -> {pair['to_agent_id']}){allowed}"
 
 
 def _list(agent: str) -> dict:
@@ -62,11 +67,14 @@ def list_pairs(
     for waiting in body.get("waiting") or []:
         typer.echo(
             f"Waiting for you: {waiting['handoff_id']}  {waiting['from_agent']} wants to hand off to "
-            f"{waiting['to_agent']}: {waiting['goal'][:80]}  (agnes agent handoff allow|deny {waiting['handoff_id']})"
+            f"{_with_owner(waiting['to_agent'], waiting.get('to_agent_owner'))}: {waiting['goal'][:80]}  (agnes agent handoff allow|deny {waiting['handoff_id']})"
         )
     candidates = body.get("candidates") or []
     if candidates:
-        typer.echo("Could also be allowed: " + ", ".join(f"{c['name']} ({c['id']})" for c in candidates))
+        typer.echo(
+            "Could also be allowed: "
+            + ", ".join(f"{_with_owner(c['name'], c.get('owner'))} ({c['id']})" for c in candidates)
+        )
     typer.echo("source: server")
 
 
@@ -89,7 +97,8 @@ def allow(
     if as_json:
         _echo_json(body)
         return
-    typer.echo(f"Allowed: {body['from_agent']} may hand work to {body['to_agent']} without asking.")
+    target = _with_owner(body["to_agent"], body.get("to_agent_owner"))
+    typer.echo(f"Allowed: {body['from_agent']} may hand work to {target} without asking.")
     started = body.get("started") or []
     if started:
         typer.echo(f"Started {len(started)} handoff(s) that waited for you.")

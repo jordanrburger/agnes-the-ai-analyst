@@ -4257,8 +4257,9 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Agents pass work along in chains: an agent shared with the person hands work to other agents of its own "
-            "owner that the person may use, and an agent that got work may hand part of it on. The first time one agent hands work to "
+            "Agents pass work along in chains: the person's own agent may also hand work to an agent shared with "
+            "them, an agent shared with the person hands work only to other agents of its own owner that the person "
+            "may use, and an agent that got work may hand part of it on. The first time one agent hands work to "
             "another, the person allows it once in a card in the conversation; after that it runs on its own. A "
             "handoff back to an agent already in the chain is refused (`409 handoff_loop`), a chain is at most "
             "`agent_handoffs.max_chain` agents long, and the chain shows as one line in the chat with a Stop that "

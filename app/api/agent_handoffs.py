@@ -71,7 +71,7 @@ class HandoffListOut(BaseModel):
 
 @router.post("/agent-handoffs", response_model=HandoffOut, status_code=201)
 def hand_off(body: HandoffBody, principal: tuple[str, str, str] = Depends(require_posting_session)) -> dict:
-    """Hand work to another agent and carry on, from a run of the handing agent. The other agent is another agent of the handing agent's owner; with `agent_handoff_chains` on, the person the run works for must also be able to use it. `agent` is the other agent's slug, id or name; `goal` says what to do and what done looks like; `context` is what it needs to know. The other agent works on it in the background as a task, as the owner, and its result is posted into the conversation where it was handed off (the owner's private conversation with the handing agent when that was a channel). From a run that holds a task, or an unattended run, the task waits for the result and continues with it (`waiting: true`): stop the run. An unattended run (scheduled, webhook, API or task) hands off only between two agents the person allowed: without that permission it answers `409 handoff_needs_permission` with the `handoff_id`, `waiting` and a `message`, the person is asked to allow it, and a waiting task continues once they decide; `409 handoff_permission_changed` when the person took the permission back while the handoff started (try again). Only the owner can hand work off: a turn someone else started is refused (`403 handoff_owner_only`). `404 handoff_agent_not_found` (with `candidates`), `403 handoff_agent_not_yours`, `422 handoff_to_self|goal_required|goal_too_long`, `409 handoff_agent_unavailable|handoff_depth_exceeded|handoff_from_answer_run`, `429 handoff_limit_open|handoff_daily_limit|handoff_budget_exhausted`. With `agent_handoff_chains` on: the target may be another agent of the handing agent's own owner that the person may use, handed-off work may be handed on, a first handoff between two agents answers `status: needs_permission` until the person allows it, and `409 handoff_loop|handoff_chain_too_long|handoff_chain_stopped`."""
+    """Hand work to another agent and carry on, from a run of the handing agent. The other agent is another agent of the handing agent's owner; with `agent_handoff_chains` on, the person the run works for must also be able to use it, and the person's own agent may also hand off to an agent someone shared with them. `agent` is the other agent's slug, id or name; `goal` says what to do and what done looks like; `context` is what it needs to know. The other agent works on it in the background as a task, as the owner, and its result is posted into the conversation where it was handed off (the owner's private conversation with the handing agent when that was a channel). From a run that holds a task, or an unattended run, the task waits for the result and continues with it (`waiting: true`): stop the run. An unattended run (scheduled, webhook, API or task) hands off only between two agents the person allowed: without that permission it answers `409 handoff_needs_permission` with the `handoff_id`, `waiting` and a `message`, the person is asked to allow it, and a waiting task continues once they decide; `409 handoff_permission_changed` when the person took the permission back while the handoff started (try again). Only the owner can hand work off: a turn someone else started is refused (`403 handoff_owner_only`). `404 handoff_agent_not_found` (with `candidates`), `403 handoff_agent_not_yours`, `422 handoff_to_self|goal_required|goal_too_long`, `409 handoff_agent_unavailable|handoff_depth_exceeded|handoff_from_answer_run`, `429 handoff_limit_open|handoff_daily_limit|handoff_budget_exhausted`. With `agent_handoff_chains` on: the target may be another agent of the handing agent's own owner that the person may use, or, from the person's own agent, any agent they may use (an agent shared with them included; someone else's shared agent never hands off to the person's agents), handed-off work may be handed on, a first handoff between two agents answers `status: needs_permission` until the person allows it, and `409 handoff_loop|handoff_chain_too_long|handoff_chain_stopped`."""
     session_id, caller_user_id, _email = principal
     try:
         return service.hand_off(
@@ -190,6 +190,7 @@ class HandoffPairOut(BaseModel):
     from_agent: str
     to_agent_id: str
     to_agent: str
+    to_agent_owner: str | None = None
     allowed_at: str | None = None
 
 
@@ -199,6 +200,7 @@ class HandoffWaitingOut(BaseModel):
     from_agent: str
     to_agent_id: str
     to_agent: str
+    to_agent_owner: str | None = None
     goal: str
     origin: Literal["chat", "channel", "unattended"]
     created_at: str | None = None
@@ -207,6 +209,7 @@ class HandoffWaitingOut(BaseModel):
 class HandoffCandidateOut(BaseModel):
     id: str
     name: str
+    owner: str | None = None
 
 
 class HandoffPermissionListOut(BaseModel):
@@ -231,7 +234,7 @@ def list_handoff_permissions(
     agent_id: str | None = Query(default=None, min_length=1, max_length=200),
     user: dict = Depends(require_person_credential_for_agents),
 ) -> dict:
-    """The pairs of agents you allowed to hand work to each other (`data`, each with `allowed_at`), and handoffs waiting for you to allow them (`waiting`). With `agent_id` (an agent you may use, by id or slug), only the pairs where that agent hands work on, plus `candidates`: the agents it may still be allowed to hand work to, which are other agents of the same owner that you may use. A permission is yours alone and is dropped when the handing agent changes owner. `404 handoff_agent_not_found` for an agent you cannot use. With `agent_surface_parity` on, the person may also use the CLI token or their Claude connector; an agent run never can. Needs `agent_handoffs`."""
+    """The pairs of agents you allowed to hand work to each other (`data`, each with `allowed_at`, and `to_agent_owner`: the owner's name when the agent is someone else's), and handoffs waiting for you to allow them (`waiting`). With `agent_id` (an agent you may use, by id or slug), only the pairs where that agent hands work on, plus `candidates`: the agents it may still be allowed to hand work to, which are other agents of the same owner that you may use, and, with `agent_handoff_chains` on and the agent your own, the agents shared with you (each with `owner`). A permission is yours alone and is dropped when the handing agent changes owner. `404 handoff_agent_not_found` for an agent you cannot use. With `agent_surface_parity` on, the person may also use the CLI token or their Claude connector; an agent run never can. Needs `agent_handoffs`."""
     try:
         return service.permissions_for(str(user["id"]), agent_ref=agent_id)
     except TaskRefusal as exc:
@@ -240,7 +243,7 @@ def list_handoff_permissions(
 
 @router.post("/agent-handoff-permissions", response_model=HandoffPermissionAllowOut, status_code=201)
 def allow_handoff_pair(body: HandoffPermissionBody, user: dict = Depends(require_human_credential)) -> dict:
-    """Allow, ahead of time, one agent (`from_agent`, id or slug) to hand work to another (`to_agent`), so its handoffs to it, unattended ones included, start without asking. The other agent must be another agent of the same owner that you may use (`403 handoff_agent_not_yours`, `404 handoff_agent_not_found`, `422 handoff_to_self`); without `agent_handoff_chains` only the handing agent's owner can allow (`403 handoff_owner_only`). Handoffs between the two that wait for you start now (`started`). Needs a web session or a full-surface personal token (`agnes agent handoff-permission allow`); a Claude connector, a CLI login token and an agent run cannot allow. Needs `agent_handoffs`."""
+    """Allow, ahead of time, one agent (`from_agent`, id or slug) to hand work to another (`to_agent`), so its handoffs to it, unattended ones included, start without asking. The other agent must be another agent of the same owner that you may use, or, with `agent_handoff_chains` on and `from_agent` your own, any agent you may use, an agent shared with you included (`403 handoff_agent_not_yours`, `404 handoff_agent_not_found`, `422 handoff_to_self`); without `agent_handoff_chains` only the handing agent's owner can allow (`403 handoff_owner_only`). Handoffs between the two that wait for you start now (`started`). Needs a web session or a full-surface personal token (`agnes agent handoff-permission allow`); a Claude connector, a CLI login token and an agent run cannot allow. Needs `agent_handoffs`."""
     try:
         return service.allow_pair(str(user["id"]), body.from_agent, body.to_agent)
     except TaskRefusal as exc:
