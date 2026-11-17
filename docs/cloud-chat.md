@@ -547,7 +547,11 @@ keeps its bare name and a marketplace skill wins a name clash, as in the menu.
 An explicit root per skill, not the `plugins/` folder, because the SDK's own
 scan stops at the first `SKILL.md` on a path and skips hidden folders; and a
 `SKILL.md` with no frontmatter block is not loaded at all, so the menu leaves
-those out too. Nothing resolves `${CLAUDE_PLUGIN_ROOT}` there, so each exported
+those out too. When two plugins in a stack ship a skill of the same name, one
+rule picks the winner for both sides (`marketplace_skill_winners` in
+`app/chat/skills_catalog.py`: the built-in plugin first, otherwise the last
+plugin in the marketplace resolver's order), and the export drops every other
+copy's `SKILL.md`, so the skill the menu describes is the one the session runs. Nothing resolves `${CLAUDE_PLUGIN_ROOT}` there, so each exported
 `SKILL.md` has it rewritten to its plugin's path relative to the workspace, plus
 a line naming that root. The other component kinds are refused, per kind:
 

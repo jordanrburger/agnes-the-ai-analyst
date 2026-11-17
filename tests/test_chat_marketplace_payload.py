@@ -707,6 +707,44 @@ def test_store_bundle_and_root_skill_shapes_are_shadowed_in_the_installed_tree(
     assert not (dest / "plugins" / "ai-kit-rootskill" / "SKILL.md").exists()
 
 
+
+def test_copilot_loads_the_plugin_whose_skill_the_menu_offers(
+    db_conn, tmp_path, monkeypatch
+):
+    from app.chat import skills_catalog
+    from app.chat.copilot_runtime import _marketplace_skill_roots
+
+    first = _skill_plugin(tmp_path / "src", "a-reports", "monthly-report", "from-a")
+    second = _skill_plugin(tmp_path / "src", "z-reports", "monthly-report", "from-z")
+    plugins = [
+        _resolved("ai-kit", "a-reports", first),
+        _resolved("ai-kit", "z-reports", second),
+    ]
+    monkeypatch.setattr(
+        skills_catalog, "resolve_user_marketplace", lambda conn, user: plugins
+    )
+    workdir = tmp_path / "work"
+
+    export_marketplace_tree(
+        db_conn,
+        {"id": "u"},
+        workdir / ".claude" / "agnes-marketplace",
+        plugins=plugins,
+        skills_only=True,
+    )
+    menu = skills_catalog.list_marketplace_skills(
+        db_conn, {"id": "u"}, delivery=skills_catalog.DELIVERY_SKILLS
+    )
+    roots = _marketplace_skill_roots(workdir)
+
+    assert [e["description"] for e in menu if e["name"] == "monthly-report"] == [
+        "from-z"
+    ]
+    assert [
+        (root / "SKILL.md").read_text(encoding="utf-8").splitlines()[2]
+        for root in roots
+    ] == ["description: from-z"]
+
 def test_both_delivery_modes_agree_on_every_shape(db_conn, tmp_path):
     plugins = _foreign_shape_plugins(tmp_path)
     dest = tmp_path / "tree"

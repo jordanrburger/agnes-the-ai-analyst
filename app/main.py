@@ -2804,7 +2804,7 @@ async def lifespan(app):
                     skills_only = marketplace_delivery(app.state.chat_config) == DELIVERY_SKILLS
                     conn = None if use_pg() else get_system_db()
                     try:
-                        names = export_marketplace_tree(conn, user, dest, render_skill_plugin_root=skills_only)
+                        names = export_marketplace_tree(conn, user, dest, skills_only=skills_only)
                     finally:
                         if conn is not None:
                             conn.close()

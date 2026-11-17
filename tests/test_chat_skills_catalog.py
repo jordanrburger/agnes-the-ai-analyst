@@ -480,8 +480,6 @@ class TestMarketplaceDelivery:
         assert marketplace_delivery(_Cfg(True, "kai-agent")) == DELIVERY_PROJECT
 
     def test_the_copilot_harness_gets_plugin_skills_only(self):
-        """The Copilot SDK installs no Claude Code plugin; the tree's skill
-        directories are its only way in."""
         from app.chat.skills_catalog import DELIVERY_SKILLS, marketplace_delivery
 
         assert marketplace_delivery(_Cfg(True, "docker", "copilot")) == DELIVERY_SKILLS
@@ -532,10 +530,7 @@ class TestMenuNeverOffersAnUndeliveredSkill:
 
         assert [s["name"] for s in out] == ["keboola-cli"]
 
-
     def test_delivery_skills_offers_only_what_copilot_loads(self, db_conn, tmp_path, monkeypatch):
-        """Copilot skips a SKILL.md with no frontmatter and loads no plugin
-        command, so neither may reach the menu."""
         from app.chat.skills_catalog import DELIVERY_SKILLS
 
         monkeypatch.setenv("DATA_DIR", str(tmp_path))

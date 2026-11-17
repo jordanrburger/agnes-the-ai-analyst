@@ -3543,13 +3543,6 @@ def _register_workspace_marketplace(workdir: Path) -> list[str]:
 
 
 def _shipped_marketplace_names(workdir: Path) -> list[str]:
-    """Plugin names in the marketplace manifest the server wrote into the
-    workspace, ``[]`` when there is none or it cannot be read.
-
-    The Copilot harness installs no Claude Code plugin, yet loads the same
-    tree's skills, so it hands these names to
-    :func:`_warmup_skill_dependencies` without registering anything.
-    """
     from app.chat.marketplace_payload import MARKETPLACE_TREE_SUBDIR
 
     manifest = workdir / MARKETPLACE_TREE_SUBDIR / ".claude-plugin" / "marketplace.json"

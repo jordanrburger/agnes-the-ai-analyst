@@ -105,14 +105,6 @@ def marketplace_delivery(chat_config: object) -> str:
     would let the menu offer a token no sandbox answers to — the drift this
     whole change exists to remove.
 
-    :data:`DELIVERY_SKILLS` is docker with ``chat.harness: copilot``. The same
-    workspace tree as :data:`DELIVERY_PLUGIN` is written, but the Copilot SDK
-    installs no Claude Code plugin: each skill directory in the tree is handed
-    to the session as an explicit skill root
-    (``app/chat/copilot_runtime._session_context_files``), so skills arrive
-    under their bare name and nothing else of the plugin does — no slash
-    commands, agents, hooks or MCP servers.
-
     ``None``/missing config resolves to :data:`DELIVERY_NONE` rather than
     guessing: with no chat runtime loaded there is nothing to deliver into, and
     offering the plugins anyway is the failure mode, not the safe default.
@@ -189,16 +181,14 @@ def _marketplace_skill_entries(
     Per-plugin work lives in :func:`plugin_skill_entries`; this adds the RBAC
     resolution around it. Order is the resolver's (deterministic), then path, so
     a duplicate name resolves the same way in every consumer.
-
-    Under :data:`DELIVERY_SKILLS` a ``SKILL.md`` without a leading frontmatter
-    block is left out: the Copilot SDK skips such a file (checked against the
-    pinned runtime, not assumed), so offering it would be a menu row no
-    session answers to.
     """
+    return marketplace_skill_winners(resolve_user_marketplace(conn, user), delivery=delivery)
+
+
+def marketplace_skill_winners(plugins: list[dict], *, delivery: str = DELIVERY_PLUGIN) -> list[dict]:
     from app.chat.marketplace_payload import shadowed_skill_names
 
-    out: list[dict] = []
-    plugins = resolve_user_marketplace(conn, user)
+    winners: dict[str, dict] = {}
     shadowed = shadowed_skill_names(plugins)
     for plugin in plugins:
         skipped = shadowed.get(plugin["prefixed_name"], frozenset())
@@ -210,8 +200,16 @@ def _marketplace_skill_entries(
                     continue
                 if delivery == DELIVERY_SKILLS and not skill_has_frontmatter(skill_md):
                     continue
-                out.append({"name": name, "description": description, "dir": skill_md.parent})
-    return out
+                winners.pop(name, None)
+                winners[name] = {
+                    "name": name,
+                    "description": description,
+                    "dir": skill_md.parent,
+                    "plugin": plugin["prefixed_name"],
+                    "root": plugin_dir,
+                    "skill_md": skill_md,
+                }
+    return list(winners.values())
 
 
 def list_marketplace_skills(
@@ -250,10 +248,9 @@ def merged_skills(
     (``/keboola-cli`` → "Unknown command", #1552). It defaults to
     :data:`DELIVERY_PLUGIN` — a delivering value — so a caller that forgets the
     argument offers exactly what it offered before this argument existed. Skill
-    names are identical under every delivering mode (a plugin's skill is
-    exposed bare, same as a project skill, and the Copilot SDK names a skill
-    root's skill by its frontmatter ``name`` too); :data:`DELIVERY_SKILLS` only
-    drops the ``SKILL.md`` files that SDK would not load.
+    names are identical under both delivering modes (a plugin's skill is
+    exposed bare, same as a project skill), so only :func:`list_marketplace_commands`
+    actually branches on it.
 
     Marketplace entries win name clashes against bundled ones (more
     user-specific). Either source failing to list is logged as a warning
@@ -349,9 +346,6 @@ def merged_commands(
 
     A failure to list degrades to an empty list with a warning, matching
     ``merged_skills``: a broken marketplace must not empty the whole menu.
-
-    :data:`DELIVERY_SKILLS` offers none: the Copilot SDK loads a plugin's skills
-    and nothing else of it, so a plugin command has no token in that session.
     """
     if delivery in (DELIVERY_NONE, DELIVERY_SKILLS):
         return []

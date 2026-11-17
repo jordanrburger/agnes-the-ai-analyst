@@ -74,15 +74,9 @@ def export_marketplace_tree(
     dest: Path,
     *,
     plugins: list[dict] | None = None,
-    render_skill_plugin_root: bool = False,
+    skills_only: bool = False,
 ) -> list[str]:
     """Write the caller's filtered marketplace under ``dest``; return plugin names.
-
-    ``render_skill_plugin_root`` is for a session that loads the tree's skills
-    without installing the plugins (the Copilot harness): nothing there resolves
-    ``${CLAUDE_PLUGIN_ROOT}``, so each ``SKILL.md`` gets it rewritten to its
-    plugin's path relative to the workspace root, plus a line naming that root,
-    the same rendering the flattened kai-agent shape applies.
 
     The returned names are ``manifest_name`` values — the plugin identity Claude
     Code uses, so a caller can build the ``<name>@agnes`` refs
@@ -116,8 +110,9 @@ def export_marketplace_tree(
     staging.mkdir(parents=True, exist_ok=True)
 
     shadowed_prefixes = _shadowed_member_prefixes(plugins)
+    losing_skills = _losing_skill_members(plugins) if skills_only else frozenset()
     for arcname, payload, executable in _collect_members(plugins, etag):
-        if _is_shadowed_member(arcname, shadowed_prefixes):
+        if _is_shadowed_member(arcname, shadowed_prefixes) or arcname in losing_skills:
             continue
         target = staging / arcname
         # `_collect_members` builds every arcname from `prefixed_name` +
@@ -128,7 +123,7 @@ def export_marketplace_tree(
             logger.warning("marketplace payload: refusing out-of-tree member %r", arcname)
             continue
         target.parent.mkdir(parents=True, exist_ok=True)
-        if render_skill_plugin_root:
+        if skills_only:
             payload = _skill_with_plugin_root(arcname, payload)
         target.write_bytes(payload)
         if executable:
@@ -140,15 +135,23 @@ def export_marketplace_tree(
     return [p["manifest_name"] for p in plugins]
 
 
-def skills_only_unloaded_components(tree: Path) -> dict[str, list[str]]:
-    """``{plugin directory: [component kinds]}`` for what a skills-only session
-    leaves out of the tree ``export_marketplace_tree`` wrote.
+def _losing_skill_members(plugins: list[dict]) -> frozenset[str]:
+    from app.chat.skills_catalog import DELIVERY_SKILLS, marketplace_skill_winners, plugin_skill_entries
 
-    The Copilot harness loads a plugin's skills and nothing else, so a plugin
-    that also ships slash commands, agents, hooks or MCP servers loses them
-    there; this names them so the operator is told instead of finding out from
-    a user.
-    """
+    winners = {(e["plugin"], e["skill_md"]) for e in marketplace_skill_winners(plugins, delivery=DELIVERY_SKILLS)}
+    losing: set[str] = set()
+    for plugin in plugins:
+        prefix = plugin["prefixed_name"]
+        for root in _plugin_roots(plugin):
+            if root is None or not root.is_dir():
+                continue
+            for _name, _description, skill_md in plugin_skill_entries(root):
+                if (prefix, skill_md) not in winners:
+                    losing.add(f"plugins/{prefix}/{skill_md.relative_to(root).as_posix()}")
+    return frozenset(losing)
+
+
+def skills_only_unloaded_components(tree: Path) -> dict[str, list[str]]:
     plugins = tree / "plugins"
     if not plugins.is_dir():
         return {}
