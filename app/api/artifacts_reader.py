@@ -6283,7 +6283,6 @@ def _design_version_missing(ref: str, number: int | None) -> bool:
     return selected is None or repo.get_version(meta["id"], int(selected)) is None
 
 
-@functools.lru_cache(maxsize=3)
 def _fallback_sheet(mode: str) -> str | None:
     from app.api.design_systems import load_example_design_systems
     from src.artifacts.page_design import fallback_css
