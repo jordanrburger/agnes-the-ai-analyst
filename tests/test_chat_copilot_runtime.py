@@ -7,7 +7,8 @@ from types import SimpleNamespace
 import pytest
 
 from app.chat import runner
-from app.chat.copilot_runtime import CopilotBridge, canonical_tool
+from app.chat.copilot_runtime import CopilotBridge, _control, canonical_tool
+from app.chat.copilot_view_image import capabilities
 from app.chat.runner import ApprovalGate, QuestionGate, TurnStopSignal
 
 
@@ -451,6 +452,10 @@ def test_copilot_lazy_foundation_options_preserve_other_modes(tmp_path, monkeypa
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:8765/anthropic")
     monkeypatch.setenv("AGNES_FOUNDATION_MCP", "0" if mode == "foundation_disabled" else "1")
     monkeypatch.setenv("AGNES_ACTION_MODE", "1" if mode == "action" else "0")
+    from app.chat import runner
+
+    browser = {"type": "stdio", "command": "playwright-mcp", "args": [], "env": {}}
+    monkeypatch.setattr(runner, "_browser_mcp_server", lambda: None if mode == "action" else browser)
     bridge = CopilotBridge(
         lambda frame: None, tmp_path, None, None, TurnStopSignal(), 3, fast_conversation=mode != "normal"
     )
@@ -458,14 +463,40 @@ def test_copilot_lazy_foundation_options_preserve_other_modes(tmp_path, monkeypa
         bridge, tmp_path, ("claude-haiku-5-5", "low"), include_restore=False, context="lazy-options"
     )
     if mode == "fast":
-        assert options["mcp_servers"] == {}
+        assert set(options["mcp_servers"]) == {"browser"}
+        assert "mcp:*" in options["available_tools"]
+        assert bridge.known_servers() == {"agnes-foundation", "browser"}
         assert options["tool_search"] == {"enabled": False}
         assert "agnes-foundation-query" in {tool.name for tool in options["tools"]}
         assert "agnes_tools_search" in {tool.name for tool in options["tools"]}
     else:
         assert bridge.lazy_tools is None
-        assert set(options["mcp_servers"]) == ({"agnes", "agnes-foundation"} if mode == "normal" else {"agnes"})
-        assert [tool.name for tool in options["tools"]] == ([] if mode == "action" else ["bash", "ask_user"])
+        expected = {"normal": {"agnes", "agnes-foundation", "browser"}, "foundation_disabled": {"agnes", "browser"}}
+        assert set(options["mcp_servers"]) == expected.get(mode, {"agnes"})
+        assert bridge.known_servers() == set(options["mcp_servers"])
+        assert [tool.name for tool in options["tools"]] == (
+            [] if mode == "action" else ["bash", "ask_user", "view_image"]
+        )
+
+
+def test_copilot_session_loads_each_marketplace_skill_before_the_bundled_ones(tmp_path, monkeypatch):
+    from app.chat.copilot_runtime import _session_options
+
+    monkeypatch.setenv("AGNES_SERVER", "http://127.0.0.1:8765/agnes-api")
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:8765/anthropic")
+    monkeypatch.setenv("AGNES_ACTION_MODE", "0")
+    plugins = tmp_path / ".claude" / "agnes-marketplace" / "plugins"
+    skill_dirs = [plugins / "solo", plugins / "solo" / "skills" / "inner", plugins / "kbl" / ".hidden" / "probe"]
+    for directory in [*skill_dirs, tmp_path / ".claude" / "skills" / "bundled"]:
+        directory.mkdir(parents=True)
+        (directory / "SKILL.md").write_text(f"---\nname: {directory.name}\ndescription: d\n---\nBody\n")
+    bridge = CopilotBridge(lambda frame: None, tmp_path, None, None, TurnStopSignal(), 3)
+
+    options, _ = _session_options(bridge, tmp_path, ("claude-haiku-5-5", "low"), include_restore=False, context="c")
+
+    assert options["skill_directories"] == [str(path) for path in sorted(skill_dirs)] + [
+        str(tmp_path / ".claude" / "skills")
+    ]
 
 
 @pytest.mark.anyio
@@ -893,14 +924,47 @@ async def test_copilot_stop_settles_unfinished_calls_after_idle_without_replacin
 async def test_copilot_mcp_gate_normalizes_and_refuses_unknown(tmp_path):
     frames = []
     gate = ApprovalGate(frames.append, tmp_path / "absent", enabled=True, timeout_seconds=2)
-    bridge = CopilotBridge(frames.append, tmp_path, gate, None, TurnStopSignal(), 3)
+    bridge = CopilotBridge(frames.append, tmp_path, gate, None, TurnStopSignal(), 4)
+    bridge.mcp_servers = frozenset({"agnes", "agnes-foundation", "browser"})
     bridge.begin("t", "claude-opus-5-5", "high")
     unknown = await bridge.pre_tool({"toolName": "remote-catalog", "toolArgs": {}}, {})
     assert unknown["permissionDecision"] == "deny"
-    assert canonical_tool("agnes-foundation-catalog") == "mcp__agnes-foundation__catalog"
-    assert canonical_tool("agnes-other/catalog") is None
+    known = bridge.known_servers()
+    assert canonical_tool("agnes-foundation-catalog", servers=known) == "mcp__agnes-foundation__catalog"
+    assert canonical_tool("browser-browser_click", servers=known) == "mcp__browser__browser_click"
+    assert canonical_tool("browser-browser_click") is None
+    assert canonical_tool("agnes-other/catalog", servers=known) is None
+    assert canonical_tool("x", "remote", "catalog", servers=known) is None
     assert canonical_tool("tool_search_tool") == "ToolSearch"
     assert canonical_tool("tool_search_tool_other") is None
+    bridge.observe(
+        {
+            "type": "tool.execution_start",
+            "data": {"toolCallId": "remote-1", "toolName": "remote-catalog", "mcpServerName": "remote"},
+        }
+    )
+    assert frames[-1]["tool"] == "unauthorized_tool"
+    bridge.observe(
+        {
+            "type": "tool.execution_start",
+            "data": {
+                "toolCallId": "click-1",
+                "toolName": "browser-browser_click",
+                "mcpServerName": "browser",
+                "mcpToolName": "browser_click",
+                "arguments": {"ref": "e1"},
+            },
+        }
+    )
+    frames.clear()
+    pending = asyncio.create_task(bridge.pre_tool({"toolName": "browser-browser_click", "toolArgs": {"ref": "e1"}}, {}))
+    while not frames:
+        await asyncio.sleep(0)
+    assert frames[-1]["type"] == "approval_request"
+    assert frames[-1]["tool_use_id"] == "click-1"
+    gate.resolve(frames[-1]["request_id"], "allow")
+    assert (await pending)["permissionDecision"] == "allow"
+    frames.clear()
     bridge.observe(
         {
             "type": "tool.execution_start",
@@ -937,8 +1001,19 @@ async def test_copilot_mcp_gate_normalizes_and_refuses_unknown(tmp_path):
     request = frames[-1]
     assert request["type"] == "approval_request"
     assert request["tool_use_id"] == "write-1"
-    gate.resolve(request["request_id"], "deny")
-    assert (await pending)["permissionDecision"] == "deny"
+    assert _control(
+        {
+            "type": "approval_decision",
+            "request_id": request["request_id"],
+            "decision": "deny",
+            "change": "use the 2025 table instead",
+        },
+        gate,
+        None,
+    )
+    denied = await pending
+    assert denied["permissionDecision"] == "deny"
+    assert "use the 2025 table instead" in denied["permissionDecisionReason"]
     over_budget = await bridge.pre_tool({"toolName": "tool_search_tool", "toolArgs": {"pattern": "query"}}, {})
     assert over_budget["permissionDecision"] == "deny"
     assert frames[-1]["type"] == "confirmation_required"
@@ -1123,6 +1198,7 @@ async def test_copilot_mcp_gate_pairs_identical_and_late_calls_and_counts_unpair
     stop = TurnStopSignal()
     gate = ApprovalGate(frames.append, tmp_path / "absent", enabled=True, timeout_seconds=2)
     bridge = CopilotBridge(frames.append, tmp_path, gate, None, stop, 6)
+    bridge.mcp_servers = frozenset({"agnes"})
     bridge.begin("t", "claude-opus-5-5", "high")
     payload = {"toolName": "agnes-catalog", "toolArgs": {"q": "same"}}
 
@@ -2233,7 +2309,12 @@ async def test_copilot_prepares_idle_without_a_question_and_revalidates_dispatch
             assert model_updates == []
         if case == "effort_change":
             assert [kind for kind, _ in opened] == ["create", "resume"]
-            assert model_updates == [("claude-haiku-5-5", {"reasoning_effort": "high"})]
+            assert model_updates == [
+                (
+                    "claude-haiku-5-5",
+                    {"reasoning_effort": "high", "model_capabilities": capabilities("claude-haiku-5-5", "anthropic")},
+                )
+            ]
         if case == "legacy_large":
             assert [kind for kind, _ in opened] == ["resume", "resume"]
         if case in {"metadata_unavailable", "metadata_malformed", "fixed_context"}:
@@ -2811,7 +2892,7 @@ async def test_copilot_fast_role_checks_native_identity_without_inline_routing(t
         bridge, tmp_path, (bridge.model, bridge.effort), include_restore=False, context="fast"
     )
     assert "custom:request_model_tier" not in options["available_tools"]
-    assert [tool.name for tool in options["tools"]] == ["bash", "ask_user"]
+    assert [tool.name for tool in options["tools"]] == ["bash", "ask_user", "view_image"]
     with pytest.raises(ValueError, match="fixed"):
         bridge.begin("mutation", "claude-opus-5-5", "high")
     context = SimpleNamespace(
@@ -2847,3 +2928,60 @@ async def test_copilot_fast_role_checks_native_identity_without_inline_routing(t
         context.agent_id = "other-agent"
         assert (await handler.send_request(count, context)).status_code == 403
         assert len(forwarded) == 1
+
+
+@pytest.mark.anyio
+async def test_copilot_view_image_shows_workspace_images_only(tmp_path, monkeypatch):
+    import base64
+    import io
+
+    from PIL import Image
+
+    from app.chat.copilot_view_image import harness_text
+
+    monkeypatch.setenv("AGNES_ACTION_MODE", "0")
+    workdir = tmp_path / "work"
+    (workdir / "uploads").mkdir(parents=True)
+    buffer = io.BytesIO()
+    Image.new("RGB", (40, 20), (200, 30, 30)).save(buffer, format="PNG")
+    (workdir / "uploads" / "shot.png").write_bytes(buffer.getvalue())
+    Image.new("RGB", (3000, 1500), (10, 200, 10)).save(workdir / "uploads" / "big.png", format="PNG")
+    (workdir / "uploads" / "notes.txt").write_text("not an image")
+    (workdir / "uploads" / "broken.png").write_bytes(buffer.getvalue()[:-30])
+    exif = Image.Exif()
+    exif[0x0112] = 6
+    Image.new("RGB", (3000, 1000), (10, 10, 200)).save(workdir / "uploads" / "rotated.jpg", format="JPEG", exif=exif)
+    (tmp_path / "secret.png").write_bytes(buffer.getvalue())
+    (workdir / "uploads" / "link.png").symlink_to(tmp_path / "secret.png")
+    bridge = CopilotBridge(lambda frame: None, workdir, None, None, TurnStopSignal(), 3)
+    bridge.begin("image-turn", "claude-haiku-5-5", "low")
+
+    def view(path):
+        return bridge.view_image(SimpleNamespace(arguments={"path": path}))
+
+    shown = await view("uploads/shot.png")
+    assert shown.result_type == "success"
+    assert [(item.mime_type, item.type) for item in shown.binary_results_for_llm] == [("image/png", "image")]
+    assert base64.b64decode(shown.binary_results_for_llm[0].data) == buffer.getvalue()
+    reduced = await view("uploads/big.png")
+    with Image.open(io.BytesIO(base64.b64decode(reduced.binary_results_for_llm[0].data))) as image:
+        assert max(image.size) <= 1568
+    turned = await view("uploads/rotated.jpg")
+    with Image.open(io.BytesIO(base64.b64decode(turned.binary_results_for_llm[0].data))) as image:
+        assert image.height > image.width
+    for path in (
+        "uploads/broken.png",
+        "uploads/link.png",
+        "../secret.png",
+        str(tmp_path / "secret.png"),
+        "uploads/notes.txt",
+        "missing.png",
+    ):
+        refused = await view(path)
+        assert refused.result_type == "failure" and not refused.binary_results_for_llm
+    bridge.begin("text-only-turn", "text-model-1", None, wire="openai_completions")
+    blind = await view("uploads/shot.png")
+    assert blind.result_type == "failure" and "cannot view images" in blind.text_result_for_llm
+    assert canonical_tool("view_image") == "Read"
+    line = "[Attached image: uploads/shot.png — open it with the Read tool before answering.]"
+    assert "Read" not in harness_text(line) and "view_image" in harness_text(line)

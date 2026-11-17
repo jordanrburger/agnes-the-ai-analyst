@@ -144,6 +144,7 @@ class TestRegisterAllKinds:
         "knowledge-repository-relabel-sweep",
         "knowledge-repository-share-writeback",
         "admin-queue-notifications",
+        "memory-question-asks",
         "sharepoint-crawl-watch",
         "service-account-token-expiry",
         "data-app-jobs-due",

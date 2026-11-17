@@ -5834,7 +5834,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Chat engine inside Docker sandboxes: claude-code or copilot. Copilot requires Postgres, "
                 "the copilot_conversations rollout switch and its durable-turn, agent-job "
-                "and cancellation prerequisites. Changing the engine needs a restart."
+                "and cancellation prerequisites. Changing the engine needs a restart. On copilot a marketplace "
+                "plugin contributes only its skills: its slash commands, agents, hooks and MCP servers are not "
+                "loaded, and the server log names each plugin that ships them."
             ),
         },
         "copilot": {
@@ -5967,6 +5969,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "their chat session, so the composer's /<skill-name> menu entries "
                 "actually resolve. Turning it OFF removes marketplace skills from "
                 "that menu too — the menu never offers what nothing delivers. "
+                "With chat.harness copilot only plugin skills are delivered. "
                 "Resolved from the same overlay-only source as chat.enabled."
             ),
         },
@@ -9437,6 +9440,30 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Keep one piece of knowledge in one proposal: combine knowledge about the same task into the "
                 "open proposal of the same domain and scope, and let reviewers merge two waiting proposals."
+            ),
+        },
+        "question_domain_coverage": {
+            "kind": "float",
+            "default": 0.75,
+            "hint": (
+                "How much of a domain's wording an open question must cover before a suggested domain reaches the "
+                "domain's curators without an admin confirming it, while question routing is on. Clamped 0.5-1.0."
+            ),
+        },
+        "question_domain_margin": {
+            "kind": "float",
+            "default": 1.5,
+            "hint": (
+                "How many times the next domain's score the best one must reach for that confident suggestion. "
+                "Clamped 1.0-10.0."
+            ),
+        },
+        "question_routing": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Ask the person most likely to know each open question in their inbox, with Answer, Not me and "
+                "Dismiss, three asks a week at most per person."
             ),
         },
         "curator_routing": {
@@ -13304,6 +13331,19 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "Vertex call (vision, scan OCR, anonymization, fact extraction, auto-title, guardrails); "
                         "an explicit extraction.facts.vertex_region still wins. Chat turns through the broker "
                         "stay on the chat region."
+                    ),
+                },
+                "request_labels": {
+                    "kind": "map",
+                    "key_kind": "string",
+                    "value_kind": "string",
+                    "default": {},
+                    "hint": (
+                        "Extra billing labels sent with Vertex calls while the vertex_request_labels switch is on, "
+                        "next to agnes_instance and agnes_workload (chat models on Vertex's OpenAI-compatible "
+                        "endpoint are not labelled). Setting agnes_instance here replaces the instance slug. Lowercase letters, digits, _ and -, at most 63 characters; anything else "
+                        "is cleaned or dropped. Keep values few and fixed: Google allows 1,000 distinct values per "
+                        "label key over the billing account's lifetime."
                     ),
                 },
             },

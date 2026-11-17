@@ -264,7 +264,7 @@ export function PanelSteps({
         skipped={skipped}
       />
       {shown ? (
-        shown.body
+        <div className="tw:flex tw:flex-col tw:gap-4 tw:pt-4">{shown.body}</div>
       ) : (
         <form
           id={formId}
