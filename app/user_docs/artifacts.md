@@ -1405,7 +1405,9 @@ What comes across, and what does not:
   and live data is switched off. Queries in the file are kept but inactive and listed in
   the report; publish a new version with them to run them here.
 - A design system, content system or writing style is attached only if you can use the
-  same one here; otherwise the report lists it as detached.
+  same one here; otherwise the report lists it as detached. A document whose HTML links a
+  design system missing here is shown in a default look, with a bar that says so and links
+  its Markdown version, until you import or create that design system and publish again.
 - Links inside the content that point at the source instance are left as they are and
   listed in the report.
 
