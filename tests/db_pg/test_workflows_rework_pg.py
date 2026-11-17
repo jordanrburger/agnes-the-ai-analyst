@@ -239,6 +239,7 @@ def test_the_block_ends_the_run_rejected_when_it_has_used_its_repeats(svc):
     assert [t[1] for t in scripted.tasks if t[0] == "draft"] == [0, 1]
     assert scripted.delivered == []
     assert "used its 1 repeats" in _query("SELECT error FROM workflow_runs WHERE id = :r", r=root)[0]["error"]
+    assert [i["state"] for i in _invocations(root)] == ["cancelled", "cancelled"]
 
 
 def test_an_expired_approval_does_not_repeat_the_block(svc):
@@ -254,6 +255,7 @@ def test_an_expired_approval_does_not_repeat_the_block(svc):
     result = _tick(root, scripted, gate=gate)
     assert result.state == "rejected"
     assert [t[1] for t in scripted.tasks if t[0] == "draft"] == [0]
+    assert [i["state"] for i in _invocations(root)] == ["cancelled"]
 
 
 def test_an_approver_that_cannot_answer_ends_the_run_without_a_repeat(svc, monkeypatch):

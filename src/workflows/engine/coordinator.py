@@ -662,6 +662,7 @@ class Coordinator:
                 self.engine.set_run_state(
                     root_run_id, run["id"], OPEN_STATES, "failed", error=f"the root run {reason}", fence=self.fence
                 )
+        self.engine.cancel_planned_invocations(root_run_id, fence=self.fence)
         return any_unconfirmed
 
     def reconcile_agent_costs(self, root_run_id: str) -> None:
