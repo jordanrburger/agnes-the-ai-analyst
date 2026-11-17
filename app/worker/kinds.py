@@ -2727,6 +2727,12 @@ def _run_admin_queue_notifications(payload: dict) -> dict:
     return run_admin_queue_notifications(payload)
 
 
+def _run_memory_question_asks(payload: dict) -> dict:
+    from src.corporate_memory.question_inbox import run_asks
+
+    return run_asks()
+
+
 def _run_sharepoint_crawl_watch(payload: dict) -> dict:
     from app.services.sharepoint_crawl_watch import run_sharepoint_crawl_watch
 
@@ -3545,6 +3551,15 @@ def register_all_kinds() -> None:
         JobKind(
             name="admin-queue-notifications",
             handler=_run_admin_queue_notifications,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="memory-question-asks",
+            handler=_run_memory_question_asks,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,

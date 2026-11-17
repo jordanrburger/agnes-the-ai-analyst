@@ -1168,9 +1168,8 @@ is logged when one is set), so setting `..._BACKEND=local` in `.env` does not
 select the local store.
 
 The bundled, self-hosted fonts (`/_static/fonts/fonts.css`) need no entry. A
-design system's Google Fonts stylesheet is accepted when saved but never loaded
-by a page or a preview, so no browser contacts Google for artifact fonts;
-`artifacts.design_systems.font_hosts: []` makes saving one fail instead.
+design system accepts no other font stylesheet, so no browser contacts Google
+or another font provider for artifact fonts.
 
 A store reached over `https://` whose certificate your corporate CA signed needs
 that CA bundle given to the AWS SDK, which ignores the `SSL_CERT_FILE` the
@@ -1656,7 +1655,7 @@ cannot work for them. Templates are in
 | Search model endpoints (the hosts in `search.embeddings.url` and `search.reranker.url`) | Only with the `better_search` switch on and an endpoint set: at indexing, the worker sends each artifact's section text (its home document and its pages, titles and heading paths included) to the embeddings endpoint; at search, the API server sends the query text to the embeddings endpoint and the query with the leading results' titles and passages to the re-ranker. The optional key is the vault secret `search/api_key`, sent as a bearer token. A host must be on `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`; no redirects are followed | Run both models inside your network (the intended setup), or leave the endpoints empty or the switch off; search then ranks by words alone. |
 | Hugging Face Hub (`huggingface.co`) | Not on the standard image: the default embedding model's weights (bge-small, used for Collections search and session-analysis topics) are in the image, so it loads with no network. Only when `AGNES_EMBED_MODEL` names another model, or on the `-rich` image when Docling fetches its layout models on first use | Keep the default model. For another model or Docling, pre-populate `HF_HOME` (`/opt/agnes-models/huggingface`) from a host that can reach the hub. Blocked with an empty cache, embedding degrades until the worker restarts and the page says so. |
 | Public ACME CA | Caddy, for the Artifacts reader host, only while `AGNES_ARTIFACTS_HOST` is set and no loaded certificate covers it (Phase 4 path) | Set `AGNES_ARTIFACTS_HOST` in `.env` before the rotator's first run, so the first CSR and certificate already carry it. On an instance whose certificate predates it, expect the attempts until the re-issued certificate is loaded. |
-| Google Fonts API (`fonts.googleapis.com`) | no browser: a design system's Google Fonts stylesheet is accepted when saved but never loaded by a page or a preview | None; the bundled self-hosted fonts need no host. |
+| Google Fonts API (`fonts.googleapis.com`) | no browser: a design system refuses any font stylesheet other than the bundled one, and the reader's CSP blocks external fonts | None; the bundled self-hosted fonts need no host. |
 | Object store | Artifacts, only with an external S3 store (not with `local` disk, nor the SeaweedFS overlay on the compose network) | Use `local`, or SeaweedFS inside your network. |
 | Your git host | marketplace sync | Internal host is fine; the built-in marketplace needs no git. |
 | GitHub API (`api.github.com`) | Only with `features.agent_git_github_app` on and an agent whose git credential is a GitHub App: from the API process, when the owner stores the credential (`GET /app`, `GET /app/installations/{id}`) and when the git broker mints an installation token (`POST /app/installations/{id}/access_tokens`, about once an hour per agent and repository). Requests carry a JWT signed with the App's key; the key itself never leaves the server | Leave the switch off, or use token git credentials; the broker then reaches only `github.com`. |

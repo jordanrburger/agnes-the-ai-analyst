@@ -592,7 +592,6 @@
     "tests/artifacts/test_designs.py::TestExecutableCheckIsLinear::test_many_on_occurrences_with_no_equals_in_css_stay_linear": 0.011,
     "tests/artifacts/test_designs.py::TestExecutableCheckIsLinear::test_many_on_occurrences_with_no_equals_stay_linear": 0.011,
     "tests/artifacts/test_designs.py::TestExecutableCheckMatchesTheOldRegex::test_executable_check_matches_the_old_regex": 0.2015,
-    "tests/artifacts/test_designs.py::test_bundled_fonts_stylesheet_bypasses_the_font_hosts_allowlist": 0.008,
     "tests/artifacts/test_designs.py::test_charts_diagrams_fonts": 0.006,
     "tests/artifacts/test_designs.py::test_component_css_may_not_close_the_style_block": 0.004,
     "tests/artifacts/test_designs.py::test_component_executable_check_also_covers_css": 0.0045,
