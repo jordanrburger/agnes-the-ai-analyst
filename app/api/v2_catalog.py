@@ -172,9 +172,10 @@ def _stack_package_table_ids(user: Any, conn: duckdb.DuckDBPyConnection) -> froz
     subject = user if isinstance(user, PRINCIPAL_TYPES) else user["id"]
     try:
         entries = StackResolver(conn).stack(subject, ResourceType.DATA_PACKAGE)
-        if not entries:
+        pulled = {e.id for e in entries if e.materialized}
+        if not pulled:
             return frozenset()
-        return frozenset(data_packages_repo().list_member_table_ids({e.id for e in entries}))
+        return frozenset(data_packages_repo().list_member_table_ids(pulled))
     except Exception:
         logger.exception("Failed to resolve stack data packages for v2 catalog")
         return frozenset()

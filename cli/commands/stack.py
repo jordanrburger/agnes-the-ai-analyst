@@ -2,7 +2,7 @@
 
 Four subcommands mirror the user-side `/api/stack/*` endpoints:
 
-  - `agnes stack list [--type data_package|memory_domain|collection]`
+  - `agnes stack list [--type plugin|data_package|memory_domain]`
   - `agnes stack browse [--type data_package|memory_domain]`
   - `agnes stack add <type> <id>`
   - `agnes stack remove <type> <id>`
@@ -25,7 +25,7 @@ from typing import Optional
 
 import typer
 
-from cli.client import api_get, api_post, api_delete
+from cli.client import AgnesTransportError, api_get, api_post, api_delete
 
 stack_app = typer.Typer(
     help="Manage your stack (data packages, memory domains, collections) — see also `agnes library` for the unified view"
@@ -152,7 +152,13 @@ def _stack_collections(*, strict: bool) -> list[dict]:
     items: list[dict] = []
     incomplete = False
     while True:
-        resp = api_get("/api/library", params=params)
+        try:
+            resp = api_get("/api/library", params=params)
+        except AgnesTransportError:
+            if strict:
+                raise
+            incomplete = True
+            break
         if resp.status_code != 200:
             if strict:
                 _fail(resp)

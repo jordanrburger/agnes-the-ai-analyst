@@ -1,6 +1,6 @@
 ### Fixed
 - **The catalog no longer says a collection table is already local when it is not.** A table made from a spreadsheet
-  or CSV in a collection is downloaded by `agnes pull` only when a data package in your stack holds it, but
+  or CSV in a collection is downloaded by `agnes pull` only as part of a data package you pull, but
   `agnes catalog --json` and the MCP catalog told agents to query every such table locally. For the others,
   `fetch_via` now says server-side only and `server_only` is `true`.
 

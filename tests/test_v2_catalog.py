@@ -191,27 +191,37 @@ class TestServerOnlyCatalog:
             conn.close()
             v2_catalog._table_rows_cache.clear()
 
-    def test_collection_table_is_server_side_unless_a_stack_package_holds_it(self, db_at_tmp):
+    def test_collection_table_is_server_side_unless_a_pulled_stack_package_holds_it(self, db_at_tmp):
         import uuid
 
         from app.api import v2_catalog
-        from src.repositories.data_packages import DataPackagesRepository
-        from src.repositories.file_corpora import FileCorporaRepository
-        from src.repositories.table_registry import TableRegistryRepository
-        from src.repositories.user_group_members import UserGroupMembersRepository
-        from src.repositories.users import UserRepository
+        from src.repositories import (
+            data_packages_repo,
+            file_corpora_repo,
+            resource_grants_repo,
+            table_registry_repo,
+            user_group_members_repo,
+            user_groups_repo,
+            users_repo,
+        )
 
         conn = db_at_tmp.get_system_db()
         try:
             v2_catalog._table_rows_cache.clear()
             uid = "u-" + uuid.uuid4().hex[:8]
-            UserRepository(conn).create(id=uid, email=f"{uid}@x.com", name="A")
+            users_repo().create(id=uid, email=f"{uid}@x.com", name="A")
             analyst = {"id": uid, "email": f"{uid}@x.com"}
-            corpus_id = FileCorporaRepository(conn).create(
+            corpus_id = file_corpora_repo().create(
                 name="Q3", slug=f"q3-{uuid.uuid4().hex[:6]}", description=None, created_by=uid
             )
-            for table_id in ("col_loose", "col_packaged"):
-                TableRegistryRepository(conn).register(
+            gid = user_groups_repo().get_by_name("Everyone")["id"]
+            user_group_members_repo().add_member(uid, gid, source="test")
+            for table_id, requirement in (
+                ("col_loose", None),
+                ("col_required", "required"),
+                ("col_optional", "available"),
+            ):
+                table_registry_repo().register(
                     id=table_id,
                     name=table_id,
                     source_type="collection",
@@ -219,23 +229,22 @@ class TestServerOnlyCatalog:
                     source_table=table_id,
                     query_mode="local",
                 )
-            packages = DataPackagesRepository(conn)
-            pkg_id = packages.create(name="P", slug="p", description="d", icon=None, color=None, created_by="test")
-            packages.add_table(pkg_id, "col_packaged", added_by="test")
-            gid = conn.execute("SELECT id FROM user_groups WHERE name = 'Everyone'").fetchone()[0]
-            UserGroupMembersRepository(conn).add_member(uid, gid, source="test")
-            conn.execute(
-                "INSERT INTO resource_grants(id, group_id, resource_type, resource_id, requirement, assigned_at, "
-                "assigned_by) VALUES (?, ?, 'data_package', ?, 'required', CURRENT_TIMESTAMP, 'test')",
-                [str(uuid.uuid4()), gid, pkg_id],
-            )
+                if requirement:
+                    pkg_id = data_packages_repo().create(
+                        name=table_id, slug=table_id, description="d", icon=None, color=None, created_by="test"
+                    )
+                    data_packages_repo().add_table(pkg_id, table_id, added_by="test")
+                    resource_grants_repo().create(
+                        gid, "data_package", pkg_id, assigned_by="test", requirement=requirement
+                    )
             for surface, tool in (("cli", "agnes query"), ("mcp", "`query` tool")):
                 rows = {t["id"]: t for t in v2_catalog.build_catalog(conn, analyst, surface)["tables"]}
-                loose, packaged = rows["col_loose"], rows["col_packaged"]
-                assert loose["server_only"] is True
-                assert "server-side only" in loose["fetch_via"] and tool in loose["fetch_via"], loose["fetch_via"]
-                assert packaged["server_only"] is False
-                assert "already local" in packaged["fetch_via"], packaged["fetch_via"]
+                for server_side in ("col_loose", "col_optional"):
+                    row = rows[server_side]
+                    assert row["server_only"] is True, server_side
+                    assert "server-side only" in row["fetch_via"] and tool in row["fetch_via"], row["fetch_via"]
+                assert rows["col_required"]["server_only"] is False
+                assert "already local" in rows["col_required"]["fetch_via"], rows["col_required"]["fetch_via"]
         finally:
             conn.close()
             v2_catalog._table_rows_cache.clear()
