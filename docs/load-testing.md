@@ -281,10 +281,15 @@ underscores); the command line wins.
   resource and scope names of a captured Claude Code export, `X-Agnes-Folder`, and
   tool ids shared between a session's logs and traces as the real exporter sends
   them (at most `--max-untraced-tools` per virtual user wait for their trace; the
-  run row counts what overflowed). Body size and records per batch are log-normal from
-  `--body-median-bytes`/`--body-p95-bytes` and `--records-median`/`--records-p95`;
-  the defaults are a guess from captured fixtures, so set them from production
-  before reading a ceiling off the result. `--gzip` is off by default, as the
+  run row counts what overflowed). Body size is drawn per signal from
+  `--logs-body-quantiles` / `--traces-body-quantiles`, `quantile:bytes` knots joined
+  log-linearly, so a heavy tail can be expressed. The defaults and the
+  `--logs-share` of 0.553 were measured on a busy instance (10 minutes of
+  traffic): p50, p90, p95, p99 and max are measured, the 0 and 0.1 knots are
+  assumed (the median mirrored against p90), and the knot just below p99 is fitted
+  so the mean matches the measured one. Records per batch follow the size
+  (`--bytes-per-record`, capped at `--max-records` 512, the OpenTelemetry batch
+  processor's default), so a large body is many records rather than padding. `--gzip` is off by default, as the
   exporter compresses only with `OTEL_EXPORTER_OTLP_COMPRESSION=gzip`.
 - **Output.** JSONL: one `window` row per `--window-seconds` (attempts, batches,
   status counts, `503` reasons from the body, `Retry-After` values, latency
@@ -294,12 +299,19 @@ underscores); the command line wins.
   `phase: drain`, and the last window carries its real length), then a `run` row and
   one `step_summary` row per step; the same per-step table is printed. Window
   latencies are exact; step latencies come from 1 % log buckets, so a step
-  percentile is the bucket's upper bound, at most 1 % above the true value
-  (`latency_ms.exact` says which). Each step runs for its full configured length,
-  even when its last arrival comes earlier. The exit code is `3` when the run is not
-  a measurement (any `4xx` other than `429`, or a client-side error such as a bad
-  token), and otherwise `2` when a step's share of `429`/`503` answers exceeds
-  `--max-refused-share`. Ctrl-C (or SIGTERM) stops new arrivals, cancels open
+  percentile is the bucket's upper bound, at most 1 % above the true value, except
+  that anything under 0.01 ms reports as 0.01 ms (`latency_ms.exact` says which).
+  Each step runs for exactly its configured length: a client that falls so far
+  behind that a step's arrivals are still due at its end skips them and counts them
+  as `scheduler_dropped`. The run row carries a fresh `run_id`; session, trace, tool
+  and message ids are drawn from it, so a repeat with the same `--seed` keeps the
+  workload's shape but lands as new sessions (the server keeps an already-stored
+  event key and skips the insert and the projection work, so reused ids would make
+  a repeat cheaper than the first run). The exit code is `3` when the run is not a
+  measurement (any `4xx` other than `429`, a connect or TLS error, no HTTP answer at
+  all, or a client-side error such as a bad token); read timeouts stay `timeout`
+  and are a saturation result, not exit `3`. Otherwise it is `2` when a step's share
+  of `429`/`503` answers exceeds `--max-refused-share`. Ctrl-C (or SIGTERM) stops new arrivals, cancels open
   requests and counts their batches as `interrupted`, writes the remaining windows,
   then the run and step-summary rows with `interrupted: true`, and exits `130`.
 - **Server side.** `GET /api/admin/telemetry/health` and
