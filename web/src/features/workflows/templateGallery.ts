@@ -3,6 +3,7 @@ import { summarizeSteps, triggerText } from './present'
 import type { WorkflowTemplate, WorkflowTemplateDetail } from './types'
 
 export const DESCRIBE = 'describe'
+export const WRITE = 'write'
 
 export function startMessage(template: WorkflowTemplate | null, notes: string): string | null {
   const extra = notes.trim()

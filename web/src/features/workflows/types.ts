@@ -3,6 +3,8 @@ import type { components } from '../../api/schema'
 export type WorkflowListItem = components['schemas']['WorkflowListItem']
 export type WorkflowShow = components['schemas']['WorkflowShow']
 export type WorkflowRestored = components['schemas']['WorkflowRestored']
+export type WorkflowSaved = components['schemas']['WorkflowSaved']
+export type WorkflowValidation = components['schemas']['ValidationOut']
 export type WorkflowVersion = components['schemas']['WorkflowVersionOut']
 export type WorkflowReadiness = components['schemas']['WorkflowReadinessOut']
 export type WorkflowCheck = components['schemas']['WorkflowCheckOut']

@@ -6,6 +6,7 @@ import { workflowsApi } from '../../features/workflows/api'
 import { ORDERINGS, ownerOf, searchText, workflowColumns } from '../../features/workflows/columns'
 import { LIST_KEY } from '../../features/workflows/keys'
 import { NewWorkflowDialog } from '../../features/workflows/NewWorkflowDialog'
+import { WriteWorkflowDialog } from '../../features/workflows/WriteWorkflowDialog'
 import { workflowState } from '../../features/workflows/present'
 import type { WorkflowListItem } from '../../features/workflows/types'
 import { IndexPage, Note, type FacetSelection } from '../../patterns'
@@ -63,6 +64,7 @@ function WorkflowsRoute() {
     })
   const selection: FacetSelection = { state: split(search.state), owner: split(search.owner) }
   const [creating, setCreating] = useState(false)
+  const [writing, setWriting] = useState<{ goal: string } | null>(null)
   const canAuthor = bootstrap.flags?.guards.agent_workflows_authoring === true
 
   return (
@@ -146,12 +148,24 @@ function WorkflowsRoute() {
       }}
     >
       {canAuthor ? (
-        <NewWorkflowDialog
-          open={creating}
-          client={client}
-          email={bootstrap.user.email ?? ''}
-          onClose={() => setCreating(false)}
-        />
+        <>
+          <NewWorkflowDialog
+            open={creating}
+            client={client}
+            email={bootstrap.user.email ?? ''}
+            onClose={() => setCreating(false)}
+            onWrite={(goal) => {
+              setCreating(false)
+              setWriting({ goal })
+            }}
+          />
+          <WriteWorkflowDialog
+            open={writing !== null}
+            client={client}
+            goal={writing?.goal ?? ''}
+            onClose={() => setWriting(null)}
+          />
+        </>
       ) : null}
     </IndexPage>
   )
