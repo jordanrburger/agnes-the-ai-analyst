@@ -3796,8 +3796,6 @@ _ARTIFACTS_DS_LIMIT_DEFAULTS: dict = {
     "max_guidance_bytes": 262144,
     "max_palette": 12,
     "max_description_chars": 500,
-    "max_font_links": 4,
-    "font_hosts": ["fonts.googleapis.com"],
 }
 
 
@@ -4185,10 +4183,7 @@ def artifacts_limits() -> dict:
     raw = dict(_artifacts_section("limits", default={}) or {})
     out: dict = {k: int(_set_or_default(raw, k, d)) for k, d in _ARTIFACTS_LIMIT_DEFAULTS.items()}
     ds_raw = dict(_artifacts_section("design_systems", default={}) or {})
-    out["design_systems"] = {
-        k: (list if isinstance(d, list) else int)(_set_or_default(ds_raw, k, d))
-        for k, d in _ARTIFACTS_DS_LIMIT_DEFAULTS.items()
-    }
+    out["design_systems"] = {k: int(_set_or_default(ds_raw, k, d)) for k, d in _ARTIFACTS_DS_LIMIT_DEFAULTS.items()}
     return out
 
 

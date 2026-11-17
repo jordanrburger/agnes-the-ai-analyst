@@ -54,7 +54,7 @@ from pathlib import Path
 import duckdb
 
 from src.marketplace_filter import resolve_user_marketplace
-from src.plugin_components import plugin_command_files, plugin_skill_entries
+from src.plugin_components import plugin_command_files, plugin_skill_entries, skill_has_frontmatter
 from src.plugin_components import read_skill_md as _read_skill_md
 from src.store_guardrails._frontmatter import parse_frontmatter
 
@@ -86,6 +86,7 @@ BUNDLED_TEMPLATE_DIR = Path(__file__).resolve().parents[2] / "app" / "initial_wo
 #:               the menu must not offer anything from the marketplace.
 DELIVERY_PLUGIN = "plugin"
 DELIVERY_PROJECT = "project"
+DELIVERY_SKILLS = "skills"
 DELIVERY_NONE = "none"
 
 #: Providers Agnes cannot run a CLI inside — the workspace payload is the only
@@ -111,7 +112,10 @@ def marketplace_delivery(chat_config: object) -> str:
     if chat_config is None or not getattr(chat_config, "bootstrap_marketplace", False):
         return DELIVERY_NONE
     provider = str(getattr(chat_config, "provider", "") or "").strip().lower()
-    return DELIVERY_PROJECT if provider in _FLATTENED_DELIVERY_PROVIDERS else DELIVERY_PLUGIN
+    if provider in _FLATTENED_DELIVERY_PROVIDERS:
+        return DELIVERY_PROJECT
+    harness = str(getattr(chat_config, "harness", "") or "").strip().lower()
+    return DELIVERY_SKILLS if harness == "copilot" else DELIVERY_PLUGIN
 
 
 def list_bundled_skills(bundled_template_dir: Path) -> list[dict]:
@@ -169,17 +173,22 @@ def _plugin_dirs(plugin: dict) -> list[Path]:
     return [plugin_dir] if plugin_dir is not None else []
 
 
-def _marketplace_skill_entries(conn: duckdb.DuckDBPyConnection, user: dict) -> list[dict]:
+def _marketplace_skill_entries(
+    conn: duckdb.DuckDBPyConnection, user: dict, *, delivery: str = DELIVERY_PLUGIN
+) -> list[dict]:
     """``[{name, description, dir}]`` for every marketplace skill the caller has.
 
     Per-plugin work lives in :func:`plugin_skill_entries`; this adds the RBAC
     resolution around it. Order is the resolver's (deterministic), then path, so
     a duplicate name resolves the same way in every consumer.
     """
+    return marketplace_skill_winners(resolve_user_marketplace(conn, user), delivery=delivery)
+
+
+def marketplace_skill_winners(plugins: list[dict], *, delivery: str = DELIVERY_PLUGIN) -> list[dict]:
     from app.chat.marketplace_payload import shadowed_skill_names
 
-    out: list[dict] = []
-    plugins = resolve_user_marketplace(conn, user)
+    winners: dict[str, dict] = {}
     shadowed = shadowed_skill_names(plugins)
     for plugin in plugins:
         skipped = shadowed.get(plugin["prefixed_name"], frozenset())
@@ -189,11 +198,23 @@ def _marketplace_skill_entries(conn: duckdb.DuckDBPyConnection, user: dict) -> l
             for name, description, skill_md in plugin_skill_entries(plugin_dir):
                 if name in skipped:
                     continue
-                out.append({"name": name, "description": description, "dir": skill_md.parent})
-    return out
+                if delivery == DELIVERY_SKILLS and not skill_has_frontmatter(skill_md):
+                    continue
+                winners.pop(name, None)
+                winners[name] = {
+                    "name": name,
+                    "description": description,
+                    "dir": skill_md.parent,
+                    "plugin": plugin["prefixed_name"],
+                    "root": plugin_dir,
+                    "skill_md": skill_md,
+                }
+    return list(winners.values())
 
 
-def list_marketplace_skills(conn: duckdb.DuckDBPyConnection, user: dict) -> list[dict]:
+def list_marketplace_skills(
+    conn: duckdb.DuckDBPyConnection, user: dict, *, delivery: str = DELIVERY_PLUGIN
+) -> list[dict]:
     """The caller's RBAC-filtered marketplace/store plugin skills.
 
     Uses ``resolve_user_marketplace`` (admin-granted-and-subscribed
@@ -207,7 +228,7 @@ def list_marketplace_skills(conn: duckdb.DuckDBPyConnection, user: dict) -> list
     """
     return [
         {"name": e["name"], "description": e["description"], "source": "marketplace"}
-        for e in _marketplace_skill_entries(conn, user)
+        for e in _marketplace_skill_entries(conn, user, delivery=delivery)
     ]
 
 
@@ -247,7 +268,7 @@ def merged_skills(
         marketplace: list[dict] = []
     else:
         try:
-            marketplace = list_marketplace_skills(conn, user)
+            marketplace = list_marketplace_skills(conn, user, delivery=delivery)
         except Exception:
             logger.warning("chat skills: marketplace source failed to list", exc_info=True)
             marketplace = []
@@ -326,7 +347,7 @@ def merged_commands(
     A failure to list degrades to an empty list with a warning, matching
     ``merged_skills``: a broken marketplace must not empty the whole menu.
     """
-    if delivery == DELIVERY_NONE:
+    if delivery in (DELIVERY_NONE, DELIVERY_SKILLS):
         return []
     try:
         commands = list_marketplace_commands(conn, user, delivery=delivery)

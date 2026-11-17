@@ -83,6 +83,19 @@ export function changeFacts(change: ImportChange): Fact[] {
   }))
 }
 
+function ChangeItems({ label, changes }: { label: string; changes: ImportChange[] }) {
+  return (
+    <ul aria-label={label} className="tw:flex tw:flex-col tw:gap-4">
+      {changes.map((change) => (
+        <li key={change.email}>
+          <p className="tw:font-medium tw:break-all">{change.email}</p>
+          <FactList layout="properties" label={change.email} facts={changeFacts(change)} />
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 function ChangesList({
   source,
   plan,
@@ -104,14 +117,7 @@ function ChangesList({
   if (changes.length === 0) return <p>Nobody.</p>
   return (
     <>
-      <ul aria-label={`People ${kind.replace('_', ' ')}`} className="tw:flex tw:flex-col tw:gap-4">
-        {changes.map((change) => (
-          <li key={change.email}>
-            <p className="tw:font-medium tw:break-all">{change.email}</p>
-            <FactList layout="properties" label={change.email} facts={changeFacts(change)} />
-          </li>
-        ))}
-      </ul>
+      <ChangeItems label={`People ${kind.replace('_', ' ')}`} changes={changes} />
       {query.hasNextPage && (
         <Button
           type="button"
@@ -204,17 +210,16 @@ function ReviewBody({
   )
 }
 
-function previewFacts(plan: ImportPlan): Fact[] {
-  return (plan.changes ?? [])
-    .filter((change) => change.kind !== 'removed')
-    .slice(0, PREVIEWED)
-    .map((change) => ({
-      label: change.email,
-      value:
-        Object.entries(change.fields ?? {})
-          .map(([name, diff]) => `${name}: ${text(diff.after)}`)
-          .join(' · ') || 'No fields',
-    }))
+function previewChanges(plan: ImportPlan): ImportChange[] {
+  return (plan.changes ?? []).filter((change) => change.kind !== 'removed').slice(0, PREVIEWED)
+}
+
+function sourceNamedIn(file: File, body: string): string | undefined {
+  try {
+    return uploadRequest(file.name, body, 'replace', new Date()).source?.trim() || undefined
+  } catch {
+    return undefined
+  }
 }
 
 export interface ImportWizardProps {
@@ -226,10 +231,14 @@ export interface ImportWizardProps {
 
 const EMAIL_REQUIRED = 'Choose the column that holds the email address.'
 
+const SOURCE_INVALID =
+  'Name the source with 1 to 64 characters, such as hr. Agnes keeps the name admin and names that start with sync: for itself.'
+
 export function ImportWizard({ open, onOpenChange, revert = null, onRevert }: ImportWizardProps) {
   const queryClient = useQueryClient()
   const [file, setFile] = useState<File | null>(null)
   const [source, setSource] = useState('')
+  const [sourceChecked, setSourceChecked] = useState(false)
   const [mode, setMode] = useState<ImportMode>('replace')
   const [separator, setSeparator] = useState('/')
   const [request, setRequest] = useState<PlanRequest | null>(null)
@@ -245,6 +254,7 @@ export function ImportWizard({ open, onOpenChange, revert = null, onRevert }: Im
     if (open) {
       setFile(null)
       setSource('')
+      setSourceChecked(false)
       setMode('replace')
       setSeparator('/')
       setRequest(null)
@@ -269,6 +279,20 @@ export function ImportWizard({ open, onOpenChange, revert = null, onRevert }: Im
   })
 
   const name = revert ? revert.source : source.trim()
+  const sourceInvalid = sourceChecked && !SOURCE_PATTERN.test(source.trim())
+
+  const pickFile = (next: File[]) => {
+    const picked = next[0] ?? null
+    setFile(picked)
+    if (!picked) return
+    void picked
+      .text()
+      .then((body) => {
+        const named = sourceNamedIn(picked, body)
+        if (named) setSource((current) => (current.trim() === '' ? named : current))
+      })
+      .catch(() => undefined)
+  }
   const shown = revert ? (revertPlan.data ?? null) : plan
   const mapping = plan?.summary.columns ?? {}
   const headers = plan
@@ -299,8 +323,10 @@ export function ImportWizard({ open, onOpenChange, revert = null, onRevert }: Im
 
   const upload = async () => {
     if (!file) return 'Choose a CSV or JSON file.'
-    if (!SOURCE_PATTERN.test(name))
-      return 'Name the source with 1 to 64 characters, such as hr. The names admin and sync: are taken by Agnes.'
+    if (!SOURCE_PATTERN.test(name)) {
+      setSourceChecked(true)
+      return SOURCE_INVALID
+    }
     try {
       const read = uploadRequest(file.name, await file.text(), mode, new Date())
       const next = { ...read.request, unit_path_separator: separator.trim() || '/' }
@@ -346,7 +372,7 @@ export function ImportWizard({ open, onOpenChange, revert = null, onRevert }: Im
     <>
       <FileUpload
         accept={{ 'text/csv': ['.csv'], 'application/json': ['.json'] }}
-        onFilesChange={(next) => setFile(next[0] ?? null)}
+        onFilesChange={pickFile}
       >
         <FileUpload.DropZone
           id="dir-import-drop"
@@ -358,7 +384,7 @@ export function ImportWizard({ open, onOpenChange, revert = null, onRevert }: Im
         </FileUpload.DropZone>
         <FileUpload.FileList files={file ? [file] : []} onRemove={() => setFile(null)} />
       </FileUpload>
-      <FormGroup>
+      <FormGroup state={sourceInvalid ? 'error' : 'default'}>
         <Label htmlFor="dir-import-source">Source</Label>
         <FormGroup.TextInput
           id="dir-import-source"
@@ -367,6 +393,7 @@ export function ImportWizard({ open, onOpenChange, revert = null, onRevert }: Im
           value={source}
           onValueChange={setSource}
         />
+        {sourceInvalid && <FormGroup.Error role="alert">{SOURCE_INVALID}</FormGroup.Error>}
         <FormGroup.Help>
           Importing again under the same name updates that source; another name adds a source.
         </FormGroup.Help>
@@ -417,13 +444,8 @@ export function ImportWizard({ open, onOpenChange, revert = null, onRevert }: Im
           />
         </FormGroup>
       ))}
-      {plan && previewFacts(plan).length > 0 && (
-        <FactList
-          layout="properties"
-          wrapLabels
-          label={`The first ${PREVIEWED} people`}
-          facts={previewFacts(plan)}
-        />
+      {plan && previewChanges(plan).length > 0 && (
+        <ChangeItems label={`The first ${PREVIEWED} people`} changes={previewChanges(plan)} />
       )}
     </>
   )
@@ -485,6 +507,7 @@ export function ImportWizard({ open, onOpenChange, revert = null, onRevert }: Im
                 label: 'Upload',
                 body: uploadStep,
                 validate: upload,
+                clearsError: (message: string) => message === SOURCE_INVALID,
                 submitLabel: 'Read the file',
                 busyLabel: 'Reading…',
               },

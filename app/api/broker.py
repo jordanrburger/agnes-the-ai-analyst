@@ -1998,10 +1998,13 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
     except ClientDisconnect:
         return Response(status_code=499)
     mark_broker("body_received")
+    from src.llm_vertex_labels import is_label_header
+
     headers = {
         k: v
         for k, v in request.headers.items()
-        if k.lower()
+        if not is_label_header(k)
+        and k.lower()
         not in (
             "host",
             "authorization",
@@ -2583,6 +2586,12 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
             yield body
 
         guarded_native_body = native_copilot and is_completion and routed_body is None
+        if vertex_mode:
+            from src.llm_vertex_labels import label_headers
+
+            headers = {k: v for k, v in headers.items() if not is_label_header(k)} | label_headers(
+                completion_context.workload if completion_context is not None else "chat"
+            )
         try:
             upstream_req = client.build_request(
                 request.method,

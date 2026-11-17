@@ -3123,7 +3123,8 @@ async def list_skills(
     (``commands/*.md``). Their token, unlike a skill's, depends on how the
     plugin was delivered — ``/<plugin>:<command>`` where Agnes installed a real
     plugin (docker), ``/<command>`` where it could only flatten the plugin
-    into project files (kai-agent). ``list_marketplace_commands`` documents the
+    into project files (kai-agent), and none at all on the Copilot engine, which
+    loads a plugin's skills only. ``list_marketplace_commands`` documents the
     CLI handshake that table was verified against. Plugin AGENTS are delivered
     but deliberately not listed: they are dispatched by the Task tool, not by a
     slash command.
