@@ -1103,19 +1103,13 @@ OpenAI-compatible Vertex endpoint
 provider through `app/api/broker_openai.py`), for which Google documents no
 label support, and anything not on Vertex.
 
-`tests/test_llm_vertex_labels.py` refuses, outside the labelled call sites,
-per enclosing function, a reference to or import of `AnthropicVertex` /
-`AsyncAnthropicVertex` (import, module and assignment aliases or a
-`getattr` by name included), a Vertex
-URL helper, a string literal holding a Vertex API host, and a
-`vertexai=` / `enterprise=` client, and any `google.genai` / `google.genai.client`
-`Client` construction, however the module is aliased (the SDK can switch one
-to Vertex from its environment). It is a syntactic
-ratchet: a host assembled from
-fragments at runtime is outside it; a new Claude client is built with
-`connectors.llm.vertex_provider.create_vertex_client` or
-`create_async_vertex_client`, whose HTTP client sets the header on every
-request.
+`tests/test_llm_vertex_labels.py` is a tripwire for ordinary new call sites: it
+fails when a file outside the shared factory (`connectors/llm/vertex_provider.py`)
+and the Gemini runtime (`connectors/llm/runtime.py`) constructs
+`AnthropicVertex(` / `AsyncAnthropicVertex(` or `genai.Client(`, passes
+`vertexai=True`, or holds a Vertex API URL. A new Claude client is built with
+`create_vertex_client` or `create_async_vertex_client`, whose HTTP client sets
+the label headers on every request. Deliberate indirection is left to review.
 
 ## Web journey metrics — client-measured, no content, no user id
 
