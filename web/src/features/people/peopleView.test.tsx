@@ -132,6 +132,13 @@ describe('old People URLs', () => {
     expect(isLegacyPeopleSearch({ view: 'chart', group: 'needs_fixing' })).toBe(false)
   })
 
+  it('drop a group the views do not have, so a hand-made link opens Everyone', () => {
+    expect(isLegacyPeopleSearch({ view: 'chart', group: 'everyone' })).toBe(true)
+    expect(to({ view: 'chart', group: 'everyone' })).toBe('/people?view=chart')
+    expect(to({ view: 'list', group: 'nobody', q: 'ana' })).toBe('/people?view=list&q=ana')
+    expect(isLegacyPeopleSearch({ view: 'chart', group: 'leads' })).toBe(false)
+  })
+
   it('turn the old list views into a group of the list', () => {
     expect(to({ view: 'my_unit', q: 'a' })).toBe('/people?view=list&q=a&group=my_unit')
     expect(to({ view: 'everyone' })).toBe('/people?view=list')

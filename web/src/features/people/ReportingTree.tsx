@@ -228,7 +228,7 @@ export function ReportingTree({
           action={onClearGroup ? <Button onClick={onClearGroup}>Show everyone</Button> : undefined}
         />
       )
-    if (status(first.error) === 422)
+    if (status(first.error) === 422 && focus && from)
       return (
         <StateView
           state="nothing_found"
