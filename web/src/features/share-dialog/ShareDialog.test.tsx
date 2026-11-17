@@ -165,7 +165,6 @@ function mountArtifact(
         brand="Agnes"
         publicLinks={publicLinks}
         canShare={canShare}
-        redesigned
         canEditRules={canShare}
       />
     </QueryClientProvider>,
@@ -259,7 +258,6 @@ describe('artifact sharing panels', () => {
           brand="Agnes"
           publicLinks
           canShare={false}
-          redesigned
           canEditRules
         />
       </QueryClientProvider>,
