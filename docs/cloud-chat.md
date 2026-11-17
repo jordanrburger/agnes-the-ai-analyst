@@ -1039,8 +1039,12 @@ The gate puts it in the deny reason the agent reads: for a plan the agent
 revises the plan, for any other call the agent is told the call was not
 performed and to change it the way the person asked. Both harnesses pass it
 through the same gate, so on `copilot` the change reaches the model through
-the pre-tool hook's deny reason, as it does through the PreToolUse hook on
-`claude-code`.
+the pre-tool hook's deny reason (and through the `bash` tool's denied result),
+as it does through the PreToolUse hook on `claude-code`. A model reads a tool
+result as untrusted, so without more it took the person's words for an
+injection and refused to retry; the Copilot system prompt therefore says that
+a denial naming what the user asked for instead carries the person's own
+words from the card.
 
 The gate is armed on every surface. Whether a given request can be
 answered is decided per request, at the manager's fan-out, from the
