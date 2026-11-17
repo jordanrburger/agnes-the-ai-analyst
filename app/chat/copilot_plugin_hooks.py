@@ -6,6 +6,7 @@ import os
 import re
 import signal
 from collections.abc import Iterable
+from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -74,21 +75,22 @@ def marketplace_plugin_dirs(tree: Path) -> list[Path]:
 def _hook_documents(root: Path) -> list[dict]:
     manifest = _read_json(root / ".claude-plugin" / "plugin.json")
     declared = manifest.get("hooks") if isinstance(manifest, dict) else None
-    blocks: list[Any] = []
-    paths = [root / "hooks" / "hooks.json"]
-    if isinstance(declared, dict):
-        blocks.append(declared)
-    for entry in [declared] if isinstance(declared, str) else declared if isinstance(declared, list) else []:
-        if isinstance(entry, str):
-            paths.append(root / entry)
+    sources: list[Any] = [root / "hooks" / "hooks.json"]
+    for entry in declared if isinstance(declared, list) else [declared]:
+        if isinstance(entry, dict):
+            sources.append(entry)
+        elif isinstance(entry, str):
+            path = root / entry
+            sources.append(path / "hooks.json" if path.is_dir() else path)
     seen: set[Path] = set()
-    for path in paths:
-        if path.is_file() and _inside(path, root) and path.resolve() not in seen:
-            seen.add(path.resolve())
-            blocks.append(_read_json(path))
     documents = []
-    for block in blocks:
-        events = block.get("hooks") if isinstance(block, dict) and isinstance(block.get("hooks"), dict) else block
+    for source in sources:
+        if isinstance(source, Path):
+            if not source.is_file() or not _inside(source, root) or source.resolve() in seen:
+                continue
+            seen.add(source.resolve())
+            source = _read_json(source)
+        events = source.get("hooks") if isinstance(source, dict) and isinstance(source.get("hooks"), dict) else source
         if isinstance(events, dict):
             documents.append(events)
     return documents
@@ -164,11 +166,22 @@ async def _drain(stream: asyncio.StreamReader | None, sink: bytearray) -> None:
             sink.extend(chunk[: _OUTPUT_LIMIT - len(sink)])
 
 
+_REAPING: set[asyncio.Task] = set()
+
+
 def _kill(proc: asyncio.subprocess.Process) -> None:
     try:
         os.killpg(proc.pid, signal.SIGKILL)
     except (ProcessLookupError, PermissionError):
         pass
+
+
+def _reap(proc: asyncio.subprocess.Process) -> None:
+    _kill(proc)
+    if proc.returncode is None:
+        task = asyncio.get_running_loop().create_task(proc.wait())
+        _REAPING.add(task)
+        task.add_done_callback(_REAPING.discard)
 
 
 async def _feed(proc: asyncio.subprocess.Process, payload: bytes) -> None:
@@ -183,8 +196,14 @@ async def _feed(proc: asyncio.subprocess.Process, payload: bytes) -> None:
         proc.stdin.close()
 
 
-async def run_command(hook: PluginHook, payload: dict, workdir: Path) -> tuple[int | None, str, str]:
-    env = {**os.environ, "CLAUDE_PROJECT_DIR": str(workdir), "CLAUDE_PLUGIN_ROOT": str(hook.root)}
+async def run_command(
+    hook: PluginHook,
+    payload: dict,
+    workdir: Path,
+    tracked: set[asyncio.subprocess.Process] | None = None,
+    extra_env: dict[str, str] | None = None,
+) -> tuple[int | None, str, str]:
+    env = {**os.environ, **(extra_env or {}), "CLAUDE_PROJECT_DIR": str(workdir), "CLAUDE_PLUGIN_ROOT": str(hook.root)}
     proc = await asyncio.create_subprocess_exec(
         "bash",
         "-c",
@@ -196,6 +215,8 @@ async def run_command(hook: PluginHook, payload: dict, workdir: Path) -> tuple[i
         stderr=asyncio.subprocess.PIPE,
         start_new_session=True,
     )
+    processes = tracked if tracked is not None else set()
+    processes.add(proc)
     out, err = bytearray(), bytearray()
     try:
         async with asyncio.timeout(hook.timeout):
@@ -204,12 +225,13 @@ async def run_command(hook: PluginHook, payload: dict, workdir: Path) -> tuple[i
             )
             await proc.wait()
     except TimeoutError:
-        _kill(proc)
-        await proc.wait()
+        _reap(proc)
         return None, "", ""
-    except asyncio.CancelledError:
-        _kill(proc)
+    except BaseException:
+        _reap(proc)
         raise
+    finally:
+        processes.discard(proc)
     return proc.returncode, out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
 
 
@@ -254,14 +276,29 @@ def combine(outcomes: Iterable[HookOutcome]) -> HookOutcome:
 
 
 class PluginHookRunner:
-    def __init__(self, workdir: Path, hooks: PluginHooks | None = None):
+    def __init__(
+        self,
+        workdir: Path,
+        hooks: PluginHooks | None = None,
+        processes: set[asyncio.subprocess.Process] | None = None,
+    ):
         self.workdir = workdir
         self.hooks = hooks or PluginHooks()
+        self.processes = processes if processes is not None else set()
+
+    async def cleanup(self) -> None:
+        running = tuple(self.processes)
+        for proc in running:
+            _kill(proc)
+        if running:
+            with suppress(TimeoutError):
+                async with asyncio.timeout(5):
+                    await asyncio.gather(*(proc.wait() for proc in running), return_exceptions=True)
 
     def events(self) -> frozenset[str]:
         return frozenset(hook.event for hook in self.hooks.hooks)
 
-    async def run(self, event: str, target: str | None, fields: dict) -> HookOutcome:
+    async def run(self, event: str, target: str | None, fields: dict, env: dict[str, str] | None = None) -> HookOutcome:
         selected: dict[tuple[str, str], PluginHook] = {}
         for hook in self.hooks.hooks:
             if hook.event == event and matches(hook.matcher, target):
@@ -277,7 +314,8 @@ class PluginHookRunner:
             **fields,
         }
         results = await asyncio.gather(
-            *(run_command(hook, payload, self.workdir) for hook in selected.values()), return_exceptions=True
+            *(run_command(hook, payload, self.workdir, self.processes, env) for hook in selected.values()),
+            return_exceptions=True,
         )
         outcomes = []
         for result in results:

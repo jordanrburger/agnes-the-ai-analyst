@@ -185,6 +185,30 @@ class TestExportMarketplaceTree:
         assert [(hook.plugin, hook.event, hook.matcher) for hook in loaded.hooks] == [(plugin, "PreToolUse", "Bash")]
         assert loaded.skipped == {plugin: ("Notification",)}
 
+    def test_copilot_loads_inline_and_file_hooks_the_manifest_lists(self, stacked, tmp_path):
+        from app.chat.copilot_plugin_hooks import load_plugin_hooks
+        from app.utils import get_marketplaces_dir
+
+        conn, user = stacked
+        source = get_marketplaces_dir() / "mkt" / "plugins" / "kbl"
+        (source / "extra").mkdir()
+        (source / "extra" / "hooks.json").write_text(
+            json.dumps({"hooks": {"PostToolUse": [_hook_group("from-file", matcher="Bash")]}}), encoding="utf-8"
+        )
+        inline = {"UserPromptSubmit": [_hook_group("from-inline")]}
+        manifest = json.loads((source / ".claude-plugin" / "plugin.json").read_text())
+        manifest["hooks"] = ["./extra/hooks.json", inline]
+        (source / ".claude-plugin" / "plugin.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+        export_marketplace_tree(conn, user, tmp_path / "work" / ".claude" / "agnes-marketplace", skills_only=True)
+        loaded = load_plugin_hooks(tmp_path / "work")
+
+        assert [(hook.event, hook.command) for hook in loaded.hooks] == [
+            ("PreToolUse", "true"),
+            ("PostToolUse", "from-file"),
+            ("UserPromptSubmit", "from-inline"),
+        ]
+
     def test_an_empty_stack_removes_a_previous_tree(self, db_conn, tmp_path):
         """A user who unsubscribed from everything must not keep yesterday's
         marketplace — and an empty manifest is not registrable anyway."""

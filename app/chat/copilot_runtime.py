@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import re
+import shlex
 import signal
 import sys
 import time
@@ -468,7 +469,9 @@ class CopilotBridge:
         self.merge_group: Any = None
         self.follow_ups: list[dict] = []
         self.seen_user_messages: dict[str, tuple[int, int]] = {}
-        self.plugin_hooks = PluginHookRunner(workdir)
+        self.hook_processes: set[asyncio.subprocess.Process] = set()
+        self.plugin_hooks = PluginHookRunner(workdir, processes=self.hook_processes)
+        self.hook_env_file = workdir / ".agnes-runtime" / "copilot" / "hook-env.sh"
 
     def provider_config(self) -> dict:
         return _provider(self.wire)
@@ -770,7 +773,15 @@ class CopilotBridge:
 
     async def session_started(self, data: dict, context: dict) -> dict | None:
         source = {"new": "startup"}.get(str(data.get("source")), str(data.get("source") or "startup"))
-        hooked = await self.plugin_hooks.run("SessionStart", source, self.hook_fields(source=source))
+        env: dict[str, str] = {}
+        try:
+            self.hook_env_file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            with self.hook_env_file.open("w" if source == "startup" else "a", encoding="utf-8"):
+                pass
+            env["CLAUDE_ENV_FILE"] = str(self.hook_env_file)
+        except OSError:
+            env = {}
+        hooked = await self.plugin_hooks.run("SessionStart", source, self.hook_fields(source=source), env)
         return {"additionalContext": hooked.context} if hooked.context else None
 
     def permission_key(self, name: str, args: dict) -> str:
@@ -1039,11 +1050,19 @@ class CopilotBridge:
         finally:
             self.processes.discard(proc)
 
+    def hook_env_prefix(self) -> str:
+        try:
+            if self.hook_env_file.is_file() and self.hook_env_file.stat().st_size:
+                return f". {shlex.quote(str(self.hook_env_file))}\n"
+        except OSError:
+            pass
+        return ""
+
     async def spawn_shell(self, command: str) -> asyncio.subprocess.Process:
         proc = await asyncio.create_subprocess_exec(
             "bash",
             "-c",
-            command,
+            self.hook_env_prefix() + command,
             cwd=self.workdir,
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
@@ -1086,6 +1105,7 @@ class CopilotBridge:
                 await asyncio.gather(*tuple(self.spawning), return_exceptions=True)
         for proc in tuple(self.process_groups.values()):
             await self.kill_process(proc)
+        await self.plugin_hooks.cleanup()
 
     async def stop(self, session: Any, cause: str) -> None:
         if not self.active or self.finalized or self.finished.is_set():
@@ -1486,7 +1506,9 @@ def _session_options(
     instructions, restored, skill_directories = context_files or _session_context_files(
         bridge, workdir, include_restore=include_restore
     )
-    bridge.plugin_hooks = PluginHookRunner(workdir, None if action_mode else load_plugin_hooks(workdir))
+    bridge.plugin_hooks = PluginHookRunner(
+        workdir, None if action_mode else load_plugin_hooks(workdir), processes=bridge.hook_processes
+    )
     configured_servers = bridge.configured_servers()
     if action_mode:
         configured_servers = runner._action_mode_options(configured_servers)["mcp_servers"]

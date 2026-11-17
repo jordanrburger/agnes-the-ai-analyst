@@ -3126,3 +3126,59 @@ async def test_copilot_plugin_hooks_block_and_follow_calls_but_never_approve_one
     logged = json.loads((tmp_path / "post.log").read_text())
     assert logged["hook_event_name"] == "PostToolUse"
     assert (logged["tool_name"], logged["tool_input"]) == ("Bash", {"command": "echo ok"})
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("stop", ["cancel", "cleanup"])
+async def test_copilot_plugin_hook_process_is_reaped_when_cancelled_or_cleaned_up(tmp_path, stop):
+    from app.chat.copilot_plugin_hooks import PluginHookRunner, load_plugin_hooks
+
+    _hook_plugin(tmp_path, {"PreToolUse": [{"hooks": [{"type": "command", "command": "sleep 30"}]}]}, {})
+    bridge = CopilotBridge(lambda frame: None, tmp_path, None, None, TurnStopSignal(), 3)
+    bridge.plugin_hooks = PluginHookRunner(tmp_path, load_plugin_hooks(tmp_path), processes=bridge.hook_processes)
+    running = asyncio.create_task(bridge.plugin_hooks.run("PreToolUse", "Bash", {}))
+    async with asyncio.timeout(10):
+        while not bridge.hook_processes:
+            await asyncio.sleep(0)
+    [proc] = bridge.hook_processes
+    if stop == "cancel":
+        running.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await running
+    else:
+        await bridge.cleanup_processes()
+        assert not (await running).blocked
+    async with asyncio.timeout(10):
+        while proc.returncode is None:
+            await asyncio.sleep(0)
+    assert proc.returncode == -signal.SIGKILL
+    assert not bridge.hook_processes
+    with pytest.raises(ProcessLookupError):
+        os.kill(proc.pid, 0)
+
+
+@pytest.mark.anyio
+async def test_copilot_session_start_hook_environment_reaches_later_shell_commands_only(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from app.chat.copilot_plugin_hooks import PluginHookRunner, load_plugin_hooks
+
+    monkeypatch.delenv("HOOKPROBE", raising=False)
+    command = 'echo "export HOOKPROBE=from-session-start" >> "$CLAUDE_ENV_FILE"'
+    _hook_plugin(tmp_path, {"SessionStart": [{"hooks": [{"type": "command", "command": command}]}]}, {})
+    gate = ApprovalGate(lambda frame: None, tmp_path / "missing")
+    bridge = CopilotBridge(lambda frame: None, tmp_path, gate, None, TurnStopSignal(), 3)
+    bridge.plugin_hooks = PluginHookRunner(tmp_path, load_plugin_hooks(tmp_path), processes=bridge.hook_processes)
+    bridge.begin("t", "claude-opus-5-5", "high")
+
+    async def shell(ident):
+        result = await bridge.bash(SimpleNamespace(arguments={"command": "echo [$HOOKPROBE]"}, tool_call_id=ident))
+        return result.text_result_for_llm
+
+    assert await shell("before") == "[]\n"
+    await bridge.session_started({"source": "new"}, {})
+    await bridge.session_started({"source": "resume"}, {})
+    assert await shell("after") == "[from-session-start]\n"
+    assert "HOOKPROBE" not in os.environ
+    await bridge.session_started({"source": "startup"}, {})
+    assert bridge.hook_env_file.read_text().count("HOOKPROBE") == 1

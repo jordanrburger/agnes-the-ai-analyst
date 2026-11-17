@@ -616,7 +616,8 @@ session's configuration is still denied.
 **Plugin hooks on Copilot** (`app/chat/copilot_plugin_hooks.py`). The session
 keeps `enable_file_hooks: false` and `hook_directories: []`, so the SDK never
 runs a plugin's hooks on its own. Agnes reads each plugin's `hooks/hooks.json`
-(and the hooks files or inline block its `plugin.json` names) in the
+plus what its `plugin.json` `hooks` names (a hooks file or folder, an inline
+hooks object, or a list mixing both, in the listed order) in the
 marketplace manifest's order, which is the resolver's order the Claude harness
 installs in, and runs the matching commands itself from its SDK hook handlers:
 
@@ -626,7 +627,7 @@ installs in, and runs the matching commands itself from its SDK hook handlers:
 | `PostToolUse` | `on_post_tool_use` | runs after the call; exit 2 stderr, `decision: block` reason and `additionalContext` reach the model |
 | `PostToolUseFailure` | `on_post_tool_use_failure` | as `PostToolUse`, for a failed call |
 | `UserPromptSubmit` | `on_user_prompt_submitted` | exit 2 or `decision: block` refuses the message, no model turn runs and the hook's message is the answer; plain stdout or `additionalContext` is added as context |
-| `SessionStart` | `on_session_start` | plain stdout or `additionalContext` is added as context; the matcher sees `startup` or `resume` |
+| `SessionStart` | `on_session_start` | plain stdout or `additionalContext` is added as context; the matcher sees `startup` or `resume`; what the hook appends to `$CLAUDE_ENV_FILE` is sourced before every later bash command of the session |
 
 Every other event (`Stop`, `SubagentStop`, `Notification`, `PreCompact`,
 `SessionEnd`, …) and every hook whose `type` is not `command` is skipped and
@@ -639,7 +640,16 @@ list, anything else a regular expression; matching hooks run in parallel,
 identical commands once. Each command runs with `bash -c` in the workspace, as
 the session user, with `CLAUDE_PROJECT_DIR` and `CLAUDE_PLUGIN_ROOT` set; its
 `timeout` (seconds, default 600) kills its process group, and a timed-out or
-failing hook (exit code other than 0 and 2) has no effect.
+failing hook (exit code other than 0 and 2) has no effect. A hook still running
+when its turn is cancelled or the session's processes are cleaned up is killed
+the same way and reaped in the background.
+
+`CLAUDE_ENV_FILE` is set for `SessionStart` hooks only, as in Claude Code. It is
+`.agnes-runtime/copilot/hook-env.sh` in the workspace (directory `0700`),
+emptied when a new session starts and kept on resume. The bash tool sources it
+in front of each command it runs, after the approval gate has ruled on the
+command as written; the runner's own process, the gate and the other hooks
+never read it.
 
 Where the hooks sit relative to the approval gate: in `CopilotBridge.pre_tool`
 they run after Agnes's own refusals (stopped turn, unknown tool, action mode,
