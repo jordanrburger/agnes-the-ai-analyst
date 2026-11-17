@@ -186,6 +186,7 @@ jobs:
         run: pnpm build
 
       - name: Start Agnes (dev mode)
+        id: start_agnes
         run: web/gates/serve.sh start
 
       - name: Run gates
@@ -202,7 +203,7 @@ jobs:
           fi
 
       - name: Run client-navigation smoke
-        if: ${{ !cancelled() && matrix.shard == 1 }}
+        if: ${{ !cancelled() && matrix.shard == 1 && steps.start_agnes.outcome == 'success' }}
         working-directory: web
         env:
           CI: "1"

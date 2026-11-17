@@ -294,8 +294,32 @@ class ReviewWorkOut(BaseModel):
     )
 
 
+class QuestionOffersOut(BaseModel):
+    asked: int = Field(description="Open knowledge questions offered in chat in the window.")
+    answered: int = Field(description="Of those, answered by the person they were offered to.")
+    not_me: int = Field(description="Of those, the person said the question is not for them.")
+    unanswered: int = Field(description="Of those, neither answered nor declined.")
+
+
+class QuestionAsksHealthOut(BaseModel):
+    asked: int = Field(0, description="Inbox asks made in the last 7 days.")
+    answered: int = Field(0, description="Inbox asks answered in the last 7 days, whenever they were made.")
+    not_me: int = Field(0, description="Inbox asks passed on with Not me in the last 7 days.")
+    dismissed: int = Field(0, description="Inbox asks dismissed in the last 7 days.")
+    expired: int = Field(
+        0,
+        description="Inbox asks closed in the last 7 days without an answer from the person asked: left for 7 days, "
+        "or settled by someone else first.",
+    )
+
+
 class PipelineOut(BaseModel):
     days: int
+    question_asks: QuestionAsksHealthOut | None = Field(
+        default=None,
+        description="Asks to the person most likely to know an open question, over the last 7 days whatever `days` "
+        "is. Null while `memory_question_routing` is off.",
+    )
     authors_outside_listed_groups: int = Field(
         default=0,
         description="Open proposals from authors in none of the groups that keep their own knowledge: they can reach "
@@ -335,6 +359,11 @@ class PipelineOut(BaseModel):
     kai: KaiOut
     captures: CaptureHealthOut
     unbacked_evidence: UnbackedEvidenceOut
+    question_offers: QuestionOffersOut | None = Field(
+        default=None,
+        description="Open knowledge questions offered in chat in the window and what became of them; null while "
+        "the memory_question_offers switch is off.",
+    )
     honest_numbers: bool = Field(
         default=False,
         description="The `memory_impact_honest_numbers` switch is on: show automatic approvals apart from a reviewer's.",

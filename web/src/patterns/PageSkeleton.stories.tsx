@@ -9,7 +9,7 @@ const meta = {
     docs: {
       description: {
         component:
-          'The one loading state for a page. The shell draws the `page` kind before the bundle runs, the router draws it while a page’s code loads, and each archetype draws its own kind while its query is pending: `IndexPage` keeps its real header and toolbar and fills the table (`SkeletonRows`) or card grid (`SkeletonCards`); `DetailPage`, `FormPage` and `ProseView` draw `detail`, `form` and `prose`. A page never renders a spinner or a “Loading…” card for its first load; the `loading` text it passes is what a screen reader announces.',
+          'The one loading state for a page. The shell draws the `page` kind before the bundle runs, the router draws it while a page’s code loads, and each archetype draws its own kind while its query is pending: `IndexPage` keeps its real header and toolbar and fills the table (`SkeletonRows`) or card grid (`SkeletonCards`); `DetailPage`, `FormPage` and `ProseView` draw `detail`, `form` and `prose`. `single` drops the detail aside for a `wide` page, and `nav` reserves a `ProseView` sibling-nav column, so the skeleton sits where the loaded page will. A page never renders a spinner or a “Loading…” card for its first load; the `loading` text it passes is what a screen reader announces.',
       },
     },
   },
@@ -25,9 +25,17 @@ export const Index: Story = { args: { kind: 'index' } }
 
 export const Detail: Story = { args: { kind: 'detail', label: 'Loading data package…' } }
 
+export const DetailSingle: Story = {
+  args: { kind: 'detail', single: true, label: 'Loading your profile…' },
+}
+
 export const Form: Story = { args: { kind: 'form', label: 'Loading settings…' } }
 
 export const Prose: Story = { args: { kind: 'prose', label: 'Loading guide…' } }
+
+export const ProseWithNav: Story = {
+  args: { kind: 'prose', nav: true, label: 'Loading documentation…' },
+}
 
 export const TableRows: Story = {
   render: () => (

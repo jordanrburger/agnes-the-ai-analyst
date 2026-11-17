@@ -487,6 +487,34 @@ contract `10` or newer; startup refuses an unsupported or incomplete selection. 
 The seam governs the native sandbox runner on the `docker` provider; the
 kai-agent engine owns its own agent loop.
 
+Questions to the person behave the same on both harnesses. The `copilot`
+adapter replaces the Copilot SDK's built-in `ask_user` (one question with
+plain choices) with its own `ask_user` tool that takes the
+`AskUserQuestion` shape: one to four `questions`, each with a `header`,
+`multiSelect` and two to four `options` carrying a `label` and a
+`description`. Its handler runs the same `QuestionGate` (*Question gate* below),
+so the web card, the answers and the model-facing texts for a dismissal,
+an unattended session and a timeout are the Claude harness's. A dismissal
+lets the turn continue; a timeout ends it through the gate as it does
+there. Action-mode sessions get no question tool on either harness.
+
+Copilot has no Read tool, so its sessions get a custom `view_image` tool
+(`app/chat/copilot_view_image.py`, audited as `Read`) that returns a workspace
+image as a binary tool result: the path must resolve, after symlinks, to a
+regular file inside the session workspace, the bytes must sniff as PNG, JPEG,
+GIF or WebP (at most 20 MB), and an image over 1568 px or 3.75 MB is
+downscaled with Pillow before it is sent. The session declares vision support
+through `model_capabilities`, because the Copilot runtime drops tool images
+for a model whose vision limits it does not know. Every Claude model on the
+Anthropic wire sees images; a named provider's model does when its id starts
+with a known vision family (`gpt-4o`, `gpt-4.1`, `gpt-5`, `o3`, `o4`,
+`gemini`, `claude`), and any other model gets a tool failure that tells the
+agent to say it cannot see the image. The runtime rewrites "the Read tool" to
+`view_image` in the system prompt and in each user message it sends, so the
+upload lines and the artifact selection instruction name the tool that
+exists; the stored message keeps its original text. Action mode offers
+neither tool.
+
 Provider and harness selection require a restart. A running manager keeps
 its loaded `ChatConfig` until restart, even when an admin has saved another
 selection. Workers without a local manager load the same writable overlay;
@@ -535,7 +563,40 @@ verified against the CLI's init handshake, not assumed:
 | MCP server | `plugin:kbl:probe-mcp` | `probe-mcp` |
 
 `GET /api/chat/skills` reports the token for the running provider, which is what
-keeps the composer's slash menu honest. Three notes on the flattened shape:
+keeps the composer's slash menu honest.
+
+**On the Copilot engine** (`chat.provider: docker`, `chat.harness: copilot`) the
+same tree is written into the workspace, but no Claude Code plugin is installed:
+`marketplace_delivery()` answers `skills`, and only the plugins' skills load.
+`app/chat/copilot_runtime._session_context_files` hands every directory in
+`.claude/agnes-marketplace/plugins/` that holds a `SKILL.md` to the Copilot SDK
+as an explicit skill root, ahead of the bundled `.claude/skills`, so a skill
+keeps its bare name and a marketplace skill wins a name clash, as in the menu.
+An explicit root per skill, not the `plugins/` folder, because the SDK's own
+scan stops at the first `SKILL.md` on a path and skips hidden folders; and a
+`SKILL.md` with no frontmatter block is not loaded at all, so the menu leaves
+those out too. When two plugins in a stack ship a skill of the same name, one
+rule picks the winner for both sides (`marketplace_skill_winners` in
+`app/chat/skills_catalog.py`: the built-in plugin first, otherwise the last
+plugin in the marketplace resolver's order), and the export drops every other
+copy's `SKILL.md`, so the skill the menu describes is the one the session runs. Nothing resolves `${CLAUDE_PLUGIN_ROOT}` there, so each exported
+`SKILL.md` has it rewritten to its plugin's path relative to the workspace, plus
+a line naming that root. The other component kinds are refused, per kind:
+
+| Component | On Copilot | Why |
+|---|---|---|
+| skill | loaded, `/<name>` | `skill_directories` takes discovery-only roots with no filesystem grant; the skill runs through the same bash tool and approvals as every turn |
+| slash command | not loaded, not in the menu | the SDK has no Claude Code command format to load them from |
+| agent | not loaded | the session exposes no sub-agent tool to dispatch one with |
+| hook | not loaded | the SDK's hook format and events differ from `hooks/hooks.json`, and a plugin hook beside Agnes's own pre-tool policy callback is a policy change of its own |
+| MCP server | not loaded | the fast conversation path replaces every MCP server with the lazy foundation tools; and loading a plugin through the SDK's plugin channel starts its stdio servers itself, outside Agnes's configured server list |
+
+When the server writes the tree for a Copilot chat it logs a warning for each
+plugin that ships one of the refused kinds, and the `chat.harness` hint in
+`/admin/server-config` says the same. The runner still warms up each skill's
+`requirements.txt` from the shipped manifest.
+
+Three notes on the flattened shape:
 
 - **Hooks are added, never replaced.** Each plugin's `hooks/hooks.json` is
   merged into the workspace template's `.claude/settings.json` per event: the
@@ -802,6 +863,21 @@ Everything else is unchanged: a configured agent, a scoped agent, a
 co-session and a profiled session keep their overlay, and with the switch
 off the archive and the tool listing are what they were.
 
+### Open knowledge questions offered under an answer
+
+Off by default (`memory_question_offers`, needs `corporate_memory_v2`), web
+chat only, both providers. Nothing changes in the runtime: no turn note, no
+rules file, no tool. After a turn ends with an answer, the web chat calls
+`POST /api/chat/{chat_id}/question-offer` with the turn id; the server decides
+whether to offer one open knowledge question and the page renders it as a
+card under the answer (`web/src/features/chat/QuestionOfferCard.tsx`). The
+question text is written from other people's conversations, so it is kept out
+of the assistant's context on purpose. The server refuses anything that is not
+the caller's own plain web conversation (shared, channel, private, memory off,
+delegated, agent thread, profile, agent run, API or schedule origin). Who is
+offered what, the limits and the answer path:
+[`corporate-memory-v2.md`](corporate-memory-v2.md) → *Offered in chat*.
+
 ### Chat uploads
 
 `POST /api/chat/uploads` writes what the user attaches — the composer's
@@ -1005,6 +1081,24 @@ split the work. When the gate is not armed at all,
 auto-allowed: with no one able to approve the exit the agent would be
 trapped in a mode it could never leave, and auto-allowing the exit would be
 the very hole this closes.
+
+**A denial with a change.** An `approval_decision` frame with `decision:
+"deny"` may carry `change`, what the person wants instead (up to 4 000
+characters; the WebSocket keeps it only with the `quick_choices` rollout on).
+The gate puts it in the deny reason the agent reads: for a plan the agent
+revises the plan, for any other call the agent is told the call was not
+performed and to change it the way the person asked. Both harnesses pass it
+through the same gate, so on `copilot` the change reaches the model through
+the pre-tool hook's deny reason (and through the `bash` tool's denied result),
+as it does through the PreToolUse hook on `claude-code`. A model reads a tool
+result as untrusted, so without more it took the person's words for an
+injection and refused to retry, on both harnesses. The system prompt therefore
+says (`runner._DENIAL_PROMPT`, appended on `claude-code` and part of the
+Copilot system message) that a denial naming what the user asked for instead
+carries the person's own words from the card, and the workspace CLAUDE.md's
+"if it is declined, stop" rule makes the same exception. In the web chat the
+plan card's **Change the plan** box and, with `quick_choices` on, the
+**Something else** box under an ordinary approval card send it.
 
 The gate is armed on every surface. Whether a given request can be
 answered is decided per request, at the manager's fan-out, from the
@@ -3131,7 +3225,23 @@ limits. Metadata search does not grant permission to invoke its results.
 Cold resume refreshes the catalog rather than trusting workspace schemas.
 The transport has one owned lifetime and closes before Stop or retirement
 can report a settled final boundary. Ordinary executors and configurations
-without foundation HTTP retain their existing MCP setup.
+without foundation HTTP retain their existing MCP setup. The fixed executor
+keeps every other MCP server the session is configured with, such as the
+computer's `browser` server, as a direct MCP server, because foundation does
+not reach those.
+
+The Copilot gate (`CopilotBridge.pre_tool` in `app/chat/copilot_runtime.py`)
+recognises the MCP servers the session was configured with
+(`CopilotBridge.known_servers()`: the servers handed to the SDK session, plus
+`agnes-foundation` while its tools are reached lazily), not a fixed list. A
+tool of any other server is denied with "Tool is not authorized for this
+session". A recognised tool takes the same `ApprovalGate.check` decision as on
+the Claude Agent SDK harness, so the `browser` server's read tools run without
+a card and its other tools ask for approval. The SDK reports a tool as
+`<server>-<tool>`; the longest configured server name wins, and the call must
+still pair with an execution the SDK attributed to that same server, so a
+misread name is denied as unpaired. The Claude-only in-process servers
+(`agnes-delegation`, `agnes-wallet`) are not configured for Copilot sessions.
 
 The packaged core definitions are checked with
 `python3 scripts/generate_copilot_core_tools.py --root . --output app/chat/copilot_core_tools.json --check`. Generation runs

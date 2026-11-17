@@ -10,12 +10,13 @@ import signal
 import sys
 import time
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from contextlib import AsyncExitStack, suppress
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from app.chat.copilot_view_image import capabilities, harness_text
 from src.llm_pricing import resolve_price
 
 _MODELS = frozenset({"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"})
@@ -34,7 +35,9 @@ _MAINTENANCE_TRACKED_ATTEMPTS = 1024
 _CONTEXT_METADATA_SECONDS = 3.0
 _PAIRING_WAIT_SECONDS = 2.0
 _DEFAULT_BACKGROUND_FRACTION = 0.8
-_SERVERS = ("agnes-foundation", "agnes")
+_MAX_QUESTIONS = 4
+_MAX_QUESTION_OPTIONS = 4
+_AGNES_SERVERS = ("agnes-foundation", "agnes")
 _ROUTING_TOOL = "request_model_tier"
 _ROUTING_TIERS = {"light": 0, "standard": 1, "heavy": 2}
 _ROUTING_REASONS = frozenset({"routine", "analysis", "reasoning", "verification", "recovery"})
@@ -55,6 +58,7 @@ _ROUTING_PROMPT = (
 )
 _NATIVE_TOOLS = {
     "bash": "Bash",
+    "view_image": "Read",
     "ask_user": "AskUserQuestion",
     "skill": "Skill",
     "tool_search_tool": "ToolSearch",
@@ -74,18 +78,49 @@ _BUDGET_REFUSAL_MESSAGES = {
 }
 
 
-def canonical_tool(name: str, server: str | None = None, tool: str | None = None) -> str | None:
+def canonical_tool(
+    name: str, server: str | None = None, tool: str | None = None, *, servers: Iterable[str] = ()
+) -> str | None:
+    known = frozenset(servers)
     if server is not None:
-        if server in _SERVERS and tool and re.fullmatch(r"[A-Za-z0-9_-]+", tool):
+        if server in known and tool and re.fullmatch(r"[A-Za-z0-9_-]+", tool):
             return f"mcp__{server}__{tool}"
         return None
     if name in _NATIVE_TOOLS:
         return _NATIVE_TOOLS[name]
-    for source in _SERVERS:
+    for source in sorted(known, key=len, reverse=True):
         for prefix in (f"mcp__{source}__", f"{source}-"):
             if name.startswith(prefix):
-                return canonical_tool("", source, name[len(prefix) :])
+                return canonical_tool("", source, name[len(prefix) :], servers=known)
     return None
+
+
+def _questions(value: Any) -> list[dict]:
+    if not isinstance(value, list) or not 1 <= len(value) <= _MAX_QUESTIONS:
+        return []
+    questions = []
+    for item in value:
+        if not isinstance(item, dict) or not isinstance(item.get("question"), str) or not item["question"].strip():
+            return []
+        options = item.get("options")
+        if not isinstance(options, list) or not 2 <= len(options) <= _MAX_QUESTION_OPTIONS:
+            return []
+        if not all(isinstance(option, dict) and isinstance(option.get("label"), str) for option in options):
+            return []
+        questions.append(
+            {
+                "question": item["question"],
+                "header": str(item.get("header") or ""),
+                "multiSelect": item.get("multiSelect") is True,
+                "options": [
+                    {"label": option["label"], "description": str(option.get("description") or "")}
+                    for option in options
+                ],
+            }
+        )
+    if len({question["question"] for question in questions}) != len(questions):
+        return []
+    return questions
 
 
 def _wire(value: dict) -> str:
@@ -388,6 +423,7 @@ class CopilotBridge:
         self.model = ""
         self.wire = _ANTHROPIC_WIRE
         self.effort = ""
+        self.mcp_servers: frozenset[str] = frozenset()
         self.tools: dict[str, str] = {}
         self.completed_tools: set[str] = set()
         self.call_inputs: dict[str, str] = {}
@@ -415,6 +451,7 @@ class CopilotBridge:
         self.closing = False
         self.maintenance_interrupted = asyncio.Event()
         self.mergeable = False
+        self.merge_group: Any = None
         self.follow_ups: list[dict] = []
         self.seen_user_messages: dict[str, tuple[int, int]] = {}
 
@@ -425,6 +462,9 @@ class CopilotBridge:
         from app.chat import runner
 
         return runner._agnes_mcp_servers()
+
+    def known_servers(self) -> frozenset[str]:
+        return self.mcp_servers | ({"agnes-foundation"} if self.lazy_tools is not None else frozenset())
 
     def action_mode(self) -> bool:
         from app.chat import runner
@@ -506,6 +546,7 @@ class CopilotBridge:
         self.messages: list[str] = []
         self.deltas: list[str] = []
         self.mergeable = False
+        self.merge_group = None
         self.follow_ups.clear()
         self.seen_user_messages.clear()
         self.tokens_in = self.tokens_out = self.cache_read = self.cache_write = 0
@@ -604,7 +645,7 @@ class CopilotBridge:
             root = root and not data.get("agentId") and not data.get("parentAgentId")
             root = root and self.native_session_id is not None and data.get("sessionId") == self.native_session_id
             return {"permissionDecision": "allow" if self.routing_active() and root else "deny"}
-        name = canonical_tool(str(data.get("toolName", "")))
+        name = canonical_tool(str(data.get("toolName", "")), servers=self.known_servers())
         if name in {"BackgroundRun", "BackgroundRunUpdate"}:
             root = isinstance(context, dict) and context.get("agent_id", context.get("agentId")) is None
             if (
@@ -721,38 +762,42 @@ class CopilotBridge:
 
         return PermissionDecisionReject(feedback="Only explicitly gated tools are authorized")
 
-    async def ask(self, data: dict, context: dict) -> dict:
+    async def ask(self, invocation: Any) -> Any:
+        from copilot import ToolResult
 
-        if (
-            not self.active
-            or self.cancelled
-            or self.closing
-            or self.terminal
-            or self.stop_signal.stop_requested.is_set()
-        ):
-            raise RuntimeError("Turn is not active")
+        from app.chat import runner
+
+        if self.halted():
+            return ToolResult(result_type="denied", text_result_for_llm="Turn is not active")
         if self.action_mode():
-            raise RuntimeError("Questions are unavailable in action mode")
+            return ToolResult(result_type="denied", text_result_for_llm="Questions are unavailable in action mode")
         if self.question_gate is None:
-            raise RuntimeError("Question gate is unavailable")
-        question = str(data.get("question", ""))
-        outcome, answers = await self.question_gate.ask(
-            {
-                "questions": [
-                    {
-                        "question": question,
-                        "header": "Question",
-                        "multiSelect": False,
-                        "options": [{"label": str(choice), "description": ""} for choice in data.get("choices", [])],
-                    }
-                ]
-            }
-        )
-        if outcome != "answered" or not answers:
-            self.stop_signal.request_stop()
-            raise RuntimeError(f"Question {outcome}; no answer was supplied")
-        answer = str(answers.get(question, ""))
-        return {"answer": answer, "wasFreeform": answer not in data.get("choices", [])}
+            return ToolResult(result_type="failure", text_result_for_llm="Questions are unavailable in this session")
+        args = invocation.arguments if isinstance(invocation.arguments, dict) else {}
+        questions = _questions(args.get("questions"))
+        if not questions:
+            return ToolResult(
+                result_type="failure",
+                text_result_for_llm="Provide 1 to 4 questions, each with question text and 2 to 4 labelled options.",
+            )
+        outcome, answers = await self.question_gate.ask({"questions": questions})
+        if outcome == "answered" and answers:
+            pairs = ", ".join(
+                f"{json.dumps(question, ensure_ascii=False)}={json.dumps(answer, ensure_ascii=False)}"
+                for question, answer in answers.items()
+            )
+            return ToolResult(
+                text_result_for_llm=(
+                    f"User has answered your questions: {pairs}. You can now continue with the user's answers in mind."
+                )
+            )
+        if outcome == runner.UNATTENDED:
+            message = runner.QUESTION_UNATTENDED_MESSAGE
+        elif outcome == "timeout":
+            message = runner.question_timeout_message(self.question_gate.timeout_seconds)
+        else:
+            message = runner.QUESTION_DISMISSED_MESSAGE
+        return ToolResult(text_result_for_llm=message)
 
     async def steer(self, session: Any, frame: dict) -> None:
         response = {
@@ -775,7 +820,7 @@ class CopilotBridge:
             return
         try:
             async with asyncio.timeout(5):
-                await session.send(str(frame.get("text", "")), mode="immediate")
+                await session.send(harness_text(str(frame.get("text", ""))), mode="immediate")
         except Exception:
             logging.getLogger(__name__).exception("Copilot steering acceptance is unconfirmed")
             response["status"] = "unconfirmed"
@@ -789,11 +834,12 @@ class CopilotBridge:
         return self.active and not (self.cancelled or self.closing or self.terminal or self.finished.is_set())
 
     async def merge_follow_up(self, session: Any, frame: dict) -> bool:
-        if not (self.mergeable and frame.get("mergeable")) or not self.answer_running():
-            return False
         from app.chat import runner
 
-        prompt = runner._merged_prompt([str(frame.get("text", ""))], cut_short=True)
+        same_group = frame.get(runner.MERGE_GROUP) == self.merge_group
+        if not (self.mergeable and frame.get("mergeable") and same_group) or not self.answer_running():
+            return False
+        prompt = harness_text(runner._merged_prompt([str(frame.get("text", ""))], cut_short=True))
         entry = {"frame": frame, "prompt": prompt, "message_id": None, "state": "unconfirmed"}
         self.follow_ups.append(entry)
         try:
@@ -856,6 +902,16 @@ class CopilotBridge:
             (e for e in self.follow_ups if e["frame"].get("turn_id") == turn_id and e["state"] in ("steered", "taken")),
             None,
         )
+
+    async def view_image(self, invocation: Any) -> Any:
+        from copilot import ToolResult
+
+        from app.chat.copilot_view_image import load
+
+        if self.action_mode() or self.halted():
+            return ToolResult(result_type="denied", text_result_for_llm="Viewing images is unavailable now")
+        args = invocation.arguments if isinstance(invocation.arguments, dict) else {}
+        return await asyncio.to_thread(load, self.workdir, args.get("path"), model=self.model, wire=self.wire)
 
     async def bash(self, invocation: Any) -> Any:
         from copilot import ToolResult
@@ -1138,7 +1194,12 @@ class CopilotBridge:
         if kind == "tool.execution_start":
             tool_id = data.get("toolCallId", "")
             name = (
-                canonical_tool(data.get("toolName", ""), data.get("mcpServerName"), data.get("mcpToolName"))
+                canonical_tool(
+                    data.get("toolName", ""),
+                    data.get("mcpServerName"),
+                    data.get("mcpToolName"),
+                    servers=self.known_servers(),
+                )
                 or "unauthorized_tool"
             )
             self.tools[tool_id] = name
@@ -1352,7 +1413,7 @@ def _session_options(
 ) -> tuple[dict[str, Any], str]:
     from copilot import Tool
 
-    from app.chat import runner
+    from app.chat import copilot_view_image, runner
 
     if bridge.fast_conversation:
         _policy(
@@ -1392,6 +1453,53 @@ def _session_options(
             "required": ["command"],
         },
     )
+    ask = Tool(
+        name="ask_user",
+        description=(
+            "Ask the user 1 to 4 questions in one card when you need their decision or missing information to "
+            "continue. Each question has a short header (at most 12 characters), 2 to 4 options with a label and a "
+            "one-line description, and multiSelect true when several options may apply. The user can also type "
+            "their own answer. Put a recommended option first and end its label with (Recommended). If the user "
+            "skips the questions, continue with your best judgment."
+        ),
+        handler=bridge.ask,
+        overrides_built_in_tool=True,
+        skip_permission=True,
+        defer="never",
+        parameters={
+            "type": "object",
+            "properties": {
+                "questions": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": _MAX_QUESTIONS,
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "question": {"type": "string"},
+                            "header": {"type": "string"},
+                            "multiSelect": {"type": "boolean"},
+                            "options": {
+                                "type": "array",
+                                "minItems": 2,
+                                "maxItems": _MAX_QUESTION_OPTIONS,
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "label": {"type": "string"},
+                                        "description": {"type": "string"},
+                                    },
+                                    "required": ["label", "description"],
+                                },
+                            },
+                        },
+                        "required": ["question", "header", "multiSelect", "options"],
+                    },
+                }
+            },
+            "required": ["questions"],
+        },
+    )
     routing_tool = Tool(
         name=_ROUTING_TOOL,
         description=(
@@ -1424,11 +1532,18 @@ def _session_options(
         "on_event": bridge.observe,
         "hooks": {"on_pre_tool_use": bridge.pre_tool},
         "on_permission_request": bridge.permission,
-        "on_user_input_request": None if action_mode else bridge.ask,
-        "tools": [] if action_mode else [bash],
+        "tools": [] if action_mode else [bash, ask, copilot_view_image.definition(bridge.view_image)],
         "available_tools": ["mcp:*"]
         if action_mode
-        else ["custom:bash", "builtin:ask_user", "builtin:skill", "builtin:tool_search_tool", "mcp:*"],
+        else [
+            "custom:bash",
+            "custom:ask_user",
+            "custom:" + copilot_view_image.TOOL_NAME,
+            "builtin:skill",
+            "builtin:tool_search_tool",
+            "mcp:*",
+        ],
+        "model_capabilities": copilot_view_image.capabilities(policy[0], wire),
         "mcp_servers": servers,
         "working_directory": str(workdir),
         "memory": {"enabled": False},
@@ -1481,9 +1596,12 @@ def _session_options(
             raise RuntimeError("The foundation relay configuration must be refreshed")
         bridge.lazy_tools.base_tools = list(options["tools"])
         options["tools"] = bridge.lazy_tools.definitions()
-        options["available_tools"] = ["custom:*", "builtin:ask_user"] + (["builtin:skill"])
-        options["mcp_servers"] = {}
+        options["available_tools"] = ["custom:*", "builtin:skill"]
+        options["mcp_servers"] = {name: config for name, config in servers.items() if name not in _AGNES_SERVERS}
+        if options["mcp_servers"]:
+            options["available_tools"].append("mcp:*")
         options["tool_search"] = {"enabled": False}
+    bridge.mcp_servers = frozenset(options["mcp_servers"])
     prompt = [
         runner._NEXT_ACTIONS_CONTRACT,
         (
@@ -1507,6 +1625,7 @@ def _session_options(
             "required approvals. Do not claim unverified results or promise success or timing. "
             "Answer tool-free questions directly."
         ),
+        runner._DENIAL_PROMPT,
     ]
     if lazy:
         prompt.append(
@@ -1522,7 +1641,10 @@ def _session_options(
         from app.chat.copilot_background_tools import PROMPT
 
         prompt.append(PROMPT)
-    options["system_message"] = {"mode": "replace", "content": "\n\n".join(prompt)}
+    options["system_message"] = {
+        "mode": "replace",
+        "content": copilot_view_image.harness_text("\n\n".join(prompt)),
+    }
     fingerprint = hashlib.sha256(
         json.dumps(
             {
@@ -1549,14 +1671,30 @@ def _session_context_files(
     restore_path = Path(runner._CONTEXT_RESTORE_PATH)
     restore_root = Path("/tmp")
     roots = _context_roots(workdir)
+    candidates = [
+        *_marketplace_skill_roots(workdir),
+        workdir / ".claude" / "skills",
+        workdir / ".agents" / "skills",
+    ]
     return (
         _session_instructions(workdir),
         _read_context(restore_path, restore_root) if include_restore else "",
         [
             str(path)
-            for path in (workdir / ".claude" / "skills", workdir / ".agents" / "skills")
+            for path in candidates
             if path.is_dir() and any(path.resolve().is_relative_to(root) for root in roots)
         ],
+    )
+
+
+def _marketplace_skill_roots(workdir: Path) -> list[Path]:
+    from app.chat.marketplace_payload import MARKETPLACE_TREE_SUBDIR
+
+    plugins = workdir / MARKETPLACE_TREE_SUBDIR / "plugins"
+    if not plugins.is_dir() or plugins.is_symlink():
+        return []
+    return sorted(
+        {skill_md.parent for skill_md in plugins.rglob("SKILL.md") if skill_md.is_file() and not skill_md.is_symlink()}
     )
 
 
@@ -1567,6 +1705,23 @@ async def _async_session_options(
         _session_context_files, bridge, workdir, include_restore=options["include_restore"]
     )
     return _session_options(bridge, workdir, policy, context_files=context_files, **options)
+
+
+def _control(frame: dict, gate: Any, question_gate: Any) -> bool:
+    from app.chat import runner
+
+    kind = frame.get("type")
+    if kind == "approval_decision":
+        if gate is not None:
+            gate.resolve(
+                str(frame.get("request_id", "")), str(frame.get("decision", "")), str(frame.get("change") or "")
+            )
+        return True
+    if kind == "question_answer":
+        if question_gate is not None:
+            question_gate.resolve(str(frame.get("request_id", "")), runner._question_outcome(frame))
+        return True
+    return False
 
 
 async def copilot_agent_loop(
@@ -1597,16 +1752,7 @@ async def copilot_agent_loop(
     dropped: set[str | None] = set()
 
     def control(frame: dict) -> bool:
-        kind = frame.get("type")
-        if kind == "approval_decision":
-            if gate is not None:
-                gate.resolve(str(frame.get("request_id", "")), str(frame.get("decision", "")))
-            return True
-        if kind == "question_answer":
-            if question_gate is not None:
-                question_gate.resolve(str(frame.get("request_id", "")), runner._question_outcome(frame))
-            return True
-        return False
+        return _control(frame, gate, question_gate)
 
     from copilot import CopilotClient, RuntimeConnection
 
@@ -1814,7 +1960,11 @@ async def copilot_agent_loop(
                     owned = None
                     return await open_session(frame, desired)
                 if policy != previous_policy:
-                    await owned.set_model(policy[0], reasoning_effort=policy[1])
+                    await owned.set_model(
+                        policy[0],
+                        reasoning_effort=policy[1],
+                        model_capabilities=capabilities(policy[0], _wire(frame)),
+                    )
                 return owned, policy, fingerprint, desired
             except BaseException:
                 if owned is not None:
@@ -1976,6 +2126,7 @@ async def copilot_agent_loop(
                     continue
                 bridge.begin(frame.get("turn_id"), *policy, routing=frame.get("copilot_routing"), wire=_wire(frame))
                 bridge.mergeable = bool(frame.get("mergeable"))
+                bridge.merge_group = frame.get(runner.MERGE_GROUP)
                 if bridge.mergeable:
                     bridge.emit(runner._follow_up_taken([frame]))
                 bridge.context_fingerprint = str(frame.get("copilot_context", ""))
@@ -1985,7 +2136,7 @@ async def copilot_agent_loop(
                 shutdown_requested = False
                 try:
                     bridge.mark_turn_phase("sdk_send_begin")
-                    await session.send(str(frame.get("text", "")))
+                    await session.send(harness_text(str(frame.get("text", ""))))
                     bridge.mark_turn_phase("sdk_send_returned")
                     while not bridge.finished.is_set() and not bridge.retired:
                         if bridge.terminal and (

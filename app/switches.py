@@ -486,6 +486,7 @@ SWITCHES: tuple[Switch, ...] = (
             "sharing, spending, voice calls, approval level, pause, copy, template, delete; `agent_settings_get` reads "
             "them), and `agent_secret_offer` shows a card whose secure form takes the agent's tokens and secrets "
             "outside the chat."
+            " On an agent they own, a person also adds a connection by clicking: the chat box's + menu (Connection) and, with `compact_agent_panel`, the Works with card's Add open a picker of the registered services, and the chosen one shows the same connection card as the `connection_offer` tool."
         ),
     ),
     Switch(
@@ -664,10 +665,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=7572,
         introduced="2026-11-16",
+        default_on_since="2026-11-16",
         config_keys=("features", "mcp_edge_full_tools"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -2335,6 +2337,29 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="memory_keep_unchanged_capture",
+        purpose="rollout",
+        issue=4330,
+        introduced="2026-11-16",
+        config_keys=("corporate_memory_v2", "keep_unchanged_capture"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "When session analysis reads a chat conversation again at the same signals prompt and the same point, "
+            "for example after a facet prompt change re-extracts it, the lessons already captured are kept as they "
+            "are: proposal evidence and what the improvement loop already used do not change. Uploaded and "
+            "telemetry sessions, whose content can change without their end moving, are captured again as "
+            "before. Personal notes are "
+            "still proposed from the re-read, and capture on request still replaces the lessons. Needs "
+            "`corporate_memory_v2` on. Off: the re-read replaces the lessons, proposal evidence keeps the old "
+            "wording and lessons already used come back unused, as before."
+        ),
+    ),
+    Switch(
         name="memory_proposal_merge",
         purpose="rollout",
         issue=3258,
@@ -2353,6 +2378,35 @@ SWITCHES: tuple[Switch, ...] = (
             "a second one. Reviewers can also merge two open proposals of one domain and scope, editing the "
             "combined statement; the other proposal closes as merged and never reaches anyone. Needs "
             "`corporate_memory_v2` on. Off: every piece of knowledge opens its own proposal, as before."
+        ),
+    ),
+    Switch(
+        name="memory_question_routing",
+        purpose="rollout",
+        issue=3258,
+        introduced="2026-11-16",
+        config_keys=("corporate_memory_v2", "question_routing"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Asks the person most likely to know an Open Knowledge Question's answer, once a day: the owner of a "
+            "metric the question names, then people who taught or corrected the assistant on the question's "
+            "Conversation Topic, then the curators of its domain, then admins. The person gets an inbox item "
+            "with Answer, Not me and Dismiss, and the question's look-alikes to mark as the same question "
+            "(merged before the answer, so one answer closes them all) or different. At most three asks per "
+            "person in seven days across inbox and chat, most-asked and oldest questions first, and never a "
+            "question the sensitivity screen holds back; Not me passes the question to the next person, and an "
+            "ask nobody settles expires after seven days. Asks go to the inbox only. A suggested domain that "
+            "clears the confidence bar reaches its curators without an admin confirming it, until one of them "
+            "says Not me; a person is asked one of two look-alikes and sees the other under it, and the admins' "
+            "rolled-up open-questions notice leaves out asked questions and those look-alikes. An answer becomes "
+            "a taught signal and goes through proposal, check and approval. Loop health counts asked, "
+            "answered, not-me, dismissed and expired. Needs `corporate_memory_v2` on. Postgres-only. Makes no "
+            "LLM calls. Off: nobody is asked and suggested domains wait for an admin as before."
         ),
     ),
     Switch(
@@ -2378,6 +2432,29 @@ SWITCHES: tuple[Switch, ...] = (
             "Open, Resolved and Dismissed views, Resolve for a gap that needs a fix at the source, a domain an "
             "admin can set, and the questions each gap would answer. Needs `corporate_memory_v2` on. "
             "Postgres-only. Makes no LLM calls. Off: both pages behave as before."
+        ),
+    ),
+    Switch(
+        name="memory_question_offers",
+        purpose="rollout",
+        issue=3258,
+        introduced="2026-11-16",
+        config_keys=("corporate_memory_v2", "question_offers"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Offers an Open Knowledge Question to a person in web chat when their conversation is on the same "
+            "topic, as a line under a finished answer: the question text only, with Answer and Not me. At most "
+            "one offer per conversation and three asks per person in seven days, never in agent, API, "
+            "scheduled, shared, channel or private conversations, and never a question the person asked, one "
+            "outside their memory domains or one meant for a team they are not in. An answer becomes a taught "
+            "signal and goes through proposal, check and approval; Not me stops that question for them. Each "
+            "person can turn offers off in Settings, Memory. Loop health counts offers, answers and Not me. "
+            "Needs `corporate_memory_v2` and `chat_user_memory` on, since the setting lives on the Memory page. Postgres-only. Makes no LLM calls. Off: no offers are made."
         ),
     ),
     Switch(
@@ -4889,9 +4966,16 @@ SWITCHES: tuple[Switch, ...] = (
             "to any version of an HTML artifact, including an older one, and Agnes publishes the result as the new "
             "version with a receipt; only the chosen text changes, markup, styles and scripts keep their exact bytes, "
             "and a companion source.md is patched the same way or the edit is refused. Readers can list a "
-            "version's editable text spans. Off: the edit and outline routes answer 404 "
-            "artifact_content_and_design_separation_disabled, the MCP tools are hidden, and published versions are "
-            "unaffected."
+            "version's editable text spans. Composed artifacts: an HTML artifact published as parts (design, "
+            "behaviour, tagged content, named static datasets) that Agnes compiles into the page, edited with block, "
+            "data and part operations, take of design or behaviour from another version, and an owner's lock on the "
+            "design and behaviour parts enforced on every publish. Off: the edit, outline, part and lock routes and "
+            "publishing with parts answer 404 artifact_content_and_design_separation_disabled, the MCP tools are "
+            "hidden, the lock is not enforced, and published versions, composed ones included, are unaffected."
+            " Also gates the render service: an agent or person renders an artifact version or a URL in a "
+            "headless browser and gets screenshots and load errors (POST /api/render-jobs, MCP artifact_render, "
+            "CLI agnes render). Off: new renders answer 404 render_disabled, queued ones are cancelled, running ones "
+            "finish, and finished results stay readable to their caller until they expire."
         ),
     ),
     Switch(
@@ -6750,6 +6834,52 @@ SWITCHES: tuple[Switch, ...] = (
             "seconds a run. Queued and running jobs stay, and so do agent runs and the SharePoint permission "
             "refresh and folder reindex jobs, whose finished rows other code reads later. Off: finished jobs "
             "are kept forever, as before. Read on every run."
+        ),
+    ),
+    Switch(
+        name="telemetry_identity_hints",
+        purpose="rollout",
+        issue=7623,
+        introduced="2026-11-16",
+        config_keys=("features", "telemetry_identity_hints"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Identity hints: a client identity seen through a shared telemetry token keeps the latest "
+            "`user.email` and `agnes.user` its sessions sent when neither matched an active account, and "
+            "`agnes admin telemetry identities`, its API and MCP tool show them as a hint for `assign`; the hint "
+            "never attributes a session. `agnes admin telemetry claims <identity-id>` reads the identity's "
+            "latest stored telemetry batches. Off: no hint is stored or shown, and "
+            "`GET /api/admin/telemetry/identities/{identity_id}/claims` answers 404. Postgres only. Read on "
+            "every request."
+        ),
+    ),
+    Switch(
+        name="vertex_request_labels",
+        purpose="rollout",
+        issue=7621,
+        introduced="2026-11-17",
+        config_keys=("features", "vertex_request_labels"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="operations",
+        editable=True,
+        description=(
+            "Vertex billing labels: every Claude call to Vertex AI, from the chat broker and from server-side "
+            "clients, carries the X-Vertex-AI-Labels header with agnes_instance (product_events.instance_slug, "
+            "else the host of server.public_url), agnes_workload when the call has a workload, and the static "
+            "labels in ai.vertex.request_labels, plus one x-goog-agent-platform-observability-label-<key> header "
+            "per label for Vertex's inference request log; Gemini calls through the Vertex SDK carry the labels in the "
+            "request body, so the Cloud Billing export splits one Vertex project's spend per instance. Chat "
+            "models on Vertex's OpenAI-compatible endpoint stay unlabelled. A label that breaks Vertex's rules is "
+            "cleaned or dropped, never sent. Off: no label is added. The broker drops a sandbox's own "
+            "X-Vertex-AI-Labels header either way. Read on every call."
         ),
     ),
 )

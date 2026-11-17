@@ -383,6 +383,11 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   plugin. A stack with more files and folders needs a higher **Most plugin
   files in a chat**. A save applies to the next chat that starts, without a
   restart.
+  When chat runs on the Copilot engine (`chat.harness: copilot`), a plugin
+  contributes only its skills. Its slash commands, agents, hooks and MCP
+  servers are not loaded, the chat `/` menu leaves its commands out, and the
+  server log names each plugin that ships them when its files are copied into
+  a chat.
 - [MCP sources](/admin/mcp-sources): offer external MCP servers and their
   tools to people. **+ Connect an MCP server** opens a builder: describe the
   server in the conversation on the left and it fills in the configuration on
@@ -575,6 +580,12 @@ now**. Secret values are masked; re-enter a secret to change it.
 A setting you have never changed follows the instance default; to go back
 to it through the API, send `null` for the key; that removes your saved value
 instead of storing an empty one.
+
+Use **Search settings** on the overview or inside an area to find settings by
+label, key prefix or related words. Search keeps letters and numbers from any
+script; a query with no matching setting shows **Nothing found**. Clear the
+search to return to the normal overview or area controls. Searching does not
+save configuration changes.
 
 For API patches, unknown top-level keys in `features`, `mcp`, `voice`,
 `access_policies`, `memory` and `acl_sync` are refused with HTTP 422 rather than silently saved.
@@ -792,6 +803,15 @@ multi-regions serve only Claude 4.7 and newer, so a model older than that
 needs a region that serves it; the built-in Haiku default is Haiku 5.5, which
 `eu` serves. A key matches every snapshot of the model, and the change applies to the next
 call. To remove a mapping, send `null` for it through the API.
+
+With the **vertex_request_labels** switch on, Vertex calls carry billing
+labels: `agnes_instance` (the instance's name) and, when the call has one,
+`agnes_workload` (chat, extraction, OCR and so on), which Google copies into
+the billing export. Chat models reached through Vertex's OpenAI-compatible
+endpoint are not labelled. **AI → vertex → request_labels** adds your own fixed labels, such as
+a cost centre, or replaces `agnes_instance`. Keys and values use lowercase
+letters, digits, `_` and `-`; anything else is cleaned up. Keep the values few
+and fixed: Google allows 1,000 different values per label key.
 
 If you host data apps, the files those apps let people upload (pictures,
 PDFs) go to a store of their own, chosen by **Backend** under the **Data apps**
@@ -1221,8 +1241,22 @@ entity, such as a customer id. The ontology-building guide has the details.
 
 Before you turn either on for a graph that already exists, build a list to
 review (technical): `scripts/facts_resolution_plan.py --out plan.json --csv
-plan.csv`. It reads only, uses the same rules, leaves out anything kept apart,
-and suggests attributes that look like identifiers. Apply it as above, with
+plan.csv`. It reads only, uses the same rules and leaves out anything kept
+apart. It also suggests Identifying Attributes, each with its role and how many
+entities it would join on this graph: an identifier such as a SKU, even when
+some entities are named only by it; an alias, such as a former name, when its
+values match other entities' names; and a person name, when a type's names look
+like people's and are written in more than one order or with initials. A type's
+suggestions are listed in the order they build on each other: each counts only
+what the ones above it leave apart, and an attribute that joins nothing new is
+left out. A person name also says how many of its joins rest on initials alone.
+Each comes with
+a few example pairs it would join and how many of its joins would put together
+entities with different values of another identifier, such as two SKUs: a
+suggestion with any of those is probably wrong. Read the examples before you
+mark one. Try a
+suggestion with the `--identity type.attribute=role` it prints, and mark it in
+the ontology once the plan looks right. Apply the plan as above, with
 `agnes admin graph merge --plan`. Add `--write-keys` once to record the names
 already in the graph, so the settings recognise them, and to keep together the
 names of every entity merged before; it merges nothing.
@@ -1380,7 +1414,14 @@ days. It says what it cannot see and never claims that nothing was lost. See
   telemetry inbox (see below): batches waiting, how long the oldest has
   waited, and failed batches by reason.
 - `agnes admin telemetry identities [--unassigned]`: the client
-  identities seen through shared tokens.
+  identities seen through shared tokens. With the
+  `telemetry_identity_hints` switch on, each also shows a `hint`: the
+  e-mails its sessions sent that matched no account.
+- `agnes admin telemetry claims <identity-id>`: what the identity's
+  telemetry from the last 7 days says about who sent it (needs the same
+  switch).
+- `agnes admin sessions list --identity <identity-id>`: that identity's
+  sessions.
 - `agnes admin telemetry assign <identity-id> <e-mail or user id>` and
   `agnes admin telemetry unassign <identity-id>`.
 - `agnes admin telemetry required [--stale-after-days N]`: the members of
@@ -1598,6 +1639,9 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   has waited. A session waits once it has had no new event for 30 minutes. If
   the number grows from one day to the next, the schedule does not keep up:
   run it more often, or raise the number of conversations per run.
+  It also shows how many changed sessions were skipped as unchanged in the
+  last 7 days: a session that got new events but would send the model the
+  same text as before is recorded without a new AI call, so it costs nothing.
   Corporate Memory takes a chat conversation's Memory Signals once, and again
   only when the conversation continues. After you re-analyse a conversation
   that has not changed, its new Memory Signals stay out of Corporate Memory.

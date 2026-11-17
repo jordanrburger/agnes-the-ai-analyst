@@ -13,6 +13,7 @@ from src.corporate_memory.check_recovery import recovery_on
 from src.corporate_memory.checks import BUDGET_REASON, check_queue
 from src.corporate_memory.neighbour_checks import HOLD_RECHECK_PENDING, neighbour_hold
 from src.corporate_memory.policy import fair_scoring
+from src.corporate_memory.question_asks import loop_health as question_offer_health
 from src.corporate_memory.review import auto_apply_verdict, evidence_withdrawn
 from src.repositories import (
     improvement_proposals_repo,
@@ -34,6 +35,7 @@ STUCK_UNCHECKED = "stuck_unchecked"
 STUCK_NEIGHBOUR = "stuck_on_neighbour_recheck"
 _MACHINE_KINDS = frozenset({"checking"})
 LEXICAL_FALLBACK = "lexical"
+QUESTION_ASK_WINDOW = timedelta(days=7)
 
 
 def _summary(result: Any) -> dict[str, int | str]:
@@ -166,6 +168,12 @@ def review_work(config: Mapping | None = None) -> dict:
     }
 
 
+def _question_asks(now: datetime) -> dict | None:
+    from src.corporate_memory.question_inbox import health
+
+    return health(since=now - QUESTION_ASK_WINDOW)
+
+
 def pipeline(*, days: int, now: datetime, config: Mapping) -> dict:
     since = now - timedelta(days=days)
     signals = memory_signals_repo()
@@ -199,4 +207,6 @@ def pipeline(*, days: int, now: datetime, config: Mapping) -> dict:
         "unbacked_evidence": improvement_proposals_repo().unbacked_evidence(
             limit=UNBACKED_LISTED, reader=MemoryReader.organisation()
         ),
+        "question_offers": question_offer_health(since=since),
+        "question_asks": _question_asks(now),
     }

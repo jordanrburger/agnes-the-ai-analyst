@@ -98,6 +98,19 @@ def test_share_without_ends_sends_nothing_about_ends(api):
     assert all("ends_at" not in u for u in body["users"])
 
 
+def test_share_confirms_the_role_names_and_keeps_the_stored_levels_in_json(api):
+    result = CliRunner().invoke(app, ["artifact", "share", "art1", "--user", "bob@x.com", "--level", "editor"])
+    assert result.exit_code == 0, result.output
+    rows = result.output.splitlines()
+    assert any("bob@x.com" in row and "Editor" in row for row in rows), result.output
+    assert any("g1" in row and "Commenter" in row for row in rows), result.output
+    assert "manage" not in result.output and "contribute" not in result.output
+    as_json = CliRunner().invoke(
+        app, ["artifact", "share", "art1", "--user", "bob@x.com", "--level", "editor", "--json"]
+    )
+    assert json.loads(as_json.output)["users"][0]["level"] == "manage"
+
+
 def test_share_show_prints_the_dates(api):
     result = CliRunner().invoke(app, ["artifact", "share", "art1"])
     assert result.exit_code == 0, result.output

@@ -2550,6 +2550,8 @@ _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
         "max_sections_per_revision",
         "max_media_conversions_per_call",
         "max_concurrent_media_conversions",
+        "max_composed_part_bytes",
+        "max_composed_total_bytes",
         "max_sheet_cells",
         "max_sheet_tabs",
         "max_sheet_import_bytes",
@@ -2608,6 +2610,8 @@ _ARTIFACTS_WORKING_COPY_LIMIT_RANGES: dict[str, tuple[int, int]] = {
     "max_media_conversions_per_call": (1, 200),
     "max_concurrent_media_conversions": (1, 16),
     "max_html_bytes": (1048576, MAX_HTML_BYTES_CEILING),
+    "max_composed_part_bytes": (65536, MAX_HTML_BYTES_CEILING),
+    "max_composed_total_bytes": (1048576, MAX_HTML_BYTES_CEILING),
     "max_versions_per_day": (1, 100000),
     "max_live_versions": (1, 100000),
 }
@@ -5111,6 +5115,8 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("limits", "max_sections_per_revision"),
         ("limits", "max_media_conversions_per_call"),
         ("limits", "max_concurrent_media_conversions"),
+        ("limits", "max_composed_part_bytes"),
+        ("limits", "max_composed_total_bytes"),
         ("limits", "max_sheet_cells"),
         ("limits", "max_sheet_tabs"),
         ("limits", "max_sheet_import_bytes"),
@@ -5767,7 +5773,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Chat engine inside Docker sandboxes: claude-code or copilot. Copilot requires Postgres, "
                 "the copilot_conversations rollout switch and its durable-turn, agent-job "
-                "and cancellation prerequisites. Changing the engine needs a restart."
+                "and cancellation prerequisites. Changing the engine needs a restart. On copilot a marketplace "
+                "plugin contributes only its skills: its slash commands, agents, hooks and MCP servers are not "
+                "loaded, and the server log names each plugin that ships them."
             ),
         },
         "copilot": {
@@ -5900,6 +5908,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "their chat session, so the composer's /<skill-name> menu entries "
                 "actually resolve. Turning it OFF removes marketplace skills from "
                 "that menu too — the menu never offers what nothing delivers. "
+                "With chat.harness copilot only plugin skills are delivered. "
                 "Resolved from the same overlay-only source as chat.enabled."
             ),
         },
@@ -6962,6 +6971,53 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "the pgvector extension (about 4 KB per section at 1,024 dimensions). Above it the search answers "
                 "with word matching only. Read on every call."
             ),
+        },
+    },
+    "render": {
+        "max_concurrent": {
+            "kind": "int",
+            "default": 2,
+            "hint": "Renders that run at once on the instance (1-16); more wait in the queue. Read on every call.",
+        },
+        "max_queued": {
+            "kind": "int",
+            "default": 10,
+            "hint": "Renders that may wait (at least 1); a request beyond it answers 429 render_queue_full. Read on every call.",
+        },
+        "max_per_caller": {
+            "kind": "int",
+            "default": 2,
+            "hint": "Renders one caller may have queued or running at once (429 render_caller_busy). Read on every call.",
+        },
+        "timeout_seconds": {
+            "kind": "int",
+            "default": 60,
+            "hint": "Hard limit for one render, browser start included (10-110 s); past it the render fails with timeout. Read on every call.",
+        },
+        "retention_minutes": {
+            "kind": "int",
+            "default": 60,
+            "hint": "How long render results and screenshots are kept for their caller before cleanup. Read on every call.",
+        },
+        "browser_memory_mb": {
+            "kind": "int",
+            "default": 1024,
+            "hint": "Memory limit of one render's browser container, in MiB (256-8192). Read on every call.",
+        },
+        "browser_cpus": {
+            "kind": "float",
+            "default": 1.0,
+            "hint": "CPUs one render's browser container may use (0.25-8). Read on every call.",
+        },
+        "browser_pids": {
+            "kind": "int",
+            "default": 512,
+            "hint": "Process limit of one render's browser container (64-4096). Read on every call.",
+        },
+        "browser_tmp_mb": {
+            "kind": "int",
+            "default": 256,
+            "hint": "Size of the browser container's temporary space, in MiB (64-4096). Read on every call.",
         },
     },
     "computers": {
@@ -8425,6 +8481,23 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "429. Read per call."
                     ),
                 },
+                "max_composed_part_bytes": {
+                    "kind": "int",
+                    "default": 5242880,
+                    "hint": (
+                        "Largest single part of a composed artifact version (its design, behaviour, content or one "
+                        "dataset), in bytes (65536 to 104857600). A publish or edit over it is refused; stored "
+                        "versions stay readable. Read per call."
+                    ),
+                },
+                "max_composed_total_bytes": {
+                    "kind": "int",
+                    "default": 31457280,
+                    "hint": (
+                        "Largest total of all parts of one composed artifact version, in bytes (1048576 to "
+                        "104857600). The compiled page is still held to max_html_bytes. Read per call."
+                    ),
+                },
                 "max_sheet_cells": {
                     "kind": "int",
                     "default": 100000,
@@ -9214,6 +9287,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "whose only evidence was withdrawn."
             ),
         },
+        "keep_unchanged_capture": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Keep the lessons already captured when session analysis reads an unchanged conversation again "
+                "at the same prompt, instead of replacing them with a reworded set."
+            ),
+        },
         "proposal_merge": {
             "kind": "bool",
             "default": False,
@@ -9222,12 +9303,44 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "open proposal of the same domain and scope, and let reviewers merge two waiting proposals."
             ),
         },
+        "question_domain_coverage": {
+            "kind": "float",
+            "default": 0.75,
+            "hint": (
+                "How much of a domain's wording an open question must cover before a suggested domain reaches the "
+                "domain's curators without an admin confirming it, while question routing is on. Clamped 0.5-1.0."
+            ),
+        },
+        "question_domain_margin": {
+            "kind": "float",
+            "default": 1.5,
+            "hint": (
+                "How many times the next domain's score the best one must reach for that confident suggestion. "
+                "Clamped 1.0-10.0."
+            ),
+        },
+        "question_routing": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Ask the person most likely to know each open question in their inbox, with Answer, Not me and "
+                "Dismiss, three asks a week at most per person."
+            ),
+        },
         "curator_routing": {
             "kind": "bool",
             "default": False,
             "hint": (
                 "Suggest a domain for open questions and source gaps for admins to confirm, sort questions by "
                 "how many people asked, offer duplicates for merging, and let admins resolve or dismiss gaps."
+            ),
+        },
+        "question_offers": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Offer an open knowledge question under a finished chat answer when the conversation is on its topic: "
+                "Answer or Not me, once per conversation and three times a week at most per person."
             ),
         },
         "impact_honest_numbers": {
@@ -11796,9 +11909,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("features", "artifact_content_and_design_separation", False),
             "hint": (
                 "Artifact edits: Editors and agents with a content grant change chosen text in any version of an HTML "
-                "artifact and publish it as the new version; markup, styles and scripts stay as they are. OFF by "
-                "default; off, edits and outlines answer 404 and the MCP tools are hidden. Takes effect on the next "
-                "request."
+                "artifact and publish it as the new version; markup, styles and scripts stay as they are. Also "
+                "composed artifacts: HTML published as design, behaviour, content and data parts, edited part by "
+                "part, with an owner's lock on the look. OFF by default; off, edits, outlines, parts and the lock "
+                "answer 404 and the MCP tools are hidden. Takes effect on the next request."
             ),
         },
         "session_projection_incremental": {
@@ -13074,6 +13188,19 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "Vertex call (vision, scan OCR, anonymization, fact extraction, auto-title, guardrails); "
                         "an explicit extraction.facts.vertex_region still wins. Chat turns through the broker "
                         "stay on the chat region."
+                    ),
+                },
+                "request_labels": {
+                    "kind": "map",
+                    "key_kind": "string",
+                    "value_kind": "string",
+                    "default": {},
+                    "hint": (
+                        "Extra billing labels sent with Vertex calls while the vertex_request_labels switch is on, "
+                        "next to agnes_instance and agnes_workload (chat models on Vertex's OpenAI-compatible "
+                        "endpoint are not labelled). Setting agnes_instance here replaces the instance slug. Lowercase letters, digits, _ and -, at most 63 characters; anything else "
+                        "is cleaned or dropped. Keep values few and fixed: Google allows 1,000 distinct values per "
+                        "label key over the billing account's lifetime."
                     ),
                 },
             },

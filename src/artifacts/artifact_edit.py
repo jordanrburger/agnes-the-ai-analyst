@@ -10,17 +10,22 @@ from typing import Any
 import sqlalchemy as sa
 
 from src.artifacts import text_edit
+from src.artifacts.edit_ops import (
+    MAX_OPS,
+    MAX_SPAN_CHARS,
+    MAX_TEXT_CHARS,
+    SUPPORTED_OPS,
+    accepted,
+    error_extra,
+    example,
+)
 from src.artifacts.errors import ArtifactError, BaseNotHead, Finalized, InvalidState, NotFound, StorageFailed
 from src.artifacts.text_edit import Planned, Replacement
 from src.artifacts.text_scan import SEPARATOR
 
 SWITCH = "artifact_content_and_design_separation"
 PREFIX = "txt:"
-SUPPORTED_OPS = ("replace_text",)
-MAX_OPS = 50
-MAX_TEXT_CHARS = 10_000
 MAX_KEY_CHARS = 200
-MAX_SPAN_CHARS = 64
 MAX_OUTLINE_LIMIT = 500
 NOTICE = (
     "Only the selected text changed; markup, styles and scripts are unchanged. How the page looks has not been checked."
@@ -67,23 +72,33 @@ def _version_number(value: Any, label: str) -> int:
     return value
 
 
-def _op(index: int, item: Any) -> dict[str, str]:
+def _op(index: int, item: Any) -> dict[str, Any]:
     if not isinstance(item, dict) or item.get("op") not in SUPPORTED_OPS:
         raise ArtifactError(
             "unsupported_op",
             422,
-            f"Operation {index + 1} is not a supported operation",
-            hint="send one of the supported operations",
+            f"Operation {index + 1} is not a supported operation; send one of {', '.join(SUPPORTED_OPS)}, "
+            f"for example {example('replace_text')}",
+            hint="every operation is an object whose op field names one of the supported operations",
             extra={"operation": index, "supported_ops": list(SUPPORTED_OPS)},
         )
+    if item["op"] != "replace_text":
+        from src.artifacts.composed_edit import validate_op
+
+        return validate_op(index, item)
     old, span, new = item.get("old"), item.get("span"), item.get("new")
     unknown = sorted(set(item) - {"op", "old", "span", "new"})
     if unknown:
         raise _invalid(
-            f"Operation {index + 1} has fields replace_text does not take: {', '.join(unknown)}", operation=index
+            f"Operation {index + 1} has fields replace_text does not take: {', '.join(unknown)}. "
+            f"{accepted('replace_text')}, for example {example('replace_text')}",
+            **error_extra(index, "replace_text"),
         )
     if not isinstance(new, str) or (old is None) == (span is None):
-        raise _invalid(f"Operation {index + 1} needs new and exactly one of old or span", operation=index)
+        raise _invalid(
+            f"Operation {index + 1} needs new and exactly one of old or span, for example {example('replace_text')}",
+            **error_extra(index, "replace_text"),
+        )
     if old is not None and (not isinstance(old, str) or not old):
         raise _invalid(f"Operation {index + 1} has an empty or non-text old", operation=index)
     if span is not None and (not isinstance(span, str) or not 1 <= len(span) <= MAX_SPAN_CHARS):
@@ -97,10 +112,10 @@ def _op(index: int, item: Any) -> dict[str, str]:
 
 
 def validate(
-    ops: Any, idempotency_key: Any, note: Any, base_version: Any, from_version: Any
-) -> tuple[list[dict[str, str]], str, str | None, int, int]:
-    if not isinstance(ops, list) or not ops:
-        raise _invalid("Send at least one operation")
+    ops: Any, idempotency_key: Any, note: Any, base_version: Any, from_version: Any, *, allow_empty: bool = False
+) -> tuple[list[dict[str, Any]], str, str | None, int, int]:
+    if not isinstance(ops, list) or (not ops and not allow_empty):
+        raise _invalid("Send at least one operation, or take with no operations")
     if len(ops) > MAX_OPS:
         raise _invalid(f"Send at most {MAX_OPS} operations in one edit")
     clean = [_op(index, item) for index, item in enumerate(ops)]
@@ -118,12 +133,17 @@ def validate(
     return clean, idempotency_key, note, base, source
 
 
-def request_digest(ops: list[dict[str, str]], base_version: int, from_version: int, note: str | None) -> str:
-    material = json.dumps(
-        {"base_version": base_version, "from_version": from_version, "note": note, "ops": ops},
-        sort_keys=True,
-        ensure_ascii=False,
-    )
+def request_digest(
+    ops: list[dict[str, Any]],
+    base_version: int,
+    from_version: int,
+    note: str | None,
+    take: dict[str, int] | None = None,
+) -> str:
+    request: dict[str, Any] = {"base_version": base_version, "from_version": from_version, "note": note, "ops": ops}
+    if take is not None:
+        request["take"] = take
+    material = json.dumps(request, sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(material.encode("utf-8")).hexdigest()
 
 
@@ -136,7 +156,7 @@ def publish_token(key_sha256: str) -> str:
     return f"{PREFIX}{key_sha256}:{uuid.uuid4().hex}"
 
 
-def _replacements(ops: list[dict[str, str]]) -> list[Replacement]:
+def _replacements(ops: list[dict[str, Any]]) -> list[Replacement]:
     return [Replacement(new=op["new"], old=op.get("old"), span=op.get("span")) for op in ops]
 
 
@@ -174,6 +194,37 @@ def _refuse_final(artifact: dict) -> None:
         raise Finalized("this artifact is final: it cannot be edited", hint="set status back to draft to reopen it")
 
 
+def render_step(artifact_id: str, version: int) -> str:
+    return (
+        f"Check it with artifact_render (CLI: agnes render {artifact_id} --version {version}) "
+        "and report its outcome and every error it lists."
+    )
+
+
+def _count(number: int, word: str) -> str:
+    return f"{number} {word}" if number == 1 else f"{number} {word}s"
+
+
+def receipt_summary(receipt: dict[str, Any]) -> str:
+    source = receipt.get("from_version")
+    head = f"v{receipt['version']}" + (f" from v{source}" if source is not None else "")
+    facts = [_count(int(receipt["text_changes"]), "text change")]
+    if receipt.get("kind") == "composed":
+        for label in ("design", "behaviour", "structure"):
+            facts.append(f"{label} {'unchanged' if receipt.get(f'{label}_unchanged') else 'changed'}")
+        changed = receipt.get("data_changed") or []
+        facts.append(f"data changed: {', '.join(changed)}" if changed else "data unchanged")
+    else:
+        facts.append("markup unchanged" if receipt.get("markup_unchanged") else "markup changed")
+        companion = (receipt.get("parts") or {}).get("companion") or {}
+        if companion.get("state") == "patched":
+            facts.append("Markdown companion patched")
+    tail = "; the look was not checked"
+    if receipt.get("pinned_head") is not None:
+        tail += f"; readers still see v{receipt['pinned_head']}"
+    return f"{head}: {', '.join(facts)}{tail}."
+
+
 def _sha(value: str | None) -> str | None:
     return None if value is None else hashlib.sha256(value.encode("utf-8")).hexdigest()
 
@@ -185,6 +236,24 @@ def _not_html() -> ArtifactError:
         "this operation works on versions published as HTML; this version is Markdown",
         hint="edit a Markdown artifact by publishing a new version or replacing a section",
     )
+
+
+def _refuse_composed_only(ops: list[dict[str, Any]], take: dict[str, int] | None) -> None:
+    if take:
+        raise ArtifactError(
+            "take_not_composed",
+            409,
+            "take works on composed versions only; this version is a single HTML page",
+            hint="use from_version to edit an older version directly",
+        )
+    other = sorted({op["op"] for op in ops if op["op"] != "replace_text"})
+    if other:
+        raise ArtifactError(
+            "not_composed",
+            409,
+            f"{', '.join(other)} work on composed versions only; this version is a single HTML page",
+            hint="use replace_text on this version",
+        )
 
 
 class ArtifactEditor:
@@ -238,8 +307,15 @@ class ArtifactEditor:
         row = self._version(artifact_id, version)
         if row.get("source_type") != "html":
             raise _not_html()
+        from src.artifacts.composed_publish import ComposedArtifacts
+
+        composed = ComposedArtifacts(self.artifacts)
+        loaded = composed.load(artifact_id, version)
+        if loaded is not None:
+            self.artifacts.charge_export(artifact_id, self.artifacts._actor_key(actor), once_per=f"v{version}:outline")
+            return composed.outline(artifact_id, version, loaded, row.get("html_sha256"), cursor, limit)
         document, _ = self._load(row)
-        result = text_edit.outline(document, cursor, limit)
+        result = text_edit.outline(document, cursor, limit, version=version)
         self.artifacts.charge_export(artifact_id, self.artifacts._actor_key(actor), once_per=f"v{version}:outline")
         return {"artifact_id": artifact_id, "version": version, "kind": "html", **result}
 
@@ -249,22 +325,38 @@ class ArtifactEditor:
         head = parent.get("head_version")
         pinned = parent.get("head_mode") == "pinned"
         details = dict(record.get("details") or {})
+        receipt: dict[str, Any] = {
+            "version": published,
+            "from_version": details.get("from_version"),
+            "base_version": details.get("base_version"),
+            "pinned_head": head if pinned and head != published else None,
+            "parts": details.get("parts") or {},
+            "markup_unchanged": bool(details.get("markup_unchanged")),
+            "text_changes": int(record["replacements"]),
+            "notice": f"{NOTICE} {render_step(artifact_id, published)}",
+        }
+        if details.get("kind") == "composed":
+            from src.artifacts.composed_edit import NOTICE as COMPOSED_NOTICE
+
+            receipt.update(
+                kind="composed",
+                design_unchanged=bool(details.get("design_unchanged")),
+                behaviour_unchanged=bool(details.get("behaviour_unchanged")),
+                structure_unchanged=bool(details.get("structure_unchanged")),
+                data_changed=list(details.get("data_changed") or []),
+                taken=details.get("taken"),
+                against_base=details.get("against_base"),
+                warnings=list(details.get("warnings") or []),
+                notice=f"{COMPOSED_NOTICE} {render_step(artifact_id, published)}",
+            )
+        receipt["summary"] = receipt_summary(receipt)
         return {
             "artifact_id": artifact_id,
             "published_version": published,
             "head_version": head,
             "head_pinned": pinned,
             "replayed": replayed,
-            "receipt": {
-                "version": published,
-                "from_version": details.get("from_version"),
-                "base_version": details.get("base_version"),
-                "pinned_head": head if pinned and head != published else None,
-                "parts": details.get("parts") or {},
-                "markup_unchanged": bool(details.get("markup_unchanged")),
-                "text_changes": int(record["replacements"]),
-                "notice": NOTICE,
-            },
+            "receipt": receipt,
         }
 
     def _replayed(self, artifact_id: str, record: dict, digest: str) -> dict:
@@ -320,18 +412,24 @@ class ArtifactEditor:
         idempotency_key: Any,
         from_version: Any = None,
         note: Any = None,
+        take: Any = None,
     ) -> dict:
+        from src.artifacts.composed_edit import validate_take
+
         require_enabled()
-        clean, raw_key, clean_note, base, source = validate(ops, idempotency_key, note, base_version, from_version)
+        clean_take = validate_take(take)
+        clean, raw_key, clean_note, base, source = validate(
+            ops, idempotency_key, note, base_version, from_version, allow_empty=clean_take is not None
+        )
         artifact = self._target(actor, artifact_id)
-        digest = request_digest(clean, base, source, clean_note)
+        digest = request_digest(clean, base, source, clean_note, clean_take)
         key = key_digest(self.artifacts._actor_key(actor), self.artifacts._agent_id(actor), artifact_id, raw_key)
         replayed = self._replay(artifact_id, key, digest)
         if replayed is not None:
             return replayed
         token = publish_token(key)
         try:
-            return self._edit_once(actor, artifact, base, source, clean, clean_note, key, token, digest)
+            return self._edit_once(actor, artifact, base, source, clean, clean_note, key, token, digest, clean_take)
         except ArtifactError as exc:
             if exc.code not in {"base_not_head", "publish_in_progress"}:
                 raise
@@ -380,13 +478,15 @@ class ArtifactEditor:
         artifact: dict,
         base_version: int,
         from_version: int,
-        ops: list[dict[str, str]],
+        ops: list[dict[str, Any]],
         note: str | None,
         key: str,
         token: str,
         digest: str,
+        take: dict[str, int] | None = None,
     ) -> dict:
         from src import request_memo
+        from src.artifacts.composed_publish import ComposedArtifacts
         from src.artifacts.errors import KindMismatch
         from src.workflows.lifecycle import refuse_generic_publish
 
@@ -417,6 +517,26 @@ class ArtifactEditor:
         source_row = base_row if from_version == live else self._version(artifact_id, from_version)
         if source_row.get("source_type") != "html":
             raise _not_html()
+        loaded = ComposedArtifacts(self.artifacts).load(artifact_id, from_version)
+        if loaded is not None:
+            from src.artifacts.composed_edit import ComposedEdit
+
+            return ComposedEdit(self).run(
+                actor=actor,
+                artifact_id=artifact_id,
+                base_row=base_row,
+                live=int(live),
+                source=loaded,
+                base_version=base_version,
+                from_version=from_version,
+                ops=ops,
+                take=take,
+                note=note,
+                key=key,
+                token=token,
+                digest=digest,
+            )
+        _refuse_composed_only(ops, take)
         document, companion = self._load(source_row)
         planned = text_edit.plan(document, companion, _replacements(ops))
         request_memo.clear()

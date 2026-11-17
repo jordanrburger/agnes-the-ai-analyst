@@ -246,6 +246,7 @@ __all__ = [
     "memory_item_usage_repo",
     "memory_checks_repo",
     "memory_open_questions_repo",
+    "memory_question_asks_repo",
     "company_decisions_repo",
     "company_decision_usage_repo",
     "decision_requests_repo",
@@ -314,6 +315,7 @@ __all__ = [
     "artifact_revision_outlines_repo",
     "artifact_media_conversions_repo",
     "artifact_text_edits_repo",
+    "artifact_parts_repo",
     "artifact_search_sections_repo",
     "artifact_agent_content_grants_repo",
     "artifact_spaces_repo",
@@ -387,6 +389,7 @@ __all__ = [
     # Per-agent execution profiles (0151_agent_execution_profiles) — Postgres-only
     "agent_execution_profiles_repo",
     "computers_repo",
+    "render_jobs_repo",
     "computer_logins_repo",
     "computer_recordings_repo",
     "agent_pauses_repo",
@@ -1084,6 +1087,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "memory_open_questions": {
         PG: ("src.repositories.memory_open_questions_pg", "MemoryOpenQuestionsPgRepository"),
     },
+    "memory_question_asks": {
+        PG: ("src.repositories.memory_question_asks_pg", "MemoryQuestionAsksPgRepository"),
+    },
     "company_decisions": {
         PG: ("src.repositories.company_decisions_pg", "CompanyDecisionsPgRepository"),
     },
@@ -1259,6 +1265,7 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
         PG: ("src.repositories.artifact_media_conversions_pg", "ArtifactMediaConversionsPgRepository")
     },
     "artifact_text_edits": {PG: ("src.repositories.artifact_text_edits_pg", "ArtifactTextEditsPgRepository")},
+    "artifact_parts": {PG: ("src.repositories.artifact_parts_pg", "ArtifactPartsPgRepository")},
     "artifact_search_sections": {
         PG: ("src.repositories.artifact_search_sections_pg", "ArtifactSearchSectionsPgRepository")
     },
@@ -1489,6 +1496,7 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
         PG: ("src.repositories.agent_execution_profiles_pg", "AgentExecutionProfilesPgRepository"),
     },
     "computers": {PG: ("src.repositories.computers_pg", "ComputersPgRepository")},
+    "render_jobs": {PG: ("src.repositories.render_jobs_pg", "RenderJobsPgRepository")},
     "computer_logins": {PG: ("src.repositories.computer_logins_pg", "ComputerLoginsPgRepository")},
     "computer_recordings": {PG: ("src.repositories.computer_recordings_pg", "ComputerRecordingsPgRepository")},
     # Credentials an agent holds in its own right (0148_agent_credentials) —
@@ -2241,6 +2249,10 @@ def memory_open_questions_repo() -> Any:
     return _build("memory_open_questions")
 
 
+def memory_question_asks_repo() -> Any:
+    return _build("memory_question_asks")
+
+
 def company_decisions_repo() -> Any:
     return _build("company_decisions")
 
@@ -2786,6 +2798,10 @@ def computers_repo() -> Any:
     return _build("computers")
 
 
+def render_jobs_repo() -> Any:
+    return _build("render_jobs")
+
+
 def computer_logins_repo() -> Any:
     return _build("computer_logins")
 
@@ -2978,6 +2994,10 @@ def artifact_media_conversions_repo() -> Any:
 
 def artifact_text_edits_repo() -> Any:
     return _build("artifact_text_edits")
+
+
+def artifact_parts_repo() -> Any:
+    return _build("artifact_parts")
 
 
 def artifact_search_sections_repo() -> Any:

@@ -652,6 +652,14 @@ async def is_user_message_claimed(chat_id: str, client_msg_id: str | None) -> bo
     return owner is not None
 
 
+def _fenced_by_agent(agent_id: str | None) -> contextlib.AbstractContextManager[None]:
+    if not agent_id:
+        return contextlib.nullcontext()
+    from app.chat.agent_use import using_agent
+
+    return using_agent(str(agent_id))
+
+
 async def release_user_message_claim(chat_id: str, client_msg_id: str | None) -> None:
     """Give a won claim back, for a persist that then failed.
 
@@ -10311,8 +10319,9 @@ class ChatManager:
                     live.copilot_routed_turns.add(new_turn_id)
                 if response_format is not None:
                     frame["response_format"] = response_format
-                elif self._follow_up_mergeable(live, live.turn_id):
+                elif sender_email and self._follow_up_mergeable(live, live.turn_id):
                     frame["mergeable"] = True
+                    frame[runner.MERGE_GROUP] = sender_email.casefold()
                 payload = json.dumps(frame) + "\n"
                 # Queued BEFORE the write, still under the lock (so the queue
                 # order is the stdin order): `drain()` can yield under write
@@ -10544,6 +10553,7 @@ class ChatManager:
         sender_email: str | None = None,
         action_run: bool = False,
         by_person: bool = False,
+        by_agent: bool = False,
         change: str = "",
     ) -> Delivery:
         """Route a user's approval decision to ``chat_id``'s runner.
@@ -10570,6 +10580,14 @@ class ChatManager:
         """
         if decision not in APPROVAL_DECISIONS:
             decision = "deny"
+        if by_agent:
+            write_audit(
+                user_email=sender_email or "",
+                action="chat.approval_decision",
+                details={"session_id": chat_id, "request_id": request_id, "decision": decision},
+                result=critical_actions.PERSON_REQUIRED,
+            )
+            return Delivery(DeliveryOutcome.FAILED, critical_actions.PERSON_REQUIRED)
         change = change.strip()[: runner.PLAN_CHANGE_MAX_CHARS] if decision == "deny" else ""
         if not action_run and await self._is_action_chat(chat_id):
             return Delivery(DeliveryOutcome.FAILED, "action_mode_approval_via_run")
@@ -13104,14 +13122,15 @@ class ChatManager:
             # minting its own.
             turn_id = turn_id or str(uuid4())
             try:
-                user_message = self._repo.append_message(
-                    session_id=chat_id,
-                    role="user",
-                    content=text,
-                    sender_email=sender_email or live.user_email,
-                    turn_id=turn_id,
-                    client_msg_id=client_msg_id,
-                )
+                with _fenced_by_agent(live.agent_id):
+                    user_message = self._repo.append_message(
+                        session_id=chat_id,
+                        role="user",
+                        content=text,
+                        sender_email=sender_email or live.user_email,
+                        turn_id=turn_id,
+                        client_msg_id=client_msg_id,
+                    )
                 # "A question was asked" — recorded HERE, at the persist, because
                 # this is where it is true regardless of who asked or from what.
                 # It used to be written only by the browser
@@ -13584,15 +13603,16 @@ class ChatManager:
                     raise SteeringRefused("client_msg_id_conflict")
                 await self._broadcast_steering_result(live, {"type": "steer_result", **outcome.model_dump()})
                 return
-            message = self._repo.append_message(
-                session_id=chat_id,
-                role="user",
-                content=text,
-                sender_email=str(user["email"]),
-                turn_id=turn_id,
-                client_msg_id=stored_id,
-                parts=steering_parts(text, turn_id, client_msg_id),
-            )
+            with _fenced_by_agent(live.agent_id):
+                message = self._repo.append_message(
+                    session_id=chat_id,
+                    role="user",
+                    content=text,
+                    sender_email=str(user["email"]),
+                    turn_id=turn_id,
+                    client_msg_id=stored_id,
+                    parts=steering_parts(text, turn_id, client_msg_id),
+                )
             log_safe(
                 user_id=str(user["id"]),
                 action="chat.user_message",
@@ -15776,14 +15796,15 @@ async def produce_inbound_user_message(
         # threads its own persisted row's id through _deliver_local_user_
         # message) -- a memory written during that turn could record
         # source_turn_id but never source_message_id.
-        user_message = repo.append_message(
-            session_id=chat_id,
-            role="user",
-            content=text,
-            sender_email=sender,
-            turn_id=turn_id,
-            client_msg_id=client_msg_id,
-        )
+        with _fenced_by_agent(getattr(session, "agent_id", None)):
+            user_message = repo.append_message(
+                session_id=chat_id,
+                role="user",
+                content=text,
+                sender_email=sender,
+                turn_id=turn_id,
+                client_msg_id=client_msg_id,
+            )
         # Same milestone, the forwarded half of the same ingress — see the note
         # on the direct-owner path above. Both persists, or a role-split
         # deployment records the step only when the session happens to be

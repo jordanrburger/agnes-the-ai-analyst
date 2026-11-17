@@ -1564,6 +1564,10 @@ def _binding_holds(claims: dict, subject: str) -> bool:
             return False
         admin = str(binding.get("cadm") or "") or None
         return live_session_user(subject, admin, issued_ms, origin=origin) is not None
+    if kind == "render":
+        from app.render.grants import binding_holds
+
+        return binding_holds(str(binding.get("job") or ""), subject)
     return False
 
 

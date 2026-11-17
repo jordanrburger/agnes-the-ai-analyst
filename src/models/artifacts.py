@@ -1630,6 +1630,65 @@ class ArtifactTextEdit(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
 
 
+class ArtifactPart(Base):
+    __tablename__ = "artifact_parts"
+    __table_args__ = (
+        CheckConstraint(
+            "role IN ('manifest', 'design', 'behaviour', 'content', 'data')", name="ck_artifact_parts_role"
+        ),
+        ForeignKeyConstraint(["artifact_id"], ["artifacts.id"], name="fk_artifact_parts_artifact", ondelete="CASCADE"),
+        Index("ix_artifact_parts_claimed_at", "claimed_at"),
+    )
+    artifact_id: Mapped[str] = mapped_column(String, primary_key=True)
+    sha256: Mapped[str] = mapped_column(Text, primary_key=True)
+    role: Mapped[str] = mapped_column(Text, nullable=False)
+    bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    claim_token: Mapped[str] = mapped_column(Text, nullable=False)
+    claimed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+
+
+class ArtifactVersionPart(Base):
+    __tablename__ = "artifact_version_parts"
+    __table_args__ = (
+        CheckConstraint(
+            "role IN ('manifest', 'design', 'behaviour', 'content', 'data')", name="ck_artifact_version_parts_role"
+        ),
+        ForeignKeyConstraint(
+            ["artifact_id", "number"],
+            ["artifact_versions.artifact_id", "artifact_versions.number"],
+            name="fk_artifact_version_parts_version",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["artifact_id", "sha256"],
+            ["artifact_parts.artifact_id", "artifact_parts.sha256"],
+            name="fk_artifact_version_parts_part",
+        ),
+        Index("ix_artifact_version_parts_part", "artifact_id", "sha256"),
+    )
+    artifact_id: Mapped[str] = mapped_column(String, primary_key=True)
+    number: Mapped[int] = mapped_column(Integer, primary_key=True)
+    role: Mapped[str] = mapped_column(Text, primary_key=True)
+    name: Mapped[str] = mapped_column(Text, primary_key=True, server_default=text("''"))
+    sha256: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class ArtifactLookLock(Base):
+    __tablename__ = "artifact_look_locks"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["artifact_id"], ["artifacts.id"], name="fk_artifact_look_locks_artifact", ondelete="CASCADE"
+        ),
+    )
+    artifact_id: Mapped[str] = mapped_column(String, primary_key=True)
+    design_sha256: Mapped[str] = mapped_column(Text, nullable=False)
+    behaviour_sha256: Mapped[str] = mapped_column(Text, nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    locked_by_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    locked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+
+
 class ArtifactPageVersion(Base):
     __tablename__ = "artifact_page_versions"
     __table_args__ = (

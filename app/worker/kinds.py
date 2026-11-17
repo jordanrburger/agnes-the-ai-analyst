@@ -2606,6 +2606,12 @@ def _run_computers_idle_sweep(payload: dict) -> dict:
     return run_computers_idle_sweep(payload)
 
 
+def _run_render_sweep(payload: dict) -> dict:
+    from app.render.service import sweep
+
+    return sweep()
+
+
 def _run_sharepoint_origin_classify(payload: dict):
     from app.worker.kinds_sharepoint_origin import run_sharepoint_origin_classify
 
@@ -2700,6 +2706,12 @@ def _run_admin_queue_notifications(payload: dict) -> dict:
     from app.services.admin_queue_notify import run_admin_queue_notifications
 
     return run_admin_queue_notifications(payload)
+
+
+def _run_memory_question_asks(payload: dict) -> dict:
+    from src.corporate_memory.question_inbox import run_asks
+
+    return run_asks()
 
 
 def _run_sharepoint_crawl_watch(payload: dict) -> dict:
@@ -3424,6 +3436,15 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="render-sweep",
+            handler=_run_render_sweep,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
             name="artifacts-access-ends",
             handler=_run_artifacts_access_ends,
             lane=LIGHT_LANE,
@@ -3484,6 +3505,15 @@ def register_all_kinds() -> None:
         JobKind(
             name="admin-queue-notifications",
             handler=_run_admin_queue_notifications,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="memory-question-asks",
+            handler=_run_memory_question_asks,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,
