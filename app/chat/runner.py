@@ -1552,6 +1552,10 @@ def plan_change_message(change: str) -> str:
     return _PLAN_COPY.changed.format(change=change[:PLAN_CHANGE_MAX_CHARS])
 
 
+def action_change_message(change: str) -> str:
+    return _action_copy("").changed.format(change=change[:PLAN_CHANGE_MAX_CHARS])
+
+
 def _resolved_frame(request_id: str, decision: str, tool_use_id: str, *, remembered: bool = False) -> dict:
     """The ``approval_resolved`` frame, with the tool id when there is one.
 
