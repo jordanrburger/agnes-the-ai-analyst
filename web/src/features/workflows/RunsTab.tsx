@@ -73,10 +73,12 @@ export function RunsTab({
   api,
   show,
   isOwner,
+  canStartRuns,
 }: {
   api: ApiClient
   show: WorkflowShow
   isOwner: boolean
+  canStartRuns: boolean
 }) {
   const client = useMemo(() => workflowsApi(api), [api])
   const queryClient = useQueryClient()
@@ -145,7 +147,7 @@ export function RunsTab({
     },
     onError: (error: unknown) => toast.error(workflowError(error)),
   })
-  const mayTest = isOwner || show.can_test_versions
+  const mayTest = canStartRuns || show.can_test_versions
   const latest = show.versions.reduce<number | null>(
     (newest, v) => (newest === null || v.version_number > newest ? v.version_number : newest),
     null,

@@ -157172,6 +157172,14 @@
             "title": "Instance",
             "type": "boolean"
           },
+          "instance_operations": {
+            "description": "What the caller may do to an instance workflow as an admin (activate, deactivate, pause, resume, start_run, test_run, save_version); with the engine switch off only the stopping ones; empty otherwise.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Instance Operations",
+            "type": "array"
+          },
           "job_grant": {
             "anyOf": [
               {

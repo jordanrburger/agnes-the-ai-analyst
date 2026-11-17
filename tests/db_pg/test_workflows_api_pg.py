@@ -508,6 +508,7 @@ def test_admins_operate_instance_workflows_that_may_only_start_their_granted_job
     wf = created.json()["artifact_id"]
     shown = c.get(f"/api/workflows/{wf}", headers=admin).json()
     assert shown["instance"] is True and shown["owner_email"] == "agnes@system.local"
+    assert {"activate", "pause", "resume", "deactivate", "start_run", "test_run"} <= set(shown["instance_operations"])
     assert c.get(f"/api/workflows/{wf}", headers=user).status_code == 404
 
     account_id = str(uuid.uuid4())
