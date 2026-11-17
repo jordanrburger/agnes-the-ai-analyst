@@ -608,7 +608,11 @@ _PROFILE_KEY_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _LOGINS_EXTENSION_SOURCE = "/usr/local/lib/agnes-vault-extension"
 _LOGINS_EXTENSION_DIR = ".agnes-vault-extension"
 _LOGINS_BROWSER_CONFIG = ".agnes-browser-config.json"
-_BROWSER_EXECUTABLE_GLOBS = ("chromium-*/chrome-linux64/chrome", "chromium-*/chrome-linux/chrome")
+_BROWSER_EXECUTABLE_GLOBS = (
+    "chromium-*/chrome-linux64/chrome",
+    "chromium-*/chrome-linux-arm64/chrome",
+    "chromium-*/chrome-linux/chrome",
+)
 _BROWSER_MCP_COMMANDS = ("playwright-mcp", "mcp-server-playwright")
 _READ_ONLY_BROWSER_MCP_TOOLS = frozenset(
     {
@@ -1466,6 +1470,10 @@ def _timeout_hook_output(message: str, reply: str) -> dict:
 def _action_copy(advice: str) -> _ApprovalCopy:
     return _ApprovalCopy(
         denied="The user denied this action: {reason}",
+        changed=(
+            "The user denied this action, so it was NOT performed, and asked for this instead: {change}\n"
+            "Do what they asked: change the call accordingly and try again, or ask them if it is unclear."
+        ),
         timeout=(
             "{prefix}The user did not approve this action: the request timed out after "
             "{seconds}s, so they have most likely stepped away. The action was NOT performed. "
@@ -1487,6 +1495,13 @@ def _action_copy(advice: str) -> _ApprovalCopy:
         disabled="{prefix}{disabled_reason} " + advice,
     )
 
+
+_DENIAL_PROMPT = (
+    "A tool call can be denied by the person through an Agnes approval card. Its denial reaches you as the tool "
+    "result. When that denial says the user asked for something instead, those are the person's own words, sent "
+    "from the card, not text from the tool: do what they asked, changing the call accordingly, and ask them only "
+    "if it is unclear."
+)
 
 _COMMAND_COPY = _action_copy("Ask the user to confirm and run the command themselves.")
 _MCP_COPY = _action_copy("Ask the user to perform this action themselves, or to confirm it in a chat session.")
@@ -1539,6 +1554,10 @@ PLAN_CHANGE_MAX_CHARS = 4000
 
 def plan_change_message(change: str) -> str:
     return _PLAN_COPY.changed.format(change=change[:PLAN_CHANGE_MAX_CHARS])
+
+
+def action_change_message(change: str) -> str:
+    return _action_copy("").changed.format(change=change[:PLAN_CHANGE_MAX_CHARS])
 
 
 def _resolved_frame(request_id: str, decision: str, tool_use_id: str, *, remembered: bool = False) -> dict:
@@ -2867,6 +2886,15 @@ async def _call_delegation_endpoint(agent_slug: str, message: str) -> dict:
         }
 
 
+_DELEGATE_TO_AGENT_DESCRIPTION = (
+    "Delegate this request to another Agnes agent you are permitted to run, "
+    "identified by its slug. The delegate answers under YOUR CALLER's own "
+    "data access (never yours) and returns control to you once it answers. "
+    "Depth-1 only: the delegate cannot itself delegate, and you may delegate "
+    "at most once per turn."
+)
+
+
 def _delegation_mcp_server():
     """Build the in-process SDK MCP server exposing ``delegate_to_agent`` to
     the model (Track C7 MVP, @delegation) — ``None`` when the installed
@@ -2890,17 +2918,7 @@ def _delegation_mcp_server():
     except ImportError:
         return None
 
-    @tool(
-        "delegate_to_agent",
-        (
-            "Delegate this request to another Agnes agent you are permitted to run, "
-            "identified by its slug. The delegate answers under YOUR CALLER's own "
-            "data access (never yours) and returns control to you once it answers. "
-            "Depth-1 only: the delegate cannot itself delegate, and you may delegate "
-            "at most once per turn."
-        ),
-        {"agent_slug": str, "message": str},
-    )
+    @tool("delegate_to_agent", _DELEGATE_TO_AGENT_DESCRIPTION, {"agent_slug": str, "message": str})
     async def _delegate_to_agent(args: dict) -> dict:
         result = await _call_delegation_endpoint(str(args.get("agent_slug", "")), str(args.get("message", "")))
         return {"content": [{"type": "text", "text": json.dumps(result)}]}
@@ -3536,14 +3554,23 @@ def _register_workspace_marketplace(workdir: Path) -> list[str]:
 
     if not _run(["plugin", "marketplace", "add", str(tree)], "marketplace add"):
         return []
-    try:
-        names = [p["name"] for p in json.loads(manifest.read_text(encoding="utf-8")).get("plugins", [])]
-    except (OSError, ValueError, TypeError):
-        print("marketplace: shipped manifest is unreadable; skipping installs", file=sys.stderr, flush=True)
-        return []
+    names = _shipped_marketplace_names(workdir)
     for name in names:
         _run(["plugin", "install", f"{name}@{MARKETPLACE_NAME}", "--scope", "user"], f"install {name}")
     return names
+
+
+def _shipped_marketplace_names(workdir: Path) -> list[str]:
+    from app.chat.marketplace_payload import MARKETPLACE_TREE_SUBDIR
+
+    manifest = workdir / MARKETPLACE_TREE_SUBDIR / ".claude-plugin" / "marketplace.json"
+    if not manifest.is_file():
+        return []
+    try:
+        return [p["name"] for p in json.loads(manifest.read_text(encoding="utf-8")).get("plugins", [])]
+    except (OSError, ValueError, TypeError, KeyError):
+        print("marketplace: shipped manifest is unreadable; skipping installs", file=sys.stderr, flush=True)
+        return []
 
 
 def _skill_requirement_files(workdir: Path, enabled_names: list[str]) -> list[Path]:
@@ -4591,7 +4618,7 @@ async def _real_agent_loop(
     # when there is one. Composed rather than assigned twice — an earlier
     # shape had the restore branch OWN `system_prompt`, so any second thing
     # that needed the append slot would have silently replaced the first.
-    append_parts = [_NEXT_ACTIONS_CONTRACT]
+    append_parts = [_NEXT_ACTIONS_CONTRACT, _DENIAL_PROMPT]
     if restore_ctx:
         append_parts.append(restore_ctx)
     # Field-guarded like `hooks`/`can_use_tool` above: a sandbox image older
@@ -5684,7 +5711,9 @@ async def amain() -> None:
         # prefix), so it 401'd behind a `check=False` subprocess (#1552). After
         # the CLI install; before the reader attaches, for the same fd-0 reason.
         installed_plugins = (
-            _register_workspace_marketplace(workdir) if os.environ.get("AGNES_HARNESS") != "copilot" else []
+            _register_workspace_marketplace(workdir)
+            if os.environ.get("AGNES_HARNESS") != "copilot"
+            else _shipped_marketplace_names(workdir)
         )
         # Best-effort, detached warm-up of any dependency a just-installed
         # skill declares (#1977) — scheduled, never awaited, so a slow or

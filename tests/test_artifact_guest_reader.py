@@ -49,7 +49,7 @@ def test_stranger_gets_the_agnes_bar_above_the_document(guest):
     assert response.status_code == 200
     body = response.text
     assert 'class="gr-bar"' in body
-    assert f'src="/p/{SHARE}/guest/frame?utm_source=news"' in body
+    assert f'src="/p/{SHARE}/guest/frame?v=1&amp;latest=1&amp;utm_source=news"' in body
     assert "Sign in" in body
     assert "reader-menu.js" not in body
     assert response.headers["x-frame-options"] == "DENY"
@@ -59,6 +59,22 @@ def test_an_older_version_frames_that_version(guest):
     body = guest.get(f"/p/{SHARE}/v/1", headers=TAB).text
     assert f'src="/p/{SHARE}/guest/frame?v=1"' in body
     assert "Version 1" in body
+
+
+def test_a_copied_passage_link_names_the_version_the_frame_shows(guest, reader_state):
+    import re
+    from urllib.parse import parse_qs, urlsplit
+
+    from tests._passage_js import guest_copies, run_passage
+
+    built = run_passage("P.withPassage(hash, spec)", hash="", spec={"exact": "Hello", "prefix": "", "suffix": ""})
+    body = guest.get(f"/p/{SHARE}", headers=TAB).text
+    frame_src = re.search(r'id="gr-frame"[^>]*src="([^"]+)"', body).group(1).replace("&amp;", "&")
+    passage_url = re.search(r'data-passage-url="([^"]+)"', body).group(1)
+    frame_version = parse_qs(urlsplit(frame_src).query)["v"]
+    copied = guest_copies(passage_url, built)["written"]
+    assert frame_version == ["1"] and copied == [passage_url + built]
+    assert urlsplit(copied[0]).path == f"/p/{SHARE}/v/1"
 
 
 def test_author_hidden_items_stay_hidden(guest, reader_state):
@@ -186,6 +202,38 @@ def test_sign_in_starts_the_handoff_for_a_stranger(guest):
     response = guest.get(f"/p/{SHARE}/signin", headers=TAB, follow_redirects=False)
     assert response.status_code == 401
     assert "/artifacts/handoff?share=" in response.text
+
+
+def test_link_end_date_is_the_notice(guest, reader_state):
+    reader_state["artifact"]["public_link_ends_at"] = "2099-03-04T10:00:00+00:00"
+    reader_state["artifact"]["expires_at"] = "2099-01-01T00:00:00+00:00"
+    body = guest.get(f"/p/{SHARE}", headers=TAB).text
+    assert "This link stops working on Mar 4, 2099." in body
+    assert "Available until" not in body
+    assert "Valid until" not in body
+
+
+def test_no_link_end_means_no_link_notice(guest, reader_state):
+    reader_state["artifact"]["expires_at"] = "2020-01-01T00:00:00+00:00"
+    body = guest.get(f"/p/{SHARE}", headers=TAB).text
+    assert "stops working" not in body
+    assert "Available until" not in body
+
+
+def test_validity_uses_the_viewer_wording_when_the_viewer_shows_it(guest, reader_state, monkeypatch):
+    import app.switches
+
+    real = app.switches.switch_value
+    monkeypatch.setattr(
+        "app.switches.switch_value",
+        lambda name: True if name in ("artifact_viewer", "artifact_settings_redesign") else real(name),
+    )
+    monkeypatch.setattr(_fx.FakeService, "effective_reminder_days", lambda self, pub: 14, raising=False)
+    reader_state["artifact"]["expires_at"] = "2020-01-02T00:00:00+00:00"
+    body = guest.get(f"/p/{SHARE}", headers=TAB).text
+    assert "This may be out of date." in body
+    assert "Valid until Jan 2, 2020. Check with its owner before relying on it." in body
+    assert "stops working" not in body
 
 
 @pytest.fixture

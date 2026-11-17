@@ -249,19 +249,41 @@ def _updated_at(row: dict) -> datetime:
     return stamp if stamp.tzinfo else stamp.replace(tzinfo=UTC)
 
 
+def _text(value: Any) -> str:
+    return value.strip() if isinstance(value, str) else ""
+
+
+_ERROR_BODY_LIMIT = 600
+
+
+def _message_error(detail: dict, message: str) -> str:
+    code_key = next((key for key in ("code", "error") if _text(detail.get(key))), None)
+    code = _text(detail.get(code_key)) if code_key else ""
+    hint = _text(detail.get("hint"))
+    blank_machine_keys = {key for key in ("code", "error", "hint") if detail.get(key) in (None, "")}
+    used = {"message", code_key, "hint" if hint else None} | blank_machine_keys
+    rest = {key: value for key, value in detail.items() if key not in used}
+    head = f"{message} Hint: {hint}" if hint else message
+    tail = f" ({code})" if code else ""
+    details = f" Details: {json.dumps(rest, ensure_ascii=False, default=str)}" if rest else ""
+    room = max(_ERROR_BODY_LIMIT - len(tail), 0)
+    head = head if len(head) <= room else f"{head[: max(room - 1, 0)]}…"
+    room = max(_ERROR_BODY_LIMIT - len(head) - len(tail), 0)
+    details = details if len(details) <= room else details[:room]
+    return f"{head}{tail}{details}"
+
+
 def _plain_error(detail: Any) -> str | None:
-    if not isinstance(detail, dict) or not set(detail) <= {"code", "message"}:
+    if not isinstance(detail, dict):
         return None
-    code = detail.get("code")
-    code = code.strip() if isinstance(code, str) else ""
-    message = detail.get("message")
-    sentence = message.strip() if isinstance(message, str) else ""
-    if not sentence and code:
-        words = code.replace("_", " ")
-        sentence = f"{words[:1].upper()}{words[1:]}."
-    if not sentence:
+    message = _text(detail.get("message"))
+    if message:
+        return _message_error(detail, message)
+    code = _text(detail.get("code"))
+    if not code or not set(detail) <= {"code", "message"}:
         return None
-    return f"{sentence} ({code})" if code else sentence
+    words = code.replace("_", " ")
+    return f"{words[:1].upper()}{words[1:]}. ({code})"
 
 
 def _raise_for_status_with_detail(r: httpx.Response) -> None:
@@ -297,7 +319,7 @@ def _raise_for_status_with_detail(r: httpx.Response) -> None:
         body = detail
     else:
         body = json.dumps(detail, ensure_ascii=False)
-    suffix = f" — {body[:600]}" if body.strip() else ""
+    suffix = f" — {body[:_ERROR_BODY_LIMIT]}" if body.strip() else ""
     raise httpx.HTTPStatusError(
         f"{r.status_code} {r.reason_phrase}{suffix}",
         request=r.request,
@@ -18973,7 +18995,7 @@ def register_foundation_tools(
         everyone_ends_at: str | None = None,
         public_link_ends_at: str | None = None,
     ) -> dict:
-        """Change an artifact's settings — People & access, Lifecycle and Ask Agnes on the detail page; Editors.
+        """Mark an artifact final or reopen it as a draft, or change its other settings — title, People & access, comments, expiry and Ask Agnes; Editors.
 
         Only the fields you pass change; with none, this just reads the
         artifact (``artifact_get``). ``visibility`` is owner-only and is its

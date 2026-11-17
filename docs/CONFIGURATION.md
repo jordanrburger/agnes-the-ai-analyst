@@ -828,8 +828,10 @@ before changing the application image.
 
 Unpinned adaptive turns can request the light, standard or heavy tier with an
 actually confirmed generation-3 Copilot runner. Eligible fresh private Web
-conversations use fixed Haiku 5.5/low execution and can delegate demanding
-work to a separate Opus 5.5/high run. This does not use `ai.routes` or enable
+conversations use fixed Haiku 5.5/low execution. They, and routed
+conversations of the person who owns the agent, can delegate demanding work
+to a separate background run on `chat.copilot.background_run_model` (or the
+agent's pinned Claude model) at high effort. This does not use `ai.routes` or enable
 `llm_model_routing`. See [the runtime contract](cloud-chat.md#keep-the-sandbox-image-fresh-docker-provider).
 
 | Knob | `instance.yaml` path | Default | Resolver |
@@ -842,14 +844,16 @@ work to a separate Opus 5.5/high run. This does not use `ai.routes` or enable
 | Standard model and effort | `chat.copilot.routing.standard` | `model: claude-sonnet-5-5`, `reasoning_effort: medium` | `current_routing_policy()`, every provider attempt |
 | Heavy model and effort | `chat.copilot.routing.heavy` | `model: claude-opus-5-5`, `reasoning_effort: high` | `current_routing_policy()`, every provider attempt |
 | Per-conversation background run observed-spend limit, finite positive USD | `chat.copilot.background_run_budget_usd` | `0.25` | `background_run_budget_usd()`, every admission and dispatch; smaller admitted, profile and conversation limits win |
+| Background run model, one of the three supported Claude 5.5 model IDs, run at `high` effort | `chat.copilot.background_run_model` | `claude-opus-5-5` | `background_run_model()`, every admission; an agent's pinned Claude model wins and an admitted run keeps its model |
+| Background run time limit, whole seconds from 60 to 3600 | `chat.copilot.background_run_time_limit_seconds` | `600` | `background_run_time_limit_seconds()`, every admission; the agent's stricter response timeout wins and an admitted run keeps its deadline |
 
 Each tier accepts one of the three supported Claude 5.5 model IDs and
 `low`, `medium`, `high` or `max` effort. Invalid settings are refused.
 An accepted tier request is a hint; current agent authority, model pin,
 pause and budgets still decide whether the next model call can run.
 
-The background-run setting applies to eligible selected Copilot conversations.
-An increase cannot enlarge an already admitted run. It limits observed token
+The background-run settings apply to eligible selected Copilot conversations,
+both fixed and routed. An increase cannot enlarge an already admitted run. It limits observed token
 spend; usage may arrive late, so it is not an invoice guarantee. Invalid or unavailable budget
 configuration refuses admission or dispatch instead of removing the limit.
 
@@ -986,6 +990,7 @@ share are privacy floors: a setting can make them stricter, never looser. See
 | Model for the signal pass, improvement agent and check drafting | `corporate_memory_v2.model` | blank: `claude-haiku-5-5` on Anthropic/Vertex (falls back to the session analysis model when the provider lacks it); the session analysis model on `openai_compat` | `src/corporate_memory/llm_client.py::build_memory_extractor()`, every run |
 | Who applies a proposal | `corporate_memory_v2.approval_policy` | `review` | `get_memory_config()` |
 | Distinct users needed under `auto` | `corporate_memory_v2.min_distinct_users` | `2` | `get_memory_config()` |
+| Shortest evidence quote a re-read keeps (with the `memory_keep_quoted_evidence` switch) | `corporate_memory_v2.keep_quoted_min_chars` | `20` (characters after collapsing spaces, clamped `1`-`500`) | `memory_keep_quoted_min_chars()`, every capture |
 | Audience hints `auto` may apply (`org-wide`, `team`; `personal` and unknown values never) | `corporate_memory_v2.auto_audience_hints` | `[org-wide]` (empty or no known value = default; `POST /api/admin/server-config` refuses other values) | `get_memory_config()` |
 | Groups that keep their own knowledge (needs the `memory_group_scoped_knowledge` switch) | `corporate_memory_v2.knowledge_groups` | `[]` | the improvement agent, at the start of each run |
 | Memory check budget, USD per UTC day | `corporate_memory_v2.check_daily_budget_usd` | `5.0` (clamped `0`-`1000`) | `get_memory_config()` |
