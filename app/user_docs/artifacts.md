@@ -2044,6 +2044,15 @@ About items from readers. A comment's author and an Editor can delete it, and
 **Copy link** on a comment copies a link straight to that thread. When a space
 turns its navigation off, readers do not see the space trail or the space's
 contents.
+**Open in new tab** (the expand button in the bar, also in the **⋯** menu) opens
+the page or version you are reading full screen in a new tab, with only the
+artifact's own bar above it. In a space, **Open map** under **Contents** shows the map of
+the space over the page; click a document on it to open it.
+Drag the edge of **Contents** or of
+the side panel to make it wider or narrower (or focus the edge and use the arrow
+keys); the width is remembered, and a double click puts it back. While {{ brand }}
+is restarting, the open document stays as it is, with anything you typed into it;
+a note says {{ brand }} is restarting or cannot be reached and goes away when it is back.
 
 On the
 Artifacts page, Space (or the expand button on a row) opens a **Quick look**
