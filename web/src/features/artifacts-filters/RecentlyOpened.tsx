@@ -7,7 +7,7 @@ import {
   useQueryClient,
   type InfiniteData,
 } from '@tanstack/react-query'
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { humanError } from '../../api/errorMessages'
 import {
   ConfirmAction,
@@ -18,6 +18,7 @@ import {
   Segmented,
   StateView,
 } from '../../patterns'
+import { matchesAllTerms } from '../../patterns/quickFilter'
 import { Timestamp } from '../../patterns/Timestamp'
 import { pluralize } from '../../patterns/pluralize'
 import { toast } from '../../patterns/toast'
@@ -41,10 +42,9 @@ function rowTitle(row: RecentArtifact): string {
 }
 
 export function matchesHistory(row: RecentArtifact, query: string): boolean {
-  const needle = query.trim().toLocaleLowerCase()
-  if (!needle) return true
+  if (!query.trim()) return true
   if (!row.accessible) return false
-  return `${rowTitle(row)} ${row.owner_name ?? ''}`.toLocaleLowerCase().includes(needle)
+  return matchesAllTerms([rowTitle(row), row.owner_name ?? ''], query)
 }
 
 function RecentRow({
@@ -297,6 +297,11 @@ export function useRecentlyOpened(
   })
   const rows = history.data?.pages.flatMap((page) => page.items) ?? []
   const shown = rows.filter((row) => matchesHistory(row, query))
+  const searching = query.trim() !== ''
+  const { hasNextPage, isFetching, fetchNextPage } = history
+  useEffect(() => {
+    if (searching && hasNextPage && !isFetching) void fetchNextPage()
+  }, [searching, hasNextPage, isFetching, fetchNextPage])
   const empty = history.isSuccess && rows.length === 0
   const changing = clear.isPending || retention.isPending || removing.size > 0
   const count = !history.isSuccess || history.hasNextPage ? undefined : rows.length

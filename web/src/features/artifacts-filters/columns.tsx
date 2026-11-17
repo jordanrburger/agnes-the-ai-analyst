@@ -46,6 +46,7 @@ import type { ArtifactRowData } from './types'
 import type { Property } from './Display'
 import { artifactCount } from '../artifact-detail/InSpaces'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
+import { formatNumber } from '../../patterns/numberFormat'
 
 const EXPIRY_WARNING_DAYS = 14
 const DAY_MS = 86_400_000
@@ -342,6 +343,24 @@ function StatusCell({ row }: { row: ArtifactRowData }) {
   )
 }
 
+function spaceInPlace(
+  row: ArtifactRowData,
+  ctx: RowContext,
+): { href: string; onClick: (event: MouseEvent<HTMLAnchorElement>) => void } | null {
+  if (!row.is_space || !ctx.spaceHref || !ctx.onOpenSpace) return null
+  return {
+    href: ctx.spaceHref(row.id),
+    onClick: (event) => {
+      if (openByModifier(row, ctx, event)) return
+      if (!isPlainClick(event)) return
+      event.preventDefault()
+      event.stopPropagation()
+      if (ctx.checked.size > 0) toggleCheck(row, ctx)
+      else ctx.onOpenSpace?.(row.id)
+    },
+  }
+}
+
 function TitleLine({
   row,
   ctx,
@@ -360,20 +379,10 @@ function TitleLine({
   status?: ReactNode
 }) {
   const flags = showFlags ? rowFlags(row, ctx.me, undefined, ctx.unpublished) : []
-  const inApp = row.is_space && ctx.spaceHref && ctx.onOpenSpace ? ctx.spaceHref(row.id) : null
+  const inApp = spaceInPlace(row, ctx)
   const opens = inApp ? null : opensInNewTab(row, ctx)
   const link = inApp
-    ? {
-        href: inApp,
-        onClick: (event: MouseEvent<HTMLAnchorElement>) => {
-          if (openByModifier(row, ctx, event)) return
-          if (!isPlainClick(event)) return
-          event.preventDefault()
-          event.stopPropagation()
-          if (ctx.checked.size > 0) toggleCheck(row, ctx)
-          else ctx.onOpenSpace?.(row.id)
-        },
-      }
+    ? inApp
     : opens
       ? {
           href: opens,
@@ -885,6 +894,20 @@ function PreviewLink({
   preview: ReactNode
   className?: string
 }) {
+  const space = spaceInPlace(row, ctx)
+  if (space)
+    return (
+      <AppLink
+        href={space.href}
+        tabIndex={-1}
+        aria-hidden
+        data-row-actions
+        onClick={space.onClick}
+        className={className}
+      >
+        {preview}
+      </AppLink>
+    )
   const opens = opensInNewTab(row, ctx)
   const href = opens ?? (ctx.viewer ? ctx.detailsHref(row) : null)
   if (!href) return <>{preview}</>
@@ -1393,7 +1416,7 @@ function CardTags({
       </span>
       {rest.length > 0 && (
         <span className="card-more" title={rest.map((item) => item.tag).join(', ')}>
-          {`+${rest.length}`}
+          {`+${formatNumber(rest.length)}`}
         </span>
       )}
     </span>

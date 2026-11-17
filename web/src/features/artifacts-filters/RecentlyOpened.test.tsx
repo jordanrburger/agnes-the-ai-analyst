@@ -119,6 +119,12 @@ describe('matchesHistory', () => {
     expect(matchesHistory(FINANCE, '  ')).toBe(true)
   })
 
+  it('ignores accents and case and matches each word on its own', () => {
+    expect(matchesHistory(ONBOARDING, 'novak')).toBe(true)
+    expect(matchesHistory(ONBOARDING, 'checklist dana')).toBe(true)
+    expect(matchesHistory(ONBOARDING, 'checklist ana-x')).toBe(false)
+  })
+
   it('never matches the hidden title of a row you lost access to', () => {
     expect(matchesHistory(LOCKED, 'secret')).toBe(false)
     expect(matchesHistory(LOCKED, 'no longer')).toBe(false)
