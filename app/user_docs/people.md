@@ -150,28 +150,30 @@ The header says the title, whom they report to, how many people report to them,
 how many agents they run, and how many people their agents helped in the last
 ninety days. Below it:
 
-- **Responsibilities**: the lines of their Job Description, with a note and how often
-  each comes up.
-- **Also owns in Agnes**: what the records say they own that you can see, such
-  as a metric they are the owner of or a knowledge domain they decide for. A
-  metric or domain you have no access to is not listed. This is read from those
-  records, not edited here.
-- **Team**: whom they report to and their direct reports. Each opens that
-  person's page.
+- **Responsibilities**: what colleagues can come to them for, the lines of their Job
+  Description with a note and how often each comes up, or a line saying they have not
+  written any yet.
+- **Direct reports**: who reports to them; each opens that person's page, and **Show N more**
+  opens the rest. Their own manager is in the header and the facts column.
 - **Agents**: the agents they run that you may use or own, with the agent's
   one-line job, what it checks with its owner before acting, and, when it sits
   under another agent, which one. Agents only they can use are neither named
   nor counted.
+- **Capabilities**: what colleagues have confirmed they helped with.
+- **Also owns in Agnes**, when there is something to show: what the records say they own
+  that you can see, such as a metric they are the owner of or a knowledge domain they decide
+  for. A metric or domain you have no access to is not listed. This is read from those
+  records, not edited here.
 
 The list shows what each person answers for and how many agents they run in
 their own columns; resting on a face shows their title, unit, manager and
 Responsibilities without opening the card. A search for an agent-led unit's
 name finds the person who answers for it, and with agents shown, its agents.
 
-The facts column holds their unit, title and manager, each with the source it
-came from (an import, an admin edit or the directory sync), where their name
-comes from when it is not their account's (**Name from**), their email, when
-the directory last changed them, and the backup for their agents.
+The facts column holds their unit, title, manager and email, the backup for their agents,
+when the directory last changed them and, in one **Source** line, where those values came
+from (an import, an admin edit or the directory sync; "From the hr import" when they share
+one source, otherwise per field, including their name when it is not their account's).
 
 **Ask ‹agent›** starts a chat with one of their agents you may run. **Report a
 correction**, in the header of every card, sends the admins a wrong manager,

@@ -29,16 +29,20 @@ export function PersonTeam({
   person,
   colleagues = [],
   onPick,
+  showManager = true,
 }: {
   person: DirectoryPerson
   colleagues?: readonly DirectoryPersonCard[]
   onPick?: (email: string) => void
+  showManager?: boolean
 }) {
   const reports = useShowMore(person.reports, SHOWN)
   const peers = useShowMore(colleagues, SHOWN)
   return (
     <>
-      {person.manager && <PersonRow card={person.manager} role="Reports to" onPick={onPick} />}
+      {showManager && person.manager && (
+        <PersonRow card={person.manager} role="Reports to" onPick={onPick} />
+      )}
       {reports.shown.map((report) => (
         <PersonRow key={report.email} card={report} onPick={onPick} />
       ))}
@@ -47,7 +51,7 @@ export function PersonTeam({
         <PersonRow key={colleague.email} card={colleague} role="Same manager" onPick={onPick} />
       ))}
       <ShowMoreRow {...peers} singular="more colleague" />
-      {!person.manager && person.reports.length === 0 && (
+      {showManager && !person.manager && person.reports.length === 0 && (
         <ListRow interactive={false} muted title="No manager and nobody reports to them." />
       )}
     </>

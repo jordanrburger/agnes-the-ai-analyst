@@ -28,7 +28,6 @@ import {
   type AlsoOwnsItem,
   type DirectoryPerson,
   type PersonAgent,
-  alsoOwnsEmpty,
 } from './model'
 
 export interface PersonActions {
@@ -229,7 +228,26 @@ export function personSections(person: DirectoryPerson, actions: PersonActions):
       id: 'answers-for',
       title: 'Responsibilities',
       frame: false,
-      body: <StateView state="empty" message="No Job Description yet." />,
+      body: (
+        <StateView
+          state="empty"
+          message={`${first} has not written down what colleagues can come to them for yet.`}
+        />
+      ),
+    })
+  if (person.reports.length > 0)
+    sections.push({
+      id: 'team',
+      title: 'Direct reports',
+      frame: false,
+      body: <PersonTeam person={person} showManager={false} />,
+    })
+  if (person.agents.length > 0 || (person.private_agent_count ?? 0) > 0)
+    sections.push({
+      id: 'agents',
+      title: `Agents · ${first} answers for them`,
+      frame: false,
+      body: <AgentRows person={person} />,
     })
   const capabilities = capabilitiesSection({
     person,
@@ -237,14 +255,12 @@ export function personSections(person: DirectoryPerson, actions: PersonActions):
     onDialog: actions.onCapabilityDialog,
   })
   if (capabilities) sections.push(capabilities)
-  sections.push({
-    id: 'also-owns',
-    title: 'Also owns in Agnes',
-    frame: false,
-    body:
-      person.also_owns.length === 0 ? (
-        <StateView state="empty" message={alsoOwnsEmpty(person, first)} />
-      ) : (
+  if (person.also_owns.length > 0)
+    sections.push({
+      id: 'also-owns',
+      title: 'Also owns in Agnes',
+      frame: false,
+      body: (
         <>
           {person.also_owns.map((item) => (
             <ResourceChip
@@ -258,20 +274,6 @@ export function personSections(person: DirectoryPerson, actions: PersonActions):
           ))}
         </>
       ),
-  })
-  if (person.manager || person.reports.length > 0)
-    sections.push({
-      id: 'team',
-      title: 'Team',
-      frame: false,
-      body: <PersonTeam person={person} />,
-    })
-  if (person.agents.length > 0 || (person.private_agent_count ?? 0) > 0)
-    sections.push({
-      id: 'agents',
-      title: `Agents · ${first} answers for them`,
-      frame: false,
-      body: <AgentRows person={person} />,
     })
   return sections
 }
