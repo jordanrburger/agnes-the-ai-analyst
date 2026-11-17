@@ -511,7 +511,10 @@ while on the Claude harness the agent decides to plan. Differences: Claude
 Code also blocks its own file edit tools in plan mode, which Copilot does not
 have; on Copilot plan mode refuses background runs, and every other call
 still goes through the approval gate. Plan mode lasts until the plan is
-approved or the runner restarts, and subagents cannot enter it.
+approved or the runner restarts. Subagents, in fast and routed conversations
+alike, can neither enter or leave plan mode nor start or change a background
+run: the gate refuses those calls from a child, and the plan tools' handlers
+act only for the conversation's own session.
 
 Copilot has no Read tool, so its sessions get a custom `view_image` tool
 (`app/chat/copilot_view_image.py`, audited as `Read`) that returns a workspace
