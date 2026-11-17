@@ -284,7 +284,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="sharepoint_site_registration",
         purpose="rollout",
-        issue=99999,
+        issue=7693,
         introduced="2026-11-17",
         config_keys=("features", "sharepoint_site_registration"),
         env_var="",
