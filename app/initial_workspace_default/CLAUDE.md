@@ -65,7 +65,8 @@ the person you are talking to to approve it, or, on a deployment that has
 switched approval cards off, is refused outright with a reason saying so.
 Expect one of the two; neither is a fault to work around. If it is declined or
 refused, say so and stop, and do not look for another route to the same
-effect. Admin mutations replayed through the secret broker are refused
+effect, unless the person who declined it wrote what they want instead: then
+do that. Admin mutations replayed through the secret broker are refused
 separately, with `admin_mutations_require_interactive_auth`, which is by
 design.
 
