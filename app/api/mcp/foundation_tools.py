@@ -1264,6 +1264,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "telemetry_status",
     "admin_telemetry_identity_assign",
     "admin_telemetry_identity_unassign",
+    "admin_telemetry_identity_claims",
     # Cross-domain, cross-SOURCE completeness (F4.1) — what each connected
     # source lacks in semantics/metrics/glossary/skill/agent/knowledge base.
     # Triple-surface with /api/admin/semantic-model/coverage* + `agnes
@@ -2263,6 +2264,7 @@ _FEATURE_GATED_TOOL_GROUPS: tuple[tuple[frozenset[str], str, str, str, bool], ..
     ),
     (SHARED_KNOWLEDGE_TOOL_NAMES | OWNER_SHARE_TOOL_NAMES, "features", "knowledge_repository_sharing", "", False),
     (frozenset({"directory_person", "directory_unit"}), "features", "directory", "", False),
+    (frozenset({"admin_telemetry_identity_claims"}), "features", "telemetry_identity_hints", "", False),
     (ISSUE_CONNECTOR_TOOL_NAMES, "features", "issue_connectors", "", False),
     (
         frozenset(DATA_APP_TOOL_NAMES)
@@ -9762,6 +9764,22 @@ def register_foundation_tools(
             )
             _raise_for_status_with_detail(r)
             return {"unassigned": True}
+
+    @tool(read_only=True, title="Read Identity Claims")
+    async def admin_telemetry_identity_claims(identity_id: str, limit: int = 20) -> dict:
+        """What a client identity's latest stored telemetry batches said about who sent them: `agnes.user`, `user.email`, `service.name` and `os.type` per batch (admin only).
+
+        Mirrors ``GET /api/admin/telemetry/identities/{identity_id}/claims`` and ``agnes admin telemetry claims``.
+        """
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/admin/telemetry/identities/{_path_segment(identity_id)}/claims",
+                headers=headers_fn(),
+                params={"limit": limit},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
 
     @tool(read_only=True)
     async def admin_semantic_coverage() -> dict:

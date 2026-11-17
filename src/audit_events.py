@@ -5289,6 +5289,11 @@ CATALOG: dict[str, AuditEvent] = {
     "telemetry.identity.unassign": AuditEvent(
         "telemetry.identity.unassign", "mutation", "An admin removed a client identity's assignment."
     ),
+    "telemetry.identity.claims_read": AuditEvent(
+        "telemetry.identity.claims_read",
+        "read",
+        "An admin read what a client identity's stored telemetry batches said about who sent them.",
+    ),
     "product_events.flush": AuditEvent(
         "product_events.flush",
         "system",

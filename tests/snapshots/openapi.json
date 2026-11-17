@@ -26307,6 +26307,40 @@
             "title": "First Seen At",
             "type": "string"
           },
+          "hint_agnes_user": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint Agnes User"
+          },
+          "hint_seen_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint Seen At"
+          },
+          "hint_user_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint User Email"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -37100,6 +37134,40 @@
             "format": "date-time",
             "title": "First Seen At",
             "type": "string"
+          },
+          "hint_agnes_user": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint Agnes User"
+          },
+          "hint_seen_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint Seen At"
+          },
+          "hint_user_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint User Email"
           },
           "id": {
             "title": "Id",
@@ -73077,6 +73145,114 @@
           "sql"
         ],
         "title": "HybridQueryRequest",
+        "type": "object"
+      },
+      "IdentityClaimBatch": {
+        "properties": {
+          "agnes_users": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Agnes Users",
+            "type": "array"
+          },
+          "no_email": {
+            "title": "No Email",
+            "type": "boolean"
+          },
+          "os_types": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Os Types",
+            "type": "array"
+          },
+          "received_at": {
+            "format": "date-time",
+            "title": "Received At",
+            "type": "string"
+          },
+          "records": {
+            "title": "Records",
+            "type": "integer"
+          },
+          "service_names": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Service Names",
+            "type": "array"
+          },
+          "signal": {
+            "title": "Signal",
+            "type": "string"
+          },
+          "user_emails": {
+            "items": {
+              "type": "string"
+            },
+            "title": "User Emails",
+            "type": "array"
+          }
+        },
+        "required": [
+          "received_at",
+          "signal",
+          "records",
+          "agnes_users",
+          "user_emails",
+          "service_names",
+          "os_types",
+          "no_email"
+        ],
+        "title": "IdentityClaimBatch",
+        "type": "object"
+      },
+      "IdentityClaimsResponse": {
+        "properties": {
+          "batches": {
+            "items": {
+              "$ref": "#/components/schemas/IdentityClaimBatch"
+            },
+            "title": "Batches",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_seen_at": {
+            "format": "date-time",
+            "title": "Last Seen At",
+            "type": "string"
+          },
+          "past_retention": {
+            "title": "Past Retention",
+            "type": "boolean"
+          },
+          "retention_days": {
+            "title": "Retention Days",
+            "type": "integer"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "value",
+          "last_seen_at",
+          "retention_days",
+          "past_retention",
+          "batches"
+        ],
+        "title": "IdentityClaimsResponse",
         "type": "object"
       },
       "IdentityCounts": {
@@ -128231,6 +128407,28 @@
             ],
             "title": "Identity"
           },
+          "identity_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Identity Id"
+          },
+          "identity_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Identity Kind"
+          },
           "input_tokens": {
             "anyOf": [
               {
@@ -145633,6 +145831,28 @@
               }
             ]
           },
+          "identity_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Identity Id"
+          },
+          "identity_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Identity Kind"
+          },
           "session_file": {
             "title": "Session File",
             "type": "string"
@@ -147570,6 +147790,28 @@
       },
       "UnassignedIdentity": {
         "properties": {
+          "hint_agnes_user": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint Agnes User"
+          },
+          "hint_user_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint User Email"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -190775,6 +191017,24 @@
             }
           },
           {
+            "description": "Only telemetry sessions that arrived with this client identity (an id from `GET /api/admin/telemetry/identities`). Postgres-only.",
+            "in": "query",
+            "name": "identity_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only telemetry sessions that arrived with this client identity (an id from `GET /api/admin/telemetry/identities`). Postgres-only.",
+              "title": "Identity Id"
+            }
+          },
+          {
             "in": "query",
             "name": "anchor",
             "required": false,
@@ -199317,7 +199577,7 @@
     },
     "/api/admin/telemetry/identities": {
       "get": {
-        "description": "Client identities seen through shared tokens, with the account each is assigned to.",
+        "description": "Client identities seen through shared tokens, with the account each is assigned to and, while the telemetry_identity_hints switch is on, the latest `user.email` and `agnes.user` their sessions sent that matched no account (`hint_*`, a hint for assigning, never used to attribute a session).",
         "operationId": "list_identities_api_admin_telemetry_identities_get",
         "parameters": [
           {
@@ -199519,6 +199779,83 @@
           }
         },
         "summary": "Assign Identity",
+        "tags": [
+          "admin-telemetry-ingest"
+        ]
+      }
+    },
+    "/api/admin/telemetry/identities/{identity_id}/claims": {
+      "get": {
+        "description": "What a client identity's latest stored telemetry batches said: per batch, the `agnes.user`, `user.email`, `service.name` and `os.type` values its records carried and `no_email` when neither e-mail arrived. Batches are kept `retention_days`; `past_retention` is true when none is left and the identity was last seen before that. Answers 404 while the telemetry_identity_hints switch is off.",
+        "operationId": "identity_claims_view_api_admin_telemetry_identities__identity_id__claims_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "identity_id",
+            "required": true,
+            "schema": {
+              "title": "Identity Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityClaimsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Identity Claims View",
         "tags": [
           "admin-telemetry-ingest"
         ]
