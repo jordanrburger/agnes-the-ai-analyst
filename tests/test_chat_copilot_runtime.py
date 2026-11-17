@@ -451,6 +451,10 @@ def test_copilot_lazy_foundation_options_preserve_other_modes(tmp_path, monkeypa
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:8765/anthropic")
     monkeypatch.setenv("AGNES_FOUNDATION_MCP", "0" if mode == "foundation_disabled" else "1")
     monkeypatch.setenv("AGNES_ACTION_MODE", "1" if mode == "action" else "0")
+    from app.chat import runner
+
+    browser = {"type": "stdio", "command": "playwright-mcp", "args": [], "env": {}}
+    monkeypatch.setattr(runner, "_browser_mcp_server", lambda: None if mode == "action" else browser)
     bridge = CopilotBridge(
         lambda frame: None, tmp_path, None, None, TurnStopSignal(), 3, fast_conversation=mode != "normal"
     )
@@ -458,13 +462,17 @@ def test_copilot_lazy_foundation_options_preserve_other_modes(tmp_path, monkeypa
         bridge, tmp_path, ("claude-haiku-5-5", "low"), include_restore=False, context="lazy-options"
     )
     if mode == "fast":
-        assert options["mcp_servers"] == {}
+        assert set(options["mcp_servers"]) == {"browser"}
+        assert "mcp:*" in options["available_tools"]
+        assert bridge.known_servers() == {"agnes-foundation", "browser"}
         assert options["tool_search"] == {"enabled": False}
         assert "agnes-foundation-query" in {tool.name for tool in options["tools"]}
         assert "agnes_tools_search" in {tool.name for tool in options["tools"]}
     else:
         assert bridge.lazy_tools is None
-        assert set(options["mcp_servers"]) == ({"agnes", "agnes-foundation"} if mode == "normal" else {"agnes"})
+        expected = {"normal": {"agnes", "agnes-foundation", "browser"}, "foundation_disabled": {"agnes", "browser"}}
+        assert set(options["mcp_servers"]) == expected.get(mode, {"agnes"})
+        assert bridge.known_servers() == set(options["mcp_servers"])
         assert [tool.name for tool in options["tools"]] == ([] if mode == "action" else ["bash", "ask_user"])
 
 
@@ -893,14 +901,47 @@ async def test_copilot_stop_settles_unfinished_calls_after_idle_without_replacin
 async def test_copilot_mcp_gate_normalizes_and_refuses_unknown(tmp_path):
     frames = []
     gate = ApprovalGate(frames.append, tmp_path / "absent", enabled=True, timeout_seconds=2)
-    bridge = CopilotBridge(frames.append, tmp_path, gate, None, TurnStopSignal(), 3)
+    bridge = CopilotBridge(frames.append, tmp_path, gate, None, TurnStopSignal(), 4)
+    bridge.mcp_servers = frozenset({"agnes", "agnes-foundation", "browser"})
     bridge.begin("t", "claude-opus-5-5", "high")
     unknown = await bridge.pre_tool({"toolName": "remote-catalog", "toolArgs": {}}, {})
     assert unknown["permissionDecision"] == "deny"
-    assert canonical_tool("agnes-foundation-catalog") == "mcp__agnes-foundation__catalog"
-    assert canonical_tool("agnes-other/catalog") is None
+    known = bridge.known_servers()
+    assert canonical_tool("agnes-foundation-catalog", servers=known) == "mcp__agnes-foundation__catalog"
+    assert canonical_tool("browser-browser_click", servers=known) == "mcp__browser__browser_click"
+    assert canonical_tool("browser-browser_click") is None
+    assert canonical_tool("agnes-other/catalog", servers=known) is None
+    assert canonical_tool("x", "remote", "catalog", servers=known) is None
     assert canonical_tool("tool_search_tool") == "ToolSearch"
     assert canonical_tool("tool_search_tool_other") is None
+    bridge.observe(
+        {
+            "type": "tool.execution_start",
+            "data": {"toolCallId": "remote-1", "toolName": "remote-catalog", "mcpServerName": "remote"},
+        }
+    )
+    assert frames[-1]["tool"] == "unauthorized_tool"
+    bridge.observe(
+        {
+            "type": "tool.execution_start",
+            "data": {
+                "toolCallId": "click-1",
+                "toolName": "browser-browser_click",
+                "mcpServerName": "browser",
+                "mcpToolName": "browser_click",
+                "arguments": {"ref": "e1"},
+            },
+        }
+    )
+    frames.clear()
+    pending = asyncio.create_task(bridge.pre_tool({"toolName": "browser-browser_click", "toolArgs": {"ref": "e1"}}, {}))
+    while not frames:
+        await asyncio.sleep(0)
+    assert frames[-1]["type"] == "approval_request"
+    assert frames[-1]["tool_use_id"] == "click-1"
+    gate.resolve(frames[-1]["request_id"], "allow")
+    assert (await pending)["permissionDecision"] == "allow"
+    frames.clear()
     bridge.observe(
         {
             "type": "tool.execution_start",
@@ -1123,6 +1164,7 @@ async def test_copilot_mcp_gate_pairs_identical_and_late_calls_and_counts_unpair
     stop = TurnStopSignal()
     gate = ApprovalGate(frames.append, tmp_path / "absent", enabled=True, timeout_seconds=2)
     bridge = CopilotBridge(frames.append, tmp_path, gate, None, stop, 6)
+    bridge.mcp_servers = frozenset({"agnes"})
     bridge.begin("t", "claude-opus-5-5", "high")
     payload = {"toolName": "agnes-catalog", "toolArgs": {"q": "same"}}
 
