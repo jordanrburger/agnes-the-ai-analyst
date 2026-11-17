@@ -667,7 +667,11 @@ def differences(
     cursor: str | None = typer.Option(None, "--cursor", help="next_cursor of the previous page"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ) -> None:
-    """List admin edits whose value differs from what the sources give."""
+    """List admin edits whose value differs from what the sources give.
+
+    Admin edits and the imported sources live only on the server, so there is no local copy to choose;
+    the output ends with `source: server`.
+    """
     params: dict = {"limit": limit}
     if cursor:
         params["cursor"] = cursor
@@ -680,6 +684,7 @@ def differences(
         return
     if not body["data"]:
         typer.echo("No admin edit differs from the sources.")
+        typer.echo("source: server")
         return
     for item in body["data"]:
         admin_value = " / ".join(item["admin_value"]) if isinstance(item["admin_value"], list) else item["admin_value"]
@@ -694,6 +699,7 @@ def differences(
     if body["has_more"]:
         typer.echo(f"More: add --cursor {body['next_cursor']}")
     typer.echo("Release one with: agnes admin directory person release EMAIL FIELD")
+    typer.echo("source: server")
 
 
 def _print_aliases(result: dict) -> None:
