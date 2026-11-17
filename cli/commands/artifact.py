@@ -2972,6 +2972,13 @@ def _print_import_report(status: dict) -> None:
         typer.echo(f"  {len(links)} link(s) in the content point at other instances and were not linked")
     for name in report.get("missing_static_assets") or []:
         typer.echo(_safe(f"  missing on this instance: /_static/{name}"))
+    for item in report.get("parts_not_kept") or []:
+        typer.echo(
+            _safe(
+                f"  kept as a page without its parts: v{item.get('version')} (was v{item.get('original')}); "
+                "its parts do not compile to the exported page"
+            )
+        )
     for note in report.get("notes") or []:
         typer.echo(_safe(f"  note: {note}"))
     if report.get("provenance"):

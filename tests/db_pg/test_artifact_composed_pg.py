@@ -8,8 +8,14 @@ from src.artifacts.errors import ArtifactError
 from tests.db_pg.test_artifact_import_pg import (  # noqa: F401
     _artifacts_env,
     _auth,
+    _export,
+    _home,
+    _import_now,
+    _knowledge,
     _one,
     _pg,
+    _ref,
+    _rewrite,
     _service,
     fake_store,
 )
@@ -456,6 +462,71 @@ def test_a_repeated_bundled_font_link_is_kept_so_the_page_and_its_import_do_not_
     legacy = {**blobs, "design": json.dumps(design).encode("utf-8")}
 
     assert composed._imported_build(legacy, legacy_sha, page["title"]) is not None
+
+
+UNSORTED_BUNDLE = {
+    "tokens": {"color": {"$type": "color", "text": {"$value": "#111111"}, "accent": {"$value": "#0055ff"}}},
+    "roles": {},
+    "guidance": "# G",
+}
+
+
+def _unsorted(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    _switch(monkeypatch)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    parts = {**PARTS, "design": {"bundle": UNSORTED_BUNDLE}}
+    made = c.post("/api/artifacts", json={"title": "Plan", "parts": parts}, headers=tok)
+    assert made.status_code == 201, made.text
+    return c, tok, made.json()["id"]
+
+
+def test_a_page_published_from_an_unsorted_bundle_is_what_its_stored_parts_compile_to(
+    state_backend, seeded_app_both, monkeypatch, store
+):
+    from src.artifacts.composed_publish import ComposedArtifacts
+
+    _, _, aid = _unsorted(state_backend, seeded_app_both, monkeypatch)
+    composed = ComposedArtifacts(_service())
+    loaded = composed.load(aid, 1)
+    page = _service().repo.get_version(aid, 1)
+
+    rebuilt = composed.build(loaded.parts, page["title"])
+    assert rebuilt.manifest["output_sha256"] == loaded.manifest["output_sha256"] == page["html_sha256"]
+
+
+def test_an_export_of_a_page_from_an_unsorted_bundle_imports_with_its_parts(
+    state_backend, seeded_app_both, monkeypatch, store
+):
+    from src.artifacts.composed_publish import ComposedArtifacts
+
+    c, tok, aid = _unsorted(state_backend, seeded_app_both, monkeypatch)
+    new = _import_now(c, tok, _export(c, tok, aid))
+
+    assert ComposedArtifacts(_service()).is_composed(new, 1)
+    assert c.get(f"/api/artifacts/imports/{new}", headers=tok).json()["report"]["parts_not_kept"] == []
+
+
+def test_an_import_that_cannot_keep_a_version_s_parts_lists_it_in_the_report(
+    state_backend, seeded_app_both, monkeypatch, store
+):
+    from src.artifacts.composed_publish import ComposedArtifacts
+
+    c, tok, aid = _env(state_backend, seeded_app_both, monkeypatch)
+    _knowledge(monkeypatch)
+    design = b'{"bundle":null,"css":"body{color:red}","system":null}'
+
+    def tamper(files, manifest):
+        ref = _home(manifest)[0]["files"]["parts"]["design"]
+        files[ref["path"]] = design
+        ref.update(_ref(ref["path"], design))
+
+    new = _import_now(c, tok, _rewrite(_export(c, tok, aid), tamper))
+
+    assert not ComposedArtifacts(_service()).is_composed(new, 1)
+    report = c.get(f"/api/artifacts/imports/{new}", headers=tok).json()["report"]
+    assert report["parts_not_kept"] == [{"version": 1, "original": 1}]
 
 
 def _sql_rows(aid: str) -> list[dict]:
