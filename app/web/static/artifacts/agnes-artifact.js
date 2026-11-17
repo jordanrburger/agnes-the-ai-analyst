@@ -901,10 +901,11 @@
     };
     var screenSoon = function () {
       if (screenTimer || disconnected) { return; }
-      screenTimer = window.setTimeout(screenTick, minInterval() * 1000);
+      screenTimer = window.setTimeout(screenTick, (manifest ? minInterval() : 60) * 1000);
     };
+    var manifestSettled = false;
     var screenWhenLoaded = function () {
-      if (manifest) { screenSoon(); } else { screenAsked = true; }
+      if (manifest || manifestSettled) { screenSoon(); } else { screenAsked = true; }
     };
     if (typeof document.addEventListener === "function") {
       document.addEventListener("agnes:data-screen", screenWhenLoaded);
@@ -912,11 +913,13 @@
     var screenAsked = script.getAttribute("data-screen") === "1";
 
     loadManifest().then(function () {
+      manifestSettled = true;
       announce();
       document.dispatchEvent(new CustomEvent("agnes:data", { detail: Agnes.freshness() }));
       autoRefresh();
       if (screenAsked) { screenSoon(); }
     }, function () {
+      manifestSettled = true;
       if (screenAsked) { screenSoon(); }
     });
   }
