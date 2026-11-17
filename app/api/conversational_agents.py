@@ -33,6 +33,7 @@ from app.auth.dependencies import _get_db, get_current_user, require_human_crede
 from app.auth.session_principal import AgentPrincipal
 from app.chat.agent_conversations import new_thread_session_id, require_conversations_enabled
 from src.agent_chat_setup.check_before import CHECK_BEFORE, with_check_before
+from src.agent_instruction_history import RevisionMeta
 from src.agent_chat_setup.names import generated_agent_name
 from src.agent_chat_setup.opening import seed_opening
 from src.agent_chat_setup.switch import require_enabled
@@ -141,14 +142,14 @@ def _require_known_check_before(body: ConversationalAgentRequest) -> None:
         )
 
 
-def _with_requested_check(agent: dict[str, Any], check_before: str | None) -> dict[str, Any]:
+def _with_requested_check(agent: dict[str, Any], check_before: str | None, owner_id: str) -> dict[str, Any]:
     if check_before is None:
         return agent
     current = str(agent.get("system_prompt") or "")
     wanted = with_check_before(current, check_before)
     if wanted == current:
         return agent
-    agents_repo().update(agent["id"], system_prompt=wanted)
+    agents_repo().update(agent["id"], revision=RevisionMeta(by=owner_id), system_prompt=wanted)
     return agents_repo().get_by_id(agent["id"]) or agent
 
 
@@ -386,7 +387,7 @@ def create_from_conversation(
                     owner_id, witness["agent_id"], authenticated, knowledge, plugins, connections
                 ),
             )
-        created = _with_requested_check(created, body.check_before)
+        created = _with_requested_check(created, body.check_before, owner_id)
         _hold_lease(
             replay,
             key,
