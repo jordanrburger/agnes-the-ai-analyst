@@ -53,26 +53,37 @@ function Footer({ row }: { row: ScheduleProposal }) {
   )
 }
 
+const viewerZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone
+
+const zoneName = (zone: string) => (zone.split('/').pop() ?? zone).replaceAll('_', ' ')
+
+const inZone = (time: string, zone: string) =>
+  zone === viewerZone() ? time : `${time} ${zoneName(zone)}`
+
 function rhythmRows(row: ScheduleProposal): WeekStripRow[] | null {
   const action = actionOf(row)
   const now = row.before ? weekRhythm(row.before.schedule) : null
   const next = weekRhythm(row.after?.schedule ?? row.schedule)
+  const nextZone = row.after?.timezone ?? row.timezone
   if (action === 'update') {
-    if (!row.changed_fields.includes('schedule') || !now || !next) return null
+    if (!row.changed_fields.includes('schedule') || !now || !next || !row.before) return null
     return [
-      { label: 'Now', ...now, was: true },
-      { label: 'New', ...next },
+      { label: 'Now', ...now, time: inZone(now.time, row.before.timezone), was: true },
+      { label: 'New', ...next, time: inZone(next.time, nextZone) },
     ]
   }
-  if (action === 'create') return next ? [{ label: 'Runs', ...next }] : null
+  if (action === 'create')
+    return next ? [{ label: 'Runs', ...next, time: inZone(next.time, nextZone) }] : null
   return null
 }
 
 function rhythmSentence(row: ScheduleProposal): string {
   const terms = row.after ?? row.before
   const label = terms?.schedule_label ?? row.schedule_label ?? row.schedule
+  const zone = terms?.timezone ?? row.timezone
   const first = row.next_runs[0]
-  return `${label}.${first ? ` Next run ${dateTime(first)}, your time.` : ''}`
+  if (!first) return `${label}.`
+  return `${label}. Next run ${dateTime(first)}${zone === viewerZone() ? '' : ', your time'}.`
 }
 
 export function ScheduleProposalCard({

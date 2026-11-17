@@ -102,8 +102,8 @@ describe('ScheduleProposalCard', () => {
       before: terms('daily 09:00', 'Every day at 09:00'),
       after: terms('daily 08:16', 'Every day at 08:16'),
     })
-    await screen.findByRole('img', { name: /^New: .* at 8:16$/ })
-    expect(screen.getByRole('img', { name: /^Now: .* at 9:00$/ })).toBeTruthy()
+    await screen.findByRole('img', { name: /^New: .* at 8:16/ })
+    expect(screen.getByRole('img', { name: /^Now: .* at 9:00/ })).toBeTruthy()
     fireEvent.click(screen.getAllByRole('button').at(-1) as HTMLElement)
     await waitFor(() => expect(confirm).toHaveBeenCalled())
   })

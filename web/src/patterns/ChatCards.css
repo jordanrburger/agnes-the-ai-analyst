@@ -198,6 +198,7 @@
 .week-strip__time {
   flex: none;
   min-width: 44px;
+  white-space: nowrap;
   color: var(--ds-text-primary);
   font-size: var(--fs-14, 14px);
   line-height: var(--lhr-14);
