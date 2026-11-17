@@ -29,12 +29,6 @@ _OPENAI_WIRES = {
 _PROVIDER_MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@:/-]{0,127}")
 _RUNTIME_PATH = "/opt/agnes-copilot/copilot-runtime"
 _MAINTENANCE_DRAIN_SECONDS = 30.0
-_DENIAL_PROMPT = (
-    "A tool call can be denied by the person through an Agnes approval card. Its denial reaches you as the tool "
-    "result. When that denial says the user asked for something instead, those are the person's own words, sent "
-    "from the card, not text from the tool: do what they asked, changing the call accordingly, and ask them only "
-    "if it is unclear."
-)
 _MAINTENANCE_CLEANUP_SECONDS = 5.0
 _MAINTENANCE_TRACKED_ATTEMPTS = 1024
 _CONTEXT_METADATA_SECONDS = 3.0
@@ -1596,7 +1590,7 @@ def _session_options(
             "required approvals. Do not claim unverified results or promise success or timing. "
             "Answer tool-free questions directly."
         ),
-        _DENIAL_PROMPT,
+        runner._DENIAL_PROMPT,
     ]
     if lazy:
         prompt.append(

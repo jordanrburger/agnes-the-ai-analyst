@@ -1042,9 +1042,13 @@ through the same gate, so on `copilot` the change reaches the model through
 the pre-tool hook's deny reason (and through the `bash` tool's denied result),
 as it does through the PreToolUse hook on `claude-code`. A model reads a tool
 result as untrusted, so without more it took the person's words for an
-injection and refused to retry; the Copilot system prompt therefore says that
-a denial naming what the user asked for instead carries the person's own
-words from the card.
+injection and refused to retry, on both harnesses. The system prompt therefore
+says (`runner._DENIAL_PROMPT`, appended on `claude-code` and part of the
+Copilot system message) that a denial naming what the user asked for instead
+carries the person's own words from the card, and the workspace CLAUDE.md's
+"if it is declined, stop" rule makes the same exception. In the web chat the
+plan card's **Change the plan** box and, with `quick_choices` on, the
+**Something else** box under an ordinary approval card send it.
 
 The gate is armed on every surface. Whether a given request can be
 answered is decided per request, at the manager's fan-out, from the
