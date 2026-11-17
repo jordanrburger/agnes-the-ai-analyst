@@ -1256,6 +1256,16 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A person stopped a whole chain of work agents had handed to one another.",
     ),
+    "agent.handoff.permission.allow": AuditEvent(
+        "agent.handoff.permission.allow",
+        "mutation",
+        "A person allowed, ahead of time, one agent to hand work to another of the same owner.",
+    ),
+    "agent.handoff.permission.revoke": AuditEvent(
+        "agent.handoff.permission.revoke",
+        "mutation",
+        "A person took back their permission for one agent to hand work to another.",
+    ),
     "broker_exchange_answer_write_rejected": AuditEvent(
         "broker_exchange_answer_write_rejected",
         "system",

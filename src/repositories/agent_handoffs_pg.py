@@ -147,6 +147,64 @@ class AgentHandoffsPgRepository:
             {"o": owner_user_id, "f": from_agent_id, "t": to_agent_id},
         )
 
+    def permissions_for(self, owner_user_id: str, *, from_agent_id: str | None = None) -> list[dict[str, Any]]:
+        where = "owner_user_id = :o" + (" AND from_agent_id = :f" if from_agent_id else "")
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT owner_user_id, from_agent_id, to_agent_id, allowed_at FROM agent_handoff_permissions "
+                        f"WHERE {where} ORDER BY allowed_at, to_agent_id"
+                    ),
+                    {"o": owner_user_id, "f": from_agent_id},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
+    def revoke(self, owner_user_id: str, from_agent_id: str, to_agent_id: str) -> bool:
+        with self._engine.begin() as conn:
+            return (
+                conn.execute(
+                    sa.text(
+                        "DELETE FROM agent_handoff_permissions WHERE owner_user_id = :o AND from_agent_id = :f "
+                        "AND to_agent_id = :t RETURNING owner_user_id"
+                    ),
+                    {"o": owner_user_id, "f": from_agent_id, "t": to_agent_id},
+                ).first()
+                is not None
+            )
+
+    @staticmethod
+    def drop_permissions_of_agent_on(conn: Connection, agent_id: str) -> None:
+        conn.execute(
+            sa.text("DELETE FROM agent_handoff_permissions WHERE from_agent_id = :a OR to_agent_id = :a"),
+            {"a": agent_id},
+        )
+
+    def awaiting_for(
+        self, owner_user_id: str, *, from_agent_id: str | None = None, to_agent_id: str | None = None, limit: int = 20
+    ) -> list[dict[str, Any]]:
+        where = ["owner_user_id = :o", "state = :awaiting"]
+        if from_agent_id:
+            where.append("from_agent_id = :f")
+        if to_agent_id:
+            where.append("to_agent_id = :t")
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        f"SELECT {_COLUMNS} FROM agent_handoffs WHERE {' AND '.join(where)} "
+                        "ORDER BY created_at DESC LIMIT :n"
+                    ),
+                    {"o": owner_user_id, "f": from_agent_id, "t": to_agent_id, "awaiting": AWAITING_STATE, "n": limit},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
     def chain(self, chain_id: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = (

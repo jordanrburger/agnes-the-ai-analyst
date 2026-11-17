@@ -452,6 +452,11 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/v1/agent-handoff-chains": ("agent handoff chains", "agent_handoff_chains_list"),
     "/api/v1/agent-handoff-chains/{chain_id}": ("agent handoff show", "agent_handoff_chain_get"),
     "/api/v1/agent-handoff-chains/{chain_id}/stop": ("agent handoff stop", "agent_handoff_chain_stop"),
+    "/api/v1/agent-handoff-permissions": ("agent handoff-permission list", "agent_handoff_permissions_list"),
+    "/api/v1/agent-handoff-permissions/{from_agent_id}/{to_agent_id}": (
+        "agent handoff-permission revoke",
+        "agent_handoff_permissions_list",
+    ),
     "/api/me/preferences/approval-level": ("agent approval-level show", "approval_level_get"),
     "/api/me/preferences/approval-level/agents/{agent_id}": ("agent approval-level set", "approval_level_get"),
     # Hosted data apps control-plane (data-apps platform plan, Task 7/10/11) —

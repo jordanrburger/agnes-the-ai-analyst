@@ -4235,7 +4235,10 @@ SWITCHES: tuple[Switch, ...] = (
             "Background handoffs between one person's own agents: an agent hands work to another agent of the same "
             "owner with `hand_off_to_agent` (`POST /api/v1/agent-handoffs`) and carries on. The other agent works on "
             "it as a task, as the owner, and its result is posted into the conversation where the work was handed "
-            "off; a handing run that holds a task waits and continues with the result. Only the owner can hand work off (`403 handoff_owner_only`); handed-off work cannot be handed on "
+            "off; a handing run that holds a task waits and continues with the result. An unattended run hands off only between two "
+            "agents the person allowed (`409 handoff_needs_permission`, and the run waits for the person's Allow/Deny); "
+            "the person lists, pre-allows and takes back those pairs on the agent's page, with `agnes agent "
+            "handoff-permission` or `GET|POST|DELETE /api/v1/agent-handoff-permissions`. Only the owner can hand work off (`403 handoff_owner_only`); handed-off work cannot be handed on "
             "(`409 handoff_depth_exceeded`); limits in `agent_handoffs.*` and the agents' token budgets. Needs "
             "`autonomous_agent`. Off (the default): the routes answer 404 `agent_handoffs_disabled` and the tools "
             "are hidden. Postgres only. Read on every request."
@@ -4254,8 +4257,8 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Agents pass work along in chains: an agent hands work to any agent the person may use, not only the "
-            "owner's own, and an agent that got work may hand part of it on. The first time one agent hands work to "
+            "Agents pass work along in chains: an agent shared with the person hands work to other agents of its own "
+            "owner that the person may use, and an agent that got work may hand part of it on. The first time one agent hands work to "
             "another, the person allows it once in a card in the conversation; after that it runs on its own. A "
             "handoff back to an agent already in the chain is refused (`409 handoff_loop`), a chain is at most "
             "`agent_handoffs.max_chain` agents long, and the chain shows as one line in the chat with a Stop that "
