@@ -1649,7 +1649,7 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Enables the Copilot conversation engine with automatic lightweight replies and bounded "
+            "Enables the Copilot conversation engine with automatic lightweight replies, plan mode and bounded "
             "background work. Requires Docker, the selected Copilot harness, Postgres, durable chat turns, "
             "durable agent jobs and run cancellation. Those switches remain independent; "
             "this rollout does not override them. Off: no new Copilot model dispatch or background work. "
@@ -2252,6 +2252,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="memory_keep_quoted_evidence",
+        purpose="rollout",
+        issue=7601,
+        introduced="2026-11-16",
+        config_keys=("features", "memory_keep_quoted_evidence"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "When a conversation is re-read and the new read does not find a lesson again, its proposal evidence "
+            "stays live if the evidence's quote is still in the conversation word for word (ignoring spacing and "
+            "case), and nothing is retired, reverted or rechecked on that basis; the audit log records "
+            "`memory.evidence_kept`. Evidence whose words are gone is withdrawn as before. Loop health counts "
+            "evidence kept and withdrawn by re-reads. Off: evidence a re-read does not find again is withdrawn. "
+            "Needs `corporate_memory_v2` on. Read on each capture."
+        ),
+    ),
+    Switch(
         name="memory_defined_term_guard",
         purpose="rollout",
         issue=3839,
@@ -2378,6 +2399,35 @@ SWITCHES: tuple[Switch, ...] = (
             "a second one. Reviewers can also merge two open proposals of one domain and scope, editing the "
             "combined statement; the other proposal closes as merged and never reaches anyone. Needs "
             "`corporate_memory_v2` on. Off: every piece of knowledge opens its own proposal, as before."
+        ),
+    ),
+    Switch(
+        name="memory_question_routing",
+        purpose="rollout",
+        issue=3258,
+        introduced="2026-11-16",
+        config_keys=("corporate_memory_v2", "question_routing"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Asks the person most likely to know an Open Knowledge Question's answer, once a day: the owner of a "
+            "metric the question names, then people who taught or corrected the assistant on the question's "
+            "Conversation Topic, then the curators of its domain, then admins. The person gets an inbox item "
+            "with Answer, Not me and Dismiss, and the question's look-alikes to mark as the same question "
+            "(merged before the answer, so one answer closes them all) or different. At most three asks per "
+            "person in seven days across inbox and chat, most-asked and oldest questions first, and never a "
+            "question the sensitivity screen holds back; Not me passes the question to the next person, and an "
+            "ask nobody settles expires after seven days. Asks go to the inbox only. A suggested domain that "
+            "clears the confidence bar reaches its curators without an admin confirming it, until one of them "
+            "says Not me; a person is asked one of two look-alikes and sees the other under it, and the admins' "
+            "rolled-up open-questions notice leaves out asked questions and those look-alikes. An answer becomes "
+            "a taught signal and goes through proposal, check and approval. Loop health counts asked, "
+            "answered, not-me, dismissed and expired. Needs `corporate_memory_v2` on. Postgres-only. Makes no "
+            "LLM calls. Off: nobody is asked and suggested domains wait for an admin as before."
         ),
     ),
     Switch(

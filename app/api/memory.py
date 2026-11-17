@@ -254,9 +254,23 @@ class UnbackedProposalOut(BaseModel):
 
 class UnbackedEvidenceOut(BaseModel):
     count: int = Field(
-        description="Open memory proposals with live signal evidence that no stored signal of its conversation backs."
+        description="Open memory proposals with live signal evidence that no stored signal of its conversation backs, "
+        "leaving out evidence kept because its quote is still in the conversation."
     )
     proposals: list[UnbackedProposalOut] = Field(description="The oldest of those proposals, at most 100.")
+    kept_by_quote: int = Field(
+        default=0,
+        description="Memory proposals, open or decided, with live evidence a conversation re-read kept because its "
+        "quote is still in the conversation; no stored signal backs it, so it is counted here and not above.",
+    )
+
+
+class RereadEvidenceOut(BaseModel):
+    kept: int = Field(
+        description="Proposal evidence a conversation re-read did not find again but kept, because its quote is "
+        "still in the conversation."
+    )
+    withdrawn: int = Field(description="Proposal evidence a conversation re-read withdrew.")
 
 
 class ReviewBucketOut(BaseModel):
@@ -301,8 +315,25 @@ class QuestionOffersOut(BaseModel):
     unanswered: int = Field(description="Of those, neither answered nor declined.")
 
 
+class QuestionAsksHealthOut(BaseModel):
+    asked: int = Field(0, description="Inbox asks made in the last 7 days.")
+    answered: int = Field(0, description="Inbox asks answered in the last 7 days, whenever they were made.")
+    not_me: int = Field(0, description="Inbox asks passed on with Not me in the last 7 days.")
+    dismissed: int = Field(0, description="Inbox asks dismissed in the last 7 days.")
+    expired: int = Field(
+        0,
+        description="Inbox asks closed in the last 7 days without an answer from the person asked: left for 7 days, "
+        "or settled by someone else first.",
+    )
+
+
 class PipelineOut(BaseModel):
     days: int
+    question_asks: QuestionAsksHealthOut | None = Field(
+        default=None,
+        description="Asks to the person most likely to know an open question, over the last 7 days whatever `days` "
+        "is. Null while `memory_question_routing` is off.",
+    )
     authors_outside_listed_groups: int = Field(
         default=0,
         description="Open proposals from authors in none of the groups that keep their own knowledge: they can reach "
@@ -342,6 +373,11 @@ class PipelineOut(BaseModel):
     kai: KaiOut
     captures: CaptureHealthOut
     unbacked_evidence: UnbackedEvidenceOut
+    reread_evidence: RereadEvidenceOut | None = Field(
+        default=None,
+        description="Proposal evidence kept and withdrawn by conversation re-reads in the window; null while the "
+        "memory_keep_quoted_evidence switch is off.",
+    )
     question_offers: QuestionOffersOut | None = Field(
         default=None,
         description="Open knowledge questions offered in chat in the window and what became of them; null while "

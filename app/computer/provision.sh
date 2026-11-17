@@ -30,6 +30,9 @@ install -d -m 0755 "$RUNNER"
 uv venv --python 3.13 --seed --allow-existing "$RUNNER/.venv"
 "$RUNNER/.venv/bin/python" -m pip --version
 uv pip install --python "$RUNNER/.venv/bin/python" -r "$SRC/runner-requirements.txt"
+COPILOT_CLI_EXTRACT_DIR=/opt/agnes-copilot "$RUNNER/.venv/bin/python" -m copilot download-runtime
+ln -sf "$(find /opt/agnes-copilot/prebuilds -name copilot-runtime -type f)" /opt/agnes-copilot/copilot-runtime
+chmod -R a+rX /opt/agnes-copilot
 chmod -R a+rX "$RUNNER" /opt/uv-python
 
 if ! command -v node >/dev/null 2>&1 || [[ "$(node -p 'process.versions.node.split(".")[0]')" != "22" ]]; then

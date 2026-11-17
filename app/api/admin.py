@@ -2153,6 +2153,7 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
         MEMORY_CHECK_MARGIN_BOUNDS,
         MEMORY_CHECK_PARALLEL_BOUNDS,
         MEMORY_CHECK_RUNS_BOUNDS,
+        MEMORY_KEEP_QUOTED_MIN_CHARS_BOUNDS,
         MEMORY_MIN_DISTINCT_USERS_BOUNDS,
         MEMORY_RECHECK_INTERVAL_BOUNDS,
         MEMORY_STALE_AFTER_BOUNDS,
@@ -2226,6 +2227,7 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
         ("check_parallel_attempts", MEMORY_CHECK_PARALLEL_BOUNDS),
         ("recheck_interval_days", MEMORY_RECHECK_INTERVAL_BOUNDS),
         ("stale_after_days", MEMORY_STALE_AFTER_BOUNDS),
+        ("keep_quoted_min_chars", MEMORY_KEEP_QUOTED_MIN_CHARS_BOUNDS),
     ):
         rules[("corporate_memory_v2", key)] = (int, lo, hi)
     for key, (_fdefault, flo, fhi) in (
@@ -4366,6 +4368,17 @@ def _validate_copilot_activation(before: dict, prospective: dict) -> None:
         budget = settings.get("background_run_budget_usd", 0.25)
         if isinstance(budget, bool) or not isinstance(budget, (int, float)) or not math.isfinite(budget) or budget <= 0:
             raise ValueError("Background run budget must be a finite positive number")
+        from app.chat.copilot_background_policy import (
+            BACKGROUND_RUN_MODEL,
+            BACKGROUND_RUN_TIME_LIMIT_SECONDS,
+            validate_background_run_model,
+            validate_background_run_time_limit,
+        )
+
+        validate_background_run_model(settings.get("background_run_model", BACKGROUND_RUN_MODEL))
+        validate_background_run_time_limit(
+            settings.get("background_run_time_limit_seconds", BACKGROUND_RUN_TIME_LIMIT_SECONDS)
+        )
     except (TypeError, ValueError, OverflowError) as exc:
         refuse("copilot_policy_invalid", "chat.copilot", str(exc))
     for agent in agents_repo().list(include_managed=True):
@@ -5774,8 +5787,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Chat engine inside Docker sandboxes: claude-code or copilot. Copilot requires Postgres, "
                 "the copilot_conversations rollout switch and its durable-turn, agent-job "
                 "and cancellation prerequisites. Changing the engine needs a restart. On copilot a marketplace "
-                "plugin contributes only its skills: its slash commands, agents, hooks and MCP servers are not "
-                "loaded, and the server log names each plugin that ships them."
+                "plugin contributes its skills, its slash commands, its agents, its MCP servers and its PreToolUse, "
+                "PostToolUse, PostToolUseFailure, UserPromptSubmit and SessionStart hooks, which Agnes runs before "
+                "its approval gate, so a hook can block a call but never approve one. Its hooks for other events "
+                "are not loaded, and the server log names each plugin that ships them."
             ),
         },
         "copilot": {
@@ -5789,6 +5804,24 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "Finite positive observed-spend limit for a conversation's background run, in USD. "
                         "Read at admission and dispatch, clamped to smaller agent and conversation limits. "
                         "Increasing it cannot enlarge an already admitted run; this is not an invoice guarantee."
+                    ),
+                },
+                "background_run_model": {
+                    "kind": "string",
+                    "default": "claude-opus-5-5",
+                    "hint": (
+                        "Claude model a conversation's background run uses, at high reasoning effort: "
+                        "claude-haiku-5-5, claude-sonnet-5-5 or claude-opus-5-5. Read at each admission; "
+                        "an admitted run keeps the model it started with."
+                    ),
+                },
+                "background_run_time_limit_seconds": {
+                    "kind": "int",
+                    "default": 600,
+                    "hint": (
+                        "Longest a conversation's background run may take, in whole seconds from 60 to 3600. "
+                        "Read at each admission and clamped to the agent's response timeout; an admitted run "
+                        "keeps its deadline."
                     ),
                 },
                 "choice": {
@@ -5908,7 +5941,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "their chat session, so the composer's /<skill-name> menu entries "
                 "actually resolve. Turning it OFF removes marketplace skills from "
                 "that menu too — the menu never offers what nothing delivers. "
-                "With chat.harness copilot only plugin skills are delivered. "
+                "With chat.harness copilot plugin skills, slash commands, agents, MCP servers and the hooks Copilot can run are delivered. "
                 "Resolved from the same overlay-only source as chat.enabled."
             ),
         },
@@ -9251,6 +9284,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 90,
             "hint": "Propose retiring a memory item nobody used and no re-check verified for this many days. A person decides each proposal. 0 never proposes it. Clamped 0-3650.",
         },
+        "keep_quoted_min_chars": {
+            "kind": "int",
+            "default": 20,
+            "hint": (
+                "With memory_keep_quoted_evidence on: the shortest evidence quote, in characters after collapsing "
+                "spaces, that keeps its evidence when a re-read misses the lesson. A shorter quote is withdrawn as "
+                "before. Clamped 1-500. Read on every capture."
+            ),
+        },
         "trust_upstream_approval": {
             "kind": "bool",
             "default": False,
@@ -9301,6 +9343,30 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Keep one piece of knowledge in one proposal: combine knowledge about the same task into the "
                 "open proposal of the same domain and scope, and let reviewers merge two waiting proposals."
+            ),
+        },
+        "question_domain_coverage": {
+            "kind": "float",
+            "default": 0.75,
+            "hint": (
+                "How much of a domain's wording an open question must cover before a suggested domain reaches the "
+                "domain's curators without an admin confirming it, while question routing is on. Clamped 0.5-1.0."
+            ),
+        },
+        "question_domain_margin": {
+            "kind": "float",
+            "default": 1.5,
+            "hint": (
+                "How many times the next domain's score the best one must reach for that confident suggestion. "
+                "Clamped 1.0-10.0."
+            ),
+        },
+        "question_routing": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Ask the person most likely to know each open question in their inbox, with Answer, Not me and "
+                "Dismiss, three asks a week at most per person."
             ),
         },
         "curator_routing": {
@@ -11641,6 +11707,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "New knowledge hinted as one team's reaches only the author's group; an author in several groups "
                 "waits for a person. Review shows the hint and flags knowledge reaching everyone on one person's "
                 "word. OFF by default. Takes effect on the next run of the improvement agent."
+            ),
+        },
+        "memory_keep_quoted_evidence": {
+            "kind": "bool",
+            "default": _flag_default("features", "memory_keep_quoted_evidence", False),
+            "hint": (
+                "A re-read of a conversation keeps proposal evidence whose quote is still in the conversation, "
+                "instead of withdrawing it because the new read missed the lesson. OFF by default. Takes effect "
+                "on the next capture."
             ),
         },
         "memory_group_scoped_knowledge": {
@@ -14785,7 +14860,7 @@ def update_server_config(
     request: ServerConfigUpdateRequest,
     background: BackgroundTasks,
     user: dict = Depends(require_super_admin),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+    conn: duckdb.DuckDBPyConnection | None = Depends(_get_db),
 ):
     """Patch instance.yaml from the /admin/server-config editor.
 

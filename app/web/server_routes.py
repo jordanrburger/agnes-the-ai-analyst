@@ -964,6 +964,7 @@ def artifacts_open(
         comments=comments,
         tags=tags,
         space=viewer_links.space_from(request.query_params),
+        screen=viewer_links.screen_from(request.query_params),
     )
     artifact = artifacts_repo().get_by_share_id(share) if user is not None else None
     if (

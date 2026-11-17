@@ -59,6 +59,7 @@ function mount(
   url = `/artifacts/${ID}`,
   framed = false,
   listed: Record<string, unknown> = {},
+  switches?: Bootstrap['switches'],
 ) {
   handlers.set(`GET /api/artifacts/${ID}`, () => json(artifact(level, extra)))
   handlers.set(`GET /api/artifacts/${ID}/versions`, () =>
@@ -97,6 +98,7 @@ function mount(
     routes: [{ path: '/artifacts/{artifact_id}', spa: true }],
     artifacts: { public_links: true, default_visibility: 'instance', host: null, viewer: true },
     ...(framed ? { framed: true } : {}),
+    ...(switches ? { switches } : {}),
   }
   const history = createMemoryHistory({ initialEntries: [url] })
   const router = createAppRouter(
@@ -274,6 +276,78 @@ describe('artifact viewer', () => {
     mount('owner')
     expect(await screen.findByRole('dialog', { name: /Share/ })).toBeInTheDocument()
     window.history.replaceState(null, '', window.location.pathname)
+  })
+
+  it('lands an #access-requests link on Share for the owner', async () => {
+    window.history.replaceState(null, '', '#access-requests')
+    mount('owner')
+    expect(await screen.findByRole('dialog', { name: /Share/ })).toBeInTheDocument()
+  })
+
+  it('ignores an #access-requests link for someone who cannot manage sharing', async () => {
+    window.history.replaceState(null, '', '#access-requests')
+    mount('edit')
+    await screen.findByRole('heading', { name: 'Q3 revenue review' })
+    expect(screen.queryByRole('dialog', { name: /Share/ })).not.toBeInTheDocument()
+  })
+
+  it('says the artifact is unavailable without telling deleted from no access', async () => {
+    mount('read')
+    handlers.set(`GET /api/artifacts/${ID}`, () =>
+      json({ detail: { error: 'artifact_not_found' } }, 404),
+    )
+    expect(await screen.findByText('This artifact isn’t available to you')).toBeInTheDocument()
+    expect(screen.getByText(/you may not have access/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Back to Artifacts' })).toHaveAttribute(
+      'href',
+      '/artifacts',
+    )
+  })
+
+  it('counts one open in Recently opened per visit, not per version or re-render', async () => {
+    const opened = vi.fn(() => new Response(null, { status: 204 }))
+    handlers.set(`POST /api/artifacts/${ID}/opened`, opened)
+    const { history } = mount(
+      'read',
+      {},
+      `/artifacts/${ID}`,
+      false,
+      {},
+      {
+        plugins_destination: false,
+        agents_inbox_next: false,
+        artifact_recently_opened: true,
+      },
+    )
+    await screen.findByRole('heading', { name: 'Q3 revenue review' })
+    await waitFor(() => expect(opened).toHaveBeenCalledTimes(1))
+    history.push(`/artifacts/${ID}?version=1`)
+    await screen.findByRole('heading', { name: 'Q3 revenue review' })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(opened).toHaveBeenCalledTimes(1)
+  })
+
+  it('counts no open while Recently opened is off or the artifact is in the trash', async () => {
+    const opened = vi.fn(() => new Response(null, { status: 204 }))
+    handlers.set(`POST /api/artifacts/${ID}/opened`, opened)
+    mount('read')
+    await screen.findByRole('heading', { name: 'Q3 revenue review' })
+    cleanup()
+    mount(
+      'owner',
+      { status: 'trashed' },
+      `/artifacts/${ID}`,
+      false,
+      {},
+      {
+        plugins_destination: false,
+        agents_inbox_next: false,
+        artifact_recently_opened: true,
+      },
+    )
+    await screen.findByRole('heading', { name: 'Q3 revenue review' })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(opened).not.toHaveBeenCalled()
   })
 
   it('lands a #pd-tags link on My labels in Details', async () => {
