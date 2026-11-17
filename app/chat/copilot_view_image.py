@@ -23,7 +23,7 @@ _SIGNATURES = (
 )
 _READ_TOOL = (
     (re.compile(r"\bthe Read tool\b"), f"the {TOOL_NAME} tool"),
-    (re.compile(r"\bwith Read\b"), f"with {TOOL_NAME}"),
+    (re.compile(r"\bwith Read\b(?!-)"), f"with {TOOL_NAME}"),
 )
 DESCRIPTION = (
     "Look at an image file in the session workspace: a PNG, JPEG, GIF or WebP, such as a file the person "
