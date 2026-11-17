@@ -43329,12 +43329,6 @@ export interface components {
             agent_id: string;
             data: components["schemas"]["InstructionOut"][];
         };
-        RunBudgetOut: {
-            accounted_usd: string;
-            includes_reserved: boolean;
-            reserved_usd: string;
-            settled_usd: string;
-        };
         RunCard: {
             background_updates?: components["schemas"]["RunCardBackgroundUpdate"][];
             body?: string | null;
@@ -43399,7 +43393,7 @@ export interface components {
             activity: components["schemas"]["ActivityOut"][];
             activity_truncated: boolean;
             blocked_checks?: components["schemas"]["WorkflowCheckOut"][];
-            budget: components["schemas"]["RunBudgetOut"];
+            cost: components["schemas"]["RunCostOut"];
             definition?: {
                 [key: string]: unknown;
             } | null;
@@ -43415,8 +43409,8 @@ export interface components {
         RunConsoleOut: {
             activation_id: string;
             artifact_id: string;
-            budget?: components["schemas"]["RunBudgetOut"] | null;
             cancel_requested_at?: string | null;
+            cost?: components["schemas"]["RunCostOut"] | null;
             created?: boolean | null;
             created_at: string;
             definition_version?: number | null;
@@ -43447,6 +43441,10 @@ export interface components {
             stats?: {
                 [key: string]: unknown;
             } | null;
+        };
+        RunCostOut: {
+            final: boolean;
+            usd: string;
         };
         RunDetailConsoleOut: {
             console?: components["schemas"]["RunConsoleDetailOut"] | null;
@@ -43610,8 +43608,8 @@ export interface components {
         };
         RunsSummaryOut: {
             average_usd?: string | null;
+            cost_final: boolean;
             has_runs: boolean;
-            includes_reserved: boolean;
             runs: number;
             since: string;
             steps_executed: number;

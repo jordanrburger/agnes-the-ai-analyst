@@ -279,7 +279,7 @@ export const RUNS_SUMMARY = {
   steps_executed: 7,
   total_usd: '1.5',
   average_usd: '0.75',
-  includes_reserved: false,
+  cost_final: true,
   has_runs: true,
   since: '2026-09-28T00:00:00Z',
   until: '2026-10-29T00:00:00Z',

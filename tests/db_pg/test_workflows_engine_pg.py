@@ -1715,12 +1715,7 @@ def test_the_run_console_records_milestones_and_accounts_the_budget_once(svc):
     assert budget.settle(child_row, Decimal(1))
     detail = engine_runs.inspect_run(user={"id": OWNER}, caller_user_id=OWNER, run_id=root)
     console = detail["console"]
-    assert console["budget"] == {
-        "accounted_usd": "6.5",
-        "settled_usd": "1.5",
-        "reserved_usd": "5",
-        "includes_reserved": True,
-    }
+    assert console["cost"] == {"usd": "1.5", "final": False}
     activity = console["activity"]
     assess_started = [a for a in activity if a["kind"] == "step_started" and a["step_path"] == "assess"]
     assess_finished = [a for a in activity if a["kind"] == "step_finished" and a["step_path"] == "assess"]
@@ -1730,7 +1725,7 @@ def test_the_run_console_records_milestones_and_accounts_the_budget_once(svc):
     assert console["activity_truncated"] is False
     assert console["progress"]["finished"] >= 1 and console["progress"]["current"] == []
     listed = engine_runs.list_runs(artifact_id=saved["artifact_id"])
-    assert len(listed) == 1 and listed[0]["budget"]["accounted_usd"] == "6.5"
+    assert len(listed) == 1 and listed[0]["cost"] == {"usd": "1.5", "final": False}
 
 
 def test_the_run_console_draws_the_pinned_version_and_adds_nothing_for_a_stranger(svc):

@@ -88,11 +88,11 @@ class RunOut(BaseModel):
     created: bool | None = None
 
 
-class RunBudgetOut(BaseModel):
-    accounted_usd: str
-    settled_usd: str
-    reserved_usd: str
-    includes_reserved: bool
+class RunCostOut(BaseModel):
+    usd: str = Field(description="What the run has cost so far: the settled cost of its steps and nested runs.")
+    final: bool = Field(
+        description="False while a step is still running or its cost is not known yet; the amount can still grow."
+    )
 
 
 class RunConsoleOut(RunOut):
@@ -100,7 +100,7 @@ class RunConsoleOut(RunOut):
     definition_version: int | None = Field(
         default=None, description="The saved version of the workflow this run's activation ran."
     )
-    budget: RunBudgetOut | None = None
+    cost: RunCostOut | None = None
 
 
 class RunNextScheduleOut(BaseModel):
@@ -118,7 +118,7 @@ class RunsSummaryOut(BaseModel):
     steps_executed: int
     total_usd: str
     average_usd: str | None = None
-    includes_reserved: bool
+    cost_final: bool
     has_runs: bool
     since: datetime
     until: datetime
@@ -145,7 +145,7 @@ class RunConsoleDetailOut(BaseModel):
     progress: ProgressOut
     activity: list[ActivityOut]
     activity_truncated: bool = False
-    budget: RunBudgetOut
+    cost: RunCostOut
     definition_version: int | None = None
     definition: dict[str, Any] | None = None
     blocked_checks: list[WorkflowCheckOut] = Field(

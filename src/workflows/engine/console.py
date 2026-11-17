@@ -34,15 +34,10 @@ def _plain(value: Decimal) -> str:
     return format(value.normalize(), "f") if value else "0"
 
 
-def budget_view(totals: dict[str, Decimal] | None) -> dict[str, Any]:
+def cost_view(totals: dict[str, Decimal] | None) -> dict[str, Any]:
     settled = (totals or {}).get("settled_usd", Decimal(0))
     reserved = (totals or {}).get("reserved_usd", Decimal(0))
-    return {
-        "accounted_usd": _plain(settled + reserved),
-        "settled_usd": _plain(settled),
-        "reserved_usd": _plain(reserved),
-        "includes_reserved": reserved > 0,
-    }
+    return {"usd": _plain(settled), "final": reserved == 0}
 
 
 def enrich_list(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -54,7 +49,7 @@ def enrich_list(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
         r
         | {
             "initiator_name": names.get(r.get("initiator_user_id") or ""),
-            "budget": budget_view(totals.get(r["id"])),
+            "cost": cost_view(totals.get(r["id"])),
         }
         for r in runs
     ]
@@ -238,7 +233,7 @@ def detail_view(
         "progress": _progress(root["id"], steps),
         "activity": activity,
         "activity_truncated": truncated,
-        "budget": budget_view(snapshot.get("budget")),
+        "cost": cost_view(snapshot.get("budget")),
         "definition_version": definition.get("version_number"),
         "definition": definition.get("definition"),
         "field_origins": _field_origins(definition.get("definition")),
@@ -279,14 +274,14 @@ def runs_summary(
     raw = workflow_runs_repo().summary_for_artifact(
         artifact_id, since=since, until=until, status_groups=status_groups, mode=mode
     )
-    total = raw["settled_usd"] + raw["reserved_usd"]
+    total = raw["settled_usd"]
     runs = raw["runs"]
     return {
         "runs": runs,
         "steps_executed": raw["steps_executed"],
         "total_usd": _plain(total),
         "average_usd": _plain(_quantized(total / runs)) if runs else None,
-        "includes_reserved": raw["reserved_usd"] > 0,
+        "cost_final": raw["reserved_usd"] == 0,
         "has_runs": raw["has_runs"],
         "since": since,
         "until": until,

@@ -164,10 +164,10 @@ def workflow_runs_summary(
     if as_json:
         typer.echo(json.dumps(body, indent=2, default=str))
         return
-    reserved = " (incl. reserved)" if body["includes_reserved"] else ""
+    pending = "" if body.get("cost_final", True) else " (not final: steps still running or not known yet)"
     average = body["average_usd"] if body["average_usd"] is not None else "-"
     typer.echo(f"Runs {body['runs']}  Steps executed {body['steps_executed']}")
-    typer.echo(f"Total cost ${body['total_usd']}{reserved}  Average per run ${average}")
+    typer.echo(f"Total cost ${body['total_usd']}{pending}  Average per run ${average}")
     typer.echo(f"From {body['since']} to {body['until']}")
 
 

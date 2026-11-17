@@ -508,8 +508,8 @@ def test_a_finished_job_returns_typed_output_and_settles_the_actual_cost(world):
     world.reservation = {"id": "res1", "state": "reserved", "reserved_usd": Decimal(5)}
     budget = Budget()
     outcome = world.executor().run(_ctx(budget))
-    assert isinstance(outcome, StepDone) and outcome.output == {"problem": True} and outcome.cost_usd == Decimal(5)
-    assert budget.settled == [("res1", Decimal(5))]
+    assert isinstance(outcome, StepDone) and outcome.output == {"problem": True} and outcome.cost_usd == Decimal("0.75")
+    assert budget.settled == [("res1", Decimal("0.75"))]
     assert world.outcomes and world.outcomes[0][1]["provenance"]["sources"] == ["linear_project"]
 
 
@@ -878,7 +878,7 @@ def _finished(world, reserved="5"):
     world.reservation = {"id": "res1", "state": "reserved", "reserved_usd": Decimal(reserved)}
 
 
-def test_settlement_is_never_below_the_bound_and_takes_the_largest_figure(world, monkeypatch):
+def test_settlement_is_what_the_session_spent_the_larger_of_counter_and_ledger(world, monkeypatch):
     _finished(world, reserved="2")
     world.costs["sess1"] = 1.0
     world.shared["sess1"] = 3.0
@@ -893,15 +893,23 @@ def test_settlement_is_never_below_the_bound_and_takes_the_largest_figure(world,
     world.costs["sess1"] = 0.5
     low = Budget()
     world.executor().run(_ctx(low))
-    assert low.settled == [("res1", Decimal(2))]
+    assert low.settled == [("res1", Decimal("0.5"))]
+
+
+def test_a_spend_that_cannot_be_read_stays_not_known(world, monkeypatch):
+    _finished(world, reserved="2")
     world.shared.pop("sess1")
+    unreachable = Budget()
+    world.executor().run(_ctx(unreachable))
+    assert unreachable.settled == [] and unreachable.unknown == ["res1"]
+    world.shared["sess1"] = 0.75
     monkeypatch.setattr(
         "src.repositories.llm_calls_repo",
         lambda: types.SimpleNamespace(session_cost_usd=lambda sid: (_ for _ in ()).throw(RuntimeError("down"))),
     )
     unreadable = Budget()
     world.executor().run(_ctx(unreadable))
-    assert unreadable.settled == [("res1", Decimal(2))]
+    assert unreadable.settled == [] and unreadable.unknown == ["res1"]
 
 
 @pytest.mark.parametrize(
@@ -931,7 +939,7 @@ def test_a_confirmed_cancel_settles_and_a_session_that_never_started_settles_zer
     }
     budget = Budget()
     world.executor().run(_ctx(budget))
-    assert budget.settled == [("res1", Decimal(5))]
+    assert budget.settled == [("res1", Decimal("0.75"))]
     world.run_row = {"status": "failed", "session_id": None}
     never = Budget()
     world.executor().run(_ctx(never))
@@ -1141,7 +1149,7 @@ def test_a_refused_tool_fails_the_attempt_even_when_the_answer_is_valid_json(wor
     outcome = world.executor().run(_ctx(budget))
     assert isinstance(outcome, StepFailed) and outcome.retryable
     assert outcome.error == "the step's agent tried a tool this workflow does not allow (linear_create_comment)"
-    assert budget.settled == [("res1", Decimal(5))]
+    assert budget.settled == [("res1", Decimal("0.75"))]
     assert not world.outcomes
 
 
