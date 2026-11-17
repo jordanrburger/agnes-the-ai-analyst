@@ -44,6 +44,7 @@ import asyncio
 import contextlib
 import functools
 import gc
+import json
 import logging
 import math
 import os
@@ -4910,6 +4911,19 @@ def create_app() -> FastAPI:
           contract.
         """
         path_is_api = _is_api_path(request) or (request.url.path == "/admin/chat" and _asks_for_json(request))
+        if request.url.path.startswith("/api/broker/") and 400 <= exc.status_code < 500 and exc.status_code != 404:
+            logger.warning(
+                "broker_refused %s",
+                json.dumps(
+                    {
+                        "method": request.method,
+                        "path": request.url.path[:200],
+                        "status": exc.status_code,
+                        "detail": exc.detail,
+                    },
+                    default=str,
+                )[:1000],
+            )
 
         if request.scope.get("agnes_artifacts_host") and _wants_html(request):
             # The artifacts reader host serves none of the main origin's
