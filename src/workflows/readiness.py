@@ -1555,6 +1555,34 @@ def _tool_checks(run: _Run, report: ReadinessReport, definition: dict[str, Any],
             )
             continue
         run.ok("tool_pinned", f"step {step} uses tool {tool}, pinned with its inputs", path=where, subject=step)
+    for step, binding, tool in view.agent_tool_reads(definition):
+        where = f"do.{step}.tools"
+        key = view.agent_tool_key(step, binding, tool)
+        source = rights.find_connection(view.connection_ref(definition, binding))
+        if source is None:
+            continue
+        with workflows_repo().engine.connect() as conn:
+            row, problem = rights.registered_tool(conn, str(source["id"]), tool)
+            agent_gap = rights.read_tool_gap(conn, str(source["id"]), owner, tool) if row is not None else None
+        if row is None:
+            run.red("tool_unavailable", problem or f"tool {tool} is not available", path=where, subject=step)
+            continue
+        if agent_gap:
+            run.red("tool_not_readable", f"step {step}: {agent_gap}", path=where, subject=step)
+            continue
+        pin = tool_pin(str(source["id"]), tool, row)
+        pins[key] = pin
+        before = active.get(key)
+        if isinstance(before, dict) and before != pin:
+            run.red(
+                "tool_drift",
+                f"tool {tool} that step {step}'s agent may read changed since the active version was activated; "
+                "check the step and activate again",
+                path=where,
+                subject=step,
+            )
+            continue
+        run.ok("tool_pinned", f"step {step}'s agent may read with tool {tool}, pinned", path=where, subject=step)
     report.pins["tools"] = pins
 
 

@@ -65,6 +65,7 @@ PHONE_MAX_BRIEF_CHARS = 2000
 _SEND_REF = re.compile(r"^\$([a-z][a-z0-9_]*)\.output$")
 _BINDING_REF = re.compile(r"^\$bindings\.([a-z][a-z0-9_]*)$")
 _TOOL_NAME = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
+_AGENT_TOOL = re.compile(r"^\$bindings\.([a-z][a-z0-9_]*)\.([A-Za-z0-9_.:-]{1,80})$")
 
 _ALLOWED_KEYS: dict[str, frozenset[str]] = {
     "agent": frozenset(
@@ -710,9 +711,25 @@ class _Walk:
                 out[key] = copy.deepcopy(body[key])
         tools = []
         for tool in body.get("tools") or []:
+            connected = _AGENT_TOOL.match(tool) if isinstance(tool, str) else None
             contract = contract_registry.available_contract(tool)
-            if contract is None:
-                self.error("unknown_tool", f"{path}.tools", f"{tool!r} has no action contract")
+            if connected is not None:
+                binding = connected.group(1)
+                if self.bindings.get(binding) != "connection":
+                    self.error(
+                        "tool_connection",
+                        f"{path}.tools",
+                        f"{tool!r} names a tool of a connection: {binding!r} must be a connection binding",
+                    )
+                else:
+                    self.used_bindings.add(binding)
+                    self.read_sources.append((contract_registry.TOOL_READ, {"connection": f"$bindings.{binding}"}))
+            elif contract is None:
+                self.error(
+                    "unknown_tool",
+                    f"{path}.tools",
+                    f"{tool!r} has no action contract; a tool of a connection is written $bindings.<connection>.<tool>",
+                )
             elif contract.effect != "read":
                 self.error(
                     "tool_not_read_only",
@@ -819,7 +836,11 @@ class _Walk:
                     f"{path}.approval",
                     f"{tool!r} writes outside and cannot be repeated: inside a rework block it needs an approval",
                 )
-        if contract.name == contract_registry.TOOL_WRITE and body.get("approval") is not None and out["approval"] == "none":
+        if (
+            contract.name == contract_registry.TOOL_WRITE
+            and body.get("approval") is not None
+            and out["approval"] == "none"
+        ):
             self.error(
                 "approval_required",
                 f"{path}.approval",

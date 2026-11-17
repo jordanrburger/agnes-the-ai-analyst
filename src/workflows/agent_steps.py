@@ -86,11 +86,25 @@ def pinned_connections(activation_id: str) -> dict[str, str]:
     return dict((activation.get("pins") or {}).get("connections") or {})
 
 
+def pinned_tools(activation_id: str) -> dict[str, Any]:
+    from src.repositories import workflow_activations_repo
+
+    activation = workflow_activations_repo().get(activation_id) or {}
+    return dict((activation.get("pins") or {}).get("tools") or {})
+
+
 def resolve_tools(
-    tools: list[str], pins: Mapping[str, str], step_input: Mapping[str, Any]
+    tools: list[str],
+    pins: Mapping[str, str],
+    step_input: Mapping[str, Any],
+    *,
+    step: str = "",
+    tool_pins: Mapping[str, Any] | None = None,
 ) -> tuple[list[str], dict[str, dict[str, Any]], dict[str, list[str]], str | None]:
     from app.api.mcp_policy import uses_personal_login
     from src.repositories import mcp_sources_repo, tool_registry_repo
+    from src.workflows import definition_view as view
+    from src.workflows.actions.tools import tool_pin
 
     rows = tool_registry_repo().list_by_mode("passthrough", enabled_only=True)
     ids: set[str] = set()
@@ -101,6 +115,29 @@ def resolve_tools(
         return [], {}, {}, message
 
     for name in tools:
+        connected = view.AGENT_TOOL.match(name)
+        if connected is not None:
+            binding, tool = connected.group(1), connected.group(2)
+            pinned = pins.get(binding.casefold())
+            if not pinned:
+                return fail(f"the activation pins no {binding} connection for {name}")
+            source = mcp_sources_repo().get(pinned)
+            if not source or source.get("enabled") is False or not uses_personal_login(source):
+                return fail(f"the pinned {binding} connection cannot serve a workflow step")
+            readable = [
+                r
+                for r in rows
+                if str(r.get("source_id")) == str(pinned) and r.get("original_name") == tool and not r.get("mutating")
+            ]
+            if len(readable) != 1:
+                return fail(f"tool {tool} of {binding} is not one enabled tool an admin marked read-only")
+            expected = (tool_pins or {}).get(view.agent_tool_key(step, binding, tool))
+            if expected != tool_pin(str(pinned), tool, readable[0]):
+                return fail(f"tool {tool} of {binding} changed since the workflow was activated")
+            ids.add(str(readable[0]["tool_id"]))
+            constraints[str(readable[0]["tool_id"])] = {}
+            forbidden[str(readable[0]["tool_id"])] = []
+            continue
         contract = contract_registry.get_contract(name)
         if contract is None or contract.effect != "read":
             return fail(f"{name} is not a read action contract")
@@ -168,6 +205,7 @@ def provenance_label(ctx: StepContext) -> dict[str, Any]:
     tools = list(ctx.body.get("tools") or [])
     sources = sorted(
         {c.source_label for t in tools if (c := contract_registry.get_contract(t)) is not None and c.source_label}
+        | {"connection" for t in tools if isinstance(t, str) and t.startswith("$bindings.")}
     )
     people = answering_people(ctx)
     return {
@@ -318,8 +356,13 @@ class AgentStepExecutor:
             return StepBlocked(f"sandbox template {template!r} is not allowed")
         tools = [str(t) for t in ctx.body.get("tools") or []]
         try:
+            named: dict[str, Any] = (
+                {"step": ctx.step_name, "tool_pins": pinned_tools(ctx.activation_id)}
+                if any(t.startswith("$bindings.") for t in tools)
+                else {}
+            )
             tool_ids, tool_constraints, tool_forbidden, problem = resolve_tools(
-                tools, pinned_connections(ctx.activation_id), ctx.resolved.get("input") or {}
+                tools, pinned_connections(ctx.activation_id), ctx.resolved.get("input") or {}, **named
             )
         except Exception:
             logger.warning("workflow step %s: the tools could not be resolved", ctx.step_path, exc_info=True)

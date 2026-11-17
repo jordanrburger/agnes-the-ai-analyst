@@ -40,6 +40,23 @@ def resolve_value(definition: dict[str, Any], value: Any) -> Any:
 
 
 _BINDING_NAME = re.compile(r"^\$bindings\.([a-z][a-z0-9_]*)$")
+AGENT_TOOL = re.compile(r"^\$bindings\.([a-z][a-z0-9_]*)\.([A-Za-z0-9_.:-]{1,80})$")
+
+
+def agent_tool_key(step: str, binding: str, tool: str) -> str:
+    return f"{step}/{binding}.{tool}"
+
+
+def agent_tool_reads(definition: dict[str, Any]) -> list[tuple[str, str, str]]:
+    out: list[tuple[str, str, str]] = []
+    for step, body in iter_steps(definition.get("do") or []):
+        if not isinstance(body, dict) or "agent" not in body:
+            continue
+        for entry in body.get("tools") or []:
+            match = AGENT_TOOL.match(entry) if isinstance(entry, str) else None
+            if match is not None:
+                out.append((step, match.group(1), match.group(2)))
+    return out
 
 
 def agent_steps(definition: dict[str, Any]) -> list[AgentStep]:
@@ -137,6 +154,8 @@ def owner_connections(definition: dict[str, Any]) -> dict[str, str]:
         if contract.credential_source == "owner_connection":
             out[contract.provider] = connection_ref(definition, contract.provider)
     for _step, binding, _tool, _contract in tool_steps(definition):
+        out[binding] = connection_ref(definition, binding)
+    for _step, binding, _tool in agent_tool_reads(definition):
         out[binding] = connection_ref(definition, binding)
     return out
 

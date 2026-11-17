@@ -364,6 +364,9 @@ or "create a ticket" in a helpdesk, even when the workflow has no ready-made act
 - **If the tool doesn't answer.** A change that times out after it may have happened is marked "Not sure it was
   sent"; check the other system and choose "Carry on, it was sent" or "Mark as not sent". It is never repeated by
   itself.
+- **An agent step can read with a tool too.** List `$bindings.<connection>.<tool>` under the step's `tools:` and
+  its agent may call that tool itself, choosing the arguments. Only tools your administrator marked read-only are
+  allowed, and the agent can still use only tools it has itself been given.
 - When you activate the workflow you confirm where data read with one tool may go.
 
 ## Deputies and handover
