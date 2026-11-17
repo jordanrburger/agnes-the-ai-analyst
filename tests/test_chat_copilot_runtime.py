@@ -364,6 +364,66 @@ async def test_copilot_lazy_handler_requires_completed_approval_and_current_turn
 
 
 @pytest.mark.anyio
+async def test_copilot_fast_subagent_calls_approved_foundation_tools_but_cannot_discover(tmp_path, lazy_mcp_http):
+    from copilot import ToolInvocation
+
+    from app.chat.copilot_lazy_tools import LazyCanonicalTools
+
+    gate = ApprovalGate(lambda frame: None, tmp_path / "absent", timeout_seconds=2)
+    bridge = CopilotBridge(lambda frame: None, tmp_path, gate, None, TurnStopSignal(), 8, fast_conversation=True)
+    bridge.native_session_id = "native-lazy"
+    bridge.begin("lazy-turn", "claude-haiku-5-5", "low")
+    lazy = LazyCanonicalTools(
+        bridge,
+        {"agnes-foundation": {"type": "http", "url": "http://127.0.0.1:8765/agnes-foundation"}},
+        [],
+        timeout=2,
+        bootstrap=lazy_mcp_http.catalog,
+    )
+    bridge.lazy_tools = lazy
+    bridge.subagent_types = frozenset({"general-purpose", "kbl:reviewer"})
+    bridge.subagent_denials = {"kbl:reviewer": frozenset({"mcp__agnes-foundation__schema"})}
+    child = {"sessionId": "sub-1", "agentId": "sub-1", "parentAgentId": "native-lazy", "agentType": "kbl:reviewer"}
+    handlers = {tool.name: tool.handler for tool in lazy.definitions()}
+
+    async def child_call(name, args, ident, parent="native-lazy"):
+        bridge.observe(
+            {
+                "type": "tool.execution_start",
+                "agentId": "sub-1",
+                "data": {"toolCallId": ident, "toolName": name, "arguments": args, "parentToolCallId": "task-1"},
+            }
+        )
+        verdict = await bridge.pre_tool({**child, "parentAgentId": parent, "toolName": name, "toolArgs": args}, {})
+        invocation = ToolInvocation(
+            session_id="native-lazy", tool_call_id=ident, tool_name=name, arguments=args, agent_id="sub-1"
+        )
+        return verdict, invocation
+
+    try:
+        verdict, invocation = await child_call("agnes-foundation-query", {"sql": "SELECT 1"}, "child-query")
+        assert verdict["permissionDecision"] == "allow"
+        result = await handlers["agnes-foundation-query"](invocation)
+        assert (result.result_type, result.text_result_for_llm) == ("success", "verified:query")
+        denied, _ = await child_call("agnes-foundation-schema", {}, "child-schema")
+        assert denied["permissionDecisionReason"] == "This subagent may not use this tool"
+        nested, _ = await child_call("agnes-foundation-query", {"sql": "SELECT 2"}, "grandchild", parent="sub-1")
+        assert nested["permissionDecisionReason"] == "The root session is required"
+        search, searching = await child_call("agnes_tools_search", {"query": "artifact"}, "child-search")
+        assert search["permissionDecisionReason"] == "The root session is required"
+        with pytest.raises(RuntimeError, match="current"):
+            await handlers["agnes_tools_search"](searching)
+        verdict, invocation = await child_call("agnes-foundation-query", {"sql": "SELECT 3"}, "unoffered")
+        assert verdict["permissionDecision"] == "allow"
+        bridge.subagent_types = frozenset()
+        with pytest.raises(RuntimeError, match="current"):
+            await handlers["agnes-foundation-query"](invocation)
+        assert lazy_mcp_http.calls == [("query", {"sql": "SELECT 1"})]
+    finally:
+        await lazy.aclose()
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("successor_turn", [False, True], ids=["same_turn", "successor_turn"])
 async def test_copilot_lazy_discovery_cancellation_retains_sdk_handlers(tmp_path, lazy_mcp_http, successor_turn):
     from copilot.session import CopilotSession
@@ -542,7 +602,7 @@ def test_copilot_offers_plugin_agents_as_subagents_that_only_narrow_tools(tmp_pa
     for agent_type in ("code-review", "research", *options["excluded_builtin_agents"]):
         refusal = bridge.subagent_refusal({"sessionId": "root", "toolArgs": {"agent_type": agent_type}})
         assert refusal == "This subagent is not available in this session"
-    if mode != "normal":
+    if mode == "action":
         assert options["custom_agents"] == []
         assert "builtin:task" not in options["available_tools"]
         assert bridge.subagent_types == frozenset()
@@ -3141,7 +3201,10 @@ async def test_copilot_control_changes_next_round_without_rewriting_history_and_
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("case", ["root", "child", "other_session", "other_agent", "stopped", "adaptive_override"])
+@pytest.mark.parametrize(
+    "case",
+    ["root", "child", "subagent", "subagent_unoffered", "other_session", "other_agent", "stopped", "adaptive_override"],
+)
 async def test_copilot_fast_role_checks_native_identity_without_inline_routing(tmp_path, monkeypatch, case):
     import httpx
     from copilot import CopilotRequestHandler
@@ -3178,10 +3241,14 @@ async def test_copilot_fast_role_checks_native_identity_without_inline_routing(t
     assert [tool.name for tool in options["tools"]] == ["bash", "ask_user", "view_image"]
     with pytest.raises(ValueError, match="fixed"):
         bridge.begin("mutation", "claude-opus-5-5", "high")
+    subagent = case.startswith("subagent")
+    assert bridge.subagent_types == {"general-purpose", "explore"}
+    if case == "subagent_unoffered":
+        bridge.subagent_types = frozenset()
     context = SimpleNamespace(
         session_id="other-native" if case == "other_session" else "native-fast",
-        agent_id="other-agent" if case == "other_agent" else "native-fast",
-        parent_agent_id="parent" if case == "child" else None,
+        agent_id="other-agent" if case == "other_agent" else "sub-1" if subagent else "native-fast",
+        parent_agent_id="parent" if case == "child" else "native-fast" if subagent else None,
         cancel_event=asyncio.Event(),
     )
     if case == "stopped":
@@ -3196,8 +3263,16 @@ async def test_copilot_fast_role_checks_native_identity_without_inline_routing(t
     response = await handler.send_request(
         httpx.Request("POST", "http://127.0.0.1:8765/anthropic/v1/messages", json=body), context
     )
-    assert response.status_code == (200 if case == "root" else 403)
-    assert len(forwarded) == int(case == "root")
+    assert response.status_code == (200 if case in {"root", "subagent"} else 403)
+    assert len(forwarded) == int(case in {"root", "subagent"})
+    if case == "subagent":
+        context.agent_id = "native-fast"
+        assert (
+            await handler.send_request(
+                httpx.Request("POST", "http://127.0.0.1:8765/anthropic/v1/messages", json=body), context
+            )
+        ).status_code == 403
+        assert len(forwarded) == 1
     if case == "root":
         import json
 

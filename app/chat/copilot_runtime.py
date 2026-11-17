@@ -310,24 +310,28 @@ def _model_request_handler(bridge: Any) -> Any:
             error_type = "permission_error"
             message = "The model request is outside this turn's authorized provider and model"
             if allowed and ((inference and bridge.routing_enabled) or bridge.fast_conversation):
+                child = (
+                    context is not None
+                    and getattr(context, "parent_agent_id", None) is not None
+                    and bool(bridge.subagent_types)
+                    and context.parent_agent_id == bridge.native_session_id
+                )
                 allowed = (
                     context is not None
                     and hasattr(context, "parent_agent_id")
-                    and (
-                        context.parent_agent_id is None
-                        or (
-                            not bridge.fast_conversation
-                            and bool(bridge.subagent_types)
-                            and context.parent_agent_id == bridge.native_session_id
-                        )
-                    )
+                    and (context.parent_agent_id is None or child)
                 )
                 allowed = allowed and bridge.native_session_id is not None
                 allowed = allowed and getattr(context, "session_id", None) == bridge.native_session_id
                 if bridge.fast_conversation:
+                    agent_id = getattr(context, "agent_id", None)
                     allowed = (
                         allowed
-                        and getattr(context, "agent_id", None) == bridge.native_session_id
+                        and (
+                            isinstance(agent_id, str) and bool(agent_id) and agent_id != bridge.native_session_id
+                            if child
+                            else agent_id == bridge.native_session_id
+                        )
                         and getattr(context, "cancel_event", None) is not None
                         and not context.cancel_event.is_set()
                         and not bridge.stop_signal.stop_requested.is_set()
@@ -727,7 +731,13 @@ class CopilotBridge:
             root = isinstance(context, dict) and context.get("agent_id", context.get("agentId")) is None
             root = root and not data.get("agentId") and not data.get("parentAgentId")
             root = root and self.native_session_id is not None and data.get("sessionId") == self.native_session_id
-            if not root:
+            direct_child = (
+                child
+                and data.get("toolName") != "agnes_tools_search"
+                and self.native_session_id is not None
+                and data.get("parentAgentId") == self.native_session_id
+            )
+            if not root and not direct_child:
                 return {"permissionDecision": "deny", "permissionDecisionReason": "The root session is required"}
         confined = self.action_mode() and not runner._action_mode_tool_allowed(name)
         if self.halted() or name is None or confined:
@@ -1763,10 +1773,10 @@ def _session_options(
     bridge.mcp_servers = frozenset(options["mcp_servers"])
     bridge.subagent_types = frozenset()
     bridge.subagent_denials = {}
-    if not action_mode and not bridge.fast_conversation:
+    if not action_mode:
         files = _marketplace_agent_files(workdir) if agent_files is None else agent_files
         bridge.subagent_denials = {entry["name"]: _disallowed_rules(entry.get("disallowed_tools")) for entry in files}
-        options["custom_agents"] = _custom_agents(files, bridge.subagent_denials, bridge.mcp_servers)
+        options["custom_agents"] = _custom_agents(files, bridge.subagent_denials, bridge.known_servers())
         options["available_tools"].append("builtin:task")
         bridge.subagent_types = _BUILTIN_SUBAGENTS | {agent["name"] for agent in options["custom_agents"]}
     prompt = [

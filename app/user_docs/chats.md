@@ -123,7 +123,9 @@ subagent, as it does on the default engine, including the agents the plugins
 in your stack ship. The step shows as **Delegating to a subagent**, the
 subagent's own steps show below it, and a step that needs your approval asks
 you the same way. **Stop** ends the subagent too. A subagent runs on the
-conversation's model. A lightweight conversation does not use subagents.
+conversation's model. This works in your own private chat too, where the
+subagent uses the same smaller model as the rest of the conversation; longer
+work still goes to a background task.
 
 ### Choosing the model yourself
 

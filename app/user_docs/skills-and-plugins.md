@@ -71,7 +71,8 @@ Once something is in your stack, it follows you:
   A plugin arrives there whole: a helper script or command-line tool it
   ships beside its skills is available to the chat agent too. On an instance
   whose chat runs on the Copilot engine, a plugin brings its skills, its
-  commands, its agents (the chat agent can hand a piece of work to one), its
+  commands, its agents (the chat agent can hand a piece of work to one, in
+  your own private chat as well), its
   MCP servers (each call to one of those servers' tools asks for your approval
   first) and the hooks that run before or after a tool call, when you send a
   message and when the chat session starts (`PreToolUse`, `PostToolUse`,
