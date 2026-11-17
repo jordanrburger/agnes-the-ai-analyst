@@ -893,6 +893,24 @@ a[role='menuitem'].page-action-menu__item:focus-visible {
   padding: 8px 4px;
 }
 
+:where(#agnes-spa) :is(.split-view__column, .inbox-pane__body) > .state-panel {
+  margin: 20px 24px;
+}
+
+:where(#agnes-spa) .inbox-list > .state-panel {
+  margin: 8px var(--lph-edge, 18px);
+}
+
+:where(#agnes-spa) .agent-detail > .state-panel {
+  margin: 32px 40px;
+}
+
+@media (max-width: 1023px) {
+  :where(#agnes-spa) .agent-detail > .state-panel {
+    margin: 20px;
+  }
+}
+
 :where(#agnes-spa) :is(.pattern-section, .data-table, .ds-table) .state-panel--warn {
   padding: 10px 14px;
   border-left: 3px solid var(--ds-accent-warn-line);
