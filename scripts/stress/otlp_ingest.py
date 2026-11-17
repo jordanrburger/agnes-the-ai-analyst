@@ -7,7 +7,6 @@ import hashlib
 import json
 import math
 import random
-import re
 import signal
 import sys
 import time
@@ -78,7 +77,21 @@ REFUSED_STATUSES = frozenset({429, 503})
 RECEIVER_TIMEOUTS = ("read_timeout", "deadline_awaiting_response")
 CLIENT_SIDE_TIMEOUTS = ("write_timeout", "pool_timeout", "deadline_before_response")
 AWAITING_RESPONSE_EVENTS = ("receive_response_headers", "receive_response_body")
-REASON_CODE = re.compile(r"[a-z][a-z0-9_]{0,47}")
+RECEIVER_REASON_CODES = frozenset(
+    {
+        "otlp_batch_too_large",
+        "otlp_batch_undecodable",
+        "otlp_busy",
+        "otlp_client_disconnected",
+        "otlp_collector_refused",
+        "otlp_collector_unreachable",
+        "otlp_inbox",
+        "otlp_protobuf_only",
+        "otlp_signal_not_supported",
+        "otlp_unauthorized",
+        "otlp_unknown_signal",
+    }
+)
 CONNECT_EVENTS = ("connection.connect_tcp.", "connection.start_tls.")
 FOLDER_DOMAIN = "agnes-folder-v1:"
 FOLDER_FINGERPRINT_LENGTH = 32
@@ -1131,7 +1144,7 @@ def _refusal_reason(response: httpx.Response) -> str:
     candidate = detail.get("code") if isinstance(detail, dict) else detail
     if not isinstance(candidate, str):
         return "no_code"
-    return candidate if REASON_CODE.fullmatch(candidate) else "unrecognised_detail"
+    return candidate if candidate in RECEIVER_REASON_CODES else "unrecognised_detail"
 
 
 def _retry_after_label(value: str) -> str:
