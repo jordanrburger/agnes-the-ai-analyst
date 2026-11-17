@@ -524,7 +524,9 @@ exact evidence ids, restored rows marked like kept ones, one
 restores a row whose proposal still has live evidence from the same
 conversation (that row was withdrawn as a superseded duplicate), refuses
 `--apply` while an affected item has an open retire or update proposal not
-named in `--allow-open-proposals`, and rolls back if one would appear. A second capture at the same version
+named in `--allow-open-proposals` (checked again inside the restore
+transaction, under the same item locks the withdrawal path takes), and rolls
+back if one would appear. A second capture at the same version
 finds no older signals and changes nothing. If the reconcile fails, the whole
 capture rolls back, the older signals stay, and the capture is recorded as
 pending, so it is retried like a capture whose signal pass failed (and

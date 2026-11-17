@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import argparse
 import sys
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -103,14 +103,34 @@ def open_follow_ups(proposal_ids: Sequence[str]) -> set[tuple[str, str]]:
         return _open_follow_ups(conn, proposal_ids)
 
 
-def restore(findings: Sequence[Finding], expect: Sequence[str], *, ticket: str) -> list[dict[str, Any]]:
+class Refused(Exception):
+    pass
+
+
+def restore(
+    findings: Sequence[Finding],
+    expect: Sequence[str],
+    *,
+    ticket: str,
+    proposal_ids: Sequence[str],
+    allowed: Collection[str] = (),
+) -> list[dict[str, Any]]:
     from src.audit_helpers import log_safe
     from src.repositories import improvement_proposals_repo, memory_items_repo
 
+    items = memory_items_repo()
     wanted = sorted(f.evidence_id for f in findings if f.outcome == "restore")
-    proposal_ids = sorted({f.proposal_id for f in findings})
-    with memory_items_repo().transaction() as conn:
+    with items.transaction() as conn:
+        items.lock_items(
+            items.active_ids_from_proposals(list(proposal_ids), conn=conn, reader=MemoryReader.organisation()),
+            conn=conn,
+        )
         before = _open_follow_ups(conn, proposal_ids)
+        blocking = sorted({item_id for item_id, _ in before} - set(allowed))
+        if blocking:
+            raise Refused(
+                f"open retire or update proposals on {blocking}; decide them or name them in --allow-open-proposals"
+            )
         restored = improvement_proposals_repo().restore_signal_evidence(wanted, conn=conn)
         if sorted(str(row["id"]) for row in restored) != sorted(expect):
             raise RuntimeError("restored rows differ from --expect; rolled back")
@@ -185,7 +205,17 @@ def main(argv: Sequence[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 2
-    restored = restore(findings, args.expect, ticket=args.ticket)
+    try:
+        restored = restore(
+            findings,
+            args.expect,
+            ticket=args.ticket,
+            proposal_ids=args.proposal,
+            allowed=args.allow_open_proposals,
+        )
+    except Refused as exc:
+        print(f"{exc}; nothing written", file=sys.stderr)
+        return 2
     print(f"restored {len(restored)} evidence rows")
     return 0
 
