@@ -102,7 +102,19 @@ def write_overlay_sections(config_path: Path, sections: dict[str, dict[str, Any]
         normalize_renamed_feature_keys(overlay_payload), normalize_renamed_feature_keys(sections)
     )
 
+    replace_overlay_file(config_path, yaml.dump(overlay_payload, default_flow_style=False, sort_keys=False))
+
+
+def replace_overlay_file(config_path: Path, text: str) -> None:
     tmp_path = config_path.with_suffix(config_path.suffix + ".tmp")
-    tmp_path.write_text(yaml.dump(overlay_payload, default_flow_style=False, sort_keys=False))
-    os.chmod(tmp_path, 0o600)
+    with os.fdopen(os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as stream:
+        os.fchmod(stream.fileno(), 0o600)
+        stream.write(text)
+        stream.flush()
+        os.fsync(stream.fileno())
     os.replace(tmp_path, config_path)
+    directory = os.open(config_path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)

@@ -46,6 +46,7 @@ from app.coordination import CoordinationUnavailable
 from app.cursor import MAX_INT4, MAX_OFFSET
 from app.instance_overlay import load_raw_overlay as _load_raw_overlay
 from app.instance_overlay import overlay_write_lock as _overlay_write_lock
+from app.instance_overlay import replace_overlay_file as _replace_overlay_file
 from app.instance_overlay import write_overlay_sections as _write_overlay_sections
 from app.marketplace_server.git_backend import GIT_CACHE_DEFAULT_MAX_MB
 from app.services.admin_queue_notify import refreshes_admin_queue
@@ -23277,11 +23278,7 @@ def configure_instance(
         # Atomic write to writable data volume — same tmp + os.replace pattern
         # as the server-config editor so a concurrent save can't tear the file.
         config_path.parent.mkdir(parents=True, exist_ok=True)
-        tmp_path = config_path.with_suffix(config_path.suffix + ".tmp")
-        tmp_path.write_text(yaml.dump(overlay, default_flow_style=False, sort_keys=False))
-        # 0600 before the rename — see the server-config editor above.
-        os.chmod(tmp_path, 0o600)
-        os.replace(tmp_path, config_path)
+        _replace_overlay_file(config_path, yaml.dump(overlay, default_flow_style=False, sort_keys=False))
         logger.info("Wrote instance config to %s", config_path)
 
     # Persist secrets to .env_overlay (in data volume, never in git)
