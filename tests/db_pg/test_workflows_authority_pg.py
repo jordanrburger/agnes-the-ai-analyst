@@ -489,10 +489,18 @@ def test_consent_rules_and_a_retry_after_a_lost_response(world):
     assert workflows_repo().get(aid)["authority_epoch"] == epoch + 2
 
 
-def test_deputy_operations_are_recorded_notified_and_bounded(world):
-    from src.repositories import workflow_authority_repo, workflows_repo
+def test_deputy_operations_are_recorded_notified_and_bounded(world, monkeypatch):
+    from src.repositories import users_repo, workflow_authority_repo, workflows_repo
+    from src.workflows import notify
 
     aid = _save(world)
+    users_repo().update(DEPUTY, name="Dana Deputy")
+    sent: list[tuple[str, dict]] = []
+    real_deliver = notify.deliver
+    monkeypatch.setattr(
+        "src.workflows.notify.deliver",
+        lambda user, payload: sent.append((user, payload)) or real_deliver(user, payload),
+    )
     soon = datetime.now(UTC) + timedelta(days=3)
     for bad in (None, datetime.now(UTC) - timedelta(days=1), datetime.now(UTC) + timedelta(days=400)):
         with pytest.raises(operators.InvalidDeputy):
@@ -509,6 +517,11 @@ def test_deputy_operations_are_recorded_notified_and_bounded(world):
     events = workflow_authority_repo().deputy_events(aid)
     assert [(e["deputy_user_id"], e["action"]) for e in events] == [(DEPUTY, "pause")]
     assert events[0]["owner_notified_at"] is not None
+    assert sent[-1][0] == OWNER
+    assert (sent[-1][1]["title"], sent[-1][1]["body"]) == (
+        "A deputy acted on linear-watch",
+        "Dana Deputy paused the workflow.",
+    )
     assert operators.resume(user_id=DEPUTY, artifact_id=aid)["changed"]
 
     with pytest.raises(E.NotEligible):

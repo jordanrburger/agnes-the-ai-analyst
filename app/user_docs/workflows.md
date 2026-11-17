@@ -350,7 +350,7 @@ An administrator turns this on with the settings `workflows.email_reply_address_
 
 ## Deputies and handover
 
-The owner names a deputy until an end date with `agnes workflow deputy add <workflow> <user> --until <date>`. A deputy can look at the workflow's runs, pause and resume it, settle an unknown outcome and answer approvals routed to the owner; a deputy does not start or cancel runs. When a deputy pauses the workflow, its page names the deputy. Each of these is recorded under the deputy's name and the owner is told. A deputy never activates, changes consents or uses their own accounts.
+The owner names a deputy until an end date with `agnes workflow deputy add <workflow> <user> --until <date>`. A deputy can look at the workflow's runs, pause and resume it, settle an unknown outcome and answer approvals routed to the owner; a deputy does not start or cancel runs. When a deputy pauses the workflow, its page names the deputy. Each of these is recorded under the deputy's name, and the owner gets a notification that names the workflow, the deputy and what they did. A deputy never activates, changes consents or uses their own accounts.
 
 `agnes workflow handover <workflow> --to <user>` gives the workflow to someone else. It is paused, approvals waiting are cancelled, consents that do not allow succession end, and the new owner resumes it, collects the consents it needs and activates it.
 
