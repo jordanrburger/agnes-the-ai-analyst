@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from app.chat.copilot_view_image import capabilities, harness_text
 from src.llm_pricing import resolve_price
 
 _MODELS = frozenset({"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"})
@@ -57,6 +58,7 @@ _ROUTING_PROMPT = (
 )
 _NATIVE_TOOLS = {
     "bash": "Bash",
+    "view_image": "Read",
     "ask_user": "AskUserQuestion",
     "skill": "Skill",
     "tool_search_tool": "ToolSearch",
@@ -818,7 +820,7 @@ class CopilotBridge:
             return
         try:
             async with asyncio.timeout(5):
-                await session.send(str(frame.get("text", "")), mode="immediate")
+                await session.send(harness_text(str(frame.get("text", ""))), mode="immediate")
         except Exception:
             logging.getLogger(__name__).exception("Copilot steering acceptance is unconfirmed")
             response["status"] = "unconfirmed"
@@ -837,7 +839,7 @@ class CopilotBridge:
         same_group = frame.get(runner.MERGE_GROUP) == self.merge_group
         if not (self.mergeable and frame.get("mergeable") and same_group) or not self.answer_running():
             return False
-        prompt = runner._merged_prompt([str(frame.get("text", ""))], cut_short=True)
+        prompt = harness_text(runner._merged_prompt([str(frame.get("text", ""))], cut_short=True))
         entry = {"frame": frame, "prompt": prompt, "message_id": None, "state": "unconfirmed"}
         self.follow_ups.append(entry)
         try:
@@ -900,6 +902,16 @@ class CopilotBridge:
             (e for e in self.follow_ups if e["frame"].get("turn_id") == turn_id and e["state"] in ("steered", "taken")),
             None,
         )
+
+    async def view_image(self, invocation: Any) -> Any:
+        from copilot import ToolResult
+
+        from app.chat.copilot_view_image import load
+
+        if self.action_mode() or self.halted():
+            return ToolResult(result_type="denied", text_result_for_llm="Viewing images is unavailable now")
+        args = invocation.arguments if isinstance(invocation.arguments, dict) else {}
+        return await asyncio.to_thread(load, self.workdir, args.get("path"), model=self.model, wire=self.wire)
 
     async def bash(self, invocation: Any) -> Any:
         from copilot import ToolResult
@@ -1401,7 +1413,7 @@ def _session_options(
 ) -> tuple[dict[str, Any], str]:
     from copilot import Tool
 
-    from app.chat import runner
+    from app.chat import copilot_view_image, runner
 
     if bridge.fast_conversation:
         _policy(
@@ -1520,10 +1532,18 @@ def _session_options(
         "on_event": bridge.observe,
         "hooks": {"on_pre_tool_use": bridge.pre_tool},
         "on_permission_request": bridge.permission,
-        "tools": [] if action_mode else [bash, ask],
+        "tools": [] if action_mode else [bash, ask, copilot_view_image.definition(bridge.view_image)],
         "available_tools": ["mcp:*"]
         if action_mode
-        else ["custom:bash", "custom:ask_user", "builtin:skill", "builtin:tool_search_tool", "mcp:*"],
+        else [
+            "custom:bash",
+            "custom:ask_user",
+            "custom:" + copilot_view_image.TOOL_NAME,
+            "builtin:skill",
+            "builtin:tool_search_tool",
+            "mcp:*",
+        ],
+        "model_capabilities": copilot_view_image.capabilities(policy[0], wire),
         "mcp_servers": servers,
         "working_directory": str(workdir),
         "memory": {"enabled": False},
@@ -1621,7 +1641,10 @@ def _session_options(
         from app.chat.copilot_background_tools import PROMPT
 
         prompt.append(PROMPT)
-    options["system_message"] = {"mode": "replace", "content": "\n\n".join(prompt)}
+    options["system_message"] = {
+        "mode": "replace",
+        "content": copilot_view_image.harness_text("\n\n".join(prompt)),
+    }
     fingerprint = hashlib.sha256(
         json.dumps(
             {
@@ -1937,7 +1960,11 @@ async def copilot_agent_loop(
                     owned = None
                     return await open_session(frame, desired)
                 if policy != previous_policy:
-                    await owned.set_model(policy[0], reasoning_effort=policy[1])
+                    await owned.set_model(
+                        policy[0],
+                        reasoning_effort=policy[1],
+                        model_capabilities=capabilities(policy[0], _wire(frame)),
+                    )
                 return owned, policy, fingerprint, desired
             except BaseException:
                 if owned is not None:
@@ -2109,7 +2136,7 @@ async def copilot_agent_loop(
                 shutdown_requested = False
                 try:
                     bridge.mark_turn_phase("sdk_send_begin")
-                    await session.send(str(frame.get("text", "")))
+                    await session.send(harness_text(str(frame.get("text", ""))))
                     bridge.mark_turn_phase("sdk_send_returned")
                     while not bridge.finished.is_set() and not bridge.retired:
                         if bridge.terminal and (
