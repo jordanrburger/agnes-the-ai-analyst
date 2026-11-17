@@ -545,10 +545,6 @@ def find_open_question(question_id: str) -> OpenQuestion:
     return _find(question_id)
 
 
-def suggested_for(question_id: str) -> OpenQuestion:
-    return _find(question_id, suggestions=True)
-
-
 def group_for_key(question_key: str) -> OpenQuestion | None:
     for group in _all_groups():
         if question_key in group.member_keys:

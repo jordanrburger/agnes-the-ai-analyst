@@ -212,6 +212,21 @@ def test_answer_merges_the_ticked_lookalikes_and_closes_them_all(ask_world):
     assert [tuple(row) for row in outcomes] == [("answered", True)]
 
 
+def test_an_ask_the_person_can_no_longer_open_does_not_cover_its_lookalikes(ask_world):
+    from src.corporate_memory import question_inbox
+    from src.corporate_memory.open_questions import set_open_question_domain
+    from src.repositories import memory_domains_repo, memory_question_asks_repo
+
+    _signal(NRR, "asker", "c1")
+    _signal(NRR_ALIKE, "asker", "c2")
+    question_inbox.run_asks()
+    ask = memory_question_asks_repo().open_for_user("owner", channel="inbox")[0]
+    memory_domains_repo().ensure_seed(domain_id="md_hr", slug="hr", name="HR")
+    set_open_question_domain(ask["question_id"], domain_id="md_hr", actor_id="admin")
+    question_inbox.run_asks()
+    assert ("owner", NRR_ALIKE, METRIC_OWNER) in _open_asks(ask_world)
+
+
 def test_an_answer_is_refused_before_merging_once_the_question_no_longer_reaches_them(ask_world, monkeypatch):
     from src.corporate_memory import question_inbox
     from src.corporate_memory.open_questions import OpenQuestionError, list_open_questions

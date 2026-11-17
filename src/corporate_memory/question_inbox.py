@@ -14,7 +14,6 @@ from src.corporate_memory.open_questions import (
     find_open_question,
     merge_open_questions,
     routed_open_groups,
-    suggested_for,
 )
 from src.corporate_memory.question_asks import (
     INBOX,
@@ -253,23 +252,37 @@ def expire(now: datetime) -> int:
     return len(expired)
 
 
+def _group_for(question_id: str, groups: Sequence[OpenQuestion]) -> OpenQuestion | None:
+    return next((g for g in groups if any(w.question_id == question_id for w in g.wordings)), None)
+
+
+def visible_lookalikes(
+    user: Mapping[str, Any], question: OpenQuestion, groups: Sequence[OpenQuestion]
+) -> list[tuple[str, str]]:
+    if not question.suggested:
+        return []
+    wanted = {other for other, _ in question.suggested}
+    allowed = meant_for_ids(user, [g for g in groups if g.question_id in wanted])
+    return [(other, subject) for other, subject in question.suggested if other in allowed][:LOOKALIKES_SHOWN]
+
+
 def _inline_for(
     user_id: str, question: OpenQuestion, groups: Sequence[OpenQuestion], context: RoutingContext
 ) -> set[str]:
     user = context.user(user_id)
-    wanted = {other for other, _ in question.suggested}
-    if user is None or not wanted:
+    if user is None:
         return set()
-    return meant_for_ids(user, [g for g in groups if g.question_id in wanted])
+    return {other for other, _ in visible_lookalikes(user, question, groups)}
 
 
 def _covered_inline(groups: Sequence[OpenQuestion], context: RoutingContext) -> set[str]:
-    by_wording = {wording.question_id: g for g in groups for wording in g.wordings}
     covered: set[str] = set()
     for row in memory_question_asks_repo().open_for_keys(asked_question_keys_list(), channel=INBOX):
-        question = by_wording.get(str(row["question_id"]))
-        if question is not None:
-            covered |= _inline_for(str(row["user_id"]), question, groups, context)
+        question = _group_for(str(row["question_id"]), groups)
+        user = context.user(str(row["user_id"]))
+        if question is None or user is None or question.question_id not in meant_for_ids(user, [question]):
+            continue
+        covered |= _inline_for(str(row["user_id"]), question, groups, context)
     return covered
 
 
@@ -354,26 +367,17 @@ def _meant_for(user: Mapping[str, Any], row: Mapping[str, Any]) -> bool:
     return _still_open(question_id) and still_meant_for(user, question_id)
 
 
-def visible_lookalikes(user: Mapping[str, Any], question: OpenQuestion) -> list[tuple[str, str]]:
-    if not question.suggested:
-        return []
-    wanted = {other for other, _ in question.suggested}
-    others = [g for g in routed_open_groups() if g.question_id in wanted]
-    allowed = meant_for_ids(user, others)
-    return [(other, subject) for other, subject in question.suggested if other in allowed][:LOOKALIKES_SHOWN]
-
-
 def ask_detail(ask_id: str, *, user: Mapping[str, Any]) -> tuple[dict[str, Any], OpenQuestion | None]:
     row = _own_open_ask(ask_id, str(user["id"]))
     if row["outcome"] is not None:
         return row, None
     if not _meant_for(user, row):
         raise OpenQuestionError("ask_not_found", 404)
-    try:
-        question = suggested_for(str(row["question_id"]))
-    except OpenQuestionError:
+    groups = routed_open_groups()
+    question = _group_for(str(row["question_id"]), groups)
+    if question is None:
         return row, None
-    return row, replace(question, suggested=visible_lookalikes(user, question))
+    return row, replace(question, suggested=visible_lookalikes(user, question, groups))
 
 
 def answer(ask_id: str, *, user: Mapping[str, Any], text: str, merge_question_ids: Sequence[str]) -> dict[str, Any]:
@@ -384,8 +388,9 @@ def answer(ask_id: str, *, user: Mapping[str, Any], text: str, merge_question_id
     if not _meant_for(user, row):
         raise OpenQuestionError("ask_not_found", 404)
     if merge_question_ids:
-        question = suggested_for(str(row["question_id"]))
-        offered = {other for other, _ in visible_lookalikes(user, question)}
+        groups = routed_open_groups()
+        question = _group_for(str(row["question_id"]), groups)
+        offered = {other for other, _ in visible_lookalikes(user, question, groups)} if question else set()
         if not set(merge_question_ids) <= offered:
             raise OpenQuestionError("not_a_suggested_merge", 422)
         merge_open_questions([str(row["question_id"]), *merge_question_ids], actor_id=user_id)
