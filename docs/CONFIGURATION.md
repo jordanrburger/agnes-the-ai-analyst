@@ -828,8 +828,10 @@ before changing the application image.
 
 Unpinned adaptive turns can request the light, standard or heavy tier with an
 actually confirmed generation-3 Copilot runner. Eligible fresh private Web
-conversations use fixed Haiku 5.5/low execution and can delegate demanding
-work to a separate Opus 5.5/high run. This does not use `ai.routes` or enable
+conversations use fixed Haiku 5.5/low execution. They, and routed
+conversations of the person who owns the agent, can delegate demanding work
+to a separate background run on `chat.copilot.background_run_model` (or the
+agent's pinned Claude model) at high effort. This does not use `ai.routes` or enable
 `llm_model_routing`. See [the runtime contract](cloud-chat.md#keep-the-sandbox-image-fresh-docker-provider).
 
 | Knob | `instance.yaml` path | Default | Resolver |
