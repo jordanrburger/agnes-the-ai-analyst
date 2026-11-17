@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -16,6 +17,8 @@ CLAIM_KEY = "workflow_step"
 LIVE_RUN_STATES = ("running", "waiting_for_approval")
 RELAY_SCOPES = ("main", "mcp")
 NUMERIC_LIMITS = ("max_turns", "tool_timeout_s", "run_budget_usd")
+AGNES_TOOL_PREFIX = "mcp__agnes__"
+_CLIENT_UNSAFE = re.compile(r"[^A-Za-z0-9_-]")
 
 CLAIM_INVALID = "workflow_step_claim_invalid"
 CLAIM_UNAVAILABLE = "workflow_step_claim_unavailable"
@@ -363,6 +366,29 @@ def step_policy(session_id: str | None, fresh: bool = False) -> tuple[dict[str, 
         if merged is not None:
             policy[tool_id] = merged
     return policy, claim
+
+
+def admitted_read_tool(session_id: str | None, tool_name: Any) -> str | None:
+    if not isinstance(tool_name, str) or not tool_name.startswith(AGNES_TOOL_PREFIX):
+        return None
+    requested = tool_name[len(AGNES_TOOL_PREFIX) :]
+    found = step_policy(session_id)
+    if found is None:
+        return None
+    from src.repositories import mcp_sources_repo, tool_registry_repo
+
+    matches: list[str] = []
+    for tool_id in found[0]:
+        tool = tool_registry_repo().get(tool_id)
+        if tool is None or tool.get("enabled") is False or tool.get("mutating") is not False:
+            continue
+        source = mcp_sources_repo().get(tool["source_id"])
+        if not source:
+            continue
+        name = f"{source['name']}.{tool['exposed_name']}"
+        if requested in (name, _CLIENT_UNSAFE.sub("_", name)):
+            matches.append(tool_id)
+    return matches[0] if len(matches) == 1 else None
 
 
 def step_tool_policy(session_id: str | None) -> dict[str, dict[str, Any]] | None:

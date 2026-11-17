@@ -97,3 +97,105 @@ def test_the_pin_changes_when_the_tool_changes_its_inputs_or_its_class():
     assert tool_pin("src", "list_accounts", dict(row)) == pin
     assert tool_pin("src", "list_accounts", {**row, "mutating": True}) != pin
     assert tool_pin("src", "list_accounts", {**row, "input_schema": {"type": "object"}}) != pin
+
+
+def _agent_definition(tools):
+    return {
+        "workflow": "inventory",
+        "goal": "g",
+        "trigger": "manual",
+        "bindings": {"crm": {"connection": "crm_standin"}, "analyst": {"agent": "analyst"}},
+        "budget": {"usd": 1},
+        "do": [
+            {
+                "review": {
+                    "agent": "$bindings.analyst",
+                    "task": "List inactive accounts",
+                    "tools": tools,
+                    "output_schema": {"summary": "string"},
+                    "budget": {"usd": 0.5},
+                }
+            }
+        ],
+    }
+
+
+def test_an_agent_step_may_name_a_tool_of_a_connection_binding():
+    result = validate_definition(_agent_definition(["$bindings.crm.list_accounts"]))
+    assert result.valid, [i.public() for i in result.errors]
+    assert {
+        p["source"]["kind"] for p in result.disclosure["acknowledgements_required"] + result.disclosure["blocked"]
+    } <= {"connection"}
+    definition = _agent_definition(["$bindings.crm.list_accounts"])
+    assert view.agent_tool_reads(definition) == [("review", "crm", "list_accounts")]
+    assert view.owner_connections(definition) == {"crm": "crm_standin"}
+    for bad in (["$bindings.analyst.list_accounts"], ["$bindings.nobody.list_accounts"], ["list_accounts"]):
+        codes = {i.code for i in validate_definition(_agent_definition(bad)).errors}
+        assert codes & {"tool_connection", "unknown_tool"}, bad
+
+
+def test_the_step_claim_admits_only_a_pinned_tool_an_admin_marked_read_only(monkeypatch):
+    import types
+
+    from src.workflows import agent_steps
+
+    schema = {"type": "object", "properties": {"limit": {"type": "integer"}}}
+    rows = [
+        {
+            "tool_id": "t_list",
+            "original_name": "list_accounts",
+            "source_id": "s_crm",
+            "mutating": False,
+            "input_schema": schema,
+        },
+        {
+            "tool_id": "t_make",
+            "original_name": "create_ticket",
+            "source_id": "s_crm",
+            "mutating": True,
+            "input_schema": {},
+        },
+        {"tool_id": "t_else", "original_name": "list_accounts", "source_id": "s_other", "mutating": False},
+    ]
+    sources = {"s_crm": {"id": "s_crm", "name": "crm_standin", "scope": "per_user"}}
+    monkeypatch.setattr(
+        "src.repositories.tool_registry_repo", lambda: types.SimpleNamespace(list_by_mode=lambda *a, **k: rows)
+    )
+    monkeypatch.setattr("src.repositories.mcp_sources_repo", lambda: types.SimpleNamespace(get=sources.get))
+    pins = {view.agent_tool_key("review", "crm", "list_accounts"): tool_pin("s_crm", "list_accounts", rows[0])}
+
+    def resolve(tools, connections=None, tool_pins=pins):
+        return agent_steps.resolve_tools(
+            tools, connections if connections is not None else {"crm": "s_crm"}, {}, step="review", tool_pins=tool_pins
+        )
+
+    assert resolve(["$bindings.crm.list_accounts"]) == (["t_list"], {"t_list": {}}, {"t_list": []}, None)
+    assert resolve(["$bindings.crm.create_ticket"])[3]
+    assert resolve(["$bindings.crm.list_accounts"], connections={})[3]
+    assert resolve(["$bindings.crm.list_accounts"], tool_pins={})[3]
+    drifted = {k: {**v, "schema_digest": "sha256:old"} for k, v in pins.items()}
+    assert "changed" in resolve(["$bindings.crm.list_accounts"], tool_pins=drifted)[3]
+
+
+@pytest.mark.parametrize(
+    ("agent", "policy", "gap"),
+    [
+        ({"id": "a1", "is_default": False}, {"t_list": {}}, None),
+        ({"id": "a1", "is_default": False}, {"t_other": {}}, "add it to the agent's action policy"),
+        ({"id": "a1", "is_default": False}, None, "add it to the agent's action policy"),
+        ({"id": "a0", "is_default": True}, None, "the default agent cannot"),
+        (None, None, None),
+    ],
+)
+def test_readiness_names_an_agent_that_may_not_use_its_step_tool(monkeypatch, agent, policy, gap):
+    import types
+
+    from app.api import mcp_policy
+    from src.workflows import rights
+
+    monkeypatch.setattr(
+        "src.repositories.agents_repo", lambda: types.SimpleNamespace(get_by_slug=lambda owner, slug: agent)
+    )
+    monkeypatch.setattr(mcp_policy, "agent_tool_policy", lambda agent_id: policy)
+    found = rights.agent_tool_gap("u1", "reader", "t_list")
+    assert (found is None) if gap is None else (gap in found)

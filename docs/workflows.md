@@ -260,8 +260,16 @@ calls it; the closed registry above stays for the named contracts, and these two
 - **Authority.** For these two contracts the provider is the name of the `connection` binding, so connection pins,
   consents and the mutating-grant check apply per step; the dispatch-time checks resolve the same step.
 - **Dedupe.** `dedupe_by` works on `tool.write` like on any write.
-- **Not built:** reading a connection's tools from an agent step (`tools:`); agent steps still use the named read
-  contracts.
+- **In an agent step.** `tools:` may also list `$bindings.<connection>.<tool>`: the step's agent may then call that
+  tool of the connection itself, with arguments it chooses. What changes in the step session's tool limits: the claim
+  (`StepClaim.tool_ids`) admits, next to the named read contracts' tools, the registry id of each such tool, with no
+  fixed-argument rule. It is admitted only when it is an enabled passthrough tool on the connection pinned for that
+  binding, an admin marked it read-only (`mutating` false; the upstream's `readOnlyHint` is not required and not
+  trusted), the connection signs in as each person, and its pin (`pins.tools["<step>/<binding>.<tool>"]`) still
+  matches; anything else blocks the step before it starts. The session still uses only the tools that are both in
+  the claim and in the agent's own tool policy, and an agent step never writes. Readiness checks and pins these
+  tools like `tool.read` (`tool_unavailable`, `tool_not_readable`, `tool_drift`); the step's provenance and the
+  disclosure pairs carry the source kind `connection`.
 
 ### Data for agents
 

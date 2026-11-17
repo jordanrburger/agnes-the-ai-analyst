@@ -1995,7 +1995,7 @@ The one service app job an Instance Workflow may start, set by an admin and boun
 _Avoid_: Job permission, job binding
 
 **Connected Tool Step**:
-A Workflow step that calls one tool the author picked from a Connection's tools, written `tool.read` for a tool an admin marked read-only and `tool.write` for any other, which needs an approval. The tool's inputs and class are pinned when the Workflow is activated, and a change to either stops it until it is activated again. It is not a named action such as `slack.post_message`, whose contract is reviewed in code.
+A Workflow step that calls one tool the author picked from a Connection's tools, written `tool.read` for a tool an admin marked read-only and `tool.write` for any other, which needs an approval. An agent step may name such a read-only tool in its tools as `$bindings.<connection>.<tool>` and call it itself. The tool's inputs and class are pinned when the Workflow is activated, and a change to either stops it until it is activated again. It is not a named action such as `slack.post_message`, whose contract is reviewed in code.
 _Avoid_: Generic action, custom action, raw tool call
 
 **Workflow Template**:

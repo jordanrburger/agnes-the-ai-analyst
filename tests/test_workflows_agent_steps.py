@@ -248,6 +248,65 @@ def test_a_step_session_can_call_only_its_declared_read_tools(sessions, state, m
     assert mcp_policy.filter_by_agent_tool_policy(rows, authority) == [{"tool_id": "linear_issues"}]
 
 
+@pytest.mark.parametrize(
+    ("tool_name", "change", "expected"),
+    [
+        ("mcp__agnes__crm_standin.crm_list", {}, "t_list"),
+        ("mcp__agnes__crm_standin_crm_list", {}, "t_list"),
+        ("mcp__agnes__crm_standin_crm_list", {"mutating": True}, None),
+        ("mcp__agnes__crm_standin_crm_list", {"mutating": None}, None),
+        ("mcp__agnes__crm_standin_crm_list", {"enabled": False}, None),
+        ("mcp__other__crm_standin_crm_list", {}, None),
+        ("mcp__agnes__crm_standin_crm_create", {}, None),
+        ("mcp__agnes__crm_standin_crm_other", {}, None),
+    ],
+)
+def test_a_step_session_reads_only_its_admitted_read_tool_without_a_prompt(
+    sessions, state, monkeypatch, tool_name, change, expected
+):
+    sessions["chat1"] = _session(claim=_claim(tool_ids=("t_list", "t_create")))
+    monkeypatch.setattr(mcp_policy, "agent_tool_policy", lambda agent_id: {"t_list": {}, "t_create": {}, "t_other": {}})
+    rows = {
+        "t_list": {"source_id": "s1", "exposed_name": "crm_list", "mutating": False, **change},
+        "t_create": {"source_id": "s1", "exposed_name": "crm_create", "mutating": True},
+        "t_other": {"source_id": "s1", "exposed_name": "crm_other", "mutating": False},
+    }
+    monkeypatch.setattr("src.repositories.tool_registry_repo", lambda: types.SimpleNamespace(get=rows.get))
+    monkeypatch.setattr(
+        "src.repositories.mcp_sources_repo", lambda: types.SimpleNamespace(get=lambda sid: {"name": "crm_standin"})
+    )
+    assert agent_claims.admitted_read_tool("chat1", tool_name) == expected
+    sessions["chat2"] = _session(profile="chat", session_id="chat2")
+    assert agent_claims.admitted_read_tool("chat2", tool_name) is None
+
+
+@pytest.mark.parametrize(
+    ("tool", "sends"),
+    [
+        ({"tool_id": "t_list", "mutating": False}, True),
+        ({"tool_id": "t_list", "mutating": True}, False),
+        ({"tool_id": "t_other", "mutating": False}, False),
+    ],
+)
+def test_a_step_reads_with_its_admitted_tool_without_an_upstream_read_only_hint(
+    sessions, state, monkeypatch, tool, sends
+):
+    from src.artifacts import action_dispatch
+
+    sessions["chat1"] = _session(claim=_claim(tool_ids=("t_list",)))
+    monkeypatch.setattr(mcp_policy, "agent_tool_policy", lambda agent_id: {"t_list": {}, "t_other": {}})
+    monkeypatch.setattr(agent_claims, "note_step_refusal", lambda *a, **k: None)
+    monkeypatch.setattr(
+        "src.repositories.report_action_runs_repo", lambda: types.SimpleNamespace(get_by_session=lambda sid: None)
+    )
+    authority = types.SimpleNamespace(action_mode=True, session_id="chat1")
+    if sends:
+        assert action_dispatch.prepare_guard(authority, tool, {}, {}, lambda *a: None) is None
+    else:
+        with pytest.raises(action_dispatch.DispatchRefused):
+            action_dispatch.prepare_guard(authority, tool, {}, {}, lambda *a: None)
+
+
 def test_a_revoked_step_loses_its_tools_at_the_next_call(sessions, state, monkeypatch):
     sessions["chat1"] = _session()
     monkeypatch.setattr(mcp_policy, "agent_tool_policy", lambda agent_id: {"linear_issues": {}})
