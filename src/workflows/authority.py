@@ -572,14 +572,11 @@ def claim_check(conn: Any, inv: Any) -> None:
         )
         if source is None or source["enabled"] is False:
             raise AuthorityRevoked("the connection is gone or turned off")
-        if (
-            str(source["scope"] or "shared") == "per_user"
-            and not conn.execute(
-                text("SELECT 1 FROM mcp_user_oauth_tokens WHERE source_id = :s AND user_id = :u"),
-                {"s": source_id, "u": subject},
-            ).first()
-        ):
-            raise AuthorityRevoked("the person disconnected their account")
+        if str(source["scope"] or "shared") == "per_user":
+            from src.repositories import mcp_sources_repo
+
+            if not rights.person_connected(mcp_sources_repo().get(source_id) or dict(source), subject):
+                raise AuthorityRevoked("the person disconnected their account")
         visible = conn.execute(
             text(
                 "SELECT NOT EXISTS (SELECT 1 FROM resource_grants WHERE resource_type = 'mcp_source' "

@@ -974,6 +974,25 @@ def test_the_claim_checks_the_pinned_connection_not_a_namesake(world):
         )
 
 
+
+def test_a_claim_on_a_per_person_connection_takes_the_persons_own_token(world, monkeypatch):
+    from cryptography.fernet import Fernet
+
+    from src.repositories import per_user_secrets_repo, workflow_dispatch_repo
+
+    monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+    aid = _save(world)
+    run = _run(_activate(aid))
+    _sql(world, "UPDATE mcp_sources SET scope = 'per_user' WHERE id = 'src-slack'")
+    with pytest.raises(E.AuthorityRevoked, match="connected"):
+        workflow_dispatch_repo().claim_attempt(
+            _plan_slack(run, "a", credential_subject_user_id=OWNER)["id"], worker="w1"
+        )
+    per_user_secrets_repo().upsert("src-slack", OWNER, "own-token")
+    assert workflow_dispatch_repo().claim_attempt(
+        _plan_slack(run, "b", credential_subject_user_id=OWNER)["id"], worker="w1"
+    )
+
 def _publisher(target: str) -> dict:
     return {
         "workflow": "publisher",
