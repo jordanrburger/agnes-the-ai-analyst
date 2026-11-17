@@ -298,10 +298,11 @@ export function useRecentlyOpened(
   const rows = history.data?.pages.flatMap((page) => page.items) ?? []
   const shown = rows.filter((row) => matchesHistory(row, query))
   const searching = query.trim() !== ''
-  const { hasNextPage, isFetching, fetchNextPage } = history
+  const { hasNextPage, isFetching, isFetchNextPageError, fetchNextPage } = history
   useEffect(() => {
-    if (searching && hasNextPage && !isFetching) void fetchNextPage()
-  }, [searching, hasNextPage, isFetching, fetchNextPage])
+    if (active && searching && hasNextPage && !isFetching && !isFetchNextPageError)
+      void fetchNextPage()
+  }, [active, searching, hasNextPage, isFetching, isFetchNextPageError, fetchNextPage])
   const empty = history.isSuccess && rows.length === 0
   const changing = clear.isPending || retention.isPending || removing.size > 0
   const count = !history.isSuccess || history.hasNextPage ? undefined : rows.length

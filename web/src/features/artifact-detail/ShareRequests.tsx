@@ -178,7 +178,7 @@ export function ShareRequests({
           · Share and Decline apply right away
         </span>
       </h3>
-      {pendingRows.length > QUICK_FILTER_THRESHOLD && (
+      {(pendingRows.length > QUICK_FILTER_THRESHOLD || term !== '') && (
         <ListSearch
           count={pendingRows.length}
           noun={{ one: 'request', other: 'requests' }}
