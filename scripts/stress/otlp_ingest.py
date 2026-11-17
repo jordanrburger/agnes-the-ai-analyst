@@ -7,6 +7,7 @@ import hashlib
 import json
 import math
 import random
+import re
 import signal
 import sys
 import time
@@ -77,6 +78,7 @@ REFUSED_STATUSES = frozenset({429, 503})
 RECEIVER_TIMEOUTS = ("read_timeout", "deadline_awaiting_response")
 CLIENT_SIDE_TIMEOUTS = ("write_timeout", "pool_timeout", "deadline_before_response")
 AWAITING_RESPONSE_EVENTS = ("receive_response_headers", "receive_response_body")
+REASON_CODE = re.compile(r"[a-z][a-z0-9_]{0,47}")
 CONNECT_EVENTS = ("connection.connect_tcp.", "connection.start_tls.")
 FOLDER_DOMAIN = "agnes-folder-v1:"
 FOLDER_FINGERPRINT_LENGTH = 32
@@ -1114,6 +1116,8 @@ class LoadRun:
             return "deadline_before_response", None, None
         except httpx.TransportError as exc:
             return type(exc).__name__, None, None
+        except httpx.DecodingError:
+            return "decoding_error", None, None
         reason = _refusal_reason(response) if response.status_code >= 400 else None
         return str(response.status_code), response.headers.get("retry-after"), reason
 
@@ -1124,11 +1128,10 @@ def _refusal_reason(response: httpx.Response) -> str:
     except ValueError:
         return "non_json_body"
     detail = payload.get("detail") if isinstance(payload, dict) else None
-    if isinstance(detail, dict) and detail.get("code"):
-        return str(detail["code"])
-    if isinstance(detail, str):
-        return detail[:80]
-    return "no_code"
+    candidate = detail.get("code") if isinstance(detail, dict) else detail
+    if not isinstance(candidate, str):
+        return "no_code"
+    return candidate if REASON_CODE.fullmatch(candidate) else "unrecognised_detail"
 
 
 def _retry_after_label(value: str) -> str:
