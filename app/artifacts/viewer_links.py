@@ -38,6 +38,7 @@ class Place:
     tags: tuple[tuple[str, str], ...] = field(default=())
     section: str | None = None
     space: tuple[tuple[str, str], ...] = field(default=())
+    screen: bool = False
 
     def query(self) -> dict[str, str]:
         out: dict[str, str] = {}
@@ -51,7 +52,13 @@ class Place:
             out["comments"] = "1"
         out.update(self.tags)
         out.update(self.space)
+        if self.screen:
+            out["refresh"] = "auto"
         return out
+
+
+def screen_from(params: Mapping[str, str]) -> bool:
+    return params.get("refresh") == "auto"
 
 
 def tags_from(params: Mapping[str, str]) -> tuple[tuple[str, str], ...]:
@@ -95,6 +102,7 @@ def place_from(
     comments: str = "",
     tags: tuple[tuple[str, str], ...] = (),
     space: tuple[tuple[str, str], ...] = (),
+    screen: bool = False,
 ) -> Place:
     def number(value: str) -> int | None:
         return int(value) if value.isdigit() and 0 < int(value) < 1_000_000 else None
@@ -107,6 +115,7 @@ def place_from(
         comments=comments == "1",
         tags=tags,
         space=space,
+        screen=screen,
     )
 
 
@@ -194,4 +203,6 @@ def reader_url(reader_origin: str, share_id: str, place: Place) -> str:
             query["v"] = str(place.version)
     elif place.version:
         base += f"/v/{place.version}"
+    if place.screen:
+        query["refresh"] = "auto"
     return f"{base}?{urlencode({**query, **dict(place.tags), **dict(place.space)})}"

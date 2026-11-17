@@ -1052,6 +1052,7 @@ from app.api.memory_domains import router as memory_domains_router
 from app.api.memory_open_questions import curated_router as memory_curated_questions_router
 from app.api.memory_open_questions import router as memory_open_questions_router
 from app.api.memory_question_offers import router as memory_question_offers_router
+from app.api.memory_question_asks import router as memory_question_asks_router
 from app.api.memory_source_gaps import router as memory_source_gaps_router
 from app.api.memory_received import router as memory_received_router
 from app.api.memory_review import admin_router as memory_review_admin_router
@@ -2811,8 +2812,7 @@ async def lifespan(app):
                     if skills_only:
                         for plugin, kinds in skills_only_unloaded_components(dest).items():
                             logger.warning(
-                                "marketplace plugin %s ships %s, which chat.harness copilot does not load; "
-                                "only its skills reach the chat session",
+                                "marketplace plugin %s ships %s, which chat.harness copilot does not load",
                                 plugin,
                                 ", ".join(kinds),
                             )
@@ -4052,6 +4052,7 @@ def create_app() -> FastAPI:
     app.include_router(memory_signals_router)
     app.include_router(memory_open_questions_router)
     app.include_router(memory_question_offers_router)
+    app.include_router(memory_question_asks_router)
     app.include_router(memory_source_gaps_router)
     app.include_router(memory_curated_questions_router)
     app.include_router(company_decisions_router)

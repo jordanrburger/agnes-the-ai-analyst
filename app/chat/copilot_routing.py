@@ -268,8 +268,6 @@ def prepare_attempt(
     background = None
     policy = current_routing_policy() if not fast else None
     protocol = FAST_CONVERSATION_PROTOCOL_VERSION if fast else COPILOT_ROUTING_PROTOCOL_VERSION
-    if not fast and (policy is None or (agent and agent.get("model"))):
-        raise HTTPException(status_code=403, detail={"code": "copilot_routing_unavailable"})
     if row.get("scope") != (FAST_CONVERSATION_SCOPE if fast else "main") or not use_pg() or not durable_turns.enabled():
         raise HTTPException(status_code=403, detail={"code": "copilot_routing_capability_required"})
     if fast and (tier or reason):
@@ -283,6 +281,8 @@ def prepare_attempt(
         and getattr(session.surface, "value", session.surface) == "api"
     ):
         background = copilot_background_runs.worker_binding(session_id)
+    if not fast and background is None and (policy is None or (agent and agent.get("model"))):
+        raise HTTPException(status_code=403, detail={"code": "copilot_routing_unavailable"})
     if background is not None and (tier or reason):
         raise HTTPException(status_code=400, detail={"code": "background_fixed_policy"})
     if (
@@ -407,7 +407,7 @@ def prepare_attempt(
         if locked_session is None or locked_session.agent_id != current.agent_id:
             raise HTTPException(status_code=403, detail={"code": "copilot_routing_agent_changed"})
         if background is not None:
-            selected = copilot_background_runs.WORKER_POLICY
+            selected = copilot_background_runs.worker_model_policy(background["limits"])
         elif fast:
             selected = FAST_CONVERSATION_MODEL_POLICY
         else:

@@ -834,6 +834,9 @@ class ArtifactPresenceRoster(_Out):
     visibility: Literal["unset", "visible", "hidden"]
     count: int = 0
     people: list[ArtifactPresencePerson] = []
+    head_version: int | None = Field(
+        default=None, description="The newest version the caller may read now, so the viewer can say one was published."
+    )
 
 
 class ArtifactLiveCursorsChoice(_Out):

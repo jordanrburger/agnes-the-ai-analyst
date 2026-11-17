@@ -8,8 +8,14 @@ from src.artifacts.errors import ArtifactError
 from tests.db_pg.test_artifact_import_pg import (  # noqa: F401
     _artifacts_env,
     _auth,
+    _export,
+    _home,
+    _import_now,
+    _knowledge,
     _one,
     _pg,
+    _ref,
+    _rewrite,
     _service,
     fake_store,
 )
@@ -348,6 +354,194 @@ def test_imported_parts_are_kept_only_when_they_compile_to_the_imported_page(
     assert composed._imported_build(blobs, page["html_sha256"], page["title"]) is not None
     tampered = {**blobs, "design": b'{"bundle":null,"css":"body{color:red}","system":null}'}
     assert composed._imported_build(tampered, page["html_sha256"], page["title"]) is None
+
+
+GOOGLE_FONT = "https://fonts.googleapis.com/css2?family=Inter&display=swap"
+
+
+def _bundled_parts() -> dict:
+    import json
+
+    import app.api.design_systems as ds_api
+
+    bundle = json.loads((ds_api.EXAMPLE_DESIGN_SYSTEMS_DIR / "tech-docs.json").read_text())["bundle"]
+    bundle = json.loads(json.dumps(bundle, sort_keys=True))
+    return {**PARTS, "design": {"bundle": bundle, "css": PARTS["design"]["css"]}}
+
+
+def test_an_import_keeps_composed_parts_whose_bundle_lists_an_external_font(
+    state_backend, seeded_app_both, monkeypatch, store
+):
+    import json
+
+    from src.artifacts.composed_publish import ComposedArtifacts, part_key
+
+    _pg(state_backend)
+    _switch(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    made = c.post("/api/artifacts", json={"title": "Plan", "parts": _bundled_parts()}, headers=tok)
+    assert made.status_code == 201, made.text
+    aid = made.json()["id"]
+    blobs = {
+        (f"data-{row['name']}" if row["role"] == "data" else row["role"]): store.objects[part_key(aid, row["sha256"])]
+        for row in _sql_rows(aid)
+    }
+    design = json.loads(blobs["design"].decode("utf-8"))
+    design["bundle"]["fonts"].append({"href": GOOGLE_FONT})
+    legacy = {**blobs, "design": json.dumps(design).encode("utf-8")}
+    page = _service().repo.get_version(aid, 1)
+    composed = ComposedArtifacts(_service())
+    assert composed._imported_build(blobs, page["html_sha256"], page["title"]) is not None
+
+    built = composed._imported_build(legacy, page["html_sha256"], page["title"])
+
+    assert built is not None
+    assert "fonts.googleapis.com" not in built.html
+
+
+def test_complete_parts_whose_bundle_lists_an_external_font_publish_a_new_version(
+    state_backend, seeded_app_both, monkeypatch
+):
+    import copy
+
+    _pg(state_backend)
+    _switch(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    parts = _bundled_parts()
+    made = c.post("/api/artifacts", json={"title": "Plan", "parts": parts}, headers=tok)
+    assert made.status_code == 201, made.text
+    aid = made.json()["id"]
+    resent = copy.deepcopy(parts)
+    resent["design"]["bundle"]["fonts"].append({"href": GOOGLE_FONT})
+    resent["content"] = parts["content"].replace("six weeks", "seven weeks")
+
+    r = c.post(f"/api/artifacts/{aid}/versions", json={"base_version": 1, "parts": resent}, headers=tok)
+
+    assert r.status_code == 201, r.text
+    page = _page(aid, 2)
+    assert "seven weeks" in page and "fonts.googleapis.com" not in page
+    assert page.count('href="/_static/fonts/fonts.css"') == 1
+
+
+def test_a_repeated_bundled_font_link_is_kept_so_the_page_and_its_import_do_not_change(
+    state_backend, seeded_app_both, monkeypatch, store
+):
+    import hashlib
+    import json
+
+    from src.artifacts import composed as model
+    from src.artifacts.composed_publish import ComposedArtifacts, part_key
+
+    _pg(state_backend)
+    _switch(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    parts = _bundled_parts()
+    parts["design"]["bundle"]["fonts"] = [{"href": "/_static/fonts/fonts.css"}] * 2
+    made = c.post("/api/artifacts", json={"title": "Plan", "parts": parts}, headers=tok)
+    assert made.status_code == 201, made.text
+    aid = made.json()["id"]
+    assert _page(aid, 1).count('href="/_static/fonts/fonts.css"') == 2
+    blobs = {
+        (f"data-{row['name']}" if row["role"] == "data" else row["role"]): store.objects[part_key(aid, row["sha256"])]
+        for row in _sql_rows(aid)
+    }
+    page = _service().repo.get_version(aid, 1)
+    composed = ComposedArtifacts(_service())
+    assert composed._imported_build(blobs, page["html_sha256"], page["title"]) is not None
+
+    design = json.loads(blobs["design"].decode("utf-8"))
+    design["bundle"]["fonts"] = [{"href": "/_static/fonts/fonts.css"}] * 3
+    stored = model.Parts(
+        design=design,
+        behaviour=blobs["behaviour"].decode("utf-8"),
+        content=blobs["content"].decode("utf-8"),
+        data={label[len("data-") :]: json.loads(raw) for label, raw in blobs.items() if label.startswith("data-")},
+    )
+    resolved = model.resolve_design(design, _service().design_systems, _service().store)
+    legacy_sha = hashlib.sha256(model.compile_html(stored, page["title"], resolved).encode("utf-8")).hexdigest()
+    legacy = {**blobs, "design": json.dumps(design).encode("utf-8")}
+
+    assert composed._imported_build(legacy, legacy_sha, page["title"]) is not None
+
+
+UNSORTED_BUNDLE = {
+    "tokens": {"color": {"$type": "color", "text": {"$value": "#111111"}, "accent": {"$value": "#0055ff"}}},
+    "roles": {},
+    "guidance": "# G",
+}
+
+
+def _unsorted(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    _switch(monkeypatch)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    parts = {**PARTS, "design": {"bundle": UNSORTED_BUNDLE}}
+    made = c.post("/api/artifacts", json={"title": "Plan", "parts": parts}, headers=tok)
+    assert made.status_code == 201, made.text
+    return c, tok, made.json()["id"]
+
+
+def test_a_page_published_from_an_unsorted_bundle_is_what_its_stored_parts_compile_to(
+    state_backend, seeded_app_both, monkeypatch, store
+):
+    from src.artifacts.composed_publish import ComposedArtifacts
+
+    _, _, aid = _unsorted(state_backend, seeded_app_both, monkeypatch)
+    composed = ComposedArtifacts(_service())
+    loaded = composed.load(aid, 1)
+    page = _service().repo.get_version(aid, 1)
+
+    rebuilt = composed.build(loaded.parts, page["title"])
+    assert rebuilt.manifest["output_sha256"] == loaded.manifest["output_sha256"] == page["html_sha256"]
+
+
+def test_an_export_of_a_page_from_an_unsorted_bundle_imports_with_its_parts(
+    state_backend, seeded_app_both, monkeypatch, store
+):
+    from src.artifacts.composed_publish import ComposedArtifacts
+
+    c, tok, aid = _unsorted(state_backend, seeded_app_both, monkeypatch)
+    new = _import_now(c, tok, _export(c, tok, aid))
+
+    assert ComposedArtifacts(_service()).is_composed(new, 1)
+    assert c.get(f"/api/artifacts/imports/{new}", headers=tok).json()["report"]["parts_not_kept"] == []
+
+
+def test_an_import_that_drops_composed_parts_lists_the_version_in_the_report(
+    state_backend, seeded_app_both, monkeypatch, store
+):
+    from src.artifacts.composed_publish import ComposedArtifacts
+
+    c, tok, aid = _env(state_backend, seeded_app_both, monkeypatch)
+    _knowledge(monkeypatch)
+    design = b'{"bundle":null,"css":"body{color:red}","system":null}'
+
+    def tamper(files, manifest):
+        ref = _home(manifest)[0]["files"]["parts"]["design"]
+        files[ref["path"]] = design
+        ref.update(_ref(ref["path"], design))
+
+    new = _import_now(c, tok, _rewrite(_export(c, tok, aid), tamper))
+
+    assert not ComposedArtifacts(_service()).is_composed(new, 1)
+    report = c.get(f"/api/artifacts/imports/{new}", headers=tok).json()["report"]
+    assert report["parts_not_kept"] == [{"version": 1, "original": 1}]
+
+
+def test_an_import_without_parts_storage_lists_every_composed_version_in_the_report(
+    state_backend, seeded_app_both, monkeypatch, store
+):
+    c, tok, aid = _env(state_backend, seeded_app_both, monkeypatch)
+    _knowledge(monkeypatch)
+    archive = _export(c, tok, aid)
+    monkeypatch.setattr("src.artifacts.composed_publish.optional_repo", lambda: None)
+
+    new = _import_now(c, tok, archive)
+
+    report = c.get(f"/api/artifacts/imports/{new}", headers=tok).json()["report"]
+    assert report["parts_not_kept"] == [{"version": 1, "original": 1}]
+    assert _one("SELECT count(*) FROM artifact_version_parts WHERE artifact_id = :a", a=new) == 0
 
 
 def _sql_rows(aid: str) -> list[dict]:

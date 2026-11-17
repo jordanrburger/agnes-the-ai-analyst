@@ -3,6 +3,7 @@ import { useRouteContext } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { AccessExtras } from '../artifact-detail/AccessExtras'
+import { ShareRequests } from '../artifact-detail/ShareRequests'
 import { KEYS, artifactDetailApi } from '../artifact-detail/api'
 import { SettingsSheet } from '../artifact-viewer/settings/SettingsSheet'
 import { ShareDialog } from '../share-dialog/ShareDialog'
@@ -70,6 +71,14 @@ export function ArtifactPanels({
           editPeople: true,
         }}
         extraDirty={extraDirty}
+        lead={
+          canManage
+            ? (controls) => (
+                <ShareRequests client={detailClient} artifactId={artifactId} controls={controls} />
+              )
+            : undefined
+        }
+        findPeople={detailClient.searchPeople}
         onClose={closeShare}
         onDeclinesSeen={() => undefined}
         onSaved={() => void refresh()}
@@ -81,14 +90,6 @@ export function ArtifactPanels({
             publicLinks={bootstrap.artifacts?.public_links !== false}
             people={people}
             onDirtyChange={setExtraDirty}
-            onCommentSettings={
-              canManage
-                ? () => {
-                    setExtraDirty(false)
-                    onOpen({ kind: 'settings', target: 'pd-comments' })
-                  }
-                : undefined
-            }
           />
         )}
       />

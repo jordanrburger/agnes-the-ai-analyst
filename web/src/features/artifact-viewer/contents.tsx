@@ -1,5 +1,5 @@
-import { FileTextIcon, LayersIcon, StickyNoteIcon } from '@keboola/design/icons'
 import { Button } from '@keboola/design'
+import { FileTextIcon, FolderIcon, StickyNoteIcon } from '@keboola/design/icons'
 import { useQuery } from '@tanstack/react-query'
 import { useRouter } from '@tanstack/react-router'
 import { lazy, Suspense, useState, type ReactNode } from 'react'
@@ -90,7 +90,7 @@ function hrefFor(node: MapNode): string {
 }
 
 function iconFor(kind: MapNode['kind']) {
-  if (kind === 'space') return <LayersIcon aria-hidden size={14} />
+  if (kind === 'space') return <FolderIcon aria-hidden size={14} />
   if (kind === 'page') return <StickyNoteIcon aria-hidden size={14} />
   return <FileTextIcon aria-hidden size={14} />
 }

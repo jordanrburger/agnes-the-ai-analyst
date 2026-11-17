@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import type { ApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
 import {
+  AppLink,
   ArtifactFrame,
   AskAgnesButton,
   copyText,
@@ -15,7 +16,6 @@ import {
   type ViewerPageProps,
   type ViewerPanel,
 } from '../../patterns'
-import { AppLink } from '../../patterns/AppLink'
 import { IconButton } from '../../patterns/IconButton'
 import { toast } from '../../patterns/toast'
 import { embedSrc } from './embed'
@@ -28,6 +28,9 @@ import { baseline, readSeen, whatChanged, writeSeen, type Seen } from '../artifa
 import { WatchChannelDialog } from '../artifacts-filters/WatchChannelDialog'
 import { ShareDialog } from '../share-dialog/ShareDialog'
 import { AccessExtras } from '../artifact-detail/AccessExtras'
+import { ShareRequests } from '../artifact-detail/ShareRequests'
+import { useRecordOpen } from '../artifact-detail/recentlyOpened'
+import { TransferDialog } from '../ownership-transfer/TransferDialog'
 import { viewerApi, VIEWER_KEYS, type ArtifactView, type VersionRow } from './api'
 import { NoticeSlot, bannerItems } from './banners'
 import { CommentComposer, CommentsBody, useComments } from './CommentsPanel'
@@ -47,7 +50,13 @@ import {
   viewerGuestsEnabled,
   viewerMenu,
 } from './bar'
-import { ConfirmDialog, TextDialog, type ConfirmKind, type ViewerDialog } from './dialogs'
+import {
+  ConfirmDialog,
+  PassageLinkDialog,
+  TextDialog,
+  type ConfirmKind,
+  type ViewerDialog,
+} from './dialogs'
 import { editorApi, KEYS as EDITOR_KEYS } from '../artifact-editor/api'
 import { changedPages, draftKey } from '../artifact-editor/pages'
 import { artifactDetailApi, KEYS as DETAIL_KEYS } from '../artifact-detail/api'
@@ -59,6 +68,7 @@ import { humanError } from '../../api/errorMessages'
 import {
   arrivalVersion,
   documentHash,
+  passageLink,
   sectionHash,
   hasArrival,
   readArrival,
@@ -178,6 +188,10 @@ function sheetTarget(hash: string): string | null {
   return (SHEET_TARGETS as readonly string[]).includes(key) ? key : null
 }
 
+function shareTarget(hash: string): boolean {
+  return hashKey(hash) === 'access-requests'
+}
+
 export interface ArtifactViewerState {
   page: Omit<ViewerPageProps<ArtifactView>, 'loading' | 'notFound' | 'failed'>
   overlays: ReactNode
@@ -292,6 +306,9 @@ export function useArtifactViewer(
   const head = data?.head_version ?? null
   const arrival = useRef(readArrival(window.location))
   const [campaign] = useState(() => utmTags(window.location.search))
+  const [screen] = useState(
+    () => new URLSearchParams(window.location.search).get('refresh') === 'auto',
+  )
   const pendingPick = useRef<number | null>(null)
   const [arriving, setArriving] = useState(() => arrival.current.version !== null)
   const [picked, setPicked] = useState<number | null>(null)
@@ -303,6 +320,9 @@ export function useArtifactViewer(
   const current = shownHead ?? head
   const published =
     picked === null && head !== null && current !== null && head > current ? head : null
+  useEffect(() => {
+    if (screen && published !== null) setShownHead(published)
+  }, [screen, published])
   const pick = (n: number | null) => {
     if (n === null || n === head) {
       setPicked(null)
@@ -376,11 +396,13 @@ export function useArtifactViewer(
   const [changesShut, setChangesShut] = useState(false)
   const [dialog, setDialog] = useState<ViewerDialog>(null)
   const [sharing, setSharing] = useState(false)
+  const [shareAsked, setShareAsked] = useState(() => shareTarget(window.location.hash))
   const [shareExtraDirty, setShareExtraDirty] = useState(false)
   const [shareGuestDraft, setShareGuestDraft] = useState(false)
   const [guestsOpen, setGuestsOpen] = useState(false)
   const detailClient = useMemo(() => artifactDetailApi(api), [api])
   const [watching, setWatching] = useState(() => hashKey(window.location.hash) === 'pd-watch')
+  const [offering, setOffering] = useState(false)
   const [comparing, setComparing] = useState<{ from: number; to: number } | null>(null)
   const closeCompare = useCallback(() => setComparing(null), [])
   const closeSheet = () => {
@@ -410,6 +432,7 @@ export function useArtifactViewer(
       if (next) setSettings(next)
       const tab = panelFor(window.location.hash)
       if (tab) setPanel(tab)
+      if (shareTarget(window.location.hash)) setShareAsked(true)
       const section =
         next || tab || shellHash(hashKey(window.location.hash))
           ? ''
@@ -427,6 +450,14 @@ export function useArtifactViewer(
       if (!trashed) setSharing(true)
     }
   }, [viewer, settings, trashed])
+  useEffect(() => {
+    if (!viewer || !shareAsked) return
+    setShareAsked(false)
+    if (at(viewer.level, 'owner') && !trashed) setSharing(true)
+  }, [viewer, shareAsked, trashed])
+  const recentOn = bootstrap.switches?.artifact_recently_opened === true
+  const recentlyOpenedOn = useCallback(() => recentOn, [recentOn])
+  useRecordOpen(id, id, artifact.isSuccess && !trashed, detailClient.opened, recentlyOpenedOn)
 
   useEffect(() => {
     if (!data) return
@@ -734,9 +765,22 @@ export function useArtifactViewer(
   )
   mayComment.current = comments.query.data?.may_comment
   const canComment = comments.query.data?.may_comment === true && !trashed
+  const passageTarget =
+    !trashed &&
+    !presenting &&
+    !comparing &&
+    !hides.has('copy_link') &&
+    !(spaceContext.data?.is_space && !onPage) &&
+    !!data?.url &&
+    (!onPage || !!shownPage)
+      ? { url: data?.url ?? null, version: onPage ? pageVersion : showing, page: shownPage }
+      : null
+  const passageRef = useRef(passageTarget)
+  passageRef.current = passageTarget
+  const canLink = passageTarget !== null
   useEffect(() => {
-    postToFrame({ type: 'pub-config', comment: canComment })
-  }, [canComment])
+    postToFrame({ type: 'pub-config', comment: canComment, link: canLink })
+  }, [canComment, canLink])
   const anchorsRef = useRef(anchors)
   anchorsRef.current = anchors
   useEffect(() => {
@@ -773,13 +817,19 @@ export function useArtifactViewer(
       if (!msg) return
       if (bridgeRef.current(msg)) return
       if (
-        (msg.type === 'pub-comment' || msg.type === 'pub-select') &&
+        (msg.type === 'pub-comment' ||
+          msg.type === 'pub-select' ||
+          msg.type === 'pub-passage-link') &&
         (msg.page ?? null) !== shownPageRef.current
       )
         return
       if (msg.type === 'pub-ready') {
         postToFrame({ type: 'pub-anchors', anchors: anchorsRef.current })
-        postToFrame({ type: 'pub-config', comment: mayComment.current === true })
+        postToFrame({
+          type: 'pub-config',
+          comment: mayComment.current === true,
+          link: passageRef.current !== null,
+        })
         if (pendingReveal.current) {
           const tid = pendingReveal.current
           pendingReveal.current = null
@@ -794,6 +844,13 @@ export function useArtifactViewer(
           suffix: typeof msg.suffix === 'string' ? msg.suffix.slice(0, 64) : '',
         })
         setPanel('comments')
+      } else if (msg.type === 'pub-passage-link') {
+        const target = passageRef.current
+        const url = target && passageLink(target.url, target.version, target.page, msg.fragment)
+        if (!url) return
+        void copyText(url, { copied: 'Link copied', failed: null }).then((ok) => {
+          if (!ok) setDialog({ kind: 'passage-link', url })
+        })
       } else if (msg.type === 'pub-anchored' && Array.isArray(msg.tids)) {
         anchored.current = new Set(msg.tids.filter((x): x is string => typeof x === 'string'))
         const waiting = revealOnAnchor.current
@@ -859,11 +916,19 @@ export function useArtifactViewer(
     onPage && viewedPage ? viewedPage.id : null,
     enabled && !!data && !trashed && !comparing && !!data.url && presenceVersion !== null,
   )
+  const watchedHead = useRef<number | null>(null)
+  useEffect(() => {
+    const next = presence.head
+    if (next === null || next === watchedHead.current) return
+    watchedHead.current = next
+    if (head === null || next === head) return
+    void queryClient.invalidateQueries({ queryKey: VIEWER_KEYS.artifact(id) })
+    void queryClient.invalidateQueries({ queryKey: VIEWER_KEYS.versions(id) })
+  }, [presence.head, head, id, queryClient])
   const presentingRef = useRef(presenting)
   presentingRef.current = presenting
   const bridgeSeen = useRef(false)
-  const shownFrame = `${showing ?? ''}:${onPage && viewedPage ? `${viewedPage.id}:${pageVersion ?? ''}` : ''}`
-  const [designFallback, setDesignFallback] = useState<string | null>(null)
+  const [designFallback, setDesignFallback] = useState(false)
   const pendingPresent = useRef<{ req: string; gen: number; timer: number } | null>(null)
   const stopTimer = useRef<number | null>(null)
   const [stopStuck, setStopStuck] = useState(false)
@@ -1055,9 +1120,11 @@ export function useArtifactViewer(
     if (node !== frameRef.current) return
     frameGen.current += 1
     bridgeSeen.current = false
+    setDesignFallback(false)
     clearPending()
     if (presentingRef.current) setPresenting(false)
     sendToFrame(node, { type: 'pub-nav-ready' })
+    if (screen) sendToFrame(node, { type: 'pub-data-screen' })
     liveRef.current?.frameLoaded()
   }
   const bridgeRef = useRef<(msg: Record<string, unknown> & { type: string }) => boolean>(
@@ -1065,12 +1132,8 @@ export function useArtifactViewer(
   )
   bridgeRef.current = (msg) => {
     switch (msg.type) {
-      case 'pub-design-fallback':
-        setDesignFallback(shownFrame)
-        return true
       case 'pub-bridge':
         bridgeSeen.current = true
-        if (msg.design === true) setDesignFallback(shownFrame)
         if (autoPresent.current && head !== null) {
           const slide = autoPresent.current.slide
           autoPresent.current = null
@@ -1081,6 +1144,9 @@ export function useArtifactViewer(
       case 'pub-data-progress':
       case 'pub-data-disconnected':
         liveRef.current?.hint(msg.type)
+        return true
+      case 'pub-design-fallback':
+        setDesignFallback(true)
         return true
       case 'pub-present-state':
         onPresentState(msg)
@@ -1113,19 +1179,6 @@ export function useArtifactViewer(
   }, [opensFullPage])
   const offerDecision = useOfferDecision(api, id)
   const outage = data !== undefined ? unreachable(artifact.error) : null
-  const designItems: NoteItem[] =
-    data && designFallback === shownFrame
-      ? [
-          {
-            id: 'design-fallback',
-            tone: 'neutral',
-            title: 'Shown in a default look',
-            detail: at(viewer?.level, 'contribute')
-              ? 'This document’s design system isn’t available here. Import or create it, then publish the document again with it.'
-              : 'The author’s styling isn’t available here, so it may look different from what the author made.',
-          },
-        ]
-      : []
   const restartItems: NoteItem[] = outage
     ? [
         {
@@ -1296,6 +1349,7 @@ export function useArtifactViewer(
             reader={!at(a.viewer?.level, 'manage')}
             publicLinks={bootstrap.artifacts?.public_links !== false}
             instanceName={bootstrap.instance.name}
+            designFallback={designFallback}
             data={
               <DataMark
                 state={live.state}
@@ -1418,6 +1472,14 @@ export function useArtifactViewer(
               }
           : undefined,
         settings: () => setSettings(at(a.viewer?.level, 'manage') ? 'pd-sheet' : 'pd-details'),
+        offer:
+          bootstrap.user.id && a.owner_user_id === bootstrap.user.id
+            ? {
+                open: () => setOffering(true),
+                review: () => setSettings('pd-transfer'),
+                waiting: a.ownership_transfer?.status === 'pending',
+              }
+            : undefined,
         space: spacesOn
           ? { isSpace: !!spaceContext.data?.is_space, open: () => setSettings('pd-space') }
           : undefined,
@@ -1482,7 +1544,6 @@ export function useArtifactViewer(
                 ? () => setSettings('lifecycle')
                 : undefined,
             }),
-            ...designItems,
             ...liveItems(live.state, liveActions),
             ...stopItems,
             ...cursorItems(presence),
@@ -1648,6 +1709,9 @@ export function useArtifactViewer(
           onConfirm={() => act.mutate({ kind: dialog.action, ...confirmCalls[dialog.action] })}
         />
       )}
+      {dialog?.kind === 'passage-link' && (
+        <PassageLinkDialog url={dialog.url} onClose={() => setDialog(null)} />
+      )}
       {dialog?.kind === 'rename' && (
         <TextDialog
           title="Rename artifact"
@@ -1696,6 +1760,22 @@ export function useArtifactViewer(
             editPeople: true,
           }}
           extraDirty={shareExtraDirty}
+          findPeople={detailClient.searchPeople}
+          owner={
+            data.viewer?.owner_name
+              ? {
+                  name: data.viewer.owner_name,
+                  you: !!bootstrap.user.id && data.owner_user_id === bootstrap.user.id,
+                }
+              : undefined
+          }
+          lead={
+            at(data.viewer?.level, 'manage')
+              ? (controls) => (
+                  <ShareRequests client={detailClient} artifactId={id} controls={controls} />
+                )
+              : undefined
+          }
           draftNote={shareGuestDraft ? 'Guest invitation not sent yet.' : undefined}
           onClose={() => {
             setShareExtraDirty(false)
@@ -1714,16 +1794,6 @@ export function useArtifactViewer(
               onDirtyChange={setShareExtraDirty}
               guests={viewerGuestsEnabled(spaceContext.data, data.viewer?.level, trashed)}
               onGuestDraftChange={setShareGuestDraft}
-              onCommentSettings={
-                at(data.viewer?.level, 'manage')
-                  ? () => {
-                      setShareExtraDirty(false)
-                      setShareGuestDraft(false)
-                      setSharing(false)
-                      setSettings('pd-comments')
-                    }
-                  : undefined
-              }
             />
           )}
         />
@@ -1790,6 +1860,17 @@ export function useArtifactViewer(
         />
       )}
 
+      {offering && (
+        <TransferDialog
+          api={api}
+          artifactId={id}
+          ownerId={data.owner_user_id}
+          open
+          onClose={() => setOffering(false)}
+          facts={{ brand: bootstrap.instance.name }}
+        />
+      )}
+
       {watching && (
         <WatchChannelDialog
           open
@@ -1814,6 +1895,28 @@ function unreachable(error: unknown): 'restarting' | 'offline' | null {
   if (error instanceof TypeError && /fetch|network|load failed/i.test(error.message))
     return 'offline'
   return error instanceof ApiError && [502, 503, 504].includes(error.status) ? 'restarting' : null
+}
+
+export function ViewerUnavailable({ back = true }: { back?: boolean }) {
+  return (
+    <StateView
+      size="page"
+      state="not_found"
+      title="This artifact isn’t available to you"
+      message="It may have been deleted, or you may not have access. Ask the person who shared it with you."
+      action={
+        !back ? undefined : standalone() ? (
+          <Button variant="secondary" onClick={() => window.location.assign(backHref())}>
+            Back to Artifacts
+          </Button>
+        ) : (
+          <Button asChild variant="secondary">
+            <AppLink href={backHref()}>Back to Artifacts</AppLink>
+          </Button>
+        )
+      }
+    />
+  )
 }
 
 export function ViewerFailed() {

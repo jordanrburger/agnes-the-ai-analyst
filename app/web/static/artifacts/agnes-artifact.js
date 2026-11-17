@@ -732,7 +732,7 @@
           cache = {};
           announce();
         }, function () { /* a transient failure keeps the last state on screen */ });
-      }, pollSeconds * 1000);
+      }, Math.min(pollSeconds, 86400) * 1000);
     },
 
     /* The one query entry, for a document that wants a description or a row
@@ -887,10 +887,40 @@
       });
     }
 
+    var screenTimer = null;
+    var screenTick = function () {
+      screenTimer = null;
+      if (disconnected) { return; }
+      if (document.hidden) { screenSoon(); return; }
+      loadManifest().then(function () {
+        cache = {};
+        announce();
+        autoRefresh();
+        screenSoon();
+      }, screenSoon);
+    };
+    var screenSoon = function () {
+      if (screenTimer || disconnected) { return; }
+      screenTimer = window.setTimeout(screenTick, Math.min(manifest ? minInterval() : 60, 86400) * 1000);
+    };
+    var manifestSettled = false;
+    var screenWhenLoaded = function () {
+      if (manifest || manifestSettled) { screenSoon(); } else { screenAsked = true; }
+    };
+    if (typeof document.addEventListener === "function") {
+      document.addEventListener("agnes:data-screen", screenWhenLoaded);
+    }
+    var screenAsked = script.getAttribute("data-screen") === "1";
+
     loadManifest().then(function () {
+      manifestSettled = true;
       announce();
       document.dispatchEvent(new CustomEvent("agnes:data", { detail: Agnes.freshness() }));
       autoRefresh();
-    }, function () { /* no data is not a reason to break the document */ });
+      if (screenAsked) { screenSoon(); }
+    }, function () {
+      manifestSettled = true;
+      if (screenAsked) { screenSoon(); }
+    });
   }
 })();

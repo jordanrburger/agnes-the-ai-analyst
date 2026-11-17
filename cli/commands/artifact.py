@@ -2982,6 +2982,14 @@ def _print_import_report(status: dict) -> None:
         typer.echo(f"  {len(links)} link(s) in the content point at other instances and were not linked")
     for name in report.get("missing_static_assets") or []:
         typer.echo(_safe(f"  missing on this instance: /_static/{name}"))
+    not_kept = report.get("parts_not_kept") or []
+    if not_kept:
+        total = report.get("parts_not_kept_total", len(not_kept))
+        typer.echo(f"  {total} version(s) kept as a page without their composed parts:")
+    for item in not_kept:
+        typer.echo(_safe(f"    v{item.get('version')} (was v{item.get('original')})"))
+    if report.get("parts_not_kept_more"):
+        typer.echo(f"    and {report['parts_not_kept_more']} more not listed")
     for note in report.get("notes") or []:
         typer.echo(_safe(f"  note: {note}"))
     if report.get("provenance"):

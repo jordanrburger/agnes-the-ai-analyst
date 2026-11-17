@@ -149,6 +149,7 @@ REPORT_LISTS: dict[str, int] = {
     "omissions": MAX_REPORT_ITEMS,
     "source_instance_links": MAX_REPORT_ITEMS,
     "missing_static_assets": MAX_REPORT_ITEMS,
+    "parts_not_kept": MAX_REPORT_ITEMS,
 }
 
 
@@ -1353,6 +1354,13 @@ class _Replay:
                     detached.setdefault((kind, system_ref), []).append(new)
             if version.files.queries is not None and not row.get("queries_key"):
                 unresolved.append({"version": new, "original": version.number, "queries": self.query_names(version)})
+        with_parts = {
+            self.vmap[version.number]: version.number for version in manifest.home_revisions() if version.files.parts
+        }
+        kept = self.composed_numbers(list(with_parts))
+        parts_not_kept = [
+            {"version": new, "original": original} for new, original in sorted(with_parts.items()) if new not in kept
+        ]
         links: list[str] = []
         missing_static: list[str] = []
         refs = [r for v in manifest.revisions for r in (v.files.html, v.files.source)]
@@ -1393,11 +1401,18 @@ class _Replay:
             "omissions": omissions,
             "source_instance_links": links,
             "missing_static_assets": missing_static,
+            "parts_not_kept": parts_not_kept,
             "source": {"base_url": manifest.source.base_url, "artifact_id": manifest.source.artifact_id},
             "notes": self.notes(),
             "provenance": PROVENANCE_NOTE,
         }
         return fit_report(scrub(report))
+
+    def composed_numbers(self, numbers: list[int]) -> set[int]:
+        from src.artifacts.composed_publish import optional_repo
+
+        repo = optional_repo()
+        return repo.composed_versions(self.artifact_id, numbers) if repo is not None and numbers else set()
 
     def query_names(self, version: transfer.RevisionEntry) -> list[str]:
         try:

@@ -1,5 +1,5 @@
 import { Button, Checkbox } from '@keboola/design'
-import { LayersIcon } from '@keboola/design/icons'
+import { FolderIcon } from '@keboola/design/icons'
 import { useInfiniteQuery } from '@tanstack/react-query'
 import { useEffect, useState, type ReactNode } from 'react'
 import { DialogShell, KindTile, ListSearch, StateView } from '../../patterns'
@@ -221,7 +221,7 @@ export function AddArtifactsDialog({
         >
           <span className="space-picker__name">
             <KindTile kind="page" size={24}>
-              {item.isSpace ? <LayersIcon aria-hidden size={13} /> : undefined}
+              {item.isSpace ? <FolderIcon aria-hidden size={13} /> : undefined}
             </KindTile>
             <span className="space-picker__text">
               <span className="space-picker__title">{item.title || 'Untitled artifact'}</span>

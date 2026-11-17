@@ -7,8 +7,8 @@ import sqlalchemy as sa
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-_PREV = "0572_client_identity_hints"
-_THIS = "0573_artifact_open_as"
+_PREV = "0574_resolve_stale_review_holds"
+_THIS = "0575_artifact_open_as"
 
 
 def _cfg(db_url: str):
@@ -36,7 +36,7 @@ def _insert_artifact(conn, open_as: str | None = None) -> None:
     )
 
 
-def test_upgrade_downgrade_0573(pg_engine):
+def test_upgrade_downgrade_0575(pg_engine):
     from alembic import command
 
     cfg = _cfg(str(pg_engine.url))

@@ -1,6 +1,6 @@
 ---
 name: artifact-publisher
-description: Publish HTML/Markdown documents to Agnes Artifacts — a self-contained document service with a stable reader-host link, versions, Reader/Commenter/Editor roles, sharing with groups or named people, public links, comments, HTML/Markdown Pages with their own reader links, published Spaces with authored or generated index homepages, atomic curation, explicit agent content editing grants and design systems. Use when the user wants to share a document, report, diagram or dashboard as a link, publish a new version, change who can open it, or apply a design system — including when the artifact should contain a chart, dashboard, map, 3D visual, data table, network diagram, or formula. Also use to change text, a sentence, a number, a name or a link label in an existing artifact without touching its look.
+description: Publish HTML/Markdown documents to Agnes Artifacts — a self-contained document service with a stable reader-host link, versions, Reader/Commenter/Editor roles, sharing with groups or named people, public links, comments, HTML/Markdown Pages with their own reader links, published Spaces with authored or generated index homepages, atomic curation, explicit agent content editing grants and design systems. Use when the user asks for a dashboard or report (an artifact, not a hosted data app, unless they ask for an app), or wants to share a document, report, diagram or dashboard as a link, publish a new version, change who can open it, or apply a design system — including when the artifact should contain a chart, dashboard, map, 3D visual, data table, network diagram, or formula. Also use to change text, a sentence, a number, a name or a link label in an existing artifact without touching its look.
 ---
 
 # Agnes Artifacts
@@ -15,6 +15,16 @@ Content stays on the instance unless the owner makes a public link.
 The feature is off by default. If every call answers `501
 requires_postgres_backend`, or the tools report Artifacts as unavailable,
 tell the user Artifacts is not turned on for this instance; do not retry.
+
+## Artifact or data app?
+
+A dashboard or a report is an artifact by default, with live data queries
+(skill `artifact-live-data`) when the numbers must stay current. A hosted data
+app runs its own container and costs many times more. Build a data app only
+when the person asks for an app, or the need is something an artifact cannot
+do: its own code or backend, a multi-step workflow, writing its own stored
+records, or input that must be saved. When unsure, build the artifact, and
+mention that an app is possible only if one clearly fits.
 
 ## Edit an existing artifact (change words or numbers)
 
@@ -278,9 +288,14 @@ Policy blocks every external host:
   upload images, video and audio as artifact assets and use their
   `agnes-asset:` markers instead (`references/knowledge-spaces.md`); the
   CSP allows that artifact's own asset path.
-- Fonts: prefer the bundled families —
-  `<link rel="stylesheet" href="/_static/fonts/fonts.css">` gives Archivo, Crimson Pro, DM Sans, IBM Plex Mono, IBM Plex Sans, Inter, JetBrains Mono, Lato, Lora, Manrope, Merriweather, Montserrat, Nunito, Open Sans, Playfair Display, Poppins, Raleway, Roboto, Source Sans 3, Source Serif 4 and Work Sans. External font stylesheets (Google
-  Fonts) do not load.
+- Fonts are local. `<link rel="stylesheet" href="/_static/fonts/fonts.css">`
+  loads the families Agnes bundles, served from the reader host: Archivo, Crimson Pro, IBM Plex Mono, IBM Plex Sans, Inter, JetBrains Mono, Manrope, Nunito and Source Serif 4 on
+  every instance, plus DM Sans, Lato, Lora, Merriweather, Montserrat, Open Sans, Playfair Display, Poppins, Raleway, Roboto, Source Sans 3 and Work Sans where the instance has the browser editor on.
+  Use them by their family name, for example `font-family: 'Inter', sans-serif`.
+  Any other font goes in as a `data:` URI `@font-face`. External font
+  stylesheets (Google Fonts or any other host) never load: the reader blocks
+  them so a reader's IP address is not sent to a third party, and a design
+  system that lists one is refused.
 - No `fetch()` to other hosts, no storage (`localStorage`, cookies), no
   workers, no forms that submit to a server (a form only calls `Agnes.respond`, see *Feedback form*), no iframes of your own
   (to embed a video, a design or a Google file use the link marker below).
