@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0572_client_identity_hints"
+    "0572_client_identity_hints",
+    "0573_evidence_kept_reason"
   ],
-  "stamp": "0573_account_merges"
+  "stamp": "0574_account_merges"
 }

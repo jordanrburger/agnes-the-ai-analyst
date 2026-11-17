@@ -39,7 +39,7 @@ from app.auth.agent_surface_parity import (
     require_person_credential_for_agents,
     require_session_or_person_credential,
 )
-from app.auth.dependencies import _get_db, get_current_user, require_human_credential
+from app.auth.dependencies import _get_db, get_current_user, require_human_credential, require_session_token
 from app.chat.tool_runtime import RUN_REVIEWS, RUNTIMES
 from src.agent_chat_setup.check_before import CHECK_BEFORE, check_before_of, with_check_before
 from src.agent_chat_setup.switch import require_enabled
@@ -318,7 +318,14 @@ def is_critical(values: dict[str, Any], current: dict[str, Any]) -> bool:
     if policy is None:
         return False
     held = current["action_policy"]
+    if any(tool_id not in policy for tool_id in held):
+        return True
     return any(tool_id not in held or held[tool_id] != rules for tool_id, rules in policy.items())
+
+
+def _require_session_if_critical(request: Request | None, user: dict[str, Any], critical: bool) -> None:
+    if critical and request is not None:
+        require_session_token(request, user)
 
 
 def _owner(owner_id: str) -> dict[str, Any]:
@@ -1098,7 +1105,11 @@ def undo_settings_change(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
     """Undo an applied settings change from the owner's browser, or with `agent_surface_parity` on from their own full-surface personal token (`agnes agent settings-change undo`): the changed fields return to their values before it. `409 changed_since` when one of them was changed again afterwards, `409 change_not_applied` for a change that is pending, declined or already undone, `409 change_not_undoable` for a copy, a template or a delete."""
-    return _undo(change_id, str(user["id"]), Ctx(owner=_owner(str(user["id"])), conn=conn, request=request))
+
+    def reach(restore: dict[str, Any], current: dict[str, Any]) -> None:
+        _require_session_if_critical(request, user, is_critical(restore, current))
+
+    return _undo(change_id, str(user["id"]), Ctx(owner=_owner(str(user["id"])), conn=conn, request=request), reach)
 
 
 @router.post("/{change_id}/undo-in-chat", response_model=AgentSettingsChangeOut)
@@ -1151,6 +1162,8 @@ def _confirm_locked(row: dict[str, Any], user_id: str, ctx: Ctx) -> dict:
     current = current_settings(agent, user_id)
     if not _unchanged_since(row, current, row["before"]):
         raise _err(409, "changed_since")
+    critical = bool(row["critical"]) or is_critical(row["patch"].get("values", {}), current)
+    _require_session_if_critical(ctx.request, ctx.owner, critical)
     repo = agent_settings_changes_repo()
     claimed = repo.transition(change_id, "pending", "applying", user_id)
     if claimed is None:

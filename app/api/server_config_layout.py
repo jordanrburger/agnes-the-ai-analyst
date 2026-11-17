@@ -4737,6 +4737,16 @@ FIELDS: dict[str, _Field] = {
         "and is offered to the metric's owner as a suggested change. Off by default.",
         "control": "toggle",
     },
+    "features.memory_keep_quoted_evidence": {
+        "label": "Keep evidence a re-read misses but the conversation still says",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "When a conversation is re-read and the new read misses a lesson, its evidence stays if the quote is "
+        "still in the conversation word for word, so an applied item is not proposed for retirement over a missed "
+        "read. Off by default.",
+        "control": "toggle",
+    },
     "features.memory_group_scoped_knowledge": {
         "label": "Let groups keep their own knowledge",
         "area": "knowledge",
@@ -5765,6 +5775,24 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Send a specific model to a different region when the main region does "
         "not offer it, for example an older Claude model.",
+    },
+    "features.vertex_request_labels": {
+        "label": "Vertex billing labels",
+        "area": "ai",
+        "group": "AI provider",
+        "tier": "advanced",
+        "help": "Tag Vertex AI calls with this instance's name and the kind of work, so Google's billing "
+        "export shows each instance's spend. Chat models on Vertex's OpenAI-compatible endpoint are not "
+        "tagged. Off: calls go out without labels.",
+        "control": "toggle",
+    },
+    "ai.vertex.request_labels": {
+        "label": "Extra billing labels",
+        "area": "ai",
+        "group": "AI provider",
+        "tier": "advanced",
+        "help": "Your own fixed labels added to Vertex calls while Vertex billing labels is on, such as a "
+        "cost centre. Setting agnes_instance here replaces the instance's name.",
     },
     "ai.tiers": {
         "label": "Model tiers",
@@ -7979,6 +8007,31 @@ FIELDS: dict[str, _Field] = {
         "task, and let reviewers merge two waiting proposals of one domain.",
         "control": "toggle",
     },
+    "corporate_memory_v2.question_domain_coverage": {
+        "label": "Confident domain: wording covered",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "How much of a domain's wording an open question must cover before its suggested domain reaches the "
+        "domain's curators without an admin confirming it. Between 0.5 and 1.0.",
+    },
+    "corporate_memory_v2.question_domain_margin": {
+        "label": "Confident domain: lead over the next",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "How many times the next domain's score the best domain must reach for a confident suggestion. "
+        "Between 1.0 and 10.0.",
+    },
+    "corporate_memory_v2.question_routing": {
+        "label": "Ask the person most likely to know",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Ask each open question's metric owner, a person who taught on its topic, its domain's curators or an "
+        "admin, in their inbox, with Answer, Not me and Dismiss. Three asks a week at most per person.",
+        "control": "toggle",
+    },
     "corporate_memory_v2.curator_routing": {
         "label": "Route open questions and source gaps to curators",
         "area": "knowledge",
@@ -8057,6 +8110,15 @@ FIELDS: dict[str, _Field] = {
         "stops passing opens a proposal to update the item. 0 re-checks only when one is requested. Between 0 and "
         "365.",
     },
+    "corporate_memory_v2.keep_quoted_min_chars": {
+        "label": "Shortest quote that keeps evidence",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "unit": "characters",
+        "help": "When a re-read misses a lesson, its evidence stays only if the quote is still in the conversation "
+        "and at least this long, so a short reply such as \"yes\" never keeps evidence. Between 1 and 500.",
+    },
     "corporate_memory_v2.stale_after_days": {
         "label": "Propose retiring unused items after",
         "area": "knowledge",
@@ -8121,6 +8183,10 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     (
         ("agents.agent_run_cancel_lock_timeout_ms", "agents.agent_run_cancel_teardown_deadline_seconds"),
         {"key": "features.agent_run_cancel", "values": [True]},
+    ),
+    (
+        ("corporate_memory_v2.keep_quoted_min_chars",),
+        {"key": "features.memory_keep_quoted_evidence", "values": [True]},
     ),
     (
         ("corporate_memory_v2.min_distinct_users", "corporate_memory_v2.auto_audience_hints"),

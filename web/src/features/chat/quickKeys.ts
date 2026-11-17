@@ -33,18 +33,26 @@ export const quickKey = (event: QuickKeyEvent): QuickKey | null => {
   return digit === null ? null : { kind: 'digit', digit }
 }
 
+export type ApprovalKey = ApprovalChoice | 'change'
+
 export const approvalChoice = (
   key: QuickKey | null,
   sessionAllowed = false,
-): ApprovalChoice | null => {
+  changeable = false,
+): ApprovalKey | null => {
   if (key === null) return null
   if (key.kind === 'escape') return 'deny'
   if (key.kind !== 'digit') return null
-  const choices: readonly ApprovalChoice[] = sessionAllowed
-    ? ['allow', 'allow_session', 'deny']
-    : ['allow', 'deny']
+  const choices: readonly ApprovalKey[] = [
+    'allow',
+    ...(sessionAllowed ? (['allow_session'] as const) : []),
+    'deny',
+    ...(changeable ? (['change'] as const) : []),
+  ]
   return choices[key.digit - 1] ?? null
 }
+
+export const changeDigit = (sessionAllowed: boolean) => (sessionAllowed ? 4 : 3)
 
 export type PlanChoice = 'start' | 'change' | 'cancel'
 

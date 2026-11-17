@@ -11,7 +11,7 @@ from app.auth.agent_surface_parity import (
     require_human_credential_to_raise,
     require_person_credential_to_read_own,
 )
-from app.auth.dependencies import _get_db, require_session_or_user_pat
+from app.auth.dependencies import _get_db, require_session_or_user_pat, require_session_token
 from app.auth.human_witnessed import deny_non_human
 from src.audit_helpers import log_safe
 from src.repositories import user_preferences_repo
@@ -196,6 +196,13 @@ def _usable_agent(agent_id: str, user: dict, conn: duckdb.DuckDBPyConnection) ->
     return _load_agent(agent_id, user, conn, require_owner=False)
 
 
+def _require_session_to_raise(request: Request, user: dict, before: str, after: str) -> None:
+    from app.chat.approval_level import raises
+
+    if raises(before, after):
+        require_session_token(request, user)
+
+
 def _agent_level(user_id: str, agent_id: str) -> AgentApprovalLevel:
     repo = user_preferences_repo()
     return AgentApprovalLevel(
@@ -219,6 +226,7 @@ def set_approval_level(
     """Choose your default approval level. Only you, signed in, can change it: never an agent or a token. With `agent_surface_parity` on, also with your own full-surface personal token (`agnes agent approval-level set`); never with the CLI login token, a Claude connector or an agent run."""
     _require_approval_levels()
     deny_non_human(user, request, what="Your approval level")
+    _require_session_to_raise(request, user, user_preferences_repo().get_approval_level(str(user["id"])), body.level)
     level = user_preferences_repo().set_approval_level(str(user["id"]), body.level)
     log_safe(
         user_id=user["id"],
@@ -253,7 +261,10 @@ def set_agent_approval_level(
     _require_approval_levels()
     deny_non_human(user, request, what="Your approval level")
     _usable_agent(agent_id, user, conn)
-    level = user_preferences_repo().set_agent_approval_level(str(user["id"]), agent_id, body.level)
+    repo = user_preferences_repo()
+    after = body.level if body.level is not None else repo.get_approval_level(str(user["id"]))
+    _require_session_to_raise(request, user, repo.effective_approval_level(str(user["id"]), agent_id), after)
+    level = repo.set_agent_approval_level(str(user["id"]), agent_id, body.level)
     log_safe(
         user_id=user["id"],
         action="user.approval_level.agent_update",

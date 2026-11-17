@@ -114,7 +114,13 @@ def test_critical_change_waits_for_the_owner_even_in_their_turn(settings_world):
     proposed = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"action_policy": {"tool-send": {}}}})
     assert proposed.status_code == 201, proposed.text
     assert proposed.json()["status"] == "pending" and proposed.json()["critical"] is True
-    declined = world.client.post(f"{PATH}/{proposed.json()['id']}/decline", headers=_auth(world.owner))
+    from src.repositories import agent_action_policy_repo
+
+    agent_action_policy_repo().replace(world.agent_id, {"tool-send": {}}, "owner1")
+    cleared = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"action_policy": {"tool-send": None}}})
+    assert cleared.status_code == 201, cleared.text
+    assert cleared.json()["status"] == "pending" and cleared.json()["critical"] is True
+    declined = world.client.post(f"{PATH}/{cleared.json()['id']}/decline", headers=_auth(world.owner))
     assert declined.status_code == 200 and declined.json()["status"] == "declined"
 
 
@@ -344,6 +350,21 @@ def test_the_owner_reviews_proposals_from_a_terminal_but_only_a_full_token_confi
     assert world.client.post(f"{PATH}/{second['id']}/decline", headers=stack).json()["status"] == "declined"
     assert world.client.post(f"{PATH}/{first['id']}/confirm", headers=full).json()["status"] == "applied"
     assert _agent(world)["system_prompt"] == "Chase late invoices."
+    from src.repositories import agents_repo
+
+    agents_repo().update(world.agent_id, token_budget_monthly=500_000)
+    raised = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"token_budget_monthly": 900_000}})
+    assert raised.status_code == 201, raised.text
+    raised = raised.json()
+    assert raised["status"] == "pending" and raised["critical"] is True, raised
+    refused = world.client.post(f"{PATH}/{raised['id']}/confirm", headers=full)
+    assert refused.status_code == 403 and refused.json()["detail"]["code"] == "interactive_session_required"
+    assert world.client.post(f"{PATH}/{raised['id']}/confirm", headers=_auth(world.owner)).status_code == 200
+    lowered = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"token_budget_monthly": 100_000}}).json()
+    assert lowered["status"] == "applied"
+    widening_undo = world.client.post(f"{PATH}/{lowered['id']}/undo", headers=full)
+    assert widening_undo.status_code == 403, widening_undo.text
+    assert world.client.post(f"{PATH}/{first['id']}/undo", headers=full).json()["status"] == "undone"
 
 
 def test_without_the_parity_switch_a_personal_token_cannot_confirm(settings_world):
