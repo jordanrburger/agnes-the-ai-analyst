@@ -502,3 +502,25 @@
     transform: none;
   }
 }
+
+.row-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+}
+
+.row-actions > *,
+.row-actions__slot {
+  flex: none;
+}
+
+.row-actions__slot {
+  width: 32px;
+  height: 32px;
+}
+
+.row-actions button[aria-pressed] {
+  width: 32px;
+  min-width: 32px;
+}

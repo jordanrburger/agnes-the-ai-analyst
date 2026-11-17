@@ -349,6 +349,7 @@ function TitleLine({
   lead,
   wrap = false,
   showFlags = true,
+  status,
 }: {
   row: ArtifactRowData
   ctx: RowContext
@@ -356,6 +357,7 @@ function TitleLine({
   lead?: ReactNode
   wrap?: boolean
   showFlags?: boolean
+  status?: ReactNode
 }) {
   const flags = showFlags ? rowFlags(row, ctx.me, undefined, ctx.unpublished) : []
   const inApp = row.is_space && ctx.spaceHref && ctx.onOpenSpace ? ctx.spaceHref(row.id) : null
@@ -398,6 +400,7 @@ function TitleLine({
         {opens && <span className="tw:sr-only"> (opens in a new tab)</span>}
       </a>
 
+      {status && <span className="tw:flex tw:shrink-0 tw:items-center">{status}</span>}
       {flags.length > 0 && (
         <span className="tw:flex tw:h-5 tw:min-w-0 tw:flex-wrap tw:items-center tw:gap-x-2 tw:gap-y-2 tw:overflow-hidden">
           <span aria-hidden className="tw:h-5 tw:w-0" />
@@ -535,7 +538,12 @@ function NameCell({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
     Boolean(row.is_space ? spaceFacts(row) : seen(ctx, 'spaces') && inSpaces(row))
   const text = (
     <>
-      <TitleLine row={row} ctx={ctx} showFlags={seen(ctx, 'marks')} />
+      <TitleLine
+        row={row}
+        ctx={ctx}
+        showFlags={seen(ctx, 'marks')}
+        status={ctx.look && !row.is_space && seen(ctx, 'status') ? cardStatus(row) : undefined}
+      />
       <ChipLine
         row={row}
         groups={groups}
@@ -742,8 +750,12 @@ export function WatchButton({ row, ctx }: { row: ArtifactRowData; ctx: RowContex
   )
 }
 
+function lookable(row: ArtifactRowData): boolean {
+  return !row.app && !row.is_space && canPreview(row)
+}
+
 export function QuickLookButton({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
-  if (!ctx.onQuickLook || row.app || row.is_space || !canPreview(row)) return null
+  if (!ctx.onQuickLook || !lookable(row)) return null
   const open = ctx.onQuickLook
   return (
     <Tooltip tooltip="Quick look (Space bar)" triggerAsChild>
@@ -1003,17 +1015,24 @@ export function columns(
       id: 'actions',
       header: <span className="tw:sr-only">Actions</span>,
       cell: (row) => (
-        <span className="tw:flex tw:items-center tw:justify-end">
-          <QuickLookButton row={row} ctx={ctx} />
+        <span className="row-actions">
+          {ctx.onQuickLook &&
+            (lookable(row) ? (
+              <QuickLookButton row={row} ctx={ctx} />
+            ) : (
+              <span aria-hidden className="row-actions__slot" />
+            ))}
           <WatchButton row={row} ctx={ctx} />
           <RowMenu row={row} ctx={ctx} />
         </span>
       ),
-      col: { width: ctx.onQuickLook ? '116px' : '84px' },
+      col: { width: ctx.onQuickLook ? '128px' : '96px' },
     },
   ]
   const optional = new Set<string>(['status', 'made_by', 'access', 'created', 'opens', 'edited'])
-  const wanted = all.filter((c) => !optional.has(c.id) || seen(ctx, c.id as Property))
+  const wanted = all.filter(
+    (c) => !(ctx.look && c.id === 'status') && (!optional.has(c.id) || seen(ctx, c.id as Property)),
+  )
   return compact ? wanted.filter((c) => c.id !== 'access') : wanted
 }
 
