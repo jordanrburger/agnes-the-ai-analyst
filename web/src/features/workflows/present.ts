@@ -248,6 +248,12 @@ function describe(
       const input = isObj(body.input) ? body.input : {}
       if (call === 'agnes.query')
         return `Runs a read-only data query, ${approvalText(body.approval)}`
+      if (call === 'tool.read' || call === 'tool.write') {
+        const tool = str(input.tool)
+        const where = resolve(definition, input.connection)
+        const verb = call === 'tool.read' ? 'Reads with' : 'Changes something with'
+        return `${verb} tool ${tool} of connection ${where}, ${approvalText(body.approval)}`
+      }
       if (call === 'agnes.search_collection') {
         const query = clip(describeReferences(str(input.query), loops), 80)
         const top = typeof input.top_k === 'number' ? `, top ${input.top_k}` : ''
@@ -384,6 +390,11 @@ function details(
     if (call === 'agnes.query') {
       const sql = str(input.sql).trim()
       if (sql) out.push({ label: 'Query', text: sql, code: true })
+    } else if (call === 'tool.read' || call === 'tool.write') {
+      out.push({ label: 'Tool', text: str(input.tool) })
+      out.push({ label: 'Connection', text: resolve(definition, input.connection) })
+      if (isObj(input.arguments))
+        out.push({ label: 'Arguments', text: JSON.stringify(input.arguments, null, 2), code: true })
     } else if (call === 'agnes.search_collection') {
       const collection = resolve(definition, input.collection)
       const query = describeReferences(str(input.query), loops)

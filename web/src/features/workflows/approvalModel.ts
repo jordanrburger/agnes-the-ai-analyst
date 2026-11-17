@@ -8,6 +8,7 @@ const ACTION_LABELS: Record<string, string> = {
   'linear.create_comment': 'Comment in Linear',
   'phone.call': 'Phone call',
   'agent.start': 'Start an agent',
+  'tool.write': 'Use a connected tool',
 }
 
 export const LONG_TEXT = 80

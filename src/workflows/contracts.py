@@ -155,6 +155,18 @@ _QUERY_RESULT = {
     "required": ["columns", "rows", "row_count", "truncated", "sources"],
 }
 
+_TOOL_RESULT = {
+    "type": "object",
+    "properties": {
+        "data": {},
+        "text": {"type": "string"},
+    },
+}
+
+TOOL_READ = "tool.read"
+TOOL_WRITE = "tool.write"
+GENERIC_TOOLS = frozenset({TOOL_READ, TOOL_WRITE})
+
 _SEARCH_RESULT = {
     "type": "object",
     "properties": {
@@ -331,6 +343,38 @@ _CONTRACTS: tuple[ActionContract, ...] = (
         output_schema=_QUERY_RESULT,
         source_label="agnes_table",
         switch="workflow_data_reads",
+    ),
+    ActionContract(
+        name=TOOL_READ,
+        title="Connected tool: read with a tool the author picks",
+        provider="connection",
+        effect="read",
+        credential_source="owner_connection",
+        retry="safe",
+        destinations=(DestinationField("connection", ("connection",), allow_literal=False),),
+        inputs=(
+            InputField("connection", destination=True),
+            InputField("tool"),
+            InputField("arguments", required=False, schema="object"),
+        ),
+        output_schema=_TOOL_RESULT,
+        source_label="connection",
+    ),
+    ActionContract(
+        name=TOOL_WRITE,
+        title="Connected tool: change something with a tool the author picks",
+        provider="connection",
+        effect="write",
+        credential_source="owner_connection",
+        retry="once",
+        destinations=(DestinationField("connection", ("connection",), allow_literal=False),),
+        inputs=(
+            InputField("connection", destination=True),
+            InputField("tool"),
+            InputField("arguments", required=False, schema="object"),
+        ),
+        output_schema=_TOOL_RESULT,
+        audience_kind="connection",
     ),
     ActionContract(
         name="agnes.search_collection",

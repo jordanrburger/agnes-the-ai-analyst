@@ -182,10 +182,56 @@ releases refuse to activate or dispatch it.
 | `agnes.query` | read | safe | none: the tables it reads are pinned at activation; needs `workflow_data_reads` |
 | `agnes.search_collection` | read | safe | `collection`, a `collection` binding; needs `workflow_data_reads` |
 | `web.fetch` | read | safe | `domains[]`, `web_domain` bindings; needs `workflow_web_reads` |
+| `tool.read` | read | safe | `connection`, a `connection` binding; the `tool` is pinned at activation, see *Connected tools* |
+| `tool.write` | write | once | `connection`, a `connection` binding; needs an approval other than `none` |
 
 Retry classes: `safe` reads may be retried; `keyed` writes carry a key the
 service honours; `once` writes get at most one attempt, and a lost reply is an
 unknown outcome that a person or a reconciliation settles.
+
+### Connected tools (`tool.read`, `tool.write`)
+
+PRD slice W90, decisions D22 and D38. The author picks the tool a step needs from a connection, and the workflow
+calls it; the closed registry above stays for the named contracts, and these two are generic.
+
+```yaml
+- accounts:
+    call: tool.read
+    input: {connection: $bindings.crm, tool: list_accounts, arguments: {limit: 50}}
+    output_schema: {accounts: [{email: string, last_login: string}]}
+- ticket:
+    call: tool.write
+    input: {connection: $bindings.crm, tool: create_ticket, arguments: {title: "Review", body: "$accounts.output.accounts"}}
+    approval: person($bindings.it_lead)
+```
+
+- **The tool.** `tool` is a literal name of one tool of the bound connection; `arguments` is an object that may hold
+  references. The author declares the class: `tool.read` or `tool.write`.
+- **Read or write.** A tool is a read only when an admin marked it read-only in the connection's tool registry
+  (`mutating` false); `readOnlyHint` from the server is not trusted. `tool.read` on any other tool is red in readiness
+  (`tool_not_readable`) and refused at run time. A read also needs the tool to be an enabled passthrough tool granted to
+  the owner. `tool.write` needs the owner's mutating grant on the tool, as every connected write does.
+- **Pinned at activation.** Readiness pins each step's tool (`pins.tools`: the connection, the tool, a digest of its
+  input schema and whether it changes things). When the registry changes either, readiness is red (`tool_drift`) and
+  a run blocks before calling the tool (`tool_changed`) until the owner activates again.
+- **Input.** The rendered arguments are checked against the tool's input schema from the registry (64 KB at most);
+  a mismatch fails the attempt before anything is sent.
+- **Approvals.** `tool.write` needs `approval` other than `none`. The approval card shows the connection, the tool and
+  the exact arguments, and where each value comes from.
+- **Receipts and retries.** A read is retried safely. A write is sent once: the receipt is the reply's digest, an
+  error reply is rejected, and a timeout or dropped connection after sending is an unknown outcome that a person
+  settles ("carry on, it was sent" or "mark as not sent"); it is never retried by itself.
+- **Output.** Without `output_schema` the output is `{data, text}`, the tool's structured reply and its text (20,000
+  characters at most); pass it whole to an agent or a loop. With `output_schema` (shorthand, as for an agent step)
+  the output is the reply's structured data, checked against it at run time; a mismatch fails a read.
+- **Disclosure.** `connection` is both a source kind (data a `tool.read` returns) and a destination kind (what a
+  `tool.write` sends); every existing source may pair with it and it may pair with every destination, acknowledged by
+  the owner at activation.
+- **Authority.** For these two contracts the provider is the name of the `connection` binding, so connection pins,
+  consents and the mutating-grant check apply per step; the dispatch-time checks resolve the same step.
+- **Dedupe.** `dedupe_by` works on `tool.write` like on any write.
+- **Not built:** reading a connection's tools from an agent step (`tools:`); agent steps still use the named read
+  contracts.
 
 ### Data for agents
 
