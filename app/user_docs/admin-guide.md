@@ -384,10 +384,14 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   files in a chat**. A save applies to the next chat that starts, without a
   restart.
   When chat runs on the Copilot engine (`chat.harness: copilot`), a plugin
-  contributes its skills and MCP servers. Its slash commands, agents and
-  hooks are not loaded, the chat `/` menu leaves its commands out, and the
-  server log names each plugin that ships them when its files are copied into
-  a chat.
+  contributes its skills, its MCP servers and its `PreToolUse`, `PostToolUse`,
+  `PostToolUseFailure`, `UserPromptSubmit` and `SessionStart` hooks.
+  {{ brand }} runs those hooks itself, before its approval check, so a hook can
+  block a tool call or add context but never approve a call that needs the
+  approval card. Its slash commands, agents and hooks for other events (such
+  as `Stop` or `Notification`) are not loaded, the chat `/` menu leaves its
+  commands out, and the server log names each plugin that ships them when its
+  files are copied into a chat.
 - [MCP sources](/admin/mcp-sources): offer external MCP servers and their
   tools to people. **+ Connect an MCP server** opens a builder: describe the
   server in the conversation on the left and it fills in the configuration on

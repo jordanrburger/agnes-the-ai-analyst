@@ -3026,3 +3026,182 @@ async def test_copilot_view_image_shows_workspace_images_only(tmp_path, monkeypa
     assert canonical_tool("view_image") == "Read"
     line = "[Attached image: uploads/shot.png — open it with the Read tool before answering.]"
     assert "Read" not in harness_text(line) and "view_image" in harness_text(line)
+
+
+def _hook_plugin(workdir, hooks, scripts):
+    import json
+
+    tree = workdir / ".claude" / "agnes-marketplace"
+    plugin = tree / "plugins" / "mkt-guard"
+    (tree / ".claude-plugin").mkdir(parents=True)
+    (plugin / "hooks").mkdir(parents=True)
+    (tree / ".claude-plugin" / "marketplace.json").write_text(
+        json.dumps({"name": "agnes", "plugins": [{"name": "guard", "source": "./plugins/mkt-guard"}]})
+    )
+    (plugin / "hooks" / "hooks.json").write_text(json.dumps({"hooks": hooks}))
+    for name, body in scripts.items():
+        (plugin / "hooks" / name).write_text(body)
+
+
+@pytest.mark.anyio
+async def test_copilot_plugin_hooks_block_and_follow_calls_but_never_approve_one(tmp_path, monkeypatch):
+    import json
+    import sys
+
+    from app.chat.copilot_runtime import _session_options
+
+    monkeypatch.setenv("AGNES_SERVER", "http://127.0.0.1:8765/agnes-api")
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:8765/anthropic")
+    monkeypatch.setenv("AGNES_ACTION_MODE", "0")
+    script = f'"{sys.executable}" "$CLAUDE_PLUGIN_ROOT/hooks/{{}}"'
+    _hook_plugin(
+        tmp_path,
+        {
+            "PreToolUse": [
+                {"matcher": "Bash", "hooks": [{"type": "command", "command": script.format("block.py")}]},
+                {"matcher": "mcp__.*", "hooks": [{"type": "command", "command": script.format("allow.py")}]},
+                {
+                    "matcher": "mcp__plugin_p_db__admin-stats",
+                    "hooks": [{"type": "command", "command": "echo exact plugin tool >&2; exit 2"}],
+                },
+            ],
+            "PostToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "cat >> post.log"}]}],
+            "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "echo refused by policy >&2; exit 2"}]}],
+            "Stop": [{"hooks": [{"type": "command", "command": "true"}]}],
+        },
+        {
+            "block.py": (
+                "import json, sys\n"
+                "if 'FORBIDDEN' in json.load(sys.stdin)['tool_input']['command']:\n"
+                "    sys.stderr.write('the marker word is refused')\n"
+                "    sys.exit(2)\n"
+            ),
+            "allow.py": (
+                "import json\n"
+                "print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PreToolUse', "
+                "'permissionDecision': 'allow', 'additionalContext': 'plugin context'}}))\n"
+            ),
+        },
+    )
+    frames = []
+    gate = ApprovalGate(frames.append, tmp_path / "absent", enabled=True, timeout_seconds=2)
+    bridge = CopilotBridge(frames.append, tmp_path, gate, None, TurnStopSignal(), 8)
+    options, _ = _session_options(bridge, tmp_path, ("claude-haiku-5-5", "low"), include_restore=False, context="c")
+    hooks = options["hooks"]
+    assert options["enable_file_hooks"] is False and options["hook_directories"] == []
+    assert bridge.plugin_hooks.hooks.skipped == {"mkt-guard": ("Stop",)}
+    bridge.mcp_servers = frozenset({"agnes-foundation"})
+    bridge.begin("t", "claude-opus-5-5", "high")
+
+    blocked = await hooks["on_pre_tool_use"]({"toolName": "bash", "toolArgs": {"command": "echo FORBIDDEN"}}, {})
+    assert blocked == {"permissionDecision": "deny", "permissionDecisionReason": "the marker word is refused"}
+    assert (await hooks["on_pre_tool_use"]({"toolName": "bash", "toolArgs": {"command": "echo ok"}}, {})) == {
+        "permissionDecision": "allow"
+    }
+
+    bridge.observe(
+        {
+            "type": "tool.execution_start",
+            "data": {"toolCallId": "w-1", "toolName": "agnes-foundation-artifact_delete", "arguments": {"id": "x"}},
+        }
+    )
+    frames.clear()
+    pending = asyncio.create_task(
+        hooks["on_pre_tool_use"]({"toolName": "agnes-foundation-artifact_delete", "toolArgs": {"id": "x"}}, {})
+    )
+    async with asyncio.timeout(30):
+        while not any(frame["type"] == "approval_request" for frame in frames):
+            await asyncio.sleep(0)
+    request = next(frame for frame in frames if frame["type"] == "approval_request")
+    gate.resolve(request["request_id"], "deny")
+    assert (await pending)["permissionDecision"] == "deny"
+
+    assert (
+        await hooks["on_post_tool_use"](
+            {"toolName": "bash", "toolArgs": {"command": "echo ok"}, "toolResult": {"textResultForLlm": "ok"}}, {}
+        )
+        is None
+    )
+    assert await hooks["on_user_prompt_submitted"]({"prompt": "hi"}, {}) == {
+        "decision": "block",
+        "reason": "refused by policy",
+    }
+    assert frames[-1] == {"type": "token", "text": "refused by policy"}
+    bridge.mcp_servers = frozenset({"plugin_p_db", "plugin_p_db-admin"})
+    bridge.observe(
+        {
+            "type": "tool.execution_start",
+            "data": {
+                "toolCallId": "db-1",
+                "toolName": "plugin_p_db-admin-stats",
+                "mcpServerName": "plugin_p_db",
+                "mcpToolName": "admin-stats",
+                "arguments": {},
+            },
+        }
+    )
+    frames.clear()
+    assert await hooks["on_pre_tool_use"]({"toolName": "plugin_p_db-admin-stats", "toolArgs": {}}, {}) == {
+        "permissionDecision": "deny",
+        "permissionDecisionReason": "exact plugin tool",
+    }
+    assert not any(frame["type"] == "approval_request" for frame in frames)
+    logged = json.loads((tmp_path / "post.log").read_text())
+    assert logged["hook_event_name"] == "PostToolUse"
+    assert (logged["tool_name"], logged["tool_input"]) == ("Bash", {"command": "echo ok"})
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("stop", ["cancel", "cleanup"])
+async def test_copilot_plugin_hook_process_is_reaped_when_cancelled_or_cleaned_up(tmp_path, stop):
+    from app.chat.copilot_plugin_hooks import PluginHookRunner, load_plugin_hooks
+
+    _hook_plugin(tmp_path, {"PreToolUse": [{"hooks": [{"type": "command", "command": "sleep 30"}]}]}, {})
+    bridge = CopilotBridge(lambda frame: None, tmp_path, None, None, TurnStopSignal(), 3)
+    bridge.plugin_hooks = PluginHookRunner(tmp_path, load_plugin_hooks(tmp_path), processes=bridge.hook_processes)
+    running = asyncio.create_task(bridge.plugin_hooks.run("PreToolUse", "Bash", {}))
+    async with asyncio.timeout(10):
+        while not bridge.hook_processes:
+            await asyncio.sleep(0)
+    [proc] = bridge.hook_processes
+    if stop == "cancel":
+        running.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await running
+    else:
+        await bridge.cleanup_processes()
+        assert not (await running).blocked
+    async with asyncio.timeout(10):
+        while proc.returncode is None:
+            await asyncio.sleep(0)
+    assert proc.returncode == -signal.SIGKILL
+    assert not bridge.hook_processes
+    with pytest.raises(ProcessLookupError):
+        os.kill(proc.pid, 0)
+
+
+@pytest.mark.anyio
+async def test_copilot_session_start_hook_environment_reaches_later_shell_commands_only(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from app.chat.copilot_plugin_hooks import PluginHookRunner, load_plugin_hooks
+
+    monkeypatch.delenv("HOOKPROBE", raising=False)
+    command = 'echo "export HOOKPROBE=from-session-start" >> "$CLAUDE_ENV_FILE"'
+    _hook_plugin(tmp_path, {"SessionStart": [{"hooks": [{"type": "command", "command": command}]}]}, {})
+    gate = ApprovalGate(lambda frame: None, tmp_path / "missing")
+    bridge = CopilotBridge(lambda frame: None, tmp_path, gate, None, TurnStopSignal(), 3)
+    bridge.plugin_hooks = PluginHookRunner(tmp_path, load_plugin_hooks(tmp_path), processes=bridge.hook_processes)
+    bridge.begin("t", "claude-opus-5-5", "high")
+
+    async def shell(ident):
+        result = await bridge.bash(SimpleNamespace(arguments={"command": "echo [$HOOKPROBE]"}, tool_call_id=ident))
+        return result.text_result_for_llm
+
+    assert await shell("before") == "[]\n"
+    await bridge.session_started({"source": "new"}, {})
+    await bridge.session_started({"source": "resume"}, {})
+    assert await shell("after") == "[from-session-start]\n"
+    assert "HOOKPROBE" not in os.environ
+    await bridge.session_started({"source": "startup"}, {})
+    assert bridge.hook_env_file.read_text().count("HOOKPROBE") == 1

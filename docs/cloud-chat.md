@@ -588,7 +588,7 @@ a line naming that root. Per kind:
 | skill | loaded, `/<name>` | `skill_directories` takes discovery-only roots with no filesystem grant; the skill runs through the same bash tool and approvals as every turn |
 | slash command | not loaded, not in the menu | the SDK has no Claude Code command format to load them from |
 | agent | not loaded | the session exposes no sub-agent tool to dispatch one with |
-| hook | not loaded | the SDK's hook format and events differ from `hooks/hooks.json`, and a plugin hook beside Agnes's own pre-tool policy callback is a policy change of its own |
+| hook | `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `UserPromptSubmit`, `SessionStart` run; other events are not loaded | Agnes runs them from its own SDK hook handlers, never through the SDK's file hooks (see *Plugin hooks on Copilot* below) |
 | MCP server | loaded, `plugin_<plugin>_<server>` | Agnes reads each shipped plugin's servers itself (below) and adds them to the session's `mcp_servers`, never through the SDK's `plugin_directories`, which would start them outside that list and the MCP gate |
 
 **Plugin MCP servers on Copilot.** When a session opens,
@@ -613,9 +613,58 @@ gate and `ApprovalGate.check` as on Claude Code: no plugin tool is on a
 read-only list, so each call asks first, and a server that is not in the
 session's configuration is still denied.
 
+**Plugin hooks on Copilot** (`app/chat/copilot_plugin_hooks.py`). The session
+keeps `enable_file_hooks: false` and `hook_directories: []`, so the SDK never
+runs a plugin's hooks on its own. Agnes reads each plugin's `hooks/hooks.json`
+plus what its `plugin.json` `hooks` names (a hooks file or folder, an inline
+hooks object, or a list mixing both, in the listed order) in the
+marketplace manifest's order, which is the resolver's order the Claude harness
+installs in, and runs the matching commands itself from its SDK hook handlers:
+
+| Claude Code event | Copilot hook it runs from | Effect on Copilot |
+|---|---|---|
+| `PreToolUse` | `on_pre_tool_use` | exit 2, `permissionDecision: deny`, legacy `decision: block` or `continue: false` refuses the call with the hook's message; `additionalContext` reaches the model; `allow` and `ask` are no opinion |
+| `PostToolUse` | `on_post_tool_use` | runs after the call; exit 2 stderr, `decision: block` reason and `additionalContext` reach the model |
+| `PostToolUseFailure` | `on_post_tool_use_failure` | as `PostToolUse`, for a failed call |
+| `UserPromptSubmit` | `on_user_prompt_submitted` | exit 2 or `decision: block` refuses the message, no model turn runs and the hook's message is the answer; plain stdout or `additionalContext` is added as context |
+| `SessionStart` | `on_session_start` | plain stdout or `additionalContext` is added as context; the matcher sees `startup` or `resume`; what the hook appends to `$CLAUDE_ENV_FILE` is sourced before every later bash command of the session |
+
+Every other event (`Stop`, `SubagentStop`, `Notification`, `PreCompact`,
+`SessionEnd`, …) and every hook whose `type` is not `command` is skipped and
+named in the server warning. Input JSON, matchers and exit codes follow Claude
+Code: the hook gets `session_id`, `cwd`, `hook_event_name`,
+`permission_mode` and the event's fields on stdin, with tool names translated to
+the Claude names hooks match on (`bash` is `Bash`, an MCP tool is
+`mcp__<server>__<tool>`); a matcher of letters, digits, `_` and `|` is an exact
+list, anything else a regular expression; matching hooks run in parallel,
+identical commands once. Each command runs with `bash -c` in the workspace, as
+the session user, with `CLAUDE_PROJECT_DIR` and `CLAUDE_PLUGIN_ROOT` set; its
+`timeout` (seconds, default 600) kills its process group, and a timed-out or
+failing hook (exit code other than 0 and 2) has no effect. A hook still running
+when its turn is cancelled or the session's processes are cleaned up is killed
+the same way and reaped in the background.
+
+`CLAUDE_ENV_FILE` is set for `SessionStart` hooks only, as in Claude Code. It is
+`.agnes-runtime/copilot/hook-env.sh` in the workspace (directory `0700`),
+emptied when a new session starts and kept on resume. The bash tool sources it
+in front of each command it runs, after the approval gate has ruled on the
+command as written; the runner's own process, the gate and the other hooks
+never read it.
+
+Where the hooks sit relative to the approval gate: in `CopilotBridge.pre_tool`
+they run after Agnes's own refusals (stopped turn, unknown tool, action mode,
+tool budget) and, for an MCP tool, after the call is paired with its registered
+execution, so a hook matches the exact `mcp__<server>__<tool>` name, including
+a plugin server's; then the gate runs. A hook refusal ends the call without a card.
+Anything else falls through to the gate unchanged, so a hook `allow` never
+approves a call that the gate refuses or asks about, and a call needing approval
+still raises the card. `updatedInput` from a hook is ignored on Copilot: the
+card must show the call that runs. Action-mode sessions load no plugin hooks.
+
 When the server writes the tree for a Copilot chat it logs a warning for each
-plugin that ships one of the kinds that do not load, and the `chat.harness` hint in
-`/admin/server-config` says the same. The runner still warms up each skill's
+plugin that ships one of the kinds that do not load (for hooks, the events
+Copilot does not run), and the `chat.harness` hint in `/admin/server-config`
+says the same. The runner still warms up each skill's
 `requirements.txt` from the shipped manifest.
 
 Three notes on the flattened shape:

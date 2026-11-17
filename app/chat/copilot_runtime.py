@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import re
+import shlex
 import signal
 import sys
 import time
@@ -16,6 +17,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from app.chat.copilot_plugin_hooks import PluginHookRunner, load_plugin_hooks
 from app.chat.copilot_view_image import capabilities, harness_text
 from src.llm_pricing import resolve_price
 
@@ -467,6 +469,9 @@ class CopilotBridge:
         self.merge_group: Any = None
         self.follow_ups: list[dict] = []
         self.seen_user_messages: dict[str, tuple[int, int]] = {}
+        self.hook_processes: set[asyncio.subprocess.Process] = set()
+        self.plugin_hooks = PluginHookRunner(workdir, processes=self.hook_processes)
+        self.hook_env_file = workdir / ".agnes-runtime" / "copilot" / "hook-env.sh"
 
     def provider_config(self) -> dict:
         return _provider(self.wire)
@@ -699,7 +704,7 @@ class CopilotBridge:
         if self.gate is None:
             return {"permissionDecision": "deny", "permissionDecisionReason": "Approval gate is unavailable"}
         if name == "Bash":
-            return {"permissionDecision": "allow"}
+            return await self.pre_tool_hooks(name, args)
         tool_id = ""
         if (
             name.startswith("mcp__")
@@ -724,6 +729,9 @@ class CopilotBridge:
                     "permissionDecisionReason": "The tool call cannot be uniquely paired with its registered execution",
                 }
             self.claimed_calls.add(tool_id)
+        allowed = await self.pre_tool_hooks(name, args)
+        if allowed["permissionDecision"] == "deny":
+            return allowed
         result = await self.gate.check({"tool_name": name, "tool_input": args}, tool_id, {})
         verdict = result.get("hookSpecificOutput", {})
         if verdict.get("permissionDecision") == "deny":
@@ -733,7 +741,54 @@ class CopilotBridge:
             }
         if tool_id:
             self.approved_calls.add(tool_id)
-        return {"permissionDecision": "allow"}
+        return allowed
+
+    async def pre_tool_hooks(self, name: str, args: dict) -> dict[str, Any]:
+        hooked = await self.plugin_hooks.run("PreToolUse", name, self.hook_fields(tool_name=name, tool_input=args))
+        if hooked.blocked:
+            return {"permissionDecision": "deny", "permissionDecisionReason": hooked.reason}
+        allowed: dict[str, Any] = {"permissionDecision": "allow"}
+        if hooked.context:
+            allowed["additionalContext"] = hooked.context
+        return allowed
+
+    def hook_fields(self, **fields: Any) -> dict:
+        return {"session_id": self.native_session_id or "", **fields}
+
+    async def post_tool(self, data: dict, context: dict) -> dict | None:
+        name = canonical_tool(str(data.get("toolName", "")), servers=self.known_servers())
+        if name is None or self.cancelled:
+            return None
+        args = data.get("toolArgs") if isinstance(data.get("toolArgs"), dict) else {}
+        failed = "error" in data and "toolResult" not in data
+        event = "PostToolUseFailure" if failed else "PostToolUse"
+        outcome = data.get("error") if failed else data.get("toolResult")
+        fields = {"tool_name": name, "tool_input": args, ("error" if failed else "tool_response"): outcome}
+        hooked = await self.plugin_hooks.run(event, name, self.hook_fields(**fields))
+        return {"additionalContext": hooked.context} if hooked.context else None
+
+    async def prompt_submitted(self, data: dict, context: dict) -> dict | None:
+        hooked = await self.plugin_hooks.run(
+            "UserPromptSubmit", None, self.hook_fields(prompt=str(data.get("prompt", "")))
+        )
+        if hooked.blocked:
+            self.messages.append(hooked.reason)
+            self.emit({"type": "token", "text": hooked.reason})
+            return {"decision": "block", "reason": hooked.reason}
+        return {"additionalContext": hooked.context} if hooked.context else None
+
+    async def session_started(self, data: dict, context: dict) -> dict | None:
+        source = {"new": "startup"}.get(str(data.get("source")), str(data.get("source") or "startup"))
+        env: dict[str, str] = {}
+        try:
+            self.hook_env_file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            with self.hook_env_file.open("w" if source == "startup" else "a", encoding="utf-8"):
+                pass
+            env["CLAUDE_ENV_FILE"] = str(self.hook_env_file)
+        except OSError:
+            env = {}
+        hooked = await self.plugin_hooks.run("SessionStart", source, self.hook_fields(source=source), env)
+        return {"additionalContext": hooked.context} if hooked.context else None
 
     def permission_key(self, name: str, args: dict) -> str:
         return name + ":" + json.dumps(args, sort_keys=True, separators=(",", ":"))
@@ -1001,11 +1056,19 @@ class CopilotBridge:
         finally:
             self.processes.discard(proc)
 
+    def hook_env_prefix(self) -> str:
+        try:
+            if self.hook_env_file.is_file() and self.hook_env_file.stat().st_size:
+                return f". {shlex.quote(str(self.hook_env_file))}\n"
+        except OSError:
+            pass
+        return ""
+
     async def spawn_shell(self, command: str) -> asyncio.subprocess.Process:
         proc = await asyncio.create_subprocess_exec(
             "bash",
             "-c",
-            command,
+            self.hook_env_prefix() + command,
             cwd=self.workdir,
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
@@ -1048,6 +1111,7 @@ class CopilotBridge:
                 await asyncio.gather(*tuple(self.spawning), return_exceptions=True)
         for proc in tuple(self.process_groups.values()):
             await self.kill_process(proc)
+        await self.plugin_hooks.cleanup()
 
     async def stop(self, session: Any, cause: str) -> None:
         if not self.active or self.finalized or self.finished.is_set():
@@ -1448,6 +1512,9 @@ def _session_options(
     instructions, restored, skill_directories = context_files or _session_context_files(
         bridge, workdir, include_restore=include_restore
     )
+    bridge.plugin_hooks = PluginHookRunner(
+        workdir, None if action_mode else load_plugin_hooks(workdir), processes=bridge.hook_processes
+    )
     configured_servers = bridge.configured_servers()
     if action_mode:
         configured_servers = runner._action_mode_options(configured_servers)["mcp_servers"]
@@ -1549,7 +1616,15 @@ def _session_options(
         "provider": _provider(wire),
         "streaming": True,
         "on_event": bridge.observe,
-        "hooks": {"on_pre_tool_use": bridge.pre_tool},
+        "hooks": {"on_pre_tool_use": bridge.pre_tool}
+        if action_mode
+        else {
+            "on_pre_tool_use": bridge.pre_tool,
+            "on_post_tool_use": bridge.post_tool,
+            "on_post_tool_use_failure": bridge.post_tool,
+            "on_user_prompt_submitted": bridge.prompt_submitted,
+            "on_session_start": bridge.session_started,
+        },
         "on_permission_request": bridge.permission,
         "tools": [] if action_mode else [bash, ask, copilot_view_image.definition(bridge.view_image)],
         "available_tools": ["mcp:*"]
