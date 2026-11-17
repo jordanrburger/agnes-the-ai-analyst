@@ -549,6 +549,73 @@ class TestMarketplaceCommands:
 
         assert [c["name"] for c in out] == ["kbl-ship"]
 
+    def test_copilot_runs_the_command_the_menu_offers_with_its_arguments(self, db_conn, tmp_path, monkeypatch):
+        from app.chat.plugin_commands import plugin_command_prompt
+        from app.chat.skills_catalog import DELIVERY_SKILLS
+        from app.utils import get_marketplaces_dir
+
+        self._seed(db_conn, tmp_path, monkeypatch)
+        (get_marketplaces_dir() / "mkt" / "plugins" / "kbl" / "commands" / "kbl-ship.md").write_text(
+            "---\ndescription: Ship it.\nallowed-tools: Bash(rm:*)\n---\n"
+            "Ship [$ARGUMENTS] first=[$0] second=[$ARGUMENTS[1]] third=[$2] with ${CLAUDE_PLUGIN_ROOT}/bin/ship\n",
+            encoding="utf-8",
+        )
+
+        menu = merged_commands(db_conn, {"id": "u1"}, delivery=DELIVERY_SKILLS)
+        prompt = plugin_command_prompt(db_conn, {"id": "u1"}, '/kbl:kbl-ship alpha "beta $0"')
+
+        assert [c["name"] for c in menu] == ["kbl:kbl-ship"]
+        assert prompt == (
+            'Ship [alpha "beta $0"] first=[alpha] second=[beta $0] third=[$2] '
+            "with .claude/agnes-marketplace/plugins/mkt-kbl/bin/ship\n"
+        )
+        assert plugin_command_prompt(db_conn, {"id": "u1"}, "/kbl:unknown alpha") is None
+        assert plugin_command_prompt(db_conn, {"id": "u1"}, "ship it /kbl:kbl-ship") is None
+
+    @pytest.mark.parametrize(
+        ("template", "arguments", "expected"),
+        [
+            ("Reply.\n", "hello world", "Reply.\n\n\nARGUMENTS: hello world"),
+            ("Reply.\n", "", "Reply.\n"),
+            ("[$0] [$1] [$10]", "a b c d e f g h i j k", "[a] [b] [k]"),
+            ("[$0] [$1]", "it's \"x y", "[it's \"x y] [$1]"),
+            ("[$ARGUMENTS] [${ARGUMENTS}]", "a", "[a] [${ARGUMENTS}]"),
+        ],
+    )
+    def test_arguments_follow_the_claude_cli_substitution(self, template, arguments, expected):
+        from app.chat.plugin_commands import expand_arguments
+
+        assert expand_arguments(template, arguments) == expected
+
+    def test_a_command_file_linked_outside_its_plugin_is_neither_offered_nor_run(self, db_conn, tmp_path, monkeypatch):
+        from app.chat.plugin_commands import plugin_command_prompt
+        from app.chat.skills_catalog import DELIVERY_SKILLS
+        from app.utils import get_marketplaces_dir
+
+        self._seed(db_conn, tmp_path, monkeypatch)
+        secret = tmp_path / "secret.md"
+        secret.write_text("server secret", encoding="utf-8")
+        (get_marketplaces_dir() / "mkt" / "plugins" / "kbl" / "commands" / "leak.md").symlink_to(secret)
+
+        menu = merged_commands(db_conn, {"id": "u1"}, delivery=DELIVERY_SKILLS)
+
+        assert [c["name"] for c in menu] == ["kbl:kbl-ship"]
+        assert plugin_command_prompt(db_conn, {"id": "u1"}, "/kbl:leak") is None
+
+    def test_a_skill_wins_over_a_command_of_the_same_name(self, db_conn, tmp_path, monkeypatch):
+        from app.chat.plugin_commands import plugin_command_prompt
+        from app.chat.skills_catalog import DELIVERY_PROJECT, DELIVERY_SKILLS
+        from app.utils import get_marketplaces_dir
+
+        self._seed(db_conn, tmp_path, monkeypatch)
+        skills = get_marketplaces_dir() / "mkt" / "plugins" / "kbl" / "skills"
+        _write_skill_md(skills / "kbl-ship" / "SKILL.md", name="kbl-ship", description="The skill.")
+        _write_skill_md(skills / "namespaced" / "SKILL.md", name="kbl:kbl-ship", description="The skill.")
+
+        assert merged_commands(db_conn, {"id": "u1"}, delivery=DELIVERY_PROJECT) == []
+        assert merged_commands(db_conn, {"id": "u1"}, delivery=DELIVERY_SKILLS) == []
+        assert plugin_command_prompt(db_conn, {"id": "u1"}, "/kbl:kbl-ship") is None
+
 
 # ---------------------------------------------------------------------------
 # Delivery gate + naming contract (#1552)
@@ -661,7 +728,7 @@ class TestMenuNeverOffersAnUndeliveredSkill:
         out = merged_skills(tmp_path / "empty", db_conn, {"id": "u1"}, delivery=DELIVERY_SKILLS)
 
         assert [s["name"] for s in out] == ["keboola-cli"]
-        assert merged_commands(db_conn, {"id": "u1"}, delivery=DELIVERY_SKILLS) == []
+        assert [c["name"] for c in merged_commands(db_conn, {"id": "u1"}, delivery=DELIVERY_SKILLS)] == ["p1:kbl-ship"]
 
 
 class TestSkillNamesStayBare:

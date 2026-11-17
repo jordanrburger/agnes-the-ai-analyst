@@ -5774,10 +5774,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Chat engine inside Docker sandboxes: claude-code or copilot. Copilot requires Postgres, "
                 "the copilot_conversations rollout switch and its durable-turn, agent-job "
                 "and cancellation prerequisites. Changing the engine needs a restart. On copilot a marketplace "
-                "plugin contributes its skills, its MCP servers and its PreToolUse, PostToolUse, "
+                "plugin contributes its skills, its slash commands, its MCP servers and its PreToolUse, PostToolUse, "
                 "PostToolUseFailure, UserPromptSubmit and SessionStart hooks, which Agnes runs before its "
-                "approval gate, so a hook can block a call but never approve one. Its slash commands, agents "
-                "and hooks for other events are not loaded, and the server log names each plugin that ships them."
+                "approval gate, so a hook can block a call but never approve one. Its agents and hooks for "
+                "other events are not loaded, and the server log names each plugin that ships them."
             ),
         },
         "copilot": {
@@ -5910,7 +5910,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "their chat session, so the composer's /<skill-name> menu entries "
                 "actually resolve. Turning it OFF removes marketplace skills from "
                 "that menu too — the menu never offers what nothing delivers. "
-                "With chat.harness copilot plugin skills, MCP servers and the hooks Copilot can run are delivered. "
+                "With chat.harness copilot plugin skills, slash commands, MCP servers and the hooks Copilot can run are delivered. "
                 "Resolved from the same overlay-only source as chat.enabled."
             ),
         },

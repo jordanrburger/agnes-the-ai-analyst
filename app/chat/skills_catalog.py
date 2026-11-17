@@ -312,22 +312,37 @@ def list_marketplace_commands(
     which omits the whole source.
     """
     out: list[dict] = []
-    for plugin in resolve_user_marketplace(conn, user):
+    for entry in marketplace_command_winners(resolve_user_marketplace(conn, user), delivery=delivery):
+        try:
+            fm = parse_frontmatter(entry["command_md"].read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            logger.warning("chat skills: unreadable marketplace command %s", entry["command_md"], exc_info=True)
+            continue
+        description = (fm.get("description") or "").strip() or None
+        out.append({"name": entry["name"], "description": description, "source": "marketplace"})
+    return out
+
+
+def marketplace_command_winners(plugins: list[dict], *, delivery: str = DELIVERY_PLUGIN) -> list[dict]:
+    from src.marketplace_filter import escapes_base, is_unserved_path
+
+    skills = {entry["name"] for entry in marketplace_skill_winners(plugins, delivery=delivery)}
+    winners: dict[str, dict] = {}
+    for plugin in plugins:
         namespace = plugin.get("manifest_name") or plugin.get("original_name") or ""
         for plugin_dir in _plugin_dirs(plugin):
             if plugin_dir is None or not plugin_dir.is_dir():
                 continue
+            bases = [plugin_dir.resolve()]
             for md in plugin_command_files(plugin_dir):
-                try:
-                    fm = parse_frontmatter(md.read_text(encoding="utf-8", errors="replace"))
-                except OSError:
-                    logger.warning("chat skills: unreadable marketplace command %s", md, exc_info=True)
+                if is_unserved_path(md.relative_to(plugin_dir).parts) or escapes_base(md, bases):
                     continue
-                local = md.stem
-                name = f"{namespace}:{local}" if (delivery == DELIVERY_PLUGIN and namespace) else local
-                description = (fm.get("description") or "").strip() or None
-                out.append({"name": name, "description": description, "source": "marketplace"})
-    return out
+                name = f"{namespace}:{md.stem}" if (delivery != DELIVERY_PROJECT and namespace) else md.stem
+                if name in skills:
+                    continue
+                winners.pop(name, None)
+                winners[name] = {"name": name, "plugin": plugin, "command_md": md}
+    return list(winners.values())
 
 
 def merged_commands(
@@ -347,7 +362,7 @@ def merged_commands(
     A failure to list degrades to an empty list with a warning, matching
     ``merged_skills``: a broken marketplace must not empty the whole menu.
     """
-    if delivery in (DELIVERY_NONE, DELIVERY_SKILLS):
+    if delivery == DELIVERY_NONE:
         return []
     try:
         commands = list_marketplace_commands(conn, user, delivery=delivery)
