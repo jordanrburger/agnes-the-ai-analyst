@@ -233,7 +233,10 @@ class PayloadFactory:
         target_bytes, records = self._sizes[signal].draw(self._rng)
         session = self._session_for(user)
         if signal == "logs":
-            entries = [self._log_entry(user, session) for _ in range(records)]
+            entries = []
+            for _ in range(records):
+                session = self._session_for(user)
+                entries.append(self._log_entry(user, session))
             body = self._sized(entries, target_bytes, self._logs_message)
         else:
             entries = self._span_entries(user, session, records)
@@ -660,9 +663,26 @@ class Tally:
             count for status, count in self.statuses.items() if status.isdigit() and int(status) in REFUSED_STATUSES
         )
 
+    def answered(self) -> int:
+        return sum(count for status, count in self.statuses.items() if status.isdigit())
+
+    def timeouts(self) -> int:
+        return self.statuses.get("timeout", 0)
+
     def refused_share(self) -> float:
+        answered = self.answered()
+        return self.refused() / answered if answered else 0.0
+
+    def timeout_share(self) -> float:
         done = self.attempts_done()
-        return self.refused() / done if done else 0.0
+        return self.timeouts() / done if done else 0.0
+
+    def unserved_share(self) -> float:
+        done = self.attempts_done()
+        return (self.refused() + self.timeouts()) / done if done else 0.0
+
+    def over_threshold(self, limit: float) -> bool:
+        return self.refused_share() > limit or self.unserved_share() > limit
 
 
 class Recorder:
@@ -787,6 +807,8 @@ def _tally_row(tally: Tally, seconds: float) -> dict[str, Any]:
         "refusal_reasons": dict(tally.refusal_reasons),
         "retry_after": dict(tally.retry_after),
         "refused_share": round(tally.refused_share(), 4) if done else 0.0,
+        "timeout_share": round(tally.timeout_share(), 4) if done else 0.0,
+        "unserved_share": round(tally.unserved_share(), 4) if done else 0.0,
         "latency_ms": {
             "p50": tally.latency_percentile(0.50),
             "p95": tally.latency_percentile(0.95),
@@ -1244,7 +1266,7 @@ def validate(args: argparse.Namespace) -> None:
 
 def print_summary(recorder: Recorder, steps: list[Step]) -> list[dict[str, Any]]:
     header = (
-        f"{'step':>4} {'target':>7} {'achvd':>7} {'sent':>7} {'2xx':>7} {'refusd':>7} {'other':>6} {'refus%':>7} "
+        f"{'step':>4} {'target':>7} {'achvd':>7} {'sent':>7} {'2xx':>7} {'refusd':>7} {'other':>6} {'refus%':>7} {'tmout%':>7} "
         f"{'1st':>7} {'retry':>6} {'lost':>6} {'capdrp':>6} {'schdrp':>6} {'p50ms':>7} {'p95ms':>7} {'p99ms':>7} {'maxms':>8} {'infl':>5}"
     )
     print(header)
@@ -1258,7 +1280,8 @@ def print_summary(recorder: Recorder, steps: list[Step]) -> list[dict[str, Any]]
         lat = row["latency_ms"]
         print(
             f"{step.index:>4} {step.rate_per_minute:>7g} {_fmt(row['achieved_rpm']):>7} {tally.attempts_sent:>7} {ok:>7} "
-            f"{refused:>7} {other:>6} {row['refused_share'] * 100:>6.2f}% {tally.delivered_first_try:>7} "
+            f"{refused:>7} {other:>6} {row['refused_share'] * 100:>6.2f}% "
+            f"{row['timeout_share'] * 100:>6.2f}% {tally.delivered_first_try:>7} "
             f"{tally.delivered_after_retry:>6} {tally.lost:>6} {tally.dropped_at_cap:>6} {tally.scheduler_dropped:>6} {_fmt(lat['p50']):>7} "
             f"{_fmt(lat['p95']):>7} {_fmt(lat['p99']):>7} {_fmt(lat['max']):>8} {tally.in_flight_max:>5}"
         )
@@ -1273,6 +1296,7 @@ def print_summary(recorder: Recorder, steps: list[Step]) -> list[dict[str, Any]]
         )
     print(
         "target/achvd: batches per minute; sent: attempts incl. retries; refusd: 429/503 answers; "
+        "refus%: of HTTP answers; tmout%: read timeouts of finished attempts; "
         "1st/retry/lost/capdrp/schdrp: batch outcomes; interrupted batches are in the JSONL"
     )
     return rows
@@ -1389,7 +1413,8 @@ def build_parser(defaults: Optional[dict[str, Any]] = None) -> argparse.Argument
         "--max-refused-share",
         type=float,
         default=0.01,
-        help="exit 2 when a step's 429/503 share of attempts exceeds this",
+        help="exit 2 when a step's 429/503 share of HTTP answers, or its 429/503 plus read-timeout share of "
+        "finished attempts, exceeds this",
     )
     p.add_argument("--user-agent", default="agnes-otlp-loadgen/1")
     p.add_argument("--client-version", default="2.1.280", help="service.version of the simulated Claude Code")
@@ -1536,9 +1561,12 @@ def main(argv: Optional[list[str]] = None) -> int:
             file=sys.stderr,
         )
         return 3
-    over = [step.index for step in steps if recorder.step(step.index).refused_share() > args.max_refused_share]
+    over = [step.index for step in steps if recorder.step(step.index).over_threshold(args.max_refused_share)]
     if over:
-        print(f"[fail] refused share above {args.max_refused_share:.2%} in step(s) {over}", file=sys.stderr)
+        print(
+            f"[fail] refused or refused-plus-timeout share above {args.max_refused_share:.2%} in step(s) {over}",
+            file=sys.stderr,
+        )
         return 2
     return 0
 

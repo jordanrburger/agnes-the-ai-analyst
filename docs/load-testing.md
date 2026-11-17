@@ -316,8 +316,10 @@ underscores); the command line wins.
   measurement (any `3xx`, any `4xx` other than `429`, a connect error or connect timeout, no
   HTTP answer at all, which includes a run that sent nothing or whose every attempt
   timed out, or a client-side error such as a bad token); otherwise read timeouts
-  stay `timeout` and are a saturation result. Otherwise it is `2` when a step's share
-  of `429`/`503` answers exceeds `--max-refused-share`. Ctrl-C (or SIGTERM) stops new arrivals, cancels open
+  stay `timeout` and are a saturation result. Otherwise it is `2` when, in a step,
+  `refused_share` (`429`/`503` over HTTP answers) or `unserved_share` (`429`/`503`
+  plus read timeouts over finished attempts) exceeds `--max-refused-share`;
+  `timeout_share` reports read timeouts on their own. Ctrl-C (or SIGTERM) stops new arrivals, cancels open
   requests and counts their batches as `interrupted`, writes the remaining windows,
   then the run and step-summary rows with `interrupted: true`, and exits `130`;
   before the first request it exits `130` with no rows, and a signal while the
