@@ -2,7 +2,9 @@ import { Button, Select } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { humanError } from '../../api/errorMessages'
-import { ListRow, Timestamp } from '../../patterns'
+import { ListRow, ListSearch, Timestamp } from '../../patterns'
+import { formatNumber } from '../../patterns/numberFormat'
+import { matchesAllTerms, QUICK_FILTER_THRESHOLD } from '../../patterns/quickFilter'
 import { toast } from '../../patterns/toast'
 import type { LeadControls } from '../share-dialog/ShareDialog'
 import { KEYS, type AccessRequestItem, type ArtifactDetailApi } from './api'
@@ -48,6 +50,7 @@ export function ShareRequests({
   const [roles, setRoles] = useState<Record<string, SharingRole>>({})
   const [phases, setPhases] = useState<Record<string, Phase>>({})
   const [hidden, setHidden] = useState<Record<string, true>>({})
+  const [term, setTerm] = useState('')
   const pending = useRef(new Map<string, Entry>())
   const committed = useRef(new Map<string, Entry>())
   const mounted = useRef(true)
@@ -147,20 +150,42 @@ export function ShareRequests({
   }
 
   if (context.isPending) return null
-  const shown = (requests.data ?? []).filter((r) => r.status === 'pending' && !hidden[r.id])
-  if (shown.length === 0) return null
+  if (requests.isError)
+    return (
+      <section className="tw:flex tw:items-center tw:gap-2 tw:text-sm" style={{ marginBottom: 20 }}>
+        <span style={{ color: 'var(--ds-text-secondary)' }}>
+          Requests for access could not be loaded.
+        </span>
+        <Button variant="invisible" size="small" onClick={() => void requests.refetch()}>
+          Retry
+        </Button>
+      </section>
+    )
+  const pendingRows = (requests.data ?? []).filter((r) => r.status === 'pending' && !hidden[r.id])
+  if (pendingRows.length === 0) return null
+  const shown = term.trim()
+    ? pendingRows.filter((r) => matchesAllTerms([nameOf(r), r.requester.email ?? ''], term))
+    : pendingRows
   return (
     <section className="tw:flex tw:flex-col tw:gap-1" style={{ marginBottom: 20 }}>
       <h3
         className="tw:m-0 tw:text-xs tw:font-semibold"
         style={{ color: 'var(--ds-text-secondary)' }}
       >
-        Waiting for access · {shown.length}
+        Waiting for access · {formatNumber(pendingRows.length)}
         <span className="tw:font-normal" style={{ color: 'var(--ds-text-muted)' }}>
           {' '}
           · Share and Decline apply right away
         </span>
       </h3>
+      {pendingRows.length > QUICK_FILTER_THRESHOLD && (
+        <ListSearch
+          count={pendingRows.length}
+          noun={{ one: 'request', other: 'requests' }}
+          value={term}
+          onChange={setTerm}
+        />
+      )}
       <div className="tw:flex tw:flex-col tw:text-sm">
         {shown.map((request) => {
           const name = nameOf(request)

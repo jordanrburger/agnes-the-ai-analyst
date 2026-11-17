@@ -1651,6 +1651,10 @@
       "kind": "not-a-page",
       "reason": "The people filter sits inside the Share dialog: closing it discards the term, so there is no route state to return to."
     },
+    "features/artifact-detail/ShareRequests.tsx": {
+      "kind": "not-a-page",
+      "reason": "The access-request filter sits inside the Share dialog: closing it discards the term, so there is no route state to return to."
+    },
     "features/artifact-detail/SpaceCuration.tsx": {
       "kind": "debt",
       "count": 1,

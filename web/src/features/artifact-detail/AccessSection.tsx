@@ -35,6 +35,7 @@ export interface AccessSectionProps {
   open?: boolean
   onOpenChange?: (open: boolean) => void
   onShare?: () => void
+  redesigned?: boolean
 }
 
 const membersText = (members: number | null | undefined) =>
@@ -55,6 +56,7 @@ export function AccessSection({
   open: controlledOpen,
   onOpenChange,
   onShare,
+  redesigned = false,
 }: AccessSectionProps) {
   const queryClient = useQueryClient()
   const [localOpen, setLocalOpen] = useState(false)
@@ -222,8 +224,8 @@ export function AccessSection({
             editPeople: true,
           }}
           extraDirty={extraDirty}
-          findPeople={client.searchPeople}
-          owner={ownerLabel ? { name: ownerLabel, you: false } : undefined}
+          findPeople={redesigned ? client.searchPeople : undefined}
+          owner={redesigned && ownerLabel ? { name: ownerLabel, you: false } : undefined}
           onClose={() => {
             setExtraDirty(false)
             setOpen(false)

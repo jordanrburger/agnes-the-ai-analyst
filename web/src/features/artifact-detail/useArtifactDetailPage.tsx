@@ -1164,6 +1164,7 @@ export function useArtifactDetailPage(
                   canShare={can.owner && !can.trashed}
                   canEditRules={can.manage && !can.trashed && !redesigned}
                   onShare={context.quick_share_enabled ? () => setShareOpen(true) : undefined}
+                  redesigned={redesigned}
                 />
               }
               guests={
