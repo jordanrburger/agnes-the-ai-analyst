@@ -1,7 +1,9 @@
 import { AgentAvatar } from '../../patterns/AgentAvatar'
-import { Button } from '@keboola/design'
+import { Badge, Button } from '@keboola/design'
 import {
   AppLink,
+  GroupHeading,
+  InfoTip,
   ListRow,
   ResourceChip,
   StateView,
@@ -168,19 +170,34 @@ export function AgentRows({
   )
 }
 
+function cadenceWord(cadence: string | null | undefined): string | undefined {
+  const text = cadence?.trim()
+  return text ? text.charAt(0).toUpperCase() + text.slice(1) : undefined
+}
+
 function Responsibilities({ person }: { person: DirectoryPerson }) {
   return (
     <>
-      {person.responsibilities.map((item) => (
-        <ListRow
-          key={item.text}
-          interactive={false}
-          title={item.text}
-          sub={[item.note, item.cadence].filter(Boolean).join(' · ') || undefined}
-        />
-      ))}
+      {person.responsibilities.map((item) => {
+        const cadence = cadenceWord(item.cadence)
+        return (
+          <ListRow
+            key={item.text}
+            interactive={false}
+            title={item.text}
+            sub={item.note ?? undefined}
+            meta={cadence ? <Badge color="gray-inverse">{cadence}</Badge> : undefined}
+          />
+        )
+      })}
     </>
   )
+}
+
+function jobHelp(person: DirectoryPerson, first: string): string {
+  return person.is_self
+    ? 'What you do and what colleagues can come to you for, written by you. These lines are your Responsibilities; agents and chat use them to find who handles a topic.'
+    : `What ${first} does and what colleagues can come to them for, written by ${first}. These lines are their Responsibilities; agents and chat use them to find who handles a topic.`
 }
 
 export function personSections(person: DirectoryPerson, actions: PersonActions): DetailSection[] {
@@ -193,43 +210,39 @@ export function personSections(person: DirectoryPerson, actions: PersonActions):
     </Button>
   ) : undefined
   const lines = person.responsibilities.length > 0
-  if (description)
-    sections.push({
-      id: 'job-description',
-      title: `Job description · written by ${first}`,
-      actions: edit,
-      frame: false,
-      body: <ProseBlock source={description} />,
-    })
-  if (lines)
-    sections.push({
-      id: 'answers-for',
-      title: 'Responsibilities',
-      description: person.is_self
-        ? 'What colleagues can come to you for'
-        : `What colleagues can come to ${first} for`,
-      actions: description ? undefined : edit,
-      frame: false,
-      body: <Responsibilities person={person} />,
-    })
-  if (!description && !lines)
-    sections.push({
-      id: 'job-description',
-      title: 'Job description',
-      frame: false,
-      body: person.is_self ? (
-        <StateView
-          state="empty"
-          message="You have not written your Job Description yet: what you do and what colleagues can come to you for."
-          action={edit}
-        />
-      ) : (
-        <StateView
-          state="empty"
-          message={`${first} has not written down what colleagues can come to them for yet.`}
-        />
-      ),
-    })
+  const wrote = Boolean(description) || lines
+  sections.push({
+    id: 'job-description',
+    title: wrote ? `Job description · written by ${first}` : 'Job description',
+    badges: <InfoTip label="About the Job description">{jobHelp(person, first)}</InfoTip>,
+    actions: wrote ? edit : undefined,
+    frame: false,
+    body: wrote ? (
+      <>
+        {description && <ProseBlock source={description} />}
+        {lines && (
+          <>
+            <GroupHeading
+              level="h3"
+              label={person.is_self ? 'Colleagues can ask you about' : `Ask ${first} about`}
+            />
+            <Responsibilities person={person} />
+          </>
+        )}
+      </>
+    ) : person.is_self ? (
+      <StateView
+        state="empty"
+        message="You have not written your Job Description yet: what you do and what colleagues can come to you for."
+        action={edit}
+      />
+    ) : (
+      <StateView
+        state="empty"
+        message={`${first} has not written a Job Description yet, so there is nothing to ask them about here.`}
+      />
+    ),
+  })
   if (person.reports.length > 0)
     sections.push({
       id: 'team',

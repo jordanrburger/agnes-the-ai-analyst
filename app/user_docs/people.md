@@ -150,11 +150,11 @@ The header says the title, whom they report to, how many people report to them,
 how many agents they run, and how many people their agents helped in the last
 ninety days. Below it:
 
-- **Job description**, written by the person: what they do, with **Edit job description**
-  on your own page.
-- **Responsibilities**: what colleagues can come to them for, the lines of their Job
-  Description with a note and how often each comes up. Someone who has written neither shows
-  one **Job description** section saying so.
+- **Job description**, written by the person, with an ⓘ that explains it and **Edit job
+  description** on your own page: what they do, then **Ask ‹name› about** (on your own page
+  **Colleagues can ask you about**) with their Responsibilities, one per row, each with its note
+  and how often it comes up as a tag such as **Daily**. Someone who has written nothing reads
+  "‹name› has not written a Job Description yet, so there is nothing to ask them about here."
 - **Direct reports**: who reports to them; each opens that person's page, and **Show N more**
   opens the rest. Their own manager is in the header and the facts column.
 - **Agents**: the agents they run that you may use or own, with the agent's
