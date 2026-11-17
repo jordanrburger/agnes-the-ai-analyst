@@ -312,29 +312,29 @@ underscores); the command line wins.
   arrival schedule (and, when nothing is dropped at the cap or by the scheduler,
   the payload sequence) but lands as new sessions (the server keeps an already-stored
   event key and skips the insert and the projection work, so reused ids would make
-  a repeat cheaper than the first run). The exit code is `3` when the run is not a
-  measurement (any `3xx`, any `4xx` other than `429`, a connect error or connect timeout, no
-  HTTP answer at all, which includes a run that sent nothing or whose every attempt
-  timed out, or a client-side error such as a bad token); otherwise receiver
-  timeouts are a saturation result. Otherwise it is `2` when, in a step,
-  `refused_share` (`429`/`503` over HTTP answers) or `unserved_share` (`429`/`503`
-  plus timeouts over finished attempts) exceeds `--max-refused-share`;
-  `timeout_share` reports those timeouts on their own. Timeouts carry distinct
-  labels: `read_timeout` and `deadline` (the attempt's wall-clock share of the
-  export deadline ran out; httpx's own timeouts are per read or write, so a slow
-  answer usually ends here) mean the receiver did not answer in time and count toward
-  `unserved_share`; `write_timeout` (the upload stalled) and `pool_timeout` (the
-  client waited for a connection) can be the client's own limit, are reported as
-  `client_timeout_share` and do not count toward the threshold. A step is marked
-  `client_limited` (`CLIENT-LIMITED` in the table) when arrivals were dropped at the
-  cap or by the scheduler, or `client_timeout_share` exceeds
-  `--max-client-timeout-share` (0.1 %); read such a step as a client limit, not a
-  receiver result. Connect timeouts are counted apart. Ctrl-C (or SIGTERM) stops new arrivals, cancels open
+  a repeat cheaper than the first run).
+- **Verdict.** Every attempt ends in an HTTP status or a label: `read_timeout` and
+  `deadline_awaiting_response` (the request was sent and the attempt's share of the
+  export deadline ran out waiting for the answer) are receiver timeouts;
+  `write_timeout`, `pool_timeout` and `deadline_before_response` (the deadline ran
+  out while waiting for a connection or uploading) are client-side timeouts;
+  connection resets and other transport failures keep their httpx name. Per window
+  and step: `refused_share` is `429`/`503` over HTTP answers; `timeout_share` is
+  receiver timeouts over finished attempts; `unserved_share` is every finished
+  attempt without a `2xx` (refusals, other `5xx`, receiver timeouts, resets) over
+  finished attempts, client-side timeouts excluded; `client_timeout_share` reports
+  those apart. A step is `client_limited` (`CLIENT-LIMITED` in the table) when
+  arrivals were dropped at the cap or by the scheduler, or `client_timeout_share`
+  exceeds `--max-client-timeout-share` (0.1 %). The exit code is `3` when the run is
+  not a receiver measurement: any `3xx`, any `4xx` other than `429`, a connect error
+  or connect timeout (`--connect-timeout`, 5 s), no HTTP answer at all (including a
+  run that sent nothing), a client-side error such as a bad token, or a
+  client-limited step. Otherwise it is `2` when a step's `refused_share` or
+  `unserved_share` exceeds `--max-refused-share`, else `0`. Ctrl-C (or SIGTERM) stops new arrivals, cancels open
   requests and counts their batches as `interrupted`, writes the remaining windows,
   then the run and step-summary rows with `interrupted: true`, and exits `130`;
   before the first request it exits `130` with no rows, and a signal while the
-  final rows are being written is ignored so they complete. A connection that
-  is not open within `--connect-timeout` (5 s) counts as a connect timeout.
+  final rows are being written is ignored so they complete.
 - **Server side.** `GET /api/admin/telemetry/health` and
   `GET /api/admin/telemetry/ingest` show what landed and what waits in the inbox;
   requests carry the user agent `agnes-otlp-loadgen/1` (`--user-agent`), so access

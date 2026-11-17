@@ -74,8 +74,9 @@ LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 SAFETY_PAUSE_SECONDS = 5.0
 RETRYABLE_STATUSES = frozenset({429, 502, 503, 504})
 REFUSED_STATUSES = frozenset({429, 503})
-RECEIVER_TIMEOUTS = ("read_timeout", "deadline")
-CLIENT_SIDE_TIMEOUTS = ("write_timeout", "pool_timeout")
+RECEIVER_TIMEOUTS = ("read_timeout", "deadline_awaiting_response")
+CLIENT_SIDE_TIMEOUTS = ("write_timeout", "pool_timeout", "deadline_before_response")
+AWAITING_RESPONSE_EVENTS = ("receive_response_headers", "receive_response_body")
 FOLDER_DOMAIN = "agnes-folder-v1:"
 FOLDER_FINGERPRINT_LENGTH = 32
 PROTOBUF = "application/x-protobuf"
@@ -689,9 +690,12 @@ class Tally:
         done = self.attempts_done()
         return self.timeouts() / done if done else 0.0
 
+    def ok(self) -> int:
+        return sum(count for status, count in self.statuses.items() if status.isdigit() and 200 <= int(status) < 300)
+
     def unserved_share(self) -> float:
-        done = self.attempts_done()
-        return (self.refused() + self.timeouts()) / done if done else 0.0
+        done = self.attempts_done() - self.client_timeouts()
+        return (done - self.ok()) / done if done > 0 else 0.0
 
     def over_threshold(self, limit: float) -> bool:
         return self.refused_share() > limit or self.unserved_share() > limit
@@ -1066,6 +1070,13 @@ class LoadRun:
         self, batch: Batch, headers: dict[str, str], timeout: float
     ) -> tuple[str, Optional[str], Optional[str]]:
         assert self._client is not None
+        phase = {"started": False, "awaiting_response": False}
+
+        async def trace(event: str, info: dict[str, Any]) -> None:
+            phase["started"] = True
+            if any(name in event for name in AWAITING_RESPONSE_EVENTS):
+                phase["awaiting_response"] = True
+
         try:
             response = await asyncio.wait_for(
                 self._client.post(
@@ -1073,6 +1084,7 @@ class LoadRun:
                     content=batch.body,
                     headers=headers,
                     timeout=httpx.Timeout(timeout, connect=min(timeout, self._args.connect_timeout)),
+                    extensions={"trace": trace},
                 ),
                 timeout=timeout,
             )
@@ -1089,7 +1101,11 @@ class LoadRun:
         except httpx.PoolTimeout:
             return "pool_timeout", None, None
         except (TimeoutError, httpx.TimeoutException):
-            return "deadline", None, None
+            if phase["awaiting_response"]:
+                return "deadline_awaiting_response", None, None
+            if not phase["started"]:
+                return "pool_timeout", None, None
+            return "deadline_before_response", None, None
         except httpx.TransportError as exc:
             return type(exc).__name__, None, None
         reason = _refusal_reason(response) if response.status_code >= 400 else None
@@ -1318,8 +1334,9 @@ def print_summary(recorder: Recorder, steps: list[Step], client_limit: float) ->
         )
     print(
         "target/achvd: batches per minute; sent: attempts incl. retries; refusd: 429/503 answers; "
-        "refus%: of HTTP answers; tmout%: read timeouts and attempt deadlines of finished attempts; "
-        "unsrv%: refusals plus those timeouts; cltmo%: write and pool timeouts, reported apart; "
+        "refus%: of HTTP answers; tmout%: timeouts while awaiting the answer, of finished attempts; "
+        "unsrv%: attempts without a 2xx (refusals, other 5xx, timeouts, resets), client-side timeouts excluded; "
+        "cltmo%: write, pool and pre-response deadline timeouts, reported apart; "
         "CLIENT-LIMITED: arrivals dropped at the cap or by the scheduler, or cltmo% above "
         "--max-client-timeout-share; "
         "1st/retry/lost/capdrp/schdrp: batch outcomes; interrupted batches are in the JSONL"
@@ -1438,8 +1455,8 @@ def build_parser(defaults: Optional[dict[str, Any]] = None) -> argparse.Argument
         "--max-refused-share",
         type=float,
         default=0.01,
-        help="exit 2 when a step's 429/503 share of HTTP answers, or its 429/503 plus timeout share of "
-        "finished attempts, exceeds this",
+        help="exit 2 when a step's 429/503 share of HTTP answers, or its share of finished attempts without a 2xx "
+        "(client-side timeouts excluded), exceeds this",
     )
     p.add_argument(
         "--max-client-timeout-share",
@@ -1592,10 +1609,18 @@ def main(argv: Optional[list[str]] = None) -> int:
             file=sys.stderr,
         )
         return 3
+    limited = [step.index for step in steps if recorder.step(step.index).client_limited(args.max_client_timeout_share)]
+    if limited:
+        print(
+            f"[fail] client-limited step(s) {limited}: arrivals dropped at the cap or by the scheduler, or client-side "
+            "timeouts above --max-client-timeout-share; the target load was not exercised",
+            file=sys.stderr,
+        )
+        return 3
     over = [step.index for step in steps if recorder.step(step.index).over_threshold(args.max_refused_share)]
     if over:
         print(
-            f"[fail] refused or refused-plus-timeout share above {args.max_refused_share:.2%} in step(s) {over}",
+            f"[fail] refused or unserved share above {args.max_refused_share:.2%} in step(s) {over}",
             file=sys.stderr,
         )
         return 2
