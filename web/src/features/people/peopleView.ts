@@ -78,6 +78,7 @@ export function isLegacyPeopleSearch(raw: Record<string, unknown>): boolean {
     raw.layout !== undefined ||
     raw.find !== undefined ||
     searchFlag(raw.agents) ||
+    (raw.group !== undefined && groupOf(raw.group) === undefined) ||
     (raw.view === 'list' && raw.group === 'needs_fixing') ||
     (raw.view === 'chart' && raw.unit === NOT_IN_DIRECTORY_PARAM)
   )

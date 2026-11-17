@@ -134,7 +134,9 @@ all three are by design — not errors to fix:
      deployment that has switched approval cards off, is refused outright
      with a reason saying so. Expect one of the two; neither is a fault to
      work around. If it is declined or refused, say so and stop — do not
-     retry it and do not look for another route to the same effect.
+     retry it and do not look for another route to the same effect. The
+     one exception: when the person who declined it wrote what they want
+     instead, do that.
 
    - **A table your own data app declares is not a registration.** The owner
      of a data app creates its app-owned tables themselves, by declaring them

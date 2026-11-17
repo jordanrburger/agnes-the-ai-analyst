@@ -67,7 +67,8 @@
   color: var(--pubstatus-danger-ink);
 }
 .pubstatus-bar--held,
-.pubstatus-bar--disconnected {
+.pubstatus-bar--disconnected,
+.pubstatus-bar--design {
   background: var(--pubstatus-hold-bg);
   color: var(--pubstatus-hold-ink);
 }

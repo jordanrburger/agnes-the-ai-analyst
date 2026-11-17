@@ -4802,6 +4802,25 @@ _EXEMPT: dict[str, str] = {
     "/api/memory/source-gaps/merge": (
         "admin merges open source gaps into one; CLI only (agnes admin memory gaps merge), never MCP (spec §7)"
     ),
+    "/api/memory/question-asks": (
+        "a person lists the open knowledge questions they were asked; CLI only (agnes memory asks list), "
+        "never MCP: an answer or merge is the person's own act, never an agent's (spec §7)"
+    ),
+    "/api/memory/question-asks/{ask_id}": (
+        "a person reads one question they were asked with its look-alikes; CLI only (agnes memory asks show), "
+        "never MCP (spec §7)"
+    ),
+    "/api/memory/question-asks/{ask_id}/answer": (
+        "a person answers a question they were asked, merging the look-alikes they marked; CLI only "
+        "(agnes memory asks answer), never MCP: a merge is always a person's click (spec §7)"
+    ),
+    "/api/memory/question-asks/{ask_id}/not-me": (
+        "a person passes a question they were asked to the next candidate; CLI only (agnes memory asks not-me), "
+        "never MCP (spec §7)"
+    ),
+    "/api/memory/question-asks/{ask_id}/dismissal": (
+        "a person dismisses a question they were asked; CLI only (agnes memory asks dismiss), never MCP (spec §7)"
+    ),
     "/api/memory/curated-questions": (
         "a curator reads the open knowledge questions in their domains; CLI only "
         "(agnes admin memory questions curated), never MCP: an agent never curates (spec §7)"
