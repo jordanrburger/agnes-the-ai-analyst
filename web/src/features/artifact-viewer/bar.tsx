@@ -137,9 +137,7 @@ export function Marks({
             triggerAsChild
           >
             <span>
-              <Badge variant="pill" color="amber-inverse">
-                Default look
-              </Badge>
+              <StatusMark tone="needs-you" label="Default look" />
             </span>
           </Tooltip>
         </TooltipProvider>
