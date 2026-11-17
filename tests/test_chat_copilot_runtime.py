@@ -6,8 +6,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.chat.copilot_runtime import CopilotBridge, canonical_tool
 from app.chat import runner
+from app.chat.copilot_runtime import CopilotBridge, canonical_tool
 from app.chat.runner import ApprovalGate, QuestionGate, TurnStopSignal
 
 
@@ -976,8 +976,8 @@ async def test_copilot_questions_carry_several_answers_and_a_dismissal_continues
         questions.resolve(frames[-1]["request_id"], outcome)
         return (await pending).text_result_for_llm
 
-    text = await answer({"Which regions?": "EU, US", "Which period?": "Q4"})
-    assert '"Which regions?"="EU, US"' in text and '"Which period?"="Q4"' in text
+    text = await answer({"Which regions?": "EU, US", "Which period?": "Čtvrtletí 4"})
+    assert '"Which regions?"="EU, US"' in text and '"Which period?"="Čtvrtletí 4"' in text
     assert await answer(None) == runner.QUESTION_DISMISSED_MESSAGE
     assert await answer("unattended") == runner.QUESTION_UNATTENDED_MESSAGE
     assert not signal.stop_requested.is_set()

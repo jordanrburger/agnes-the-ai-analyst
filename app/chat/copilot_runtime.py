@@ -773,7 +773,10 @@ class CopilotBridge:
             )
         outcome, answers = await self.question_gate.ask({"questions": questions})
         if outcome == "answered" and answers:
-            pairs = ", ".join(f"{json.dumps(question)}={json.dumps(answer)}" for question, answer in answers.items())
+            pairs = ", ".join(
+                f"{json.dumps(question, ensure_ascii=False)}={json.dumps(answer, ensure_ascii=False)}"
+                for question, answer in answers.items()
+            )
             return ToolResult(
                 text_result_for_llm=(
                     f"User has answered your questions: {pairs}. You can now continue with the user's answers in mind."
