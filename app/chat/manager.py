@@ -1728,6 +1728,15 @@ def _log_late_release(future: asyncio.Future) -> None:
         logger.warning("releasing a late cancel claim failed", exc_info=future.exception())
 
 
+def _step_read_tool(live: Any, frame: dict) -> str | None:
+    from src.agent_action_policy import is_workflow_step_session
+    from src.workflows.agent_claims import admitted_read_tool
+
+    if not is_workflow_step_session(live):
+        return None
+    return admitted_read_tool(live.chat_id, frame.get("tool"))
+
+
 class ChatManager:
     def __init__(
         self,
@@ -11388,7 +11397,21 @@ class ChatManager:
     async def _admit_action_approval(self, live: LiveSession, frame: dict) -> bool:
         request_id = str(frame.get("request_id") or "")
         try:
-            admission = await asyncio.to_thread(action_dispatch.admit, live.chat_id, frame, live.runner_generation)
+            step_tool = await asyncio.to_thread(_step_read_tool, live, frame)
+            if step_tool is not None:
+                admission = action_dispatch.Admission("allow_read")
+                write_audit(
+                    user_email=live.user_email,
+                    action="chat.approval_auto_allowed",
+                    details={
+                        "session_id": live.chat_id,
+                        "request_id": request_id,
+                        "tool": frame.get("tool"),
+                        "grant_key": f"workflow_step_read:{step_tool}",
+                    },
+                )
+            else:
+                admission = await asyncio.to_thread(action_dispatch.admit, live.chat_id, frame, live.runner_generation)
         except Exception:
             logger.warning("action approval admission failed for session %s", live.chat_id, exc_info=True)
             admission = action_dispatch.Admission("refuse", "The approval could not be checked right now.")
