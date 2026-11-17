@@ -2722,10 +2722,11 @@ def site_token(
     expires_in_days: Optional[int] = typer.Option(None, "--expires-in-days", min=1, max=365),
     raw: bool = typer.Option(False, "--raw", help="Print only the raw token"),
 ):
-    """Mint a write:sharepoint-sites token for a site registrar.
+    """Mint a token a site registrar uses to manage this connection's sites.
 
-    Requires an interactive admin session: a PAT-authenticated admin gets a
-    typed 403 (#1292). CLI counterpart to
+    The token can only add, remove and list this connection's sites. Minting
+    it requires an interactive admin session: a PAT-authenticated admin gets a
+    typed 403. CLI counterpart to
     ``POST /api/admin/sharepoint/connections/{connection_id}/site-registration/tokens``.
     """
     body: Dict[str, Any] = {"service_account_id": service_account}
