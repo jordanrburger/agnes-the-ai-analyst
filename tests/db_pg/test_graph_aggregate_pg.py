@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 import sqlalchemy as sa
 
-from src.sharepoint_access.graph_aggregate import AggregateSpec, AttributeRef, GroupBy, Period, RangeFilter
+from src.sharepoint_access.graph_aggregate import AggregateSpec, AttributeRef, GroupBy, Period, RangeFilter, Via
 from src.sharepoint_access.scope import ReadScope
 
 pytestmark = pytest.mark.pg_only
@@ -301,9 +301,12 @@ def test_a_subject_seen_only_through_an_edge_counts_but_shows_no_hidden_value(re
         reader, AggregateSpec(metric="sum", edge_type="uses", of="src", attribute="revenue", dst_id=tool)
     )
     assert (through["value"], through["counted"], through["no_value"]) == (100, 1, 1)
-    assert repo.aggregate(_scope(COL_A, COL_B), AggregateSpec(metric="sum", node_type="client", attribute="revenue"))[
-        "value"
-    ] == 600
+    assert (
+        repo.aggregate(_scope(COL_A, COL_B), AggregateSpec(metric="sum", node_type="client", attribute="revenue"))[
+            "value"
+        ]
+        == 600
+    )
 
 
 def test_a_subject_whose_only_readable_edge_is_withheld_stays_hidden(repo, seed, pg_engine_at_head):
@@ -334,7 +337,13 @@ def test_a_missing_group_and_an_empty_group_both_survive_paging(repo, seed):
     for _ in range(4):
         answer = repo.aggregate(
             _scope(COL_A),
-            AggregateSpec(metric="count", node_type="client", group_by=GroupBy(attribute=AttributeRef("label")), limit=1, groups_after=after),
+            AggregateSpec(
+                metric="count",
+                node_type="client",
+                group_by=GroupBy(attribute=AttributeRef("label")),
+                limit=1,
+                groups_after=after,
+            ),
         )
         seen.extend(group["group"] for group in answer["groups"])
         after = answer["next_groups_after"]
@@ -371,6 +380,196 @@ def test_rows_of_one_unit_in_a_missing_and_an_empty_group_both_survive_paging(re
     assert seen == [(client, None), (client, "")]
 
 
+def _second_hop_world(seed):
+    industry = seed.node("industry")
+    tools = [seed.node("tool") for _ in range(3)]
+    clients = [seed.node("client", revenue=revenue) for revenue in (40, 60, 80, 120)]
+    for client in clients:
+        seed.edge(client, industry, "in_industry")
+    seed.edge(clients[0], tools[0], "uses_technology")
+    seed.edge(clients[1], tools[0], "uses_technology")
+    seed.edge(clients[1], tools[1], "uses_technology")
+    seed.edge(clients[2], tools[2], "uses_technology")
+    offering = seed.node("offering")
+    engagements = []
+    for client, price in zip(clients, (10, 20, 30, 40)):
+        engagement = seed.node("engagement", price=price, outcome="lost")
+        seed.edge(engagement, offering, "delivers")
+        seed.edge(engagement, client, "for_client")
+        engagements.append(engagement)
+    return SimpleNamespace(industry=industry, tools=tools, clients=clients, offering=offering, engagements=engagements)
+
+
+def _via_spec(world, **overrides):
+    base = {
+        "metric": "count",
+        "edge_type": "delivers",
+        "dst_id": world.offering,
+        "of": "src",
+        "via": Via("for_client", "src"),
+    }
+    return AggregateSpec(**{**base, **overrides})
+
+
+def test_a_second_hop_filters_on_the_far_node(repo, seed):
+    world = _second_hop_world(seed)
+    in_range = (
+        RangeFilter(AttributeRef("revenue", "far"), "gte", 50),
+        RangeFilter(AttributeRef("revenue", "far"), "lt", 100),
+    )
+
+    answer = repo.aggregate(_scope(COL_A), _via_spec(world, metric="median", attribute="price", filters=in_range))
+
+    assert (answer["value"], answer["counted"], answer["no_via"]) == (25, 2, 0)
+    assert {row["id"] for row in answer["rows"]} == set(world.engagements[1:3])
+
+
+def test_a_second_hop_groups_by_the_far_node_and_says_groups_overlap(repo, seed):
+    world = _second_hop_world(seed)
+
+    answer = repo.aggregate(
+        _scope(COL_A),
+        AggregateSpec(
+            metric="count",
+            edge_type="in_industry",
+            dst_id=world.industry,
+            of="src",
+            via=Via("uses_technology", "src"),
+            group_by=GroupBy(node="far"),
+        ),
+    )
+
+    groups = {group["group"]: group["value"] for group in answer["groups"]}
+    assert groups == {world.tools[0]: 2, world.tools[1]: 1, world.tools[2]: 1, None: 0}
+    assert (answer["value"], answer["no_via"], answer["groups_overlap"]) == (3, 1, True)
+
+
+def test_a_far_id_pins_the_second_hop_from_the_first_hops_dst(repo, seed):
+    world = _second_hop_world(seed)
+    elsewhere = seed.node("industry")
+    seed.edge(world.clients[3], elsewhere, "in_industry")
+    pursuits = []
+    for client, outcome in zip(world.clients, ("lost", "won", "lost", "lost")):
+        pursuit = seed.node("pursuit", outcome=outcome)
+        seed.edge(pursuit, client, "pursuit_for")
+        pursuits.append(pursuit)
+    seed.edge(seed.node("pursuit", outcome="lost"), seed.node("client"), "pursuit_for")
+
+    answer = repo.aggregate(
+        _scope(COL_A),
+        AggregateSpec(
+            metric="count",
+            edge_type="pursuit_for",
+            of="src",
+            via=Via("in_industry", "dst", far_id=world.industry),
+            filters=(RangeFilter(AttributeRef("outcome", "src"), "eq", "lost"),),
+        ),
+    )
+
+    assert {row["id"] for row in answer["rows"]} == {pursuits[0], pursuits[2], pursuits[3]}
+    assert (answer["value"], answer["no_via"]) == (3, 0)
+
+
+def test_a_unit_with_no_second_hop_is_counted_as_no_via(repo, seed):
+    world = _second_hop_world(seed)
+    lonely = seed.node("engagement", price=99)
+    seed.edge(lonely, world.offering, "delivers")
+
+    answer = repo.aggregate(_scope(COL_A), _via_spec(world, metric="sum", attribute="price"))
+
+    assert (answer["value"], answer["counted"], answer["no_via"]) == (100, 4, 1)
+    assert "no second relationship this caller can read" in answer["scope_note"]
+
+
+def test_a_unit_with_two_far_nodes_counts_once_if_either_passes(repo, seed):
+    world = _second_hop_world(seed)
+    seed.edge(world.engagements[0], world.clients[3], "for_client")
+
+    answer = repo.aggregate(
+        _scope(COL_A),
+        _via_spec(world, filters=(RangeFilter(AttributeRef("revenue", "far"), "gt", 100),)),
+    )
+
+    assert {row["id"] for row in answer["rows"]} == {world.engagements[0], world.engagements[3]}
+    assert answer["value"] == 2
+
+
+def test_a_self_loop_and_a_same_type_via_do_not_double_count(repo, seed):
+    a, b, c = (seed.node("person") for _ in range(3))
+    seed.edge(a, b, "knows")
+    seed.edge(b, c, "knows")
+    seed.edge(c, c, "knows")
+
+    answer = repo.aggregate(
+        _scope(COL_A),
+        AggregateSpec(
+            metric="count", edge_type="knows", of="edge", via=Via("knows", "dst"), group_by=GroupBy(node="far")
+        ),
+    )
+
+    assert answer["value"] == 3
+    assert {group["group"]: group["value"] for group in answer["groups"]} == {b: 1, c: 2}
+
+
+@pytest.mark.parametrize("metric", ["sum", "avg", "median", "min", "max"])
+def test_a_first_hop_value_is_not_multiplied_by_its_via_rows(repo, seed, metric):
+    world = _second_hop_world(seed)
+    for client in world.clients[:2]:
+        for _ in range(3):
+            seed.edge(world.engagements[0], client, "for_client")
+
+    scope = _scope(COL_A)
+    plain = repo.aggregate(scope, _via_spec(world, metric=metric, attribute="price", via=None))
+    hopped = repo.aggregate(scope, _via_spec(world, metric=metric, attribute="price"))
+
+    assert hopped["value"] == plain["value"]
+    assert hopped["counted"] == plain["counted"] == 4
+
+
+def test_via_is_rejected_where_it_has_no_meaning(repo, seed):
+    with pytest.raises(ValueError, match="already pins"):
+        repo.aggregate(
+            _scope(COL_A),
+            AggregateSpec(metric="count", edge_type="uses", of="edge", dst_id="f_tool", via=Via("uses", "dst")),
+        )
+    with pytest.raises(ValueError, match="edge_type"):
+        repo.aggregate(_scope(COL_A), AggregateSpec(metric="count", node_type="client", via=Via("uses")))
+    with pytest.raises(ValueError, match="`on`"):
+        repo.aggregate(
+            _scope(COL_A),
+            AggregateSpec(
+                metric="count",
+                edge_type="uses",
+                of="edge",
+                filters=(RangeFilter(AttributeRef("revenue", "far"), "gt", 1),),
+            ),
+        )
+
+
+def test_row_attributes_show_the_value_and_leave_the_number_alone(repo, seed):
+    world = _second_hop_world(seed)
+    seed.claim(COL_B, world.engagements[0], reason="hidden")
+    plain = repo.aggregate(_scope(COL_A), _via_spec(world, metric="sum", attribute="price"))
+
+    shown = repo.aggregate(
+        _scope(COL_A), _via_spec(world, metric="sum", attribute="price", row_attributes=("outcome", "reason"))
+    )
+
+    assert {k: v for k, v in shown.items() if k != "rows"} == {k: v for k, v in plain.items() if k != "rows"}
+    assert [row["attributes"] for row in shown["rows"]] == [{"outcome": "lost"}] * 4
+
+
+def test_a_conflicted_row_attribute_says_so(repo, seed):
+    world = _second_hop_world(seed)
+    seed.claim(COL_A, world.engagements[0], outcome="won")
+
+    answer = repo.aggregate(_scope(COL_A), _via_spec(world, row_attributes=("outcome",)))
+
+    attributes = {row["id"]: row["attributes"] for row in answer["rows"]}
+    assert attributes[world.engagements[0]] == {"outcome": {"conflicted": True}}
+    assert attributes[world.engagements[1]] == {"outcome": "lost"}
+
+
 def test_a_final_value_wins_and_a_draft_only_value_is_left_out_unless_asked(repo, seed, monkeypatch):
     monkeypatch.setattr("src.graph_document_status.enabled", lambda: True)
     seed.node("product", price=100)
@@ -393,3 +592,37 @@ def test_a_final_value_wins_and_a_draft_only_value_is_left_out_unless_asked(repo
     seed.edge(client, seed.node("tool", name="B"), document_status="draft")
     sources = repo.aggregate(_scope(COL_A), AggregateSpec(metric="count", edge_type="uses", of="src"))
     assert (sources["value"], sources["provisional"]) == (1, 0)
+
+
+def test_draft_only_far_values_and_second_hops_are_provisional_and_row_attributes_agree(repo, seed, monkeypatch):
+    monkeypatch.setattr("src.graph_document_status.enabled", lambda: True)
+    world = _second_hop_world(seed)
+    draft_client = seed.node("client", corpus=None)
+    seed.claim(COL_A, draft_client, document_status="Draft", revenue=70)
+    seed.edge(world.engagements[3], draft_client, "for_client")
+    seed.claim(COL_A, world.engagements[1], document_status="draft", outcome="won")
+    seed.claim(COL_A, world.engagements[1], price="20")
+    seed.claim(COL_A, world.engagements[2], won=True)
+    seed.claim(COL_A, world.engagements[2], won="true")
+    drafted_hop = seed.node("engagement", price=50, outcome="lost")
+    seed.edge(drafted_hop, world.offering, "delivers")
+    seed.edge(drafted_hop, seed.node("client", revenue=75), "for_client", document_status="draft")
+    seed.edge(world.engagements[1], seed.node("client", revenue=75), "for_client", document_status="draft")
+    in_range = (
+        RangeFilter(AttributeRef("revenue", "far"), "gte", 50),
+        RangeFilter(AttributeRef("revenue", "far"), "lt", 100),
+    )
+    spec = _via_spec(world, filters=in_range, row_attributes=("outcome", "price", "won"))
+
+    left_out = repo.aggregate(_scope(COL_A), spec)
+    included = repo.aggregate(_scope(COL_A), AggregateSpec(**{**spec.__dict__, "include_provisional": True}))
+
+    assert (left_out["value"], left_out["counted"], left_out["provisional"]) == (2, 2, 2)
+    assert {row["id"]: row["attributes"] for row in left_out["rows"]} == {
+        world.engagements[1]: {"outcome": "lost", "price": 20},
+        world.engagements[2]: {"outcome": "lost", "price": 30, "won": {"conflicted": True}},
+    }
+    assert (included["value"], included["provisional"]) == (4, 2)
+    assert sorted(row["id"] for row in included["rows"] if row.get("provisional")) == sorted(
+        [world.engagements[3], drafted_hop]
+    )

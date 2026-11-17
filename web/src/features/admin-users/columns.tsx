@@ -50,7 +50,7 @@ function Groups({ user }: { user: AdminUser }) {
   return (
     <span className="tw:flex tw:flex-wrap tw:gap-1">
       {user.groups.map((group) => (
-        <span key={group.id} title={group.name}>
+        <span key={group.id} title={group.directory_name ?? group.name}>
           <Badge variant="pill" color={chipColor(group, nextLook)}>
             {group.display_name || group.name}
           </Badge>

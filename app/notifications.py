@@ -117,6 +117,7 @@ _REASONS: dict[str, str] = {
     "capability_evidence": "Agnes asks whether someone who did work for you helped",
     "capability_proposal": "People confirmed work you did, so Agnes proposes a Capability",
     "issue_connector_paused": "You are an admin on this instance",
+    "monitoring_finding": "You follow this indicator",
 }
 NEEDS_YOU_KINDS: frozenset[str] = frozenset(
     {
@@ -154,6 +155,7 @@ NEEDS_YOU_KINDS: frozenset[str] = frozenset(
         "capability_evidence",
         "capability_proposal",
         "directory_correction_confirm",
+        "monitoring_finding",
     }
 )
 NOTIFICATION_SECTIONS: tuple[str, ...] = ("needs_you", "updates")

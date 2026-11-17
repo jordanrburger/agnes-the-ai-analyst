@@ -191,6 +191,15 @@ It takes one value per thing per period. A value stated in two documents counts 
 - **unparsed**: the value isn't a plain number, such as `$90,000`.
 - **no value**: there's no value for that attribute in that period.
 
+An exact answer can also follow one more relationship. For example, the median price of projects for clients in a revenue range, or how many clients in an industry use each tool:
+
+```bash
+agnes graph aggregate median --edge-type delivers --dst <offering-id> --of src --attribute price_usd --via for_client:src --filter "far.revenue_usd_estimate>=50000000"
+agnes graph aggregate count --edge-type in_industry --dst <industry-id> --of src --via uses_technology:src --group-by far
+```
+
+`--via` names the second relationship and the end of the first one it starts from, and `far.` in a filter or group-by reads the thing at the other end. A thing counts once if any of its second relationships passes. **No second hop** counts things with no second relationship you can read. When you group by the far end, one thing can sit in several groups, so the groups can add up to more than the number. `--row-attribute` shows a value on each row, such as a reason, without changing the number.
+
 If an admin has also turned on **Mark facts from drafts as provisional**, every fact keeps the status of the document it came from, such as draft or final. A value that only a draft, proposal or superseded document gives is **provisional**:
 
 - In search results and a thing's details, a value that also appears in a final document shows the final one. A value that only drafts give is marked `provisional`, and each piece of evidence you can read carries its document's status.

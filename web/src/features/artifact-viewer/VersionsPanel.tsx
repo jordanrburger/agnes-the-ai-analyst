@@ -21,7 +21,6 @@ import { embedSrc } from './embed'
 import { VIEWER_KEYS, type VersionRow } from './api'
 import { versionWhen } from './bar'
 import { pluralize } from '../../patterns/pluralize'
-import { stayOnReader } from './arrival'
 import { artifactEmbedsOn } from '../artifact-embeds/artifactEmbedsOn'
 import { EmbedPlayerDialog } from '../artifact-embeds/EmbedPlayerDialog'
 import { useEmbedPlayer } from '../artifact-embeds/useEmbedPlayer'
@@ -451,7 +450,7 @@ export function CompareView({
                   bare
                   title={`Version ${n}`}
                   seed={`${ctx.id}-${n}`}
-                  openHref={ctx.url ? stayOnReader(`${ctx.url}/v/${n}`) : null}
+                  openHref={ctx.url ? `${ctx.url}/v/${n}` : null}
                   loadKey={`${n}:${i === 0 ? b : a}`}
                   load={async () => {
                     const src = await embedSrc(

@@ -4,6 +4,7 @@ import { StateView } from '.'
 import { ConnectionCard } from './ConnectionCard'
 import {
   MODEL_ITEMS,
+  TOOL_ITEMS,
   UPLOAD_ITEMS,
   WORKSPACE_ITEMS,
   workspaceIndex,
@@ -114,6 +115,26 @@ export const PickOnlyOptions: Story = {
     const canvas = within(canvasElement)
     await expect(canvas.queryByPlaceholderText('Or type another model name')).toBeNull()
     await expect(canvas.getByRole('radio', { name: /gpt-5-mini/ })).toBeDisabled()
+  },
+}
+
+export const PickFromOptions: Story = {
+  args: {
+    area: 'access',
+    query: {
+      isPending: false,
+      isError: false,
+      data: { items: [...WORKSPACE_ITEMS, ...TOOL_ITEMS] },
+    },
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    const picker = await canvas.findByRole('combobox', { name: 'Tools the agent may use' })
+    await userEvent.click(picker)
+    await userEvent.type(picker, 'sql')
+    const body = within(canvasElement.ownerDocument.body)
+    await userEvent.click(await body.findByRole('option', { name: /query/ }))
+    await expect(canvas.getByText('query')).toBeInTheDocument()
   },
 }
 

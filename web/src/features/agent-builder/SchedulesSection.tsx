@@ -2,6 +2,11 @@ import { useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ConfirmAction, Note, StateView } from '../../patterns'
 import { BuilderSection } from '../../patterns/BuilderShell'
+import {
+  PersonalAgentRuns,
+  personalRunsSummary,
+  usePersonalAgentSettings,
+} from './PersonalAgentRuns'
 import { ScheduleForm } from './ScheduleForm'
 import { ScheduleRow } from './ScheduleRow'
 import { scheduleSummary, type TemplateSchedule } from './schedules'
@@ -21,6 +26,7 @@ export interface SchedulesSectionProps {
   api: ApiClient
   enabled: boolean
   link: ScheduleDeepLink
+  personalAgent: boolean
 }
 
 export function SchedulesSection({
@@ -35,10 +41,12 @@ export function SchedulesSection({
   api,
   enabled,
   link,
+  personalAgent,
 }: SchedulesSectionProps) {
   const sectionLink = useSectionLink('schedules', defaultOpen)
   const state = useBuilderSchedules({ api, agentId, slug, enabled, link })
   const [now] = useState(() => new Date())
+  const personal = usePersonalAgentSettings(api, agentId, personalAgent)
   const summary = scheduleSummary({
     failure: state.failure,
     rows: state.rows,
@@ -79,6 +87,7 @@ export function SchedulesSection({
             the top and its schedules start on their own cadence.
           </Note>
         )}
+        <PersonalAgentRuns state={personal} />
         {state.rows.length === 0 ? (
           <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
             {enabled
@@ -135,7 +144,7 @@ export function SchedulesSection({
       number={number}
       title="Schedules"
       note="when it runs on its own"
-      summary={summary}
+      summary={(state.rows?.length === 0 && personalRunsSummary(personal)) || summary}
     >
       <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
         Run this agent unattended on a cadence — each schedule sends its own prompt. Changes here

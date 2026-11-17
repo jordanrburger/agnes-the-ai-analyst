@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from app.chat import runner
 from app.chat.copilot_runtime import CopilotBridge, canonical_tool
 from app.chat.runner import ApprovalGate, QuestionGate, TurnStopSignal
 
@@ -464,7 +465,7 @@ def test_copilot_lazy_foundation_options_preserve_other_modes(tmp_path, monkeypa
     else:
         assert bridge.lazy_tools is None
         assert set(options["mcp_servers"]) == ({"agnes", "agnes-foundation"} if mode == "normal" else {"agnes"})
-        assert [tool.name for tool in options["tools"]] == ([] if mode == "action" else ["bash"])
+        assert [tool.name for tool in options["tools"]] == ([] if mode == "action" else ["bash", "ask_user"])
 
 
 @pytest.mark.anyio
@@ -945,19 +946,41 @@ async def test_copilot_mcp_gate_normalizes_and_refuses_unknown(tmp_path):
 
 
 @pytest.mark.anyio
-async def test_copilot_question_unattended_sets_stop(tmp_path):
+async def test_copilot_questions_carry_several_answers_and_a_dismissal_continues_the_turn(tmp_path):
     frames = []
     signal = TurnStopSignal()
     questions = QuestionGate(frames.append, timeout_seconds=2, stop_signal=signal)
     bridge = CopilotBridge(frames.append, tmp_path, None, questions, signal, 3)
     bridge.begin("question-turn", "claude-sonnet-5-5", "low")
-    pending = asyncio.create_task(bridge.ask({"question": "Choose", "choices": ["One", "Two"]}, {}))
-    while not frames:
-        await asyncio.sleep(0)
-    questions.resolve(frames[-1]["request_id"], "unattended")
-    with pytest.raises(RuntimeError, match="unattended"):
-        await pending
-    assert signal.stop_requested.is_set()
+    asked = [
+        {
+            "question": "Which regions?",
+            "header": "Regions",
+            "multiSelect": True,
+            "options": [{"label": "EU", "description": "Europe"}, {"label": "US", "description": "Americas"}],
+        },
+        {
+            "question": "Which period?",
+            "header": "Period",
+            "multiSelect": False,
+            "options": [{"label": "Q3", "description": ""}, {"label": "Q4", "description": "Latest"}],
+        },
+    ]
+
+    async def answer(outcome):
+        count = len(frames)
+        pending = asyncio.create_task(bridge.ask(SimpleNamespace(arguments={"questions": asked})))
+        while len(frames) == count:
+            await asyncio.sleep(0)
+        assert frames[-1]["type"] == "question_request" and frames[-1]["questions"] == asked
+        questions.resolve(frames[-1]["request_id"], outcome)
+        return (await pending).text_result_for_llm
+
+    text = await answer({"Which regions?": "EU, US", "Which period?": "Čtvrtletí 4"})
+    assert '"Which regions?"="EU, US"' in text and '"Which period?"="Čtvrtletí 4"' in text
+    assert await answer(None) == runner.QUESTION_DISMISSED_MESSAGE
+    assert await answer("unattended") == runner.QUESTION_UNATTENDED_MESSAGE
+    assert not signal.stop_requested.is_set()
 
 
 def test_copilot_instructions_keep_scoped_memory_and_contain_links(tmp_path, monkeypatch):
@@ -1634,6 +1657,91 @@ async def test_copilot_steering_acknowledges_sdk_acceptance_on_the_active_turn(
 
 
 @pytest.mark.anyio
+async def test_copilot_follow_up_joins_the_running_answer_when_the_agent_takes_it(tmp_path):
+    from types import SimpleNamespace
+
+    from app.chat import runner
+
+    frames = []
+    sent = []
+    withdrawn = []
+
+    async def send(text, *, mode):
+        sent.append((text, mode))
+        return f"msg-{len(sent)}"
+
+    async def withdraw_message(request):
+        withdrawn.append(request.message_id)
+        return SimpleNamespace(removed=True)
+
+    session = SimpleNamespace(send=send, rpc=SimpleNamespace(queue=SimpleNamespace(withdraw_message=withdraw_message)))
+    bridge = CopilotBridge(frames.append, tmp_path, None, None, TurnStopSignal(), 3)
+    follow_up = {"type": "user_msg", "turn_id": "turn-2", "text": "and for 2025?", "mergeable": True}
+    bridge.begin("turn-1", "claude-opus-5-5", "high")
+    assert await bridge.merge_follow_up(session, follow_up) is False
+    bridge.mergeable = True
+    assert await bridge.merge_follow_up(session, {**follow_up, "mergeable": False}) is False
+    bridge.observe({"type": "assistant.message", "data": {"content": "Revenue in 2024 was 10."}})
+    assert await bridge.merge_follow_up(session, {**follow_up, runner.MERGE_GROUP: "someone-else@x"}) is False
+    assert await bridge.merge_follow_up(session, follow_up) is True
+    assert sent == [(runner._merged_prompt(["and for 2025?"], cut_short=True), "immediate")]
+    assert "follow_up_taken" not in [frame["type"] for frame in frames]
+    bridge.observe({"type": "user.message", "data": {"messageId": "msg-1", "delivery": "queued"}})
+    assert "follow_up_taken" not in [frame["type"] for frame in frames]
+    bridge.observe({"type": "user.message", "data": {"messageId": "msg-1", "delivery": "steering"}})
+    assert frames[-1] == {"type": "follow_up_taken", "turn_ids": ["turn-2"]}
+    bridge.observe({"type": "assistant.message", "data": {"content": "2024: 10, 2025: 12"}})
+    bridge.terminal = True
+    bridge.finished.set()
+    bridge.finish()
+    answer = next(frame for frame in frames if frame["type"] == "assistant_message")
+    assert answer["content"] == "2024: 10, 2025: 12"
+
+    bridge.begin("turn-3", "claude-opus-5-5", "high")
+    bridge.mergeable = True
+    assert await bridge.merge_follow_up(session, {**follow_up, "turn_id": "turn-4"}) is True
+    bridge.terminal = True
+    bridge.observe({"type": "user.message", "data": {"messageId": "msg-2", "delivery": "steering"}})
+    assert frames[-1]["type"] != "follow_up_taken"
+    entry = bridge.follow_ups[0]
+    assert await bridge.withdraw_follow_up(session, entry) is True
+    assert (withdrawn, entry["state"]) == (["msg-2"], "withdrawn")
+
+
+@pytest.mark.anyio
+async def test_copilot_follow_up_keeps_text_after_an_early_pickup_and_flags_a_failed_send(tmp_path):
+    from types import SimpleNamespace
+
+    frames = []
+
+    async def send(text, *, mode):
+        return "msg-1"
+
+    async def failing_send(text, *, mode):
+        raise RuntimeError("rejected")
+
+    follow_up = {"type": "user_msg", "turn_id": "turn-2", "text": "and for 2025?", "mergeable": True}
+    bridge = CopilotBridge(frames.append, tmp_path, None, None, TurnStopSignal(), 3)
+    bridge.begin("turn-1", "claude-opus-5-5", "high")
+    bridge.mergeable = True
+    bridge.observe({"type": "assistant.message", "data": {"content": "Revenue in 2024 was 10."}})
+    bridge.observe({"type": "user.message", "data": {"messageId": "msg-1", "delivery": "steering"}})
+    bridge.observe({"type": "assistant.message", "data": {"content": "2024: 10, 2025: 12"}})
+    assert await bridge.merge_follow_up(SimpleNamespace(send=send), follow_up) is True
+    bridge.terminal = True
+    bridge.finished.set()
+    bridge.finish()
+    answer = next(frame for frame in frames if frame["type"] == "assistant_message")
+    assert answer["content"] == "2024: 10, 2025: 12"
+
+    failing = CopilotBridge(frames.append, tmp_path, None, None, TurnStopSignal(), 3)
+    failing.begin("turn-3", "claude-opus-5-5", "high")
+    failing.mergeable = True
+    assert await failing.merge_follow_up(SimpleNamespace(send=failing_send), follow_up) is True
+    assert failing.follow_ups[0]["state"] == "failed"
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("exit_kind", ["eof", "canceled_turn", "task_cancel", "invalid_policy"])
 async def test_copilot_executor_starts_while_waiting_and_closes_without_a_session(
     tmp_path, monkeypatch, capsys, exit_kind
@@ -1998,8 +2106,10 @@ async def test_copilot_prepares_idle_without_a_question_and_revalidates_dispatch
         assert first["infinite_sessions"] == {"enabled": True, "background_compaction_threshold": 0.8}
         denied = await first["hooks"]["on_pre_tool_use"]({"toolName": "bash", "toolArgs": {"command": "forbidden"}}, {})
         assert denied["permissionDecision"] == "deny"
-        with pytest.raises(RuntimeError, match="not active"):
-            await first["on_user_input_request"]({"question": "Premature question"}, {})
+        assert "on_user_input_request" not in first and "builtin:ask_user" not in first["available_tools"]
+        ask = next(tool for tool in first["tools"] if tool.name == "ask_user")
+        premature = await ask.handler(SimpleNamespace(arguments={"questions": []}))
+        assert premature.result_type == "denied" and premature.text_result_for_llm == "Turn is not active"
         if case in {"metadata_cancel", "metadata_eof", "resume_cancel", "resume_eof"}:
             release.set()
             async with asyncio.timeout(2):
@@ -2701,7 +2811,7 @@ async def test_copilot_fast_role_checks_native_identity_without_inline_routing(t
         bridge, tmp_path, (bridge.model, bridge.effort), include_restore=False, context="fast"
     )
     assert "custom:request_model_tier" not in options["available_tools"]
-    assert [tool.name for tool in options["tools"]] == ["bash"]
+    assert [tool.name for tool in options["tools"]] == ["bash", "ask_user"]
     with pytest.raises(ValueError, match="fixed"):
         bridge.begin("mutation", "claude-opus-5-5", "high")
     context = SimpleNamespace(

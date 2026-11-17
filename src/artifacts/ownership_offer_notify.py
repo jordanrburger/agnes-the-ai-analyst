@@ -3,8 +3,9 @@ from __future__ import annotations
 import html
 import logging
 from datetime import UTC, datetime
+from urllib.parse import urlsplit
 
-from src.artifacts.access_request_notify import EXCERPT_MAX, neutralise_chat
+from src.artifacts.access_request_notify import EXCERPT_MAX, neutralise_chat, notify_base_url
 from src.notification_wording import person_name, row_body
 
 logger = logging.getLogger(__name__)
@@ -38,9 +39,20 @@ def _within_recipient_cap(user_id: str) -> bool:
 
 
 def _absolute(path: str) -> str:
-    from app.auth.public_url import public_base_url
+    return f"{notify_base_url()}{path}"
 
-    return f"{public_base_url()}{path}"
+
+def _answer_elsewhere(url: str, readable: bool) -> str:
+    from app.instance_config import get_instance_name
+
+    site = get_instance_name()
+    host = urlsplit(url).netloc
+    if host:
+        site = f"{site} ({host})"
+    where = "Needs you in your Inbox"
+    if readable:
+        where += " or the banner on the artifact page"
+    return f"You can also answer in {site}: open {where}, or use the command agnes artifact transfer list."
 
 
 def _can_read(user: dict, artifact: dict) -> bool:
@@ -52,18 +64,23 @@ def _can_read(user: dict, artifact: dict) -> bool:
         return False
 
 
-def _email_html(lines: list[str], message: str, url: str, link_label: str) -> str:
+def _email_html(lines: list[str], message: str, url: str, link_label: str, fallback: str) -> str:
     body = "".join(f"<p>{html.escape(line)}</p>" for line in lines)
     if message:
         body += f'<blockquote style="white-space:pre-wrap">{html.escape(message[:EXCERPT_MAX])}</blockquote>'
-    return body + f'<p><a href="{html.escape(url)}">{html.escape(link_label)}</a></p>'
+    body += f'<p><a href="{html.escape(url)}">{html.escape(link_label)}</a></p>'
+    if fallback:
+        body += f"<p>{html.escape(fallback)}</p>"
+    return body
 
 
-def _plain_text(lines: list[str], message: str, url: str) -> str:
+def _plain_text(lines: list[str], message: str, url: str, fallback: str) -> str:
     parts = list(lines)
     if message:
         parts.append(message[:EXCERPT_MAX])
     parts.append(url)
+    if fallback:
+        parts.append(fallback)
     return "\n\n".join(parts)
 
 
@@ -75,7 +92,9 @@ def _chat_text(lines: list[str], message: str, url: str, *, slack: bool) -> str:
     return "\n".join(parts)
 
 
-def _deliver(recipient: dict, subject: str, lines: list[str], message: str, url: str, link_label: str) -> None:
+def _deliver(
+    recipient: dict, subject: str, lines: list[str], message: str, url: str, link_label: str, fallback: str = ""
+) -> None:
     from src.artifacts.share_notify import send_user_chat, send_user_email
 
     if not _within_recipient_cap(str(recipient["id"])):
@@ -83,8 +102,8 @@ def _deliver(recipient: dict, subject: str, lines: list[str], message: str, url:
     send_user_email(
         recipient,
         subject,
-        _plain_text(lines, message, url),
-        _email_html(lines, message, url, link_label),
+        _plain_text(lines, message, url, fallback),
+        _email_html(lines, message, url, link_label, fallback),
     )
     send_user_chat(
         str(recipient["id"]),
@@ -144,13 +163,15 @@ def _notify_target(transfer_id: str) -> None:
         f"{name} offers to make you the owner of “{title}”.",
         "Nothing changes until you accept. You would become the owner of the artifact as it is at that moment.",
     ]
+    url = _absolute(path)
     _deliver(
         target,
         f"{name} offers you ownership of “{title}”",
         lines,
         message,
-        _absolute(path),
+        url,
         "Review the offer",
+        _answer_elsewhere(url, readable),
     )
 
 
