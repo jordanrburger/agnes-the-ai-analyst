@@ -45,7 +45,13 @@ import {
   viewerGuestsEnabled,
   viewerMenu,
 } from './bar'
-import { ConfirmDialog, TextDialog, type ConfirmKind, type ViewerDialog } from './dialogs'
+import {
+  ConfirmDialog,
+  PassageLinkDialog,
+  TextDialog,
+  type ConfirmKind,
+  type ViewerDialog,
+} from './dialogs'
 import { editorApi, KEYS as EDITOR_KEYS } from '../artifact-editor/api'
 import { changedPages, draftKey } from '../artifact-editor/pages'
 import { artifactDetailApi, KEYS as DETAIL_KEYS } from '../artifact-detail/api'
@@ -57,6 +63,7 @@ import { humanError } from '../../api/errorMessages'
 import {
   arrivalVersion,
   documentHash,
+  passageLink,
   sectionHash,
   hasArrival,
   readArrival,
@@ -716,9 +723,22 @@ export function useArtifactViewer(
   )
   mayComment.current = comments.query.data?.may_comment
   const canComment = comments.query.data?.may_comment === true && !trashed
+  const passageTarget =
+    !trashed &&
+    !presenting &&
+    !comparing &&
+    !hides.has('copy_link') &&
+    !(spaceContext.data?.is_space && !onPage) &&
+    !!data?.url &&
+    (!onPage || !!shownPage)
+      ? { url: data?.url ?? null, version: onPage ? pageVersion : showing, page: shownPage }
+      : null
+  const passageRef = useRef(passageTarget)
+  passageRef.current = passageTarget
+  const canLink = passageTarget !== null
   useEffect(() => {
-    postToFrame({ type: 'pub-config', comment: canComment })
-  }, [canComment])
+    postToFrame({ type: 'pub-config', comment: canComment, link: canLink })
+  }, [canComment, canLink])
   const anchorsRef = useRef(anchors)
   anchorsRef.current = anchors
   useEffect(() => {
@@ -755,13 +775,19 @@ export function useArtifactViewer(
       if (!msg) return
       if (bridgeRef.current(msg)) return
       if (
-        (msg.type === 'pub-comment' || msg.type === 'pub-select') &&
+        (msg.type === 'pub-comment' ||
+          msg.type === 'pub-select' ||
+          msg.type === 'pub-passage-link') &&
         (msg.page ?? null) !== shownPageRef.current
       )
         return
       if (msg.type === 'pub-ready') {
         postToFrame({ type: 'pub-anchors', anchors: anchorsRef.current })
-        postToFrame({ type: 'pub-config', comment: mayComment.current === true })
+        postToFrame({
+          type: 'pub-config',
+          comment: mayComment.current === true,
+          link: passageRef.current !== null,
+        })
         if (pendingReveal.current) {
           const tid = pendingReveal.current
           pendingReveal.current = null
@@ -776,6 +802,13 @@ export function useArtifactViewer(
           suffix: typeof msg.suffix === 'string' ? msg.suffix.slice(0, 64) : '',
         })
         setPanel('comments')
+      } else if (msg.type === 'pub-passage-link') {
+        const target = passageRef.current
+        const url = target && passageLink(target.url, target.version, target.page, msg.fragment)
+        if (!url) return
+        void copyText(url, { copied: 'Link copied', failed: null }).then((ok) => {
+          if (!ok) setDialog({ kind: 'passage-link', url })
+        })
       } else if (msg.type === 'pub-anchored' && Array.isArray(msg.tids)) {
         anchored.current = new Set(msg.tids.filter((x): x is string => typeof x === 'string'))
         const waiting = revealOnAnchor.current
@@ -1567,6 +1600,9 @@ export function useArtifactViewer(
           }}
           onConfirm={() => act.mutate({ kind: dialog.action, ...confirmCalls[dialog.action] })}
         />
+      )}
+      {dialog?.kind === 'passage-link' && (
+        <PassageLinkDialog url={dialog.url} onClose={() => setDialog(null)} />
       )}
       {dialog?.kind === 'rename' && (
         <TextDialog

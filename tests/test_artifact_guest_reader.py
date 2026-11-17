@@ -49,7 +49,7 @@ def test_stranger_gets_the_agnes_bar_above_the_document(guest):
     assert response.status_code == 200
     body = response.text
     assert 'class="gr-bar"' in body
-    assert f'src="/p/{SHARE}/guest/frame?utm_source=news"' in body
+    assert f'src="/p/{SHARE}/guest/frame?v=1&amp;latest=1&amp;utm_source=news"' in body
     assert "Sign in" in body
     assert "reader-menu.js" not in body
     assert response.headers["x-frame-options"] == "DENY"
@@ -59,6 +59,22 @@ def test_an_older_version_frames_that_version(guest):
     body = guest.get(f"/p/{SHARE}/v/1", headers=TAB).text
     assert f'src="/p/{SHARE}/guest/frame?v=1"' in body
     assert "Version 1" in body
+
+
+def test_a_copied_passage_link_names_the_version_the_frame_shows(guest, reader_state):
+    import re
+    from urllib.parse import parse_qs, urlsplit
+
+    from tests._passage_js import guest_copies, run_passage
+
+    built = run_passage("P.withPassage(hash, spec)", hash="", spec={"exact": "Hello", "prefix": "", "suffix": ""})
+    body = guest.get(f"/p/{SHARE}", headers=TAB).text
+    frame_src = re.search(r'id="gr-frame"[^>]*src="([^"]+)"', body).group(1).replace("&amp;", "&")
+    passage_url = re.search(r'data-passage-url="([^"]+)"', body).group(1)
+    frame_version = parse_qs(urlsplit(frame_src).query)["v"]
+    copied = guest_copies(passage_url, built)["written"]
+    assert frame_version == ["1"] and copied == [passage_url + built]
+    assert urlsplit(copied[0]).path == f"/p/{SHARE}/v/1"
 
 
 def test_author_hidden_items_stay_hidden(guest, reader_state):

@@ -2153,6 +2153,7 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
         MEMORY_CHECK_MARGIN_BOUNDS,
         MEMORY_CHECK_PARALLEL_BOUNDS,
         MEMORY_CHECK_RUNS_BOUNDS,
+        MEMORY_KEEP_QUOTED_MIN_CHARS_BOUNDS,
         MEMORY_MIN_DISTINCT_USERS_BOUNDS,
         MEMORY_RECHECK_INTERVAL_BOUNDS,
         MEMORY_STALE_AFTER_BOUNDS,
@@ -2226,6 +2227,7 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
         ("check_parallel_attempts", MEMORY_CHECK_PARALLEL_BOUNDS),
         ("recheck_interval_days", MEMORY_RECHECK_INTERVAL_BOUNDS),
         ("stale_after_days", MEMORY_STALE_AFTER_BOUNDS),
+        ("keep_quoted_min_chars", MEMORY_KEEP_QUOTED_MIN_CHARS_BOUNDS),
     ):
         rules[("corporate_memory_v2", key)] = (int, lo, hi)
     for key, (_fdefault, flo, fhi) in (
@@ -5773,7 +5775,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Chat engine inside Docker sandboxes: claude-code or copilot. Copilot requires Postgres, "
                 "the copilot_conversations rollout switch and its durable-turn, agent-job "
-                "and cancellation prerequisites. Changing the engine needs a restart."
+                "and cancellation prerequisites. Changing the engine needs a restart. On copilot a marketplace "
+                "plugin contributes its skills, its MCP servers and its PreToolUse, PostToolUse, "
+                "PostToolUseFailure, UserPromptSubmit and SessionStart hooks, which Agnes runs before its "
+                "approval gate, so a hook can block a call but never approve one. Its slash commands, agents "
+                "and hooks for other events are not loaded, and the server log names each plugin that ships them."
             ),
         },
         "copilot": {
@@ -5906,6 +5912,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "their chat session, so the composer's /<skill-name> menu entries "
                 "actually resolve. Turning it OFF removes marketplace skills from "
                 "that menu too — the menu never offers what nothing delivers. "
+                "With chat.harness copilot plugin skills, MCP servers and the hooks Copilot can run are delivered. "
                 "Resolved from the same overlay-only source as chat.enabled."
             ),
         },
@@ -9248,6 +9255,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 90,
             "hint": "Propose retiring a memory item nobody used and no re-check verified for this many days. A person decides each proposal. 0 never proposes it. Clamped 0-3650.",
         },
+        "keep_quoted_min_chars": {
+            "kind": "int",
+            "default": 20,
+            "hint": (
+                "With memory_keep_quoted_evidence on: the shortest evidence quote, in characters after collapsing "
+                "spaces, that keeps its evidence when a re-read misses the lesson. A shorter quote is withdrawn as "
+                "before. Clamped 1-500. Read on every capture."
+            ),
+        },
         "trust_upstream_approval": {
             "kind": "bool",
             "default": False,
@@ -9298,6 +9314,30 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Keep one piece of knowledge in one proposal: combine knowledge about the same task into the "
                 "open proposal of the same domain and scope, and let reviewers merge two waiting proposals."
+            ),
+        },
+        "question_domain_coverage": {
+            "kind": "float",
+            "default": 0.75,
+            "hint": (
+                "How much of a domain's wording an open question must cover before a suggested domain reaches the "
+                "domain's curators without an admin confirming it, while question routing is on. Clamped 0.5-1.0."
+            ),
+        },
+        "question_domain_margin": {
+            "kind": "float",
+            "default": 1.5,
+            "hint": (
+                "How many times the next domain's score the best one must reach for that confident suggestion. "
+                "Clamped 1.0-10.0."
+            ),
+        },
+        "question_routing": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Ask the person most likely to know each open question in their inbox, with Answer, Not me and "
+                "Dismiss, three asks a week at most per person."
             ),
         },
         "curator_routing": {
@@ -11640,6 +11680,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "word. OFF by default. Takes effect on the next run of the improvement agent."
             ),
         },
+        "memory_keep_quoted_evidence": {
+            "kind": "bool",
+            "default": _flag_default("features", "memory_keep_quoted_evidence", False),
+            "hint": (
+                "A re-read of a conversation keeps proposal evidence whose quote is still in the conversation, "
+                "instead of withdrawing it because the new read missed the lesson. OFF by default. Takes effect "
+                "on the next capture."
+            ),
+        },
         "memory_group_scoped_knowledge": {
             "kind": "bool",
             "default": _flag_default("features", "memory_group_scoped_knowledge", False),
@@ -13153,6 +13202,19 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "Vertex call (vision, scan OCR, anonymization, fact extraction, auto-title, guardrails); "
                         "an explicit extraction.facts.vertex_region still wins. Chat turns through the broker "
                         "stay on the chat region."
+                    ),
+                },
+                "request_labels": {
+                    "kind": "map",
+                    "key_kind": "string",
+                    "value_kind": "string",
+                    "default": {},
+                    "hint": (
+                        "Extra billing labels sent with Vertex calls while the vertex_request_labels switch is on, "
+                        "next to agnes_instance and agnes_workload (chat models on Vertex's OpenAI-compatible "
+                        "endpoint are not labelled). Setting agnes_instance here replaces the instance slug. Lowercase letters, digits, _ and -, at most 63 characters; anything else "
+                        "is cleaned or dropped. Keep values few and fixed: Google allows 1,000 distinct values per "
+                        "label key over the billing account's lifetime."
                     ),
                 },
             },

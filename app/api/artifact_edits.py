@@ -5,8 +5,8 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, WithJsonSchema
 
-from app.api.artifacts import _actor, _require_owner, _require_read, _service, _translate
-from app.artifacts.access import human_id, require_artifacts_enabled
+from app.api.artifacts import _actor, _require_read, _service, _translate
+from app.artifacts.access import human_id, require_artifact_level, require_artifacts_enabled
 from app.auth.dependencies import get_current_user
 from src.artifacts.artifact_edit import MAX_KEY_CHARS, MAX_OPS, MAX_OUTLINE_LIMIT
 from src.artifacts.composed_publish import MAX_PART_PAGE_CHARS, PART_PAGE_CHARS
@@ -26,6 +26,13 @@ def _require_switch(user: Any = Depends(get_current_user)) -> None:
                 "message": "Editing artifacts this way is turned off on this instance",
             },
         )
+
+
+_require_look_lock_owner = require_artifact_level(
+    "owner",
+    message="Only the artifact's owner can lock or unlock its look.",
+    hint="Ask the artifact's owner to lock or unlock it.",
+)
 
 
 router = APIRouter(
@@ -363,7 +370,9 @@ def read_part(
 
 
 @router.put("/{artifact_id}/look-lock", response_model=LockResult)
-def set_look_lock(body: LockRequest, ctx: Any = Depends(_require_owner), svc: Any = Depends(_service)) -> dict:
+def set_look_lock(
+    body: LockRequest, ctx: Any = Depends(_require_look_lock_owner), svc: Any = Depends(_service)
+) -> dict:
     """Lock or unlock the look of a composed artifact; the owner only.
 
     `{"locked": true}` stores the hashes of the design and behaviour parts of the version readers see (the

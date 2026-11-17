@@ -681,7 +681,7 @@ def _ai_section(instructions: str) -> str:
     )
 
 
-def _gate_script(share_id: str, sign_in_url: str = "") -> str:
+def _gate_script(share_id: str, sign_in_url: str = "", passage_cookie: str = "") -> str:
     """The gate pages' one script tag (``/_static/gate.js``): in a browser
     it continues into ``sign_in_url`` (empty on the unlock page, which has
     nowhere to go).
@@ -690,11 +690,12 @@ def _gate_script(share_id: str, sign_in_url: str = "") -> str:
     return (
         '<script src="/_static/gate.js"'
         f' data-share="{html.escape(share, quote=True)}"'
-        f' data-sign-in="{html.escape(sign_in_url, quote=True)}"></script>'
+        f' data-sign-in="{html.escape(sign_in_url, quote=True)}"'
+        f' data-passage-cookie="{html.escape(passage_cookie, quote=True)}"></script>'
     )
 
 
-def sign_in_page(share_id: str, *, sign_in_url: str, instructions: str) -> str:
+def sign_in_page(share_id: str, *, sign_in_url: str, instructions: str, passage_cookie: str = "") -> str:
     """The ``401`` page every HTML client gets for an instance-only artifact.
 
     With JavaScript (a person's browser) ``gate.js`` continues straight into
@@ -712,7 +713,7 @@ def sign_in_page(share_id: str, *, sign_in_url: str, instructions: str) -> str:
 <h1>Sign in to read this artifact</h1>
 <p>This artifact is shared with signed-in members of this Agnes instance.</p>
 <a class="btn btn-primary btn-wide" href="{html.escape(sign_in_url, quote=True)}">Sign in</a>
-{_gate_script(share_id, sign_in_url)}
+{_gate_script(share_id, sign_in_url, passage_cookie)}
 </div>
 {_ai_section(instructions)}
 </div>""",
@@ -1314,6 +1315,7 @@ def status_bar_script_tag(
     expiry_warning_days: int = 14,
     draft_mode: str = "badge",
     connect_base: str | None = None,
+    markdown_url: str | None = None,
 ) -> str:
     """The status-bar tag (design spec §2), appended like the reader menu.
 
@@ -1355,6 +1357,8 @@ def status_bar_script_tag(
         attrs.append(("data-support-url", support_url))
     if connect_base:
         attrs.append(("data-connect-base", connect_base))
+    if markdown_url:
+        attrs.append(("data-markdown-url", markdown_url))
     rendered = "".join(_html_attr(name, str(value)) for name, value in attrs)
     return f'<script src="/_static/status-bar.js"{rendered}></script>'
 
@@ -1479,6 +1483,10 @@ def embed_player_page(ref: EmbedRef) -> str:
 def read_notice_script_tag(*, named: bool = False) -> str:
     attr = ' data-named="1"' if named else ""
     return f'<script src="/_static/read-notice.js"{attr}></script>'
+
+
+def passage_script_tag() -> str:
+    return '<script src="/_static/passage.js"></script>'
 
 
 def engagement_script_tag(
@@ -1742,6 +1750,7 @@ def unlock_page(
     base_url: str = "",
     instructions: str = "",
     next_path: str = "",
+    passage_cookie: str = "",
 ) -> str:
     """The password form for a locked artifact (spec §8.3).
 
@@ -1776,7 +1785,7 @@ def unlock_page(
 {error_html}
 </form>
 <p class="hint">Don’t have it? Ask the person who shared this link.</p>
-{_gate_script(share_id)}
+{_gate_script(share_id, "", passage_cookie)}
 </div>
 {_ai_section(instructions)}
 </div>
@@ -2708,6 +2717,7 @@ def guest_reader_page(
     markdown_url: str,
     copy_url: str,
     xlsx_url: str | None = None,
+    passage_url: str | None = None,
     theme: str = "blue",
     look_next: bool = False,
     theme_head: str = "",
@@ -2818,8 +2828,9 @@ def guest_reader_page(
             f"{html.escape(guest.label)}</span>" + guest_sign_out_form(share_id, guest.csrf_token, "gr-btn")
         )
         byline = byline.replace("</span>", " · reads are recorded</span>", 1)
+    passage_attr = f' data-passage-url="{html.escape(passage_url, quote=True)}"' if passage_url else ""
     body = f"""<div class="gr" data-share="{html.escape(share_id, quote=True)}"
- data-copy-url="{html.escape(copy_url, quote=True)}" data-title="{html.escape(page_title or title, quote=True)}">
+ data-copy-url="{html.escape(copy_url, quote=True)}"{passage_attr} data-title="{html.escape(page_title or title, quote=True)}">
 <header class="gr-bar">
 <div class="gr-left">
 {_guest_brand_mark()}

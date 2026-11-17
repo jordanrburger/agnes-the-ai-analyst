@@ -2193,7 +2193,6 @@ def share(
             typer.echo(json.dumps(state, indent=2, default=str))
             return
         group_ends = state.get("group_ends") or {}
-        levels = state.get("levels") or {}
         group_ids = state.get("group_ids") or []
         people = state.get("users") or []
         audience = state.get("audience")
@@ -2210,19 +2209,7 @@ def share(
             typer.echo(
                 "Not shared with any group. Grant one with: agnes artifact share ARTIFACT --group G --level reader"
             )
-        for gid in group_ids:
-            end = group_ends.get(gid) or {}
-            typer.echo(
-                f"  {gid}  {ROLE_NAMES[levels.get(gid, 'read')]}{_end_suffix(end.get('ends_at'), end.get('ended'))}"
-            )
-        if "everyone" in group_ends and "everyone" not in group_ids and not everyone_end.get("ended"):
-            end = group_ends["everyone"]
-            typer.echo(f"  everyone  Everyone audience{_end_suffix(end.get('ends_at'), end.get('ended'))}")
-        for person in people:
-            email = person.get("email")
-            person_level = person.get("level", "read")
-            role = ROLE_NAMES.get(person_level, person_level)
-            typer.echo(f"  {email}  {role}{_end_suffix(person.get('ends_at'), person.get('ended'))}")
+        _echo_share_rows(state)
         return
 
     if group_op and bool(group) == bool(remove):
@@ -2312,14 +2299,32 @@ def share(
     if as_json:
         typer.echo(json.dumps(result, indent=2, default=str))
         return
-    typer.echo(f"group_ids={result.get('group_ids')} levels={result.get('levels')}")
-    if result.get("users") is not None:
-        typer.echo(f"users={result.get('users')}")
-    for gid, end in sorted((result.get("group_ends") or {}).items()):
-        typer.echo(f"  {gid}{_end_suffix(end.get('ends_at'), end.get('ended'))}")
-    for person in result.get("users") or []:
-        if person.get("ends_at"):
-            typer.echo(f"  {person.get('email')}{_end_suffix(person.get('ends_at'), person.get('ended'))}")
+    typer.echo("Sharing saved.")
+    everyone_end = (result.get("group_ends") or {}).get("everyone") or {}
+    _echo_share_rows(result)
+    if everyone_end.get("ended") and "everyone" not in (result.get("group_ids") or []):
+        ended_on = access_end.stamp_label(everyone_end.get("ends_at"), True).removeprefix("ended on ")
+        typer.echo(f"The Everyone access ended on {ended_on}.")
+
+
+def _role_name(level: str | None) -> str:
+    stored = level or "read"
+    return ROLE_NAMES.get(stored, stored)
+
+
+def _echo_share_rows(state: dict) -> None:
+    group_ends = state.get("group_ends") or {}
+    levels = state.get("levels") or {}
+    group_ids = state.get("group_ids") or []
+    for gid in group_ids:
+        end = group_ends.get(gid) or {}
+        typer.echo(f"  {gid}  {_role_name(levels.get(gid))}{_end_suffix(end.get('ends_at'), end.get('ended'))}")
+    everyone = group_ends.get("everyone") or {}
+    if "everyone" in group_ends and "everyone" not in group_ids and not everyone.get("ended"):
+        typer.echo(f"  everyone  Everyone audience{_end_suffix(everyone.get('ends_at'), everyone.get('ended'))}")
+    for person in state.get("users") or []:
+        role = _role_name(person.get("level"))
+        typer.echo(f"  {person.get('email')}  {role}{_end_suffix(person.get('ends_at'), person.get('ended'))}")
 
 
 def _detail_code(resp) -> str | None:
@@ -2967,6 +2972,14 @@ def _print_import_report(status: dict) -> None:
         typer.echo(f"  {len(links)} link(s) in the content point at other instances and were not linked")
     for name in report.get("missing_static_assets") or []:
         typer.echo(_safe(f"  missing on this instance: /_static/{name}"))
+    not_kept = report.get("parts_not_kept") or []
+    if not_kept:
+        total = report.get("parts_not_kept_total", len(not_kept))
+        typer.echo(f"  {total} version(s) kept as a page without their composed parts:")
+    for item in not_kept:
+        typer.echo(_safe(f"    v{item.get('version')} (was v{item.get('original')})"))
+    if report.get("parts_not_kept_more"):
+        typer.echo(f"    and {report['parts_not_kept_more']} more not listed")
     for note in report.get("notes") or []:
         typer.echo(_safe(f"  note: {note}"))
     if report.get("provenance"):

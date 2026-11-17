@@ -18,6 +18,7 @@ FILE_SCAN_LIMIT = 256_000
 FIRST_PARTY_SERVERS = frozenset({"agnes", "agnes-foundation", "host"})
 
 _CRITICAL_TOOLS = frozenset({"agent_delete", "delete_agent", "agents_delete", "ExitPlanMode"})
+_PASSWORD_TOOL = "artifact_password"
 _FILE_TOOLS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit"})
 _SHARING_TEXT = re.compile(r"share|sharing|visibility|everyone|\bpublic\b|--group|--audience|--access", re.IGNORECASE)
 _SENSITIVE_TEXT = re.compile(
@@ -33,6 +34,8 @@ _SEGMENT_BREAK = re.compile(r"[\n|;&]")
 _AGNES_WORD = re.compile(r"\bagnes\b", re.IGNORECASE)
 _AGENT_WORD = re.compile(r"\bagents?\b", re.IGNORECASE)
 _DELETE_WORD = re.compile(r"\b(delete|rm|remove)\b", re.IGNORECASE)
+_PASSWORD_WORD = re.compile(r"\bpassword\b", re.IGNORECASE)
+_CLEAR_FLAG = re.compile(r"--clear\b", re.IGNORECASE)
 _QUOTING = re.compile(r"[\\'\"]")
 _REACHES_AGNES = re.compile(r"\bagnes\b|\bcurl\b|\bwget\b|https?://", re.IGNORECASE)
 _SHARE_TOOL = re.compile(r"share|visibility|audience", re.IGNORECASE)
@@ -128,9 +131,13 @@ def _deletes_agent(text: str) -> bool:
     )
 
 
+def _clears_password(text: str) -> bool:
+    return any(_PASSWORD_WORD.search(part) and _CLEAR_FLAG.search(part) for part in _SEGMENT_BREAK.split(text))
+
+
 def _mentions_critical(text: str) -> bool:
     flat = _normalized(text)
-    if _SENSITIVE_TEXT.search(text) or _SENSITIVE_TEXT.search(flat) or _deletes_agent(flat):
+    if _SENSITIVE_TEXT.search(text) or _SENSITIVE_TEXT.search(flat) or _deletes_agent(flat) or _clears_password(flat):
         return True
     return bool(_INDIRECTION.search(text) and _REACHES_AGNES.search(flat))
 
@@ -149,6 +156,8 @@ def is_critical(tool: Any, arguments: dict | None, command: Any = None) -> bool:
     args = arguments if isinstance(arguments, dict) else None
     if name in _CRITICAL_TOOLS:
         return True
+    if name == _PASSWORD_TOOL:
+        return args is None or _truthy(args.get("clear"))
     if tool == "Bash":
         text = args.get("command") if args and isinstance(args.get("command"), str) else command
         return not isinstance(text, str) or _text_is_critical(text)
@@ -229,6 +238,14 @@ def effective_level(user_email: str | None, agent_id: str | None) -> str:
     return level if level in LEVELS else ASK
 
 
+def raises(before: str | None, after: str | None) -> bool:
+    return _rank(after) > _rank(before)
+
+
+def _rank(level: str | None) -> int:
+    return LEVELS.index(level) if level in LEVELS else 0
+
+
 def is_human_turn(user_email: str | None, session_id: str, agent_id: str | None) -> bool:
     from src.human_turn import HUMAN_CHAT_SURFACES, HumanTurnRefused, verified_human_turn
     from src.repositories import users_repo
@@ -281,6 +298,7 @@ __all__ = [
     "frame_arguments",
     "is_critical",
     "is_human_turn",
+    "raises",
     "opens_sharing",
     "owns_agent",
     "skips_card",

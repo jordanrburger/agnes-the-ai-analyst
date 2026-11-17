@@ -22,7 +22,11 @@ Some actions always ask, whatever you choose:
 
 - deleting an agent,
 - sharing something with everyone, or making it public,
+- removing the password from a public link,
 - plans the agent wants you to approve before it starts.
+
+Only a person answers a card. An agent, or a script it runs, cannot answer its own cards: the card
+waits for you.
 
 Agnes checks the first two on the server too. If an agent tries to share with everyone or make
 something public from a script, without your OK on a card for that step, Agnes refuses it and the
@@ -53,6 +57,6 @@ the token `agnes auth login` stores.
 
 Where your admin turned it on, you can also see your choice from a terminal with
 `agnes agent approval-level show` (`--agent <name>` for one agent), and change it with
-`agnes agent approval-level set <level>`. Changing it from the terminal needs your own full-surface
-personal token; the token `agnes auth login` stores can only read it. Claude can tell you your
-choice, but not change it.
+`agnes agent approval-level set <level>`. From the terminal you can only lower it, with your own
+full-surface personal token; raising it needs you signed in to Agnes. The token `agnes auth login`
+stores can only read it. Claude can tell you your choice, but not change it.

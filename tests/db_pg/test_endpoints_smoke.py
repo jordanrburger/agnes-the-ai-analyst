@@ -1242,7 +1242,7 @@ class TestMemoryOpenQuestionsSmoke:
             assert [r.status_code for r in responses] == [501] * 4, [r.text for r in responses]
             return
         assert [r.status_code for r in responses] == [200, 404, 404, 404], [r.text for r in responses]
-        assert responses[0].json() == {"questions": []}
+        assert responses[0].json() == {"questions": [], "total": 0}
         assert c.get(base, headers=_analyst_headers(seeded_app_both)).status_code == 403
 
 
@@ -1273,6 +1273,29 @@ class TestMemoryQuestionOffersSmoke:
         assert responses[0].json() == {"question_offers": True}
         assert c.get(pref, headers=h).json() == {"question_offers": False}
         assert c.get("/api/chat/nope/question-offer", headers=h).status_code in (403, 404)
+
+
+class TestMemoryQuestionAsksSmoke:
+    def test_every_route_answers_on_both_backends(self, seeded_app_both, monkeypatch):
+        from src.corporate_memory import question_routing
+
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        base = "/api/memory/question-asks"
+        assert c.get(base, headers=h).status_code == 404
+        monkeypatch.setattr(question_routing, "asks_on", lambda: True)
+        monkeypatch.setattr("app.api.memory_question_asks.asks_on", lambda: True)
+        responses = [
+            c.get(base, headers=h),
+            c.get(f"{base}/ask_x", headers=h),
+            c.post(f"{base}/ask_x/answer", json={"answer": "yes"}, headers=h),
+            c.post(f"{base}/ask_x/not-me", headers=h),
+            c.post(f"{base}/ask_x/dismissal", json={}, headers=h),
+        ]
+        if seeded_app_both["backend"] == "duckdb":
+            assert [r.status_code for r in responses] == [501] * 5, [r.text for r in responses]
+            return
+        assert [r.status_code for r in responses] == [200, 404, 404, 404, 404], [r.text for r in responses]
+        assert responses[0].json() == {"asks": []}
 
 
 class TestMemorySourceGapsSmoke:
@@ -4847,7 +4870,7 @@ class TestAgentSessionAnswerRoutesSmoke:
 
         class _OneCardManager:
             async def deliver_approval_decision(
-                self, chat_id, request_id, decision, *, sender_email=None, by_person=False
+                self, chat_id, request_id, decision, *, sender_email=None, by_person=False, by_agent=False
             ):
                 if request_id != cls.OPEN_CARD:
                     return Delivery(DeliveryOutcome.FAILED, "unknown_request")

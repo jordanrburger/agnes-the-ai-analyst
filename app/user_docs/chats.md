@@ -203,6 +203,14 @@ to such a host is refused too. If a refusal stands in the way of something
 you need, say what you want to achieve rather than which command to run;
 there is usually another route.
 
+### When {{ brand }} asks you a question
+
+When {{ brand }} needs a decision from you, it can ask up to four questions in
+one card. Pick an option for each, or several where the question allows it,
+or type your own answer. If you skip the questions, {{ brand }} carries on
+with its best judgment. If nobody answers for a long time, it stops and waits
+for your reply.
+
 ### When {{ brand }} asks for permission
 
 Foreground commands have an execution time limit. If a command exceeds it,
@@ -402,7 +410,9 @@ middle of a step that is running. The unfinished answer then disappears, and
 {{ brand }} answers your earlier and your new message together in one reply.
 Several messages sent during one answer are answered together too. When they
 are separate tasks, the reply answers each in its own part. This works in the
-web chat, in conversations with agents too. Stop still stops the answer.
+web chat, in conversations with agents too. Stop still stops the answer. In a
+chat shared with other people, only your own messages join your answer; a
+message someone else sends waits for its own turn and is answered as them.
 
 ### If you send messages very quickly
 
@@ -561,6 +571,11 @@ Good to know:
   Agents page, the agent panel's **Files** tab). To use
   it in another conversation, pick it from **Previous upload** instead of
   uploading it again.
+- With the Copilot engine enabled, the assistant looks at an attached image,
+  and at the chart images of an artifact region you select, the same way it
+  does on the default engine. A model your administrator added from another
+  provider that cannot see images says so and asks you to describe the
+  picture instead of guessing.
 - A file you attach before sending your first message stays on the message
   when you start a new chat from that empty conversation, and when you switch
   agent before sending. It is only left behind if you open a conversation that

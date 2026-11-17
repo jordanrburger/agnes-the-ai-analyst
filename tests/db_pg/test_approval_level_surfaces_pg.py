@@ -42,12 +42,18 @@ def _sandbox() -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
-def test_a_full_surface_personal_token_sets_the_level_and_the_connector_reads_it(world):
+def test_a_full_surface_personal_token_only_lowers_the_level_and_the_connector_reads_it(world, seeded_app_both):
     client, _flags, pat = world
+    session = {"Authorization": f"Bearer {seeded_app_both['analyst_token']}"}
+    full = pat("all")
 
-    assert client.put(LEVEL, headers=pat("all"), json={"level": "everything"}).json() == {"level": "everything"}
-    assert client.get(LEVEL, headers=_connector()).json() == {"level": "everything"}
-    assert client.get(LEVEL, headers=pat("stack")).json() == {"level": "everything"}
+    raised = client.put(LEVEL, headers=full, json={"level": "everything"})
+    assert raised.status_code == 403 and raised.json()["detail"]["code"] == "interactive_session_required"
+    assert client.put(LEVEL, headers=session, json={"level": "everything"}).json() == {"level": "everything"}
+    assert client.put(LEVEL, headers=full, json={"level": "except_critical"}).json() == {"level": "except_critical"}
+    assert client.put(LEVEL, headers=full, json={"level": "except_critical"}).status_code == 200
+    assert client.get(LEVEL, headers=_connector()).json() == {"level": "except_critical"}
+    assert client.get(LEVEL, headers=pat("stack")).json() == {"level": "except_critical"}
 
 
 def test_no_stack_token_connector_or_agent_run_raises_the_level(world):
