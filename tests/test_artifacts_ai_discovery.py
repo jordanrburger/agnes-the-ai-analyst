@@ -233,7 +233,7 @@ def test_locked_browser_gets_unlock_form_with_ai_section(reader_client, locked):
     assert response.status_code == 401
     text = response.text
     assert f'action="/p/{SHARE}/unlock"' in text
-    assert f'<script src="/_static/gate.js" data-share="{SHARE}" data-sign-in="">' in text
+    assert f'<script src="/_static/gate.js" data-share="{SHARE}" data-sign-in=""' in text
     assert response.headers["content-security-policy"] == GATE_CSP
     assert "<details" in text and "For AI assistants" in text
     assert "<!-- For AI assistants:" in _head_of(text)

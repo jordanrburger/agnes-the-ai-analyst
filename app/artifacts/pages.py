@@ -681,7 +681,7 @@ def _ai_section(instructions: str) -> str:
     )
 
 
-def _gate_script(share_id: str, sign_in_url: str = "") -> str:
+def _gate_script(share_id: str, sign_in_url: str = "", passage_cookie: str = "") -> str:
     """The gate pages' one script tag (``/_static/gate.js``): in a browser
     it continues into ``sign_in_url`` (empty on the unlock page, which has
     nowhere to go).
@@ -690,11 +690,12 @@ def _gate_script(share_id: str, sign_in_url: str = "") -> str:
     return (
         '<script src="/_static/gate.js"'
         f' data-share="{html.escape(share, quote=True)}"'
-        f' data-sign-in="{html.escape(sign_in_url, quote=True)}"></script>'
+        f' data-sign-in="{html.escape(sign_in_url, quote=True)}"'
+        f' data-passage-cookie="{html.escape(passage_cookie, quote=True)}"></script>'
     )
 
 
-def sign_in_page(share_id: str, *, sign_in_url: str, instructions: str) -> str:
+def sign_in_page(share_id: str, *, sign_in_url: str, instructions: str, passage_cookie: str = "") -> str:
     """The ``401`` page every HTML client gets for an instance-only artifact.
 
     With JavaScript (a person's browser) ``gate.js`` continues straight into
@@ -712,7 +713,7 @@ def sign_in_page(share_id: str, *, sign_in_url: str, instructions: str) -> str:
 <h1>Sign in to read this artifact</h1>
 <p>This artifact is shared with signed-in members of this Agnes instance.</p>
 <a class="btn btn-primary btn-wide" href="{html.escape(sign_in_url, quote=True)}">Sign in</a>
-{_gate_script(share_id, sign_in_url)}
+{_gate_script(share_id, sign_in_url, passage_cookie)}
 </div>
 {_ai_section(instructions)}
 </div>""",
@@ -1484,6 +1485,10 @@ def read_notice_script_tag(*, named: bool = False) -> str:
     return f'<script src="/_static/read-notice.js"{attr}></script>'
 
 
+def passage_script_tag() -> str:
+    return '<script src="/_static/passage.js"></script>'
+
+
 def engagement_script_tag(
     share_id: str, *, token: str, report_seconds: int, idle_seconds: int, utm: dict[str, str]
 ) -> str:
@@ -1745,6 +1750,7 @@ def unlock_page(
     base_url: str = "",
     instructions: str = "",
     next_path: str = "",
+    passage_cookie: str = "",
 ) -> str:
     """The password form for a locked artifact (spec §8.3).
 
@@ -1779,7 +1785,7 @@ def unlock_page(
 {error_html}
 </form>
 <p class="hint">Don’t have it? Ask the person who shared this link.</p>
-{_gate_script(share_id)}
+{_gate_script(share_id, "", passage_cookie)}
 </div>
 {_ai_section(instructions)}
 </div>

@@ -1,0 +1,45 @@
+from __future__ import annotations
+
+from urllib.parse import quote
+
+from tests._passage_js import run_passage
+
+TEXT = "Intro line. Revenue grew 11% in Q3. Costs fell. Revenue grew 11% in Q3. Outro."
+
+
+def test_a_passage_is_found_by_its_context_and_an_equal_context_is_a_tie():
+    unique = run_passage("P.locate(text, spec)", text=TEXT, spec={"exact": "Costs fell.", "prefix": "", "suffix": ""})
+    assert unique == {"start": TEXT.index("Costs fell."), "end": TEXT.index("Costs fell.") + 11, "tied": False}
+    picked = run_passage(
+        "P.locate(text, spec)",
+        text=TEXT,
+        spec={"exact": "Revenue grew 11% in Q3.", "prefix": "Costs fell. ", "suffix": " Outro."},
+    )
+    assert picked["start"] == TEXT.rindex("Revenue grew") and picked["tied"] is False
+    tied = run_passage("P.locate(text, spec)", text=TEXT, spec={"exact": "Revenue grew", "prefix": "", "suffix": ""})
+    assert tied["tied"] is True
+    missing = run_passage(
+        "P.locate(text, spec)", text=TEXT, spec={"exact": "Profit doubled", "prefix": "", "suffix": ""}
+    )
+    assert missing is None
+
+
+def test_a_long_passage_is_cut_and_every_link_fits_what_sign_in_and_unlock_carry():
+    from app.artifacts.reader_auth import PASSAGE_COOKIE_MAX_LENGTH, passage_fragment
+
+    text = "Before " + "a" * 400 + "TAIL" + " after the end."
+    start = len("Before ")
+    cut = run_passage("P.selector(text, start, end, 300)", text=text, start=start, end=len(text) - 15)
+    assert cut == {"exact": "a" * 300, "prefix": "Before ", "suffix": "a" * 32}
+
+    share = "s" * 128
+    long_cjk = {"exact": "漢字の文章" * 60, "prefix": "前" * 32, "suffix": "後" * 32}
+    for hash_, kept in (("#tab=2", "tab=2&"), ("#view=[x]", ""), ("#present=3", ""), ("#" + "a" * 600, "")):
+        built = run_passage("P.withPassage(hash, spec)", hash=hash_, spec=long_cjk)
+        fragment = built[1:]
+        assert fragment.startswith(kept + "agnes-passage="), hash_
+        carried = quote(f"{share}|{fragment}", safe="-_.!~*'()")
+        assert len(carried) <= PASSAGE_COOKIE_MAX_LENGTH, hash_
+        assert passage_fragment(carried, share) == fragment, hash_
+        spec = run_passage("P.split(hash).spec", hash=built)
+        assert spec["exact"] and long_cjk["exact"].startswith(spec["exact"]), hash_

@@ -534,6 +534,10 @@ _Avoid_: Last good version, approved head, reader head
 A note a person or their assistant leaves on an Artifact: on a passage of one version or on the whole document, with replies under it and a status of Open, Addressed (in a named version) or Dismissed. The button that starts one is Comment and the one that sends it is Post.
 _Avoid_: Thread (in anything a person reads; the API keeps `thread_id`), feedback, annotation
 
+**Passage link**:
+A link to one passage of an Artifact, copied with **Copy link** next to selected text: it opens the version being read scrolled to that passage and highlights it. It gives nobody access to the Artifact.
+_Avoid_: Deep link, anchor link, text fragment
+
 **Artifact (list kind)**:
 An Artifact people read, comment on and present, as opposed to a Space, which connects Artifacts, or an App, which they use as a tool. The Artifacts list's Kind filter offers Artifact, Space and App side by side where Spaces and Apps are listed there.
 _Avoid_: Page (retired as the name of the kind; a Page is part of an Artifact), document, doc (an uploaded file in the Library), report (as the name of the kind)

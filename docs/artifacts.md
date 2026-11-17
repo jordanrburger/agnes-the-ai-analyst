@@ -4480,6 +4480,34 @@ calls no API and never names the reader. Top to bottom:
 | AI | one chat row (`chat`): **Ask Agnes** when it is on for the document, otherwise **Open in Agnes chat**; **Copy for an AI assistant** (`copy_for_ai` — the link plus a pointer to `/context`) | yes |
 | Footer | **Manage document** (someone who may manage, never in view-as), **About artifacts** (`about`) | only `about` |
 
+Selecting text in the document shows a small bar next to the selection (`.pubchips`,
+`data-agnes-chrome`): **Comment** under the conditions above, and **Copy link** for every
+reader unless the author hid `copy_link`, never in view-as, while presenting or on a Space
+home. **Copy link** copies a passage link: the reader URL of the version being read, always
+pinned (`/p/{s}/v/{n}`, `/p/{s}/pages/{p}/v/{n}`, keeping the validated space context), with
+the fragment `#agnes-passage=<encoded JSON {exact, prefix, suffix}>` (exact at most 300
+characters, prefix and suffix 32, the whole envelope at most 4,000 encoded characters, and
+`exact` shortened until the fragment also fits the sign-in and unlock carry below: 3,900
+characters once re-encoded with a 128-character share id). An authored fragment present when
+the link was copied is kept in front of it, `#<authored>&agnes-passage=…`, when it is at most
+512 URL-safe characters; otherwise it is left out. Opening the link is resolved by `passage.js`, spliced into the
+head of every reader document (`/p/{s}`, `/v/{n}`, Pages; never `/raw`, `/review/frame` or an
+embed) independently of the menu, so it works with `reader_menu` off. It runs before the
+author's scripts, puts the authored fragment back with `history.replaceState` (falling back
+to `location.replace`) so the author's own routing never sees the envelope, then waits up to
+six seconds for the passage to render, scrolls it to the centre and highlights it with the
+CSS Custom Highlight API (native selection where that API is missing) without touching the
+author's nodes. A missing, malformed or tied passage leaves the reader where they are with a
+short notice. The capture, scoring and tie rules are one shared object (`AgnesPassage`, also
+used by the selection bar); `/review#rv-select=` is unchanged. The link grants nothing: the
+reader gate decides as for any other URL. The fragment never reaches the server, so the sign-in
+and password pages carry it themselves: `gate.js` stores a fragment holding a passage envelope,
+bound to the share id, in the short-lived host-only cookie `pub_hs_passage` (five minutes,
+at most 3,900 encoded characters), and `/_handoff` and `POST /p/{s}/unlock` re-validate it
+(`passage_fragment`: this share id, URL-fragment characters only, a passage envelope at the end,
+bounded) before appending it to their redirect `Location`, then delete it. Scrolling uses the
+matched range's own rectangle, first inside each scrollable ancestor, then the window.
+
 With the rollout switch `artifact_comment_flow` on, a count of the Open
 Artifact comments the reader may see (`data-open-comments`, computed by
 `_open_comment_count` through `_visible_threads`, so a reader sees only their
