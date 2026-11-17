@@ -486,6 +486,7 @@ SWITCHES: tuple[Switch, ...] = (
             "sharing, spending, voice calls, approval level, pause, copy, template, delete; `agent_settings_get` reads "
             "them), and `agent_secret_offer` shows a card whose secure form takes the agent's tokens and secrets "
             "outside the chat."
+            " On an agent they own, a person also adds a connection by clicking: the chat box's + menu (Connection) and, with `compact_agent_panel`, the Works with card's Add open a picker of the registered services, and the chosen one shows the same connection card as the `connection_offer` tool."
         ),
     ),
     Switch(
@@ -508,6 +509,25 @@ SWITCHES: tuple[Switch, ...] = (
             "stays refused by the wallet. An agent owner's tool pre-approvals also skip the card in the owner's "
             "live chats. On an agent shared with you, your own level counts. Off: every card asks as before and "
             "pre-approvals apply only to unattended runs."
+        ),
+    ),
+    Switch(
+        name="agent_surface_parity",
+        purpose="rollout",
+        issue=6978,
+        introduced="2026-11-09",
+        config_keys=("features", "agent_surface_parity"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A person manages their agents' handoffs, approval level, settings changes and connection access "
+            "requests from the CLI and from their Claude connector too, not only in the web chat. Agent runs "
+            "still never allow, raise or confirm anything for themselves. Off: those routes keep accepting only "
+            "the web session or a full-surface personal token, and the new MCP tools are hidden."
         ),
     ),
     Switch(
@@ -579,6 +599,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="approval_ask_again",
+        purpose="rollout",
+        issue=6968,
+        introduced="2026-11-09",
+        config_keys=("features", "approval_ask_again"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "An approval card nobody answered in time stays in the web chat as timed out, says what was not "
+            "done and offers Try again, which sends a message asking the agent to request it again (a fresh "
+            "card; nothing runs without it). It is rebuilt from history after a reload. The agent ends such a "
+            "web turn without writing anything, keeps one short sentence on Slack and Teams, and retries only "
+            'when the person asks. Off: the card shows only "Expired" and is gone after a reload, '
+            "and the agent explains the timeout itself."
+        ),
+    ),
+    Switch(
         name="semantic_drafter_access",
         purpose="rollout",
         issue=6583,
@@ -614,8 +655,30 @@ SWITCHES: tuple[Switch, ...] = (
             "The streamable MCP endpoint trusts a signed identity assertion from an identity-aware edge proxy "
             "(for example Cloudflare Access): a request carrying an assertion for the configured "
             "mcp_edge_identity audience runs as the matching active user, through a short-lived token of the "
-            "edge client, which sees only allowlisted read-only tools; every call is audited. Off: the "
+            "edge client, which sees only allowlisted read-only tools (every tool the account may use, "
+            "narrowed by the allowlist, with mcp_edge_full_tools on); every call is audited. Off: the "
             "assertion header is ignored and the endpoint accepts only its own OAuth tokens and PATs."
+        ),
+    ),
+    Switch(
+        name="mcp_edge_full_tools",
+        purpose="rollout",
+        issue=7572,
+        introduced="2026-11-16",
+        default_on_since="2026-11-16",
+        config_keys=("features", "mcp_edge_full_tools"),
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "An agent that reaches MCP through the edge identity (mcp_edge_identity) gets the same tools as "
+            "any other MCP connection of that account: tools that change things, and admin tools when the "
+            "account is an admin. mcp_edge_identity.tool_allowlist is then the only narrowing: a set list "
+            "serves exactly the listed tools, an empty one every tool the account may use. Off: only "
+            "allowlisted read-only tools are served and admin tools stay closed."
         ),
     ),
     Switch(
@@ -1053,6 +1116,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="issue_answer_first",
+        purpose="rollout",
+        issue=7488,
+        introduced="2026-11-14",
+        config_keys=("features", "issue_answer_first"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Automated answers: with Issue Connectors and issue triage on, a triaged report waits for the "
+            "instance's answer-first connector (set with `agnes admin issue connector update <name> "
+            "--answers-first`) before it reaches its responder; with no answer before the connector's timeout "
+            "(default 15 minutes) it is routed as before. Reports to a sensitive rubric responder and reports "
+            "withheld from connectors are never held. Off: no report is held and a connector cannot be set to "
+            "answer first; holds already running time out and route. Live, read on every call."
+        ),
+    ),
+    Switch(
         name="memory_decision_effects",
         purpose="rollout",
         issue=5708,
@@ -1280,6 +1364,24 @@ SWITCHES: tuple[Switch, ...] = (
             "with the person's access, table access policies included. Off: the dialog shows no metrics "
             "and a metric already pinned shows as unavailable. Needs home_dashboard on and a "
             "Postgres-backed instance."
+        ),
+    ),
+    Switch(
+        name="monitored_indicators",
+        purpose="rollout",
+        introduced="2026-11-15",
+        issue=7509,
+        config_keys=("features", "monitored_indicators"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Shared and personal monitored indicators, scheduled contextual agent assessments, "
+            "Home attention and management through REST, CLI and MCP. Existing and new Home pins "
+            "automatically select personal monitoring; unpinning stops it. Requires Postgres."
         ),
     ),
     Switch(
@@ -2235,6 +2337,29 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="memory_keep_unchanged_capture",
+        purpose="rollout",
+        issue=4330,
+        introduced="2026-11-16",
+        config_keys=("corporate_memory_v2", "keep_unchanged_capture"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "When session analysis reads a chat conversation again at the same signals prompt and the same point, "
+            "for example after a facet prompt change re-extracts it, the lessons already captured are kept as they "
+            "are: proposal evidence and what the improvement loop already used do not change. Uploaded and "
+            "telemetry sessions, whose content can change without their end moving, are captured again as "
+            "before. Personal notes are "
+            "still proposed from the re-read, and capture on request still replaces the lessons. Needs "
+            "`corporate_memory_v2` on. Off: the re-read replaces the lessons, proposal evidence keeps the old "
+            "wording and lessons already used come back unused, as before."
+        ),
+    ),
+    Switch(
         name="memory_proposal_merge",
         purpose="rollout",
         issue=3258,
@@ -2278,6 +2403,29 @@ SWITCHES: tuple[Switch, ...] = (
             "Open, Resolved and Dismissed views, Resolve for a gap that needs a fix at the source, a domain an "
             "admin can set, and the questions each gap would answer. Needs `corporate_memory_v2` on. "
             "Postgres-only. Makes no LLM calls. Off: both pages behave as before."
+        ),
+    ),
+    Switch(
+        name="memory_question_offers",
+        purpose="rollout",
+        issue=3258,
+        introduced="2026-11-16",
+        config_keys=("corporate_memory_v2", "question_offers"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Offers an Open Knowledge Question to a person in web chat when their conversation is on the same "
+            "topic, as a line under a finished answer: the question text only, with Answer and Not me. At most "
+            "one offer per conversation and three asks per person in seven days, never in agent, API, "
+            "scheduled, shared, channel or private conversations, and never a question the person asked, one "
+            "outside their memory domains or one meant for a team they are not in. An answer becomes a taught "
+            "signal and goes through proposal, check and approval; Not me stops that question for them. Each "
+            "person can turn offers off in Settings, Memory. Loop health counts offers, answers and Not me. "
+            "Needs `corporate_memory_v2` and `chat_user_memory` on, since the setting lives on the Memory page. Postgres-only. Makes no LLM calls. Off: no offers are made."
         ),
     ),
     Switch(
@@ -2485,6 +2633,24 @@ SWITCHES: tuple[Switch, ...] = (
             "An action whose success the page declares (saving or removing a session annotation, "
             "saving or deleting a saved session view, starting a cache warmup) confirms with a "
             "short success message. Off: those actions finish without a message, as before."
+        ),
+    ),
+    Switch(
+        name="new_version_notice",
+        purpose="rollout",
+        issue=6957,
+        introduced="2026-11-09",
+        config_keys=("features", "new_version_notice"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A browser tab left open across an upgrade says that a new version is live and offers "
+            "Reload, so it stops running the previous version against the new server. Off: the "
+            "tab keeps the version it loaded until the person reloads it."
         ),
     ),
     Switch(
@@ -3201,10 +3367,11 @@ SWITCHES: tuple[Switch, ...] = (
         name="graph",
         purpose="rollout",
         introduced="2026-09-22",
+        default_on_since="2026-11-14",
         config_keys=("graph", "enabled"),
         env_var="AGNES_GRAPH_ENABLED",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -3215,7 +3382,9 @@ SWITCHES: tuple[Switch, ...] = (
             "grants. Postgres-only (A3 ratchet) — a DuckDB-backed instance answers a typed "
             "501 regardless of this flag. Read surface (search/neighbors/claims) and write "
             "surface (ingest + corrections, scheduler-token-or-admin) both live behind this "
-            "flag. New feature — off by default."
+            "flag. On by default; an instance that saved it off stays off. On extracts "
+            "nothing and spends nothing: claims arrive only from `extraction_facts` or an "
+            "external producer."
         ),
     ),
     Switch(
@@ -3311,6 +3480,48 @@ SWITCHES: tuple[Switch, ...] = (
             "row, and each table part is its own model call. The facts are merged under the one document, "
             "and the document counts as done only when every part succeeded. Off: one call per "
             "document, as before, so a long price list can lose most of its rows to the output limit."
+        ),
+    ),
+    Switch(
+        name="extraction_facts_batch_default",
+        purpose="rollout",
+        introduced="2026-11-16",
+        issue=7540,
+        default_on_since="2026-11-16",
+        config_keys=("extraction", "facts", "batch_by_default"),
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Fact extraction uses the Anthropic Batches API when extraction.facts.transport is not set, "
+            "at half the price per document and with latency of up to 24 hours per batch, and a pass "
+            "that resolves to batch runs as one pass instead of being split into partitions. A "
+            "transport saved on the instance or on a connection still wins, and an instance whose "
+            "provider is Vertex AI still runs sync. Off: extraction uses the synchronous API."
+        ),
+    ),
+    Switch(
+        name="extraction_facts_empty_reply_guard",
+        purpose="rollout",
+        introduced="2026-11-13",
+        issue=7445,
+        config_keys=("extraction", "facts", "empty_reply_guard_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Fact extraction treats a reply with no facts on a long document as a failure, not a result. "
+            "A document of at least extraction.facts.empty_reply_min_chars characters whose reply names "
+            "nothing beyond the document keeps its existing facts, its reply is not cached, and it is read "
+            "once more in sections cut at paragraph and line boundaries, each starting with the document's "
+            "opening text. Still empty: its ledger status is empty_reply and it is read again only once its "
+            "content, the model or the prompt changes. Off: such a reply replaces the document's facts with none."
         ),
     ),
     Switch(
@@ -4716,6 +4927,35 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="artifact_content_and_design_separation",
+        purpose="rollout",
+        issue=2982,
+        introduced="2026-11-16",
+        config_keys=("features", "artifact_content_and_design_separation"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Artifact edits: an Editor or an agent with a content grant applies edit operations (today replace_text) "
+            "to any version of an HTML artifact, including an older one, and Agnes publishes the result as the new "
+            "version with a receipt; only the chosen text changes, markup, styles and scripts keep their exact bytes, "
+            "and a companion source.md is patched the same way or the edit is refused. Readers can list a "
+            "version's editable text spans. Composed artifacts: an HTML artifact published as parts (design, "
+            "behaviour, tagged content, named static datasets) that Agnes compiles into the page, edited with block, "
+            "data and part operations, take of design or behaviour from another version, and an owner's lock on the "
+            "design and behaviour parts enforced on every publish. Off: the edit, outline, part and lock routes and "
+            "publishing with parts answer 404 artifact_content_and_design_separation_disabled, the MCP tools are "
+            "hidden, the lock is not enforced, and published versions, composed ones included, are unaffected."
+            " Also gates the render service: an agent or person renders an artifact version or a URL in a "
+            "headless browser and gets screenshots and load errors (POST /api/render-jobs, MCP artifact_render, "
+            "CLI agnes render). Off: new renders answer 404 render_disabled, queued ones are cancelled, running ones "
+            "finish, and finished results stay readable to their caller until they expire."
+        ),
+    ),
+    Switch(
         name="better_search",
         purpose="rollout",
         issue=2982,
@@ -5483,13 +5723,14 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "One answer to messages sent while the agent is answering: in the web chat, a message that arrives "
-            "during an answer stops that answer at the next safe point (never in the middle of a tool call), its "
-            "unfinished text disappears, and the agent answers the earlier and the new messages together in one "
-            "reply; messages waiting behind an answer are answered together too. The stopped answer's token usage "
-            "is counted in the merged answer and the stopped turn is recorded as stopped, not failed. Scheduled, "
-            "topic and API turns never merge. Native runner only. Off: every message gets its own answer, one "
-            "after another. Read on every message."
+            "One answer to messages sent while the agent is answering: in the web chat, including agents' "
+            "conversations and topics, a message that arrives during an answer shows as Waiting until the agent "
+            "takes it at the next safe point (never in the middle of a tool call); the unfinished text disappears "
+            "and the agent answers the earlier and the new messages together in one reply, with unrelated tasks "
+            "in separate parts. On the native runner the answer is stopped and restarted, and its token usage is "
+            "counted in the merged answer; on the Copilot harness the message joins the running answer. Scheduled "
+            "and API turns never merge. Off: every message gets its own answer, one after another. Read on every "
+            "message."
         ),
     ),
     Switch(
@@ -5909,26 +6150,6 @@ SWITCHES: tuple[Switch, ...] = (
             "everyone else, labels it for admins, and its successor lists what it replaces. Off: marks are "
             "kept but ignored, and setting one answers 404. Postgres only. Live: cached for up to five minutes and "
             "cleared when the setting is saved or a table is edited."
-        ),
-    ),
-    Switch(
-        name="table_connection_edit",
-        purpose="rollout",
-        issue=7394,
-        introduced="2026-11-13",
-        config_keys=("features", "table_connection_edit"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Choose a table's source connection: the Connection field in the Edit panel of a Keboola table "
-            "on Admin > Tables, the `connection_id` argument of the MCP tool `admin_register_table` and the "
-            "MCP tool `admin_update_table`. Off: the field is not shown, the MCP tool is hidden from "
-            "`tools/list` and `connection_id` is refused over MCP; `PUT /api/admin/registry/{id}`, "
-            "`POST /api/admin/register-table` and the CLI keep accepting `connection_id`. Read on every request."
         ),
     ),
     Switch(
@@ -6590,6 +6811,28 @@ SWITCHES: tuple[Switch, ...] = (
             "seconds a run. Queued and running jobs stay, and so do agent runs and the SharePoint permission "
             "refresh and folder reindex jobs, whose finished rows other code reads later. Off: finished jobs "
             "are kept forever, as before. Read on every run."
+        ),
+    ),
+    Switch(
+        name="telemetry_identity_hints",
+        purpose="rollout",
+        issue=7623,
+        introduced="2026-11-16",
+        config_keys=("features", "telemetry_identity_hints"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Identity hints: a client identity seen through a shared telemetry token keeps the latest "
+            "`user.email` and `agnes.user` its sessions sent when neither matched an active account, and "
+            "`agnes admin telemetry identities`, its API and MCP tool show them as a hint for `assign`; the hint "
+            "never attributes a session. `agnes admin telemetry claims <identity-id>` reads the identity's "
+            "latest stored telemetry batches. Off: no hint is stored or shown, and "
+            "`GET /api/admin/telemetry/identities/{identity_id}/claims` answers 404. Postgres only. Read on "
+            "every request."
         ),
     ),
 )

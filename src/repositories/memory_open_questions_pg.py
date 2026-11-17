@@ -24,6 +24,7 @@ def question_key_sql(column: str) -> str:
 
 _SIGNALS = (
     "SELECT ms.source, ms.thread_id, ms.user_id, ms.subject, ms.conversation_end, ms.created_at, ms.prompt_version, "
+    "ms.audience_hint, "
     f"{question_key_sql('ms.subject')} AS k FROM memory_signals ms "
     "WHERE ms.signal_kind = 'knowledge_missing' AND ms.prompt_version <= :pv AND ms.withdrawn_at IS NULL "
     "AND ms.owner_user_id IS NULL "
@@ -54,7 +55,8 @@ _GROUPS = sa.text(
     "FROM d ORDER BY d.distinct_users DESC, d.last_seen_at DESC, d.question_id"
 )
 _MEMBERSHIP = sa.text(
-    f"WITH s AS ({_SIGNALS}) SELECT s.k, s.user_id, s.source || '/' || s.thread_id AS thread, s.created_at, "
+    f"WITH s AS ({_SIGNALS}) SELECT s.k, s.user_id, s.audience_hint, s.source || '/' || s.thread_id AS thread, "
+    "s.created_at, "
     "p.topic_id, p.topic_name FROM s "
     "LEFT JOIN session_conversation_paths p ON p.source = s.source AND p.thread_id = s.thread_id"
 )
@@ -145,6 +147,18 @@ class MemoryOpenQuestionsPgRepository:
         with self._conn(conn) as c:
             row = c.execute(stmt.with_for_update()).first()
             return dict(row._mapping) if row else None
+
+    @contextmanager
+    def question_lock(self, question_id: str) -> Iterator[bool]:
+        key = {"key": f"open-question:{question_id}"}
+        with self._engine.connect() as conn:
+            acquired = bool(conn.execute(sa.text("SELECT pg_try_advisory_lock(hashtext(:key))"), key).scalar())
+            try:
+                yield acquired
+            finally:
+                if acquired:
+                    conn.execute(sa.text("SELECT pg_advisory_unlock(hashtext(:key))"), key)
+                conn.commit()
 
     @contextmanager
     def _conn(self, conn: Connection | None) -> Iterator[Connection]:

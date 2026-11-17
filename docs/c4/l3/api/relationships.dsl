@@ -277,6 +277,11 @@ apiAgentAuthority -> apiWalletAccess "Classifies wallet-access MCP sources" "in-
 apiAgentAuthority -> appState "agent_scope, data packages, collections, grants, agent_runs and credentials" "SQL"
 apiAgentAuthority -> apiAccess "Each granter's current grants and admin status" "in-process"
 
+apiMonitoring -> apiRepoFactory "Indicator sets, selections, evaluation fences and personal finding state" "in-process"
+apiMonitoring -> apiAgentAuthority "Current profile and audience reach" "in-process"
+apiMonitoring -> wkMonitoring "Admits durable manual evaluations" "job queue"
+apiMonitoring -> apiNotify "Projects followed findings into the existing Inbox without private assessment text" "in-process"
+apiMcp -> apiMonitoring "Monitoring tools and bounded initial priority digest with the caller's bearer" "HTTP"
 apiMcp -> apiAppFactory "Foundation tools call the REST API over loopback with the caller's bearer" "HTTP"
 apiMcp -> apiAuthProviders "OAuth 2.1 access tokens" "in-process"
 apiMcp -> apiPatResolver "PAT authentication" "in-process"
@@ -335,6 +340,10 @@ apiArtifacts -> wkArtifactsJobs "Suggests a summary on request, sends the teleme
 apiArtifacts -> coordination "One-time reader embed and editor preview codes and per-user rate windows" "in-process or Redis"
 apiArtifacts -> apiAccess "Owner and admin checks under the Reader, Commenter and Editor role model" "in-process"
 
+apiRender -> appsRunner "Builds the render image and runs one render job" "HTTP"
+apiRender -> appState "Render jobs, findings and screenshots" "SQL"
+apiRender -> coordination "Stores single-use render grants" "in-process or Redis"
+apiArtifactsReader -> apiRender "Redeems a render grant and holds a render-bound asset token only while the job runs" "in-process"
 apiArtifactsReader -> apiArtifactsService "Audience, secrets and the design kit; renders a working-copy preview with the one Markdown render function that publishing uses, including the pinned design system's colours and bundled fonts" "in-process"
 apiArtifactsReader -> apiArtifactsLiveData "Serves live data and queues a refresh" "in-process"
 apiArtifactsReader -> apiArtifactKnowledgeSpaces "Reads current curation and bounded hierarchy snapshots using reader-host authority; locked member metadata never grants body or descendant access" "in-process"
@@ -512,7 +521,7 @@ apiOpsExport -> wkRuntime "Queues the first run and manual runs as ops-export jo
 apiIssues -> apiNotify "Mirrors reports and comments to the tracker" "in-process"
 apiIssues -> apiConfig "Support intake and push secrets" "in-process"
 apiIssues -> stateDisk "Attachments and screenshots" "File"
-apiIssues -> appState "issue_reports and comments, issue_triage, issue_responder_moves and issue_triage_rubric" "SQL"
+apiIssues -> appState "issue_reports and comments, issue_triage, issue_responder_moves and issue_triage_rubric, and the Issue Connector links, messages and feed events, which Postgres triggers write for linked reports" "SQL"
 apiIssues -> wkProductJobs "Queues an issue-triage job with each new report while a rubric is on" "job queue"
 
 apiPushDevices -> appState "Device bindings, delivery ledger and signing keys in the vault" "SQL"
@@ -613,3 +622,6 @@ apiInstanceAdmin -> appState "The admin queue counts open directory_corrections 
 apiWeb -> apiPeople "The people route guard and whether a /people/{id} page exists" "in-process"
 apiMcp -> apiDirectory "directory_person and directory_unit, listed only while the directory switch is on" "HTTP"
 apiMcp -> apiPeople "directory_search, directory_units, directory_reporting_lines, directory_job_description, _set and directory_correction_report while the people switch is on; record_help, help_records_list, help_record_decide, find_capability, capabilities_list, capability_declare and capability_confirm while the capabilities switch is on" "HTTP"
+apiIdentityApi -> apiPolicies "Administers per-table writer allowances under the policy-write lock" "in-process"
+apiPolicies -> apiInstanceAdmin "Runs job policy writes through the shared admin validation and revision path" "in-process"
+dataApp -> apiPolicies "Writes allowed policies and reads narrow mapping and group context with a run-scoped token" "HTTPS"

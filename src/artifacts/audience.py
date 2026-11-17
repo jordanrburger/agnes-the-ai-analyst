@@ -335,6 +335,7 @@ def audience_gap(
     ``owner_uncovered`` says the owner themself is outside it. Same
     overrides as :func:`audience_covers`. Never an email.
     """
+    from app.auth.group_sources import group_labels
     from src.repositories import user_groups_repo, users_repo
 
     identity = identity_user_id or artifact.get("data_identity_user_id")
@@ -344,7 +345,7 @@ def audience_gap(
         subject, audience, grant_group_ids, visibility=visibility, instance_audience=instance_audience
     )
     everyone = everyone_group_id()
-    names = {str(g["id"]): g["name"] for g in user_groups_repo().list_all()} if group_ids else {}
+    names = {str(g["id"]): group_labels.group_label(g) for g in user_groups_repo().list_all()} if group_ids else {}
     groups = sorted(
         ({"group_id": g, "name": "Everyone" if g == everyone else names.get(g, g)} for g in group_ids),
         key=lambda g: str(g["name"]).lower(),

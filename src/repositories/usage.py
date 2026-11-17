@@ -904,6 +904,8 @@ class UsageRepository:
         # apply must not come back as an unfiltered list.
         if filters.get("tag") or filters.get("review") or filters.get("rating"):
             raise RequiresPostgresBackend("session annotation filters")
+        if filters.get("identity_id"):
+            raise RequiresPostgresBackend("session identity filter")
         source = filters.get("source")
         if source == "chat":
             where.append(f"({UsageRepository._CHAT_FILE_PREDICATE})")

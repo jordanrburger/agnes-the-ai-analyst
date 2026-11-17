@@ -294,6 +294,13 @@ class ReviewWorkOut(BaseModel):
     )
 
 
+class QuestionOffersOut(BaseModel):
+    asked: int = Field(description="Open knowledge questions offered in chat in the window.")
+    answered: int = Field(description="Of those, answered by the person they were offered to.")
+    not_me: int = Field(description="Of those, the person said the question is not for them.")
+    unanswered: int = Field(description="Of those, neither answered nor declined.")
+
+
 class PipelineOut(BaseModel):
     days: int
     authors_outside_listed_groups: int = Field(
@@ -335,6 +342,11 @@ class PipelineOut(BaseModel):
     kai: KaiOut
     captures: CaptureHealthOut
     unbacked_evidence: UnbackedEvidenceOut
+    question_offers: QuestionOffersOut | None = Field(
+        default=None,
+        description="Open knowledge questions offered in chat in the window and what became of them; null while "
+        "the memory_question_offers switch is off.",
+    )
     honest_numbers: bool = Field(
         default=False,
         description="The `memory_impact_honest_numbers` switch is on: show automatic approvals apart from a reviewer's.",

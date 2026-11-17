@@ -6,8 +6,7 @@ tracked in keboola/agnes-the-ai-analyst#3132. The flip is gated on every row bei
 row names a user-visible control, state or message and where the Jinja head implements it
 (`chat.html` id, or a function in `app/web/static/js/chat.js` or one of its modules). Tick `[x]`
 when the React head covers the row. Tick a deliberate difference too, and add "(decided: …)" with
-the reason. Islands (`web/src/islands/*`) already in React still count: the React head has to
-mount or absorb them.
+the reason.
 
 ## Slice 1 — shell, transcript, stream, send
 

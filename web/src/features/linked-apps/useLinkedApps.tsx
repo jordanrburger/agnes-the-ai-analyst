@@ -160,7 +160,9 @@ export function useLinkedApps(api: ApiClient, initialSource?: string) {
           await client.grant(group.id, app.slug)
         } catch (error) {
           if (error instanceof ApiError && error.status === 409) continue
-          failures.push(`${app.name} → ${group.name}: ${builderErrorText(error)}`)
+          failures.push(
+            `${app.name} → ${group.display_name || group.name}: ${builderErrorText(error)}`,
+          )
         }
       }
     if (failures.length > 0) {

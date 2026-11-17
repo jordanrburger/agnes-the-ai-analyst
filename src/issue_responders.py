@@ -59,9 +59,9 @@ def _group_ids(user: Any) -> frozenset[str]:
 
     if not isinstance(user, dict) or not user.get("id") or not is_person(user):
         return frozenset()
-    from src.repositories import user_group_members_repo
+    from app.auth.access import _user_group_ids
 
-    return frozenset(str(g) for g in user_group_members_repo().list_groups_for_user(str(user["id"])))
+    return frozenset(str(g) for g in _user_group_ids(str(user["id"])))
 
 
 def scope_for(user: Any, rubric: Rubric) -> ResponderScope | None:

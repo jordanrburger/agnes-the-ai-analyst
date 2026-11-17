@@ -147,8 +147,8 @@ def report_problems(
             inbox.resolve(key, NO_LONGER_REPORTED)
         for key in sorted(before - reported - handled):
             inbox.resolve_except(key, admin_ids, "You are no longer an admin")
-        if new and not before:
-            _post_outage(label, clean, url)
+        if new:
+            _post_outage(label, new, url)
     return ProblemReport(
         open=sorted(k.removeprefix(prefix) for k in (reported | before) - handled),
         new=sorted(p.key for p in new),

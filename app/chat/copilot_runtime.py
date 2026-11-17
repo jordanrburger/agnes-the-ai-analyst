@@ -34,6 +34,8 @@ _MAINTENANCE_TRACKED_ATTEMPTS = 1024
 _CONTEXT_METADATA_SECONDS = 3.0
 _PAIRING_WAIT_SECONDS = 2.0
 _DEFAULT_BACKGROUND_FRACTION = 0.8
+_MAX_QUESTIONS = 4
+_MAX_QUESTION_OPTIONS = 4
 _SERVERS = ("agnes-foundation", "agnes")
 _ROUTING_TOOL = "request_model_tier"
 _ROUTING_TIERS = {"light": 0, "standard": 1, "heavy": 2}
@@ -86,6 +88,34 @@ def canonical_tool(name: str, server: str | None = None, tool: str | None = None
             if name.startswith(prefix):
                 return canonical_tool("", source, name[len(prefix) :])
     return None
+
+
+def _questions(value: Any) -> list[dict]:
+    if not isinstance(value, list) or not 1 <= len(value) <= _MAX_QUESTIONS:
+        return []
+    questions = []
+    for item in value:
+        if not isinstance(item, dict) or not isinstance(item.get("question"), str) or not item["question"].strip():
+            return []
+        options = item.get("options")
+        if not isinstance(options, list) or not 2 <= len(options) <= _MAX_QUESTION_OPTIONS:
+            return []
+        if not all(isinstance(option, dict) and isinstance(option.get("label"), str) for option in options):
+            return []
+        questions.append(
+            {
+                "question": item["question"],
+                "header": str(item.get("header") or ""),
+                "multiSelect": item.get("multiSelect") is True,
+                "options": [
+                    {"label": option["label"], "description": str(option.get("description") or "")}
+                    for option in options
+                ],
+            }
+        )
+    if len({question["question"] for question in questions}) != len(questions):
+        return []
+    return questions
 
 
 def _wire(value: dict) -> str:
@@ -414,6 +444,10 @@ class CopilotBridge:
         self.frame_seq = 0
         self.closing = False
         self.maintenance_interrupted = asyncio.Event()
+        self.mergeable = False
+        self.merge_group: Any = None
+        self.follow_ups: list[dict] = []
+        self.seen_user_messages: dict[str, tuple[int, int]] = {}
 
     def provider_config(self) -> dict:
         return _provider(self.wire)
@@ -502,6 +536,10 @@ class CopilotBridge:
         self.budget_refusal = None
         self.messages: list[str] = []
         self.deltas: list[str] = []
+        self.mergeable = False
+        self.merge_group = None
+        self.follow_ups.clear()
+        self.seen_user_messages.clear()
         self.tokens_in = self.tokens_out = self.cache_read = self.cache_write = 0
         self.tool_count = self.model_calls = self.compactions = 0
         self.tools.clear()
@@ -715,38 +753,42 @@ class CopilotBridge:
 
         return PermissionDecisionReject(feedback="Only explicitly gated tools are authorized")
 
-    async def ask(self, data: dict, context: dict) -> dict:
+    async def ask(self, invocation: Any) -> Any:
+        from copilot import ToolResult
 
-        if (
-            not self.active
-            or self.cancelled
-            or self.closing
-            or self.terminal
-            or self.stop_signal.stop_requested.is_set()
-        ):
-            raise RuntimeError("Turn is not active")
+        from app.chat import runner
+
+        if self.halted():
+            return ToolResult(result_type="denied", text_result_for_llm="Turn is not active")
         if self.action_mode():
-            raise RuntimeError("Questions are unavailable in action mode")
+            return ToolResult(result_type="denied", text_result_for_llm="Questions are unavailable in action mode")
         if self.question_gate is None:
-            raise RuntimeError("Question gate is unavailable")
-        question = str(data.get("question", ""))
-        outcome, answers = await self.question_gate.ask(
-            {
-                "questions": [
-                    {
-                        "question": question,
-                        "header": "Question",
-                        "multiSelect": False,
-                        "options": [{"label": str(choice), "description": ""} for choice in data.get("choices", [])],
-                    }
-                ]
-            }
-        )
-        if outcome != "answered" or not answers:
-            self.stop_signal.request_stop()
-            raise RuntimeError(f"Question {outcome}; no answer was supplied")
-        answer = str(answers.get(question, ""))
-        return {"answer": answer, "wasFreeform": answer not in data.get("choices", [])}
+            return ToolResult(result_type="failure", text_result_for_llm="Questions are unavailable in this session")
+        args = invocation.arguments if isinstance(invocation.arguments, dict) else {}
+        questions = _questions(args.get("questions"))
+        if not questions:
+            return ToolResult(
+                result_type="failure",
+                text_result_for_llm="Provide 1 to 4 questions, each with question text and 2 to 4 labelled options.",
+            )
+        outcome, answers = await self.question_gate.ask({"questions": questions})
+        if outcome == "answered" and answers:
+            pairs = ", ".join(
+                f"{json.dumps(question, ensure_ascii=False)}={json.dumps(answer, ensure_ascii=False)}"
+                for question, answer in answers.items()
+            )
+            return ToolResult(
+                text_result_for_llm=(
+                    f"User has answered your questions: {pairs}. You can now continue with the user's answers in mind."
+                )
+            )
+        if outcome == runner.UNATTENDED:
+            message = runner.QUESTION_UNATTENDED_MESSAGE
+        elif outcome == "timeout":
+            message = runner.question_timeout_message(self.question_gate.timeout_seconds)
+        else:
+            message = runner.QUESTION_DISMISSED_MESSAGE
+        return ToolResult(text_result_for_llm=message)
 
     async def steer(self, session: Any, frame: dict) -> None:
         response = {
@@ -778,6 +820,79 @@ class CopilotBridge:
             response["status"] = "delivered"
             response.pop("reason")
         self.emit(response)
+
+    def answer_running(self) -> bool:
+        return self.active and not (self.cancelled or self.closing or self.terminal or self.finished.is_set())
+
+    async def merge_follow_up(self, session: Any, frame: dict) -> bool:
+        from app.chat import runner
+
+        same_group = frame.get(runner.MERGE_GROUP) == self.merge_group
+        if not (self.mergeable and frame.get("mergeable") and same_group) or not self.answer_running():
+            return False
+        prompt = runner._merged_prompt([str(frame.get("text", ""))], cut_short=True)
+        entry = {"frame": frame, "prompt": prompt, "message_id": None, "state": "unconfirmed"}
+        self.follow_ups.append(entry)
+        try:
+            async with asyncio.timeout(5):
+                entry["message_id"] = await session.send(prompt, mode="immediate")
+        except TimeoutError:
+            logging.getLogger(__name__).exception("Copilot follow-up delivery is unconfirmed")
+            return True
+        except Exception:
+            logging.getLogger(__name__).exception("Copilot follow-up was not delivered")
+            entry["state"] = "failed"
+            return True
+        entry["state"] = "steered"
+        if entry["message_id"] in self.seen_user_messages:
+            self.take_follow_up(entry["message_id"], "steering")
+        return True
+
+    def take_follow_up(self, message_id: Any, delivery: Any) -> None:
+        if not isinstance(message_id, str) or not message_id or delivery not in (None, "steering"):
+            return
+        if not self.answer_running():
+            return
+        entry = next(
+            (e for e in self.follow_ups if e["message_id"] == message_id and e["state"] == "steered"),
+            None,
+        )
+        if entry is None:
+            self.seen_user_messages[message_id] = (len(self.messages), len(self.deltas))
+            return
+        from app.chat import runner
+
+        entry["state"] = "taken"
+        picked_messages, picked_deltas = self.seen_user_messages.pop(message_id, (len(self.messages), len(self.deltas)))
+        kept_messages = self.messages[picked_messages:]
+        kept_deltas = self.deltas[picked_deltas:]
+        resend = "".join(kept_deltas) or ("" if self.deltas else "\n\n".join(kept_messages))
+        self.messages[:] = kept_messages
+        self.deltas[:] = kept_deltas
+        self.emit(runner._follow_up_taken([entry["frame"]]))
+        if resend:
+            self.emit({"type": "token", "text": resend})
+
+    async def withdraw_follow_up(self, session: Any, entry: dict) -> bool:
+        from copilot.generated.rpc import QueueWithdrawMessageRequest
+
+        try:
+            async with asyncio.timeout(5):
+                result = await session.rpc.queue.withdraw_message(
+                    QueueWithdrawMessageRequest(expected_prompt=entry["prompt"], message_id=entry["message_id"])
+                )
+        except Exception:
+            logging.getLogger(__name__).exception("Copilot follow-up withdrawal is unconfirmed")
+            return False
+        if result.removed:
+            entry["state"] = "withdrawn"
+        return bool(result.removed)
+
+    def steered_follow_up(self, turn_id: Any) -> dict | None:
+        return next(
+            (e for e in self.follow_ups if e["frame"].get("turn_id") == turn_id and e["state"] in ("steered", "taken")),
+            None,
+        )
 
     async def bash(self, invocation: Any) -> Any:
         from copilot import ToolResult
@@ -1103,7 +1218,9 @@ class CopilotBridge:
             self.cache_write += int(data.get("cacheWriteTokens") or 0)
         if child:
             return
-        if kind == "assistant.message_delta":
+        if kind == "user.message":
+            self.take_follow_up(data.get("messageId"), data.get("delivery"))
+        elif kind == "assistant.message_delta":
             text = data.get("deltaContent", "")
             self.deltas.append(text)
             if text:
@@ -1312,6 +1429,53 @@ def _session_options(
             "required": ["command"],
         },
     )
+    ask = Tool(
+        name="ask_user",
+        description=(
+            "Ask the user 1 to 4 questions in one card when you need their decision or missing information to "
+            "continue. Each question has a short header (at most 12 characters), 2 to 4 options with a label and a "
+            "one-line description, and multiSelect true when several options may apply. The user can also type "
+            "their own answer. Put a recommended option first and end its label with (Recommended). If the user "
+            "skips the questions, continue with your best judgment."
+        ),
+        handler=bridge.ask,
+        overrides_built_in_tool=True,
+        skip_permission=True,
+        defer="never",
+        parameters={
+            "type": "object",
+            "properties": {
+                "questions": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": _MAX_QUESTIONS,
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "question": {"type": "string"},
+                            "header": {"type": "string"},
+                            "multiSelect": {"type": "boolean"},
+                            "options": {
+                                "type": "array",
+                                "minItems": 2,
+                                "maxItems": _MAX_QUESTION_OPTIONS,
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "label": {"type": "string"},
+                                        "description": {"type": "string"},
+                                    },
+                                    "required": ["label", "description"],
+                                },
+                            },
+                        },
+                        "required": ["question", "header", "multiSelect", "options"],
+                    },
+                }
+            },
+            "required": ["questions"],
+        },
+    )
     routing_tool = Tool(
         name=_ROUTING_TOOL,
         description=(
@@ -1344,11 +1508,10 @@ def _session_options(
         "on_event": bridge.observe,
         "hooks": {"on_pre_tool_use": bridge.pre_tool},
         "on_permission_request": bridge.permission,
-        "on_user_input_request": None if action_mode else bridge.ask,
-        "tools": [] if action_mode else [bash],
+        "tools": [] if action_mode else [bash, ask],
         "available_tools": ["mcp:*"]
         if action_mode
-        else ["custom:bash", "builtin:ask_user", "builtin:skill", "builtin:tool_search_tool", "mcp:*"],
+        else ["custom:bash", "custom:ask_user", "builtin:skill", "builtin:tool_search_tool", "mcp:*"],
         "mcp_servers": servers,
         "working_directory": str(workdir),
         "memory": {"enabled": False},
@@ -1401,7 +1564,7 @@ def _session_options(
             raise RuntimeError("The foundation relay configuration must be refreshed")
         bridge.lazy_tools.base_tools = list(options["tools"])
         options["tools"] = bridge.lazy_tools.definitions()
-        options["available_tools"] = ["custom:*", "builtin:ask_user"] + (["builtin:skill"])
+        options["available_tools"] = ["custom:*", "builtin:skill"]
         options["mcp_servers"] = {}
         options["tool_search"] = {"enabled": False}
     prompt = [
@@ -1764,6 +1927,22 @@ async def copilot_agent_loop(
                     "counters": {"inference_handlers": 0, "count_token_handlers": 0},
                 }
 
+        async def settle_follow_ups() -> None:
+            requeued: list[dict] = []
+            for entry in bridge.follow_ups:
+                frame = entry["frame"]
+                if entry["state"] == "steered" and session is not None:
+                    await bridge.withdraw_follow_up(session, entry)
+                if entry["state"] in ("withdrawn", "failed") or frame.get("turn_id") in dropped:
+                    requeued.append(frame)
+                elif requeued:
+                    requeued.append({**frame, "type": "_absorbed"})
+                else:
+                    bridge.emit({"type": "turn_merged"})
+                    bridge.emit({"type": "done"})
+            pending[0:0] = requeued
+            bridge.follow_ups.clear()
+
         def finish_cancelled(frame: dict) -> None:
             target = frame.get("turn_id")
             dropped.discard(target)
@@ -1792,6 +1971,9 @@ async def copilot_agent_loop(
                     dropped.add(target)
                 while pending and pending[0].get("turn_id") in dropped:
                     finish_cancelled(pending.pop(0))
+            elif kind == "_absorbed":
+                bridge.emit({"type": "turn_merged"})
+                bridge.emit({"type": "done"})
             elif kind == "copilot_prepare":
                 if session is None and preparing is None:
                     _policy(frame, fast_conversation=fast_conversation)
@@ -1876,6 +2058,10 @@ async def copilot_agent_loop(
                     pending.insert(0, frame)
                     continue
                 bridge.begin(frame.get("turn_id"), *policy, routing=frame.get("copilot_routing"), wire=_wire(frame))
+                bridge.mergeable = bool(frame.get("mergeable"))
+                bridge.merge_group = frame.get(runner.MERGE_GROUP)
+                if bridge.mergeable:
+                    bridge.emit(runner._follow_up_taken([frame]))
                 bridge.context_fingerprint = str(frame.get("copilot_context", ""))
                 completed = asyncio.create_task(bridge.finished.wait())
                 stopped = asyncio.create_task(stop_signal.stop_requested.wait())
@@ -1919,15 +2105,24 @@ async def copilot_agent_loop(
                                 bridge.closing = True
                             elif mid.get("type") == "cancel":
                                 target = mid.get("turn_id")
+                                follow_up = bridge.steered_follow_up(target) if target else None
                                 if not target or target == bridge.turn_id:
                                     await bridge.stop(session, "cancel_requested")
                                 elif isinstance(target, str) and target:
                                     dropped.add(target)
+                                    if follow_up is not None and (
+                                        follow_up["state"] == "taken"
+                                        or not await bridge.withdraw_follow_up(session, follow_up)
+                                    ):
+                                        await bridge.stop(session, "cancel_requested")
                             elif mid.get("type") == "steer":
                                 await bridge.steer(session, mid)
                             elif mid.get("type") == "user_msg" and not shutdown_requested:
                                 note_user_frame(mid)
-                                pending.append(mid)
+                                if any(
+                                    item.get("type") == "user_msg" for item in pending
+                                ) or not await bridge.merge_follow_up(session, mid):
+                                    pending.append(mid)
                         waiting = bool(
                             (gate is not None and gate.awaiting_approval())
                             or (question_gate is not None and question_gate.awaiting_answer())
@@ -1939,6 +2134,7 @@ async def copilot_agent_loop(
                             await bridge.stop(session, "idle_timeout")
                     await bridge.cleanup_processes()
                     await finalize_turn()
+                    await settle_follow_ups()
                     if shutdown_requested:
                         return
                     if bridge.retired:

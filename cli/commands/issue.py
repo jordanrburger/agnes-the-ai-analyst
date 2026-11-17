@@ -304,6 +304,26 @@ def add_comment(
     typer.echo(f"Comment added to {_display_ref(ref)}")
 
 
+@issue_app.command("escalate")
+def escalate(
+    issue_id: str = typer.Argument(..., help="Issue id (iss_…), number (42), #number, or tracker key (TEAG-123)"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Ask for a person on a report held for an automated answer."""
+    resp = api_post(f"{_ISSUES_PATH}/{_ref(issue_id)}/escalate", headers=_CLIENT_HEADER)
+    detail = error_detail_object(resp) if resp.status_code == 404 else None
+    if isinstance(detail, dict) and detail.get("error") == "not_found":
+        typer.echo(detail.get("message", "Not available on this instance."), err=True)
+        raise typer.Exit(1)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    typer.echo(f"Sent #{body['report'].get('number')} to a person")
+
+
 @issue_app.command("assigned")
 def list_assigned(
     status: str = typer.Option(issue_status_filter.DEFAULT, "--status", help=issue_status_filter.HELP),
@@ -326,10 +346,13 @@ def _list_queue(path: str, status: str, limit: int, as_json: bool, empty: str) -
     if not rows:
         typer.echo(empty)
         return
-    typer.echo(f"{'#':<6} {'STATUS':<10}{'REPORTER':<28}{'AGE':<6}TITLE")
+    teamed = any(r.get("responder") for r in rows)
+    team_head = f"{'TEAM':<18}" if teamed else ""
+    typer.echo(f"{'#':<6} {'STATUS':<10}{team_head}{'REPORTER':<28}{'AGE':<6}TITLE")
     for r in rows:
+        team = f"{_fit((r.get('responder') or {}).get('name'), 18):<18}" if teamed else ""
         typer.echo(
-            f"{'#' + str(r.get('number')):<6} {_fit(r.get('status'), 10):<10}"
+            f"{'#' + str(r.get('number')):<6} {_fit(r.get('status'), 10):<10}{team}"
             f"{_fit(r.get('created_by_email'), 28):<28}{_age(r.get('created_at')):<6}{r.get('title', '')}"
         )
     truncated = body.get("truncated")

@@ -1118,7 +1118,12 @@ def test_oauth_load_exposes_raw_not_hash_so_delete_and_revoke_work(seeded_app_fr
 
 
 def _authorize_and_mint(
-    client, admin_token, reg, redirect_uri="http://localhost:9999/callback", scope: str | None = "read"
+    client,
+    admin_token,
+    reg,
+    redirect_uri="http://localhost:9999/callback",
+    scope: str | None = "read",
+    basic_auth: bool = False,
 ) -> dict:
     """Drive authorize → consent → token exchange for a registered client and
     return the token-endpoint JSON. A public client (no client_secret issued)
@@ -1165,11 +1170,38 @@ def _authorize_and_mint(
         "client_id": reg["client_id"],
         "code_verifier": verifier,
     }
-    if reg.get("client_secret"):
+    headers = {}
+    if basic_auth:
+        del data["client_id"]
+        credentials = f"{reg['client_id']}:{reg['client_secret']}".encode()
+        headers["Authorization"] = f"Basic {base64.b64encode(credentials).decode()}"
+    elif reg.get("client_secret"):
         data["client_secret"] = reg["client_secret"]
-    r = client.post(f"{MCP_MOUNT}/token", data=data)
+    r = client.post(f"{MCP_MOUNT}/token", data=data, headers=headers)
     assert r.status_code == 200, r.text
     return r.json()
+
+
+def test_basic_auth_client_exchanges_a_code_without_client_id_in_the_form(seeded_app):
+    client = seeded_app["client"]
+    reg = _register_client(client, auth_method="client_secret_basic")
+    tok = _authorize_and_mint(client, seeded_app["admin_token"], reg, basic_auth=True)
+    assert tok["access_token"]
+    assert tok["refresh_token"]
+
+    credentials = base64.b64encode(f"{reg['client_id']}:{reg['client_secret']}".encode()).decode()
+    r = client.post(
+        f"{MCP_MOUNT}/token",
+        data={
+            "grant_type": "authorization_code",
+            "code": "not-a-code",
+            "redirect_uri": "http://localhost:9999/café",
+            "code_verifier": "v" * 43,
+        },
+        headers={"Authorization": f"Basic {credentials}"},
+    )
+    assert r.status_code == 400, r.text
+    assert r.json()["error"] == "invalid_grant"
 
 
 def _initialize_call(client, access_token):

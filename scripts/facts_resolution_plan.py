@@ -8,8 +8,20 @@ whose keys meet become one cluster. A cluster whose names were kept apart by an 
 separation is left out. The output has the same shape as `scripts/facts_merge_plan.py`, so
 a person reviews it and applies it with `agnes admin graph merge --plan <file> --dry-run`.
 
-It also lists attributes that look like identifiers (present on many Nodes of a type, and
-almost never repeated) as suggestions to mark with `identity: true`. They are not used.
+It also suggests Identifying Attributes to mark, each with its role and how many Nodes it
+would join on this graph beyond the rules already on. An identifier or alias is an attribute
+on many Nodes of a type whose values are almost never repeated across name clusters: a Node
+named by the value, or by a name ending in it ("Range Refresh P-0391" beside "Range
+Refresh"), is not a repeat. It is proposed as an alias when its values join more Nodes
+through their names than as exact values. A type's `name` is proposed as a person name when
+nine in ten of its names are two to four words of letters and the person rules join more
+Nodes than the names alone. A type's suggestions are listed in the order they build on each
+other, each counted on top of the ones before it, so an attribute that joins nothing new is
+left out; every attribute is tried again after each one is taken. Each lists a few pairs it would join and how
+many of its joins put together Nodes holding different values of another identifier, the
+sign of a wrong one; a person name also says how many of its joins would not happen without
+initials, which no identifier can check. They are not used: try one with `--identity`, then mark it in the
+ontology.
 
 `--write-keys` stores every name's keys, with the documents that name each one, so turning
 `graph_write_time_resolution` on later finds existing names. It also records every Node that
@@ -161,8 +173,17 @@ def main(argv: list[str] | None = None) -> int:
         f"{plan['excluded']['different_collections']} across collections (review only), "
         f"{plan['excluded']['kept_apart']} kept apart, {plan['ambiguous_initials']} ambiguous initial(s)"
     )
-    for suggestion in plan["identifier_suggestions"]:
-        print(f"suggest identity: {suggestion['type']}.{suggestion['attr']} on {suggestion['nodes']} node(s)")
+    for suggestion in plan["identity_suggestions"]:
+        target = f"{suggestion['type']}.{suggestion['attr']}"
+        flag = "true" if suggestion["role"] == IDENTIFIER else suggestion["role"]
+        print(
+            f"suggest identity: {target} as {suggestion['role']}, joins {suggestion['joins']} node(s), "
+            f"{suggestion['conflicts']} with a conflicting identifier (--identity {target}={flag})"
+        )
+        if "initial_only_joins" in suggestion:
+            print(f"  {suggestion['initial_only_joins']} of its joins rest on an initial alone")
+        for left, right in suggestion["examples"]:
+            print(f"  e.g. {left} + {right}")
     if args.write_keys:
         try:
             written, groups = _write_keys(args.dsn, keys)

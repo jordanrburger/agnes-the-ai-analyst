@@ -1058,6 +1058,8 @@ def test_owners_by_legacy_key_and_identity(repo):
             "owner_user_id": "u-1",
             "owner_source": "client",
             "os_type": None,
+            "identity_id": None,
+            "identity_kind": None,
         }
     }
     assert identity_of("client", "u-1") == "claimed"
