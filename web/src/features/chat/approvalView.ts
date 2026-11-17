@@ -67,8 +67,11 @@ const parsedCommand = (command: string): JsonValue | undefined => {
   }
 }
 
+const WRAPPED_COMMAND = /^[\w.-]+\(([\s\S]*)\)$/
+
 const commandArgs = (command: string): Record<string, JsonValue> | undefined => {
-  const value = parsedCommand(command)
+  const wrapped = WRAPPED_COMMAND.exec(command.trim())
+  const value = parsedCommand(wrapped?.[1] ?? command)
   return isRecord(value) ? value : undefined
 }
 

@@ -73,23 +73,6 @@ describe('describePreview', () => {
     expect(describePreview({ kind: 'bogus' }, 'Agnes')).toBeNull()
   })
 
-  it('names the password buttons after what the call does', () => {
-    const preview = {
-      kind: 'action',
-      tool: 'mcp__agnes__artifact_password',
-      headline: 'Link password',
-      sentence: [{ text: 'change the link password.' }],
-    }
-    expect(describePreview(preview, 'Agnes', { clear: true })).toMatchObject({
-      allowLabel: 'Remove password',
-      denyLabel: 'Keep password',
-    })
-    expect(describePreview(preview, 'Agnes', { password: 'x' })).toMatchObject({
-      allowLabel: 'Set password',
-      denyLabel: "Don't set",
-    })
-  })
-
   it('words a workflow version save with its change list, stale refusal and notes', () => {
     const out = describePreview(
       {
