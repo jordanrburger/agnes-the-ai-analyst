@@ -9,6 +9,7 @@ from app.auth.group_sources import okta_config
 from app.auth.group_sources.apply import admin_report_from_member_groups
 from app.auth.group_sources.okta_client import GROUPS_SCOPE, OktaClient, OktaNotFound, OktaUnavailable
 from app.auth.group_sources.okta_config import OktaConfig
+from app.auth.group_sources.group_labels import OKTA_ADDED_BY as ADDED_BY
 from app.auth.group_sources.types import (
     AdminGroupReport,
     ExternalGroup,
@@ -19,7 +20,6 @@ from app.auth.group_sources.types import (
 )
 
 SOURCE = "okta_sync"
-ADDED_BY = "system:okta-sync"
 GONE_STATUSES = frozenset({"SUSPENDED", "DEPROVISIONED"})
 
 _lock = threading.Lock()

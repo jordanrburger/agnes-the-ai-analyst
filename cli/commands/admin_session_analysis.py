@@ -137,7 +137,9 @@ def status(as_json: bool = typer.Option(False, "--json")):
     """Show whether session analysis runs, its schedule and how many sessions wait.
 
     Waiting counts sessions in the session store that have been quiet for 30
-    minutes and are not yet analysed at their latest revision. Server-only:
+    minutes and are not yet analysed at their latest revision. Skipped as
+    unchanged counts new revisions recorded in the last 7 days with no AI
+    call, because they render the same prompt as the analysed one. Server-only:
     the schedule, the analysed rows and the queue live on the server, so there
     is no local copy and no --scope. Text output ends with `source: server`.
     """
@@ -165,6 +167,11 @@ def status(as_json: bool = typer.Option(False, "--json")):
             typer.echo(f"Waiting: {waiting}, the oldest for {_waiting_since(data['oldest_waiting_at'])}")
         else:
             typer.echo(f"Waiting: {waiting}")
+        skipped = data.get("skipped_unchanged_7d")
+        if skipped is not None:
+            last_skip = data.get("last_skip_at")
+            suffix = f", the last at {_plain(last_skip)}" if skipped and last_skip else ""
+            typer.echo(f"Skipped as unchanged in 7 days: {skipped}{suffix}")
         typer.echo(f"Last run: {_plain(data.get('last_analyst_run') or 'never')}")
     typer.echo("source: server")
 

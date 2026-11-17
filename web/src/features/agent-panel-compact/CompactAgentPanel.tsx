@@ -36,6 +36,8 @@ export function CompactAgentPanel({
   onClose,
   detailRunId,
   onDetailRun,
+  onAddConnection,
+  connectionMarks,
 }: {
   agent: AgentIndexRow
   brand: string
@@ -50,6 +52,8 @@ export function CompactAgentPanel({
   onClose: () => void
   detailRunId: string | null
   onDetailRun: (id: string | null) => void
+  onAddConnection?: () => void
+  connectionMarks?: boolean
 }) {
   const slug = agent.slug ?? ''
   const owner = agent.ownership.owner_name || 'its owner'
@@ -116,7 +120,12 @@ export function CompactAgentPanel({
       ) : (
         <div className="agent-panel-compact">
           <AboutCard agent={agent} api={panelApi} onEditingChange={setEditing} />
-          <WorksWithCard agent={agent} client={client} />
+          <WorksWithCard
+            agent={agent}
+            client={client}
+            onAdd={onAddConnection}
+            connectionMarks={connectionMarks}
+          />
           <ActivityCard
             agent={agent}
             client={client}

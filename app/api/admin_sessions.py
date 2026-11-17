@@ -605,6 +605,8 @@ def _provenance(d: dict, turns: dict[str, dict], owners: dict[str, dict]) -> dic
             "source": d["origin"],
             "client": owner.get("client"),
             "identity": identity_of(owner.get("owner_source"), owner.get("owner_user_id")),
+            "identity_id": owner.get("identity_id"),
+            "identity_kind": owner.get("identity_kind"),
             "subagent_tokens": (facts or {}).get("subagent_tokens", 0),
             "os_type": owner.get("os_type"),
         }
@@ -730,6 +732,11 @@ def list_sessions(
         pattern="^(good|bad)$",
         description="A reviewer's own thumb, as distinct from the pipeline's success verdict. Postgres-only.",
     ),
+    identity_id: str | None = Query(
+        default=None,
+        description="Only telemetry sessions that arrived with this client identity "
+        "(an id from `GET /api/admin/telemetry/identities`). Postgres-only.",
+    ),
     anchor: str = Query(default="uploaded", pattern="^(started|uploaded)$"),
     sort: str = Query(default="started_at:desc"),
     limit: int = Query(default=50, ge=1, le=200),
@@ -785,6 +792,8 @@ def list_sessions(
     filters.update(_outcome_filter_terms(store, outcome=outcome, category=category))
     annotations = _annotation_store()
     filters.update(_annotation_filter_terms(annotations, tag=tag, review=review, rating=rating))
+    if identity_id:
+        filters["identity_id"] = identity_id
     repo = usage_repo()
     total = repo.sessions_count(filters)
     rows, next_key = repo.sessions_page(
@@ -2733,6 +2742,8 @@ class TranscriptResponse(BaseModel):
     session_meta: TranscriptSessionMeta
     turn_costs: list[TranscriptTurnCost]
     freshness: TranscriptFreshness | None = None
+    identity_id: str | None = None
+    identity_kind: str | None = None
 
 
 @router.get(
@@ -2844,4 +2855,11 @@ def transcript(
     }
     if freshness_note is not None:
         body["freshness"] = freshness_note
+    try:
+        owner = client_sessions_repo().owners_by_legacy_key([session_key]).get(session_key) or {}
+    except RequiresPostgresBackend:
+        owner = {}
+    if owner.get("identity_id"):
+        body["identity_id"] = owner["identity_id"]
+        body["identity_kind"] = owner.get("identity_kind")
     return body

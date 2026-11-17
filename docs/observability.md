@@ -1267,6 +1267,28 @@ colour and tracebacks instead.
   data, and a log pipeline is the wrong place to hold it. Their sizes are,
   because a size is the part that explains a cost or a latency. For per-turn
   cost as a measurement rather than a sample, use *Chat cost* above.
+- **Chat start failures** — when a chat cannot be made live (spawning,
+  resuming, replacing or taking over its sandbox fails, or starting it for a
+  waiting message runs past that message's start deadline), `app.chat.manager` logs one ERROR record with `event:
+  chat_start_failed`, `chat_id`, `error_type` (for example
+  `SandboxCapacityError` or `TimeoutError`) and `cause_type`, whichever
+  surface asked: the web chat, a channel, an agent job. One record per failed
+  attempt: a waiting message whose start keeps failing is retried and writes
+  a record each time. Refusals that belong to one user or one conversation
+  are not logged this way: the per-user concurrency cap, a missing session, a
+  conversation the runtime refuses to run (changed plugins, awaiting import,
+  a managed agent outside its workflow step, a revoked workflow step claim,
+  an invalid action binding), a shutdown in progress, a refused companion.
+  Speculative pre-warming is covered only for native runtimes and not when
+  it runs out of its own time limit, and a storage error while verifying a
+  conversation's plugin snapshot surfaces as a changed-plugins refusal, so it
+  is not counted either. A waiting message that is already past its start
+  deadline when the dispatcher first reaches it (a dispatcher backlog) is
+  settled without a record. When a running conversation's runner is
+  replaced (after a crash, a profile or collaboration change), a failed spawn
+  is recorded, but a failure while installing the new runner or handing it
+  its credentials is not. Alert on a count of these records over a short window to learn
+  that users cannot start chats.
 
 ### Splitting traffic by environment
 
@@ -1329,7 +1351,11 @@ sample identically — see the table below.
 | `agnes_coordination_up` | Gauge | — | **Per-replica.** 1 if that replica's `coordination().ping()` succeeded at scrape time, else 0. | Don't sum — a fleet-wide health view wants `min()` (any replica down flags the fleet) or per-`replica` alerting, not a total. |
 | `agnes_coordination_backend_info` | Info | `backend` (`memory`\|`redis`) | Per-replica (identical across a healthy fleet) | Informational only — join against other series by label, don't aggregate. |
 | `agnes_readiness` | Gauge | — | **Per-replica.** Same value that replica's own `/readyz` reports. | `min()` for fleet-wide readiness (any not-ready replica should surface), or alert per-`replica`. |
-| `agnes_metrics_collector_errors_total` | Counter | `collector` | Per-replica | `sum() by (collector)` — additive; nonzero means a scrape-time collector (`jobs_queued`, `coordination`, `coordination_backend`, `readiness`) swallowed an exception instead of reporting — investigate, don't ignore. |
+| `agnes_sharepoint_content_stale_seconds` | Gauge | `connection_id` only, no `role`/`replica`; bounded to the 20 connections with the highest value, the rest as `other` carrying their maximum, so a stuck connection always keeps its own label (same bound on every `agnes_sharepoint_*` series) | **Global.** Sampled at scrape time from `sp_drives` (`_SharePointSyncCollector` in `app/observability/metrics.py`): seconds since the least recently synced managed drive of the connection committed a content round (`content_synced_at`; a drive with no round yet is left out and counted by `agnes_sharepoint_content_unsynced`). Present only while `sharepoint.enabled` is on and the read model is `document`. The 5-minute `sp-freshness-dispatch` polls every managed drive, so a healthy drive stays under about 10 minutes even when nothing changes; hours mean the content delta is not finishing. Shipped to Datadog as `agnes.sharepoint.content_stale_seconds`. | `max() by (connection_id)` |
+| `agnes_sharepoint_content_unsynced` | Gauge | `connection_id` only | **Global.** 1 when a content-managed drive of the connection has not committed its first content round yet, else 0. Normal for minutes after a drive becomes managed; held for hours, the first round is stuck (a drive that is blocked from the start has no `content_synced_at` to age). Shipped as `agnes.sharepoint.content_unsynced`. | `max() by (connection_id)` |
+| `agnes_sharepoint_acl_stale_seconds` | Gauge | `connection_id` only | **Global.** Same, for the permission stream (`acl_read_at`, else `delta_synced_at`, which only a successful walk or a permission round moves): how long revoked access may not be applied. Present while `sharepoint.enabled` is on. Shipped as `agnes.sharepoint.acl_stale_seconds`. | `max() by (connection_id)` |
+| `agnes_sharepoint_crawl_stalled` | Gauge | `connection_id` only | **Global.** 1 when a running crawl of the connection, or one of its shards, is `stalled` by the same rule the admin UI uses (no checkpoint for `extraction.stall_after_s`, default 900 s), else 0. Absent while no crawl runs. A crawl that keeps its job lease but makes no progress shows here, because only progress writes `checkpoint_at`. Shipped as `agnes.sharepoint.crawl_stalled`. | `max() by (connection_id)` |
+| `agnes_metrics_collector_errors_total` | Counter | `collector` | Per-replica | `sum() by (collector)` — additive; nonzero means a scrape-time collector (`jobs_queued`, `coordination`, `coordination_backend`, `readiness`, `sharepoint_sync`) swallowed an exception instead of reporting — investigate, don't ignore. |
 | `agnes_chat_first_token_seconds` | Histogram | `engine` (`kai`\|`runner`), `surface` (`web`, `slack_dm`, `slack_thread`, `teams_dm`, `api`, else `other`), `turn` (`first`\|`subsequent`) | Per-replica, observed by the process that owns the chat session. Carries `role` but no `replica` label, like the other histograms, to keep the series count bounded. | `sum() by (...)` — additive. Seconds from the turn being opened (`ChatManager._open_turn`) to the first `token` frame of the answer, once per turn, measured at the frame's arrival from the engine, before it is broadcast. `turn="first"` is the first turn opened on a live session (the sandbox is already spawned by then, so its creation is not included; on the kai-agent engine the engine's own cold start is); a turn queued behind another starts its clock when it starts executing, not when it was sent. Buckets 0.5 s to 120 s, 1–5 s apart up to 30 s. Every turn that produces a token also logs its value once, at that token, rounded to the millisecond, as a JSON line with `event: chat_turn_start_latency` carrying `first_token_seconds`, `model_start_seconds` (null when the engine emits no thinking frame), `engine`, `surface`, `turn`, `session_id` and `turn_id`. |
 | `agnes_chat_model_start_seconds` | Histogram | same as above | Per-replica; `role` only, no `replica` label. | `sum() by (...)` — additive. Seconds from the turn being opened to the arrival of the first `activity` frame of kind `thinking`, once per turn. Only the kai-agent engine emits activity frames, so the series is absent for `engine="runner"`; the gap between this and `agnes_chat_first_token_seconds` is the model's own time to first token. |
 
@@ -1366,13 +1392,18 @@ Terraform change or VM recreate; without an agent the label is inert. The
 agent reaches the container over the compose `default` network
 (`%%host_agnes_default%%`, i.e. a compose project named `agnes`, as on every
 module VM under `/opt/agnes`), so no host port is needed behind Caddy. It keeps
-two groups of series, each its own check instance in the label:
+these series, in two check instances in the label:
 
 - the chat start-latency histograms, as `agnes.chat.first_token_seconds` and
   `agnes.chat.model_start_seconds` distributions plus their `.sum` and `.count`:
   `sum / count` is the exact mean, while percentiles are only as accurate as
   the bucket a value falls in, because the agent places each bucket's samples
   at about the bucket's lower bound;
+- the SharePoint sync gauges `agnes.sharepoint.content_stale_seconds`,
+  `agnes.sharepoint.content_unsynced`, `agnes.sharepoint.acl_stale_seconds` and `agnes.sharepoint.crawl_stalled`,
+  tagged `connection_id`, in the same check instance as the chat histograms:
+  a few series per SharePoint connection, at most 21 per gauge (the 20 highest
+  values and `other`), none on an instance without one;
 - the HTTP request series, as `agnes.http.request.duration.sum` and
   `agnes.http.request.duration.count` (tags `method`, `path_template`,
   `process_role`) and `agnes.http.requests.count` (the same plus `status`, 5xx
@@ -1395,6 +1426,17 @@ two groups of series, each its own check instance in the label:
   percentiles or maximum per endpoint. The `replica` label is dropped; every
   module VM runs one app process.
 
+The `extraction-worker` service, when its profile is on, carries a label of its
+own for the series that show the extraction lane: `agnes.jobs.running` (tags
+`kind`, `lane`), `agnes.job.duration_seconds.sum` and `.count` (`kind`,
+`outcome`), `agnes.job.queue_wait_seconds.sum` and `.count` (`lane`, `kind`)
+and `agnes.job.failures.count` (`kind`, `reason`), all with `process_role`
+`worker` and without `replica`. They show occupancy and completions, not
+progress: a long healthy crawl and a stalled one look alike until one ends, and
+with several extraction slots other jobs of the same kind keep the counts
+moving. Telling a stalled job apart needs a scrape-time progress age, as
+*Publishing a new metric* below describes.
+
 The Prometheus `role` label is renamed to `process_role` so it does not collide
 with the module's `role` (prod/dev) host tag. Every other series stays local.
 Percentiles of the chat distributions are queryable only once they are
@@ -1402,6 +1444,114 @@ enabled on the metric in Datadog, which neither is. Per-turn values (to the mill
 every turn that produced a token) come from the `chat_turn_start_latency` log
 line above, which reaches Datadog with the container logs. See
 [`DEPLOYMENT.md`](DEPLOYMENT.md) → *Host monitoring with Datadog*.
+
+### Publishing a new metric
+
+A series reaches a dashboard in three steps, each owned by a different place:
+the process exposes it (this repository), the agent on the VM scrapes it (the
+`com.datadoghq.ad.checks` label, also this repository), and a dashboard or
+monitor reads it (the operator's own Datadog Terraform, never this repository).
+
+**1. Expose it from the container.**
+
+- Prometheus text exposition over HTTP, pulled by a scraper. No push: the
+  agent runs with `use_dogstatsd: false`, and the app makes no Datadog API
+  call and uses no pushgateway. The format is the contract; which scraper reads
+  it (the Datadog agent on the module's VMs, Prometheus or an OpenTelemetry
+  collector on-prem) is the operator's choice, which keeps on-prem parity.
+- In a process that runs `app.main` (`app`, `extraction-worker`, any role):
+  define the series in `app/observability/metrics.py` on that module's own
+  `REGISTRY`, never on `prometheus_client`'s global default, and record it
+  through a `record_*` function next to the existing ones so callers never
+  import `prometheus_client`. It is then served at `/metrics` on port 8000
+  with no further wiring. Add its row to *Key series* above in the same PR.
+- A value that is a state of the database rather than an event of one process
+  (a queue depth, the age of the oldest stuck item, the time since a sync last
+  made progress) is a collector read at scrape time, like
+  `_QueuedJobsCollector`: one bounded query, catches its own exceptions, bumps
+  `agnes_metrics_collector_errors_total` and never raises. Every replica then
+  reports the same value, so a dashboard takes `max`, never `sum`. This is the
+  shape for "something stopped progressing" alerts: an event counter only
+  says what happened, while a scrape-time age keeps rising while nothing does.
+- A container that does not run `app.main` serves its own `/metrics` on a
+  port reachable only inside the compose network. Never publish the port on
+  the host and never route it through Caddy: `/metrics` is unauthenticated.
+- Names are `agnes_<area>_<what>_<unit>` in base units (seconds, bytes), and
+  counters end in `_total`.
+- Labels take bounded sets only: never a user, email, session id, table id,
+  URL or free text, and a value that comes from data goes through a bounding
+  helper like `_bounded_kind`. In Datadog every distinct label combination is
+  a separate, billed custom metric.
+
+**2. Let the agent scrape it.**
+
+The agent finds the check through Docker Autodiscovery in the
+`com.datadoghq.ad.checks` label of the compose service in
+`docker-compose.yml`. The label ships with the image, so a new series reaches
+an instance with the release that carries it: no Terraform change and no VM
+replacement.
+
+- Add the series to the `metrics` allowlist of a check instance in the label,
+  mapping the Prometheus name to the Datadog name without the `agnes.`
+  namespace, for example
+  `{"agnes_jobs_oldest_queued_age_seconds":"jobs.oldest_queued_age_seconds"}`.
+  A counter's key drops the `_total` suffix (`{"agnes_job_failures":"job.failures"}`
+  for `agnes_job_failures_total`); with the suffix the counter is not selected.
+  Never a regex or `.*`: whatever is not on a list stays local, which is what
+  bounds the custom-metric count. Use a new check instance only when the
+  series needs different options than the existing ones.
+- A counter arrives as `<name>.count`, a gauge under its own name. A
+  histogram ships `.sum` and `.count` only (`"collect_histogram_buckets":
+  false`) unless percentiles are needed and the label set is small, in which
+  case `"histogram_buckets_as_distributions": true` as the chat start
+  latency does. Drop labels the dashboard does not need with `exclude_labels`,
+  and unwanted label values with `exclude_metrics_by_labels`.
+- Every check instance keeps `"rename_labels":{"role":"process_role"}`, so the
+  Prometheus `role` does not collide with the module's `role` host tag, and
+  `"exclude_labels":["replica"]`.
+- Every long-running service that serves `/metrics` carries its own label,
+  with `"openmetrics_endpoint":"http://%%host_agnes_default%%:<port>/metrics"`:
+  `%%host_agnes_default%%` resolves to each container's own address on the
+  compose network `agnes_default` (the compose project is `agnes` on every
+  module VM), so a scaled service is scraped once per container.
+  `tests/test_datadog_log_collection.py` requires such a label, with an
+  allowlist, on every service in `docker-compose.yml` that runs `app.main`.
+- The label is JSON inside a YAML string. Check it with `docker compose config`
+  and a `json.loads` of the value before pushing: an unparseable label drops
+  the whole check, and the series already on the dashboards stop with it.
+- On a VM, `sudo datadog-agent configcheck` shows the resolved check and
+  `sudo datadog-agent status` its samples per instance under `openmetrics`;
+  `curl -s localhost:8000/metrics` inside the container shows what is exposed.
+
+The agent's own configuration (`infra/modules/customer-instance/files/datadog/`
+and the module's `conf.d` list) changes only for what a label cannot do: a
+host-level check, a check whose configuration carries a secret, or a container
+matched by `container_exclude_metrics` (the oneshot migration and extract
+containers, which live too briefly to scrape; report their outcome from a
+long-running process instead). Turning on an agent subsystem that
+`datadog.yaml.tpl` keeps off (DogStatsD, APM, remote configuration) needs
+explicit approval first, because the agent is root-equivalent on the VM. A
+module change reaches an instance only when it adopts the module version and
+its VM is replaced (rule 14 in `CLAUDE.md`).
+
+A deployment without Datadog scrapes the same endpoints and the label is
+inert. The module's OpenTelemetry Collector (`otel_collector_enabled`,
+[`otel-collector.md`](otel-collector.md)) is the second scraper today and works
+the other way round: a static `prometheus/app` scrape of `127.0.0.1:8000` that
+keeps every family except `*_created`. A new series on `app` therefore reaches
+it with no change, and its cost is the backend's to bound; a series on any
+other service does not, because only `app` publishes a host port, so that
+service needs a scrape target in
+`infra/modules/customer-instance/files/otel-collector/config.yaml.tpl`, which
+reaches an instance like any module change. Whatever scraper comes next, the
+Prometheus side stays as it is and only the discovery is added.
+
+**3. Put it on a dashboard.** Dashboards and monitors live in each operator's
+Datadog Terraform; for Keboola's instances see
+[`docs/ecosystem-map.md`](ecosystem-map.md). A widget scopes on the tags the
+module puts on the VM and narrows with `compose_service` and `process_role`.
+A series that no dashboard or monitor reads is cost without use: ship it
+together with the widget or monitor that needs it.
 
 ## OpenTelemetry export — opt-in, one span per LLM completion
 

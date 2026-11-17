@@ -189,9 +189,10 @@ class ShareTarget:
     id: str
     name: str
     is_everyone: bool
+    key: str = ""
 
     def as_dict(self) -> dict[str, Any]:
-        return {"id": self.id, "name": self.name, "is_everyone": self.is_everyone}
+        return {"id": self.id, "name": self.name, "is_everyone": self.is_everyone, "key": self.key or self.name}
 
 
 def is_shareable(resource_type: str) -> bool:
@@ -224,6 +225,7 @@ def share_targets(user_id: str, *, is_admin: bool = False) -> list[ShareTarget]:
     offered "everyone" twice — once as the scope and once as a group that
     grants the same thing.
     """
+    from app.auth.group_sources import group_labels
     from app.auth.super_admin import is_super_admin_group
     from src.db import SYSTEM_EVERYONE_GROUP
     from src.repositories import user_group_members_repo, user_groups_repo
@@ -242,7 +244,11 @@ def share_targets(user_id: str, *, is_admin: bool = False) -> list[ShareTarget]:
         gid = g.get("id") or g.get("group_id")
         if not gid or g.get("name") == SYSTEM_EVERYONE_GROUP or is_super_admin_group(g):
             continue
-        targets.append(ShareTarget(id=gid, name=g.get("name") or gid, is_everyone=False))
+        targets.append(
+            ShareTarget(
+                id=gid, name=group_labels.group_label(g) or gid, is_everyone=False, key=str(g.get("name") or gid)
+            )
+        )
     return targets
 
 
@@ -322,6 +328,7 @@ def approval_gated(resource_type: str, resource_id: str) -> bool:
 
 
 def visible_share_group_names(granted: set[str], user_id: str, *, can_share: bool) -> list[str]:
+    from app.auth.group_sources import group_labels
     from src.repositories import user_group_members_repo, user_groups_repo
 
     if not can_share and EVERYONE_TARGET_ID in granted:
@@ -330,7 +337,9 @@ def visible_share_group_names(granted: set[str], user_id: str, *, can_share: boo
     try:
         if not can_share:
             named &= set(user_group_members_repo().list_groups_for_user(user_id))
-        return sorted(user_groups_repo().list_names_by_ids(named), key=str.casefold)
+        names = user_groups_repo().list_names_by_ids(named)
+        labels = group_labels.labels_for(names)
+        return sorted((labels[n] for n in names), key=str.casefold)
     except Exception:
         logger.warning("visible_share_group_names failed", exc_info=True)
         return []
@@ -586,6 +595,7 @@ def unseen_declines(resource_type: str, resource_id: str) -> list[dict[str, Any]
     deciders = users_repo().get_info_by_ids(
         sorted({str(r["decided_by"]) for r in by_group.values() if r.get("decided_by")})
     )
+    from app.auth.group_sources import group_labels
     from src.repositories import user_groups_repo
 
     groups = user_groups_repo()
@@ -595,7 +605,9 @@ def unseen_declines(resource_type: str, resource_id: str) -> list[dict[str, Any]
         out.append(
             {
                 "group_id": gid,
-                "group_name": "Everyone" if gid == EVERYONE_TARGET_ID else ((groups.get(gid) or {}).get("name") or gid),
+                "group_name": "Everyone"
+                if gid == EVERYONE_TARGET_ID
+                else (group_labels.group_label(groups.get(gid) or {}) or gid),
                 "decided_by_name": decider.get("name") or decider.get("email"),
                 "decided_at": row["decided_at"].isoformat() if row.get("decided_at") else None,
                 "note": row.get("note"),

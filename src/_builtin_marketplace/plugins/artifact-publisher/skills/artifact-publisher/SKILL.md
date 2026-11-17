@@ -1,6 +1,6 @@
 ---
 name: artifact-publisher
-description: Publish HTML/Markdown documents to Agnes Artifacts — a self-contained document service with a stable reader-host link, versions, Reader/Commenter/Editor roles, sharing with groups or named people, public links, comments, HTML/Markdown Pages with their own reader links, published Spaces with authored or generated index homepages, atomic curation, explicit agent content editing grants and design systems. Use when the user wants to share a document, report, diagram or dashboard as a link, publish a new version, change who can open it, or apply a design system — including when the artifact should contain a chart, dashboard, map, 3D visual, data table, network diagram, or formula.
+description: Publish HTML/Markdown documents to Agnes Artifacts — a self-contained document service with a stable reader-host link, versions, Reader/Commenter/Editor roles, sharing with groups or named people, public links, comments, HTML/Markdown Pages with their own reader links, published Spaces with authored or generated index homepages, atomic curation, explicit agent content editing grants and design systems. Use when the user wants to share a document, report, diagram or dashboard as a link, publish a new version, change who can open it, or apply a design system — including when the artifact should contain a chart, dashboard, map, 3D visual, data table, network diagram, or formula. Also use to change text, a sentence, a number, a name or a link label in an existing artifact without touching its look.
 ---
 
 # Agnes Artifacts
@@ -16,6 +16,69 @@ The feature is off by default. If every call answers `501
 requires_postgres_backend`, or the tools report Artifacts as unavailable,
 tell the user Artifacts is not turned on for this instance; do not retry.
 
+## Edit an existing artifact (change words or numbers)
+
+When the person wants a sentence, a number, a name or a link label changed
+in an artifact that already exists, and not its look, use `artifact_edit`
+(CLI `agnes artifact edit`) instead of the update recipe in **Versions**. It
+is available only while the instance has artifact edits turned on (the tool
+is listed).
+
+1. `artifact_outline(id)` (CLI `agnes artifact outline ID`) lists the head
+   version; pass `version=N` for another one, and the answer's `version` is
+   the one listed. Each span has an `id`, its `text`, a `path` (such as
+   `body > div.card > p`), the nearest `heading`, and for repeated text
+   `duplicates`, `occurrence`, `before` and `after`: use them to pick the
+   right one of two identical spans ("the one below the box"). While
+   `has_more` is true, pass `next_cursor` as `cursor` with the same
+   `version`.
+2. `artifact_edit` with the newest version as `base_version` and the
+   version whose page you edit as `from_version` (left out, the newest).
+   Each item of `ops` is exactly one of the operations in the tool's
+   schema; a refusal names the fields that operation takes and gives one
+   valid example:
+
+```python
+artifact_edit(
+    id, base_version=7,
+    ops=[
+        {"op": "replace_text", "span": "s14_3f2a9c0d1b7e", "new": "Q3 revenue: $4.3M"},
+        {"op": "replace_text", "old": "EMEA grew 4%", "new": "EMEA grew 6%"},
+    ],
+    idempotency_key="fix-q3-revenue",
+)
+```
+
+   CLI: `agnes artifact edit ID --base-version N --span ID --span-new TEXT`.
+3. Quote the receipt's `summary` verbatim; do not paraphrase it and claim
+   nothing beyond the receipt. Never say the design was kept or verified.
+   When `pinned_head` is set, readers still see that version; say so.
+4. When `artifact_render` is listed, render the published version
+   (`artifact_render(artifact_id=id, version=<published_version>)`, CLI
+   `agnes render ID --version N`) and look at the screenshots.
+5. Report the render `outcome` and every error it lists, verbatim. When no
+   render ran, say the look was not checked.
+
+- Prefer span ids from the outline; with `old`, the text must match once
+  inside one element's text. On `text_ambiguous` add surrounding words from
+  the listed candidates; on `text_not_found` read its `reason`
+  (`source_form`: send the text decoded, `&` rather than `&amp;`;
+  `crosses_markup`: split it per element; `not_editable_here`: the text is in
+  a script, style, attribute, title or SVG and cannot be changed this way).
+  `span_not_found` means the span id belongs to another version: read the
+  outline of `from_version` again.
+- When the person wants an older version's look with corrected text (for
+  example "take version 30 and change the numbers"), edit it directly:
+  `artifact_edit(id, base_version=<newest>, from_version=30, ops=[...])`
+  publishes a new version built from version 30's page. No restore step.
+- On any refusal (`companion_conflict`, `document_not_editable`,
+  `text_not_found` you cannot resolve, `unsupported_op`) stop and tell the
+  person what was refused. Never fall back to rewriting the whole page with
+  `artifact_update` on your own: that is what changes the design, so it
+  needs the person's explicit agreement.
+
+Composed artifacts take more operations: **Versions**, `references/composed.md`.
+
 ## What to read, and when
 
 | Read | When |
@@ -25,6 +88,7 @@ tell the user Artifacts is not turned on for this instance; do not retry.
 | `references/design-systems.md` | before you write a NEW artifact (to offer the instance's design systems), when the user names a brand or design system, or when the artifact already carries one |
 | `references/components.md` | the document shows live KPIs, tables, charts or data provenance (`<agnes-kpi>` and friends); `references/report-example.md` is a complete worked report |
 | `references/knowledge-spaces.md` | choosing a Home Page, HTML/Markdown Page or independently shared Artifact; bounded reading, page revisions, section edits, images, video, audio and files, revision properties, links between Pages and publishing Pages that link to each other, page backlinks, space membership and agent content editing grants |
+| `references/composed.md` | you publish or edit a composed artifact (parts, block and data operations, take, the look lock) |
 | `references/tools.md` | you need the exact MCP tool, CLI command or REST route for an operation, the full settings list, or the whole-artifact ZIP export and import |
 | `references/reader-host.md` | you read an artifact over HTTP (export, raw, source, meta), handle a password, or call the reader host directly |
 | `references/notifications.md` | readership, change webhooks, or watching an artifact for changes |
@@ -418,6 +482,19 @@ That exception gives no settings or sharing authority; see
 `references/knowledge-spaces.md`. Otherwise post a document comment (it may
 carry the complete suggested text) — see `artifact-collaboration`.
 
+**Changing only text on an HTML artifact (artifact edit):** see **Edit an
+existing artifact** at the top of this file.
+
+**Composed artifacts.** When the instance has artifact edits on, publish a
+new HTML artifact whose words, numbers or look will change later as parts
+(design CSS, page script, tagged content, named datasets) with
+`artifact_create(parts=...)`, and change it with block, data and part
+operations on `artifact_edit`; `artifact_outline` then lists blocks and
+datasets. Datasets are visible to every reader. Quote the receipt's
+`design_unchanged`, `behaviour_unchanged`, `structure_unchanged` and
+`data_changed`, nothing more; a `look_locked` refusal means the owner locked
+the design and script. Read `references/composed.md` first.
+
 **Update recipe:**
 
 1. Read `artifact_get(id)`: `status` (stop if `final`), `head_version`,
@@ -628,6 +705,23 @@ name people only if the user asked for it.
 
 The full settings list and every other operation: `references/tools.md`.
 
+## Look at what you built
+
+When `artifact_render` is available, look at the result before you say the
+artifact is done: render the version you just published (`artifact_render`
+with `artifact_id` and `version`, default viewports desktop and phone), open
+the screenshots and read the findings.
+
+- Quote the render result in your report: the version it checked, the
+  viewports, `outcome` (`rendered` or `errors_found`) and every console error,
+  uncaught exception, failed request, timeout or horizontal overflow it lists.
+  Fix what you can, publish again and render the new version; a render of an
+  older version says nothing about the new one.
+- `status: failed` means the render did not run (the `error` says why); say
+  so instead of claiming the page was checked.
+- A screenshot does not guarantee quality. It is one browser at a few sizes:
+  say what you saw, never that the page "looks right" everywhere.
+
 ## Rules you never break
 
 - Read before you write: bounded `artifact_knowledge`, its map and `omitted`,
@@ -643,6 +737,8 @@ The full settings list and every other operation: `references/tools.md`.
   wording; `artifact_decision_suggest` returns drafts and saves nothing.
 - Never publish secrets or credentials; a public link is readable by anyone
   who gets it.
+- Never call an artifact done because a render succeeded; describe what the
+  screenshots and findings show, and say when no render ran.
 
 ## When a call fails
 
@@ -670,6 +766,6 @@ Lead with the link the user needs (`url`, or `review_url` for reviewers),
 then the version number the link serves and who can open it, in which role
 (visibility, audience, groups and people). Mention anything held back — a
 pinned older version, live data waiting for its security check, a missing
-reader host. For an index homepage, report its current curation revision and
+reader host. Quote the render result for the version you report (or say no render ran). For an index homepage, report its current curation revision and
 mode separately from authored document versions; raw/source/export and named
 version reads preserve authored history. Leave internals out unless asked.

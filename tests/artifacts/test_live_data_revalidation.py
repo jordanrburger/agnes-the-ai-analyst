@@ -252,7 +252,11 @@ class FakeCache:
         return self.values.get(key)
 
     def payload(self) -> dict:
-        return json.loads(next(iter(self.values.values())))
+        catalog = json.loads(next(v for k, v in self.values.items() if k.startswith("artdata:")))
+        for entry in catalog["results"].values():
+            record = self.values.get(f"artvr-r:{entry.get('result_id')}")
+            entry["rows"] = json.loads(record)["rows"] if record else []
+        return catalog
 
 
 @dataclass
@@ -408,7 +412,7 @@ def test_a_statement_whose_tables_cannot_be_resolved_caches_no_rows(world):
 def test_an_entry_without_stored_dependencies_is_not_served(world):
     live = world["build"]()
     live.refresh_viewer(ARTIFACT, viewer=VIEWER)
-    key, raw = next(iter(world["cache"].values.items()))
+    key, raw = next((k, v) for k, v in world["cache"].values.items() if k.startswith("artdata:"))
     payload = json.loads(raw)
     del payload["results"]["payroll"]["tables"]
     world["cache"].values[key] = json.dumps(payload)

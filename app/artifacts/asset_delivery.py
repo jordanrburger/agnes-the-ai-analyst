@@ -219,7 +219,13 @@ def _by_token(request: Request, share_id: str, sha256: str, token: str) -> dict 
             return None
         if not reader_auth._binding_holds(claims, subject):
             return None
-        level = reader_auth.reader_level(user, artifact)
+        binding = claims.get("bnd")
+        if isinstance(binding, dict) and binding.get("sb") == "render":
+            from app.render.grants import binding_level
+
+            level = binding_level(str(binding.get("job") or ""), subject, artifact)
+        else:
+            level = reader_auth.reader_level(user, artifact)
         if not at_least(level, "read"):
             return None
     else:

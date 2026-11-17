@@ -41,6 +41,7 @@ export interface ToolPart {
   args: Record<string, JsonValue>
   result?: JsonValue
   approval?: ApprovalDecision | 'waiting'
+  approvalAction?: string
   startedAt?: number
   endedAt?: number
   stopped?: boolean
@@ -121,6 +122,7 @@ export interface ChatMessage {
   stopRequested?: boolean
   stopConfirmed?: boolean
   status?: DeliveryStatus
+  waiting?: boolean
   steering?: SteeringOutcome
   streaming?: boolean
   agentQuestion?: AgentQuestion

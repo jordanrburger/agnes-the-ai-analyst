@@ -17,6 +17,9 @@ def _parser() -> argparse.ArgumentParser:
     generate = sub.add_parser("generate", help="Rebuild the documents, truth tables, cases and lock from the seed.")
     generate.add_argument("--out", type=Path, default=DEFAULT_FIXTURE)
     generate.add_argument(
+        "--seed", type=int, default=None, help="Another company from the same generator; the lock version names it"
+    )
+    generate.add_argument(
         "--adversarial",
         action="store_true",
         help="Also plant pairs of different entities whose names collide under a resolution rule",
@@ -90,7 +93,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "generate":
             from scripts.eval.wide_company.generate import write_fixture
 
-            lock = write_fixture(args.out, adversarial=args.adversarial)
+            seed = {} if args.seed is None else {"seed": args.seed}
+            lock = write_fixture(args.out, adversarial=args.adversarial, **seed)
             print(f"wrote {lock.path} sha256={lock.sha256}", file=sys.stderr)
             report = check_lock(lock.path)
         elif args.command == "check":
