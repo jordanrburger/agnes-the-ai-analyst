@@ -77,6 +77,7 @@ REFUSED_STATUSES = frozenset({429, 503})
 RECEIVER_TIMEOUTS = ("read_timeout", "deadline_awaiting_response")
 CLIENT_SIDE_TIMEOUTS = ("write_timeout", "pool_timeout", "deadline_before_response")
 AWAITING_RESPONSE_EVENTS = ("receive_response_headers", "receive_response_body")
+CONNECT_EVENTS = ("connection.connect_tcp.", "connection.start_tls.")
 FOLDER_DOMAIN = "agnes-folder-v1:"
 FOLDER_FINGERPRINT_LENGTH = 32
 PROTOBUF = "application/x-protobuf"
@@ -1070,10 +1071,12 @@ class LoadRun:
         self, batch: Batch, headers: dict[str, str], timeout: float
     ) -> tuple[str, Optional[str], Optional[str]]:
         assert self._client is not None
-        phase = {"started": False, "awaiting_response": False}
+        phase = {"started": False, "connecting": False, "awaiting_response": False}
 
         async def trace(event: str, info: dict[str, Any]) -> None:
             phase["started"] = True
+            if event.startswith(CONNECT_EVENTS):
+                phase["connecting"] = not event.endswith(".complete")
             if any(name in event for name in AWAITING_RESPONSE_EVENTS):
                 phase["awaiting_response"] = True
 
@@ -1103,6 +1106,9 @@ class LoadRun:
         except (TimeoutError, httpx.TimeoutException):
             if phase["awaiting_response"]:
                 return "deadline_awaiting_response", None, None
+            if phase["connecting"]:
+                self.connect_errors += 1
+                return "connect_timeout", None, None
             if not phase["started"]:
                 return "pool_timeout", None, None
             return "deadline_before_response", None, None
