@@ -17,6 +17,15 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from app.chat.copilot_instructions import (
+    Delivery,
+    WorkspaceInstructions,
+    command_paths,
+    context_exhausted,
+    context_roots,
+    load_instructions,
+    project_mcp_servers,
+)
 from app.chat.copilot_plugin_hooks import PluginHookRunner, load_plugin_hooks
 from app.chat.copilot_view_image import capabilities, harness_text
 from src.llm_pricing import resolve_price
@@ -247,30 +256,7 @@ def _read_context(path: Path, base: Path, limit: int = 100_000) -> str:
 
 
 def _context_roots(workdir: Path) -> list[Path]:
-    roots = [workdir.resolve()]
-    for name in ("CLAUDE.md", ".claude"):
-        path = workdir / name
-        target = path.resolve()
-        if path.is_symlink() and target.name == name and target.parent.name == "workspace":
-            roots.append(target.parent)
-    return roots
-
-
-def _session_instructions(workdir: Path) -> str:
-    paths = [workdir / "CLAUDE.md", workdir / "CLAUDE.local.md", workdir / ".claude" / "CLAUDE.local.md"]
-    paths.extend(sorted((workdir / ".claude" / "rules").glob("*.md")))
-    parts: list[str] = []
-    remaining = 200_000
-    roots = _context_roots(workdir)
-    for path in paths:
-        for root in roots:
-            if content := _read_context(path, root, remaining):
-                parts.append(content)
-                remaining -= len(content)
-                break
-        if remaining <= 0:
-            break
-    return "\n\n".join(parts)
+    return context_roots(workdir)
 
 
 def _reap_process_group(group_id: int) -> None:
@@ -467,6 +453,9 @@ class CopilotBridge:
         self.emit = emit
         self.workdir = workdir
         self.plugin_servers = _plugin_servers(workdir)
+        self.project_servers = _project_servers(workdir, self.plugin_servers)
+        self.instructions: WorkspaceInstructions | None = None
+        self.loaded_instructions: dict[str, Delivery] = {}
         self.gate = gate
         self.question_gate = question_gate
         self.stop_signal = stop_signal
@@ -489,7 +478,7 @@ class CopilotBridge:
         self.cancelled = False
         self.cause: str | None = None
         self.budget_refusal: str | None = None
-        self.failed = False
+        self.failed = self.context_exhausted = False
         self.model_calls = 0
         self.max_model_calls: int | None = None
         self.last_activity = time.monotonic()
@@ -539,7 +528,7 @@ class CopilotBridge:
     def configured_servers(self) -> dict:
         from app.chat import runner
 
-        return {**self.plugin_servers, **runner._agnes_mcp_servers()}
+        return {**self.plugin_servers, **self.project_servers, **runner._agnes_mcp_servers()}
 
     def known_servers(self) -> frozenset[str]:
         return (
@@ -622,7 +611,7 @@ class CopilotBridge:
         self.finalized = False
         self.cancelled = False
         self.terminal = False
-        self.failed = False
+        self.failed = self.context_exhausted = False
         self.cause = None
         self.budget_refusal = None
         self.messages: list[str] = []
@@ -873,7 +862,21 @@ class CopilotBridge:
         outcome = data.get("error") if failed else data.get("toolResult")
         fields = {"tool_name": name, "tool_input": args, ("error" if failed else "tool_response"): outcome}
         hooked = await self.plugin_hooks.run(event, name, self.hook_fields(**fields))
-        return {"additionalContext": hooked.context} if hooked.context else None
+        added = "\n\n".join(part for part in (hooked.context, self.instructions_for(name, args or {}, data)) if part)
+        return {"additionalContext": added} if added else None
+
+    def instructions_for(self, name: str, args: dict, data: dict) -> str:
+        if self.instructions is None:
+            return ""
+        path = args.get("path")
+        if name == "Bash":
+            paths = command_paths(args.get("command"), self.workdir)
+        elif name == "Read" and isinstance(path, str) and path:
+            paths = [Path(os.path.normpath(self.workdir / path))]
+        else:
+            paths = []
+        state = self.loaded_instructions.setdefault(str(data.get("agentId") or ""), Delivery())
+        return self.instructions.context_for(paths, state)
 
     async def prompt_submitted(self, data: dict, context: dict) -> dict | None:
         hooked = await self.plugin_hooks.run(
@@ -1405,6 +1408,8 @@ class CopilotBridge:
                 return
             self.compaction_attempts[ident] = outcome
             self.compactions += int(outcome)
+            if outcome:
+                self.loaded_instructions.clear()
             self.diagnostics["maintenance_failures"] = min(
                 100_000, int(self.diagnostics["maintenance_failures"]) + int(not outcome)
             )
@@ -1502,6 +1507,7 @@ class CopilotBridge:
                 self.uncertain_maintenance()
                 return
             self.failed = True
+            self.context_exhausted = self.context_exhausted or (not child and context_exhausted(data))
             self.emit(
                 {
                     "type": "error",
@@ -1583,7 +1589,7 @@ class CopilotBridge:
                         ),
                         "num_turns": self.model_calls,
                         "is_error": self.failed,
-                        "context_exhausted": False,
+                        "context_exhausted": self.context_exhausted,
                     },
                 }
             )
@@ -1976,8 +1982,9 @@ def _session_context_files(
         workdir / ".claude" / "skills",
         workdir / ".agents" / "skills",
     ]
+    bridge.instructions = load_instructions(workdir)
     return (
-        _session_instructions(workdir),
+        bridge.instructions.text,
         _read_context(restore_path, restore_root) if include_restore else "",
         [
             str(path)
@@ -1997,6 +2004,23 @@ def _plugin_servers(workdir: Path) -> dict[str, dict]:
     return {
         name: {**config, "env": {**defaults, **config["env"]}} if config["type"] == "stdio" else config
         for name, config in plugin_mcp_servers(workdir / MARKETPLACE_TREE_SUBDIR).items()
+    }
+
+
+def _project_servers(workdir: Path, taken: dict[str, dict]) -> dict[str, dict]:
+    from app.chat import runner
+    from app.chat.marketplace_payload import RESERVED_MCP_SERVER_NAMES
+
+    defaults = {
+        "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
+        "HOME": os.environ.get("HOME", "/home/user"),
+    }
+    reserved = {*RESERVED_MCP_SERVER_NAMES, *runner._reserved_mcp_server_names(), *_AGNES_SERVERS, *taken}
+    return {
+        name: {**config, "env": {**defaults, **config["env"]}, "working_directory": str(workdir)}
+        if config["type"] == "stdio"
+        else config
+        for name, config in project_mcp_servers(workdir, reserved).items()
     }
 
 

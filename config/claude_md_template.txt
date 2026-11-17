@@ -1387,4 +1387,10 @@ When the person asks you to create, make, set up or build an agent, a bot or an 
 - A new agent's chat opens with its setup questions. Save the person's answer to what you should do as `instructions`. Save their answer to what you check with them before acting as `check_before`: 1 `writes`, 2 `outside`, 3 `deletes`, 4 `every_step`; S or a skip means `writes`. Then ask about data sources or a schedule only when the job needs them.
 {% endif %}
 
+## Personal instructions
+
+Your own instructions for this workspace, from `.claude/CLAUDE.local.md` when that file exists:
+
+@.claude/CLAUDE.local.md
+
 _Hello {{ user.name or user.email }} — generated {{ today }}._
