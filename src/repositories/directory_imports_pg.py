@@ -10,7 +10,8 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-from src.directory.import_plan import Plan, SourceState, state_fingerprint, stored_row, unaccepted
+from src.directory.derive import derive
+from src.directory.import_plan import Plan, SourceState, matches_terms, state_fingerprint, stored_row, unaccepted
 from src.repositories.directory_pg import (
     _lock_all,
     _ranked_imports,
@@ -117,6 +118,25 @@ def _restore_meta(conn: sa.Connection, source: str, meta: dict[str, Any], *, rec
             ordered.remove(source)
             ordered.insert(min(max(int(wanted), 1), len(ordered) + 1) - 1, source)
             _renumber_imports(conn, ordered)
+            people = [
+                r[0]
+                for r in conn.execute(
+                    sa.text("SELECT person_id FROM directory_source_rows WHERE source = :source"), {"source": source}
+                ).all()
+            ]
+            derive(conn, people, locked=True)
+
+
+def _meta_differs(current: dict[str, Any] | None, payload: dict[str, Any]) -> bool:
+    if current is None:
+        return False
+    columns = payload.get("columns")
+    if columns is not None and columns != current.get("columns"):
+        return True
+    restore = payload.get("restore")
+    if restore:
+        return any(restore.get(k) != current.get(k) for k in ("columns", "stale_after_hours", "mass_removal_threshold"))
+    return False
 
 
 def _public(row: dict[str, Any]) -> dict[str, Any]:
@@ -413,20 +433,23 @@ class DirectoryImportsPgRepository:
         return [r[0] for r in found]
 
     def history(
-        self, source: str, limit: int, after: tuple[str, str] | None = None
+        self, source: str, limit: int, after: tuple[str, str] | None = None, query: str | None = None
     ) -> tuple[list[dict[str, Any]], bool]:
         with self._engine.begin() as conn:
             self._expire(conn)
+            searching = bool(query and query.strip())
             found = (
                 conn.execute(
                     sa.text(
                         f"""SELECT {_LIST_COLUMNS} FROM directory_imports
                             WHERE source = :source
-                              AND (CAST(:ts AS timestamptz) IS NULL OR (created_at, id) < (CAST(:ts AS timestamptz), :id))
-                            ORDER BY created_at DESC, id DESC LIMIT :limit"""
+                              AND (:searching OR CAST(:ts AS timestamptz) IS NULL
+                                   OR (created_at, id) < (CAST(:ts AS timestamptz), :id))
+                            ORDER BY created_at DESC, id DESC{"" if searching else " LIMIT :limit"}"""
                     ),
                     {
                         "source": source,
+                        "searching": searching,
                         "ts": after[0] if after else None,
                         "id": after[1] if after else "",
                         "limit": limit + 1,
@@ -436,6 +459,17 @@ class DirectoryImportsPgRepository:
                 .all()
             )
             items = _read_state(conn, [_public(r) for r in found])
+        if searching:
+            items = [
+                i
+                for i in items
+                if matches_terms(
+                    f"{i['mode']} {i['channel']} {i['status']} {i['created_at'].date().isoformat()}", query
+                )
+            ]
+            if after:
+                cut = datetime.fromisoformat(after[0])
+                items = [i for i in items if (i["created_at"], i["id"]) < (cut, after[1])]
         return items[:limit], len(items) > limit
 
     def apply(
@@ -503,6 +537,9 @@ class DirectoryImportsPgRepository:
                     summary["reverts_import"] = row["reverts"]
                     summary["reverts_applied_at"] = undone_at.isoformat()
             no_change = bool(summary.get("no_change"))
+            if no_change and row["mode"] != "delete" and _meta_differs(_source_meta(conn, source), payload):
+                no_change = False
+                summary["no_change"] = False
             before = (
                 None
                 if no_change
