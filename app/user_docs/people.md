@@ -26,8 +26,8 @@ provider or an admin's correction), else their email.
 ## Org chart and List
 
 One page, two tabs under the title **People**: **Org chart** and **List**. The
-List opens first, Agnes remembers the last tab you used in this browser, and a
-phone always opens the List. Switching tabs keeps the view, the unit and the
+Org chart opens first on the **My unit** view, Agnes remembers the last tab you used in this
+browser, and a phone always opens the List. Switching tabs keeps the view, the unit and the
 person you were looking at, but not the words you typed in the List's search.
 An old link such as `/people/units`, `/people?view=units&unit=…` or a focus-view
 link lands in the right tab.

@@ -20,8 +20,9 @@ afterEach(() => {
 })
 
 describe('the People view', () => {
-  it('opens on the list unless a view was remembered, and a phone always opens the list', () => {
-    expect(resolvePeopleView({}, undefined, false)).toBe('list')
+  it('opens on the chart unless a view was remembered, and a phone always opens the list', () => {
+    expect(resolvePeopleView({}, undefined, false)).toBe('chart')
+    expect(resolvePeopleView({}, 'list', false)).toBe('list')
     expect(resolvePeopleView({}, 'chart', false)).toBe('chart')
     expect(resolvePeopleView({}, 'chart', true)).toBe('list')
     expect(resolvePeopleView({ view: 'chart' }, 'list', true)).toBe('chart')
@@ -146,6 +147,8 @@ describe('old People URLs', () => {
     expect(isLegacyPeopleSearch({ view: 'units' })).toBe(true)
     expect(isLegacyPeopleSearch({ q: 'ana' })).toBe(true)
     expect(to({ q: 'ana' }, 'chart')).toBe('/people?view=chart&q=ana')
-    expect(to({})).toBe('/people?view=list')
+    expect(to({})).toBe('/people?view=chart&group=my_unit')
+    expect(to({}, 'list')).toBe('/people?view=list&group=my_unit')
+    expect(to({ view: 'chart' })).toBe('/people?view=chart')
   })
 })

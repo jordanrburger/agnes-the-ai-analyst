@@ -6,7 +6,9 @@ export const PEOPLE_PATH = '/people'
 export const PEOPLE_VIEW_IDS = ['chart', 'list'] as const
 export type PeopleViewId = (typeof PEOPLE_VIEW_IDS)[number]
 
-export const DEFAULT_PEOPLE_VIEW: PeopleViewId = 'list'
+export const DEFAULT_PEOPLE_VIEW: PeopleViewId = 'chart'
+
+export const DEFAULT_PEOPLE_GROUP: PeopleGroup = 'my_unit'
 
 export const PEOPLE_GROUPS = ['my_unit', 'leads', 'agents', 'needs_fixing'] as const
 export type PeopleGroup = (typeof PEOPLE_GROUPS)[number]
@@ -161,7 +163,11 @@ export function peopleCanonicalHref(
   narrow: boolean,
 ): string {
   const search = parsePeopleSearch(raw)
-  return peopleHref(search, resolvePeopleView(search, stored, narrow))
+  const landing = Object.keys(raw).length === 0
+  return peopleHref(
+    landing ? { ...search, group: DEFAULT_PEOPLE_GROUP } : search,
+    resolvePeopleView(search, stored, narrow),
+  )
 }
 
 export const unitListHref = (param: string): string => peopleHref({ unit: param }, 'list')
