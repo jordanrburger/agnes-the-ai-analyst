@@ -502,7 +502,7 @@ def undelivered_subscriptions(
     ]
 
 
-def resolve_allowed_plugins(conn: duckdb.DuckDBPyConnection, user: dict) -> List[dict]:
+def resolve_allowed_plugins(conn: duckdb.DuckDBPyConnection | None, user: dict) -> List[dict]:
     """Return the distinct, prefixed plugin list this user is allowed to install.
 
     Each entry:
@@ -708,7 +708,7 @@ def _store_install_in_scope(row: dict, scoped: frozenset[str]) -> bool:
     return row.get("id") in scoped or f"{STORE_MARKETPLACE_ID}/{row.get('name')}" in scoped
 
 
-def _resolve_principal_marketplace(conn: duckdb.DuckDBPyConnection, principal) -> List[dict]:
+def _resolve_principal_marketplace(conn: duckdb.DuckDBPyConnection | None, principal) -> List[dict]:
     """Served plugin set for a restricted principal (V1d seam 3).
 
     The live intersection is the authority: an admin-curated entry survives
@@ -804,7 +804,7 @@ def _entries_for_grant_keys(keys: frozenset[str]) -> List[dict]:
 
 
 def resolve_user_marketplace(
-    conn: duckdb.DuckDBPyConnection,
+    conn: duckdb.DuckDBPyConnection | None,
     user,
     *,
     store_install_filter: Optional[Callable[[dict], bool]] = None,

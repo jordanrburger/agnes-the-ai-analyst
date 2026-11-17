@@ -41,7 +41,7 @@ def expand_arguments(template: str, arguments: str) -> str:
     return expanded
 
 
-def plugin_command_prompt(conn: duckdb.DuckDBPyConnection, user: object, text: str) -> str | None:
+def plugin_command_prompt(conn: duckdb.DuckDBPyConnection | None, user: object, text: str) -> str | None:
     invocation = parse_invocation(text)
     if invocation is None:
         return None
