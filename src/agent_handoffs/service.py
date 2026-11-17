@@ -1070,6 +1070,9 @@ def _message_cards(message_keys: dict[str, str], person_id: str) -> dict[str, di
                 "from_agent": agent_label(_agent(row["from_agent_id"])),
                 "to_agent": agent_label(target),
                 "other_owner": other_owner_name(target, str(person_id)),
+                "from_agent_id": str(row["from_agent_id"]),
+                "to_agent_id": str(row["to_agent_id"]),
+                "goal": row.get("goal"),
             }
         elif chains_on and row.get("chain_id") and str(row["chain_id"]) == handoff_id:
             if handoff_id not in chains:

@@ -27098,9 +27098,12 @@ export interface components {
         };
         AgentHandoffPermission: {
             from_agent: string;
+            from_agent_id?: string | null;
+            goal?: string | null;
             other_owner?: string | null;
             state: string;
             to_agent: string;
+            to_agent_id?: string | null;
         };
         AgentIndexCounts: {
             knowledge: number;
