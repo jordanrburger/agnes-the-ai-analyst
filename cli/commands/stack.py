@@ -25,7 +25,7 @@ from typing import Optional
 
 import typer
 
-from cli.client import AgnesTransportError, api_get, api_post, api_delete
+from cli.client import AgnesMaintenanceError, AgnesTransportError, api_get, api_post, api_delete
 
 stack_app = typer.Typer(
     help="Manage your stack (data packages, memory domains, collections) — see also `agnes library` for the unified view"
@@ -154,6 +154,8 @@ def _stack_collections(*, strict: bool) -> list[dict]:
     while True:
         try:
             resp = api_get("/api/library", params=params)
+        except AgnesMaintenanceError:
+            raise
         except AgnesTransportError:
             if strict:
                 raise
