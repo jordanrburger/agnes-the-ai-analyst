@@ -2902,14 +2902,6 @@ def _guest_contents(ctx: ReaderContext, page_id: str | None) -> list[dict]:
     return items
 
 
-def _is_space_home(ctx: ReaderContext) -> bool:
-    if not space_reader_enabled():
-        return False
-    from src.repositories import artifact_spaces_repo
-
-    return artifact_spaces_repo().get(ctx.artifact_id) is not None
-
-
 def _guest_reader(
     request: Request,
     ctx: ReaderContext,
@@ -2962,7 +2954,7 @@ def _guest_reader(
         hidden |= {"present", "markdown", "copy_for_ai", "xlsx"}
     presentable = str(pub.get("presentation") or "available") != "off"
     passage_url = None
-    if "copy_link" not in hidden and not (page_id is None and _is_space_home(ctx)):
+    if "copy_link" not in hidden:
         passage_url = _host_origin() + (_page_path(ctx, page_id, shown) if page_id else f"/p/{share}/v/{shown}")
     sign_in_url = f"/p/{share}/signin" + (f"?{urlencode({'page': page_id})}" if page_id else "")
     sign_out_csrf = mint_csrf(request) if ctx.guest is not None else ""

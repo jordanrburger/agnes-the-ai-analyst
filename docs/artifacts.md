@@ -4482,8 +4482,8 @@ calls no API and never names the reader. Top to bottom:
 
 Selecting text in the document shows a small bar next to the selection (`.pubchips`,
 `data-agnes-chrome`): **Comment** under the conditions above, and **Copy link** for every
-reader unless the author hid `copy_link`, never in view-as, while presenting or on a Space
-home. **Copy link** copies a passage link: the reader URL of the version being read, always
+reader unless the author hid `copy_link`, never in view-as or while presenting. A generated
+Space index has no selection bar. **Copy link** copies a passage link: the reader URL of the version being read, always
 pinned (`/p/{s}/v/{n}`, `/p/{s}/pages/{p}/v/{n}`, keeping the validated space context), with
 the fragment `#agnes-passage=<encoded JSON {exact, prefix, suffix}>` (exact at most 300
 characters, prefix and suffix 32, the whole envelope at most 4,000 encoded characters, and
@@ -4504,7 +4504,7 @@ selection chip (`review-helper.js` in viewer mode, next to Comment; `guest-frame
 guest frame) builds only the fragment with `passage.js` and posts it to the outer page, which
 re-validates it, pins it to the version or Page version on screen and writes the clipboard;
 the author document never touches the clipboard. The outer page offers the action only when
-`copy_link` is not hidden, not while presenting and not on a Space home, and shows the link
+`copy_link` is not hidden and not while presenting, a Space home included, and shows the link
 to copy by hand when the browser blocks the clipboard. It runs before the
 author's scripts, puts the authored fragment back with `history.replaceState` (falling back
 to `location.replace`) so the author's own routing never sees the envelope, then waits up to
