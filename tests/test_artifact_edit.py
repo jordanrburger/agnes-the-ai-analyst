@@ -369,8 +369,10 @@ def test_outline_paths_close_elements_the_way_a_browser_does(document, paths):
 
 def test_outline_headings_keep_the_text_a_reader_sees_across_inline_tags():
     listed = outline("<h2>Revenue: $<strong>4.3</strong>M</h2><p>Total</p>", None, 50)["data"]
+    broken = outline("<h2>Revenue<br>Forecast</h2><p>Total</p>", None, 50)["data"]
 
     assert listed[-1]["heading"] == "Revenue: $4.3M"
+    assert broken[-1]["heading"] == "Revenue Forecast"
 
 
 def test_an_outline_cursor_only_continues_the_version_it_was_issued_for():
