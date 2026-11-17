@@ -565,7 +565,12 @@ html.agnes-presenting .pubstatus-badge {
   if (holdState) { renderHeld(holdState, holdMessage); }
 
   var markdownUrl = script.getAttribute("data-markdown-url") || "";
-  var designFallback = window.getComputedStyle(document.documentElement).getPropertyValue("--agnes-design-fallback");
+  var designFallback = "";
+  try {
+    designFallback = window.getComputedStyle(document.documentElement).getPropertyValue("--agnes-design-fallback");
+  } catch (err) {
+    designFallback = "";
+  }
   if (designFallback && designFallback.trim()) {
     var designBar = el("div", "pubstatus-bar pubstatus-bar--design");
     designBar.setAttribute("role", "status");
