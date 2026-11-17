@@ -156,6 +156,46 @@ def test_an_editor_who_is_not_the_owner_is_told_in_words_that_only_the_owner_loc
     assert rotate.json()["detail"]["message"] == "Only the artifact's owner can do this."
 
 
+def test_artifact_lock_by_an_editor_answers_the_agent_in_a_sentence_with_the_hint(
+    state_backend, seeded_app_both, monkeypatch
+):
+    import asyncio
+
+    import httpx
+
+    import app.api.mcp_http as mcp_mod
+    from app.auth.jwt import create_access_token
+    from src.repositories import users_repo
+
+    pytest.importorskip("mcp", reason="mcp package not installed")
+    c, tok, aid = _env(state_backend, seeded_app_both, monkeypatch)
+    users_repo().create(id="editor1", email="editor1@test.com", name="Editor One")
+    shared = c.put(
+        f"/api/sharing/artifact/{aid}", json={"users": [{"email": "editor1@test.com", "level": "manage"}]}, headers=tok
+    )
+    assert shared.status_code in (200, 202), shared.text
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        lambda *a, **k: real_client(transport=httpx.ASGITransport(app=c.app), base_url="http://t"),
+    )
+
+    token = mcp_mod._current_token.set(create_access_token("editor1", "editor1@test.com"))
+    try:
+        with pytest.raises(httpx.HTTPStatusError) as refused:
+            asyncio.run(mcp_mod.artifact_lock(artifact_id=aid, locked=True))
+    finally:
+        mcp_mod._current_token.reset(token)
+
+    text = str(refused.value)
+    assert text.startswith(
+        "403 Forbidden — Only the artifact's owner can lock or unlock its look. "
+        "Hint: Ask the artifact's owner to lock or unlock it. (insufficient_level)"
+    )
+    assert '"message"' not in text and '"hint"' not in text
+
+
 def test_take_is_refused_when_the_taken_script_needs_what_the_content_no_longer_has(
     state_backend, seeded_app_both, monkeypatch
 ):
