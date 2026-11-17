@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import threading
@@ -106,13 +107,19 @@ def write_overlay_sections(config_path: Path, sections: dict[str, dict[str, Any]
 
 
 def replace_overlay_file(config_path: Path, text: str) -> None:
-    tmp_path = config_path.with_suffix(config_path.suffix + ".tmp")
-    with os.fdopen(os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as stream:
-        os.fchmod(stream.fileno(), 0o600)
-        stream.write(text)
-        stream.flush()
-        os.fsync(stream.fileno())
-    os.replace(tmp_path, config_path)
+    import tempfile
+
+    fd, tmp_name = tempfile.mkstemp(dir=config_path.parent, prefix=f".{config_path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as stream:
+            stream.write(text)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(tmp_name, config_path)
+    except BaseException:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(tmp_name)
+        raise
     directory = os.open(config_path.parent, os.O_RDONLY | os.O_DIRECTORY)
     try:
         os.fsync(directory)
