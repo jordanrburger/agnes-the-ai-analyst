@@ -129,7 +129,7 @@ def read_sources_of(definition: Mapping[str, Any]) -> list[dict[str, Any]]:
                 continue
             if contract.effect != "read" or contract.source_label is None:
                 continue
-            if contract.name == data_sources.QUERY:
+            if contract.name in data_sources.SQL_CONTRACTS:
                 sql = (body.get("input") or {}).get("sql")
                 out.extend({"kind": src["kind"], "value": src["value"]} for src in data_sources.query_sources(sql))
                 continue
@@ -168,7 +168,7 @@ def enforce(ctx: StepContext, contract: contract_registry.ActionContract, destin
             "a nested workflow reads a source that cannot be identified, so what this destination may see is unknown",
             code="disclosure_blocked",
         )
-    targets = {(contract.audience_kind, d.value) for d in destinations}
+    targets = {(contract.audience_kind, d.disclosed_as) for d in destinations}
     acknowledged = acknowledged_keys(acknowledgements)
     for pair in result.disclosure.get("blocked", []):
         if _resolved_side(definition, pair.get("destination")) in targets:

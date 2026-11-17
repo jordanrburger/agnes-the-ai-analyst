@@ -56,6 +56,7 @@ def test_every_workflow_route_answers_404_while_the_switch_is_off(state_backend,
         ("get", "/api/workflows", None),
         ("post", "/api/workflows", {"yaml": _yaml()}),
         ("get", "/api/workflows/anything", None),
+        ("post", "/api/workflows/anything/recipients-preview", {"step": "debtors"}),
         ("post", "/api/workflows/anything/versions", {"yaml": _yaml(), "base_version": 1}),
     ):
         r = getattr(c, method)(path, headers=tok, **({"json": body} if body is not None else {}))

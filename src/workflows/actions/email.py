@@ -15,6 +15,7 @@ from src.workflows.actions.common import (
     BINDING_REF,
     Destination,
     binding_value,
+    data_recipient,
     build_plan,
     contract_for,
     digest_of,
@@ -67,6 +68,8 @@ def verified_list(ctx: StepContext, key: str, rendered: Any, *, minimum: int, ma
             out.append(Destination(key, value, match.group(1), "email"))
         elif not item.startswith("$") and item == value:
             out.append(Destination(key, value, None, "email"))
+        elif (step := data_recipient(ctx, item, "email", value)) is not None:
+            out.append(Destination(key, value, None, "email", source_step=step))
         else:
             raise ActionRefused(
                 f"the addresses in {key!r} must be fixed in the workflow or taken from a binding",
@@ -173,7 +176,14 @@ class EmailSend:
             "from_address": from_address,
             "message_id": mail_send.message_id_for(ctx.root_run_id, ctx.invocation_key, from_address),
         }
-        planned = build_plan(ctx, contract, content=content, destination={"to": to_set, "cc": cc_set})
+        from_data = sorted({d.value.strip().lower() for d in destinations if d.source_step})
+        destination: dict[str, Any] = {"to": to_set, "cc": cc_set}
+        if from_data:
+            destination["from_data"] = {
+                "steps": sorted({str(d.source_step) for d in destinations if d.source_step}),
+                "addresses": from_data,
+            }
+        planned = build_plan(ctx, contract, content=content, destination=destination)
         known = content["message_id"]
         recipients = [*to_set, *cc_set]
         return replace(
@@ -189,7 +199,10 @@ class EmailSend:
     def authorize(self, plan: EffectPlan, ctx: StepContext) -> Any:
         from src.workflows.actions.common import authorize_resources
 
-        recipients = tuple(sorted({*plan.destination["to"], *plan.destination["cc"]}))
+        data = plan.destination.get("from_data") or {}
+        listed = set(data.get("addresses") or [])
+        bound = {a for a in (*plan.destination["to"], *plan.destination["cc"]) if a not in listed}
+        recipients = tuple(sorted(bound | {f"data:{step}" for step in data.get("steps") or []}))
         return authorize_resources(plan, ctx, connection=None, resources=recipients)
 
     def simulate(self, ctx: StepContext, plan: EffectPlan) -> Mapping[str, Any]:

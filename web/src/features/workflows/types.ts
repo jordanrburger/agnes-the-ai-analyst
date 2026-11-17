@@ -26,6 +26,7 @@ export type WorkflowHandover = components['schemas']['WorkflowHandoverOut']
 export type WorkflowTemplate = components['schemas']['WorkflowTemplateOut']
 export type WorkflowTemplateList = components['schemas']['WorkflowTemplateListOut']
 export type WorkflowTemplateDetail = components['schemas']['WorkflowTemplateDetailOut']
+export type RecipientsPreview = components['schemas']['RecipientsPreviewOut']
 
 export type WorkflowRun = components['schemas']['RunConsoleOut']
 export type RunsSummary = components['schemas']['RunsSummaryOut']

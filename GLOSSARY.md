@@ -1998,6 +1998,10 @@ _Avoid_: Job permission, job binding
 A Workflow step that calls one tool the author picked from a Connection's tools, written `tool.read` for a tool an admin marked read-only and `tool.write` for any other, which needs an approval. An agent step may name such a read-only tool in its tools as `$bindings.<connection>.<tool>` and call it itself. The tool's inputs and class are pinned when the Workflow is activated, and a change to either stops it until it is activated again. It is not a named action such as `slack.post_message`, whose contract is reviewed in code.
 _Avoid_: Generic action, custom action, raw tool call
 
+**Recipient List**:
+The people a Workflow contacts in one run, returned by the author's own query in an `agnes.recipients` step: each with a key, an email address or a phone number, and a name. A person approves the whole list once per run before anyone is contacted, and a send may address only someone on that approved list. It is not an Audience, which is who may read an Artifact.
+_Avoid_: Mailing list, contact list, distribution list
+
 **Workflow Template**:
 A curated example Workflow shipped with Agnes, one of a small gallery grouped by department, that a person picks under New workflow and the designer agent adapts to their case. It is never saved or run as it is: its bindings and tables are placeholders, and what the designer saves is the person's own Workflow. It is not an Agent template, which copies an agent's behaviour.
 _Avoid_: Blueprint, preset, recipe, workflow example (the designer's worked examples are something else)

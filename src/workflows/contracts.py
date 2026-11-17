@@ -167,6 +167,30 @@ TOOL_READ = "tool.read"
 TOOL_WRITE = "tool.write"
 GENERIC_TOOLS = frozenset({TOOL_READ, TOOL_WRITE})
 
+
+_RECIPIENTS_RESULT = {
+    "type": "object",
+    "properties": {
+        "recipients": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "key": {"type": "string"},
+                    "email": {"type": ["string", "null"]},
+                    "phone": {"type": ["string", "null"]},
+                    "name": {"type": ["string", "null"]},
+                },
+                "required": ["key"],
+            },
+        },
+        "count": {"type": "integer"},
+        "skipped": {"type": "array", "items": {"type": "object"}},
+        "sources": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["recipients", "count", "skipped", "sources"],
+}
+
 _SEARCH_RESULT = {
     "type": "object",
     "properties": {
@@ -374,6 +398,26 @@ _CONTRACTS: tuple[ActionContract, ...] = (
         ),
         output_schema=_TOOL_RESULT,
         audience_kind="connection",
+    ),
+    ActionContract(
+        name="agnes.recipients",
+        title="Agnes data: a list of people to contact",
+        provider="agnes",
+        effect="read",
+        credential_source="owner_service",
+        retry="safe",
+        destinations=(),
+        inputs=(
+            InputField("sql"),
+            InputField("key"),
+            InputField("email", required=False),
+            InputField("phone", required=False),
+            InputField("name", required=False),
+            InputField("max", schema="integer"),
+        ),
+        output_schema=_RECIPIENTS_RESULT,
+        source_label="agnes_table",
+        requires_person_approval=True,
     ),
     ActionContract(
         name="agnes.search_collection",

@@ -59,6 +59,31 @@ def agent_tool_reads(definition: dict[str, Any]) -> list[tuple[str, str, str]]:
     return out
 
 
+_LOOP_ITEM = re.compile(r"^\$([a-z][a-z0-9_]*)\.(email|phone)$")
+_RECIPIENTS_IN = re.compile(r"^\$([a-z][a-z0-9_]*)\.output\.recipients$")
+DATA_DESTINATION_PREFIX = "data:"
+RECIPIENTS_CONTRACT = "agnes.recipients"
+
+
+def data_recipient_step(definition: dict[str, Any], value: Any, field: str) -> str | None:
+    match = _LOOP_ITEM.match(value) if isinstance(value, str) else None
+    if match is None or match.group(2) != field:
+        return None
+    found: str | None = None
+    for _name, body in iter_steps(definition.get("do") or []):
+        loop = body.get("for") if isinstance(body, dict) else None
+        if not isinstance(loop, dict) or loop.get("as", "item") != match.group(1):
+            continue
+        source = _RECIPIENTS_IN.match(loop.get("in")) if isinstance(loop.get("in"), str) else None
+        if source is None or (found is not None and found != source.group(1)):
+            return None
+        found = source.group(1)
+    if found is None:
+        return None
+    body = step_body(definition, found) or {}
+    return found if (body.get("call") or body.get("action")) == RECIPIENTS_CONTRACT else None
+
+
 def agent_steps(definition: dict[str, Any]) -> list[AgentStep]:
     out: list[AgentStep] = []
     for name, body in iter_steps(definition.get("do") or []):
@@ -187,6 +212,10 @@ def step_destinations(definition: dict[str, Any], step: str, contract_name: str)
     found: set[str] = set()
     for field_ in contract.destinations:
         for value in _values_at(call_input, field_.path) or []:
+            data_step = data_recipient_step(definition, value, field_.binding_kinds[0])
+            if data_step is not None:
+                found.add(f"{DATA_DESTINATION_PREFIX}{data_step}")
+                continue
             resolved = resolve_value(definition, value)
             if isinstance(resolved, str):
                 found.add(resolved.strip().lower() if field_.binding_kinds == ("email",) else resolved)

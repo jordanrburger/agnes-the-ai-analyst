@@ -7843,6 +7843,15 @@ FIELDS: dict[str, _Field] = {
         "unit": "minutes",
         "help": "Time since the last successful run of an instance workflow after which admins get a second alert.",
     },
+    "workflows.recipients_max_per_run": {
+        "label": "Most people one workflow step may contact per run",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "unit": "people",
+        "help": "The ceiling for a list of recipients taken from a query. A longer list fails the run before "
+        "anyone is contacted.",
+    },
     "workflows.approver_budget_usd": {
         "label": "Most one approver check may cost",
         "area": "ai",

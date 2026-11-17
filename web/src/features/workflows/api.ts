@@ -37,6 +37,7 @@ import type {
   WorkflowValidation,
   WorkflowTemplateDetail,
   WorkflowTemplateList,
+  RecipientsPreview,
 } from './types'
 
 export interface WorkflowList {
@@ -62,6 +63,17 @@ export function workflowsApi(api: ApiClient) {
       unwrap(
         api.GET('/api/workflows/templates/{template_id}', {
           params: { path: { template_id: id } },
+        }),
+      ),
+    recipientsPreview: (
+      id: string,
+      step: string,
+      version: number | null,
+    ): Promise<RecipientsPreview> =>
+      unwrap(
+        api.POST('/api/workflows/{artifact_id}/recipients-preview', {
+          params: { path: { artifact_id: id } },
+          body: { step, ...(version ? { version } : {}) },
         }),
       ),
     list: async (): Promise<WorkflowList> => {

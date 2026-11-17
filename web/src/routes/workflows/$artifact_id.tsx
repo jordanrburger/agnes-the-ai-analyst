@@ -368,6 +368,7 @@ function WorkflowRoute() {
                       <DiagramTab
                         show={show}
                         api={api}
+                        viewerId={bootstrap.user.id ?? undefined}
                         onDesign={canOpenDesigner ? openDesigner : undefined}
                       />
                     ),
