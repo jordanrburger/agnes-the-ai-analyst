@@ -2334,8 +2334,6 @@ PEOPLE_TOOL_NAMES = frozenset(
         "directory_route",
         "directory_resolve",
         "directory_changes",
-        "directory_resolve",
-        "directory_changes",
         "directory_job_description",
         "directory_job_description_set",
         "directory_correction_report",
