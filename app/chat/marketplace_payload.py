@@ -152,6 +152,8 @@ def _losing_skill_members(plugins: list[dict]) -> frozenset[str]:
 
 
 def skills_only_unloaded_components(tree: Path) -> dict[str, list[str]]:
+    from app.chat.copilot_plugin_hooks import plugin_hooks
+
     plugins = tree / "plugins"
     if not plugins.is_dir():
         return {}
@@ -163,12 +165,13 @@ def skills_only_unloaded_components(tree: Path) -> dict[str, list[str]]:
             manifest = {}
         if not isinstance(manifest, dict):
             manifest = {}
+        unsupported_hooks = plugin_hooks(plugin_dir, plugin_dir.name)[1]
         kinds = [
             kind
             for kind, present in (
                 ("slash commands", "commands" in manifest or any((plugin_dir / "commands").glob("**/*.md"))),
                 ("agents", "agents" in manifest or any((plugin_dir / "agents").glob("**/*.md"))),
-                ("hooks", "hooks" in manifest or (plugin_dir / "hooks" / "hooks.json").is_file()),
+                (f"hooks for {', '.join(unsupported_hooks)}", bool(unsupported_hooks)),
             )
             if present
         ]
