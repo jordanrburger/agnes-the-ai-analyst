@@ -412,20 +412,24 @@ class DirectoryImportsPgRepository:
     def later_applied(self, import_id: str) -> int:
         with self._engine.connect() as conn:
             found = conn.execute(
-                sa.text("SELECT source, applied_at FROM directory_imports WHERE id = :id AND status = 'applied'"),
+                sa.text(
+                    "SELECT source, applied_at FROM directory_imports "
+                    "WHERE id = :id AND status IN ('applied','reverted')"
+                ),
                 {"id": import_id},
             ).first()
             if found is None or found.applied_at is None:
                 return 0
             later = conn.execute(
                 sa.text(
-                    f"""SELECT id FROM directory_imports
-                        WHERE source = :source AND status = 'applied' AND applied_at > :at AND NOT ({_NO_CHANGE})"""
+                    f"""SELECT id, status FROM directory_imports
+                        WHERE source = :source AND status IN ('applied','reverted') AND applied_at > :at
+                          AND NOT ({_NO_CHANGE})"""
                 ),
                 {"source": found.source, "at": found.applied_at},
             ).all()
-            discarded = superseded_imports(conn, found.source)
-        return sum(1 for r in later if r.id not in discarded)
+            states = read_states(conn, found.source)
+        return sum(1 for r in later if states.get(r.id, {}).get("status", r.status) == "applied")
 
     def latest_removal(self, source: str) -> str | None:
         with self._engine.connect() as conn:
