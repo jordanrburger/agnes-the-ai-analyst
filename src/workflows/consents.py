@@ -4,6 +4,7 @@ import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from fnmatch import fnmatchcase
+from collections.abc import Callable
 from typing import Any
 
 from src.workflows import definition_view as view
@@ -92,6 +93,10 @@ def _resolve_outputs(definition: dict[str, Any], raw: Any) -> dict[str, tuple[st
 
 def operation_matches(patterns: Any, operation: str) -> bool:
     return any(fnmatchcase(operation, str(p)) for p in patterns or [])
+
+
+def _covering(patterns: tuple[str, ...]) -> Callable[[str], bool]:
+    return lambda operation: operation_matches(patterns, operation)
 
 
 def row_covers(row: dict[str, Any], req: ConsentRequirement) -> bool:
@@ -490,7 +495,6 @@ def _asks_in(definition: dict[str, Any], owner: str | None) -> list[tuple[str, A
     for index, req in enumerate(required_consents(definition)):
         if req.person_user_id is None or req.connection == sender_identity.SENDER_CONNECTION:
             continue
-        wanted = req.operations
         ask = Ask(
             "connection",
             req.person_user_id,
@@ -500,7 +504,7 @@ def _asks_in(definition: dict[str, Any], owner: str | None) -> list[tuple[str, A
             steps_for_provider(
                 definition,
                 req.connection,
-                lambda name, ops=wanted: operation_matches(ops, name),
+                _covering(req.operations),
             ),
             req.expires_at,
             CONNECTION_DISCLOSURE,
