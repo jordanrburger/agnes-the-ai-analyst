@@ -541,3 +541,90 @@ def memory_impact(
         for key in ("topics", "categories", "themes"):
             body[key] = [{**node, "name": None} for node in body[key]]
     return ImpactOut(**body)
+
+
+class UseReportCorpusOut(BaseModel):
+    source: str
+    conversations_with_facets: int
+    conversations_reached: int = Field(description="Conversations with any usage row for an organisation item.")
+    kind_separable: bool = Field(
+        description="Whether searched and cited can be told apart in this corpus. False for analyst, where only "
+        "retrieved is known."
+    )
+
+
+class UseReportCandidatesOut(BaseModel):
+    same_topic: int = Field(description="In a Conversation Topic where the item was cited in another conversation.")
+    entity_terms: int = Field(
+        description="The conversation's task summary names one of the item's entities or title terms."
+    )
+    either: int
+
+
+class UseReportItemOut(BaseModel):
+    item_id: str
+    title: str
+    revision: int
+    token_estimate: int = Field(description="Tokens the item costs each time it is loaded.")
+    loaded: int = Field(description="Conversations it was delivered into.")
+    retrieved: int = Field(description="Conversations with a retrieved row: returned by a search or cited.")
+    searched: int | None = Field(
+        description="Chat conversations whose search returned it but whose answers never cited it."
+    )
+    cited: int | None = Field(description="Chat conversations whose answer cited it in its sources.")
+    retrieved_unsplit: int = Field(
+        description="Analyst conversations with a retrieved row; searched and cited are not separable there."
+    )
+    loaded_and_cited: int | None
+    loaded_not_cited: int | None = Field(description="Chat conversations it was loaded into and never cited in.")
+    cited_without_load: int | None
+    context_tokens: int = Field(description="token_estimate times loaded.")
+    success_rate_when_loaded: float | None = Field(description="Null under 10 conversations.")
+    success_rate_when_cited: float | None = Field(description="Null under 10 conversations.")
+    candidate_misses: UseReportCandidatesOut | None = Field(
+        description="Conversations the item could have reached but was neither loaded into nor cited in. "
+        "Candidates, not confirmed."
+    )
+
+
+class UseReportTotalsOut(BaseModel):
+    items_active: int
+    conversations_loaded: int
+    conversations_retrieved: int
+    conversations_searched: int | None
+    conversations_cited: int | None
+    conversations_retrieved_unsplit: int
+    loaded_never_cited_share: float | None = Field(
+        description="Of chat item-conversation pairs where the item was loaded, the share it was never cited in."
+    )
+    context_tokens_loaded: int
+    budget_tokens: int = Field(description="The organisation share of the memory rules budget per conversation.")
+    candidate_misses: int | None
+    candidate_misses_label: str
+
+
+class UseReportOut(BaseModel):
+    days: int
+    generated_at: str
+    transcript_derived: bool = Field(
+        description="False when the caller lacks transcript access: searched, cited and candidate counts are null."
+    )
+    corpora: list[UseReportCorpusOut]
+    totals: UseReportTotalsOut
+    items: list[UseReportItemOut] = Field(description="Active organisation items, most loaded first.")
+
+
+@router.get("/use-report", response_model=UseReportOut)
+def memory_use_report(
+    days: int = Query(30, ge=1, le=90),
+    _user: dict = Depends(require_admin),
+) -> UseReportOut:
+    """Whether approved memory items are used when they apply, over the last `days` days of conversations session analysis has analysed: per active organisation item, the conversations it was loaded into, searched for and cited in, the context it cost, and candidate misses, conversations it could have reached where it was neither loaded nor cited and whose Topic or task summary matches it. Candidates are not confirmed. Searched and cited are told apart only in chat; analyst conversations report `retrieved_unsplit`. Counts and item titles only. Without transcript access the searched, cited and candidate counts are null. `404` while the `memory_use_report` switch is off. Admin only."""
+    from app.auth.super_admin import reads_transcript_derived
+    from app.switches import switch_value
+    from src.corporate_memory.use_report import compute_use_report
+
+    if not switch_value("memory_use_report"):
+        raise HTTPException(status_code=404, detail={"error": "not_found"})
+    body = compute_use_report(days, datetime.now(UTC), transcripts=reads_transcript_derived(_user))
+    return UseReportOut(**body)

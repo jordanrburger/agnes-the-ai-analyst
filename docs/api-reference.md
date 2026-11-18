@@ -6483,7 +6483,10 @@ below), and never from `instance.yaml`. All five are read per call, so a
 change needs no restart. The scheduler re-derives its rows every minute, so
 the `support-sync` retry row appears, changes cadence or goes away within about
 a minute of the change (it is dropped only after two consecutive checks find it
-unconfigured, so a brief vault or database error does not unregister it).
+unconfigured, so a brief vault or database error does not unregister it). A
+send that fails transiently also queues one extra `support-sync` run for when
+its backoff ends, or for the answer's `Retry-After` if that is later, unless
+that is a whole retry interval away or more.
 
 ### Issue connector API
 
@@ -11328,6 +11331,7 @@ answered meanwhile.
 - /api/memory/items/{item_id}
 - /api/memory/items/{item_id}/retire
 - /api/memory/items/{item_id}/usage
+- /api/memory/use-report
 - /api/memory/open-questions
 - /api/memory/open-questions/merge
 - /api/memory/open-questions/{question_id}
@@ -11616,6 +11620,28 @@ conversations are left out of every comparison rather than counted as
 unattributed. Probe conversations are never counted. A share is `null` when
 there is nothing to divide. Both are Postgres-only: the typed `501` on the
 DuckDB app-state backend.
+
+`GET /api/memory/use-report` (`days`, 1-90, default 30) says whether approved
+memory items are used when they apply, admin only, over the window's
+conversations that session analysis analysed. `404 not_found` while the
+`memory_use_report` switch is off. `items` lists every active organisation
+item, most loaded first, with `loaded` (conversations it was delivered into),
+`retrieved` (returned by a search or cited), `searched` and `cited` (chat
+only: cited means a memory claim in an answer's sources, searched means
+retrieved and never cited), `retrieved_unsplit` (analyst, where the two are
+not separable), `loaded_and_cited`, `loaded_not_cited`, `cited_without_load`,
+`token_estimate` and `context_tokens` (`token_estimate` × `loaded`),
+`success_rate_when_loaded` and `success_rate_when_cited` (`null` under 10
+conversations), and `candidate_misses` (`same_topic`, `entity_terms`,
+`either`): conversations whose user the item could reach, where it was
+neither loaded nor cited, in a Conversation Topic where it was cited
+elsewhere or whose task summary names one of its entities or title terms.
+Candidates are not confirmed. `totals` adds the conversation counts,
+`loaded_never_cited_share`, `context_tokens_loaded` and `budget_tokens` (the
+organisation share of the memory rules budget). `corpora` lists `chat` and
+`analyst` with `kind_separable`. Counts and item titles only. Without
+transcript access `transcript_derived` is false and the searched, cited and
+candidate fields are `null`. Postgres-only.
 
 `GET /api/memory/proposals` (`status`, `limit`, `action` — one of `create`,
 `update`, `retire` or `resolve_conflict`), `GET /api/memory/proposals/{proposal_id}`
@@ -14021,7 +14047,11 @@ Behind the `agent_handoffs` switch (needs `autonomous_agent`); Postgres only.
 
 `POST /api/v1/agent-handoffs` — `{agent, goal, context?}` → `201 {status: handed_off, handoff_id, agent, session_id, waiting, message}` from a live run of the handing agent. The other agent works on it as a task, as the owner; its result is posted into the conversation where the work was handed off (from a channel or an unattended run: the owner's private conversation with the handing agent). From an unattended run the handing task waits for the result (`agent_handoffs.wait_hours`) and continues with it in its note. `403 handoff_owner_only`, `409 handoff_depth_exceeded|handoff_from_answer_run`, `429 handoff_limit_open|handoff_daily_limit|handoff_budget_exhausted` (`agent_handoffs.max_open`, `max_per_day`). `GET /api/v1/agent-handoffs` lists them with `status`. Audited as `agent.handoff.start`, `agent.handoff.deliver`. MCP `hand_off_to_agent`, `agent_handoffs_list`.
 
-With `agent_handoff_chains` on, the receiving agent may be any agent the caller's person may use, work handed to an agent may be handed on, and a first handoff between two agents answers `status: needs_permission` until the person allows it. `POST /api/v1/agent-handoffs/{handoff_id}/allow|deny` → `{handoff_id, state, changed}` records or refuses that one-time permission (the person only, own credential; anyone else `404 handoff_not_found`). `GET /api/v1/agent-handoff-chains?session_id=|agent_id=` lists the person's chains and `GET /api/v1/agent-handoff-chains/{chain_id}` reads one: `{chain_id, agents: [{id, name, openable}], status, stoppable, session_id, steps}`. `POST /api/v1/agent-handoff-chains/{chain_id}/stop` cancels every task in the chain. `409 handoff_loop|handoff_chain_too_long` (`agent_handoffs.max_chain`). Off: `404 agent_handoff_chains_disabled`. Audited as `agent.handoff.allow`, `agent.handoff.deny`, `agent.handoff.stop`.
+An unattended run (scheduled, webhook, API or task) hands off only between two agents the person allowed, with chains on or off: without that permission it answers `409 handoff_needs_permission` with `{handoff_id, waiting, message}`, the person is asked in a card (the agent's page shows it as "Wants to hand off to …" with Allow/Deny), and a waiting task continues once they decide.
+
+`GET /api/v1/agent-handoff-permissions?agent_id=` → `{data: [{from_agent_id, from_agent, to_agent_id, to_agent, allowed_at}], waiting: [{handoff_id, from_agent_id, from_agent, to_agent_id, to_agent, goal, origin, created_at}], candidates: [{id, name}]}` lists the pairs the person allowed and the handoffs waiting for them; with `agent_id`, `candidates` are the agents that agent may still be allowed to hand work to. `POST /api/v1/agent-handoff-permissions` `{from_agent, to_agent}` → `201` pre-allows a pair (own web session or full-surface personal token, like `/allow`) and starts the handoffs of that pair waiting for the person (`started`); `DELETE /api/v1/agent-handoff-permissions/{from_agent_id}/{to_agent_id}` takes it back (`404 handoff_permission_not_found`). A permission is the person's own and is dropped when the handing or receiving agent changes owner. Audited as `agent.handoff.permission.allow`, `agent.handoff.permission.revoke`. MCP `agent_handoff_permissions_list` (read only, a person's own connector with `agent_surface_parity`); CLI `agnes agent handoff-permission list|allow|revoke`.
+
+With `agent_handoff_chains` on, the receiving agent may be another agent of the handing agent's owner that the caller's person may use, or, from the person's own agent, an agent shared with them (a shared agent hands off only to its own owner's agents, `403 handoff_agent_not_yours`), work handed to an agent may be handed on, and a first handoff between two agents answers `status: needs_permission` until the person allows it. `POST /api/v1/agent-handoffs/{handoff_id}/allow|deny` → `{handoff_id, state, changed}` records or refuses that one-time permission (the person only, own credential; anyone else `404 handoff_not_found`). `GET /api/v1/agent-handoff-chains?session_id=|agent_id=` lists the person's chains and `GET /api/v1/agent-handoff-chains/{chain_id}` reads one: `{chain_id, agents: [{id, name, openable}], status, stoppable, session_id, steps}`. `POST /api/v1/agent-handoff-chains/{chain_id}/stop` cancels every task in the chain. `409 handoff_loop|handoff_chain_too_long` (`agent_handoffs.max_chain`). Off: `404 agent_handoff_chains_disabled`. Audited as `agent.handoff.allow`, `agent.handoff.deny`, `agent.handoff.stop`.
 
 With `agent_surface_parity` on, the chain reads, `/stop` and `/deny` also accept the person's own CLI login token, personal token or Claude connector (never an agent run, chat sandbox or agent token); `/allow` keeps needing a web session or a full-surface personal token. MCP `agent_handoff_chains_list`, `agent_handoff_chain_get`, `agent_handoff_chain_stop`, `agent_handoff_deny` (listed to a person's own connector only); CLI `agnes agent handoff chains|show|stop|allow|deny`.
 
@@ -14031,6 +14061,8 @@ With `agent_surface_parity` on, the chain reads, `/stop` and `/deny` also accept
 - /api/v1/agent-handoff-chains
 - /api/v1/agent-handoff-chains/{chain_id}
 - /api/v1/agent-handoff-chains/{chain_id}/stop
+- /api/v1/agent-handoff-permissions
+- /api/v1/agent-handoff-permissions/{from_agent_id}/{to_agent_id}
 
 ### `/api/v1/agent-schedules` — every schedule one owner has
 

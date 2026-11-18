@@ -6987,8 +6987,8 @@ class ChatManager:
         live.tool_set_fingerprint = tool_fingerprint
         live.state = SessionState.ACTIVE
         live.active_since = _t.monotonic()
-        await self._push_ticket_frame(live)
-        await self._broadcast(live, {"type": "ready"})
+        if await self._push_respawned_runner_tickets(live):
+            await self._broadcast(live, {"type": "ready"})
         # Conversation continuity for the fresh runner now travels as a
         # restored-context transcript uploaded in _spawn_runner (see
         # _build_restore_context) — full user+assistant history appended
@@ -8160,6 +8160,18 @@ class ChatManager:
                 live.fixed_credentials_ready.set()
         self._known_protocol_sessions.add(live.chat_id)
 
+    async def _push_respawned_runner_tickets(self, live: LiveSession) -> bool:
+        try:
+            await self._push_ticket_frame(live)
+        except Exception:
+            logger.warning(
+                "session %s: the replacement runner did not take its tickets; its exit watcher stays on",
+                live.chat_id,
+                exc_info=True,
+            )
+            return False
+        return True
+
     async def _copilot_live_policy(self, live: LiveSession, *, require_confirmed: bool = True) -> dict[str, Any]:
         from app.chat.copilot_policy import (
             FAST_CONVERSATION_MODEL_POLICY,
@@ -8420,7 +8432,12 @@ class ChatManager:
             live.copilot_preparation_allowed = False
         if fixed:
             mark_readiness("full_ticket_push_begin")
-            await self._push_ticket_frame(live)
+            try:
+                await self._push_ticket_frame(live)
+            except SessionRuntimeUnavailable:
+                logger.info("%s no longer qualifies for its fast executor; the next turn replaces it", live.chat_id)
+                mark_readiness("full_ticket_push_refused", emit=True)
+                return True
             mark_readiness("full_ticket_push_complete", emit=True)
         if (
             not prepare
@@ -9969,10 +9986,11 @@ class ChatManager:
             live.state = SessionState.ACTIVE
             # Refresh the persisted refs or a later pause/resume cycle would
             # try to reconnect the DEAD sandbox and lose the agent context.
-            await self._push_ticket_frame(live)
+            pushed = await self._push_respawned_runner_tickets(live)
             if self._shutting_down:
                 return
-            await self._broadcast(live, {"type": "ready"})
+            if pushed:
+                await self._broadcast(live, {"type": "ready"})
             # Conversation continuity for the fresh runner now travels as a
             # restored-context transcript uploaded in _spawn_runner (see
             # _build_restore_context) — full user+assistant history appended
@@ -10084,8 +10102,12 @@ class ChatManager:
             and await asyncio.to_thread(chosen_model, row, self._config) is None
         ):
             return
-        logger.info("%s no longer runs on Claude's tiers; replacing its fast executor before this turn", live.chat_id)
         async with live.native_profile_lock:
+            if live.expected_runner_protocol != FAST_CONVERSATION_PROTOCOL_VERSION:
+                return
+            logger.info(
+                "%s no longer runs on Claude's tiers; replacing its fast executor before this turn", live.chat_id
+            )
             await self._respawn_native_runner_for_profile_change(live)
 
     async def _sync_native_uploads(self, live: LiveSession) -> None:
@@ -10156,8 +10178,8 @@ class ChatManager:
         await self._install_runner(live, new_handle, fresh_runner=True)
         live.tool_set_fingerprint = tool_fingerprint
         live.state = SessionState.ACTIVE
-        await self._push_ticket_frame(live)
-        await self._broadcast(live, {"type": "ready"})
+        if await self._push_respawned_runner_tickets(live):
+            await self._broadcast(live, {"type": "ready"})
         old_pump = live.current_pump
         if old_pump is not None and not old_pump.done():
             old_pump.cancel()
@@ -10399,6 +10421,9 @@ class ChatManager:
                 timing_points.append((stage, time.monotonic_ns()))
 
         mark_delivery("delivery_enter")
+        await self._require_current_session_plugins(live)
+        await self._enforce_companion_turn(live, sender_email)
+        await self._leave_fast_conversation_for_fixed_model(live)
         if live.expected_runner_protocol in (4, 5):
             timeout = (
                 max(
@@ -10413,12 +10438,6 @@ class ChatManager:
             )
             await asyncio.wait_for(live.fixed_credentials_ready.wait(), timeout=timeout)
         mark_delivery("credentials_ready")
-        # The companion gate first (B5b): a turn nobody may deliver must not
-        # even earn an exec-profile respawn. It may itself replace the
-        # runner (a pin edit, B7) — likewise outside `_stdin_lock` below.
-        await self._require_current_session_plugins(live)
-        await self._enforce_companion_turn(live, sender_email)
-        await self._leave_fast_conversation_for_fixed_model(live)
         await self._refresh_native_exec_profile(live)
         await self._sync_native_uploads(live)
         await self._refuse_cancelled_delivery(live, turn_id)
@@ -13599,8 +13618,8 @@ class ChatManager:
         live.state = SessionState.ACTIVE
         # Same stale-ref hazard as the crash-respawn path: persist the new
         # sandbox identity for later pause/resume.
-        await self._push_ticket_frame(live)
-        await self._broadcast(live, {"type": "ready"})
+        if await self._push_respawned_runner_tickets(live):
+            await self._broadcast(live, {"type": "ready"})
         # Conversation continuity for the fresh runner now travels as a
         # restored-context transcript uploaded in _spawn_runner (see
         # _build_restore_context) — full user+assistant history appended
