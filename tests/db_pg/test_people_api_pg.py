@@ -1939,6 +1939,10 @@ class TestPeopleGroups:
         add_super_admin_member("petra1", "super_admin", "test")
         listed = world.client.get(self.GROUPS, params={"limit": 200}, headers=world.analyst).json()["data"]
         assert not {"Super admin", "Content admin"} & {r["label"] for r in listed}
+        from src.repositories import user_group_members_repo
+
+        seen = self._by_label(world, world.admin, "Super admin")
+        user_group_members_repo().add_member("analyst1", seen["id"], source="google_sync", added_by="test")
         seen = self._by_label(world, world.admin, "Super admin")
         assert seen["member_count"] == 2
         assert world.client.get(f"{self.GROUPS}/{seen['id']}", headers=world.analyst).status_code == 404

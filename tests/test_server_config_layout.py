@@ -392,6 +392,20 @@ def test_people_group_lists_offer_each_group_by_its_exact_name(seeded_app):
         groups.delete(group["id"])
 
 
+def test_people_group_lists_recognise_a_stored_group_id(seeded_app):
+    from app.api.server_config_settings import _with_stored_group_ids
+    from src.repositories import user_groups_repo
+
+    groups = user_groups_repo()
+    group = groups.create(name="Payroll Leads W12b", description="By id", created_by="test")
+    try:
+        labels = _with_stored_group_ids({"Other": ["Other", ""]}, [group["id"], "nope"])
+        assert labels[group["id"]][0] == "Payroll Leads W12b"
+        assert "nope" not in labels
+    finally:
+        groups.delete(group["id"])
+
+
 def test_directory_sync_settings_are_shown_with_the_people_switch():
     for key in ("directory.sync.enabled", "directory.sync.departure_grace_days", "directory.sources"):
         assert only_when(key) == {"key": "features.people", "values": [True]}

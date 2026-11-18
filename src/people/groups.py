@@ -153,22 +153,21 @@ def _row(group: Mapping[str, Any], rules: GroupRules, member_count: int) -> dict
 
 
 def _eligible_members(group_ids: list[str], rules: GroupRules) -> dict[str, list[dict[str, Any]]]:
-    from app.auth.super_admin import listed_super_admin_accounts
+    from app.auth.super_admin import list_super_admin_members, listed_super_admin_accounts
     from src.db import SYSTEM_SUPER_ADMIN_GROUP
-    from src.people.hidden import hidden_people
+    from src.people.hidden import hidden_people, is_hidden
     from src.people.search import active_people
 
     raw = {g: set(ids) for g, ids in user_group_members_repo().list_active_member_ids_by_group(group_ids).items()}
     for gid in group_ids:
         group = rules.groups[gid]
         if group.get("is_system") and group.get("name") == SYSTEM_SUPER_ADMIN_GROUP:
-            raw[gid] = raw.get(gid, set()) | {str(a["id"]) for a in listed_super_admin_accounts()}
+            raw[gid] = {str(m["id"]) for m in list_super_admin_members()} | {
+                str(a["id"]) for a in listed_super_admin_accounts()
+            }
     hidden = hidden_people()
-    hidden_ids = set(hidden.values())
     accounts = {
-        str(u["id"]): u
-        for u in active_people()
-        if normalize_email(u.get("email")) not in hidden and str(u["id"]) not in hidden_ids
+        str(u["id"]): u for u in active_people() if not is_hidden({"email": u.get("email"), "user_id": u["id"]}, hidden)
     }
     return {gid: [accounts[uid] for uid in sorted(raw.get(gid, ())) if uid in accounts] for gid in group_ids}
 
