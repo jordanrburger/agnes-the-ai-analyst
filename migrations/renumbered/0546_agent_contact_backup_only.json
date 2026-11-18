@@ -35,7 +35,8 @@
     "0575_artifact_open_as",
     "0576_sharepoint_facts_docs",
     "0577_worker_load_minutes",
-    "0578_identity_admin_notified"
+    "0578_identity_admin_notified",
+    "0579_usage_events_time_idx"
   ],
-  "stamp": "0582_agent_contact_backup_only"
+  "stamp": "0583_agent_contact_backup_only"
 }

@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0578_identity_admin_notified"
+    "0578_identity_admin_notified",
+    "0579_usage_events_time_idx"
   ],
-  "stamp": "0585_directory_names"
+  "stamp": "0586_directory_names"
 }
