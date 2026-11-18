@@ -14,7 +14,6 @@ import {
   MessageSquare,
   Shield,
   Users,
-  FilesIcon,
   FolderIcon,
 } from '@keboola/design/icons'
 import { Fragment, useState, type MouseEvent, type ReactNode } from 'react'

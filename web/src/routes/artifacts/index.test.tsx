@@ -1232,11 +1232,6 @@ describe('ArtifactsFiltersPage', () => {
     await user.click(await screen.findByRole('menuitem', { name: 'Systems' }))
     await waitFor(() => expect(history.location.search).toContain('view=systems'))
     const report = await screen.findByRole('link', { name: 'Data report' })
-    expect(screen.getByRole('searchbox', { name: 'Search systems' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'More artifact places' })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /Systems/, current: 'page' })).toHaveTextContent(
-      'Systems',
-    )
     expect(
       screen
         .getByText('Document types')

@@ -1785,7 +1785,7 @@ export function ArtifactsFiltersPage({
       label="Search artifacts"
       placeholder={narrow ? 'Search' : 'Ask or search'}
       inputRef={searchRef}
-      onCommit={commitSearch}
+      onCommit={editor ? commitQuery : commitSearch}
     />
   ) : null
   const asks = !isLibrary && !isRecent && !editor
@@ -2232,11 +2232,7 @@ export function ArtifactsFiltersPage({
               : [
                   {
                     label: 'New report',
-                    ...(editor
-                      ? {
-                          onClick: () => leaveDraft(() => router?.history.push(NEW_REPORT_PATH)),
-                        }
-                      : { href: NEW_REPORT_PATH }),
+                    href: NEW_REPORT_PATH,
                     hint: 'Opens a chat that drafts a report page with you.',
                   },
                   {
