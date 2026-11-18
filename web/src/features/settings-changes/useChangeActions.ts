@@ -1,6 +1,10 @@
 import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect } from 'react'
-import { AGENT_DELETED_MESSAGE, SCHEDULES_CHANGED_MESSAGE, tellParent } from '../agent-conversation/model'
+import {
+  AGENT_DELETED_MESSAGE,
+  SCHEDULES_CHANGED_MESSAGE,
+  tellParent,
+} from '../agent-conversation/model'
 import { refreshAbout } from '../agent-panel-compact/useSettingsSave'
 import { reloadRail } from '../chat/railBridge'
 import { toast } from '../../patterns/toast'

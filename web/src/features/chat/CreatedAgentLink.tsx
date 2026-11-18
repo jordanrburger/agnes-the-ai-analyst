@@ -5,7 +5,11 @@ import { ApiError } from '../../api/errors'
 import { AppLink, KindTile, Note } from '../../patterns'
 import { undoErrorCode, type ConversationalAgentsClient } from '../conversational-agents/api'
 import type { CreatedAgentResult } from './createdAgentResult'
-import { AGENT_CREATED_MESSAGE, AGENT_DELETED_MESSAGE, tellParent } from '../agent-conversation/model'
+import {
+  AGENT_CREATED_MESSAGE,
+  AGENT_DELETED_MESSAGE,
+  tellParent,
+} from '../agent-conversation/model'
 import { toast } from '../../patterns/toast'
 import { reloadRail, sameOriginParent } from './railBridge'
 
