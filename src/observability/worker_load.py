@@ -420,20 +420,32 @@ def _deactivate() -> None:
     _uninstall()
 
 
-async def _sample_forever(loop: asyncio.AbstractEventLoop) -> None:
-    process_cpu = time.process_time()
-    loop_thread_cpu = time.thread_time()
+class _Clocks:
+    __slots__ = ("loop_thread", "process")
+
+    def __init__(self) -> None:
+        self.process = time.process_time()
+        self.loop_thread = time.thread_time()
+
+    def advance(self, lag: float | None) -> None:
+        now_process, now_thread = time.process_time(), time.thread_time()
+        _sample(lag, now_process - self.process, now_thread - self.loop_thread)
+        self.process, self.loop_thread = now_process, now_thread
+
+
+async def _sample_forever(loop: asyncio.AbstractEventLoop, clocks: _Clocks) -> None:
     while True:
         expected = loop.time() + LAG_SAMPLE_SECONDS
-        try:
-            await asyncio.sleep(LAG_SAMPLE_SECONDS)
-        except asyncio.CancelledError:
-            _sample(None, time.process_time() - process_cpu, time.thread_time() - loop_thread_cpu)
-            raise
-        lag = max(0.0, loop.time() - expected)
-        now_process, now_thread = time.process_time(), time.thread_time()
-        _sample(lag, now_process - process_cpu, now_thread - loop_thread_cpu)
-        process_cpu, loop_thread_cpu = now_process, now_thread
+        await asyncio.sleep(LAG_SAMPLE_SECONDS)
+        clocks.advance(max(0.0, loop.time() - expected))
+
+
+async def _stop_sampler(sampler: asyncio.Task[None] | None, clocks: _Clocks | None) -> None:
+    if clocks is not None:
+        clocks.advance(None)
+    if sampler is not None:
+        sampler.cancel()
+        await asyncio.gather(sampler, return_exceptions=True)
 
 
 async def _flush_now() -> None:
@@ -465,6 +477,7 @@ async def _control(interval: float) -> None:
         _deactivate()
     loop = asyncio.get_running_loop()
     sampler: asyncio.Task[None] | None = None
+    clocks: _Clocks | None = None
     flushing: asyncio.Task[None] | None = None
     pruning: asyncio.Task[None] | None = None
     last_prune: float | None = None
@@ -473,13 +486,12 @@ async def _control(interval: float) -> None:
             wanted = _wanted()
             if wanted and not _active:
                 _activate()
-                sampler = asyncio.create_task(_sample_forever(loop), name="worker-load-sampler")
+                clocks = _Clocks()
+                sampler = asyncio.create_task(_sample_forever(loop, clocks), name="worker-load-sampler")
             elif not wanted and _active:
                 _deactivate()
-                if sampler is not None:
-                    sampler.cancel()
-                    await asyncio.gather(sampler, return_exceptions=True)
-                    sampler = None
+                await _stop_sampler(sampler, clocks)
+                sampler, clocks = None, None
             if _idle(flushing) and (_active or _has_pending()):
                 flushing = asyncio.create_task(_flush_now(), name="worker-load-flush")
             due = last_prune is None or time.monotonic() - last_prune > PRUNE_INTERVAL_SECONDS
@@ -489,9 +501,7 @@ async def _control(interval: float) -> None:
             await asyncio.sleep(interval)
     except asyncio.CancelledError:
         _deactivate()
-        if sampler is not None:
-            sampler.cancel()
-            await asyncio.gather(sampler, return_exceptions=True)
+        await _stop_sampler(sampler, clocks)
         running = [task for task in (flushing, pruning) if task is not None and not task.done()]
         await _drain(running)
         from app.api.health_probes import drain_budget_s

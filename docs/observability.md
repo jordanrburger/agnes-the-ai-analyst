@@ -1697,9 +1697,11 @@ returned as `unattributed_cpu_ms`. It holds:
   event-loop thread that is;
 - tasks a handler starts itself (`asyncio.gather`, a background task) and the
   server's own background loops on the event loop;
-- the body of a streamed response (`StreamingResponse`, server-sent events),
-  which the framework produces in a task of its own, so a streaming route's
-  loop CPU covers only the work before its first byte;
+- event-loop CPU of a response body that the framework sends from a task of
+  its own: a `StreamingResponse` or server-sent events under the ASGI 2.3
+  spec the server speaks today, and the disconnect-aware file download. Work
+  such a body hands to a thread is still charged to the request; a plain
+  `FileResponse` body is sent from the route's task and is included;
 - native threads a library starts on its own (a DuckDB query runs mostly
   there), so a query route's CPU is understated by that amount;
 - threads started any other way (`loop.run_in_executor` directly, a library's
