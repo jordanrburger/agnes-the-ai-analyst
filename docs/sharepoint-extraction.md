@@ -459,7 +459,8 @@ spot-check shows pseudonyms, not names.
   dropped. A webhook dispatch does not touch `config.extraction.last_run_at`, so
   it never pushes the scheduled sweep back. The `webhook.sharepoint_received`
   audit row records `subscription_ids`, `resources`, `change_types`, the
-  `decision` (`in_scope`, `out_of_scope`, `unknown` or `unmanaged_drive`), its `reasons` and `cursor_held`.
+  `decision` (`in_scope`, `out_of_scope`, `unknown` or `unmanaged_drive`), its `reasons` and `cursor_held`;
+  an `unmanaged_drive` row carries `drive_ids` instead of `reasons` and `cursor_held`.
   On a connection in document mode that already has a managed drive, a notification for a drive that has no first
   load yet queues no crawl at all: it is recorded as `unmanaged_drive` with the drive ids, because a crawl of the
   whole connection to load one library is what stalls the drives that are already in sync.
