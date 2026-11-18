@@ -2205,7 +2205,9 @@ and the audit write loses that row.
 What moves and what does not:
 
 - **Moves:** `owner_user_id`; the new owner's own direct share is dropped
-  (ownership supersedes it); the expiry reminder agent is cleared;
+  (ownership supersedes it) together with its access end date, and a previous
+  owner who keeps Editor access keeps it without an end date; the expiry
+  reminder agent is cleared;
   `share_generation` is bumped so data tokens minted under the old owner stop.
 - **Never changes (ART-1, ART-2):** the data mode, the data identity and the
   versions. A move neither widens what the page reads under another person's
@@ -2219,8 +2221,9 @@ What moves and what does not:
 - **Workflows** are paused, their authority epoch advances, open approvals and
   tasks are voided, consents lapse, deputies are removed, and the event webhook
   and trigger configuration is dropped; the result of each moved artifact
-  carries what the lifecycle did as `workflow_handover`. Ordinary artifact
-  webhooks are not touched.
+  carries what the lifecycle did as `workflow_handover`, and a
+  `workflow.handover` audit row records it (`by`: `admin` for a single move,
+  `admin_bulk` here). Ordinary artifact webhooks are not touched.
 - **Agent content grants** the old owner gave become ineffective (they only
   apply while granted by the current owner); the new owner grants them again.
 - **Watches** stay tied to the person who set them up. **Spaces:** a member is
@@ -4462,7 +4465,8 @@ switch).
   new artifact row and only cleared by its completion; an existing visible
   artifact never becomes hidden, so a hidden artifact has no workflows,
   approvals, watch items or chat pins. Workflow routes
-  need no barrier because a hidden artifact cannot own workflow rows.
+  need no barrier because a hidden artifact cannot own workflow rows: creating
+  the workflow row refuses an artifact whose `import_state` is set.
 
 ## The reader menu
 

@@ -11,13 +11,6 @@ ours is therefore handed to ``src/_schema_eval_worker.py`` in a child process
 that does not move with the host's load, unlike the wall clock, which is only a backstop),
 caps its own memory, and can reach nothing but the two values it was given.
 
-Two callers go through here, and each phrases the outcome in its own words:
-
-* ``app/chat/structured_output.py`` — a ``response_format`` schema, written by whoever calls the
-  agent API;
-* ``connectors/mcp/bounded_session.py`` — a tool's ``outputSchema``, written by the upstream MCP
-  server the result came from.
-
 A new caller of a schema it did not write uses :func:`evaluate` / :func:`evaluate_async`; it does
 not call ``jsonschema`` itself. What the child says about the SCHEMA and the value (it matches, it
 does not, it is not a valid schema, it cannot be evaluated: it ran too long, used too much memory, or

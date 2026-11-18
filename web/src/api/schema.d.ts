@@ -24655,6 +24655,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workflows/templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_workflow_templates_api_workflows_templates_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflows/templates/{template_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_workflow_template_api_workflows_templates__template_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workflows/validate": {
         parameters: {
             query?: never;
@@ -24698,6 +24730,38 @@ export interface paths {
         put?: never;
         post: operations["activate_api_workflows__artifact_id__activation_post"];
         delete: operations["deactivate_api_workflows__artifact_id__activation_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflows/{artifact_id}/consent-asks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["ask_lenders_api_workflows__artifact_id__consent_asks_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflows/{artifact_id}/consent-request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["consent_request_api_workflows__artifact_id__consent_request_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -24905,6 +24969,22 @@ export interface paths {
         get: operations["get_readiness_api_workflows__artifact_id__readiness_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflows/{artifact_id}/recipients-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["preview_recipients_api_workflows__artifact_id__recipients_preview_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -35980,6 +36060,7 @@ export interface components {
         FormOut: {
             activation_id: string;
             artifact_id: string;
+            can_open_workflow: boolean;
             can_submit: boolean;
             fields: {
                 [key: string]: unknown;
@@ -41538,6 +41619,7 @@ export interface components {
         };
         PausedOut: {
             at: string;
+            deputy_name?: string | null;
             reason: string;
         };
         PendingRestart: {
@@ -41970,6 +42052,12 @@ export interface components {
             open_ended: boolean;
             total_count: number;
             unchecked_count: number;
+        };
+        PreviewRecipient: {
+            email?: string | null;
+            key: string;
+            name?: string | null;
+            phone?: string | null;
         };
         PreviewRequest: {
             content: string;
@@ -42608,6 +42696,21 @@ export interface components {
         RecipeRelatedTable: {
             id: string;
             name: string;
+        };
+        RecipientsPreviewIn: {
+            step: string;
+            version?: number | null;
+        };
+        RecipientsPreviewOut: {
+            cap: number;
+            count: number;
+            over_cap: boolean;
+            recipients: components["schemas"]["PreviewRecipient"][];
+            skipped: components["schemas"]["SkippedRow"][];
+            skipped_count: number;
+            sources: string[];
+            step: string;
+            truncated: boolean;
         };
         ReconcileBody: {
             note?: string | null;
@@ -43501,12 +43604,6 @@ export interface components {
             agent_id: string;
             data: components["schemas"]["InstructionOut"][];
         };
-        RunBudgetOut: {
-            accounted_usd: string;
-            includes_reserved: boolean;
-            reserved_usd: string;
-            settled_usd: string;
-        };
         RunCard: {
             background_updates?: components["schemas"]["RunCardBackgroundUpdate"][];
             body?: string | null;
@@ -43571,22 +43668,24 @@ export interface components {
             activity: components["schemas"]["ActivityOut"][];
             activity_truncated: boolean;
             blocked_checks?: components["schemas"]["WorkflowCheckOut"][];
-            budget: components["schemas"]["RunBudgetOut"];
+            cost: components["schemas"]["RunCostOut"];
             definition?: {
                 [key: string]: unknown;
             } | null;
             definition_version?: number | null;
+            disclosure_not_acknowledged?: string[];
             field_origins?: {
                 [key: string]: components["schemas"]["FieldOriginOut"][];
             };
             initiator_name?: string | null;
             progress: components["schemas"]["ProgressOut"];
+            version_test: boolean;
         };
         RunConsoleOut: {
             activation_id: string;
             artifact_id: string;
-            budget?: components["schemas"]["RunBudgetOut"] | null;
             cancel_requested_at?: string | null;
+            cost?: components["schemas"]["RunCostOut"] | null;
             created?: boolean | null;
             created_at: string;
             definition_version?: number | null;
@@ -43617,6 +43716,10 @@ export interface components {
             stats?: {
                 [key: string]: unknown;
             } | null;
+        };
+        RunCostOut: {
+            final: boolean;
+            usd: string;
         };
         RunDetailConsoleOut: {
             console?: components["schemas"]["RunConsoleDetailOut"] | null;
@@ -43780,8 +43883,8 @@ export interface components {
         };
         RunsSummaryOut: {
             average_usd?: string | null;
+            cost_final: boolean;
             has_runs: boolean;
-            includes_reserved: boolean;
             runs: number;
             since: string;
             steps_executed: number;
@@ -46169,6 +46272,10 @@ export interface components {
             kind?: string | null;
             reported: boolean;
         };
+        SkippedRow: {
+            key?: string | null;
+            reason: string;
+        };
         SlackSecretBody: {
             value: string;
         };
@@ -47624,6 +47731,7 @@ export interface components {
             } | null;
             replay_run_id?: string | null;
             seed_run_id?: string | null;
+            version?: number | null;
         };
         ThemeRow: {
             cost: number;
@@ -49350,6 +49458,13 @@ export interface components {
             state: string;
             version_number: number;
         };
+        WorkflowAskLendersBody: {
+            version?: number | null;
+        };
+        WorkflowAskLendersOut: {
+            asked: number;
+            version_number?: number | null;
+        };
         WorkflowChangesOut: {
             against_activation_id?: string | null;
             against_version?: number | null;
@@ -49368,6 +49483,16 @@ export interface components {
             status: string;
             steps?: components["schemas"]["WorkflowStepRefOut"][];
             subject?: string | null;
+        };
+        WorkflowConsentAskOut: {
+            connection: string;
+            consent?: components["schemas"]["WorkflowConsentOut"] | null;
+            disclosure: string;
+            expires_at?: string | null;
+            kind: "agent" | "connection";
+            name: string;
+            operations: string[];
+            steps: components["schemas"]["WorkflowStepRefOut"][];
         };
         WorkflowConsentBody: {
             connection: string;
@@ -49402,6 +49527,15 @@ export interface components {
                 [key: string]: unknown;
             };
             succession_allowed: boolean;
+        };
+        WorkflowConsentRequestOut: {
+            artifact_id: string;
+            asks: components["schemas"]["WorkflowConsentAskOut"][];
+            other_consents?: components["schemas"]["WorkflowConsentOut"][];
+            owner_email?: string | null;
+            owner_name?: string | null;
+            owner_user_id?: string | null;
+            workflow_title?: string | null;
         };
         WorkflowCreate: {
             definition?: {
@@ -49524,8 +49658,10 @@ export interface components {
             artifact_status?: string | null;
             authority_epoch: number;
             can_manage: boolean;
+            can_test_versions: boolean;
             deputy_view: boolean;
             instance: boolean;
+            instance_operations?: string[];
             job_grant?: {
                 [key: string]: unknown;
             } | null;
@@ -49577,6 +49713,32 @@ export interface components {
         WorkflowTaskList: {
             data: components["schemas"]["WorkflowTaskItem"][];
         };
+        WorkflowTemplateDetailOut: {
+            actions: string[];
+            available: boolean;
+            definition: {
+                [key: string]: unknown;
+            };
+            department: string;
+            id: string;
+            missing: string[];
+            summary: string;
+            title: string;
+            yaml: string;
+        };
+        WorkflowTemplateListOut: {
+            departments: string[];
+            templates: components["schemas"]["WorkflowTemplateOut"][];
+        };
+        WorkflowTemplateOut: {
+            actions: string[];
+            available: boolean;
+            department: string;
+            id: string;
+            missing: string[];
+            summary: string;
+            title: string;
+        };
         WorkflowVersionOut: {
             contract_drift: components["schemas"]["DriftOut"][];
             created_at: string;
@@ -49585,8 +49747,12 @@ export interface components {
                 [key: string]: unknown;
             } | null;
             digest: string;
+            form_fields?: {
+                [key: string]: unknown;
+            } | null;
             last_activation?: components["schemas"]["LastActivationOut"] | null;
             restored_from?: number | null;
+            test_refusal?: string | null;
             version_number: number;
             yaml?: string | null;
         };
@@ -132244,6 +132410,92 @@ export interface operations {
             };
         };
     };
+    list_workflow_templates_api_workflows_templates_get: {
+        parameters: {
+            query?: {
+                department?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowTemplateListOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_workflow_template_api_workflows_templates__template_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                template_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowTemplateDetailOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     validate_workflow_api_workflows_validate_post: {
         parameters: {
             query?: never;
@@ -132398,6 +132650,96 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ask_lenders_api_workflows__artifact_id__consent_asks_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkflowAskLendersBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowAskLendersOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    consent_request_api_workflows__artifact_id__consent_request_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowConsentRequestOut"];
+                };
             };
             401: {
                 headers: {
@@ -133247,6 +133589,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkflowReadinessOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_recipients_api_workflows__artifact_id__recipients_preview_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecipientsPreviewIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecipientsPreviewOut"];
                 };
             };
             401: {

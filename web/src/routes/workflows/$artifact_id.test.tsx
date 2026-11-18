@@ -1028,6 +1028,35 @@ describe('Workflow detail', () => {
     ).toBeInTheDocument()
   })
 
+  it('gives an admin the operator controls of an instance workflow the server allows', async () => {
+    const instance = (operations: string[]) => () =>
+      json({ ...SHOW, owner_user_id: 'agnes', instance: true, instance_operations: operations })
+    const admin = { id: 'u-admin', email: 'admin@example.com' }
+    const { unmount } = renderAt(
+      PAGE,
+      {
+        [`GET /api/workflows/${WF_ID}`]: instance([
+          'activate',
+          'deactivate',
+          'pause',
+          'resume',
+          'start_run',
+          'test_run',
+          'save_version',
+        ]),
+      },
+      admin,
+    )
+    const activateButton = await screen.findByRole('button', { name: 'Activate version 2' })
+    await waitFor(() => expect(activateButton).toBeEnabled())
+    expect(screen.getByRole('button', { name: 'Run now' })).toBeInTheDocument()
+    unmount()
+    renderAt(PAGE, { [`GET /api/workflows/${WF_ID}`]: instance(['pause', 'deactivate']) }, admin)
+    expect(await screen.findByText('Support watch')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Activate version/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Run now' })).toBeNull()
+  })
+
   it('shows a deputy only the status, the reduced readiness and the pause controls', async () => {
     renderAt(
       PAGE,

@@ -507,6 +507,9 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "wallet_top_spend",
         "whoami",
         "workflow_dsl",
+        "workflow_templates",
+        "workflow_template_get",
+        "workflow_recipients_preview",
         "workflow_form",
         "workflow_form_runs",
         "workflow_list",
@@ -514,6 +517,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "workflow_runs",
         "workflow_runs_summary",
         "workflow_consents",
+        "workflow_consent_request",
         "workflow_deputies",
         "workflow_import_bpmn",
         "workflow_readiness",
@@ -874,6 +878,8 @@ def _mcp_tool_is_read_only(tool_name: str) -> bool:
     if len(parts) != 3 or parts[0] != "mcp":
         return False
     server, tool = parts[1], parts[2]
+    if server == _AGNES_MCP_SERVER_NAME and tool == _STEP_WEB_TOOL:
+        return _action_mode_active() and bool(os.environ.get(_STEP_WEB_HOSTS_ENV, "").strip())
     if server == _FOUNDATION_MCP_SERVER_NAME:
         return tool in _READ_ONLY_FOUNDATION_MCP_TOOLS
     if server == _BROWSER_MCP_SERVER_NAME and _browser_active():
@@ -2668,6 +2674,9 @@ async def _wait_workspace_ready() -> bool:
 
 
 _ACTION_MODE_ENV = "AGNES_ACTION_MODE"
+_STEP_WEB_HOSTS_ENV = "AGNES_STEP_WEB_HOSTS"
+_STEP_WEB_TOOL = "web_fetch"
+_STEP_PROXY_ENV = ("HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy")
 
 _ACTION_MODE_DISALLOWED_TOOLS = [
     "Bash",
@@ -2772,6 +2781,10 @@ def _agnes_mcp_servers() -> dict:
     }
     if _action_mode_active():
         env[_ACTION_MODE_ENV] = "1"
+        if os.environ.get(_STEP_WEB_HOSTS_ENV, "").strip():
+            for key in (_STEP_WEB_HOSTS_ENV, *_STEP_PROXY_ENV):
+                if value := os.environ.get(key, "").strip():
+                    env[key] = value
     if session_id := os.environ.get("AGNES_SESSION_ID", "").strip():
         env["AGNES_SESSION_ID"] = session_id
     servers: dict = {
