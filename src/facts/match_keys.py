@@ -37,6 +37,7 @@ _TOKEN_SPLIT = re.compile(r"[^0-9a-z]+")
 _MAX_QUALIFIER_TOKENS = 3
 _MIN_CORE_CHARS = 3
 _AGNES_VENDOR = "agnes"
+_IDENTIFIER_LABEL_TOKENS = frozenset({"id", "no", "nr", "num", "number", "code", "ref", "reference"})
 
 
 @dataclass(frozen=True)
@@ -84,6 +85,16 @@ def _core_value(words: Sequence[str], type_: str) -> str | None:
 def _name_key(words: Sequence[str], type_: str, rule: str) -> MatchKey | None:
     value = _core_value(words, type_)
     return MatchKey(NAME, value, rule) if value else None
+
+
+def _names_something(words: Sequence[str], attr: str, type_: str) -> bool:
+    label = (
+        set(tokens(attr.replace("_", " ")))
+        | set(tokens(type_.replace("_", " ")))
+        | AUTOMATIC_GENERIC_TOKENS
+        | _IDENTIFIER_LABEL_TOKENS
+    )
+    return any(t not in label for t in words)
 
 
 def _person_tokens(raw: Any) -> list[str]:
@@ -157,8 +168,9 @@ def match_keys(
                 if not value_words:
                     continue
                 add(MatchKey(IDENT, identifier_value(attr, value_words), RULE_IDENTIFIER))
-                if len(words) > len(value_words) and words[-len(value_words) :] == value_words:
-                    add(_name_key(words[: -len(value_words)], type_, RULE_IDENTIFIER_SUFFIX))
+                stem = words[: -len(value_words)]
+                if stem and words[-len(value_words) :] == value_words and _names_something(stem, attr, type_):
+                    add(_name_key(stem, type_, RULE_IDENTIFIER_SUFFIX))
 
     for value in _values(attrs, identity.aliases):
         add(_name_key(tokens(value), type_, RULE_ALIAS))

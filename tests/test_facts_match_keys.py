@@ -48,6 +48,15 @@ def test_identifier_and_qualifier_and_stated_alias_keys():
     assert not _values("customer:acme-ltd", {"customer_id": "c-1"}, kind=IDENT)
 
 
+def test_a_sku_named_by_its_label_alone_shares_no_name_with_another_sku():
+    first = _values("product:sku-strs-5562332", {"sku": "STRS-5562332"})
+    second = _values("product:sku-tcrs-8060040", {"sku": "TCRS-8060040"})
+    assert not first & second
+    assert _values("product:tarnside-ridge-rain-shell-trrs-9419527", {"sku": "TRRS-9419527"}) & _values(
+        "product:tarnside-ridge-rain-shell"
+    )
+
+
 def test_person_names_reorder_and_index_initials():
     assert _values("person:nakamura-quinn", {"name": "Nakamura, Quinn"}, kind=PERSON) == {"quinn-nakamura"}
     assert _values("person:quinn-nakamura", {"name": "Quinn Nakamura"}, kind=INITIAL_INDEX) == {"q-nakamura"}
