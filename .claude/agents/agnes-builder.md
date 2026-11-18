@@ -107,7 +107,7 @@ PR descriptions and CHANGELOG stay English.
     same change (rules: `docs/c4/README.md`); then
     `python3 scripts/c4.py generate` and commit the DSL with `MODEL.md` and
     `DIAGRAMS.md`.
-15. **Ship verified features enabled.** Before introducing a switch, identify the
+15. **A verified feature ships enabled unless it needs a switch.** Before introducing a switch, identify the
     staged rollout or the operation that needs a rapid independent shutdown.
     Reuse a suitable switch across every entry point, including background jobs.
     If a new control is needed, follow the registry, documentation and lifecycle

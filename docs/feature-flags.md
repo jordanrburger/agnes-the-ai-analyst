@@ -177,10 +177,11 @@ that shipped `mcp.allow_query_param_token` without a write path.
 
 ## Lifecycle of a feature switch
 
-Verified features ship enabled by default. Use a rollout switch for staged enablement
-or a default-on kill switch when the capability needs an emergency off control. Reuse the capability's switch across its surfaces. A new rollout
-switch starts with `purpose="rollout"` and `default=False`, and gates every
-entry point while off. See [When a feature needs a rollout switch](../CONTRIBUTING.md#when-a-feature-needs-a-rollout-switch).
+A verified feature ships enabled unless it needs a switch. Staged enablement
+uses a rollout switch, which starts with `purpose="rollout"` and
+`default=False` and gates every entry point while off. A capability that needs
+an emergency off control gets a default-on kill switch. Reuse the capability's
+switch across its surfaces. See [When a feature needs a rollout switch](../CONTRIBUTING.md#when-a-feature-needs-a-rollout-switch).
 
 **The three purposes** (the `purpose` field):
 

@@ -102,9 +102,10 @@ structure (a type, a guard in CI) before it becomes another rule —
     name — review · [`agnes-domain-language`](.claude/skills/agnes-domain-language/SKILL.md).
 18. **AI attribution** is the `Co-Authored-By` trailer and the Claude Code PR
     footer, nothing else — review · [`CONTRIBUTING.md`](CONTRIBUTING.md#commits-and-attribution).
-19. **Verified features ship enabled.** Use a rollout switch for staged enablement
-    or a default-on kill switch for rapid independent disablement. Reuse one switch across the capability's surfaces.
-    A new rollout switch starts off and records its issue and introduction date —
+19. **A verified feature ships enabled unless it needs a switch.** Staged enablement uses a
+    rollout switch, which starts off and records its issue and introduction date; a rapid
+    shutdown independent of a deployment uses a default-on kill switch. One switch covers the
+    capability's surfaces, so a control exists only where an operator will use it —
     `tests/test_switches.py` (registry fields), review (operational reason and coverage) ·
     [rollout decisions](CONTRIBUTING.md#when-a-feature-needs-a-rollout-switch),
     [switch lifecycle](docs/feature-flags.md#lifecycle-of-a-feature-switch).

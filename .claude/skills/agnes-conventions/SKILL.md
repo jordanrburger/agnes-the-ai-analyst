@@ -36,7 +36,7 @@ value or secret*:
 - **Configuration and secrets** — a setting is an `instance.yaml` overlay key
   editable in `/admin/server-config`, a secret is a vault row; both read on
   every call, never a new env var.
-- **Ship verified features enabled.** Use a switch only for a staged rollout
+- **A verified feature ships enabled unless it needs a switch.** Use a switch only for a staged rollout
   or rapid independent shutdown. Reuse one suitable control across the
   feature's entry points. See [When a feature needs a rollout switch](../../../CONTRIBUTING.md#when-a-feature-needs-a-rollout-switch).
 
