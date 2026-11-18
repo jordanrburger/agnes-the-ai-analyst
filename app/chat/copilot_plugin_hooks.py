@@ -19,6 +19,7 @@ _OUTPUT_LIMIT = 100_000
 _CONTEXT_LIMIT = 10_000
 _SIMPLE_MATCHER = re.compile(r"[A-Za-z0-9_|]+")
 _BLOCKED = "Blocked by a plugin hook"
+_MAX_SETTINGS_HOOKS = 64
 
 
 @dataclass(frozen=True)
@@ -102,10 +103,10 @@ def _timeout(value: Any) -> float:
     return float(value)
 
 
-def plugin_hooks(root: Path, plugin: str) -> tuple[list[PluginHook], list[str]]:
+def plugin_hooks(root: Path, plugin: str, documents: list[dict] | None = None) -> tuple[list[PluginHook], list[str]]:
     hooks: list[PluginHook] = []
     skipped: list[str] = []
-    for document in _hook_documents(root):
+    for document in _hook_documents(root) if documents is None else documents:
         for event, groups in document.items():
             if not isinstance(groups, list) or not groups:
                 continue
@@ -135,10 +136,14 @@ def plugin_hooks(root: Path, plugin: str) -> tuple[list[PluginHook], list[str]]:
 
 
 def load_plugin_hooks(workdir: Path) -> PluginHooks:
+    from app.chat.copilot_instructions import settings_hook_documents
     from app.chat.marketplace_payload import MARKETPLACE_TREE_SUBDIR
 
-    hooks: list[PluginHook] = []
-    skipped: dict[str, tuple[str, ...]] = {}
+    hooks, unsupported = plugin_hooks(workdir, "settings", settings_hook_documents(workdir))
+    if len(hooks) > _MAX_SETTINGS_HOOKS:
+        unsupported.append(f"{len(hooks) - _MAX_SETTINGS_HOOKS} hooks over the limit of {_MAX_SETTINGS_HOOKS}")
+        hooks = hooks[:_MAX_SETTINGS_HOOKS]
+    skipped: dict[str, tuple[str, ...]] = {"settings": tuple(unsupported)} if unsupported else {}
     for root in marketplace_plugin_dirs(workdir / MARKETPLACE_TREE_SUBDIR):
         found, unsupported = plugin_hooks(root, root.name)
         hooks.extend(found)

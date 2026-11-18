@@ -1,5 +1,5 @@
 import { FileText } from '@keboola/design/icons'
-import { PageSheet, SpaceStack } from '../../patterns'
+import { KindSketch, PageSheet, SpaceStack, type SketchKind } from '../../patterns'
 import { useLookNext } from '../../patterns/look'
 import { useMotionEnv } from '../../patterns/motion/motionEnv'
 import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react'
@@ -179,10 +179,12 @@ function DocSheet({
       aria-hidden
       inert
       data-preview={state}
-      title={row.title || 'Untitled artifact'}
       summary={row.head_summary}
       seed={row.id}
       layout={row.head_source_type === 'html' ? 'page' : 'text'}
+      glyph={
+        row.head_source_type === 'html' ? undefined : <FileText size={34} strokeWidth={1.25} />
+      }
       sheetRef={sheetRef}
     >
       {children}
@@ -190,8 +192,22 @@ function DocSheet({
   )
 }
 
+export function sketchKind(row: ArtifactRowData): SketchKind {
+  if (row.app) return 'app'
+  if (row.content_kind === 'sheet') return 'sheet'
+  if (row.presentation === 'start') return 'deck'
+  if ((row.verifiable_numbers ?? 0) > 0 || (row.data_mode && row.data_mode !== 'none'))
+    return 'report'
+  return 'page'
+}
+
 function PlaceholderPreview({ row, next }: { row: ArtifactRowData; next: boolean }) {
-  if (next) return <DocSheet row={row} state="placeholder" />
+  if (next)
+    return (
+      <div data-preview="placeholder" className="kind-sketch-frame">
+        <KindSketch kind={sketchKind(row)} seed={row.id} title={row.title} />
+      </div>
+    )
   const generated = (row as ArtifactRowData & CoverFields).cover_url
   if (generated) return <CoverImage url={generated} title={row.title} next={false} />
   return (
@@ -373,9 +389,16 @@ function LivePreview({ row, api, next }: { row: ArtifactRowData; api: FiltersApi
   )
   if (doc)
     return (
-      <DocSheet row={row} state={state} boxRef={box} sheetRef={sheet}>
-        {frameNode}
-      </DocSheet>
+      <div className="tw:relative tw:h-full">
+        <DocSheet row={row} state={state} boxRef={box} sheetRef={sheet}>
+          {frameNode}
+        </DocSheet>
+        {!shown && (
+          <span aria-hidden className="tw:absolute tw:inset-0">
+            <KindSketch kind={sketchKind(row)} seed={row.id} title={row.title} />
+          </span>
+        )}
+      </div>
     )
   return (
     <div
@@ -394,7 +417,7 @@ function LivePreview({ row, api, next }: { row: ArtifactRowData; api: FiltersApi
       {!shown &&
         (next ? (
           <span className="tw:absolute tw:inset-0">
-            <DocSheet row={row} />
+            <KindSketch kind={sketchKind(row)} seed={row.id} title={row.title} />
           </span>
         ) : (
           <span

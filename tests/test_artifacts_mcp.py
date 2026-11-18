@@ -750,6 +750,14 @@ _ROUTE_CASES = [
     (
         "artifact_settings",
         (REF,),
+        {"open_as": "full_page"},
+        "patch",
+        "/api/artifacts/P1",
+        {"open_as": "full_page"},
+    ),
+    (
+        "artifact_settings",
+        (REF,),
         {"reader_menu_hidden": []},
         "patch",
         "/api/artifacts/P1",

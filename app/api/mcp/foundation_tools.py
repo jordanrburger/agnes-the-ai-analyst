@@ -19484,6 +19484,7 @@ def register_foundation_tools(
         readership_enabled: bool | None = None,
         live_cursors: bool | None = None,
         presentation: str | None = None,
+        open_as: str | None = None,
         expires_at: str | None = None,
         expiry_reminder_days: int | str | None = None,
         expiry_remind_editors: bool | None = None,
@@ -19540,6 +19541,9 @@ def register_foundation_tools(
                                    (today's behaviour, the default) | ``"start"``
                                    (the reader head opens straight into presentation
                                    mode).
+            open_as:              ``"viewer"`` (the in-app viewer, the default) |
+                                   ``"full_page"`` (members open the standalone
+                                   viewer with the whole window).
             expires_at:           ``YYYY-MM-DD`` (or a full ISO datetime) for the
                                    status bar's "Valid until" date, or the literal
                                    string ``"none"`` to clear it. Only settable
@@ -19616,6 +19620,7 @@ def register_foundation_tools(
                 "readership_enabled": readership_enabled,
                 "live_cursors": live_cursors,
                 "presentation": presentation,
+                "open_as": open_as,
                 "expiry_remind_editors": expiry_remind_editors,
                 "chat_enabled": chat_enabled,
             }.items()

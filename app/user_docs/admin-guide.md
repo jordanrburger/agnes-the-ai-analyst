@@ -813,9 +813,14 @@ needs a region that serves it; the built-in Haiku default is Haiku 5.5, which
 call. To remove a mapping, send `null` for it through the API.
 
 With the **vertex_request_labels** switch on, Vertex calls carry billing
-labels: `agnes_instance` (the instance's name) and, when the call has one,
-`agnes_workload` (chat, extraction, OCR and so on), which Google copies into
-the billing export. Chat models reached through Vertex's OpenAI-compatible
+labels: `agnes_instance` (the instance's name: **Instance slug** under
+**AI → AI provider**, else the product events name, else the host of the
+public URL), `agnes_hostname` (the
+host of the public URL), when the call has one `agnes_workload` (chat,
+extraction, OCR and so on) and, on Google Cloud, `gcp_project_id` and
+`gcp_project_number` (the project the instance runs in), which Google copies
+into the billing export. An instance outside Google Cloud sends no `gcp_*`
+labels. Chat models reached through Vertex's OpenAI-compatible
 endpoint are not labelled. **AI → vertex → request_labels** adds your own fixed labels, such as
 a cost centre, or replaces `agnes_instance`. Keys and values use lowercase
 letters, digits, `_` and `-`; anything else is cleaned up. Keep the values few
@@ -855,11 +860,14 @@ extraction, the store's security review and the AI key check, so enable Haiku
 enabled memory runs on the session analysis model and the server log says so.
 
 On Vertex AI the chat command line does its background work, such as reading a
-web page it fetched, on `claude-sonnet-4-5@20250929` unless told otherwise, and
-a project that has not enabled that model answers 404 to it. **Chat → Advanced
-settings → Model for chat background work on Vertex AI** names a model your
-project has enabled, for example `claude-haiku-5-5`, and applies to the
-next chat session. It is separate from the model the chat answers with. An agent
+web page it fetched, on the latest Haiku unless told otherwise, so enable Haiku
+in the project. **Chat → Advanced settings → Model for chat background work on
+Vertex AI** names another model your project has enabled, and applies to the
+next chat session. **Latest Haiku for chat background work on Vertex AI** in the
+same place is on by default; turned off, a blank model falls back to the command
+line's own default, an older Sonnet that answers 404 in a project that has not
+enabled it. It is
+separate from the model the chat answers with. An agent
 pinned to another model also needs this model listed in
 `chat.agent_api_utility_models`, or the call is refused.
 
@@ -1460,6 +1468,13 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   person's session could reach at that moment. A session someone starts with
   their own default agent writes no entry while that agent is not limited in
   any way.
+  On the Copilot chat engine, a tool call chat refuses before it runs
+  writes a `chat.tool_denied` entry with the conversation, the tool and why
+  it was refused (for example not authorized for the session, or blocked by
+  a plugin hook), never the call's arguments. One turn writes at most 100
+  such entries; the run's `tool_denials` count keeps the full number. Filter
+  the action `chat.tool_denied` to count refusals per day, or run
+  `agnes admin activity --action chat.tool_denied --since 24h`.
 - [Telemetry](/admin/telemetry): tool, skill and agent use, query activity
   and AI cost. Pick a time window, search the events, or narrow them by
   user, tool, source and event type; each filter shows how many events it

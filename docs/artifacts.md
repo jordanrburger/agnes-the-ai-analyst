@@ -2255,9 +2255,9 @@ views:
   role) or through instance-wide visibility (`instance` + `everyone`). The
   same four routes `app.artifacts.access.effective_level` accepts, so the
   list never shows a row the artifact page would refuse. On the page this
-  is the *Sent to me* tab, which keeps what reached the caller directly or
-  through one of their groups and leaves everyone-scoped sharing to *All I
-  can see*.
+  is the *Shared with me* tab, which keeps what reached the caller directly
+  or through one of their groups and leaves everyone-scoped sharing to
+  *All*.
 - **All I can see** — both (the default).
 
   Neither view lists someone else's `public` artifact that reaches the
@@ -4482,8 +4482,8 @@ calls no API and never names the reader. Top to bottom:
 
 Selecting text in the document shows a small bar next to the selection (`.pubchips`,
 `data-agnes-chrome`): **Comment** under the conditions above, and **Copy link** for every
-reader unless the author hid `copy_link`, never in view-as, while presenting or on a Space
-home. **Copy link** copies a passage link: the reader URL of the version being read, always
+reader unless the author hid `copy_link`, never in view-as or while presenting. A generated
+Space index has no selection bar. **Copy link** copies a passage link: the reader URL of the version being read, always
 pinned (`/p/{s}/v/{n}`, `/p/{s}/pages/{p}/v/{n}`, keeping the validated space context), with
 the fragment `#agnes-passage=<encoded JSON {exact, prefix, suffix}>` (exact at most 300
 characters, prefix and suffix 32, the whole envelope at most 4,000 encoded characters, and
@@ -4504,7 +4504,7 @@ selection chip (`review-helper.js` in viewer mode, next to Comment; `guest-frame
 guest frame) builds only the fragment with `passage.js` and posts it to the outer page, which
 re-validates it, pins it to the version or Page version on screen and writes the clipboard;
 the author document never touches the clipboard. The outer page offers the action only when
-`copy_link` is not hidden, not while presenting and not on a Space home, and shows the link
+`copy_link` is not hidden and not while presenting, a Space home included, and shows the link
 to copy by hand when the browser blocks the clipboard. It runs before the
 author's scripts, puts the authored fragment back with `history.replaceState` (falling back
 to `location.replace`) so the author's own routing never sees the envelope, then waits up to
@@ -4670,6 +4670,45 @@ main-origin site of both `Caddyfile` and `deploy/caddy/Caddyfile.mtier`).
 `max_sockets_per_room` (300), `max_sockets_per_process` (3000) and
 `max_unauthenticated_sockets` (200, sockets still waiting for their ticket;
 above it a new socket is refused with `1013` before it is accepted).
+
+## New versions while reading, and screen mode
+
+A reader with an artifact open learns that a newer version was published
+without reloading, and a page opened with `?refresh=auto` (the viewer's
+*Copy link for a screen*) follows new versions and keeps its live data current
+on its own, for a wall screen or a TV. No rollout switch of its own: the
+viewer half rides `artifact_viewer`.
+
+- **Viewer** (`/artifacts/{id}`). The presence poll
+  (`GET /api/artifacts/{id}/presence`) also answers `head_version`, the
+  newest version the caller may read, and keeps running every 30 seconds
+  while the tab is visible when live cursors are off. A changed head reloads
+  the artifact and its versions, and the notice "vN has been published · Show
+  it" appears; the viewer never switches on its own in normal reading. With
+  `?refresh=auto` it switches to the new version at once and tells the
+  reading frame to keep its live data current (below).
+- **Reader host** (`/p/{share_id}`). The head document carries
+  `version-watch.js` with a purpose-only watch token (`typ="artwatch"`): for
+  an anonymous reader of a public link it names no one, for a signed-in
+  reader it is bound to the reader session like a data token. The script asks
+  `GET /p/{share_id}/head` every 30 seconds while the page is visible; every
+  call re-takes the access decisions the page render took (artifact, share
+  generation, public link and external access or the reader's account,
+  session and level, password epoch), so the answer is never more than a
+  reload would show. It shows the same notice, or with `?refresh=auto`
+  reloads the page when the head moves, and also when the token is refused
+  or expires so the page's own gates decide again. A guest's page carries no
+  watch. A signed-in reader opening the link in a tab is forwarded to the
+  viewer with `refresh=auto` kept.
+- **Live data in screen mode.** The live-data helper re-reads the manifest
+  every `refresh_min_interval_s` (the artifact's refresh interval, at least
+  the instance's `min_refresh_interval_s`), reloads the results the page
+  shows, and asks for the same on-open auto refresh a fresh page load would
+  (`POST /p/{share_id}/data/auto-refresh`, which runs only the queries the
+  server finds due). A screen therefore adds no more load than one reader
+  opening the page once per refresh interval; an anonymous public-snapshot
+  reader re-reads and never refreshes.
+
 ## Sheets on the reader host
 
 A published Sheet reads like any other artifact: `/p/{share_id}` serves the
@@ -4938,6 +4977,16 @@ bars — but the "Data held" bar does NOT collapse: a viewer-mode hold is a
 security condition, not merely informational, so it stays a full bar,
 placed above the collapsible draft/expiry area, for as long as presentation
 mode is open; see [Presenting](#presenting).
+
+## Opening full page
+
+Each artifact has an `open_as` setting (`agnes artifact settings <id>
+--open-as viewer|full-page`, `open_as` in `PATCH /api/artifacts/{id}` and the MCP
+`artifact_settings` tool): `viewer` (the default) opens in the in-app viewer for
+members, `full_page` forwards them to the standalone viewer
+(`/artifacts/<id>?standalone=1`) so the artifact gets the whole window. Other
+query parameters on the link are kept. Saving it needs the `artifact_viewer` switch on; while it is off the
+setting is refused with 409 `artifact_viewer_disabled`.
 
 ## Presenting
 
@@ -8007,7 +8056,7 @@ in `src/artifacts/viewer_authors.py`.
 - **ART-4 — Author content reaches no network but its own reader host.**
   Every reader response carrying author content is sandboxed (opaque origin,
   no `allow-same-origin`) and its `connect-src` names at most the artifact's
-  own reader host, for its `/data` routes and, on a measured load, its
+  own reader host, for its `/data` routes, its read-only `/head` watch and, on a measured load, its
   `/engagement` route; while the switch `artifact_live_cursors` is on, the
   top-level document also names the same host's `wss://` (`ws://` for an http
   origin) source for its live-cursor socket. The documents the main Agnes

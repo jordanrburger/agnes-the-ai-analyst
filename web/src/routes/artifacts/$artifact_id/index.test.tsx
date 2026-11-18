@@ -59,6 +59,7 @@ function mount(
   url = `/artifacts/${ID}`,
   framed = false,
   listed: Record<string, unknown> = {},
+  switches?: Bootstrap['switches'],
 ) {
   handlers.set(`GET /api/artifacts/${ID}`, () => json(artifact(level, extra)))
   handlers.set(`GET /api/artifacts/${ID}/versions`, () =>
@@ -97,6 +98,7 @@ function mount(
     routes: [{ path: '/artifacts/{artifact_id}', spa: true }],
     artifacts: { public_links: true, default_visibility: 'instance', host: null, viewer: true },
     ...(framed ? { framed: true } : {}),
+    ...(switches ? { switches } : {}),
   }
   const history = createMemoryHistory({ initialEntries: [url] })
   const router = createAppRouter(
@@ -139,10 +141,23 @@ describe('artifact viewer', () => {
   })
 
   it('drops the way back to Artifacts when framed in the Inbox pane', async () => {
+    const user = userEvent.setup()
     mount('owner', {}, `/artifacts/${ID}`, true)
     await screen.findByRole('heading', { name: 'Q3 revenue review' })
     expect(screen.queryByRole('link', { name: 'Back to Artifacts' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: /^Share/ })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /more actions$/i }))
+    expect(await screen.findByRole('menuitem', { name: /^Open in new tab/ })).toHaveAttribute(
+      'href',
+      `/artifacts/${ID}?standalone=1`,
+    )
+  })
+
+  it('keeps a Full page artifact inside the Inbox pane', async () => {
+    mount('read', { open_as: 'full_page' }, `/artifacts/${ID}`, true)
+    await readingFrame()
+    expect(screen.queryByText('Opening full page…')).toBeNull()
+    expect(screen.getByRole('heading', { name: 'Q3 revenue review' })).toBeInTheDocument()
   })
 
   it('gives a reader no Share, rename or trash', async () => {
@@ -268,6 +283,78 @@ describe('artifact viewer', () => {
     mount('owner')
     expect(await screen.findByRole('dialog', { name: /Share/ })).toBeInTheDocument()
     window.history.replaceState(null, '', window.location.pathname)
+  })
+
+  it('lands an #access-requests link on Share for the owner', async () => {
+    window.history.replaceState(null, '', '#access-requests')
+    mount('owner')
+    expect(await screen.findByRole('dialog', { name: /Share/ })).toBeInTheDocument()
+  })
+
+  it('ignores an #access-requests link for someone who cannot manage sharing', async () => {
+    window.history.replaceState(null, '', '#access-requests')
+    mount('edit')
+    await screen.findByRole('heading', { name: 'Q3 revenue review' })
+    expect(screen.queryByRole('dialog', { name: /Share/ })).not.toBeInTheDocument()
+  })
+
+  it('says the artifact is unavailable without telling deleted from no access', async () => {
+    mount('read')
+    handlers.set(`GET /api/artifacts/${ID}`, () =>
+      json({ detail: { error: 'artifact_not_found' } }, 404),
+    )
+    expect(await screen.findByText('This artifact isn’t available to you')).toBeInTheDocument()
+    expect(screen.getByText(/you may not have access/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Back to Artifacts' })).toHaveAttribute(
+      'href',
+      '/artifacts',
+    )
+  })
+
+  it('counts one open in Recently opened per visit, not per version or re-render', async () => {
+    const opened = vi.fn(() => new Response(null, { status: 204 }))
+    handlers.set(`POST /api/artifacts/${ID}/opened`, opened)
+    const { history } = mount(
+      'read',
+      {},
+      `/artifacts/${ID}`,
+      false,
+      {},
+      {
+        plugins_destination: false,
+        agents_inbox_next: false,
+        artifact_recently_opened: true,
+      },
+    )
+    await screen.findByRole('heading', { name: 'Q3 revenue review' })
+    await waitFor(() => expect(opened).toHaveBeenCalledTimes(1))
+    history.push(`/artifacts/${ID}?version=1`)
+    await screen.findByRole('heading', { name: 'Q3 revenue review' })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(opened).toHaveBeenCalledTimes(1)
+  })
+
+  it('counts no open while Recently opened is off or the artifact is in the trash', async () => {
+    const opened = vi.fn(() => new Response(null, { status: 204 }))
+    handlers.set(`POST /api/artifacts/${ID}/opened`, opened)
+    mount('read')
+    await screen.findByRole('heading', { name: 'Q3 revenue review' })
+    cleanup()
+    mount(
+      'owner',
+      { status: 'trashed' },
+      `/artifacts/${ID}`,
+      false,
+      {},
+      {
+        plugins_destination: false,
+        agents_inbox_next: false,
+        artifact_recently_opened: true,
+      },
+    )
+    await screen.findByRole('heading', { name: 'Q3 revenue review' })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(opened).not.toHaveBeenCalled()
   })
 
   it('lands a #pd-tags link on My labels in Details', async () => {
@@ -1014,6 +1101,54 @@ describe('artifact viewer parity with the reader', () => {
       'https://artifacts.example.com/p/a1/v/1?reader=once',
     )
   })
+
+  it('opens the version on screen full screen in a new tab from the bar and from ⋯', async () => {
+    const user = userEvent.setup()
+    window.history.replaceState(null, '', '?version=1')
+    mount('read', {}, `/artifacts/${ID}?version=1`)
+    await readingFrame()
+    expect(screen.getByRole('link', { name: /^Open in new tab/ })).toHaveAttribute(
+      'href',
+      `/artifacts/${ID}?version=1&standalone=1`,
+    )
+    await user.click(screen.getByRole('button', { name: /more actions$/i }))
+    expect(await screen.findByRole('menuitem', { name: /^Open in new tab/ })).toHaveAttribute(
+      'href',
+      `/artifacts/${ID}?version=1&standalone=1`,
+    )
+  })
+
+  it('lets people resize the side panel and remembers the width', async () => {
+    const user = userEvent.setup()
+    mount('read')
+    await readingFrame()
+    await user.click(screen.getByRole('button', { name: /^(Side panel|Comments)/ }))
+    const handle = await screen.findByRole('separator', { name: /^Resize / })
+    expect(handle).toHaveAttribute('aria-valuenow', '400')
+    handle.focus()
+    await user.keyboard('{ArrowLeft}{ArrowLeft}')
+    expect(handle).toHaveAttribute('aria-valuenow', '432')
+    await user.keyboard('{End}')
+    expect(handle).toHaveAttribute('aria-valuenow', '640')
+    expect(window.localStorage.getItem('viewer-page:panel-width')).toBe('640')
+  })
+
+  it('keeps the open document and what was typed in it while the server restarts', async () => {
+    const { queryClient } = mount('read')
+    const frame = await readingFrame()
+    await settled()
+    handlers.set(`GET /api/artifacts/${ID}`, () =>
+      json({ error: 'server_upgrading', retry_after: 15 }, 503),
+    )
+    await act(() => queryClient.invalidateQueries({ queryKey: ['artifact-viewer', ID] }))
+    expect(await screen.findByText('Agnes is restarting.')).toBeInTheDocument()
+    expect(document.querySelector('iframe')).toBe(frame)
+    handlers.set(`GET /api/artifacts/${ID}`, () => json(artifact('read')))
+    await waitFor(() => expect(screen.queryByText('Agnes is restarting.')).toBeNull(), {
+      timeout: 8000,
+    })
+    expect(document.querySelector('iframe')).toBe(frame)
+  }, 15000)
 
   it('asks before following a link where the browser cannot tell a click', async () => {
     withPages()
