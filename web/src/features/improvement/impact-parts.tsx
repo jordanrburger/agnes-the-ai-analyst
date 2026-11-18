@@ -102,7 +102,10 @@ function basisNote(impact: Impact): string {
   const minimum = impact.honest_numbers
     ? ` Rates show only where both groups have at least ${MIN_RATE_COUNT} conversations; with fewer, a row shows counts, too few to compare.`
     : ''
-  return `${lead}: ${outcome}. Not a measure of effect: who a memory item reaches isn't random, so these groups can differ in other ways, and an item reaching a conversation doesn't mean it was used.${minimum} ${corpusSentence(impact)}`
+  const scope = impact.interactive_only
+    ? ' Only conversations a person started are counted on both sides; scheduled, delegated and API runs and notification feeds are left out.'
+    : ''
+  return `${lead}: ${outcome}.${scope} Not a measure of effect: who a memory item reaches isn't random, so these groups can differ in other ways, and an item reaching a conversation doesn't mean it was used.${minimum} ${corpusSentence(impact)}`
 }
 
 export function ImpactBasisNote({

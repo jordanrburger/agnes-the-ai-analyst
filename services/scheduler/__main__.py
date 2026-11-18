@@ -842,6 +842,18 @@ def _sharepoint_crawl_watch_schedule() -> "str | None":
     return "every 1h"
 
 
+def _telemetry_identity_watch_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no telemetry-identity-watch row")
+        return None
+    return "every 1h"
+
+
 def _data_app_jobs_due_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
@@ -1391,6 +1403,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "sharepoint-crawl-watch": {
         "kind": "sharepoint-crawl-watch",
         "idempotency_key": "sharepoint-crawl-watch",
+    },
+    "telemetry-identity-watch": {
+        "kind": "telemetry-identity-watch",
+        "idempotency_key": "telemetry-identity-watch",
     },
     "service-account-token-expiry": {
         "kind": "service-account-token-expiry",
@@ -2266,6 +2282,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["sharepoint-crawl-watch"],
+            )
+        )
+
+    identity_watch_sched = _telemetry_identity_watch_schedule()
+    if identity_watch_sched is not None:
+        jobs.append(
+            (
+                "telemetry-identity-watch",
+                identity_watch_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["telemetry-identity-watch"],
             )
         )
 
