@@ -76,6 +76,9 @@ def _labels_with(monkeypatch, tmp_path, overlay, public_url, project):
     }
     (state_dir / "instance.yaml").write_text(yaml.safe_dump(payload))
     monkeypatch.setattr(config_loader, "CONFIG_DIR", static_dir)
+    monkeypatch.chdir(tmp_path)
+    for name in ("_last_good_config", "_loaded_once", "_static_config_error", "_overlay_cache_fingerprint"):
+        monkeypatch.setattr(instance_config, name, getattr(instance_config, name))
     monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
     monkeypatch.delenv("STATE_DIR", raising=False)
     for name in ("PUBLIC_URL", "AGNES_BASE_URL", "SERVER_URL"):
