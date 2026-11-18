@@ -11314,9 +11314,8 @@ answered meanwhile.
 - /api/memory/domains
 - /api/memory/curated-questions
   The open knowledge questions in the domains the caller curates, read-only
-  (no conversation samples, no merge suggestions); `404 not_found` while
-  `memory_curator_tools` is off, `403 not_a_curator` without a curation
-  grant. An admin with transcript access sees every question with a domain.
+  (no conversation samples, no merge suggestions); `403 not_a_curator`
+  without a curation grant. An admin with transcript access sees every question with a domain.
 - /api/memory/domains/{slug}
   The domain's metadata and the active memory items in it that reach the
   caller (an admin sees every active item), each
@@ -11356,8 +11355,7 @@ answered meanwhile.
 - /api/memory/proposals/{proposal_id}/cosign
   `PUT {domain_id}`: a curator of one domain of a proposal that no one
   curator may decide records that it looks right for that domain; it shows in
-  the proposal's `cosigns`, and an admin still decides. `404 not_found` while
-  `memory_curator_tools` is off; `409 curator_decides`, `409 admin_decides`,
+  the proposal's `cosigns`, and an admin still decides. `409 curator_decides`, `409 admin_decides`,
   `409 proposal_not_open`, `403 not_a_curator`.
 - /api/memory/proposals/{proposal_id}/evaluations
 - /api/memory/proposals/{proposal_id}/merge
@@ -11742,8 +11740,7 @@ item answers `409 target_not_active` on a second retire (which still closes a re
 `404 item_not_found`. Every one of these routes is
 Postgres-only: the typed `501` on the DuckDB app-state backend.
 
-While the `memory_decision_effects` switch is on, decisions state their effect
-and leave a record. Every memory proposal (list and detail) carries `effects`:
+Decisions state their effect and leave a record. Every memory proposal (list and detail) carries `effects`:
 `{retires: [{id, title, active}], reason, result: {item_id, revision}, moved_to_memory, moved_to}`
 (`retires` names the items an approval retires, with `id` and `title` null for an
 item in a domain the reader cannot see; `reason` is a retire proposal's reason;
@@ -11757,8 +11754,7 @@ repeated `domain_id`; admins, or a curator of every domain asked about) answers
 `{shared_with, reaches_almost_no_one}` for a scope and domains before they are
 approved, the same `shared_with` proposals and items carry;
 `reaches_almost_no_one` is true when the scope's group cannot read the domains.
-It answers `404` while the switch is off, when `effects` and `retirement` are
-`null`. The retire `note` is kept on the item either way.
+The retire `note` is kept on the item.
 
 Source gaps found in conversations are kept apart from it as
 `target_kind=source_gap`: the improvement agent writes every proposal it draws
