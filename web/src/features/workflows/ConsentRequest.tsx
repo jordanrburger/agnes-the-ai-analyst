@@ -21,6 +21,10 @@ function whatOf(ask: Pick<WorkflowConsentAsk, 'kind' | 'name'>): string {
   return ask.kind === 'agent' ? `your agent ${ask.name}` : `your ${humanize(ask.name)} connection`
 }
 
+function titleOf(ask: Pick<WorkflowConsentAsk, 'kind' | 'name'>): string {
+  return ask.kind === 'agent' ? `Your agent ${ask.name}` : `Your ${humanize(ask.name)} connection`
+}
+
 function thingOf(connection: string): string {
   return connection.toLowerCase().startsWith('agent:')
     ? `your agent ${connection.slice('agent:'.length)}`
@@ -54,6 +58,7 @@ function askFacts(ask: WorkflowConsentAsk): Fact[] {
 export function useConsentRequest(api: ApiClient, id: string) {
   const client = useMemo(() => workflowsApi(api), [api])
   const queryClient = useQueryClient()
+  const [dialog, setDialog] = useState<'lend' | 'withdraw' | null>(null)
   const [lending, setLending] = useState<WorkflowConsentAsk | null>(null)
   const [withdrawing, setWithdrawing] = useState<WorkflowConsent | null>(null)
   const [problem, setProblem] = useState<string | undefined>()
@@ -63,7 +68,7 @@ export function useConsentRequest(api: ApiClient, id: string) {
     mutationFn: (ask: WorkflowConsentAsk) =>
       client.grantConsent(id, { connection: ask.connection, operations: ask.operations }),
     onSuccess: () => {
-      setLending(null)
+      setDialog(null)
       setProblem(undefined)
       toast.success('Lent. The owner activates the workflow again before it uses it.')
       return refresh()
@@ -73,7 +78,7 @@ export function useConsentRequest(api: ApiClient, id: string) {
   const revoke = useMutation({
     mutationFn: (consent: WorkflowConsent) => client.revokeConsent(id, consent.id),
     onSuccess: () => {
-      setWithdrawing(null)
+      setDialog(null)
       setProblem(undefined)
       toast.success('Withdrawn. If the workflow was running, it is paused.')
       return refresh()
@@ -84,16 +89,18 @@ export function useConsentRequest(api: ApiClient, id: string) {
   const lend = (ask: WorkflowConsentAsk) => {
     setProblem(undefined)
     setLending(ask)
+    setDialog('lend')
   }
   const withdraw = (consent: WorkflowConsent) => {
     setProblem(undefined)
     setWithdrawing(consent)
+    setDialog('withdraw')
   }
 
   const sections = (request: WorkflowConsentRequest): DetailSection[] => [
     ...request.asks.map((ask) => ({
       id: `ask-${ask.connection}`,
-      title: `Lend ${whatOf(ask)}`,
+      title: titleOf(ask),
       description: ask.disclosure,
       actions: ask.consent ? (
         <Button
@@ -161,7 +168,7 @@ export function useConsentRequest(api: ApiClient, id: string) {
   const dialogs = (
     <>
       <ConfirmAction
-        open={lending !== null}
+        open={dialog === 'lend' && lending !== null}
         title={lending ? `Lend ${whatOf(lending)}?` : 'Lend it?'}
         body={
           lending
@@ -175,11 +182,11 @@ export function useConsentRequest(api: ApiClient, id: string) {
         busy={grant.isPending}
         tone="primary"
         error={problem}
-        onCancel={() => setLending(null)}
+        onCancel={() => setDialog(null)}
         onConfirm={() => lending && grant.mutate(lending)}
       />
       <ConfirmAction
-        open={withdrawing !== null}
+        open={dialog === 'withdraw' && withdrawing !== null}
         title={withdrawing ? `Withdraw ${thingOf(withdrawing.connection_ref)}?` : 'Withdraw it?'}
         body="The workflow can no longer use it and is paused if it is running. Its owner activates it again once you lend it again."
         confirmLabel="Withdraw"
@@ -187,7 +194,7 @@ export function useConsentRequest(api: ApiClient, id: string) {
         busy={revoke.isPending}
         tone="danger"
         error={problem}
-        onCancel={() => setWithdrawing(null)}
+        onCancel={() => setDialog(null)}
         onConfirm={() => withdrawing && revoke.mutate(withdrawing)}
       />
     </>

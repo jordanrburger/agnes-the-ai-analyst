@@ -11,6 +11,12 @@ export const Route = createFileRoute('/workflow-consents/$artifact_id')({
   component: WorkflowConsentRoute,
 })
 
+function ownerOf(shown: WorkflowConsentRequest): string {
+  const name = shown.owner_name?.trim()
+  if (name && shown.owner_email) return `${name} (${shown.owner_email})`
+  return name || shown.owner_email || 'its owner'
+}
+
 function WorkflowConsentRoute() {
   const { artifact_id: id } = Route.useParams()
   const { api, bootstrap } = Route.useRouteContext()
@@ -32,12 +38,7 @@ function WorkflowConsentRoute() {
       header={(shown) => ({
         eyebrow: 'Lend to a workflow',
         title: shown.workflow_title?.trim() || 'A workflow',
-        facts: [
-          {
-            label: 'Owner',
-            value: shown.owner_name?.trim() || shown.owner_email || 'Unknown person',
-          },
-        ],
+        subtitle: `Asked by ${ownerOf(shown)}, who owns this workflow. You need no access to the workflow to lend or withdraw.`,
       })}
       notes={request.notes}
       sections={request.sections}

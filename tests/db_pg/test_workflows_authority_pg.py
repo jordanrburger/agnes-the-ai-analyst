@@ -453,6 +453,8 @@ def test_a_consent_revoked_after_authorization_still_stops_the_claim(world):
     with pytest.raises(E.WorkflowError):
         workflow_dispatch_repo().claim_attempt(invocation["id"], worker="w1")
     assert authorize_operation(Operation(run["id"], **SLACK_OP)).allowed is False
+    with pytest.raises(E.WorkflowPaused, match="withdrew a consent"):
+        _run({"id": run["activation_id"]})
 
 
 def test_consent_rules_and_a_retry_after_a_lost_response(world):
@@ -974,7 +976,6 @@ def test_the_claim_checks_the_pinned_connection_not_a_namesake(world):
         )
 
 
-
 def test_a_claim_on_a_per_person_connection_takes_the_persons_own_token(world, monkeypatch):
     from cryptography.fernet import Fernet
 
@@ -992,6 +993,7 @@ def test_a_claim_on_a_per_person_connection_takes_the_persons_own_token(world, m
     assert workflow_dispatch_repo().claim_attempt(
         _plan_slack(run, "b", credential_subject_user_id=OWNER)["id"], worker="w1"
     )
+
 
 def _publisher(target: str) -> dict:
     return {
