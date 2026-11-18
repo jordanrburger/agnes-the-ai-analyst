@@ -4,6 +4,7 @@ import json
 import re
 import shutil
 import subprocess
+from types import SimpleNamespace
 from html import unescape
 from pathlib import Path
 
@@ -192,18 +193,18 @@ def _watch_js(scenario: str):
     )
     run = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=20, check=False)
     assert run.returncode == 0, run.stderr
-    return json.loads(run.stdout.strip().splitlines()[-1])
+    return json.loads(run.stdout.strip().splitlines()[-1], object_hook=lambda fields: SimpleNamespace(**fields))
 
 
 def test_a_guest_pill_is_removed_once_the_watch_is_refused():
     result = _watch_js("refused_after_the_pill_showed")
 
-    assert result["shown"]["hidden"] is False and result["shown"]["text"]
-    assert (result["hidden"], result["disabled"], result["reloads"], result["polls"]) == (True, True, 0, 0)
+    assert result.shown.hidden is False and result.shown.text
+    assert (result.hidden, result.disabled, result.reloads, result.polls) == (True, True, 0, 0)
 
 
 @pytest.mark.parametrize("scenario", ["token_expired_after_the_pill_showed", "the_expiry_timer_hides_the_pill"])
 def test_a_guest_pill_is_removed_once_the_watch_token_expires(scenario):
     result = _watch_js(scenario)
 
-    assert (result["hidden"], result["reloads"]) == (True, 0)
+    assert (result.hidden, result.reloads) == (True, 0)
