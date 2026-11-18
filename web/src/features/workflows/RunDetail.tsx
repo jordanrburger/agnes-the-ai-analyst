@@ -669,7 +669,7 @@ export function RunDetail({
         {items.length === 0 ? (
           <StateView state="empty" message="No step has started yet." />
         ) : (
-          <CollapsibleList label="Steps of this run" items={items} initialCount={50} />
+          <CollapsibleList label="Steps of this run" items={items} initialCount={50} wrap />
         )}
       </SectionCard>
       {settleDialog}

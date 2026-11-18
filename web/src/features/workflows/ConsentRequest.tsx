@@ -5,8 +5,10 @@ import type { ApiClient } from '../../api/client'
 import {
   ConfirmAction,
   FactList,
-  Note,
+  IndexBody,
+  StatusMark,
   Timestamp,
+  type Column,
   type DetailSection,
   type Fact,
 } from '../../patterns'
@@ -14,7 +16,7 @@ import { toast } from '../../patterns/toast'
 import { workflowsApi } from './api'
 import { workflowError } from './errors'
 import { CONSENT_REQUEST_KEY } from './keys'
-import { humanize } from './present'
+import { consentStatus, humanize } from './present'
 import type { WorkflowConsent, WorkflowConsentAsk, WorkflowConsentRequest } from './types'
 
 function whatOf(ask: Pick<WorkflowConsentAsk, 'kind' | 'name'>): string {
@@ -42,14 +44,14 @@ function askFacts(ask: WorkflowConsentAsk): Fact[] {
       ? [{ label: 'Asked until', value: <Timestamp value={ask.expires_at} dateOnly /> }]
       : []),
     {
-      label: 'Lent',
+      label: 'Consent',
       value: ask.consent ? (
         <>
-          {'Since '}
+          <StatusMark {...consentStatus(ask.consent)} />{' '}
           <Timestamp value={ask.consent.granted_at} />
         </>
       ) : (
-        'Not yet'
+        'Not lent yet'
       ),
     },
   ]
@@ -97,73 +99,83 @@ export function useConsentRequest(api: ApiClient, id: string) {
     setDialog('withdraw')
   }
 
-  const sections = (request: WorkflowConsentRequest): DetailSection[] => [
-    ...request.asks.map((ask) => ({
-      id: `ask-${ask.connection}`,
-      title: titleOf(ask),
-      description: ask.disclosure,
-      actions: ask.consent ? (
+  const stillLent: Column<WorkflowConsent>[] = [
+    { id: 'what', header: 'Lent', cell: (row) => thingOf(row.connection_ref) },
+    {
+      id: 'state',
+      header: 'Consent',
+      cell: (row) => <StatusMark {...consentStatus(row)} quiet />,
+    },
+    { id: 'since', header: 'Since', cell: (row) => <Timestamp value={row.granted_at} /> },
+    {
+      id: 'act',
+      header: <span className="tw:sr-only">Actions</span>,
+      cell: (row) => (
         <Button
           type="button"
           variant="danger"
           size="small"
-          aria-label={`Withdraw ${whatOf(ask)}`}
-          onClick={() => ask.consent && withdraw(ask.consent)}
+          aria-label={`Withdraw ${thingOf(row.connection_ref)}`}
+          onClick={() => withdraw(row)}
         >
           Withdraw…
         </Button>
-      ) : (
-        <Button
-          type="button"
-          variant="primary"
-          size="small"
-          aria-label={`Lend ${whatOf(ask)}`}
-          onClick={() => lend(ask)}
-        >
-          Lend…
-        </Button>
       ),
-      body: <FactList facts={askFacts(ask)} layout="properties" label={`About ${whatOf(ask)}`} />,
-    })),
-    ...((request.other_consents ?? []).length > 0
-      ? [
-          {
-            id: 'still-lent',
-            title: 'Still lent',
-            description:
-              'The workflow no longer asks for these. Withdraw them if you want them back.',
-            body: (
-              <FactList
-                layout="properties"
-                label="Still lent"
-                facts={(request.other_consents ?? []).map((consent) => ({
-                  label: thingOf(consent.connection_ref),
-                  value: (
-                    <Button
-                      type="button"
-                      variant="danger"
-                      size="small"
-                      aria-label={`Withdraw ${thingOf(consent.connection_ref)}`}
-                      onClick={() => withdraw(consent)}
-                    >
-                      Withdraw…
-                    </Button>
-                  ),
-                }))}
-              />
-            ),
-          },
-        ]
-      : []),
+    },
   ]
 
-  const notes = (request: WorkflowConsentRequest) =>
-    request.asks.length > 0 && request.asks.every((ask) => ask.consent) ? (
-      <Note tone="neutral" heading="You lend everything this workflow asks for">
-        The owner activates the workflow again before its runs use it. You can withdraw it at any
-        time.
-      </Note>
-    ) : null
+  const sections = (request: WorkflowConsentRequest): DetailSection[] => {
+    const others = request.other_consents ?? []
+    return [
+      ...request.asks.map((ask) => ({
+        id: `ask-${ask.connection}`,
+        title: titleOf(ask),
+        description: ask.disclosure,
+        actions: ask.consent ? undefined : (
+          <Button
+            type="button"
+            variant="secondary"
+            size="small"
+            aria-label={`Lend ${whatOf(ask)}`}
+            onClick={() => lend(ask)}
+          >
+            Lend…
+          </Button>
+        ),
+        body: <FactList facts={askFacts(ask)} layout="properties" label={`About ${whatOf(ask)}`} />,
+        footer: ask.consent ? (
+          <Button
+            type="button"
+            variant="danger"
+            size="small"
+            aria-label={`Withdraw ${whatOf(ask)}`}
+            onClick={() => ask.consent && withdraw(ask.consent)}
+          >
+            Withdraw…
+          </Button>
+        ) : undefined,
+      })),
+      ...(others.length > 0
+        ? [
+            {
+              id: 'still-lent',
+              title: 'Still lent',
+              description:
+                'The workflow no longer asks for these. Withdraw them if you want them back.',
+              body: (
+                <IndexBody
+                  columns={stillLent}
+                  rows={others}
+                  rowKey={(row) => row.id}
+                  state="ready"
+                  messages={{ loading: 'Loading…', empty: 'Nothing else is lent.' }}
+                />
+              ),
+            },
+          ]
+        : []),
+    ]
+  }
 
   const dialogs = (
     <>
@@ -200,5 +212,5 @@ export function useConsentRequest(api: ApiClient, id: string) {
     </>
   )
 
-  return { sections, notes, dialogs }
+  return { sections, dialogs }
 }

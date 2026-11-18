@@ -5,7 +5,7 @@
   },
   "route": {
     "spa": true,
-    "title": "Lend to a workflow",
+    "title": "Workflow consent",
     "chrome": "app",
     "guard": "agent_workflows",
     "admin": false,

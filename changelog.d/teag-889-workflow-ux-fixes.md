@@ -18,7 +18,7 @@
   exists for this owner" for an approver agent that belongs to the lender.
 - **The workflow run page is clearer.** Step rows are named by their visible label ("Publish · round 1") for screen
   readers; a step of a round that was sent back for rework shows as Stopped, is not counted as failed and offers no
-  **Run from this step**; a cancelled run says it was cancelled in words; Activity lists a data query as "Data read"
+  **Run from this step**; a cancelled run no longer shows the bare word "cancelled" as its problem; Activity lists a data query as "Data read"
   and starts a fork or rework block before the steps inside it. `$rework.iteration` is now the round number the page
   shows, 1 in the first round.
 - **Clearer workflow errors.** An agent step that cannot reach the apps-runner sidecar fails with the readiness

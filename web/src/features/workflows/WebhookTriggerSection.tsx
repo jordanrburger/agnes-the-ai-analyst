@@ -170,12 +170,7 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
           },
           {
             label: 'Last 24 hours',
-            value: `Started ${data.accepted_24h} · Ignored ${data.ignored_24h} · Over the hourly limit ${data.rate_limited_24h} · Too many open runs or an old address ${data.rejected_24h}`,
-          },
-          {
-            label: 'Not counted',
-            value:
-              'Calls with a wrong signature or an old timestamp. They are refused and kept in the audit log.',
+            value: `Started ${data.accepted_24h} · Ignored ${data.ignored_24h} · Over the hourly limit ${data.rate_limited_24h} · Too many open runs or an old address ${data.rejected_24h}. Calls with a wrong signature or an old timestamp are refused and not counted; the audit log keeps them.`,
           },
         ]
       : []

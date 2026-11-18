@@ -29,18 +29,18 @@ function WorkflowConsentRoute() {
   const request = useConsentRequest(api, id)
 
   useEffect(() => {
-    document.title = `Lend to a workflow — ${bootstrap.instance.name}`
+    document.title = `Workflow consent — ${bootstrap.instance.name}`
   }, [bootstrap.instance.name])
 
   return (
     <DetailPage<WorkflowConsentRequest>
       query={query}
       header={(shown) => ({
-        eyebrow: 'Lend to a workflow',
+        eyebrow: 'Workflow consent',
         title: shown.workflow_title?.trim() || 'A workflow',
         subtitle: `Asked by ${ownerOf(shown)}, who owns this workflow. You need no access to the workflow to lend or withdraw.`,
       })}
-      notes={request.notes}
+
       sections={request.sections}
       loading="Loading what the workflow asks…"
       notFound={

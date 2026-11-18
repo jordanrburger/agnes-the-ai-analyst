@@ -146,7 +146,9 @@ function WorkflowRoute() {
         variant={controls.canActivate ? 'secondary' : 'primary'}
         label="Run now"
         disabled={runNow.busy || startForm.checking || startProblem !== null}
-        disabledReason={startProblem ?? undefined}
+        disabledReason={
+          startProblem ?? (startForm.checking ? 'Checking how this workflow starts…' : undefined)
+        }
         onClick={runNow.start}
       >
         {runNow.busy ? 'Starting…' : 'Run now'}

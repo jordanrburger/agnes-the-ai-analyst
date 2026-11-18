@@ -95,13 +95,9 @@ export function runProblem(run: Pick<WorkflowRun, 'state' | 'error'>): {
   text: string
 } | null {
   if (run.state === 'cancelled')
-    return {
-      heading: 'This run was cancelled',
-      text:
-        run.error && run.error !== 'cancelled'
-          ? run.error
-          : 'Someone cancelled it. Steps that had not started did not start.',
-    }
+    return run.error && run.error !== 'cancelled'
+      ? { heading: 'This run was stopped', text: run.error }
+      : null
   if (!run.error) return null
   return {
     heading: isOpen(run) ? 'This run needs attention' : 'This run did not finish',

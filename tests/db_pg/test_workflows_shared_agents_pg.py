@@ -300,7 +300,9 @@ def test_activation_copies_the_lent_agent_into_an_agent_of_the_borrower(lent_run
     assert clone["owner_user_id"] == OWNER and clone["status"] == "ready"
     assert clone["system_prompt"] == LENDER_PROMPT and clone["slug"] == pin["slug"]
     assert pin["source_agent_id"] == "wfa-chief" and pin["lender_user_id"] == LENDER
-    assert "workflow_agent_borrowed" in [n["kind"] for n in notifications_inbox_repo().list_for_user(LENDER)]
+    (notice,) = [n for n in notifications_inbox_repo().list_for_user(LENDER) if n["kind"] == "workflow_agent_borrowed"]
+    assert notice["title"] != "Your agent was copied into a workflow" and "your agent chief" in notice["body"]
+    assert notice["url"] == f"/workflow-consents/{lent_run['artifact_id']}"
 
 
 def test_a_lent_approver_runs_the_copy_for_the_borrower_and_nobody_sees_it_through_the_source_agent(lent_run):
