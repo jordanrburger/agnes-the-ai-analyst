@@ -11,7 +11,6 @@ from typing import Any
 
 from app.api.v2_cache import TTLCache
 from connectors.sharepoint import graph_client, state_store
-from connectors.sharepoint.acl_sync import active_zone_rows
 from connectors.sharepoint.access.ancestry import ParentSource
 from connectors.sharepoint.access.enumerate import latest_cursor
 from connectors.sharepoint.access.gates import content_managed
@@ -285,32 +284,21 @@ def _parent_id(row: dict[str, Any]) -> str | None:
     return parent if isinstance(parent, str) and parent else None
 
 
-def _scope_key(connection_id: str, drive_id: str, scope: dict[str, Any], zones: list[dict[str, Any]]) -> str:
-    digest = hashlib.sha256(json.dumps([scope, zones], sort_keys=True, default=str).encode()).hexdigest()
+def _scope_key(connection_id: str, drive_id: str, scope: dict[str, Any]) -> str:
+    digest = hashlib.sha256(json.dumps(scope, sort_keys=True, default=str).encode()).hexdigest()
     return f"{connection_id}|{drive_id}|{digest}"
 
 
 async def _resolve_scope(
-    key: str,
-    connection: dict[str, Any],
-    drive_id: str,
-    scope: dict[str, Any],
-    transport: LimitedGraphTransport,
-) -> tuple[list[DriveTarget], _ExclusionIndex, dict[str, list[tuple[str, str]]]]:
+    key: str, drive_id: str, scope: dict[str, Any], transport: LimitedGraphTransport
+) -> tuple[list[DriveTarget], _ExclusionIndex]:
     cached = _ROUTE_CACHE.get(key)
     if cached is not None:
         return cached
     targets = [t for t in await _drive_targets(transport, scope) if t.drive_id == drive_id]
-    if not targets:
-        resolved = ([], _ExclusionIndex(), {})
-    else:
-        resolved = (
-            targets,
-            await _excluded_path_prefixes(transport, scope),
-            await _zone_routes_for_scope(transport, connection, scope),
-        )
-    _ROUTE_CACHE.set(key, resolved)
-    return resolved
+    exclusions = await _excluded_path_prefixes(transport, scope) if targets else _ExclusionIndex()
+    _ROUTE_CACHE.set(key, (targets, exclusions))
+    return targets, exclusions
 
 
 async def _build_routes(
@@ -330,9 +318,9 @@ async def _build_routes(
             continue
         if kind == "folder" and str(scope.get("drive_id") or "") != drive_id:
             continue
-        zones = [z for z in active_zone_rows(connection) if z.get("parent_scope_id") == scope_id]
-        key = _scope_key(connection_id, drive_id, scope, zones)
-        targets, exclusions, zone_routes = await _resolve_scope(key, connection, drive_id, scope, transport)
+        targets, exclusions = await _resolve_scope(
+            _scope_key(connection_id, drive_id, scope), drive_id, scope, transport
+        )
         if not targets:
             continue
         min_modified, _source = resolve_min_modified(connection, scope=scope)
@@ -342,7 +330,7 @@ async def _build_routes(
             collection_id=str(scope["collection_id"]),
             anonymize=bool(scope.get("anonymize")),
             exclusions=exclusions,
-            zone_routes_by_drive=zone_routes,
+            zone_routes_by_drive=await _zone_routes_for_scope(transport, connection, scope),
             min_modified=min_modified,
             legacy_ctags={},
             stored_ctag_matches=stored_matches,
