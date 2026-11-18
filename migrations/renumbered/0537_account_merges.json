@@ -38,7 +38,8 @@
     "0572_client_identity_hints",
     "0573_evidence_kept_reason",
     "0574_resolve_stale_review_holds",
-    "0575_artifact_open_as"
+    "0575_artifact_open_as",
+    "0576_sharepoint_facts_docs"
   ],
-  "stamp": "0576_account_merges"
+  "stamp": "0577_account_merges"
 }

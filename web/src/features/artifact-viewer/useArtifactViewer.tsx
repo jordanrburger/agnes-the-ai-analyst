@@ -95,9 +95,12 @@ import {
 import type { DataProgress, DataStatus } from './liveData'
 import { DataMark, heldItems, liveItems, useLiveData } from './liveDataView'
 import { useOfferDecision } from '../ownership-transfer/useOfferDecision'
+import { useRailHold } from '../agents-list/useRailHold'
 import { offerItems } from './offer'
 import type { NoteItem } from '../../patterns'
 import { ReadingNow, cursorItems, usePresence } from './presence'
+
+const RAIL_HOLD_QUERY = '(max-width: 1599px)'
 
 function storage(): Storage | null {
   try {
@@ -388,6 +391,8 @@ export function useArtifactViewer(
   }, [panel])
   const [presenting, setPresenting] = useState(false)
   const [presentMode, setPresentMode] = useState<'full' | 'inline'>('inline')
+  const railTight = useNarrow(RAIL_HOLD_QUERY)
+  useRailHold(railTight && panel !== null && !presenting)
   const playing = player.state !== null
   useEffect(() => {
     if (playing) setPresenting(false)
@@ -805,8 +810,8 @@ export function useArtifactViewer(
     setPassage(null)
   }, [askedPage, setPassage])
   useEffect(() => {
-    postToFrame({ type: 'pub-active', tid: comments.active ?? '' })
-  }, [comments.active])
+    postToFrame({ type: 'pub-active', tid: panel === 'comments' ? (comments.active ?? '') : '' })
+  }, [comments.active, panel])
   useEffect(() => {
     setPassage(null)
   }, [showing, setPassage])

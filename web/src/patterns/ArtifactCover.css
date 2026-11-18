@@ -445,6 +445,9 @@
 }
 
 .card-control--select {
+  justify-content: center;
+  min-width: 36px;
+  min-height: 36px;
   padding: 4px;
 }
 
