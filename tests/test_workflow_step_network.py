@@ -2,11 +2,15 @@ from __future__ import annotations
 
 import socket
 
+import httpx
 import pytest
+from mcp.server.mcpserver.exceptions import ToolError
 
 from app.agent_execution_policy import ExecutionPolicy
+from cli.mcp import step_web
 from services.apps_runner import step_network
 from services.egress_proxy.step import StepEgressProxy
+from src.workflows import step_network as workflow_step_network
 from src.workflows.validator import ValidationContext, validate_definition
 
 PUBLIC = "93.184.215.14"
@@ -65,8 +69,8 @@ def test_sidecar_refuses_a_step_network_it_cannot_bound():
             step_network.check_spec(bad, now=1_000.0)
 
 
-def test_a_step_that_reads_websites_needs_a_person_on_every_outside_write():
-    definition = {
+def _web_definition():
+    return {
         "workflow": "rates",
         "goal": "report the rate",
         "trigger": "manual",
@@ -90,6 +94,10 @@ def test_a_step_that_reads_websites_needs_a_person_on_every_outside_write():
             },
         ],
     }
+
+
+def test_a_step_that_reads_websites_needs_a_person_on_every_outside_write():
+    definition = _web_definition()
     context = ValidationContext(policy=ExecutionPolicy(allowed_egress_hosts=("example.com",)))
     result = validate_definition(definition, context)
     assert [issue.code for issue in result.errors] == ["web_write_needs_person"]
@@ -99,3 +107,40 @@ def test_a_step_that_reads_websites_needs_a_person_on_every_outside_write():
     assert {"kind": "web", "binding": None, "value": "example.com"} in [
         pair["source"] for pair in result.disclosure["acknowledgements_required"] + result.disclosure["blocked"]
     ]
+
+
+def test_a_step_lists_no_more_hosts_than_its_network_can_start_with():
+    context = ValidationContext(policy=ExecutionPolicy(allowed_egress_hosts=("*.example.com",)))
+    hosts = [f"h{n}.example.com" for n in range(step_network.MAX_HOSTS + 1)]
+    definition = _web_definition()
+    definition["do"][1]["publish"]["approval"] = "person"
+    definition["do"][0]["rate"]["profile"]["egress_allow"] = hosts
+    assert [issue.code for issue in validate_definition(definition, context).errors] == ["too_many_egress_hosts"]
+    definition["do"][0]["rate"]["profile"]["egress_allow"] = hosts[:-1]
+    assert validate_definition(definition, context).valid
+    agnes = {"host": "app", "port": 8000}
+    started = step_network.check_spec({"hosts": hosts[:-1], "expires_at": 1_600.0, "agnes": agnes}, now=1_000.0)
+    assert started["hosts"] == hosts[:-1]
+
+
+def test_a_run_longer_than_a_day_still_gets_a_network_the_sidecar_starts():
+    lease = workflow_step_network.lease(["example.com"], {"max_run_minutes": 2000}, now=1_000.0)
+    started = step_network.check_spec({**lease, "agnes": {"host": "app", "port": 8000}}, now=1_000.0)
+    assert started["expires_at"] == 1_000.0 + step_network.MAX_LEASE_SECONDS
+
+
+def _site(status, content_type, body):
+    def handler(request):
+        return httpx.Response(status, headers={"content-type": content_type}, stream=httpx.ByteStream(body))
+
+    return httpx.Client(transport=httpx.MockTransport(handler))
+
+
+def test_a_sites_own_plain_text_403_is_the_page_and_a_proxy_denial_is_refused():
+    page = step_web.fetch("https://example.com/x", ["example.com"], client=_site(403, "text/plain", b"Forbidden"))
+    assert (page["status"], page["text"]) == (403, "Forbidden")
+    with pytest.raises(ToolError) as refused:
+        step_web.fetch(
+            "http://example.com/x", ["example.com"], client=_site(403, "text/plain", b"egress denied: not listed\n")
+        )
+    assert str(refused.value).startswith(step_web.REFUSAL_MARK)

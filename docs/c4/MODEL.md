@@ -53,7 +53,7 @@ Source-available, self-hosted AI harness: governed data access, agent profiles w
   - → `apns` Apple Push Notification service — Push notifications to the iPhone app
   - → `smtpRelay` SMTP relay — Sends email
   - → `replyMailbox` Reply mailbox — Reads replies to workflow emails, read-only
-  - → `publicWeb` Public web sites — Reads public pages named by a workflow, only from its bound domains
+  - → `publicWeb` Public web sites — Reads public pages named by a workflow, only from its bound domains or the hosts an agent step lists
   - → `webhookReceivers` Webhook receivers — Signed webhook deliveries and conversation export
   - → `supportTracker` Support tracker — Mirrors problem reports, and fetches their changes when the tracker cannot reach the instance
   - → `otlpCollector` OTLP collector — Exports LLM traces and artifact usage
@@ -279,6 +279,7 @@ REST routers, server-rendered pages and the MCP servers. Every router is mounted
   - ← `scheduler` Scheduler — Calls run-\* and other endpoints on offset cadences [HTTP + bearer]
   - ← `stateApplier` DB backend state applier — Stops and recreates the app container around a backend switch [Docker socket]
   - ← `renderEgressProxy` Render egress proxy — Artifact version pages and assets on the reader host, opened with a render grant [HTTPS]
+  - ← `stepEgressProxy` Workflow step egress proxy — The step sandbox's Agnes API and MCP calls, to the Agnes server's own host and port only [HTTP]
   - ← `appsRunner` apps-runner — Reports data-app container lifecycle events for the audit log [HTTP]
   - ← `sandbox` Chat sandbox — Docker provider: Agnes API and MCP calls over the internal network; model calls through the broker [HTTP]
   - ← `dataApp` Hosted data app — Agnes API with a scoped token [HTTP]
@@ -3257,12 +3258,13 @@ Operator-run container behind the compose extract profile (docker compose --prof
 
 *Container · Python*
 
-The only container with the Docker socket mounted (host-side tooling such as the state applier drives Docker from the host): creates, wakes, sleeps and removes chat sandboxes and data-app containers under an image allowlist, and serves the E2B-compatible sandbox gateway for kai-agent. An optional shared host memory reserve serializes admissions across native sandboxes, local engine sandboxes and data apps, counting paused allocations and refusing unbounded or over-budget work. Data-app containers get fixed mounts (their config directory and a cache volume); chat-sandbox mounts are chosen by the gateway per spawn and limited only by a deny-prefix list and a mount cap. No RBAC of its own: it trusts the shared X-Runner-Token on /apps and /sandboxes and the X-API-KEY gateway key on /e2b.
+The only container with the Docker socket mounted (host-side tooling such as the state applier drives Docker from the host): creates, wakes, sleeps and removes chat sandboxes and data-app containers under an image allowlist, with a workflow agent step's own network and egress proxy, and serves the E2B-compatible sandbox gateway for kai-agent. An optional shared host memory reserve serializes admissions across native sandboxes, local engine sandboxes and data apps, counting paused allocations and refusing unbounded or over-budget work. Data-app containers get fixed mounts (their config directory and a cache volume); chat-sandbox mounts are chosen by the gateway per spawn and limited only by a deny-prefix list and a mount cap. No RBAC of its own: it trusts the shared X-Runner-Token on /apps and /sandboxes and the X-API-KEY gateway key on /e2b.
 
 - Uses:
   - → `sandbox` Chat sandbox — Creates, pauses, resumes and removes the container; relays stdin, the frame stream and file copies [Docker socket]
   - → `renderBrowser` Render browser — Creates the job network, runs one browser container per render from its own image, removes it, and reconciles leftovers every minute [Docker socket]
   - → `renderEgressProxy` Render egress proxy — Creates the job's egress proxy with its allowlist and removes it with the job [Docker socket]
+  - → `stepEgressProxy` Workflow step egress proxy — Creates the step's internal network and its egress proxy with the step's hosts, the Agnes address and the lease before the sandbox starts; removes both with the sandbox and sweeps leftovers whose sandbox is gone [Docker socket]
   - → `sandboxMetadataGuard` Sandbox metadata guard — Creates it in the sandbox's network namespace for every sandbox start, waits for its verdict and removes it [Docker socket]
   - → `sandbox` Chat sandbox — Reverse-proxies the kai-agent engine's envd file and command calls to local kai sandboxes [HTTPS]
   - → `api` role: api — Reports data-app container lifecycle events for the audit log [HTTP]
@@ -3322,6 +3324,19 @@ One disposable instance of the egress-proxy code (the apps-runner's own image) p
   - ← `appsRunner` apps-runner — Creates the job's egress proxy with its allowlist and removes it with the job [Docker socket]
   - ← `renderBrowser` Render browser — Every navigation, redirect and subresource [HTTP proxy, CONNECT]
 
+### Workflow step egress proxy — `stepEgressProxy`
+
+*Container · Python*
+
+One disposable instance of the egress-proxy code (the apps-runner's own image) per workflow agent step, created before the step's sandbox starts. The sandbox sits alone on the step's own internal network and every connection it makes, Agnes API and MCP calls included, goes through this proxy, which also joins the sandbox owner network. It lets through only the hosts the step's profile lists (at most 20, the same limit the workflow validator enforces) on ports 80 and 443, with private, loopback and metadata addresses refused, plus the Agnes server's own host and port. When its lease ends (the step's max_run_minutes, two hours by default, never more than 24 hours) it refuses everything and closes open connections. Removed with the sandbox; one whose sandbox is gone is swept when the next step network is created.
+
+- Uses:
+  - → `api` role: api — The step sandbox's Agnes API and MCP calls, to the Agnes server's own host and port only [HTTP]
+  - → `publicWeb` Public web sites — Pages the step's web_fetch tool reads, only from the hosts the step lists, on ports 80 and 443 [HTTP, HTTPS]
+- Used by:
+  - ← `appsRunner` apps-runner — Creates the step's internal network and its egress proxy with the step's hosts, the Agnes address and the lease before the sandbox starts; removes both with the sandbox and sweeps leftovers whose sandbox is gone [Docker socket]
+  - ← `sandbox` Chat sandbox — Workflow agent step: every outbound connection, Agnes API and MCP calls and the web_fetch tool's page reads included [HTTP proxy, CONNECT]
+
 ### computers-runner — `computersRunner`
 
 *Container · Python*
@@ -3379,9 +3394,10 @@ Long-poll bot under one telegram-poll lease: verification codes, /status and not
 
 *Container · Docker*
 
-One per chat or agent session with the caller's stack materialized (skills, data, CLAUDE.md, memory), holding no model credential: model calls go through the broker. Under the docker provider its runner selects the Claude Code or Copilot SDK engine, keeps executor state on the session mount, and applies the same approval and question gates. An enabled unpinned Copilot turn can request a different Model Tier for its next call without replaying business tools; the broker chooses the permitted actual model. An optional fixed lightweight conversation contract uses a separate model ticket, retains native adaptive history and asks the broker for disabled physical thinking without inline tier changes. Fast conversations open scoped HTTP MCP on demand and register concrete discovered tools through the existing approval gate. The runner and relay use an internal network: no egress in docker_egress_mode none (the default), egress only through the egress proxy in allowlist mode, unrestricted in open mode, never to the cloud metadata server. Under the default kai-agent provider the engine drives it on a non-internal network or as an E2B microVM, with direct internet egress.
+One per chat or agent session with the caller's stack materialized (skills, data, CLAUDE.md, memory), holding no model credential: model calls go through the broker. Under the docker provider its runner selects the Claude Code or Copilot SDK engine, keeps executor state on the session mount, and applies the same approval and question gates. An enabled unpinned Copilot turn can request a different Model Tier for its next call without replaying business tools; the broker chooses the permitted actual model. An optional fixed lightweight conversation contract uses a separate model ticket, retains native adaptive history and asks the broker for disabled physical thinking without inline tier changes. Fast conversations open scoped HTTP MCP on demand and register concrete discovered tools through the existing approval gate. The runner and relay use an internal network: no egress in docker_egress_mode none (the default), egress only through the egress proxy in allowlist mode, unrestricted in open mode, never to the cloud metadata server. A workflow agent step's sandbox instead sits alone on an internal network of its own and reaches everything, Agnes included, through its step egress proxy. Under the default kai-agent provider the engine drives it on a non-internal network or as an E2B microVM, with direct internet egress.
 
 - Uses:
+  - → `stepEgressProxy` Workflow step egress proxy — Workflow agent step: every outbound connection, Agnes API and MCP calls and the web_fetch tool's page reads included [HTTP proxy, CONNECT]
   - → `api` role: api — Docker provider: Agnes API and MCP calls over the internal network; model calls through the broker [HTTP]
   - → `caddy` Caddy — kai-agent provider: model, git, OTLP and MCP broker calls through the public origin [HTTPS]
   - → `stateDisk` Instance data disk — Docker provider: the session directory and the user's workspace, bind-mounted [File]
@@ -4153,7 +4169,7 @@ The cloud computer a Grok Bot works on. It reads skills only from its own skill 
 - **Twilio** — `twilio`: Phone calls: signed webhooks and media streams in, enrolment calls and workflow phone calls out. Linked to: `agnes`, `apiVoice`, `gwVoice`.
 - **Apple Push Notification service** — `apns`: Delivers push notifications to the Agnes iPhone app: a fixed line and the agent's name, never message content. Linked to: `agnes`, `iphoneApp`, `wkPush`.
 - **SMTP relay** — `smtpRelay`: Magic links, invites and mention, expiry and grant emails. Linked to: `agnes`, `apiArtifactsReader`, `apiArtifactsSharing`, `apiAuthProviders`, `apiWalletPayments`, `apiWorkflows`, `wkDeliveries`.
-- **Public web sites** — `publicWeb`: Public https pages a workflow's web.fetch step reads from the domains the workflow binds, without credentials or cookies, and the sites an agent's browser opens in its Computer, signed in with the Computer's own profile. Linked to: `agnes`, `apiWorkflows`, `computer`.
+- **Public web sites** — `publicWeb`: Public https pages a workflow's web.fetch step reads from the domains the workflow binds, without credentials or cookies, the pages a workflow agent step's web_fetch tool reads from the hosts the step lists, and the sites an agent's browser opens in its Computer, signed in with the Computer's own profile. Linked to: `agnes`, `apiWorkflows`, `computer`, `stepEgressProxy`.
 - **Reply mailbox** — `replyMailbox`: The instance's technical IMAP mailbox that receives replies to workflow emails; Agnes reads it read-only. Linked to: `agnes`, `apiWorkflows`.
 - **Webhook receivers** — `webhookReceivers`: Owner-registered agent and artifact webhooks, operator chat webhooks and the conversation-export endpoint. Linked to: `agnes`, `apiArtifactsSharing`, `apiNotify`, `wkDeliveries`, `wkSessionAnalysis`.
 - **Support tracker** — `supportTracker`: External issue tracker that receives mirrored problem reports and pushes status changes back. Linked to: `agnes`, `apiIssues`, `apiNotify`, `wkProductJobs`.

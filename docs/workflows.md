@@ -599,7 +599,9 @@ operator caps with `agents.execution.allowed_egress_hosts`. At launch the execut
 limits the authority returned and stores it in the step claim (`network`); at dispatch the worker intersects it again
 with the agent's current profile, so a host the agent or the operator withdrew is gone before the sandbox starts. A
 step without a list, or with `sandbox: {network: none}`, gets an empty list: no internet. Hosts are DNS names, a `*.`
-prefix covers subdomains but not the bare name.
+prefix covers subdomains but not the bare name. A step lists at most 20 hosts, the sidecar's own limit
+(`services/apps_runner/step_network.MAX_HOSTS`, which the validator reads), so a step that saves can always start;
+more is `too_many_egress_hosts` at save.
 
 **How it is enforced, per attempt.** The chat manager passes the claim's list and a lease end to
 `DockerSandboxProvider.spawn(step_network=...)`. The apps-runner sidecar (`services/apps_runner/step_network.py`), the
@@ -619,7 +621,7 @@ only process holding the Docker socket, then creates for that one sandbox:
 answered, failed or was cancelled), the chat manager kills it as soon as the bound turn is settled instead of pausing
 it, and removing the sandbox removes its proxy and its network in the same sidecar call (measured locally: gone
 within a second of the run ending, 1.8 s after a cancel). The proxy also carries a lease end (`max_run_minutes` of the
-step's limits, 120 minutes when there is none): at that time it refuses new connections, closes the open ones and
+step's limits, 120 minutes when there is none, never more than the sidecar's 24 hours): at that time it refuses new connections, closes the open ones and
 exits, so a sandbox that outlives its removal has no network either. Leftover proxies and empty step networks are
 swept on the next confined spawn.
 
@@ -633,8 +635,9 @@ even when the agent has one; it runs in a docker sandbox.
 **Reading pages.** A step with a non-empty list gets one more tool in its `agnes mcp` server: `web_fetch(url)`
 (`cli/mcp/step_web.py`), registered only in a confined workflow-step session. It reads one page with `GET` through the
 step's proxy: `http` or `https` on the default ports, no user info, no cookies, redirects re-checked (at most 5), HTML,
-text or JSON only, at most 2 MB, title plus the first 20,000 characters of text, marked as untrusted. A host outside the
-list, or a connection the proxy refuses, is answered with an `egress_refused:` error; the chat manager latches that
+text or JSON only, at most 2 MB, title plus the first 20,000 characters of text, marked as untrusted. A site's own error page,
+a plain-text 403 included, comes back as the page with its status; only the proxy's own `egress denied:` answer counts
+as a refusal. A host outside the list, or a connection the proxy refuses, is answered with an `egress_refused:` error; the chat manager latches that
 result as the step refusal `egress_refused`, so the attempt fails like any other refused tool.
 
 **Validation and disclosure.** A step with a non-empty `egress_allow` makes the workflow one that reads web pages:

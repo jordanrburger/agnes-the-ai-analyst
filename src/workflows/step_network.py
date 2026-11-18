@@ -6,6 +6,8 @@ import time
 from collections.abc import Mapping
 from typing import Any
 
+from services.apps_runner.step_network import MAX_LEASE_SECONDS
+
 WEB_HOSTS_ENV = "AGNES_STEP_WEB_HOSTS"
 WEB_TOOL = "mcp__agnes__web_fetch"
 REFUSAL_CODE = "egress_refused"
@@ -32,7 +34,7 @@ def narrow_hosts(hosts: list[str] | tuple[str, ...], current: Mapping[str, Any] 
 def lease(hosts: list[str] | tuple[str, ...], profile: Mapping[str, Any] | None, *, now: float | None = None) -> dict:
     minutes = (profile or {}).get("max_run_minutes") or DEFAULT_LEASE_MINUTES
     start = time.time() if now is None else now
-    return {"hosts": list(hosts), "expires_at": start + 60 * int(minutes)}
+    return {"hosts": list(hosts), "expires_at": start + min(60 * int(minutes), MAX_LEASE_SECONDS)}
 
 
 def web_hosts_env(hosts: list[str] | tuple[str, ...]) -> dict[str, str]:
