@@ -18,12 +18,13 @@ class _Ledger:
         (False, {}, "off", None),
     ],
 )
-def test_daily_spend_cap_is_on_with_fifty_dollars_unless_set_switched_off_or_not_on_postgres(
-    monkeypatch, postgres, facts_config, status, cap_usd
-):
+def test_daily_spend_cap_defaults(monkeypatch, postgres, facts_config, status, cap_usd):
     import app.instance_config as ic
     import src.repositories as repositories
+    from connectors.sharepoint import facts_pass_limits
     from connectors.sharepoint.facts_pass_limits import facts_spend_cap_state
+
+    monkeypatch.setattr(facts_pass_limits, "_spend_reading", None)
 
     monkeypatch.setattr(ic, "_instance_config", {"extraction": {"facts": facts_config}})
     monkeypatch.setattr(repositories, "llm_calls_repo", lambda: _Ledger())

@@ -57,6 +57,7 @@ from app.utils import resolve_local_parquet_glob
 from connectors.bigquery.access import BqAccess, get_bq_access
 from connectors.databricks.client import validate_workspace_host
 from connectors.jira import config as jira_config
+from connectors.sharepoint.facts_pass_limits import DEFAULT_DAILY_SPEND_CAP_USD
 from connectors.snowflake.settings import (
     SF_PRIVATE_KEY_ENV,
     SF_PRIVATE_KEY_PASSPHRASE_ENV,
@@ -10225,7 +10226,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
                 "daily_spend_cap_usd": {
                     "kind": "float",
-                    "default": 50,
+                    "default": DEFAULT_DAILY_SPEND_CAP_USD,
                     "hint": (
                         "Most fact extraction may spend in one UTC day, in US dollars, across every "
                         "connection. Only used while extraction_facts_spend_cap is on; 0 caps "
