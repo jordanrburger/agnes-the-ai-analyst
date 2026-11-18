@@ -1267,6 +1267,9 @@ description:
 - A vocabulary shown at an attribute leaves the "conventions and rules"
   block, so its values are not sent twice; a vocabulary no attribute names
   stays there.
+- A relationship type's attributes get the same lines under it. An
+  attribute the ontology marks `list: true` reads `tags (list of string, as
+  a JSON array)`, which asks the model for a JSON array.
 - The builder's dry run uses the same per-attribute line.
 - At ingest each attribute value outside its allowed values is kept and
   counted under `facts_off_vocabulary` in the run report, keyed
