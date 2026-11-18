@@ -170,34 +170,43 @@ def run_due(*, budget_seconds: float = RUN_BUDGET_SECONDS) -> dict[str, Any]:
     return {"providers": results}
 
 
-def read_one(provider: str, email: str) -> dict[str, Any]:
+def write_one(provider: str, listed: ListedUser) -> dict[str, Any]:
     from src.repositories import directory_repo
 
     source = source_for(provider)
     repo = directory_repo()
+    applied = repo.apply_listed(source, [listed])
+    finished = repo.finish_sweep(source, cursor=None, seen=None, header=False)
     tally = _tally(provider, skipped=False)
     tally["read"] = 1
-    try:
-        found = _module(provider).read_person(email)
-        if isinstance(found, ProfileGone):
-            marked = repo.mark_account_gone(source, email)
-            tally["gone"] = 1
-            tally["message"] = (
-                "The provider no longer has this person; they are marked as having left."
-                if marked
-                else "The provider no longer has this person, and there was nothing stored from it."
-            )
-            return tally
-        listed: ListedUser = found
-        applied = repo.apply_listed(source, [listed])
-        finished = repo.finish_sweep(source, cursor=None, seen=None, header=False)
-    except ListingError as error:
-        _record_error(provider, error)
-        tally.update(failed=1, blocked=1 if error.missing_scope else 0, missing_scope=error.missing_scope)
-        tally["message"] = error.detail or error.code
-        return tally
     tally["updated"] = applied["updated"]
     tally["unchanged"] = 0 if applied["updated"] or applied["unmatched"] else 1
     tally["unmatched"] = applied["unmatched"]
     _announce_departures(source, [*applied["departed"], *finished["departed"]])
+    return tally
+
+
+def read_one(provider: str, email: str) -> dict[str, Any]:
+    from src.repositories import directory_repo
+
+    tally = _tally(provider, skipped=False)
+    tally["read"] = 1
+    try:
+        found = _module(provider).read_person(email)
+    except ListingError as error:
+        permission.note_person_read_error(provider, error)
+        tally.update(failed=1, blocked=1 if error.missing_scope else 0, missing_scope=error.missing_scope)
+        tally["message"] = error.detail or error.code
+        return tally
+    if isinstance(found, ProfileGone):
+        marked = directory_repo().mark_account_gone(source_for(provider), email)
+        tally["gone"] = 1
+        tally["message"] = (
+            "The provider no longer has this person; they are marked as having left."
+            if marked
+            else "The provider no longer has this person, and there was nothing stored from it."
+        )
+        return tally
+    tally = write_one(provider, found)
+    permission.note_person_read_ok(provider)
     return tally

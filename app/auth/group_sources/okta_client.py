@@ -46,6 +46,7 @@ class OktaUser:
     id: str
     login: str
     status: str
+    raw: dict = field(default_factory=dict, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -266,7 +267,9 @@ class OktaClient:
 
     @staticmethod
     def _user(raw: dict) -> OktaUser:
-        return OktaUser(id=str(raw["id"]), login=str(raw["profile"]["login"]), status=str(raw.get("status") or ""))
+        return OktaUser(
+            id=str(raw["id"]), login=str(raw["profile"]["login"]), status=str(raw.get("status") or ""), raw=raw
+        )
 
     def find_by_login(self, login: str) -> list[OktaUser]:
         if not login or '"' in login or "\\" in login:

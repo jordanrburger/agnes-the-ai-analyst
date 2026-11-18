@@ -4,6 +4,7 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import partial
 
 from app.auth.group_sources import okta_config
 from app.auth.group_sources.apply import admin_report_from_member_groups
@@ -19,7 +20,7 @@ from app.auth.group_sources.types import (
     Unavailable,
     UserGone,
 )
-from src.directory.sync import ListedUser
+from src.directory.sync import ListedUser, ListingError, people_wanted
 
 SOURCE = "okta_sync"
 GONE_STATUSES = frozenset({"SUSPENDED", "DEPROVISIONED"})
@@ -290,8 +291,9 @@ def _fetch_from_groups(cfg: OktaConfig, signing_key: str, user_id: str, email: s
     from src.repositories import group_sync_state_repo
     from src.repositories.group_sync_state_pg import BindingConflictError
 
+    wanted = people_wanted("okta")
     try:
-        rows = _group_data(cfg, _client(cfg, signing_key))
+        rows = _group_data(cfg, _client(cfg, signing_key), people=wanted)
     except OktaUnavailable as exc:
         return Unavailable(exc.code)
     repo = group_sync_state_repo()
@@ -322,7 +324,25 @@ def _fetch_from_groups(cfg: OktaConfig, signing_key: str, user_id: str, email: s
                 groups.append(ExternalGroup(key=key, label=data.name or gid))
         elif key in held:
             groups.append(ExternalGroup(key=key, label=held[key] or data.name or gid))
-    return Groups(tuple(groups))
+    return Groups(tuple(groups), person=_group_person(rows, okta_id) if wanted else None)
+
+
+def _group_person(rows: list[tuple[str, _GroupData]], okta_id: str | None) -> ListedUser | None:
+    for _, data in rows:
+        if okta_id is not None and data.loaded and data.people is not None and okta_id in data.ids:
+            return data.people.get(okta_id)
+    return None
+
+
+def _user_groups(groups: tuple[ExternalGroup, ...], raw: dict | None) -> Groups:
+    from app.auth.group_sources import okta_people
+
+    if raw is None:
+        return Groups(groups)
+    try:
+        return Groups(groups, person=okta_people.listed_from(raw))
+    except (KeyError, TypeError):
+        return Groups(groups, person_error=ListingError("bad_response"))
 
 
 def fetch(user_id: str, email: str) -> FetchResult:
@@ -372,19 +392,29 @@ def fetch(user_id: str, email: str) -> FetchResult:
             return UserGone() if client.can_see_users() else Unavailable("role_missing")
     except OktaUnavailable as exc:
         return Unavailable(exc.code)
-    return Groups(
-        tuple(ExternalGroup(key=f"okta:{g.id}", label=g.name) for g in groups if _mirrored(cfg, g.name, g.type))
+    return _user_groups(
+        tuple(ExternalGroup(key=f"okta:{g.id}", label=g.name) for g in groups if _mirrored(cfg, g.name, g.type)),
+        okta_user.raw if people_wanted("okta") else None,
     )
 
 
 def _apply(user_id: str, email: str) -> str:
+    from app.auth.directory_sync import person
     from app.auth.group_sources.apply import apply_fetch
     from src.repositories import group_sync_state_repo
 
     cfg = okta_config.load()
     started = group_sync_state_repo().db_now()
     admin_key = f"okta:{cfg.admin_group}" if cfg.admin_group else None
-    return apply_fetch(SOURCE, ADDED_BY, user_id, fetch(user_id, email), started, admin_key=admin_key)
+    result = fetch(user_id, email)
+    outcome = apply_fetch(SOURCE, ADDED_BY, user_id, result, started, admin_key=admin_key)
+    if (
+        outcome == "applied"
+        and isinstance(result, Groups)
+        and (result.person is not None or result.person_error is not None)
+    ):
+        person.hand_over("okta", partial(person.known, result), proves_permission=not cfg.group_centric)
+    return outcome
 
 
 def _synced_names(user_id: str) -> set[str]:

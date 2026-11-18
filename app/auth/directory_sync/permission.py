@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 
-from src.directory.sync import LABELS, source_for
+from src.directory.sync import LABELS, ListingError, source_for
 
 logger = logging.getLogger(__name__)
 
@@ -49,3 +49,16 @@ def note_person_error(provider: str, code: str | None, detail: str | None = None
             logger.warning("%s: reading one person failed: %s", LABELS[provider], code)
     except Exception:
         logger.debug("recording the %s person error failed", provider, exc_info=True)
+
+
+def note_person_read_error(provider: str, error: ListingError) -> None:
+    if error.missing_scope:
+        note_missing_permission(provider, error.missing_scope)
+    else:
+        note_person_error(provider, error.code, error.detail)
+
+
+def note_person_read_ok(provider: str, *, proves_permission: bool = True) -> None:
+    note_person_error(provider, None)
+    if proves_permission:
+        note_missing_permission(provider, None)

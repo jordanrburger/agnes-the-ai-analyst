@@ -87,11 +87,13 @@ def _fake_okta(public_jwk: dict) -> FakeOkta:
 def one_sync(tmp_path, monkeypatch, pg_engine):
     monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
     from app.auth import group_resync
+    from app.auth.directory_sync import person
     from app.auth.group_sources import google_people, okta, okta_config, okta_keys
     from app.auth.group_sources.okta_client import OktaClient
     from src.repositories import google_group_sync_state_repo, system_secrets_repo, users_repo
 
     group_resync._reset_for_tests()
+    person._reset_for_tests()
     build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
     _settings(tmp_path)
     pem = okta_keys.generate_signing_key()
@@ -101,6 +103,7 @@ def one_sync(tmp_path, monkeypatch, pg_engine):
     users_repo().create(id=alice["id"], email=alice["email"], name="Alice")
     google_group_sync_state_repo().mark_google_sign_in(alice["id"])
     yield SimpleNamespace(engine=pg_engine, tmp_path=tmp_path, okta=fake)
+    person._reset_for_tests()
     okta.set_client_factory(None)
     google_people.reset_clients()
     group_resync._reset_for_tests()
@@ -126,6 +129,38 @@ def _sync_emails(source: str) -> set[str]:
     with get_engine().connect() as conn:
         rows = conn.execute(sa.text("SELECT email FROM directory_sync_rows WHERE source = :s"), {"s": source}).all()
     return {row[0] for row in rows}
+
+
+def _visible(email: str) -> dict:
+    from src.db_pg import get_engine
+
+    query = sa.text("SELECT * FROM user_org_attributes WHERE email = :e")
+    with get_engine().connect() as conn:
+        row = conn.execute(query, {"e": email}).mappings().first()
+    assert row is not None
+    return dict(row)
+
+
+def _groups(user_id: str, source: str) -> set[str]:
+    from src.repositories import user_group_members_repo
+
+    return {
+        row["name"]
+        for row in user_group_members_repo().list_groups_with_meta_for_user(user_id)
+        if row.get("source") == source
+    }
+
+
+def _okta_calls_of_one_first_refresh(world) -> list[str]:
+    from app.auth.group_sources import okta
+    from src.repositories import group_sync_state_repo
+
+    group_sync_state_repo().unlink(alice["id"], "okta_sync")
+    okta.reset_clients()
+    world.okta.calls.clear()
+    world.okta.token_scopes.clear()
+    assert _refresh(alice, "okta_sync") == "applied"
+    return list(world.okta.calls)
 
 
 def _audit_actions(engine) -> dict[str, int]:
@@ -338,3 +373,72 @@ def test_keyless_google_is_not_configured_without_credentials_or_with_a_custom_a
         "not_configured",
     )
     assert "service-account key" in second["message"]
+
+
+def test_an_okta_refresh_writes_the_profile_with_no_extra_request(one_sync):
+    from app.auth.directory_sync import person
+    from src.repositories import directory_repo
+
+    one_sync.okta.users["00u1"]["profile"].update(title="Analyst", department="Finance")
+    _settings(one_sync.tmp_path, sync=False)
+    calls_off = _okta_calls_of_one_first_refresh(one_sync)
+    _settings(one_sync.tmp_path, sync=True)
+    calls_on = _okta_calls_of_one_first_refresh(one_sync)
+    assert calls_on == calls_off
+    assert all(scopes == {"okta.users.read"} for scopes in one_sync.okta.token_scopes.values())
+    assert person.flush()
+    assert (_visible("alice@example.com")["title"], _visible("alice@example.com")["unit"]) == ("Analyst", "Finance")
+    assert directory_repo().sync_header("sync:okta")["last_sweep_at"] is None
+
+
+def test_an_okta_user_gone_or_suspended_writes_nothing_to_the_directory(one_sync):
+    from app.auth.directory_sync import person
+
+    one_sync.okta.users["00u1"]["status"] = "SUSPENDED"
+    assert _refresh(alice, "okta_sync") == "user_gone"
+    assert person.flush() and _sync_emails("sync:okta") == set()
+    one_sync.okta.users["00u1"]["status"] = "ACTIVE"
+    assert _refresh(alice, "okta_sync") == "applied"
+    assert person.flush() and _sync_emails("sync:okta") == {"alice@example.com"}
+
+
+def test_okta_group_mode_profile_comes_from_the_group_read_and_never_clears_a_missing_users_read(one_sync):
+    from app.auth.directory_sync import permission, person
+    from src.repositories import directory_repo
+
+    _settings(one_sync.tmp_path, okta_mode="group")
+    permission.note_missing_permission("okta", "okta.users.read")
+    assert _refresh(alice, "okta_sync") == "applied" and person.flush()
+    assert "alice@example.com" in _sync_emails("sync:okta")
+    assert directory_repo().sync_header("sync:okta")["missing_scope"] == "okta.users.read"
+
+
+def test_group_mode_cache_read_before_sync_was_on_is_read_again_for_profiles(one_sync):
+    from app.auth.directory_sync import person
+
+    _settings(one_sync.tmp_path, okta_mode="group", sync=False)
+    _refresh(alice, "okta_sync")
+    _settings(one_sync.tmp_path, okta_mode="group", sync=True)
+    assert _refresh(alice, "okta_sync") == "applied" and person.flush()
+    assert "alice@example.com" in _sync_emails("sync:okta")
+
+
+def test_a_profile_handed_over_after_sync_was_turned_off_writes_nothing(one_sync):
+    from app.auth.directory_sync import person
+    from src.directory.sync import ListedUser
+
+    def read():
+        _settings(one_sync.tmp_path, sync=False)
+        return ListedUser(external_id="00u9", email="late@example.com")
+
+    assert person.hand_over("okta", read) and person.flush()
+    assert "late@example.com" not in _sync_emails("sync:okta")
+
+
+def test_a_full_queue_drops_the_profile_and_never_holds_up_groups(one_sync, monkeypatch):
+    from app.auth.directory_sync import person
+
+    monkeypatch.setattr(person, "MAX_PENDING", 0)
+    assert _refresh(alice, "okta_sync") == "applied"
+    assert "okta:00g1" in _groups(alice["id"], "okta_sync")
+    assert person.flush() and _sync_emails("sync:okta") == set()

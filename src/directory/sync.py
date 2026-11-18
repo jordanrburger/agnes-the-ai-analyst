@@ -125,6 +125,13 @@ def directory_sync_enabled() -> bool:
     return people_enabled() and get_value("directory", "sync", "enabled", default=False) is True
 
 
+def people_wanted(provider: str) -> bool:
+    if not directory_sync_enabled():
+        return False
+    settings = source_settings(provider)
+    return not (settings.base_url or settings.login_url or settings.base_url_invalid)
+
+
 def departure_grace_days() -> int:
     from app.instance_config import get_value
 
