@@ -29,7 +29,7 @@ class _Op:
         self.created.append((name, table_name, tuple(columns)))
 
 
-_COLUMN = {"0382_usage_events_file_idx": "session_file", "0578_usage_events_time_idx": "occurred_at"}
+_COLUMN = {"0382_usage_events_file_idx": "session_file", "0579_usage_events_time_idx": "occurred_at"}
 
 
 @pytest.fixture(params=sorted(_COLUMN))
