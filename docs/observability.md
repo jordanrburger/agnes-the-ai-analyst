@@ -1665,7 +1665,7 @@ are counted under `OTHER __overflow__` so no request is lost from the totals):
 | `loop_thread_cpu_ms` | CPU of the event-loop thread alone |
 | `background_thread_cpu_ms` | CPU of threads working for no request: jobs, background loops, work that outlived its request |
 | `pool_acquires` | connections taken from the app-state pool |
-| `pool_waits`, `pool_wait_ms_sum`, `pool_wait_ms_max` | acquisitions that took 1 ms or longer (timed-out attempts included), and the time from asking to holding a connection, which includes opening a new one when the pool grows |
+| `pool_waits`, `pool_wait_ms_sum`, `pool_wait_ms_max` | attempts, successful or timed out, that waited 1 ms or longer, and the time from asking to holding a connection, which includes opening a new one when the pool grows; a wait that began before the switch was turned on counts only from then |
 | `pool_timeouts` | acquisitions that gave up |
 | `pool_in_use_max`, `pool_capacity` | most connections checked out at once, against pool size plus overflow (`-1` when the overflow is unlimited, `0` when the minute has no acquisition or timeout) |
 

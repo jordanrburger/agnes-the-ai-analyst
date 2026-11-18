@@ -75,6 +75,7 @@ _controller: asyncio.Task[None] | None = None
 _controller_lock = threading.Lock()
 _flush_lock = threading.Lock()
 _generation = 0
+_active_since = 0.0
 
 
 def active() -> bool:
@@ -237,31 +238,30 @@ def _combined_capacity(held: int, seen: int) -> int:
     return max(held, seen)
 
 
-def pool_acquired(waited_seconds: float, in_use: int, capacity: int) -> None:
-    if not _active:
-        return
+def _record_pool(asked_at: float, in_use: int, capacity: int, timed_out: bool) -> None:
+    waited = time.monotonic() - max(asked_at, _active_since)
     with _lock:
         cell = _worker_cell(_minute(time.time()))
-        cell.pool_acquires += 1
-        cell.pool_wait_s_sum += waited_seconds
-        cell.pool_wait_s_max = max(cell.pool_wait_s_max, waited_seconds)
-        if waited_seconds >= POOL_WAIT_THRESHOLD_SECONDS:
+        if timed_out:
+            cell.pool_timeouts += 1
+        else:
+            cell.pool_acquires += 1
+        cell.pool_wait_s_sum += waited
+        cell.pool_wait_s_max = max(cell.pool_wait_s_max, waited)
+        if waited >= POOL_WAIT_THRESHOLD_SECONDS:
             cell.pool_waits += 1
         cell.pool_in_use_max = max(cell.pool_in_use_max, in_use)
         cell.pool_capacity = _combined_capacity(cell.pool_capacity, capacity)
 
 
-def pool_timed_out(waited_seconds: float, in_use: int, capacity: int) -> None:
-    if not _active:
-        return
-    with _lock:
-        cell = _worker_cell(_minute(time.time()))
-        cell.pool_timeouts += 1
-        cell.pool_waits += 1
-        cell.pool_wait_s_sum += waited_seconds
-        cell.pool_wait_s_max = max(cell.pool_wait_s_max, waited_seconds)
-        cell.pool_in_use_max = max(cell.pool_in_use_max, in_use)
-        cell.pool_capacity = _combined_capacity(cell.pool_capacity, capacity)
+def pool_acquired(asked_at: float, in_use: int, capacity: int) -> None:
+    if _active:
+        _record_pool(asked_at, in_use, capacity, timed_out=False)
+
+
+def pool_timed_out(asked_at: float, in_use: int, capacity: int) -> None:
+    if _active:
+        _record_pool(asked_at, in_use, capacity, timed_out=True)
 
 
 def _sample(lag: float | None, process_cpu: float, loop_thread_cpu: float) -> None:
@@ -409,8 +409,9 @@ def _wanted() -> bool:
 
 
 def _activate() -> None:
-    global _active
+    global _active, _active_since
     _install()
+    _active_since = time.monotonic()
     _active = True
 
 

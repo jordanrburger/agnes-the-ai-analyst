@@ -398,13 +398,13 @@ class LoopReservedQueuePool(sa.pool.QueuePool):
             holds.end(hold)
             holds.report_exhaustion(capacity=self.size() + max(self._max_overflow, 0))
             if worker_load.active():
-                worker_load.pool_timed_out(time.monotonic() - hold.since, self.checkedout(), self._load_capacity())
+                worker_load.pool_timed_out(hold.since, self.checkedout(), self._load_capacity())
             raise
         except BaseException:
             holds.end(hold)
             raise
         if worker_load.active():
-            worker_load.pool_acquired(time.monotonic() - hold.since, self.checkedout(), self._load_capacity())
+            worker_load.pool_acquired(hold.since, self.checkedout(), self._load_capacity())
         record_info = connection.record_info
         if record_info is None:
             holds.end(hold)
