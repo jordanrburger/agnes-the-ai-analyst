@@ -18,20 +18,17 @@ once in your browser, and you're done.
 
 ## Where the setup guides live
 
-Open [Home](/home#connect) and go to **Set up your tools**.
-The **Connect your AI tool** tab has everything you need:
-
-1. **Copy your connector URL.** It looks like
-   `{{ server_url }}/api/mcp/http`.
-2. **Configure your AI tool.** Pick your tool's tab for step-by-step
-   instructions. Guides are available for Claude Code, Cursor,
-   VS Code (Copilot), Claude Desktop, Claude.ai and ChatGPT.
+Open [Use {{ brand }} in your AI tool](/connect).
+Pick your tool at the top (Claude, Claude Code, other tools or Terminal) and
+follow its three steps. The connector URL is
+`{{ server_url }}/api/mcp/http`, and every guide shows it ready to copy.
 
 Every guide ends the same way. Ask your assistant:
 
-> What tables are available in {{ brand }}?
+> Using {{ brand }}, what can you see for me?
 
-If you get a list back, the connection works.
+If {{ brand }} answers with the data and documents you can reach, the
+connection works.
 
 ### What the setup looks like, per tool
 
@@ -45,7 +42,7 @@ If you get a list back, the connection works.
 | ChatGPT | Add a remote MCP server in the connector settings | Browser sign-in and consent |
 
 These steps happen inside the other tool, so its menus may move between
-versions. The guide on [Home](/home#connect) always has the
+versions. The guide on [Use {{ brand }} in your AI tool](/connect) always has the
 current wording.
 
 **Claude.ai and Claude Desktop on Team or Enterprise plans:** only a workspace
@@ -71,7 +68,7 @@ ready-to-paste config for Claude Code, Cursor and VS Code (Copilot):
   the old one stops working until you paste the new config.
 
 You can also reach this page from the **Client can't complete the browser
-sign-in?** link under the tool guides on [Home](/home#connect).
+sign-in?** link under the tool guides on [Use {{ brand }} in your AI tool](/connect).
 
 ## What your assistant can do once connected
 
