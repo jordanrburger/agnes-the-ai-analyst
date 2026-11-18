@@ -523,8 +523,8 @@ auth:
 #       url: ""               # HTTPS; the host must be on the LLM egress allowlist
 #       timeout_s: 120
 #       retries: 5            # on 429, 5xx and network errors, with backoff
-#     actions:                # what a category rated yes does; setting it replaces this list;
-#       mnpi: restrict        # restrict | erase | record (stored only); an unlisted category restricts
+#     actions:                # what a category rated yes does; overrides these defaults
+#       mnpi: restrict        # restrict | erase | record (stored only) | off (ignored); unlisted -> restrict
 #       personal: erase
 #       pii_high: erase
 #     erase_hold_days: 7      # days after the session ends before erased content is removed

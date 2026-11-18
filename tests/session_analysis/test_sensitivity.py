@@ -28,15 +28,20 @@ def test_sensitivity_config_merges_shipped_defaults_and_reads_retired_keys(monke
     assert (config.seal_chars, config.error_after_attempts) == (8000, 24)
 
 
-def test_sensitivity_actions_replace_the_shipped_defaults(monkeypatch):
-    config = _config(
-        monkeypatch,
-        {
-            ("session_analysis", "sensitivity", "actions"): {"a": "restrict", "b": "bogus"},
-            ("session_analysis", "sensitivity", "categories"): {"mnpi": {"action": "not_saved"}},
-        },
-    )
-    assert dict(config.actions) == {"a": "restrict"}
+def test_configured_actions_merge_over_defaults(monkeypatch):
+    config = _config(monkeypatch, {("session_analysis", "sensitivity", "actions"): {"personal": "restrict"}})
+    assert dict(config.actions) == {"mnpi": "restrict", "personal": "restrict", "pii_high": "erase"}
+
+
+def test_off_removes_a_default_category(monkeypatch):
+    from src.session_sensitivity.contract import CategoryResult
+    from src.session_sensitivity.policy import NORMAL, decide, missing_required
+
+    config = _config(monkeypatch, {("session_analysis", "sensitivity", "actions"): {"mnpi": "off"}})
+    no = CategoryResult(score=1.0, decision="no")
+    categories = {"mnpi": CategoryResult(score=99.0, decision="yes"), "personal": no, "pii_high": no}
+    assert missing_required({"personal": no, "pii_high": no}, config.actions) is False
+    assert decide(categories, config.actions) == NORMAL
 
 
 def test_purge_one_erases_only_the_owners_uploaded_files(monkeypatch):
