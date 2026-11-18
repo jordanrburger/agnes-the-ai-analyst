@@ -132,19 +132,19 @@ def run_support_sync(payload: dict) -> dict[str, Any] | Deferred:
         return {"skipped": "requires_postgres_backend"}
     from app.services.support_sender import RETRY_SOON_DEFER_SECONDS, collecting_retries, enqueue_retry
 
+    retry = payload.get("retry")
     with repo.exclusive_sync_run() as acquired:
-        if acquired:
-            with collecting_retries() as wanted:
-                summary = _drain(repo)
-            if not wanted:
-                return summary
-            if payload.get("retry"):
-                return Deferred(run_after=min(wanted))
+        if not acquired:
+            if retry:
+                return Deferred(run_after=datetime.now(UTC) + timedelta(seconds=RETRY_SOON_DEFER_SECONDS))
+            return {"skipped": "another_run"}
+        with collecting_retries() as wanted:
+            summary = _drain(repo)
+        if wanted and retry:
+            return Deferred(run_after=min(wanted))
+        if wanted:
             enqueue_retry(min(wanted))
-            return summary
-    if payload.get("retry"):
-        return Deferred(run_after=datetime.now(UTC) + timedelta(seconds=RETRY_SOON_DEFER_SECONDS))
-    return {"skipped": "another_run"}
+        return summary
 
 
 def _drain(repo: Any) -> dict[str, Any]:
