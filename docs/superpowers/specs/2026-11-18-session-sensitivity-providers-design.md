@@ -84,7 +84,7 @@ One call per rating round. Request:
   "content_id": "<opaque id>",
   "source": "claude_code | codex | telemetry | web_chat | slack | telegram | agent_run",
   "events": [
-    {"position": 0, "role": "user|assistant|tool_call|tool_result|summary", "text": "<full text>", "at": "<iso time>"}
+    {"position": 0, "role": "user|assistant|thinking|tool_call|tool_result|summary", "text": "<full text>", "at": "<iso time>"}
   ],
   "raw_lines": ["<original JSONL line>", "..."],
   "previous": {"chunks": [{"index": 0, "sha256": "<hex>", "chars": 7990, "details": {}}]}

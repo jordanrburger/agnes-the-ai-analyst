@@ -96,7 +96,14 @@ def test_a_rewritten_event_inside_the_checked_part_hides_it_and_everything_after
     world["events"] = [events[0], SessionEvent("b", "user", "b2", None, "sha-changed"), *events[2:]]
     vis = visibility.visibility({"id": "admin"}, "analyst", "s1")
     assert (vis.kind, vis.through_key) == ("partial", "a")
+    current = {event.key: event for event in world["events"]}
     turns = [{"k": key} for key in "abcde"]
-    assert visibility.cut_turns(turns, vis, lambda turn: [turn["k"]]) == turns[:1]
+    assert visibility.cut_turns(turns, vis, lambda turn: [(turn["k"], current[turn["k"]].sha256)]) == turns[:1]
     world["events"] = [SessionEvent("a", "user", "a2", None, "sha-changed"), *events[1:]]
     assert _kind("admin") == "none"
+
+
+def test_a_session_without_an_id_is_shown_only_to_its_owner(world):
+    world["reaches"] = True
+    assert visibility.visibility({"id": "admin"}, "analyst", None, owner_id="owner").kind == "none"
+    assert visibility.visibility({"id": "owner"}, "analyst", None, owner_id="owner").kind == "full"

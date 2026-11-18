@@ -9,8 +9,8 @@ from src.repositories import RequiresPostgresBackend, session_classification_rep
 from src.session_sensitivity.events import (
     SessionEvent,
     checked_prefix,
-    file_turn_keys,
     has_store_session,
+    served_events,
     session_events,
 )
 
@@ -24,8 +24,7 @@ class Visibility:
     kind: Literal["none", "partial", "full"]
     through_key: str | None = None
     reason: str = "ok"
-    visible: frozenset[str] = frozenset()
-    known: frozenset[str] = frozenset()
+    checked: frozenset[tuple[str, str]] = frozenset()
     store_backed: bool = False
 
 
@@ -97,24 +96,28 @@ def _read_held(actor: Any, source: str, thread_id: str, reason: str, via: str | 
     return Visibility("full", None, reason)
 
 
+def _known_fully_checked(row: Mapping[str, Any]) -> bool:
+    return row.get("content_seen_at") is not None and row.get("status") == "ok" and bool(row.get("checked"))
+
+
 def _normal(thread_id: str, owner: str | None, row: Mapping[str, Any], verify: bool) -> Visibility:
     if not verify:
         checked = row.get("checked") if isinstance(row.get("checked"), list) else []
         if not checked:
             return Visibility("none", None, "unchecked_tail")
+        if _known_fully_checked(row):
+            return FULL
         return Visibility("partial", str(checked[-1][0]), "unchecked_tail")
     events, _ = session_events(thread_id, owner)
     matched = checked_prefix(events, row.get("checked"))
     if not events or not matched:
         return Visibility("none", None, "unchecked_tail")
-    if matched == len(events):
-        return FULL
+    full = matched == len(events)
     return Visibility(
-        "partial",
+        "full" if full else "partial",
         events[matched - 1].key,
-        "unchecked_tail",
-        frozenset(event.key for event in events[:matched]),
-        frozenset(event.key for event in events),
+        "ok" if full else "unchecked_tail",
+        frozenset((event.key, event.sha256) for event in events[:matched]),
         has_store_session(thread_id, owner),
     )
 
@@ -162,7 +165,7 @@ def visibility(
     if config is None:
         return FULL
     if not thread_id:
-        if source != ANALYST or actor_reaches_restricted(actor):
+        if source != ANALYST or (owner_id and str(owner_id) == str(actor.get("id") or "")):
             return FULL
         return Visibility("none", None, "pending")
     return _decide(actor, source, thread_id, _row(source, thread_id), owner_id, config, via, True)
@@ -200,48 +203,46 @@ def listing_visibilities(
     }
 
 
-def cut_turns(turns: list[dict], vis: Visibility, keys_of: Callable[[dict], list[str]]) -> list[dict]:
-    if vis.kind == "full":
-        return list(turns)
-    if vis.kind == "none" or not vis.visible:
+def cut_turns(turns: list[dict], vis: Visibility, keys_of: Callable[[dict], Sequence[tuple[str, str]]]) -> list[dict]:
+    if vis.kind == "none":
         return []
+    if not vis.checked:
+        return list(turns)
     out: list[dict] = []
-    anchored = False
     for turn in turns:
-        keys = [key for key in keys_of(turn) if key in vis.known]
-        if any(key not in vis.visible for key in keys):
+        if any(pair not in vis.checked for pair in keys_of(turn)):
             break
         out.append(turn)
-        anchored = anchored or bool(keys)
-        if vis.through_key in keys:
-            break
-    return out if anchored else []
-
-
-def turn_keys(turns: Sequence[Any], *, store_backed: bool) -> Callable[[dict], list[str]]:
-    if not store_backed:
-        return file_turn_keys
-    from src.session_telemetry.transcript import events_from_transcript
-
-    _, _, events = events_from_transcript(list(turns))
-    by_seq: dict[int, list[str]] = {}
-    for event in events:
-        by_seq.setdefault(event.seq, []).append(event.event_key)
-    by_turn = {id(turn): by_seq.get(index, []) for index, turn in enumerate(turns)}
-    return lambda turn: by_turn.get(id(turn), [])
+    return out
 
 
 def visible_turns(
-    actor: dict, turns: list[dict], *, owner_id: str | None = None, via: str | None = None
+    actor: dict, turns: list[dict], *, owner_id: str | None = None, via: str | None = None, name: str = ""
 ) -> tuple[Visibility, list[dict]]:
     if not sensitivity_on():
         return FULL, turns
     from services.session_pipeline.lib import thread_id_of
 
     vis = visibility(actor, ANALYST, thread_id_of(turns), owner_id=owner_id, via=via)
-    if vis.kind != "partial":
-        return vis, turns if vis.kind == "full" else []
-    return vis, cut_turns(turns, vis, turn_keys(turns, store_backed=vis.store_backed))
+    if vis.kind == "none":
+        return vis, []
+    if not vis.checked:
+        return vis, turns
+    served = served_events(turns, store_backed=vis.store_backed, name=name)
+    hidden = Visibility("none", None, "unchecked_tail")
+    if not served:
+        return hidden, []
+    by_turn: dict[int, list[tuple[str, str]]] = {}
+    for index, event in served:
+        by_turn.setdefault(index, []).append((event.key, event.sha256))
+    ids = {id(turn): index for index, turn in enumerate(turns)}
+    shown = cut_turns(turns, vis, lambda turn: by_turn.get(ids[id(turn)], []))
+    shown_events = [event for index, event in served if index < len(shown)]
+    if not shown_events:
+        return hidden, []
+    kind = "full" if len(shown) == len(turns) else "partial"
+    reason = "ok" if kind == "full" else "unchecked_tail"
+    return Visibility(kind, shown_events[-1].key, reason, vis.checked, vis.store_backed), shown
 
 
 __all__ = [
@@ -256,7 +257,6 @@ __all__ = [
     "listing_visibilities",
     "sensitivity_label",
     "sensitivity_on",
-    "turn_keys",
     "visibility",
     "visible_through_key",
     "visible_turns",

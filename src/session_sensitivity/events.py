@@ -3,10 +3,11 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 STORE_CLIENTS = ("claude_code", "codex")
 SUMMARY_PREFIX = "This session is being continued"
@@ -21,7 +22,13 @@ _INJECTED = re.compile(
     r"<(system-reminder|user-prompt-submit-hook|local-command-caveat)>.*?</\1>",
     re.DOTALL,
 )
-_KIND_ROLE = {"prompt": "user", "response": "assistant", "tool_call": "tool_call", "tool_result": "tool_result"}
+_KIND_ROLE = {
+    "prompt": "user",
+    "response": "assistant",
+    "thinking": "thinking",
+    "tool_call": "tool_call",
+    "tool_result": "tool_result",
+}
 
 
 @dataclass(frozen=True)
@@ -84,34 +91,22 @@ def checked_prefix(events: Sequence[SessionEvent], stored: object) -> int:
     return matched
 
 
-def file_turn_keys(record: object) -> list[str]:
-    if not isinstance(record, dict) or record.get("isSidechain") or record.get("type") not in ("user", "assistant"):
-        return []
-    uuid = record.get("uuid")
-    message = record.get("message")
-    content = message.get("content") if isinstance(message, dict) else record.get("content")
-    blocks = [content] if isinstance(content, str) else content
-    if not uuid or not isinstance(blocks, list):
-        return []
-    return [f"f:{uuid}:{position}" for position in range(len(blocks))]
+def _row_event(row: Mapping[str, Any]) -> SessionEvent | None:
+    role = _KIND_ROLE.get(row["kind"])
+    if role is None:
+        return None
+    if role == "tool_call":
+        text = _tool_call_text(row.get("tool_name"), row.get("content"), row.get("attrs") or {})
+    else:
+        text = row.get("content") or ""
+    return _event(row["event_key"], role, text, row.get("occurred_at"))
 
 
 def _store_events(session: dict) -> list[SessionEvent]:
     from src.repositories import client_sessions_repo
 
-    out: list[SessionEvent] = []
-    for row in client_sessions_repo().events(session["id"]):
-        role = _KIND_ROLE.get(row["kind"])
-        if role is None:
-            continue
-        if role == "tool_call":
-            text = _tool_call_text(row.get("tool_name"), row.get("content"), row.get("attrs") or {})
-        else:
-            text = row.get("content") or ""
-        event = _event(row["event_key"], role, text, row.get("occurred_at"))
-        if event is not None:
-            out.append(event)
-    return out
+    events = (_row_event(row) for row in client_sessions_repo().events(session["id"]))
+    return [event for event in events if event is not None]
 
 
 def _uploaded_files(thread_id: str, user_id: str | None) -> list[Path]:
@@ -161,43 +156,65 @@ def _result_text(content: object) -> str:
     return ""
 
 
+def _block_event(key: str, kind: str, block: dict, at: datetime | None) -> SessionEvent | None:
+    block_type = block.get("type")
+    if block_type == "text" and isinstance(block.get("text"), str):
+        return _event(key, kind, block["text"], at)
+    if block_type == "thinking" and isinstance(block.get("thinking"), str):
+        return _event(key, "thinking", block["thinking"], at)
+    if block_type == "tool_use":
+        raw = json.dumps(block.get("input"), ensure_ascii=False) if block.get("input") is not None else ""
+        return _event(key, "tool_call", f"{block.get('name') or 'tool'} {raw}".strip(), at)
+    if block_type == "tool_result":
+        return _event(key, "tool_result", _result_text(block.get("content")), at)
+    return None
+
+
+def _record_events(records: Sequence[Any], name: str) -> list[tuple[int, SessionEvent]]:
+    out: list[tuple[int, SessionEvent]] = []
+    for index, record in enumerate(records):
+        if not isinstance(record, dict):
+            continue
+        kind = record.get("type")
+        if kind not in ("user", "assistant"):
+            continue
+        message = record.get("message")
+        content = message.get("content") if isinstance(message, dict) else record.get("content")
+        blocks = [{"type": "text", "text": content}] if isinstance(content, str) else content
+        if not isinstance(blocks, list):
+            continue
+        at = _parse_time(record.get("timestamp"))
+        uuid = str(record.get("uuid") or f"{name}-{index}")
+        for position, block in enumerate(blocks):
+            if isinstance(block, str):
+                block = {"type": "text", "text": block}
+            if not isinstance(block, dict):
+                continue
+            event = _block_event(f"f:{uuid}:{position}", kind, block, at)
+            if event is not None:
+                out.append((index, event))
+    return out
+
+
 def _file_events(paths: list[Path]) -> list[SessionEvent]:
     from services.session_pipeline.lib import parse_jsonl
 
-    out: list[SessionEvent] = []
-    for path in paths:
-        for index, record in enumerate(parse_jsonl(path)):
-            if not isinstance(record, dict) or record.get("isSidechain"):
-                continue
-            kind = record.get("type")
-            if kind not in ("user", "assistant"):
-                continue
-            message = record.get("message")
-            content = message.get("content") if isinstance(message, dict) else record.get("content")
-            blocks = [{"type": "text", "text": content}] if isinstance(content, str) else content
-            if not isinstance(blocks, list):
-                continue
-            at = _parse_time(record.get("timestamp"))
-            uuid = str(record.get("uuid") or f"{path.name}-{index}")
-            for position, block in enumerate(blocks):
-                if isinstance(block, str):
-                    block = {"type": "text", "text": block}
-                if not isinstance(block, dict):
-                    continue
-                block_type = block.get("type")
-                if block_type == "text" and isinstance(block.get("text"), str):
-                    event = _event(f"f:{uuid}:{position}", kind, block["text"], at)
-                elif block_type == "tool_use":
-                    raw = json.dumps(block.get("input"), ensure_ascii=False) if block.get("input") is not None else ""
-                    event = _event(
-                        f"f:{uuid}:{position}", "tool_call", f"{block.get('name') or 'tool'} {raw}".strip(), at
-                    )
-                elif block_type == "tool_result":
-                    event = _event(f"f:{uuid}:{position}", "tool_result", _result_text(block.get("content")), at)
-                else:
-                    continue
-                if event is not None:
-                    out.append(event)
+    return [event for path in paths for _, event in _record_events(parse_jsonl(path), path.name)]
+
+
+def served_events(turns: Sequence[Any], *, store_backed: bool, name: str = "") -> list[tuple[int, SessionEvent]] | None:
+    if not store_backed:
+        return _record_events(turns, name)
+    from src.session_telemetry.transcript import events_from_transcript
+
+    client, _, rows = events_from_transcript(list(turns))
+    if client != "claude_code":
+        return None
+    out = []
+    for row in rows:
+        event = _row_event(row.__dict__)
+        if event is not None:
+            out.append((row.seq, event))
     return out
 
 

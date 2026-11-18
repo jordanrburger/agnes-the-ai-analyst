@@ -260,7 +260,7 @@ admin_app.add_typer(
 admin_app.add_typer(
     admin_sensitivity_key_app,
     name="sensitivity-key",
-    help="Manage the session sensitivity HTTP provider's token, kept in the server's vault.",
+    help="Manage the session sensitivity provider's token, kept in the server's vault.",
     rich_help_panel=_SECTION_AI,
 )
 admin_app.add_typer(

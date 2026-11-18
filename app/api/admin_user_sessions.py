@@ -282,21 +282,36 @@ def _withheld_names(names: list[str]) -> set[str]:
     return {name for chat_id, name in by_chat.items() if chat_id in touched}
 
 
-def _visible_bytes(data: bytes, actor: dict, owner_id: str) -> tuple[str, bytes, str | None]:
+def _visible_bytes(data: bytes, actor: dict, owner_id: str, name: str) -> tuple[str, bytes, str | None, str]:
     import json
 
     from app.auth.session_sensitivity import sensitivity_on, visible_turns
     from services.session_pipeline.lib import parse_jsonl_text
 
     if not sensitivity_on():
-        return "full", data, None
+        return "full", data, None, "ok"
     vis, turns = visible_turns(
-        actor, parse_jsonl_text(data.decode("utf-8", "replace")), owner_id=owner_id, via="admin_user_sessions"
+        actor,
+        parse_jsonl_text(data.decode("utf-8", "replace")),
+        owner_id=owner_id,
+        via="admin_user_sessions",
+        name=name,
     )
     if vis.kind != "partial":
-        return vis.kind, data if vis.kind == "full" else b"", None
+        return vis.kind, data if vis.kind == "full" else b"", None, vis.reason
     payload = "".join(json.dumps(t, ensure_ascii=False) + "\n" for t in turns).encode("utf-8")
-    return "partial", payload, vis.through_key
+    return "partial", payload, vis.through_key, vis.reason
+
+
+_PENDING_DETAIL = {
+    "code": "transcript_pending",
+    "message": "Session analysis has not checked this session for sensitive content yet, so its messages are not "
+    "shown.",
+}
+_RESTRICTED_DETAIL = {
+    "code": "transcript_restricted",
+    "message": "Session analysis marked this session as sensitive, so only a super admin can read its messages.",
+}
 
 
 @router.get("/users/{user_id}/sessions/download-all")
@@ -350,7 +365,7 @@ def download_all_sessions(
                         p.resolve(),
                     )
                     continue
-                kind, data, _ = _visible_bytes(p.read_bytes(), user, user_id)
+                kind, data, _, _ = _visible_bytes(p.read_bytes(), user, user_id, p.name)
                 if kind == "none":
                     continue
                 zf.writestr(p.name, data)
@@ -443,15 +458,11 @@ def download_session(
     except ValueError:
         raise HTTPException(status_code=400, detail="Resolved path escapes session directory")
 
-    kind, payload, hidden_after = _visible_bytes(path.read_bytes(), user, user_id)
+    kind, payload, hidden_after, reason = _visible_bytes(path.read_bytes(), user, user_id, safe_name)
     if kind == "none":
         raise HTTPException(
             status_code=403,
-            detail={
-                "code": "transcript_restricted",
-                "message": "Session analysis marked this session as sensitive, so only a super admin can read its "
-                "messages.",
-            },
+            detail=_PENDING_DETAIL if reason in ("pending", "unchecked_tail") else _RESTRICTED_DETAIL,
         )
 
     if kind == "partial":

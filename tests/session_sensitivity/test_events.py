@@ -72,11 +72,12 @@ def test_injected_blocks_are_stripped(store):
     store.append(_row("p:1", "prompt", text))
     store.append(_row("p:2", "prompt", "<system-reminder>only this</system-reminder>"))
     store.append(_row("p:3", "prompt", "This session is being continued from a previous conversation"))
-    store.append(_row("m:1", "thinking", "hidden"))
+    store.append(_row("m:1", "thinking", "considered"))
     events, _ = ev.session_events("t1", "u1")
     assert [(e.role, e.text) for e in events] == [
         ("user", "real question"),
         ("summary", "This session is being continued from a previous conversation"),
+        ("thinking", "considered"),
     ]
 
 
@@ -97,14 +98,14 @@ def test_file_only_session(monkeypatch, tmp_path):
             "timestamp": "2026-11-18T08:00:00Z",
             "message": {"role": "user", "content": "hi"},
         },
-        {"type": "user", "uuid": "s", "isSidechain": True, "message": {"role": "user", "content": "skip"}},
+        {"type": "user", "uuid": "s", "isSidechain": True, "message": {"role": "user", "content": "sub"}},
         {
             "type": "assistant",
             "uuid": "b",
             "message": {
                 "role": "assistant",
                 "content": [
-                    {"type": "thinking", "thinking": "no"},
+                    {"type": "thinking", "thinking": "plan"},
                     {"type": "tool_use", "name": "Bash", "input": {"command": "ls"}},
                 ],
             },
@@ -125,6 +126,8 @@ def test_file_only_session(monkeypatch, tmp_path):
     events, raw = ev.session_events("t1", "u1")
     assert [(e.key, e.role, e.text) for e in events] == [
         ("f:a:0", "user", "hi"),
+        ("f:s:0", "user", "sub"),
+        ("f:b:0", "thinking", "plan"),
         ("f:b:1", "tool_call", 'Bash {"command": "ls"}'),
         ("f:c:0", "tool_result", "out"),
     ]
