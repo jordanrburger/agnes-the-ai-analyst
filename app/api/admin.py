@@ -116,6 +116,9 @@ from src.scheduler import (
     parse_duration_minutes,
     refresh_mode_for_row,
 )
+from src.session_sensitivity.policy import DEFAULT_ACTIONS as DEFAULT_SENSITIVITY_ACTIONS
+from src.session_sensitivity.policy import DEFAULT_BUILTIN_CATEGORIES as DEFAULT_SENSITIVITY_CATEGORIES
+from src.session_sensitivity.policy import SensitivityConfig
 from src.sharepoint_access.graph_aggregate import MAX_CONCURRENT_DEFAULT
 from src.source_access.refusals import refuse_unsupported_bigquery_path
 from src.sql_safe import is_safe_project_id as _is_safe_project_id
@@ -126,6 +129,7 @@ from src.wallet.settings import AUTHORIZATION_CEILING_ERROR, valid_authorization
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/admin", tags=["admin"])
+_SENSITIVITY_DEFAULTS = SensitivityConfig()
 
 
 _processor_run_locks: dict[str, threading.Lock] = {}
@@ -9003,7 +9007,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "provider": {
                     "kind": "select",
                     "options": ["builtin", "http"],
-                    "default": "builtin",
+                    "default": _SENSITIVITY_DEFAULTS.provider,
                     "hint": "builtin rates on this instance's own model; http calls an outside rating service.",
                 },
                 "http": {
@@ -9017,12 +9021,12 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         },
                         "timeout_s": {
                             "kind": "float",
-                            "default": 120.0,
+                            "default": _SENSITIVITY_DEFAULTS.http_timeout_s,
                             "hint": "Seconds one request may take. Clamped 1-600.",
                         },
                         "retries": {
                             "kind": "int",
-                            "default": 5,
+                            "default": _SENSITIVITY_DEFAULTS.http_retries,
                             "hint": "Retries on 429, 5xx and network errors, with backoff. Clamped 0-10.",
                         },
                     },
@@ -9034,31 +9038,31 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "mnpi": {
                             "kind": "select",
                             "options": ["restrict", "erase", "record", "off"],
-                            "default": "restrict",
+                            "default": DEFAULT_SENSITIVITY_ACTIONS["mnpi"],
                             "hint": "Confidential company information.",
                         },
                         "personal": {
                             "kind": "select",
                             "options": ["restrict", "erase", "record", "off"],
-                            "default": "erase",
+                            "default": DEFAULT_SENSITIVITY_ACTIONS["personal"],
                             "hint": "Content unrelated to work.",
                         },
                         "pii_high": {
                             "kind": "select",
                             "options": ["restrict", "erase", "record", "off"],
-                            "default": "erase",
+                            "default": DEFAULT_SENSITIVITY_ACTIONS["pii_high"],
                             "hint": "High-risk personal data.",
                         },
                     },
                 },
                 "erase_hold_days": {
                     "kind": "int",
-                    "default": 7,
+                    "default": _SENSITIVITY_DEFAULTS.erase_hold_days,
                     "hint": "Days after a session ends before an erased session's content is removed. Clamped 1-3650.",
                 },
                 "owner_reads_restricted": {
                     "kind": "bool",
-                    "default": True,
+                    "default": _SENSITIVITY_DEFAULTS.owner_reads_restricted,
                     "hint": "Whether the people in a restricted session still read it.",
                 },
                 "triggers": {
@@ -9067,29 +9071,29 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "fields": {
                         "seal_chars": {
                             "kind": "int",
-                            "default": 8000,
+                            "default": _SENSITIVITY_DEFAULTS.seal_chars,
                             "hint": "Characters of unrated text that make a session due, and the size of each rated piece. Clamped 1000-200000.",
                         },
                         "tail_after_minutes": {
                             "kind": "int",
-                            "default": 60,
+                            "default": _SENSITIVITY_DEFAULTS.tail_after_minutes,
                             "hint": "Minutes the oldest unrated text may wait before a shorter tail is rated. Clamped 1-10080.",
                         },
                         "quiet_minutes": {
                             "kind": "int",
-                            "default": 30,
+                            "default": _SENSITIVITY_DEFAULTS.quiet_minutes,
                             "hint": "Minutes without new text after which a session counts as ended and is rated. Clamped 1-10080.",
                         },
                         "min_tail_chars": {
                             "kind": "int",
-                            "default": 500,
+                            "default": _SENSITIVITY_DEFAULTS.min_tail_chars,
                             "hint": "Smallest unrated tail rated on the time trigger. Clamped 0-200000.",
                         },
                     },
                 },
                 "error_after_attempts": {
                     "kind": "int",
-                    "default": 24,
+                    "default": _SENSITIVITY_DEFAULTS.error_after_attempts,
                     "hint": "Failed rating attempts before a session gets an error mark and only a super admin reads it. Clamped 1-1000.",
                 },
                 "builtin": {
@@ -9098,7 +9102,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "fields": {
                         "questions_version": {
                             "kind": "int",
-                            "default": 1,
+                            "default": _SENSITIVITY_DEFAULTS.builtin_questions_version,
                             "hint": "Raise it after changing a question, so stored pieces are rated again. Clamped 1-1000000.",
                         },
                         "categories": {
@@ -9116,13 +9120,13 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                                         },
                                         "threshold": {
                                             "kind": "float",
-                                            "default": 70.0,
+                                            "default": DEFAULT_SENSITIVITY_CATEGORIES["mnpi"].threshold,
                                             "hint": "The score, 0 to 100, at or above which the category applies.",
                                         },
                                         "aggregate": {
                                             "kind": "select",
                                             "options": ["max", "share"],
-                                            "default": "max",
+                                            "default": DEFAULT_SENSITIVITY_CATEGORIES["mnpi"].aggregate,
                                             "hint": "max: the highest piece's score. share: the percent of text in pieces scoring 50 or more.",
                                         },
                                     },
@@ -9138,13 +9142,13 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                                         },
                                         "threshold": {
                                             "kind": "float",
-                                            "default": 30.0,
+                                            "default": DEFAULT_SENSITIVITY_CATEGORIES["personal"].threshold,
                                             "hint": "The score, 0 to 100, at or above which the category applies.",
                                         },
                                         "aggregate": {
                                             "kind": "select",
                                             "options": ["max", "share"],
-                                            "default": "share",
+                                            "default": DEFAULT_SENSITIVITY_CATEGORIES["personal"].aggregate,
                                             "hint": "max: the highest piece's score. share: the percent of text in pieces scoring 50 or more.",
                                         },
                                     },
@@ -9160,13 +9164,13 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                                         },
                                         "threshold": {
                                             "kind": "float",
-                                            "default": 90.0,
+                                            "default": DEFAULT_SENSITIVITY_CATEGORIES["pii_high"].threshold,
                                             "hint": "The score, 0 to 100, at or above which the category applies.",
                                         },
                                         "aggregate": {
                                             "kind": "select",
                                             "options": ["max", "share"],
-                                            "default": "max",
+                                            "default": DEFAULT_SENSITIVITY_CATEGORIES["pii_high"].aggregate,
                                             "hint": "max: the highest piece's score. share: the percent of text in pieces scoring 50 or more.",
                                         },
                                     },

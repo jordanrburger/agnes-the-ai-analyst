@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from src.repository_errors import RequiresPostgresBackend
@@ -25,11 +25,15 @@ def retention_days() -> int:
         return 0
 
 
-def redecide_stored() -> dict[str, int]:
+def _running(last_event_at: datetime | None, quiet_minutes: int, now: datetime) -> bool:
+    return last_event_at is not None and last_event_at > now - timedelta(minutes=quiet_minutes)
+
+
+def redecide_stored(*, now: datetime | None = None) -> dict[str, int]:
     from app.instance_config import get_session_sensitivity_config
     from src.repositories import session_classification_repo
     from src.session_sensitivity.builtin import aggregate, thresholds_digest
-    from src.session_sensitivity.policy import NORMAL, decide, missing_required
+    from src.session_sensitivity.policy import NORMAL, decide, missing_required, never_looser
 
     result = {"checked": 0, "changed": 0}
     config = get_session_sensitivity_config()
@@ -39,13 +43,18 @@ def redecide_stored() -> dict[str, int]:
         repo = session_classification_repo()
     except RequiresPostgresBackend:
         return result
+    now = now or datetime.now(UTC)
     digest = thresholds_digest(config.builtin_categories)
+    erase_after = timedelta(minutes=config.quiet_minutes, days=config.erase_hold_days)
     held: list[str] = []
     after = None
     while True:
         rows = repo.scored_page(PURGE_PAGE, after)
         for row in rows:
             result["checked"] += 1
+            versions = row["versions"] or {}
+            if versions.get("thresholds") == digest:
+                continue
             chunks = repo.chunk_details(row["source"], row["thread_id"])
             rated = aggregate(
                 [(chunk["chars"], (chunk["details"] or {}).get("scores")) for chunk in chunks],
@@ -53,22 +62,23 @@ def redecide_stored() -> dict[str, int]:
             )
             if rated is None or missing_required(rated, config.actions):
                 continue
-            decision = decide(rated, config.actions)
-            categories = {name: {"score": value.score, "decision": value.decision} for name, value in rated.items()}
-            if decision == row["decision"] and categories == row["categories"]:
-                continue
+            decision = never_looser(
+                row["decision"],
+                decide(rated, config.actions),
+                running=_running(row["last_event_at"], config.quiet_minutes, now),
+            )
             if repo.redecide(
                 row["source"],
                 row["thread_id"],
                 decision=decision,
-                thresholds_version=row["thresholds_version"],
                 was_decision=row["decision"],
-                was_version=row["thresholds_version"],
-                categories=categories,
-                versions={**(row["versions"] or {}), "thresholds": digest},
+                was_rated_at=row["rated_at"],
+                erase_after=erase_after,
+                categories={name: {"score": value.score, "decision": value.decision} for name, value in rated.items()},
+                versions={**versions, "thresholds": digest},
             ):
                 result["changed"] += int(decision != row["decision"])
-                if decision != NORMAL and row["source"] == ANALYST_SOURCE:
+                if decision not in (NORMAL, row["decision"]) and row["source"] == ANALYST_SOURCE:
                     held.append(row["thread_id"])
         if len(rows) < PURGE_PAGE:
             break

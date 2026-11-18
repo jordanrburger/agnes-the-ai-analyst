@@ -321,7 +321,8 @@ class SessionClassificationPgRepository:
                     _TABLE.c.categories,
                     _TABLE.c.versions,
                     _TABLE.c.decision,
-                    _TABLE.c.thresholds_version,
+                    _TABLE.c.rated_at,
+                    _TABLE.c.last_event_at,
                 )
                 .where(*conditions)
                 .order_by(_TABLE.c.source, _TABLE.c.thread_id)
@@ -335,17 +336,17 @@ class SessionClassificationPgRepository:
         thread_id: str,
         *,
         decision: str,
-        thresholds_version: int,
         was_decision: str,
-        was_version: int,
+        was_rated_at: datetime | None,
+        erase_after: timedelta,
         categories: Mapping[str, Any] | None = None,
         versions: Mapping[str, Any] | None = None,
     ) -> bool:
-        values: dict[str, Any] = {
-            "decision": decision,
-            "thresholds_version": thresholds_version,
-            "erase_due_at": None,
-        }
+        values: dict[str, Any] = {"decision": decision}
+        if decision != "erase":
+            values["erase_due_at"] = None
+        elif was_decision != "erase":
+            values["erase_due_at"] = _TABLE.c.last_event_at + erase_after
         if categories is not None:
             values["categories"] = dict(categories)
         if versions is not None:
@@ -357,7 +358,7 @@ class SessionClassificationPgRepository:
                     _TABLE.c.source == source,
                     _TABLE.c.thread_id == thread_id,
                     _TABLE.c.decision == was_decision,
-                    _TABLE.c.thresholds_version == was_version,
+                    _TABLE.c.rated_at.is_not_distinct_from(was_rated_at),
                     _TABLE.c.purged_at.is_(None),
                 )
                 .values(**values)

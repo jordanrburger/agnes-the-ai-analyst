@@ -28,7 +28,6 @@ from src.session_sensitivity.policy import AGGREGATES as SENSITIVITY_AGGREGATES
 from src.session_sensitivity.policy import DEFAULT_ACTIONS as SENSITIVITY_DEFAULT_ACTIONS
 from src.session_sensitivity.policy import DEFAULT_BUILTIN_CATEGORIES as SENSITIVITY_DEFAULT_CATEGORIES
 from src.session_sensitivity.policy import ERASE as SENSITIVITY_ERASE
-from src.session_sensitivity.policy import PROVIDERS as SENSITIVITY_PROVIDERS
 from src.session_sensitivity.policy import RESTRICT as SENSITIVITY_RESTRICT
 from src.session_sensitivity.policy import BuiltinCategory, SensitivityConfig
 from src.session_analysis.taxonomy import DEFAULT_MATCH_THRESHOLD, DEFAULT_RETIRE_AFTER_COLD_REFITS, MatchPolicy
@@ -4491,18 +4490,19 @@ def get_session_analysis_config() -> dict | None:
 
 
 _SENSITIVITY_LEGACY_ACTIONS = {"restricted": SENSITIVITY_RESTRICT, "not_saved": SENSITIVITY_ERASE}
+_SENSITIVITY_DEFAULTS = SensitivityConfig()
 SESSION_SENSITIVITY_INT_BOUNDS: dict[tuple[str, ...], tuple[int, int, int]] = {
-    ("http", "retries"): (5, 0, 10),
-    ("erase_hold_days",): (7, 1, 3650),
-    ("triggers", "seal_chars"): (8000, 1000, 200_000),
-    ("triggers", "tail_after_minutes"): (60, 1, 10_080),
-    ("triggers", "quiet_minutes"): (30, 1, 10_080),
-    ("triggers", "min_tail_chars"): (500, 0, 200_000),
-    ("error_after_attempts",): (24, 1, 1000),
-    ("builtin", "questions_version"): (1, 1, 1_000_000),
+    ("http", "retries"): (_SENSITIVITY_DEFAULTS.http_retries, 0, 10),
+    ("erase_hold_days",): (_SENSITIVITY_DEFAULTS.erase_hold_days, 1, 3650),
+    ("triggers", "seal_chars"): (_SENSITIVITY_DEFAULTS.seal_chars, 1000, 200_000),
+    ("triggers", "tail_after_minutes"): (_SENSITIVITY_DEFAULTS.tail_after_minutes, 1, 10_080),
+    ("triggers", "quiet_minutes"): (_SENSITIVITY_DEFAULTS.quiet_minutes, 1, 10_080),
+    ("triggers", "min_tail_chars"): (_SENSITIVITY_DEFAULTS.min_tail_chars, 0, 200_000),
+    ("error_after_attempts",): (_SENSITIVITY_DEFAULTS.error_after_attempts, 1, 1000),
+    ("builtin", "questions_version"): (_SENSITIVITY_DEFAULTS.builtin_questions_version, 1, 1_000_000),
 }
 SESSION_SENSITIVITY_FLOAT_BOUNDS: dict[tuple[str, ...], tuple[float, float, float]] = {
-    ("http", "timeout_s"): (120.0, 1.0, 600.0),
+    ("http", "timeout_s"): (_SENSITIVITY_DEFAULTS.http_timeout_s, 1.0, 600.0),
 }
 SESSION_SENSITIVITY_THRESHOLD_BOUNDS = (0.0, 100.0)
 
@@ -4579,7 +4579,7 @@ def get_session_sensitivity_config() -> SensitivityConfig | None:
     url = str(get_value("session_analysis", "sensitivity", "http", "url", default="") or "").strip()
     timeout_default, timeout_lo, timeout_hi = SESSION_SENSITIVITY_FLOAT_BOUNDS[("http", "timeout_s")]
     return SensitivityConfig(
-        provider="http" if provider in SENSITIVITY_PROVIDERS and provider == "http" else "builtin",
+        provider="http" if provider == "http" else "builtin",
         http_url=url or None,
         http_timeout_s=_clamped_float(
             get_value("session_analysis", "sensitivity", "http", "timeout_s", default=timeout_default),
@@ -4591,7 +4591,13 @@ def get_session_sensitivity_config() -> SensitivityConfig | None:
         actions=_sensitivity_actions(),
         erase_hold_days=get_session_sensitivity_hold_days(),
         owner_reads_restricted=coerce_flag_value(
-            get_value("session_analysis", "sensitivity", "owner_reads_restricted", default=True), True
+            get_value(
+                "session_analysis",
+                "sensitivity",
+                "owner_reads_restricted",
+                default=_SENSITIVITY_DEFAULTS.owner_reads_restricted,
+            ),
+            _SENSITIVITY_DEFAULTS.owner_reads_restricted,
         ),
         seal_chars=_sensitivity_int("triggers", "seal_chars"),
         tail_after_minutes=_sensitivity_int("triggers", "tail_after_minutes"),

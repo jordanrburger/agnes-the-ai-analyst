@@ -4,7 +4,17 @@ from src.repositories import session_taxonomy_pg
 from src.repositories.session_classification_pg import SessionClassificationPgRepository
 
 
-def _rate(repo, thread_id, decision, user_id="owner", categories=None, chunks=(), provider="builtin"):
+def _rate(
+    repo,
+    thread_id,
+    decision,
+    user_id="owner",
+    categories=None,
+    chunks=(),
+    provider="builtin",
+    versions=None,
+    last_event_at=None,
+):
     repo.save_rating(
         "analyst",
         thread_id,
@@ -14,11 +24,11 @@ def _rate(repo, thread_id, decision, user_id="owner", categories=None, chunks=()
         error=None,
         categories=categories or {},
         extras={},
-        versions={},
+        versions=versions or {},
         checked=[],
         checked_chars=0,
         decision=decision,
-        last_event_at=None,
+        last_event_at=last_event_at,
         chunks=chunks,
     )
 
@@ -289,3 +299,116 @@ def test_redecide_leaves_other_providers_rows_alone(pg_engine_at_head, monkeypat
     session_sensitivity_purge.redecide_stored()
     assert repo.get("analyst", "builtin-row")["decision"] == "restrict"
     assert repo.get("analyst", "http-row")["decision"] == "normal"
+
+
+def _redecide(repo, monkeypatch, config):
+    from app import instance_config
+    from src import session_purge, session_sensitivity_purge
+
+    monkeypatch.setattr(instance_config, "get_session_sensitivity_config", lambda: config)
+    monkeypatch.setattr("src.repositories.session_classification_repo", lambda: repo)
+    monkeypatch.setattr(session_purge, "withdraw_held_signals", lambda ids: None)
+    return session_sensitivity_purge.redecide_stored()
+
+
+def _chunks(**scores):
+    return [
+        {
+            "idx": 0,
+            "sha256": "a",
+            "chars": 10,
+            "details": {"scores": {"mnpi": 0.0, "personal": 0.0, "pii_high": 0.0, **scores}},
+        }
+    ]
+
+
+def test_redecide_skips_rows_already_on_the_current_thresholds(pg_engine_at_head, monkeypatch):
+    from src.session_sensitivity.builtin import thresholds_digest
+    from src.session_sensitivity.policy import SensitivityConfig
+
+    config = SensitivityConfig()
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    current = {"thresholds": thresholds_digest(config.builtin_categories)}
+    _rate(repo, "held", "restrict", categories=SCORED, chunks=SCORED_CHUNKS, versions=current)
+    _redecide(repo, monkeypatch, config)
+    assert repo.get("analyst", "held")["decision"] == "restrict"
+
+
+def test_redecide_never_loosens_a_running_session(pg_engine_at_head, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from src.session_sensitivity.policy import SensitivityConfig
+
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    now = datetime.now(UTC)
+    for thread, last in (("running", now - timedelta(minutes=5)), ("ended", now - timedelta(hours=2))):
+        _rate(
+            repo,
+            thread,
+            "restrict",
+            categories=SCORED,
+            chunks=SCORED_CHUNKS,
+            versions={"thresholds": "old"},
+            last_event_at=last,
+        )
+    _redecide(repo, monkeypatch, SensitivityConfig())
+    assert repo.get("analyst", "running")["decision"] == "restrict"
+    assert repo.get("analyst", "ended")["decision"] == "normal"
+
+
+def test_redecide_keeps_and_sets_erase_due_dates(pg_engine_at_head, monkeypatch):
+    from dataclasses import replace
+    from datetime import UTC, datetime, timedelta
+
+    from src.session_sensitivity.policy import DEFAULT_BUILTIN_CATEGORIES, SensitivityConfig
+
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    ended = datetime.now(UTC) - timedelta(hours=2)
+    due = datetime.now(UTC) + timedelta(days=3)
+    _rate(
+        repo,
+        "still",
+        "erase",
+        categories=SCORED,
+        chunks=_chunks(pii_high=95.0),
+        versions={"thresholds": "old"},
+        last_event_at=ended,
+    )
+    repo.set_erase_due("analyst", "still", due)
+    _rate(
+        repo,
+        "newly",
+        "normal",
+        categories=SCORED,
+        chunks=_chunks(pii_high=60.0),
+        versions={"thresholds": "old"},
+        last_event_at=ended,
+    )
+    config = SensitivityConfig(
+        builtin_categories={
+            **DEFAULT_BUILTIN_CATEGORIES,
+            "pii_high": replace(DEFAULT_BUILTIN_CATEGORIES["pii_high"], threshold=50.0),
+        }
+    )
+    _redecide(repo, monkeypatch, config)
+    still, newly = repo.get("analyst", "still"), repo.get("analyst", "newly")
+    assert (still["decision"], still["erase_due_at"]) == ("erase", due)
+    assert newly["decision"] == "erase"
+    assert newly["erase_due_at"] == ended + timedelta(minutes=config.quiet_minutes, days=config.erase_hold_days)
+
+
+def test_a_newer_rating_wins_over_redecide(pg_engine_at_head, monkeypatch):
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    _rate(repo, "t1", "normal", categories=SCORED, chunks=SCORED_CHUNKS)
+    newer = {**SCORED, "mnpi": {"score": 10.0, "decision": "no"}}
+    read = repo.chunk_details
+
+    def racing_read(source, thread_id):
+        chunks = read(source, thread_id)
+        _rate(repo, thread_id, "normal", categories=newer, chunks=_chunks(mnpi=10.0), versions={"thresholds": "new"})
+        return chunks
+
+    monkeypatch.setattr(repo, "chunk_details", racing_read)
+    _redecide(repo, monkeypatch, _stricter_mnpi())
+    row = repo.get("analyst", "t1")
+    assert (row["decision"], row["categories"], row["versions"]) == ("normal", newer, {"thresholds": "new"})
