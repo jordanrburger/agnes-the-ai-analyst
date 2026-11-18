@@ -11,3 +11,8 @@
   left in `instance.yaml` is ignored, hidden from the server configuration and can be cleared
   with null. `voice.say_voice_follow_agent` and `voice.transcription_language_hint` stay, with
   the same defaults, as permanent tuning settings of a call.
+- **Before you upgrade, check those seven keys.** On an instance where
+  `features.agent_workflows` is on and one of the seven keys is `false`, that capability turns
+  on with this release, because the key is now ignored. If a capability must stay unavailable,
+  leave out what it needs (the mail relay, the Atlassian connection, voice calls) or turn
+  `features.agent_workflows` off.
