@@ -5525,7 +5525,7 @@ class ChatManager:
             if agent_row is not None:
                 agent_profile.record_snapshot(chat_id, agent_row, None if session.is_co_session else session.user_email)
             return live
-        except BaseException as exc:
+        except BaseException:
             contract = getattr(self, "_copilot_contracts", {}).get(chat_id)
             if contract and contract[:2] == (handle.sandbox_id, handle.pid) and contract[2] in (4, 5):
                 if self._live.get(chat_id) is live:
@@ -5536,41 +5536,33 @@ class ChatManager:
                 )
                 await self._settle_runner_install(cleanup)
                 raise
-            if not isinstance(exc, Exception):
-                raise
             self._live.pop(chat_id, None)
             self._drop_run_dispatch(chat_id)
-            try:
-                await handle.kill(grace_sec=1.0)
-            except Exception:
-                logger.exception(
-                    "_spawn_live: sandbox teardown after post-spawn setup failure failed for %s — sandbox %s may leak",
-                    chat_id,
-                    getattr(handle, "sandbox_id", "?"),
-                )
-            # Clear the DB sandbox ref written by set_sandbox_ref above, and
-            # revoke any tickets pushed by _push_ticket_frame — mirroring kill()
-            # (#867 review). Without this the row keeps a stale sandbox_id with
-            # sandbox_paused_at NULL, invisible to the paused-TTL reaper, and any
-            # minted tickets outlive the dead runner. Best-effort: teardown must
-            # never mask the original failure being re-raised.
-            try:
-                self._repo.clear_sandbox_ref(chat_id)
-            except Exception:
-                logger.exception("_spawn_live: clear_sandbox_ref failed for %s", chat_id)
-            try:
-                self._revoke_native_tickets(chat_id)
-            except Exception:
-                logger.exception("_spawn_live: ticket revoke failed for %s", chat_id)
-            # Release the routing lease claimed above, mirroring kill() — else a
-            # stale self-claim lingers until its TTL and can misroute reconnects
-            # under the redis multi-gateway backend (Devin Review, PR #935).
-            try:
-                await self._release_routing_lease(chat_id)
-            except Exception:
-                logger.exception("_spawn_live: routing lease release failed for %s", chat_id)
-            await self._durable.release_chat(chat_id)
+            await self._settle_runner_install(self._own_runner_install(self._unwind_spawned_runner(chat_id, handle)))
             raise
+
+    async def _unwind_spawned_runner(self, chat_id: str, handle: SandboxHandle) -> None:
+        try:
+            await handle.kill(grace_sec=1.0)
+        except Exception:
+            logger.exception(
+                "_spawn_live: sandbox teardown after post-spawn setup failure failed for %s — sandbox %s may leak",
+                chat_id,
+                getattr(handle, "sandbox_id", "?"),
+            )
+        try:
+            self._repo.clear_sandbox_ref(chat_id)
+        except Exception:
+            logger.exception("_spawn_live: clear_sandbox_ref failed for %s", chat_id)
+        try:
+            self._revoke_native_tickets(chat_id)
+        except Exception:
+            logger.exception("_spawn_live: ticket revoke failed for %s", chat_id)
+        try:
+            await self._release_routing_lease(chat_id)
+        except Exception:
+            logger.exception("_spawn_live: routing lease release failed for %s", chat_id)
+        await self._durable.release_chat(chat_id)
 
     # --- detach / linger / pause --------------------------------------------
 
@@ -5706,6 +5698,37 @@ class ChatManager:
             or messages
         ):
             return False
+        return await self._preparation_owner_free(chat_id)
+
+    async def _runtime_preparation_candidate(self, chat_id: str, user_email: str) -> bool:
+        from app.chat.config import foundation_mcp_enabled
+        from app.chat.copilot_policy import copilot_enabled, selected_copilot
+
+        if (
+            self._shutting_down
+            or not selected_copilot(self._config)
+            or not foundation_mcp_enabled()
+            or self._config.provider != "docker"
+            or self._config.harness != "copilot"
+            or self._is_kai_session(chat_id) is True
+            or chat_id in self._live
+            or chat_id in self._session_preview_skills
+            or not await asyncio.to_thread(copilot_enabled, self._config)
+        ):
+            return False
+        session = await asyncio.to_thread(self._repo.get_session, chat_id)
+        if (
+            session is None
+            or session.user_email != user_email
+            or getattr(session.surface, "value", session.surface) != Surface.WEB.value
+            or session.archived
+            or session.is_co_session
+            or getattr(session, "channel_thread_id", None) is not None
+        ):
+            return False
+        return await self._preparation_owner_free(chat_id)
+
+    async def _preparation_owner_free(self, chat_id: str) -> bool:
         owner = await asyncio.to_thread(chat_turns_repo().get_owner, chat_id)
         return bool(
             owner is None
@@ -5714,6 +5737,28 @@ class ChatManager:
                 and (owner.get("lease_live") is not True or owner.get("owner_gateway") == routing.this_gateway_id())
             )
         )
+
+    async def _expire_prepared_runtime(self, live: LiveSession, turn_marker: str | None) -> None:
+        try:
+            await asyncio.sleep(min(_PREWARM_IDLE_SECONDS, max(0, self._config.idle_grace_seconds)))
+            async with self._get_session_lock(live.chat_id):
+                if (
+                    self._live.get(live.chat_id) is not live
+                    or live.state != SessionState.ACTIVE
+                    or live.sinks
+                    or live.turn_in_flight
+                    or live.turn_id != turn_marker
+                    or self._agent_job_turns.holds_chat(live.chat_id)
+                ):
+                    return
+                if self._config.on_detach == "kill":
+                    await self._kill_locked(live.chat_id, reason="unused_preparation")
+                    return
+            if live.sinks or live.turn_in_flight or live.state != SessionState.ACTIVE:
+                return
+            await self._pause_live(live)
+        except Exception:
+            logger.debug("chat %s: unused preparation release failed", live.chat_id, exc_info=True)
 
     async def _expire_prepared_conversation(self, live: LiveSession) -> None:
         try:
@@ -5774,7 +5819,12 @@ class ChatManager:
         if chat_id in self._prewarm_inflight or chat_id in self._prewarm_started_at:
             return False
         native = self._config.provider == "docker" and await self._fast_preparation_candidate(chat_id, user_email)
-        if not native and not self._runtime_for_session(chat_id).provider.can_prepare:
+        runtime = (
+            not native
+            and self._config.provider == "docker"
+            and await self._runtime_preparation_candidate(chat_id, user_email)
+        )
+        if not native and not runtime and not self._runtime_for_session(chat_id).provider.can_prepare:
             return False
         session = await asyncio.to_thread(self._repo.get_session, chat_id)
         provider = self._runtime_for_session(session).provider
@@ -5787,7 +5837,8 @@ class ChatManager:
                 provider = self._computer_provider
                 prepare_extra = {"computer": computer}
                 native = False
-        if not native and not provider.can_prepare:
+                runtime = False
+        if not native and not runtime and not provider.can_prepare:
             return False
         if session is not None and (
             self._foreign_runtime_ref(session) is not None
@@ -5797,7 +5848,7 @@ class ChatManager:
         prepare = provider.prepare
         if chat_id in self._prewarm_inflight or chat_id in self._prewarm_started_at:
             return False
-        if native and len(self._prewarm_inflight) >= max(1, self._config.docker_max_total_sandboxes):
+        if (native or runtime) and len(self._prewarm_inflight) >= max(1, self._config.docker_max_total_sandboxes):
             return False
         self._prewarm_started_at[chat_id] = now
         self._prewarm_inflight.add(chat_id)
@@ -5812,6 +5863,17 @@ class ChatManager:
                         live = await self._ensure_live_locked(chat_id)
                         if not live.sinks and not live.turn_in_flight:
                             expiry = asyncio.create_task(self._expire_prepared_conversation(live))
+                            live.linger_task = expiry
+                            self._prewarm_tasks.add(expiry)
+                            expiry.add_done_callback(self._prewarm_tasks.discard)
+                elif runtime:
+                    async with asyncio.timeout(_PREWARM_STARTUP_SECONDS), self._get_session_lock(chat_id):
+                        if not await self._runtime_preparation_candidate(chat_id, user_email):
+                            return
+                        live = await self._ensure_live_locked(chat_id)
+                        if not live.sinks and not live.turn_in_flight:
+                            self._cancel_linger(live)
+                            expiry = asyncio.create_task(self._expire_prepared_runtime(live, live.turn_id))
                             live.linger_task = expiry
                             self._prewarm_tasks.add(expiry)
                             expiry.add_done_callback(self._prewarm_tasks.discard)

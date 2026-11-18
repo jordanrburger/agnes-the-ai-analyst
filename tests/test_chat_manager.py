@@ -4199,7 +4199,8 @@ def test_legacy_resume_destroys_old_sandbox_before_clearing(tmp_path):
     asyncio.run(_run())
 
 
-def test_spawn_live_destroys_sandbox_on_post_spawn_failure(manager: ChatManager):
+@pytest.mark.parametrize("failure", ["error", "cancelled"])
+def test_spawn_live_destroys_sandbox_on_post_spawn_failure(manager: ChatManager, failure: str):
     """#867: a spawn that succeeds but then fails during post-spawn setup —
     before the kill-on-exit `wait_task` is wired — must tear the sandbox down
     (else it orphans and later pauses/persists, billable) and not leave a
@@ -4210,16 +4211,26 @@ def test_spawn_live_destroys_sandbox_on_post_spawn_failure(manager: ChatManager)
         handle = FakeHandle()
         manager._provider.spawn = AsyncMock(return_value=handle)
         s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        entered = asyncio.Event()
 
-        # Simulate the runner dying on boot: the ticket push over stdin raises
-        # (broken pipe) after the sandbox is already up.
         async def _boom(_live):
-            raise RuntimeError("runner died on boot")
+            if failure == "error":
+                raise RuntimeError("runner died on boot")
+            entered.set()
+            await asyncio.Event().wait()
 
         manager._push_ticket_frame = _boom
 
-        with pytest.raises(RuntimeError, match="runner died on boot"):
-            await manager._spawn_live(s)
+        if failure == "error":
+            with pytest.raises(RuntimeError, match="runner died on boot"):
+                await manager._spawn_live(s)
+        else:
+            spawning = asyncio.create_task(manager._spawn_live(s))
+            await entered.wait()
+            assert manager._repo.get_session(s.id).sandbox_id == handle.sandbox_id
+            spawning.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await spawning
 
         assert handle.killed is True, "orphaned sandbox was not torn down"
         assert s.id not in manager._live, "half-registered live left behind"
