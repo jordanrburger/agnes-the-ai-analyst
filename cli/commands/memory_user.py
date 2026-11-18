@@ -305,7 +305,10 @@ def asks_ask_owners(
     reason: str = typer.Option(..., "--reason", help="Why the Decision Owners should decide it (280 characters)"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Ask the Decision Owners of the question's domain to decide it, as one of its curators."""
+    """Ask the Decision Owners of the question's domain to decide it.
+
+    Only a curator of that domain can do this.
+    """
     resp = api_post(f"/api/memory/question-asks/{ask_id}/decision-owners", json={"reason": reason})
     _ask_result(resp, "ask the Decision Owners", as_json)
 
