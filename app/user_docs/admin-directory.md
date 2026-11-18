@@ -641,13 +641,21 @@ Granting it, per provider:
   needed only for photos, and `User-LifeCycleInfo.Read.All` only for the
   leave date. With sign-in only (no Group Source app credentials) the People
   part reads "Not configured: add the Entra Group Source app credentials with
-  User.Read.All."
+  User.Read.All." and the Groups part says groups are read at sign-in. When
+  the group refresh is refused as well, the People part says group memberships
+  from Entra stop refreshing too.
 - **Okta**: open **Applications → the Agnes app → Okta API Scopes** and grant
   `okta.users.read`. The app also needs an admin role that may read users (for
-  example Read-only Administrator), also when the Group Source runs in group
-  membership mode. Okta signs the app in with `private_key_jwt`. Without
-  `okta.users.read` in group mode, only people in the mirrored groups are
-  read, and the People part is **partial**.
+  example Read-only Administrator, under **Admin roles**), also when the Group
+  Source runs in group membership mode. When Okta refuses the read although
+  `okta.users.read` is granted, the People part names the role, not the scope.
+  Okta signs the app in with `private_key_jwt`. Without `okta.users.read` or
+  the role in group mode, only people in the mirrored groups are read, and the
+  People part is **partial**; with a custom address set, group mode does not
+  fall back to the mirrored groups and the People part shows the refusal.
+  In user membership mode the group refresh uses the same token and role, so
+  without them group memberships from Okta stop refreshing too, and the People
+  part says so.
 - **Google**: open **Admin console → Security → API controls → Domain-wide
   delegation**, find the client id and add
   `https://www.googleapis.com/auth/admin.directory.user.readonly` next to
@@ -661,22 +669,30 @@ account itself** in Google Cloud console → IAM → Service accounts → the
 account → Permissions → Grant access. Without it Agnes cannot get a Google
 token, so no groups or people are read from Google; the error is
 `signing_not_granted`, shown as a missing permission on both the Groups and
-People parts.
+People parts and audited like the other missing permissions.
 
 What the Sync tab shows before and after:
 
-- **Before.** The People part reads "‹provider› refused the read. Groups and
-  imports keep working." followed by what stops, with the state *missing
+- **Before.** The People part reads "‹provider› refused the read." and then
+  what still works: "Groups and imports keep working." when the group refresh
+  does not need the permission, or, for Okta in user membership mode and for
+  Entra when its group refresh was refused too, that group memberships stop
+  refreshing too because group sync needs the same permission. Then it says what stops, with the state *missing
   permission*. A **Grant** line gives the permission and where to grant it, an
-  "In ‹provider›'s words" line quotes the provider's own message, and a banner
-  at the top of the Directory page says "‹provider›: ‹permission› is missing"
-  with **Open settings**. The Groups part names a missing group permission the
-  same way, because a failed group refresh records why it failed.
+  "In ‹provider›'s words" line quotes the provider's own message (labelled
+  "(groups)" and "(people)" when the two parts differ), and a banner at the top
+  of the Directory page says "‹provider› needs ‹permission›" followed by what
+  stops and "Grant ‹permission›: ‹where›", with **Open settings**. The Groups
+  part names a missing group permission the same way, because a failed group
+  refresh records why it failed; when both parts need one, the banner names
+  both. A refusal that comes after the provider issued a token (Okta's role, a
+  Google `403`) never asks for the scope that token already proves.
 - **After the next good read.** The People part reads "Syncing.", the Grant
   line and the banner are gone, and the group source page agrees. A failed
   profile read that came with a group refresh shows as "The last profile read
-  with a group refresh failed: ‹reason›" and does not count as the company-wide
-  pass failing.
+  with a group refresh failed." and the reason in words, and does not count as
+  the company-wide pass failing; a profile that could not be saved says so
+  instead. The next good company-wide pass clears it too.
 
 After granting there is nothing more to set in {{ brand }}: the next group
 refresh or pass reads again, or press **Sync now**.
@@ -715,8 +731,8 @@ directory:
   set the group refresh reads no profiles. A saved change link for another
   address is dropped and the next pass reads everyone again. A custom Google
   `base_url` needs a stored service account key: keyless with a custom address
-  answers `not_configured`, so a real Google token never goes to a custom
-  host.
+  answers `keyless_custom_address`, so a real Google token never goes to a
+  custom host, and the People part says why.
 
 ### Departures
 
@@ -827,8 +843,10 @@ instead of being remembered as missing. Reporting Lines marks each person with
 after the imports: how many people it reported, when its last sweep finished and
 what it said last. The count of people there is labelled **Known people**
 because **People** is the part that says how profiles are read, next to
-**Groups**. A missing permission shows on its row and at the top of the
-page as "Grant ‹permission› in ‹provider›, then sync again", with **Open
+**Groups**. **Last read** is the last company-wide pass; it stays empty until
+the first one runs. A missing permission, or a read of only part of the people,
+shows on its row as "Grant ‹permission›" and at the top of the page as
+"‹provider› needs ‹permission›", both naming the same permission, with **Open
 settings**. **Sync now** sweeps the connected providers at once; `agnes admin
 directory sync status` gives the filled, shadowed and stale counts, the people
 leaving and the people that need a decision.

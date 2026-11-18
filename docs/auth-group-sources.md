@@ -571,18 +571,24 @@ Entra:
 |---|---|---|
 | Permission | `GroupMember.Read.All` and `User.Read.All` (application) | `User.Read.All` (application) |
 | Where | App registrations → API permissions → Microsoft Graph → Application → grant admin consent | The same page |
-| Without it | Group memberships from Entra are not refreshed; people keep the groups they had | No titles, managers, units or status changes from Entra; no "Only in Entra" list |
+| Without it | Group memberships from Entra are not refreshed; people keep the groups they had | No titles, managers, units or status changes from Entra; no "Only in Entra" list; when the group refresh is refused too, the People part says group memberships stop refreshing as well |
 
 With sign-in only (no Group Source app credentials) the People part reads "Not
-configured: add the Entra Group Source app credentials with User.Read.All."
+configured: add the Entra Group Source app credentials with User.Read.All.",
+and the Groups part says groups are read at sign-in rather than "Not set up".
 
 Okta:
 
 | | Groups | People |
 |---|---|---|
-| Permission | `okta.users.read` and the Read-only Administrator role; in group mode, `okta.groups.read` | `okta.users.read` |
-| Where | Applications → the Agnes app → Okta API Scopes → Grant; Admin roles → Read-only Administrator (group mode: grant `okta.groups.read`) | Applications → the Agnes app → Okta API Scopes → Grant |
-| Without it | Group memberships from Okta are not refreshed; people keep the groups they had | The same as Entra for Okta; in group mode, only people in the mirrored groups (state `partial`) |
+| Permission | user mode: `okta.users.read` (a token refusal) or the Read-only Administrator role (a `403` after the token); group mode: `okta.groups.read` | `okta.users.read`, or the Read-only Administrator role when Okta refuses the read with a token that already holds the scope |
+| Where | Applications → the Agnes app → Okta API Scopes → Grant the scope; Admin roles → assign the Read-only Administrator role | The same pages |
+| Without it | Group memberships from Okta are not refreshed; people keep the groups they had | The same as Entra for Okta; in user mode group memberships stop refreshing too (one token for both); in group mode, only people in the mirrored groups (state `partial`) |
+
+In group mode a `403` on the group listing comes with a token that already holds
+`okta.groups.read`, so it is reported as an error naming the admin role or the
+group IDs to enter, never as `okta.groups.read` missing. With a custom
+directory sync address, group mode never falls back to the mirrored groups.
 
 Google:
 
@@ -590,22 +596,29 @@ Google:
 |---|---|---|
 | Permission | `https://www.googleapis.com/auth/admin.directory.group.readonly` | `https://www.googleapis.com/auth/admin.directory.user.readonly` |
 | Where | Admin console → Security → API controls → Domain-wide delegation → the client id → add the scope | The same entry: add the second scope |
-| Without it | Groups are not read from Google | No titles, managers, units or status changes from Google; no "Only in Google" list |
+| Without it | Groups are not read from Google (`delegation_denied`, a missing permission naming this scope) | No titles, managers, units or status changes from Google; no "Only in Google" list |
+| A `403` after the token | The token proves the scope; the admin address may not read groups or the Admin SDK API is off: a missing permission naming read access for the admin address | An error in words: a Workspace admin role that may read users and the Admin SDK API, never the scope |
 | Signing, keyless only | Service Account Token Creator on the service account itself: Google Cloud console → IAM → Service accounts → the account → Permissions → Grant access | The same grant |
 | Without signing | Agnes cannot get a Google token, so no groups or people are read from Google (`signing_not_granted`) | The same |
 
 A stored service account key signs by itself, so the signing row applies only
 without a key. A custom Google `base_url` for directory sync needs a stored
-key: keyless with a custom address answers `not_configured`, so a real Google
-token never goes to a custom host.
+key: keyless with a custom address answers `keyless_custom_address`, so a real
+Google token never goes to a custom host.
 
 A failed group refresh records why it failed (`unavailable:<code>`) for Google
 as it does for Okta and Entra, so the groups part names a missing permission
-too. A failed profile read written with a group refresh shows as "The last
-profile read with a group refresh failed: ..." and never counts as the
-company-wide pass failing. The first time a permission is reported missing the
-instance audits `directory.permission_missing`, and `directory.permission_granted`
-when the next good read clears it.
+too. Per-person outcomes (a Workspace user with no groups, `user_not_found`)
+never turn the Google groups part into a failure, as the per-person outcomes of
+Okta and Entra do not; the Google card's **Last failure** shows only
+`unavailable:<code>` outcomes. A failed profile read written with a group
+refresh shows as "The last profile read with a group refresh failed." and the
+reason in words, and never counts as the company-wide pass failing. The first
+time a permission is reported missing (Google signing included) the instance
+audits `directory.permission_missing`, and `directory.permission_granted` when
+the next good read clears it, or when a later refusal proves the token was
+issued with it. While the People section is off, the group source pages show
+only the Groups part.
 
 ## Admin from a directory group
 
