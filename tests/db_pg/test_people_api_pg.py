@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -1901,6 +1902,27 @@ class TestPeopleGroups:
         assert seen.status_code == 200 and seen.json()["unlisted"] is True
         assert self._by_label(world, world.admin, "Secret")["unlisted"] is True
         assert world.client.get(f"{self.GROUPS}/{ids.everyone}", headers=world.admin).status_code == 404
+
+    def test_the_group_page_refuses_hidden_groups_the_same_way(self, tmp_path, monkeypatch, pg_engine):
+        world = _groups_world(tmp_path, monkeypatch, pg_engine)
+        ids = world.ids
+
+        def page(headers, gid):
+            error = world.client.get(f"/api/page-data/refusal?path=/people/groups/{gid}", headers=headers).json()[
+                "error"
+            ]
+            return error and {k: v for k, v in error.items() if k not in ("path", "request_id")}
+
+        refused = [page(world.analyst, gid) for gid in (ids.secret, ids.everyone, "nope")]
+        assert {r["code"] for r in refused} == {404}
+        assert len({json.dumps(r, sort_keys=True) for r in refused}) == 1
+        assert page(world.analyst, ids.finance) is None
+        assert page(world.admin, ids.secret) is None
+        assert page(world.admin, ids.everyone)["code"] == 404
+        _set_switches(tmp_path, people=False)
+        off = [page(world.analyst, gid) for gid in (ids.finance, ids.secret, "nope")]
+        assert off[0] is None or off[0]["code"] != 200
+        assert len({json.dumps(r, sort_keys=True) for r in off}) == 1
 
     def test_the_super_admin_group_is_shown_only_to_a_super_admin(self, tmp_path, monkeypatch, pg_engine):
         from app.auth.super_admin import add_super_admin_member

@@ -24,5 +24,5 @@ function GroupsRoute() {
         resetScroll: false,
       }),
   })
-  return <IndexPage {...page} search={page.search} />
+  return <IndexPage {...page} />
 }
