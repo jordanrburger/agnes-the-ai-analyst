@@ -747,7 +747,7 @@ export function useArtifactViewer(
   const comments = useComments(commentsCtx)
   const anchors = useMemo(
     () =>
-      (comments.query.data?.data ?? [])
+      comments.visible
         .filter(
           (th) =>
             th.kind !== 'document' &&
@@ -766,7 +766,7 @@ export function useArtifactViewer(
           }
         })
         .filter((x) => x.exact),
-    [comments.query.data, shownPage],
+    [comments.visible, shownPage],
   )
   mayComment.current = comments.query.data?.may_comment
   const canComment = comments.query.data?.may_comment === true && !trashed
@@ -792,7 +792,11 @@ export function useArtifactViewer(
   }, [anchors])
   const commentsCtxRef = useRef(commentsCtx)
   commentsCtxRef.current = commentsCtx
-  const { setPassage, setActive } = comments
+  const { setPassage, setActive, showAll } = comments
+  const selectPassage = useRef(comments.select)
+  selectPassage.current = comments.select
+  const panelNow = useRef(panel)
+  panelNow.current = panel
   const threadList = comments.query.data?.data
   useEffect(() => {
     const tid = arrival.current.thread
@@ -800,12 +804,13 @@ export function useArtifactViewer(
     arrival.current.thread = null
     const thread = threadList.find((th) => th.id === tid)
     if (!thread) return
+    if (thread.status && thread.status !== 'open') showAll()
     setActive(thread.id)
     if (thread.kind === 'document' || !thread.selector) return
     const elsewhere = !!thread.version_number && thread.version_number !== showing
     if (elsewhere || anchored.current.has(thread.id)) commentsCtxRef.current.onShowPassage(thread)
     else revealOnAnchor.current = thread.id
-  }, [threadList, setActive, head, showing])
+  }, [threadList, setActive, showAll, head, showing])
   useEffect(() => {
     setPassage(null)
   }, [askedPage, setPassage])
@@ -848,6 +853,15 @@ export function useArtifactViewer(
           suffix: typeof msg.suffix === 'string' ? msg.suffix.slice(0, 64) : '',
         })
         setPanel('comments')
+      } else if (msg.type === 'pub-select') {
+        if (msg.pending === true || panelNow.current !== 'comments') return
+        const exact = typeof msg.exact === 'string' ? msg.exact.trim() : ''
+        if (!exact || exact.length > 2000 || mayComment.current !== true) return
+        selectPassage.current({
+          exact,
+          prefix: typeof msg.prefix === 'string' ? msg.prefix.slice(-64) : '',
+          suffix: typeof msg.suffix === 'string' ? msg.suffix.slice(0, 64) : '',
+        })
       } else if (msg.type === 'pub-passage-link') {
         const target = passageRef.current
         const url = target && passageLink(target.url, target.version, target.page, msg.fragment)
@@ -1243,10 +1257,13 @@ export function useArtifactViewer(
       value: 'comments',
       label: 'Comments',
       count: comments.counts?.open || undefined,
-      body: <CommentsBody ctx={commentsCtx} state={comments} />,
-      footer:
-        head === null ? undefined : (
-          <CommentComposer
+      body: (
+        <CommentsBody
+          ctx={commentsCtx}
+          state={comments}
+          composer={
+            head === null ? undefined : (
+              <CommentComposer
             state={comments}
             head={head}
             showing={showing}
@@ -1259,7 +1276,10 @@ export function useArtifactViewer(
             artifactId={id}
             imagesEnabled={!!spaceContext.data?.knowledge_spaces_enabled}
           />
-        ),
+            )
+          }
+        />
+      ),
     },
     {
       value: 'decisions',
