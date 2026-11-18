@@ -538,3 +538,29 @@ def test_concurrent_partition_merges_lose_no_document_and_convert_once(pg_env, l
     assert len(docs) == 101
     assert docs["seed"] == {"n": 0}
     assert "docs" not in _blob(pg_env, "conn-r")
+
+
+def test_concurrent_put_and_merge_on_one_connection_do_not_deadlock(pg_env, ledger_rows):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from connectors.sharepoint import state_store
+
+    state_store.put("facts", "conn-r", {"docs": {f"k{i}": {"n": 0} for i in range(300)}})
+    snapshot = state_store.get("facts", "conn-r")
+
+    def merger(index: int) -> None:
+        for step in range(15):
+            state_store.merge_docs(
+                "facts", "conn-r", set_entries={f"k{(index * 7 + step * 3) % 300}": {"n": step + 1}}, removed=[]
+            )
+
+    def putter(_: int) -> None:
+        for _step in range(10):
+            state_store.put("facts", "conn-r", {**snapshot, "docs": dict(snapshot["docs"])})
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futures = [pool.submit(merger, 0), pool.submit(merger, 1), pool.submit(putter, 0), pool.submit(putter, 1)]
+        for future in futures:
+            future.result()
+
+    assert len(_row_docs(pg_env, "conn-r")) == 300

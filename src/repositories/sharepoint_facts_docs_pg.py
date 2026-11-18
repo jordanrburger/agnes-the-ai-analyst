@@ -26,6 +26,23 @@ _UPSERT_BLOB = sa.text(
 )
 
 
+def read_docs(conn: Connection, connection_id: str) -> Dict[str, Any]:
+    rows = conn.execute(
+        sa.text("SELECT doc_key, entry FROM sharepoint_facts_docs WHERE connection_id = :cid"),
+        {"cid": connection_id},
+    )
+    return {str(key): _decode(entry) for key, entry in rows}
+
+
+def upsert_docs(conn: Connection, connection_id: str, entries: Dict[str, Any]) -> None:
+    keys = sorted(entries)
+    for chunk in _chunks(keys):
+        conn.execute(
+            _UPSERT,
+            [{"cid": connection_id, "key": key, "entry": json.dumps(entries[key])} for key in chunk],
+        )
+
+
 def _chunks(items: List[Any]) -> Iterable[List[Any]]:
     for start in range(0, len(items), _CHUNK):
         yield items[start : start + _CHUNK]
@@ -37,11 +54,7 @@ class SharepointFactsDocsPgRepository:
 
     def get_all(self, connection_id: str) -> Dict[str, Any]:
         with self._engine.connect() as conn:
-            rows = conn.execute(
-                sa.text("SELECT doc_key, entry FROM sharepoint_facts_docs WHERE connection_id = :cid"),
-                {"cid": connection_id},
-            )
-            return {str(key): _decode(entry) for key, entry in rows}
+            return read_docs(conn, connection_id)
 
     def get_one(self, connection_id: str, doc_key: str) -> Optional[Dict[str, Any]]:
         with self._engine.connect() as conn:
@@ -77,6 +90,7 @@ class SharepointFactsDocsPgRepository:
         replace_all: bool,
     ) -> None:
         with self._engine.begin() as conn:
+            self._mode(conn, connection_id, lock=True)
             self._write_rows(conn, connection_id, set_entries, removed)
             if replace_all:
                 conn.execute(_DELETE_OTHERS, {"cid": connection_id, "keys": sorted(set_entries)})
@@ -113,9 +127,7 @@ class SharepointFactsDocsPgRepository:
         return "legacy" if row.has_docs else "absent"
 
     def _convert(self, conn: Connection, connection_id: str) -> None:
-        conn.execute(
-            sa.text("DELETE FROM sharepoint_facts_docs WHERE connection_id = :cid"), {"cid": connection_id}
-        )
+        conn.execute(sa.text("DELETE FROM sharepoint_facts_docs WHERE connection_id = :cid"), {"cid": connection_id})
         conn.execute(
             sa.text(
                 "INSERT INTO sharepoint_facts_docs (connection_id, doc_key, entry, updated_at) "
@@ -139,12 +151,7 @@ class SharepointFactsDocsPgRepository:
     def _write_rows(
         self, conn: Connection, connection_id: str, set_entries: Dict[str, Any], removed: Iterable[str]
     ) -> None:
-        keys = sorted(set_entries)
-        for chunk in _chunks(keys):
-            conn.execute(
-                _UPSERT,
-                [{"cid": connection_id, "key": key, "entry": json.dumps(set_entries[key])} for key in chunk],
-            )
+        upsert_docs(conn, connection_id, set_entries)
         gone = sorted(set(removed) - set(set_entries))
         for chunk in _chunks(gone):
             conn.execute(_DELETE_KEYS, {"cid": connection_id, "keys": chunk})

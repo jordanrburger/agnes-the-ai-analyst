@@ -151,13 +151,13 @@ def _facts_docs_repo() -> Any:
     return sharepoint_facts_docs_repo()
 
 
-_LEDGER_CACHE_CONNECTIONS = 4
+_LEDGER_CACHE_CONNECTIONS = 2
 _ledger_digests: "OrderedDict[str, Dict[str, int]]" = OrderedDict()
 _ledger_digests_guard = threading.Lock()
 
 
 def _entry_digest(entry: Any) -> int:
-    return hash(json.dumps(entry, sort_keys=True))
+    return hash(json.dumps(entry))
 
 
 def _remember_ledger(connection_id: str, digests: Dict[str, int]) -> None:

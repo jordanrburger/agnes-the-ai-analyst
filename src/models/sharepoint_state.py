@@ -113,6 +113,7 @@ class SharepointCrawlItem(Base):
 
 class SharepointFactsDoc(Base):
     __tablename__ = "sharepoint_facts_docs"
+    __table_args__ = (sa.Index("ix_sharepoint_facts_docs_doc_key", "doc_key"),)
 
     connection_id: Mapped[str] = mapped_column(sa.String, primary_key=True)
     doc_key: Mapped[str] = mapped_column(sa.String, primary_key=True)
