@@ -99,7 +99,7 @@ def plan_removal(
         generated_at=None,
         state=state,
         accounts=repo.account_emails(everyone),
-        held_elsewhere=repo.held_elsewhere(source, everyone),
+        held_elsewhere=repo.held_elsewhere(source, everyone, removing=True),
         agent_owners=repo.agent_owners(everyone),
         skip_guards=(EMPTY, MASS_REMOVAL, OLDER_SNAPSHOT, INVALID_EMAIL),
     )

@@ -9,6 +9,7 @@ import sqlalchemy as sa
 
 from src.directory.changes import record
 from src.directory.departure import current_main, decide, first_holder, load_holdings
+from src.directory.derive import ADMIN_SOURCE, HELD_FIELD, HOLDING_EDIT_SQL
 from src.directory.sync import (
     LIST_FIELDS,
     SYNC_PREFIX,
@@ -470,9 +471,63 @@ def apply_user(conn: sa.Connection, source: str, user: ListedUser, *, linked: bo
     return Applied("applied", person_id=person_id, created=created, renamed_from=renamed_from, touched=touched)
 
 
+_HOLDING_SOURCE = """SELECT r.source FROM directory_source_rows r JOIN org_sources o ON o.source = r.source
+     WHERE r.person_id = e.person_id AND r.removed_at IS NULL AND o.kind <> 'sync'
+     ORDER BY o.main DESC, o.rank NULLS LAST, r.source LIMIT 1"""
+
+
+def release_holds_taken_over(conn: sa.Connection, person_ids: set[str]) -> dict[str, str]:
+    released = {
+        r[0]: r[1]
+        for r in conn.execute(
+            sa.text(
+                f"""DELETE FROM directory_admin_edits e
+                   WHERE e.field = :included AND e.person_id = ANY(CAST(:ids AS text[]))
+                     AND EXISTS ({_HOLDING_SOURCE})
+                   RETURNING e.person_id, ({_HOLDING_SOURCE})"""
+            ),
+            {"included": HELD_FIELD, "ids": sorted(person_ids)},
+        ).all()
+    }
+    if not released:
+        return {}
+    conn.execute(
+        sa.text(
+            f"""UPDATE org_sources SET
+                 row_count = org_sources.row_count - gone.total,
+                 matched_count = org_sources.matched_count - gone.matched,
+                 unmatched_count = org_sources.unmatched_count - (gone.total - gone.matched)
+               FROM (
+                 SELECT count(*) AS total,
+                        count(*) FILTER (
+                          WHERE EXISTS (SELECT 1 FROM users u WHERE lower(u.email) = p.primary_email)
+                        ) AS matched
+                 FROM directory_people p
+                 WHERE p.id = ANY(CAST(:ids AS text[]))
+                   AND NOT EXISTS (SELECT 1 FROM directory_admin_edits e
+                                   WHERE e.person_id = p.id AND e.{HOLDING_EDIT_SQL})
+               ) AS gone
+               WHERE org_sources.source = :source"""
+        ),
+        {"ids": sorted(released), "source": ADMIN_SOURCE},
+    )
+    from src.repositories.audit_pg import insert_audit_row
+
+    for person_id, source in sorted(released.items()):
+        insert_audit_row(
+            conn,
+            user_id=None,
+            action="directory.review_include",
+            resource="directory",
+            params={"person_id": person_id, "included": False, "source": source},
+        )
+    return released
+
+
 def recompute_departure(conn: sa.Connection, person_ids: set[str]) -> dict[str, str]:
     if not person_ids:
         return {}
+    release_holds_taken_over(conn, person_ids)
     holdings = load_holdings(conn, person_ids)
     main_set = current_main(conn) is not None
     decided = {

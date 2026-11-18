@@ -43,7 +43,11 @@ _PROVIDER_ONLY = """SELECT p.id, lower(p.primary_email),
      AND NOT EXISTS (SELECT 1 FROM directory_source_rows r WHERE r.person_id = p.id{rows})
      AND NOT EXISTS (SELECT 1 FROM directory_admin_edits e
                      WHERE e.person_id = p.id AND e.field IN (:included, 'hidden')){people}
-   ORDER BY lower(p.primary_email), p.id"""
+   ORDER BY lower(p.primary_email) COLLATE "C", p.id COLLATE "C"{limit}"""
+_AFTER = (
+    '(lower(p.primary_email) COLLATE "C" > :after_email '
+    'OR (lower(p.primary_email) = :after_email AND p.id COLLATE "C" > :after_id))'
+)
 
 
 class MainSourceError(Exception):
@@ -54,21 +58,46 @@ class MainSourceError(Exception):
         self.status = status
 
 
-def provider_only_people(conn: sa.Connection) -> list[dict[str, Any]]:
-    return _provider_only(conn, after_purge=False, listed_now=False)
+def provider_only_people(
+    conn: sa.Connection,
+    *,
+    after: tuple[str, str] | None = None,
+    limit: int | None = None,
+    person_id: str | None = None,
+) -> list[dict[str, Any]]:
+    return _provider_only(conn, after_purge=False, listed_now=False, after=after, limit=limit, person_id=person_id)
 
 
-def _provider_only(conn: sa.Connection, *, after_purge: bool, listed_now: bool) -> list[dict[str, Any]]:
+def _provider_only(
+    conn: sa.Connection,
+    *,
+    after_purge: bool,
+    listed_now: bool,
+    after: tuple[str, str] | None = None,
+    limit: int | None = None,
+    person_id: str | None = None,
+) -> list[dict[str, Any]]:
+    params: dict[str, Any] = {
+        "value_fields": list(SYNC_FIELDS),
+        "included": INCLUDED_FIELD,
+        "grace": departure_grace_days(),
+    }
+    people = [_LISTED_NOW] if listed_now else []
+    if after is not None:
+        people.append(_AFTER)
+        params["after_email"], params["after_id"] = after
+    if person_id is not None:
+        people.append("p.id = :person")
+        params["person"] = person_id
+    if limit is not None:
+        params["limit"] = limit
     query = _PROVIDER_ONLY.format(
         rows=f" AND NOT ({_EXPIRED_ROW})" if after_purge else "",
-        people=f" AND {_LISTED_NOW}" if listed_now else "",
+        people="".join(f" AND {condition}" for condition in people),
+        limit=" LIMIT :limit" if limit is not None else "",
     )
-    rows = conn.execute(
-        sa.text(query),
-        {"value_fields": list(SYNC_FIELDS), "included": INCLUDED_FIELD, "grace": departure_grace_days()},
-    ).all()
-    names = names_of(conn, [r[0] for r in rows])
-    return [{"person_id": r[0], "email": r[1], "name": names.get(r[0]), "edited": bool(r[2])} for r in rows]
+    rows = conn.execute(sa.text(query), params).all()
+    return [{"person_id": r[0], "email": r[1], "edited": bool(r[2])} for r in rows]
 
 
 def names_of(conn: sa.Connection, person_ids: Iterable[str]) -> dict[str, str | None]:
@@ -95,19 +124,25 @@ def _people(conn: sa.Connection, person_ids: Iterable[str]) -> dict[str, dict[st
     wanted = sorted(set(person_ids))
     if not wanted:
         return {}
-    emails = {
-        r[0]: r[1]
+    return {
+        r[0]: {"person_id": r[0], "email": r[1], "name": None}
         for r in conn.execute(
             sa.text("SELECT id, lower(primary_email) FROM directory_people WHERE id = ANY(:ids)"), {"ids": wanted}
         ).all()
     }
-    names = names_of(conn, emails)
-    return {p: {"person_id": p, "email": e, "name": names.get(p)} for p, e in emails.items()}
 
 
 def _group(items: list[dict[str, Any]]) -> dict[str, Any]:
     ordered = sorted(items, key=lambda i: (i["email"], i["person_id"]))
     return {"count": len(ordered), "sample": ordered[:SAMPLE]}
+
+
+def _named(conn: sa.Connection, groups: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    names = names_of(conn, [p["person_id"] for group in groups.values() for p in group["sample"]])
+    return {
+        name: {**group, "sample": [{**p, "name": names.get(p["person_id"])} for p in group["sample"]]}
+        for name, group in groups.items()
+    }
 
 
 def _pending_renames(conn: sa.Connection, source: str) -> list[tuple[str, str]]:
@@ -213,12 +248,12 @@ def plan_main_source(conn: sa.Connection, target: str | None) -> dict[str, Any]:
         "source": target,
         "current": current,
         "plan_id": _plan_id(target, current, ids),
-        **{name: _group(found[name]) for name in _GROUPS},
+        **_named(conn, {name: _group(found[name]) for name in _GROUPS}),
     }
 
 
 def _card(person: dict[str, Any]) -> dict[str, Any]:
-    return {"person_id": person["person_id"], "email": person["email"], "name": person["name"]}
+    return {"person_id": person["person_id"], "email": person["email"], "name": None}
 
 
 def apply_main_renames(conn: sa.Connection, source: str) -> set[str]:

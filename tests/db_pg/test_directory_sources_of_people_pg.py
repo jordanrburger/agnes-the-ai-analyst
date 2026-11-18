@@ -240,6 +240,7 @@ def test_with_a_main_source_an_import_plan_counts_provider_held_people_as_leavin
     assert imports.held_elsewhere("hr", {"ada@x.com"}) == {"ada@x.com"}
     _set_main(repo, "hr")
     assert imports.held_elsewhere("hr", {"ada@x.com"}) == set()
+    assert imports.held_elsewhere("hr", {"ada@x.com"}, removing=True) == {"ada@x.com"}
 
 
 def test_the_preview_counts_only_people_listed_now_and_treats_an_expired_removal_as_gone(repo):
@@ -271,15 +272,19 @@ def test_a_provider_only_person_is_listed_added_by_an_admin_and_marked_as_left(r
     _set_main(repo, "hr")
     items, more = repo.only_in_provider(10)
     assert [(i["email"], i["providers"]) for i in items] == [
-        ("bob@x.com", [{"source": "sync:okta", "account_status": "active"}])
+        ("bob@x.com", [{"source": "sync:okta", "account_status": "active", "departure": False}])
     ]
     bob = _person(repo, "bob@x.com")
-    assert repo.include_person(bob, set_by="adm1") is True
+    assert repo.include_person(_person(repo, "ada@x.com"), set_by="adm1") == "not_only_in_provider"
+    assert repo.include_person(bob, set_by="adm1") == "included"
+    assert repo.include_person(bob, set_by="adm1") == "already_included"
     assert repo.get("bob@x.com")["source"] == "admin" and repo.only_in_provider(10)[0] == []
     assert repo.mark_left(_person(repo, "ada@x.com"), left=True, set_by="adm1") == "not_admin_held"
     _listed(repo, "sync:okta", ListedUser(external_id="o2", email="bob@x.com", account_status="disabled"))
     notices, _ = repo.provider_notices(10)
-    assert [(n["email"], n["held_by"], n["admin_held"]) for n in notices] == [("bob@x.com", "admin", True)]
+    assert [(n["email"], n["held_by"], n["admin_held"], n["providers"]) for n in notices] == [
+        ("bob@x.com", "admin", True, [{"source": "sync:okta", "account_status": "disabled", "departure": True}])
+    ]
     assert repo.mark_left(bob, left=True, set_by="adm1") == "marked"
     assert status("bob@x.com") == "departed" and repo.provider_notices(10)[0] == []
     _import(repo, "hr", [{"email": "ada@x.com"}, {"email": "bob@x.com"}])
@@ -293,6 +298,7 @@ def test_an_ignored_person_returns_only_when_a_provider_reports_a_change(repo):
     bob = _person(repo, "bob@x.com")
     assert repo.ignore_person(bob, set_by="adm1") is True
     assert repo.only_in_provider(10)[0] == []
+    assert repo.ignore_person(bob, set_by="adm1") is False
     _listed(repo, "sync:okta", ListedUser(external_id="o2", email="bob@x.com", title="Okta Bob"))
     assert repo.only_in_provider(10)[0] == []
     _listed(repo, "sync:okta", ListedUser(external_id="o2", email="bob@x.com", title="Staff"))
@@ -317,21 +323,45 @@ def test_a_plain_field_edit_does_not_keep_a_provider_only_person_listed_and_the_
     assert sorted(i["email"] for i in repo.only_in_provider(10)[0]) == ["bob@x.com", "cy@x.com"]
 
 
-def test_mark_left_is_refused_while_a_higher_source_also_holds_the_person(repo):
+def test_a_source_that_starts_listing_an_admin_added_person_releases_the_hold_and_decides_from_then_on(repo):
     _import(repo, "hr", [{"email": "ada@x.com"}])
     _listed(repo, "sync:okta", ListedUser(external_id="o2", email="bob@x.com"))
     _set_main(repo, "hr")
     bob = _person(repo, "bob@x.com")
-    repo.include_person(bob, set_by="adm1")
+    assert repo.include_person(bob, set_by="adm1") == "included"
     _import(repo, "hr", [{"email": "ada@x.com"}, {"email": "bob@x.com"}])
-    assert repo.mark_left(bob, left=True, set_by="adm1") == "held_by_main_source"
-    assert (
-        scalar(
-            "SELECT value ->> 'left_at' FROM directory_admin_edits WHERE person_id = :p AND field = 'included'", p=bob
-        )
-        is None
-    )
+    assert scalar("SELECT count(*) FROM directory_admin_edits WHERE person_id = :p AND field = 'included'", p=bob) == 0
+    with _DB["engine"].connect() as conn:
+        audited = conn.execute(
+            sa.text("SELECT user_id, params FROM audit_log WHERE action = 'directory.review_include'")
+        ).all()
+    assert [(r[0], r[1]) for r in audited] == [(None, {"person_id": bob, "included": False, "source": "hr"})]
+    assert repo.mark_left(bob, left=True, set_by="adm1") == "not_admin_held"
     assert status("bob@x.com") == "active"
     _import(repo, "hr", [{"email": "ada@x.com"}])
-    assert repo.mark_left(bob, left=True, set_by="adm1") == "marked"
-    assert status("bob@x.com") == "departed"
+    assert status("bob@x.com") == "departed" and departed_at("bob@x.com") is not None
+
+
+def test_review_lists_page_through_batches_with_the_same_people_as_one_page(repo, monkeypatch):
+    from src.directory import review
+
+    _import(repo, "hr", [{"email": "ada@x.com"}])
+    _listed(
+        repo,
+        "sync:okta",
+        *[ListedUser(external_id=f"o{i}", email=f"p{i}@x.com") for i in range(6)],
+        ListedUser(external_id="gone", email="gone@x.com", account_status="deleted"),
+    )
+    _set_main(repo, "hr")
+    repo.ignore_person(_person(repo, "p3@x.com"), set_by="adm1")
+    whole = [i["email"] for i in repo.only_in_provider(100)[0]]
+    assert whole == ["p0@x.com", "p1@x.com", "p2@x.com", "p4@x.com", "p5@x.com"]
+    monkeypatch.setattr(review, "_BATCH", 2)
+    paged, after = [], None
+    while True:
+        items, more = repo.only_in_provider(2, after)
+        paged += [i["email"] for i in items]
+        if not more:
+            break
+        after = (items[-1]["email"], items[-1]["person_id"])
+    assert paged == whole
