@@ -2168,6 +2168,7 @@ def build_bootstrap(
         "claude_enterprise_analytics": bool(switch_value("claude_enterprise_analytics")),
         "owned_groups": bool(switch_value("owned_groups")),
         "synced_row_rules": bool(switch_value("synced_row_rules")),
+        "sharepoint_site_registration": bool(switch_value("sharepoint_site_registration")),
     }
     if any(switches.values()):
         bootstrap["switches"] = switches

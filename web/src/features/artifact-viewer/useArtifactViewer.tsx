@@ -770,7 +770,6 @@ export function useArtifactViewer(
     !presenting &&
     !comparing &&
     !hides.has('copy_link') &&
-    !(spaceContext.data?.is_space && !onPage) &&
     !!data?.url &&
     (!onPage || !!shownPage)
       ? { url: data?.url ?? null, version: onPage ? pageVersion : showing, page: shownPage }
