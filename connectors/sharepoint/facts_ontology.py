@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import Any, Callable, Dict, List, Sequence, Set, Tuple
 
 NODE_TYPE_SOURCE = "ontology_node_type:"
@@ -84,6 +85,29 @@ def _id_type(subject_id: Any) -> str:
     return str(subject_id or "").split(":", 1)[0]
 
 
+def _spelling_key(name: str) -> str:
+    return re.sub(r"[-_\s]+", "_", name).casefold()
+
+
+def canonicalise_id_prefixes(result: Any, node_types: Set[str]) -> int:
+    renamed: Dict[str, str] = {}
+    for node in result.nodes:
+        declared = node.get("type")
+        node_id = str(node.get("id") or "")
+        prefix, sep, rest = node_id.partition(":")
+        if not sep or declared not in node_types or prefix == declared or prefix in node_types:
+            continue
+        if _spelling_key(prefix) != _spelling_key(str(declared)):
+            continue
+        node["id"] = f"{declared}:{rest}"
+        renamed[node_id] = node["id"]
+    for edge in result.edges:
+        for end in ("src", "dst"):
+            if edge.get(end) in renamed:
+                edge[end] = renamed[edge[end]]
+    return len(renamed)
+
+
 def drop_off_ontology(result: Any, vocabulary: Tuple[Set[str], Set[str]]) -> int:
     node_types, edge_types = vocabulary
     if not node_types:
@@ -98,3 +122,33 @@ def drop_off_ontology(result: Any, vocabulary: Tuple[Set[str], Set[str]]) -> int
     result.nodes[:] = nodes
     result.edges[:] = edges
     return dropped
+
+
+def _canonical_id_prefix_on() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("extraction_facts_canonical_id_prefix"))
+
+
+class _GateReport:
+    @staticmethod
+    def start(report: Any, ontology_models: Any) -> None:
+        report.facts_dropped_off_ontology = 0
+        report.facts_ids_canonicalised = 0
+
+    @staticmethod
+    def fold(report: Any, result: Any, load_models: Callable[[], List[Dict[str, Any]]]) -> None:
+        vocabulary = vocabulary_for(report, load_models)
+        if _canonical_id_prefix_on():
+            report.facts_ids_canonicalised += canonicalise_id_prefixes(result, vocabulary[0])
+        report.facts_dropped_off_ontology += drop_off_ontology(result, vocabulary)
+
+    @staticmethod
+    def render(report: Any) -> Dict[str, int]:
+        rendered = {"facts_dropped_off_ontology": report.facts_dropped_off_ontology}
+        if report.facts_ids_canonicalised or _canonical_id_prefix_on():
+            rendered["facts_ids_canonicalised"] = report.facts_ids_canonicalised
+        return rendered
+
+
+gate_report = _GateReport

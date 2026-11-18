@@ -143,7 +143,7 @@ from connectors.sharepoint.facts_model import model as _model
 from connectors.sharepoint.facts_transport import default_transport, pass_resolves_to_batch
 from connectors.sharepoint import facts_coverage as coverage, facts_second_pass as second_pass
 from connectors.sharepoint import facts_empty_reply as empty_reply, facts_table_parts as table_parts
-from connectors.sharepoint.facts_ontology import drop_off_ontology, ontology_vocabulary, render_ontology, vocabulary_for
+from connectors.sharepoint.facts_ontology import gate_report, ontology_vocabulary, render_ontology
 from connectors.sharepoint.facts_prompt import build_system_prompt, table_relationships_enabled
 from connectors.sharepoint.facts_quotes import node_key as _node_key
 from connectors.sharepoint.facts_retry import failed_identities as _failed_identities
@@ -2950,7 +2950,7 @@ class _Report:
         self.docs_skipped_tabular = 0
         self.docs_skipped_no_text = self.docs_skipped_not_indexed = self.docs_skipped_excluded = 0
         self.docs_skipped_before_since = 0
-        self.facts_dropped_off_ontology = 0
+        gate_report.start(self, ontology_models)
         self.ontology_vocabulary = None if ontology_models is None else ontology_vocabulary(ontology_models)
         #: A document skipped OUTRIGHT — never sent to the model at all —
         #: because :func:`_looks_garbled` classified its text as binary/
@@ -3166,7 +3166,7 @@ class _Report:
             "facts_failed": self.facts_failed,
             "facts_failed_reasons": dict(self.facts_failed_reasons),
             "facts_quotes_dropped": self.facts_quotes_dropped,
-            "facts_dropped_off_ontology": self.facts_dropped_off_ontology,
+            **gate_report.render(self),
             "facts_quotes_repaired": self.facts_quotes_repaired,
             "facts_retries": self.facts_retries,
             "facts_cache_hits": self.facts_cache_hits,
@@ -3538,7 +3538,7 @@ def _fold_accepted_result(
     # here rather than at each parse site is what stops a third transport
     # from reintroducing it.
     report.facts_evidence_doc_id_rewritten += _normalize_evidence_doc_ids(result.nodes, result.edges, work.doc_id)
-    report.facts_dropped_off_ontology += drop_off_ontology(result, vocabulary_for(report, _ontology_models))
+    gate_report.fold(report, result, _ontology_models)
     fold_quote_lengths([*result.nodes, *result.edges], report.facts_quote_chars)
     # Folded HERE, not at `_plan_documents`, for the same reason the
     # citation above is: a batch left in flight when a pass's deadline

@@ -3704,6 +3704,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="extraction_facts_canonical_id_prefix",
+        purpose="rollout",
+        introduced="2026-11-18",
+        issue=7752,
+        config_keys=("extraction", "facts", "canonical_id_prefix_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Fact extraction keeps a node whose id prefix spells its ontology type with other separators or "
+            "case, such as product-category:rain-shell for a product_category node. The id is rewritten to "
+            "the type's spelling before the off-ontology check, the reply's relationships to it follow, and "
+            "the run report counts them as facts_ids_canonicalised. A node whose type is not in the ontology, "
+            "or whose prefix names another type, is still dropped. Off: such a node and its relationships are "
+            "dropped as off-ontology."
+        ),
+    ),
+    Switch(
         name="extraction_facts_table_relationships",
         purpose="rollout",
         introduced="2026-11-12",

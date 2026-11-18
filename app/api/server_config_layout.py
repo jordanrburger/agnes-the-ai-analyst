@@ -3022,6 +3022,15 @@ FIELDS: dict[str, _Field] = {
         "documents that changed. A connection stays on rows once it has moved.",
         "control": "toggle",
     },
+    "extraction.facts.canonical_id_prefix_enabled": {
+        "label": "Keep ids spelled differently",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "help": "Keeps a fact whose id spells its type with a hyphen, space or other case, "
+        "such as product-category for product_category, instead of dropping it.",
+        "control": "toggle",
+    },
     "extraction.facts.empty_reply_guard_enabled": {
         "label": "Retry empty replies",
         "area": "knowledge",
