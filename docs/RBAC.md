@@ -111,6 +111,8 @@ table for the visibility half, and forks in two for the row half:
   `not_saved` (switch `session_sensitivity`), only a super admin (super admin mode
   on) and the person who ran it read its messages in the admin session viewer,
   downloads, search and the extraction view; other admins see the row and its label.
+  With super admin mode off nobody but the owner reads them, and nobody can change a
+  decision, so a sensitive session never falls back to every admin.
   See [`session-analysis.md`](session-analysis.md#session-sensitivity).
 - **Which rows, `agnes_audit`** = the whole table for a person on a
   full-surface credential who holds the audit log right, and their own rows

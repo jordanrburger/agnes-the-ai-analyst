@@ -25,6 +25,50 @@ def retention_days() -> int:
         return 0
 
 
+def redecide_stored() -> dict[str, int]:
+    from app.instance_config import get_session_sensitivity_config
+    from src.repositories import session_classification_repo
+    from src.session_analysis.sensitivity import NORMAL, decide
+
+    result = {"checked": 0, "changed": 0}
+    config = get_session_sensitivity_config()
+    if config is None:
+        return result
+    try:
+        repo = session_classification_repo()
+    except RequiresPostgresBackend:
+        return result
+    held: list[str] = []
+    after = None
+    while True:
+        rows = repo.scored_page(PURGE_PAGE, after)
+        for row in rows:
+            result["checked"] += 1
+            scores = {name: float(value) for name, value in (row["scores"] or {}).items()}
+            decision = decide(scores, config)
+            if decision == row["decision"] and row["thresholds_version"] == config.version:
+                continue
+            if repo.redecide(
+                row["source"],
+                row["thread_id"],
+                decision=decision,
+                thresholds_version=config.version,
+                was_decision=row["decision"],
+                was_version=row["thresholds_version"],
+            ):
+                result["changed"] += int(decision != row["decision"])
+                if decision != NORMAL and row["source"] == ANALYST_SOURCE:
+                    held.append(row["thread_id"])
+        if len(rows) < PURGE_PAGE:
+            break
+        after = (rows[-1]["source"], rows[-1]["thread_id"])
+    if held:
+        from src.session_purge import withdraw_held_signals
+
+        withdraw_held_signals(held)
+    return result
+
+
 def purge_not_saved(hold_days: int, *, now: datetime | None = None) -> dict[str, Any]:
     from src.repositories import session_classification_repo
 

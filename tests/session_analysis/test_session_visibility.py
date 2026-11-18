@@ -60,3 +60,11 @@ def test_a_transcript_without_a_session_id_is_open_while_scoring_is_off(monkeypa
     monkeypatch.setattr(visibility, "_sensitivity_on", lambda: False)
     monkeypatch.setattr(visibility, "actor_reaches_restricted", lambda actor, conn=None: False)
     assert visibility.denies_restricted_read({"id": "admin"}, "analyst", None, "test") is False
+
+
+def test_restricted_sessions_stay_closed_to_admins_while_super_admin_mode_is_off(monkeypatch):
+    monkeypatch.setattr(visibility, "is_super_admin_session", lambda actor, conn=None: False)
+    monkeypatch.setattr(visibility, "held_back_threads", lambda source, ids: {"s1": "owner"})
+    assert visibility.actor_reaches_restricted({"id": "admin"}) is False
+    assert visibility.hidden_from({"id": "admin"}, "analyst", ["s1"]) == {"s1"}
+    assert visibility.hidden_from({"id": "owner"}, "analyst", ["s1"]) == set()

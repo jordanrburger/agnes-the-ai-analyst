@@ -1489,14 +1489,20 @@ threshold, else `restricted` when a `restricted` category does, else `normal`. A
 missing category score, or a session with no score, is `restricted`. The result is
 stored in `session_classification` (Postgres-only) with the thresholds version
 (`session_analysis.sensitivity.thresholds_version`), model and prompt version.
-Raising the version after editing a definition or threshold does not re-score by
-itself; the prompt version rises by 100 while scoring is on, so sessions analysed
-before it was turned on are analysed once more, at the normal run cadence.
+A changed threshold or action re-decides every stored session from its stored
+scores, with no model call, on the next daily retention sweep (trail
+`session_not_saved`, before its erasure step) or at once with
+`POST /api/admin/run-retention-prune`; each re-decided row takes the current
+`thresholds_version`. Sessions already erased, sessions with no scores (probes, an
+owner's own restriction) and super admin overrides are left as they are. A changed
+definition needs new scores: it does not re-score by itself. The prompt version
+rises by 100 while scoring is on, so sessions analysed before it was turned on are
+analysed once more, at the normal run cadence.
 
 | Decision | Who reads the session's messages | What happens to the content |
 |---|---|---|
 | `normal` | Everyone who could before | nothing |
-| `restricted` | A super admin (super admin mode on) and the person who ran the session | kept |
+| `restricted` | A super admin (super admin mode on) and the person who ran the session; with super admin mode off, only that person | kept |
 | `not_saved` | Same as `restricted` until it is erased | erased after `session_analysis.sensitivity.not_saved_hold_days` (default 7) through the private-session path: messages and tool results in the uploaded transcript and raw telemetry batches, facets, memory signals and proposal evidence; usage counts stay, as for a private session; trail `session_not_saved` of the daily retention sweep. The sweep covers every row owned by someone, in pages, so a session that cannot be erased now is retried on the next sweep without holding up the others. It keeps running while scoring is switched off, so erasures already decided are finished. A not-saved override starts its own hold period |
 
 Restricted enforcement covers the admin session viewer and download

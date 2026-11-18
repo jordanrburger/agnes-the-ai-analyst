@@ -117,6 +117,7 @@ If your administrator turns on sensitivity checks, {{ brand }} also rates each
 session you upload or send as telemetry for material non-public information, for
 content unrelated to work, and for bulk or high-risk personal data. A session rated
 as sensitive stays listed, but only you and a super admin can read its messages.
+Other administrators cannot read it.
 A session rated as unrelated to work is erased from the server after a hold period
 that your administrator sets, 7 days by default. You can always mark a session
 private yourself, and it is never rated afterwards.

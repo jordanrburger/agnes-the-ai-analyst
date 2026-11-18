@@ -241,7 +241,11 @@ export function sensitivitySections(ctx: PageContext): DetailSection[] {
       body: sensitivity.isPending ? (
         <StateView state="loading" message="Loading session sensitivity…" />
       ) : sensitivity.isError ? (
-        <StateView state="failed" message="Failed to load session sensitivity." />
+        <StateView
+          state="failed"
+          message="Failed to load session sensitivity."
+          action={<Button onClick={() => void sensitivity.refetch()}>Try again</Button>}
+        />
       ) : !report?.enabled ? (
         <Note tone="neutral">
           Sensitive sessions are not being checked. Turn on the Session sensitivity switch in

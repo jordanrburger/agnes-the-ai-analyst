@@ -150,7 +150,9 @@ class SessionClassificationPgRepository:
         self, before: datetime, limit: int, after: tuple[datetime, str] | None = None
     ) -> list[dict[str, Any]]:
         effective = _effective()
-        due_at = sa.func.greatest(_TABLE.c.classified_at, sa.func.coalesce(_TABLE.c.override_at, _TABLE.c.classified_at))
+        due_at = sa.func.greatest(
+            _TABLE.c.classified_at, sa.func.coalesce(_TABLE.c.override_at, _TABLE.c.classified_at)
+        )
         conditions = [
             effective == "not_saved",
             _TABLE.c.purged_at.is_(None),
@@ -167,6 +169,54 @@ class SessionClassificationPgRepository:
                 .limit(limit)
             )
             return [dict(row) for row in rows.mappings()]
+
+    def scored_page(self, limit: int, after: tuple[str, str] | None = None) -> list[dict[str, Any]]:
+        conditions = [
+            _TABLE.c.purged_at.is_(None),
+            _TABLE.c.override_decision.is_(None),
+            _TABLE.c.thresholds_version != 0,
+            sa.text("session_classification.scores <> '{}'::jsonb"),
+        ]
+        if after is not None:
+            conditions.append(sa.tuple_(_TABLE.c.source, _TABLE.c.thread_id) > sa.tuple_(after[0], after[1]))
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.select(
+                    _TABLE.c.source,
+                    _TABLE.c.thread_id,
+                    _TABLE.c.scores,
+                    _TABLE.c.decision,
+                    _TABLE.c.thresholds_version,
+                )
+                .where(*conditions)
+                .order_by(_TABLE.c.source, _TABLE.c.thread_id)
+                .limit(limit)
+            )
+            return [dict(row) for row in rows.mappings()]
+
+    def redecide(
+        self,
+        source: str,
+        thread_id: str,
+        *,
+        decision: str,
+        thresholds_version: int,
+        was_decision: str,
+        was_version: int,
+    ) -> bool:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.update(_TABLE)
+                .where(
+                    _TABLE.c.source == source,
+                    _TABLE.c.thread_id == thread_id,
+                    _TABLE.c.decision == was_decision,
+                    _TABLE.c.thresholds_version == was_version,
+                    _TABLE.c.purged_at.is_(None),
+                )
+                .values(decision=decision, thresholds_version=thresholds_version)
+            )
+        return result.rowcount > 0
 
     def mark_purged(self, source: str, thread_id: str) -> None:
         with self._engine.begin() as conn:

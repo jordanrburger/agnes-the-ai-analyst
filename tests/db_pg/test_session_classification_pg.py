@@ -172,3 +172,47 @@ def test_uploaded_files_are_found_for_the_owner_only(pg_engine_at_head):
     repo = UsagePgRepository(pg_engine_at_head)
     assert repo.session_files_for_owner("s1", "owner") == ["owner/s1.jsonl"]
     assert repo.session_files_for_owner("s1", "nobody") == []
+
+
+def test_a_threshold_change_redecides_stored_scores_without_touching_erased_or_overridden_rows(
+    pg_engine_at_head, monkeypatch
+):
+    from app import instance_config
+    from src import session_purge, session_sensitivity_purge
+    from src.session_analysis.sensitivity import DEFAULT_CATEGORIES, Category, SensitivityConfig
+
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    for thread in ("borderline", "erased", "overridden", "probe"):
+        repo.upsert(
+            source="analyst",
+            thread_id=thread,
+            user_id="owner",
+            scores={} if thread == "probe" else {"mnpi": 0.6, "personal": 0.1, "pii_high": 0.1},
+            reasons={},
+            decision="normal",
+            thresholds_version=1,
+            model=None,
+            prompt_version=None,
+            conversation_end=None,
+        )
+    repo.mark_purged("analyst", "erased")
+    repo.set_override("analyst", "overridden", "normal", "super")
+    stricter = SensitivityConfig(
+        version=2,
+        categories={**DEFAULT_CATEGORIES, "mnpi": Category(DEFAULT_CATEGORIES["mnpi"].definition, "restricted", 0.5)},
+    )
+    monkeypatch.setattr(instance_config, "get_session_sensitivity_config", lambda: stricter)
+    monkeypatch.setattr("src.repositories.session_classification_repo", lambda: repo)
+    withdrawn: list[str] = []
+    monkeypatch.setattr(session_purge, "withdraw_held_signals", lambda ids: withdrawn.extend(ids))
+
+    result = session_sensitivity_purge.redecide_stored()
+
+    rows = repo.rows_for_threads("analyst", ["borderline", "erased", "overridden", "probe"])
+    assert (rows["borderline"]["decision"], rows["borderline"]["thresholds_version"]) == ("restricted", 2)
+    assert rows["erased"]["decision"] == "normal"
+    assert repo.effective_decisions("analyst", ["overridden"]) == {"overridden": "normal"}
+    assert (rows["probe"]["decision"], rows["probe"]["thresholds_version"]) == ("normal", 1)
+    assert rows["overridden"]["decision"] == "normal"
+    assert withdrawn == ["borderline"]
+    assert result["changed"] == 1

@@ -191,8 +191,9 @@ def _prune_session_analysis_orphans(days: int, repo: Any | None = None) -> Any:
 
 
 def _prune_session_not_saved(days: int, repo: Any | None = None) -> Any:
-    from src.session_sensitivity_purge import purge_not_saved
+    from src.session_sensitivity_purge import purge_not_saved, redecide_stored
 
+    redecide_stored()
     outcome = purge_not_saved(days)
     if outcome["failed"]:
         return {"pruned": outcome["purged"], "failed": outcome["failed"]}

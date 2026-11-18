@@ -3,14 +3,14 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
-from app.auth.super_admin import SUPER_ADMIN_REQUIRED, is_super_admin_session, super_admin_mode
+from app.auth.super_admin import SUPER_ADMIN_REQUIRED, is_super_admin_session
 from src.repositories import RequiresPostgresBackend, session_classification_repo
 
 SENSITIVITY_RESTRICTED = "session_restricted"
 
 
 def actor_reaches_restricted(actor: Any, conn: Any = None) -> bool:
-    return not super_admin_mode() or is_super_admin_session(actor, conn)
+    return is_super_admin_session(actor, conn)
 
 
 def _sensitivity_on() -> bool:
