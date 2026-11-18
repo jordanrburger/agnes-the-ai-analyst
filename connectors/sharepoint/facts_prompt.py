@@ -259,6 +259,15 @@ def table_row_edges_enabled() -> bool:
     return bool(switch_value(TABLE_ROW_EDGES_SWITCH))
 
 
+def system_prompt_in_force(prompt_text: str, ontology_text: str) -> str:
+    return build_system_prompt(
+        prompt_text,
+        ontology_text,
+        table_relationships=table_relationships_enabled(),
+        table_row_edges=table_row_edges_enabled(),
+    )
+
+
 def build_system_prompt(
     prompt_text: str, ontology_text: str, *, table_relationships: bool = False, table_row_edges: bool = False
 ) -> str:

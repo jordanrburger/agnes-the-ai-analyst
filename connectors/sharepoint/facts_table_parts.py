@@ -298,6 +298,42 @@ def _one_part(work: _Work, text: str, limits: tuple[int, int], reask: TableReask
     return work
 
 
+def document_work(
+    *,
+    file_id: str,
+    doc_id: str,
+    collection_id: str,
+    filename: str | None,
+    path: str | None,
+    sha256: str,
+    mapping: dict[str, Any],
+    chunk_texts: list[str],
+    text: str,
+    tabular: bool,
+    overlap_chars: int,
+    limits: tuple[int, int] | None,
+    reask: TableReask | None,
+) -> _Work:
+    from connectors.sharepoint.facts_extraction import _Work, build_user_message
+
+    metadata = {"doc_id": doc_id, "name": filename, "path": path, "collection_id": collection_id}
+    work = _Work(
+        file_id=file_id,
+        doc_id=doc_id,
+        collection_id=collection_id,
+        filename=filename,
+        path=path,
+        sha256=sha256,
+        mapping=mapping,
+        chunk_texts=chunk_texts,
+        user_message=build_user_message(metadata, text),
+        tabular=tabular,
+        sent_chars=len(text),
+        overlap_chars=overlap_chars,
+    )
+    return with_table_parts(work, text=text, metadata=metadata, limits=limits, reask=reask)
+
+
 def with_table_parts(
     work: _Work,
     *,
@@ -388,6 +424,16 @@ def extract_in_parts(extract_one: Callable[..., _DocResult], extractor: Any, wor
     return _merged_result(work, [_part_result(extract_one, extractor, part, **kwargs) for part in requests_of(work)])
 
 
+def render(report: _Report) -> dict[str, int]:
+    return {
+        "docs_in_parts": report.docs_in_parts,
+        "document_parts": report.document_parts,
+        "table_parts_empty": report.table_parts_empty,
+        "table_parts_reasked": getattr(report, "table_parts_reasked", 0),
+        "table_reasks_capped": getattr(report, "table_reasks_capped", 0),
+    }
+
+
 def note_done(report: _Report, work: _Work, entry: dict[str, Any]) -> None:
     if work.parts:
         if len(work.parts) > 1:
@@ -397,10 +443,10 @@ def note_done(report: _Report, work: _Work, entry: dict[str, Any]) -> None:
         reasked = [request.part.position for request in work.parts if request.part and request.part.reasked]
         capped = sum(1 for request in work.parts if request.part and request.part.reask_capped)
         if reasked:
-            report.table_parts_reasked += len(reasked)
+            report.table_parts_reasked = getattr(report, "table_parts_reasked", 0) + len(reasked)
             entry["reasked_parts"] = reasked
         if capped:
-            report.table_reasks_capped += capped
+            report.table_reasks_capped = getattr(report, "table_reasks_capped", 0) + capped
         empty = empty_positions(work)
         if empty:
             report.table_parts_empty += len(empty)

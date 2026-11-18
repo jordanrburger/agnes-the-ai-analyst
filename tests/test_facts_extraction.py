@@ -3624,20 +3624,22 @@ def test_a_short_table_is_one_part_whose_first_call_is_unchanged_and_is_asked_ag
     clients, edges = _deal_nodes()
     metadata = {"doc_id": "doc1", "name": "deals.md", "path": "Sales/deals.xlsx", "collection_id": "col_a"}
 
+    message = build_user_message(metadata, _DEALS)
+
     def document(reask):
-        work = _work(_DEALS, user_message=build_user_message(metadata, _DEALS))
+        work = _work(_DEALS, user_message=message)
         return table_parts.with_table_parts(work, text=_DEALS, metadata=metadata, limits=(50, 10_000), reask=reask)
 
     assert document(None).parts is None
     reask = TableReask(shape=_deal_shape(), budget=ReaskBudget(max_per_document=2, max_per_run=1))
     work = document(reask)
     (part,) = work.parts
-    assert part.user_message == build_user_message(metadata, _DEALS)
+    assert part.user_message == message
     assert (table_parts.cache_suffix_of(part), table_parts.cache_suffix_of(part, retry=True)) == ("", "retry")
 
     complete = StubExtractor([_stream(*clients, *edges)])
     extract_one(complete, work, retry_mode="on_gate_fail")
-    assert complete.seen == [build_user_message(metadata, _DEALS)]
+    assert complete.seen == [message]
 
     short = StubExtractor([_stream(*clients), _stream(*clients, *edges)])
     work = document(reask)

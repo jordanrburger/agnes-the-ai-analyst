@@ -144,11 +144,7 @@ from connectors.sharepoint.facts_transport import default_transport, pass_resolv
 from connectors.sharepoint import facts_coverage as coverage, facts_second_pass as second_pass
 from connectors.sharepoint import facts_empty_reply as empty_reply, facts_table_parts as table_parts
 from connectors.sharepoint.facts_ontology import drop_off_ontology, ontology_vocabulary, render_ontology, vocabulary_for
-from connectors.sharepoint.facts_prompt import (
-    build_system_prompt,
-    table_relationships_enabled,
-    table_row_edges_enabled,
-)
+from connectors.sharepoint.facts_prompt import build_system_prompt as build_system_prompt, system_prompt_in_force
 from connectors.sharepoint.facts_quotes import node_key as _node_key
 from connectors.sharepoint.facts_retry import failed_identities as _failed_identities
 from connectors.sharepoint.facts_retry import merge_retry_facts
@@ -2970,7 +2966,6 @@ class _Report:
         self.docs_skipped_too_large_tabular = 0
         self.docs_truncated = 0
         self.docs_in_parts = self.document_parts = self.table_parts_empty = 0
-        self.table_parts_reasked = self.table_reasks_capped = 0
         self.empty_replies = self.empty_replies_rescued = self.empty_replies_still_empty = 0
         self.facts_failed = 0
         #: Per-document PERMANENT model-call failures
@@ -3163,11 +3158,7 @@ class _Report:
             "docs_skipped_garbled_text": self.docs_skipped_garbled_text,
             "docs_skipped_too_large_tabular": self.docs_skipped_too_large_tabular,
             "docs_truncated": self.docs_truncated,
-            "docs_in_parts": self.docs_in_parts,
-            "document_parts": self.document_parts,
-            "table_parts_empty": self.table_parts_empty,
-            "table_parts_reasked": self.table_parts_reasked,
-            "table_reasks_capped": self.table_reasks_capped,
+            **table_parts.render(self),
             **empty_reply.render(self),
             **coverage.render(self),
             "facts_failed": self.facts_failed,
@@ -3849,13 +3840,7 @@ def _plan_documents(
             if truncated:
                 report.docs_truncated += 1
 
-            metadata = {
-                "doc_id": doc_id,
-                "name": filename,
-                "path": path,
-                "collection_id": collection_id,
-            }
-            work = _Work(
+            yield table_parts.document_work(
                 file_id=file_id,
                 doc_id=doc_id,
                 collection_id=collection_id,
@@ -3864,13 +3849,11 @@ def _plan_documents(
                 sha256=sha256,
                 mapping=mapping,
                 chunk_texts=chunk_texts,
-                user_message=build_user_message(metadata, text),
+                text=text,
                 tabular=tabular,
-                sent_chars=len(text),
                 overlap_chars=duplicated_overlap_chars(chunks_within(chunk_texts, len(text))),
-            )
-            yield table_parts.with_table_parts(
-                work, text=text, metadata=metadata, limits=table_part_limits, reask=table_reask
+                limits=table_part_limits,
+                reask=table_reask,
             )
 
 
@@ -4484,8 +4467,7 @@ def _load_work_for_file(
     if len(text) > char_budget:
         text = text[:char_budget]
         truncated = True
-    metadata = {"doc_id": doc_id, "name": filename, "path": path, "collection_id": collection_id}
-    work = _Work(
+    work = table_parts.document_work(
         file_id=file_id,
         doc_id=doc_id,
         collection_id=collection_id,
@@ -4494,12 +4476,12 @@ def _load_work_for_file(
         sha256=sha256,
         mapping=mapping,
         chunk_texts=chunk_texts,
-        user_message=build_user_message(metadata, text),
+        text=text,
         tabular=tabular,
-        sent_chars=len(text),
         overlap_chars=duplicated_overlap_chars(chunks_within(chunk_texts, len(text))),
+        limits=table_part_limits,
+        reask=table_reask,
     )
-    work = table_parts.with_table_parts(work, text=text, metadata=metadata, limits=table_part_limits, reask=table_reask)
     return work, truncated
 
 
@@ -4783,12 +4765,7 @@ def run_facts_extraction(
     from connectors.sharepoint.facts_prompt import prompt_fingerprint, resolve_extraction_prompt
 
     prompt_text, prompt_origin = resolve_extraction_prompt()
-    system_prompt = build_system_prompt(
-        prompt_text,
-        ontology_text,
-        table_relationships=table_relationships_enabled(),
-        table_row_edges=table_row_edges_enabled(),
-    )
+    system_prompt = system_prompt_in_force(prompt_text, ontology_text)
     fingerprint = prompt_fingerprint(system_prompt)
 
     model = _model()
@@ -5473,6 +5450,7 @@ def _run_batch_pass(
         "max_doc_chars": max_doc_chars,
         "system_prompt_tokens": system_prompt_tokens,
         "max_prompt_tokens": resolved_max_prompt_tokens,
+        "table_reask": table_reask,
     }
 
     def _record_message(file_id: str, message: Any) -> str:
@@ -5486,9 +5464,7 @@ def _run_batch_pass(
         requeue=_requeue,
         sync_retry=_sync_retry,
         record_message=_record_message,
-        load_work=lambda file_id, limits: _load_work_for_file(
-            file_id, table_part_limits=limits, table_reask=table_reask, **load_kwargs
-        ),
+        load_work=lambda file_id, limits: _load_work_for_file(file_id, table_part_limits=limits, **load_kwargs),
         limits=table_part_limits,
         pending_retries=pending_retries,
         docs_state=docs_state,
