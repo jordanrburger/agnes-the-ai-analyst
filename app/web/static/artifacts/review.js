@@ -1461,6 +1461,19 @@
     frame.contentWindow.postMessage({ type: "pub-reveal", tid: String(tid) }, "*");
   }
 
+  function sendInset() {
+    var frame = $("rv-frame");
+    var side = $("rv-side");
+    if (!frame || !frame.contentWindow) { return; }
+    var right = 0;
+    if (!isMobile() && side && !side.hidden && side.getBoundingClientRect && frame.getBoundingClientRect) {
+      var f = frame.getBoundingClientRect();
+      var s = side.getBoundingClientRect();
+      if (s.width > 0) { right = Math.max(0, Math.min(f.right, s.right) - Math.max(f.left, s.left)); }
+    }
+    frame.contentWindow.postMessage({ type: "pub-inset", right: right }, "*");
+  }
+
   /* --------------------------------------------------------- composer */
 
   function releaseComposer() {
@@ -1740,7 +1753,7 @@
     if (!frame || event.source !== frame.contentWindow) { return; }
     var data = event.data;
     if (!data || typeof data !== "object") { return; }
-    if (data.type === "pub-ready") { frameReady = true; sendAnchors(); sendPreselect(); return; }
+    if (data.type === "pub-ready") { frameReady = true; sendAnchors(); sendInset(); sendPreselect(); return; }
     if (data.type === "pub-preselect-missing") {
       setNote("That passage was not found in this version of the document.");
       return;
@@ -1857,6 +1870,10 @@
   if (window.visualViewport && window.visualViewport.addEventListener) {
     window.visualViewport.addEventListener("resize", scheduleViewport);
     window.visualViewport.addEventListener("scroll", scheduleViewport);
+  }
+  window.addEventListener("resize", sendInset);
+  if (typeof MutationObserver === "function") {
+    new MutationObserver(sendInset).observe($("rv-side"), { attributes: true, attributeFilter: ["hidden"] });
   }
   var mobileQuery = window.matchMedia ? window.matchMedia(MOBILE_QUERY) : null;
   if (mobileQuery && mobileQuery.addEventListener) {

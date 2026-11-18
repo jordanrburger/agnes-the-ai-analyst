@@ -592,3 +592,9 @@ A question is always answerable: Answer starts a new chat with the agent that qu
 **Answer:** The `@keboola/design` field as shipped, themed once in `look-next.css`: the fill is the card colour (a 4% light lift in dark), so on a grey group it reads raised, the edge is a 20% ink hairline that darkens to 36% on hover, the placeholder is `--muted-foreground`, the side padding is 12px, focus is a 1px indigo edge with a 3px soft halo, and error or warning keep their red or amber edge. Height (36px) and corner (`--radius-lg`) are the design system's. No page or pattern restyles a field, and no surface patches field colours locally.
 **Why:** A grey fill plus a full border read as dated, broke the "tinted surfaces have no border" rule, disappeared on grey groups and drew a 4px focus ring louder than the content.
 **Source:** field refresh proposal (direction A, Hairline), 2026-11-13
+
+### D78: Does opening the viewer's side panel make the item narrower?
+
+**Answer:** No. On a desktop (768px and wider) the viewer's right side panel lies over the right edge of the canvas and never resizes it, so a published artifact never reflows when a panel opens; the overlap is sent to the frame as `pub-inset`, which keeps the in-frame Comment chip left of the covered strip. The viewer's own notices above the canvas keep clear of the panel. Picking a comment scrolls the artifact only when its passage is not fully in view or is clipped inside the page. The left Contents panel (D72) and phones are unchanged. This amends `ViewerPage` (D68, D72) and applies to the legacy review page on the reader host too.
+**Why:** Opening Comments narrowed the artifact, so its text rewrapped and the passage a reader had just selected jumped away from where they were reading.
+**Source:** `web/src/patterns/ViewerPage.css`, `app/web/static/artifacts/review.css`, `app/web/static/artifacts/review-helper.js`; keboola/agnes-the-ai-analyst#7434

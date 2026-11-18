@@ -99,6 +99,16 @@ import { offerItems } from './offer'
 import type { NoteItem } from '../../patterns'
 import { ReadingNow, cursorItems, usePresence } from './presence'
 
+function panelInset(frame: HTMLIFrameElement | null): number {
+  if (!frame || frame.closest('.viewer-page__present')) return 0
+  const aside = frame.closest('.viewer-page')?.querySelector('.viewer-page__panel')
+  if (!aside) return 0
+  const f = frame.getBoundingClientRect()
+  const s = aside.getBoundingClientRect()
+  if (s.width <= 0) return 0
+  return Math.max(0, Math.min(f.right, s.right) - Math.max(f.left, s.left))
+}
+
 function storage(): Storage | null {
   try {
     return window.localStorage
@@ -811,6 +821,15 @@ export function useArtifactViewer(
     setPassage(null)
   }, [showing, setPassage])
   useEffect(() => {
+    const send = () => {
+      const frame = frameRef.current
+      frame?.contentWindow?.postMessage({ type: 'pub-inset', right: panelInset(frame) }, '*')
+    }
+    send()
+    window.addEventListener('resize', send)
+    return () => window.removeEventListener('resize', send)
+  }, [panel, contentsOpen, presenting])
+  useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       const msg = frameMessage(event, frameRef.current)
       if (!msg) return
@@ -829,6 +848,7 @@ export function useArtifactViewer(
           comment: mayComment.current === true,
           link: passageRef.current !== null,
         })
+        postToFrame({ type: 'pub-inset', right: panelInset(frameRef.current) })
         if (pendingReveal.current) {
           const tid = pendingReveal.current
           pendingReveal.current = null

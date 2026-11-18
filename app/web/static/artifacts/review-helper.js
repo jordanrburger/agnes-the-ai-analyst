@@ -438,6 +438,9 @@
   var mayComment = false;
   var mayLink = false;
   var chip = null;
+  var chipRight = 0;
+  var chipWidth = 110;
+  var inset = 0;
 
   function hideChip() {
     if (chip && chip.parentNode) { chip.parentNode.removeChild(chip); }
@@ -472,6 +475,13 @@
   }
 
   var lastQuote = null;
+
+  function placeChip() {
+    if (!chip) { return; }
+    var left = Math.max(8, Math.min(chipRight - 40,
+      window.scrollX + document.documentElement.clientWidth - chipWidth - inset));
+    chip.style.left = left + "px";
+  }
 
   function showChip(quote) {
     hideChip();
@@ -510,12 +520,12 @@
     var width = fragment && mayComment ? 200 : 110;
     var above = rect.top - 40;
     var top = (above > 4 ? above : rect.bottom + 8) + window.scrollY;
-    var left = Math.max(8, Math.min(rect.right + window.scrollX - 40,
-      window.scrollX + document.documentElement.clientWidth - width));
     bar.style.top = top + "px";
-    bar.style.left = left + "px";
     document.documentElement.appendChild(bar);
     chip = bar;
+    chipRight = rect.right + window.scrollX;
+    chipWidth = width;
+    placeChip();
   }
 
   document.addEventListener("mouseup", function (event) {
@@ -676,6 +686,11 @@
       if (!mayComment && !mayLink) { hideChip(); } else if (chip && lastQuote) { showChip(lastQuote); }
     }
     if (data.type === "pub-active") { markActive(typeof data.tid === "string" ? data.tid : ""); }
+    if (data.type === "pub-inset" && event.source === window.parent && event.origin === ORIGIN &&
+        typeof data.right === "number" && isFinite(data.right)) {
+      inset = Math.max(0, Math.min(data.right, window.innerWidth || 0));
+      placeChip();
+    }
   });
 
   var activeTid = "";
@@ -742,12 +757,107 @@
     selection.removeAllRanges();
     selection.addRange(range);
     var holder = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentNode;
-    if (holder && holder.scrollIntoView) { holder.scrollIntoView({ block: "center" }); }
+    if (holder) { bringIntoView([{ item: range, from: holder, target: holder }]); }
     var quote = readQuote();
     if (!quote) { post({ type: "pub-preselect-missing" }); return; }
     quote.requested = true;
     reported = true;
     post(quote);
+  }
+
+  function unionOf(items) {
+    var box = null;
+    for (var i = 0; i < items.length; i++) {
+      var rects = items[i].getClientRects ? items[i].getClientRects() : [];
+      for (var j = 0; j < rects.length; j++) {
+        var r = rects[j];
+        if (!r.width && !r.height) { continue; }
+        if (!box) { box = { top: r.top, bottom: r.bottom, left: r.left, right: r.right }; continue; }
+        box.top = Math.min(box.top, r.top);
+        box.bottom = Math.max(box.bottom, r.bottom);
+        box.left = Math.min(box.left, r.left);
+        box.right = Math.max(box.right, r.right);
+      }
+    }
+    return box;
+  }
+
+  function clips(value) {
+    return !!value && value !== "visible";
+  }
+
+  function clipBoxes(starts) {
+    var seen = [];
+    var boxes = [];
+    var rootStyle = window.getComputedStyle ? window.getComputedStyle(document.documentElement) : null;
+    var bodyIsViewport = !rootStyle || (!clips(rootStyle.overflowX) && !clips(rootStyle.overflowY));
+    for (var i = 0; i < starts.length; i++) {
+      for (var node = starts[i]; node && node.nodeType === 1; node = node.parentElement) {
+        if (node === document.documentElement) { break; }
+        if (node === document.body && bodyIsViewport) { break; }
+        if (seen.indexOf(node) >= 0) { break; }
+        seen.push(node);
+        var style = window.getComputedStyle ? window.getComputedStyle(node) : null;
+        if (!style || style.display === "inline") { continue; }
+        var x = clips(style.overflowX);
+        var y = clips(style.overflowY);
+        if (!x && !y) { continue; }
+        var r = node.getBoundingClientRect();
+        var left = r.left + node.clientLeft;
+        var top = r.top + node.clientTop;
+        boxes.push({ node: node, x: x, y: y, left: left, right: left + node.clientWidth,
+          top: top, bottom: top + node.clientHeight });
+      }
+    }
+    return boxes;
+  }
+
+  function clipped(entries, boxes) {
+    for (var i = 0; i < entries.length; i++) {
+      var own = unionOf([entries[i].item]);
+      if (!own) { continue; }
+      for (var j = 0; j < boxes.length; j++) {
+        var b = boxes[j];
+        if (!b.node.contains(entries[i].from)) { continue; }
+        if (b.x && (own.left < b.left || own.right > b.right)) { return true; }
+        if (b.y && (own.top < b.top || own.bottom > b.bottom)) { return true; }
+      }
+    }
+    return false;
+  }
+
+  function inViewport(box) {
+    return box.top >= 0 && box.bottom <= window.innerHeight && box.left >= 0 && box.right <= window.innerWidth;
+  }
+
+  function scrollBehavior() {
+    var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)");
+    return reduce && reduce.matches ? "instant" : "smooth";
+  }
+
+  function nearestMiddle(entries, box) {
+    var middle = (box.top + box.bottom) / 2;
+    var best = entries[0].target;
+    var bestDistance = Infinity;
+    for (var i = 0; i < entries.length; i++) {
+      var own = unionOf([entries[i].item]);
+      if (!own) { continue; }
+      var distance = Math.abs((own.top + own.bottom) / 2 - middle);
+      if (distance < bestDistance) { bestDistance = distance; best = entries[i].target; }
+    }
+    return best;
+  }
+
+  function bringIntoView(entries) {
+    if (!entries.length) { return; }
+    var box = unionOf(entries.map(function (e) { return e.item; }));
+    if (!box) { return; }
+    var boxes = clipBoxes(entries.map(function (e) { return e.from; }));
+    if (inViewport(box) && !clipped(entries, boxes)) { return; }
+    var fits = box.bottom - box.top <= window.innerHeight;
+    var target = fits ? nearestMiddle(entries, box) : entries[0].target;
+    if (!target || !target.scrollIntoView) { return; }
+    target.scrollIntoView({ block: fits ? "center" : "start", inline: "nearest", behavior: scrollBehavior() });
   }
 
   var revealTimer = null;
@@ -759,7 +869,7 @@
       if (marks[i].getAttribute(ATTR) === tid) { hits.push(marks[i]); }
     }
     if (!hits.length) { return; }
-    if (hits[0].scrollIntoView) { hits[0].scrollIntoView({ block: "center", behavior: "smooth" }); }
+    bringIntoView(hits.map(function (mark) { return { item: mark, from: mark, target: mark }; }));
     hits.forEach(function (mark) { mark.classList.add("pub-revealed"); });
     if (revealTimer !== null) { window.clearTimeout(revealTimer); }
     revealTimer = window.setTimeout(function () {
@@ -768,6 +878,7 @@
     }, 1600);
   }
 
+  window.addEventListener("resize", placeChip);
   post({ type: "pub-ready" });
   reportScroll();
 })();
