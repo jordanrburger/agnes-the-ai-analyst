@@ -1261,10 +1261,6 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "directory_unit",
     "admin_directory_sync_status",
     "admin_directory_sync_run",
-    "admin_directory_source_test",
-    "admin_directory_source_sweep",
-    "admin_directory_source_webhook_ping",
-    "admin_directory_source_webhook_redeliver",
     "directory_search",
     "directory_units",
     "directory_reporting_lines",
@@ -2359,16 +2355,7 @@ DIRECTORY_TOOL_NAMES = frozenset(
         "admin_directory_source_remove",
     }
 )
-DIRECTORY_SYNC_TOOL_NAMES = frozenset(
-    {
-        "admin_directory_sync_status",
-        "admin_directory_sync_run",
-        "admin_directory_source_test",
-        "admin_directory_source_sweep",
-        "admin_directory_source_webhook_ping",
-        "admin_directory_source_webhook_redeliver",
-    }
-)
+DIRECTORY_SYNC_TOOL_NAMES = frozenset({"admin_directory_sync_status", "admin_directory_sync_run"})
 CAPABILITIES_TOOL_NAMES = frozenset(
     {
         "record_help",
@@ -9498,80 +9485,6 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=False)
-    async def admin_directory_source_test(source: str) -> dict:
-        """Try an HR or SCIM directory source without storing anything (admin only): five people are read from the HR system, or a SCIM source answers its endpoint and how many users were pushed.
-
-        Args:
-            source: The name of the Workday, Personio or SCIM source.
-
-        Answers ``ok``; ``people`` (``key``, ``name``, ``email``, ``title``, ``unit``, ``status``, ``start_date``, ``end_date``) and ``requests``; on a failure ``ok`` is false and ``error`` carries ``code``, ``message`` (the vendor's own words) and ``missing_scope`` (the permission to grant). Mirrors ``POST /api/admin/directory/sources/{source}/test`` and ``agnes admin directory source test``. 404 ``directory_source_not_found`` for an unknown source. Adding a source, setting its secret, issuing a SCIM token and registering a webhook are not tools: they handle secrets, so use the web page or the CLI.
-        """
-        async with _self_call_client() as c:
-            r = await c.post(
-                f"{base_url}/api/admin/directory/sources/{quote(source.strip(), safe='')}/test",
-                headers=headers_fn(),
-                timeout=90,
-            )
-            _raise_for_status_with_detail(r)
-            return r.json()
-
-    @tool(read_only=False)
-    async def admin_directory_source_sweep(source: str) -> dict:
-        """Read an HR directory source in full now, outside its schedule (admin only): everyone is read, new people are added, renames, leavers, leave and future hires are followed, and people are paired by employee id, then work email, then alias; ambiguous ones wait under Review > Unmatched.
-
-        Args:
-            source: The name of the Workday or Personio source.
-
-        Answers ``read``, ``created``, ``updated``, ``unchanged``, ``unmatched``, ``gone``, ``departed``, ``failed``, ``blocked`` (a missing permission), ``missing_scope`` and ``message`` (the vendor's words). Mirrors ``POST /api/admin/directory/sources/{source}/sweep`` and ``agnes admin directory source sweep``. 404 ``directory_source_not_found`` for a source that is not an HR source; 409 ``directory_sync_off`` while ``directory.sync.enabled`` is off.
-        """
-        async with _self_call_client() as c:
-            r = await c.post(
-                f"{base_url}/api/admin/directory/sources/{quote(source.strip(), safe='')}/sweep",
-                headers=headers_fn(),
-                timeout=120,
-            )
-            _raise_for_status_with_detail(r)
-            return r.json()
-
-    @tool(read_only=False)
-    async def admin_directory_source_webhook_ping(source: str) -> dict:
-        """Ask Personio to ping the webhook receiver of an HR source (admin only) and answer whether it was delivered.
-
-        Args:
-            source: The name of the Personio source.
-
-        Answers ``is_delivered`` and ``status_code``. Mirrors ``POST /api/admin/directory/sources/{source}/webhook/ping`` and ``agnes admin directory source webhook ping``. 409 ``webhook_missing`` when no webhook is registered. Registering, rotating and removing the webhook handle secrets, so they are not tools.
-        """
-        async with _self_call_client() as c:
-            r = await c.post(
-                f"{base_url}/api/admin/directory/sources/{quote(source.strip(), safe='')}/webhook/ping",
-                headers=headers_fn(),
-                timeout=60,
-            )
-            _raise_for_status_with_detail(r)
-            return r.json()
-
-    @tool(read_only=False)
-    async def admin_directory_source_webhook_redeliver(source: str, since: str) -> dict:
-        """Ask Personio to resend the webhook events since a time (admin only); events already applied are absorbed as duplicates.
-
-        Args:
-            source: The name of the Personio source.
-            since: An ISO 8601 time, at most 30 days back.
-
-        Answers ``redelivery_id`` and ``total``. Mirrors ``POST /api/admin/directory/sources/{source}/webhook/redeliver`` and ``agnes admin directory source webhook redeliver --since``. 422 ``since_too_old`` beyond 30 days; 409 ``webhook_missing``.
-        """
-        async with _self_call_client() as c:
-            r = await c.post(
-                f"{base_url}/api/admin/directory/sources/{quote(source.strip(), safe='')}/webhook/redeliver",
-                headers=headers_fn(),
-                json={"since": since.strip()},
-                timeout=60,
-            )
-            _raise_for_status_with_detail(r)
-            return r.json()
-
-    @tool(read_only=False)
     async def directory_correction_report(email: str, field: str, proposed: str, note: str = "") -> dict:
         """Report that the directory has someone's manager, unit, title or name wrong, when the person you work for says so. An admin applies or declines the report and the person gets an Inbox update; nothing changes until then.
 
@@ -9771,7 +9684,7 @@ def register_foundation_tools(
             limit: Items per page, 1 to 200.
             cursor: ``next_cursor`` of the previous page.
 
-        Each item has ``id``, ``provider``, ``kind`` (``sync`` for an identity provider, ``hris:workday``, ``hris:personio`` or ``scim``), ``email``, ``reason`` ({UNMATCHED_REASONS}), what the provider reported and the ``candidates`` it might be. Decide with ``admin_directory_link`` and the item's ``id`` as ``unmatched_id``. Mirrors ``GET /api/admin/directory/unmatched`` and ``agnes admin directory unmatched``.
+        Each item has ``id``, ``provider``, ``kind`` (``sync`` for an identity provider or ``scim``), ``email``, ``reason`` ({UNMATCHED_REASONS}), what the provider reported and the ``candidates`` it might be. Decide with ``admin_directory_link`` and the item's ``id`` as ``unmatched_id``. Mirrors ``GET /api/admin/directory/unmatched`` and ``agnes admin directory unmatched``.
         """
         params: dict[str, str | int] = {"limit": limit}
         if cursor.strip():

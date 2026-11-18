@@ -62,7 +62,7 @@ _SOURCE_COLUMNS = (
 _SYNC_SOURCE_COLUMNS = _SOURCE_COLUMNS + ", sync_cursor, last_sweep_at, last_error_detail"
 _ATTRIBUTE_COLUMNS = "email, source, unit, unit_path, manager_email, title, name, updated_at"
 _PERSON_COLUMNS = "p.id, p.primary_email, p.user_id, p.status"
-_RANKED_KINDS_SQL = "'import', 'hris:workday', 'hris:personio', 'scim'"
+_RANKED_KINDS_SQL = "'import', 'scim'"
 _EDIT_BATCH = 500
 _ACCOUNT_MATCH = "EXISTS (SELECT 1 FROM users u WHERE lower(u.email) = {email})"
 
