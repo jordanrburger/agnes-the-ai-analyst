@@ -340,27 +340,31 @@ not destroy each other. Each source keeps its own rows, and the directory
 decides every field of every person on its own:
 
 1. An [admin edit](#admin-edits) wins.
-2. Otherwise the first source in the **source order** that speaks for the
-   field. A source speaks for the columns its file has, and an empty cell in a
-   column it has clears the field instead of passing it on to the next source.
+2. Otherwise the first source in the **source order** that has a value. With a
+   [main source](#main-source) that source is first. An empty value passes to
+   the next source, unless the source [holds the field even when empty](#fields-held-even-when-empty).
 3. Otherwise what directory sync fills in.
 
 So a source that lists only `email` and `title` decides titles and nothing
 else, and removing it, or importing a snapshot that leaves a person out, never
-removes the unit or manager another source gave them. A person leaves the
-directory only when no source, no sync and no admin edit holds them.
+removes the unit or manager another source gave them.
 
-The order is the rank of each imported source: rank 1 is asked first. A new
-source goes last. Change the order in the CLI:
+There is one list in Directory > Sources. The main source is pinned on top;
+below it come imports, jobs and SCIM sources, moved with the arrows beside
+each; at the bottom the group of Okta, Google and Microsoft, which only fill in
+and are ordered among themselves on their own rows. A new source goes last of
+the explicit ones. Change the order in the CLI:
 
 ```bash
 agnes admin directory sources --order hr,lms
+agnes admin directory source update sync:okta --rank 2
 ```
 
-That puts `hr` first and `lms` second; imported sources you leave out follow in
-their old order. The same is `PATCH /api/admin/directory/sources/{source}` with
+That puts `hr` first and `lms` second; sources you leave out follow in their old
+order. The same is `PATCH /api/admin/directory/sources/{source}` with
 `{"rank": 1}` over REST, and the `admin_directory_source_rank` tool over MCP.
-The Sources table in the web shows the order with up and down arrows beside each imported source; a click moves the source one place.
+The `directory.sources.<provider>.rank` key in `instance.yaml` is gone; the order
+is kept on the source rows.
 
 ### Admin edits
 
@@ -448,6 +452,93 @@ marks the source **Stale** when its last import is older:
 `agnes admin directory sources` shows when each source's export was generated
 and when it was imported, so an admin can tell how old the directory is.
 
+## Sources of people
+
+By default every source adds people: imports, SCIM, and the directory sync of
+Okta, Google and Microsoft. If one of your sources is the system of record for
+who works at the company (an HR export, a job, a SCIM feed), choose it as the
+**main source**. The directory then lists the people your own sources hold, and
+the identity providers only help.
+
+| Rule | With a main source | Without a main source |
+|---|---|---|
+| Who is in the directory | The main source and every source an admin added: other imports, jobs and SCIM sources, for example a contractors file. Okta, Google and Microsoft add nobody. | As before: directory sync adds people too. |
+| Departure | The highest source in the [source order](#source-order) that holds the person and is not a provider decides. An account disabled in a provider is only a notice under Review. | As before: a person leaves when every source that knows them agrees. |
+| People only in Okta, Google or Microsoft | Not listed, but kept with their ids, aliases and history. Review lists them under **Only in Okta**, **Only in Google** or **Only in Microsoft**, where you can add them to the directory or ignore them. | Listed. |
+| Field values (unit, manager, title, name) | An admin edit, then the main source, then the other sources in order, then Okta, Google and Microsoft. | The same, without a main source. |
+| An empty field | It means unknown: the next source in order fills it, unless the source [holds the field even when empty](#fields-held-even-when-empty). An admin edit always wins. | The same. |
+| Primary email | From the main source. Confirming it renames nobody; the main source's next write does, for a person it pairs by employee id or alias, and the old address stays as an alias. | From the highest source in the order. |
+| Choosing or changing the main source | A preview first, then a confirmation. | |
+
+Without a main source everything works as it did.
+
+| Setting | Where | Default |
+|---|---|---|
+| Main source of people | Directory > Sources, after a preview | none |
+| Source order | Directory > Sources, one list ([Source order](#source-order)) | order of adding |
+| Fields held even when empty | Per source: unit, manager, title, name | none |
+
+### Main source
+
+In Directory > Sources choose **Main source** and pick an import, API, job or
+SCIM source. {{ brand }} first shows a preview: how many people would leave the
+directory for **Only in Okta, Google or Microsoft** (people who leave and people
+who leave with an admin edit are counted separately), who would return, whose
+departure changes, and whose primary email changes. Confirm the preview to
+apply it; if anything changed since you looked, the confirmation is refused
+with `409` and you preview again. Choose **None** to go back to no main source:
+the people who were only in a provider come back.
+
+```bash
+agnes admin directory main-source show
+agnes admin directory main-source preview hr
+agnes admin directory main-source set hr
+agnes admin directory main-source set --none
+```
+
+`preview` accepts `--none` too, and `set` asks before it applies unless you pass
+`--yes`. Setting the main source is not offered over MCP: the tools
+`admin_directory_main_source` and `admin_directory_main_source_preview` only
+read.
+
+### Fields held even when empty
+
+By default an empty value means unknown and the next source fills the field.
+For a source that is the truth about a field, for example an HR export where an
+empty manager means no manager, open the source's row menu and choose **Fields
+held even when empty**, then tick unit, manager, title or name. An empty value
+from that source then stops the search. An admin edit still wins.
+
+```bash
+agnes admin directory source update hr --held-empty unit,manager_email
+agnes admin directory source update hr --held-empty none
+```
+
+### Only in Okta
+
+While a main source is set, people only a provider knows are not listed and
+nobody is deleted. Review shows them under **Only in Okta**, **Only in Google**
+or **Only in Microsoft**:
+
+- **Add to the directory** lists the person and holds them: you hold the person
+  until you use **Mark as left**.
+- **Ignore** hides the person from the list until the provider's data about them
+  changes.
+
+People search still finds a person who has an account as **Not in the
+directory**. Nothing here changes who can reach what. Over the CLI these are
+`agnes admin directory only-in-provider`; over REST `GET /api/admin/directory/only-in-provider`
+and `PATCH /api/admin/directory/people/{person}` with `included`, `ignored` or `left`.
+
+### Disabled in the provider, active in the source
+
+A provider never departs a person while a main source is set. When Okta, Google
+or Microsoft disables an account the source still lists as active, Review shows
+a notice, **Disabled in the provider, active in the source**
+(`agnes admin directory provider-notices`). Fix it in the source. A person you
+added with **Add to the directory** leaves through **Mark as left**, which is
+refused while a higher source still holds them.
+
 ## Directory sync
 
 When your instance already reads people's groups from Microsoft Entra, Okta or
@@ -490,8 +581,8 @@ provider says otherwise, and an admin edit is never overwritten. An edit holds
 only the field it was made for: the person's other fields keep their source and
 keep updating, and the edit stays when the import that supplied the person no
 longer lists them. When a later import drops a field, the synced value comes
-back by itself. Several providers on one instance: Entra before Okta before
-Google, or the order of their `rank`.
+back by itself. Several providers on one instance are ordered among themselves in
+Directory > Sources.
 
 ### Permissions
 
@@ -528,7 +619,6 @@ directory:
       base_url: https://graph.microsoft.us
       login_url: https://login.microsoftonline.us
       interval_minutes: 60
-      rank: 1
 ```
 
 - `sources.<provider>` is optional. A provider with a Group Source and no entry
@@ -545,16 +635,23 @@ directory:
   sync only; the Group Source that decides sign-in access keeps using the
   provider's public addresses. A saved change link for another address is
   dropped and the next sweep reads everyone again.
-- `rank` orders the providers when more than one reports the same person.
 
 ### Departures
 
-When the provider says a person has left, they are marked at once and People
-shows **Not reported by ‹provider›**. Left means: Entra `accountEnabled` is
-false, or the user is deleted; Okta deprovisioned or deleted; Google
-suspended, archived or deleted. An Okta **suspended** user is on leave and
-stays. When several providers know the person, they have left when every one of
-them says so.
+Without a main source, when the provider says a person has left they are
+marked at once and People shows **Not reported by ‹provider›**. Left means:
+Entra `accountEnabled` is false, or the user is deleted; Okta deprovisioned or
+deleted; Google suspended, archived or deleted. An Okta **suspended** user is on
+leave and stays. When several providers know the person, they have left when
+every one of them says so.
+
+A person an import or a SCIM source stops listing is not dropped at once: the
+row stays until the grace period ends and the person shows in the departed
+list. Reverting an import deletes at once.
+
+With a [main source](#main-source) the highest source in the order that holds
+the person and is not a provider decides, and a provider never departs anyone;
+a provider disabling an active person is only a notice under Review.
 
 After `departure_grace_days` (30 by default; `0` means the next sweep) the
 person drops out of the chart, the counts and search. Nothing is deleted: their
@@ -676,7 +773,7 @@ The admin MCP tools are `admin_directory_sync_status` and
 `admin_directory_corrections`, `admin_directory_correction_decide` and
 `admin_directory_orphans`, and for admin edits and the source order
 `admin_directory_person_set`, `admin_directory_person_release`,
-`admin_directory_differences` and `admin_directory_source_rank`, and for identity sync `admin_directory_unmatched`, `admin_directory_link`,
+`admin_directory_differences` and `admin_directory_source_rank`, for the main source and the review lists `admin_directory_main_source`, `admin_directory_main_source_preview`, `admin_directory_only_in_provider` and `admin_directory_provider_notices` (read and preview only), and for identity sync `admin_directory_unmatched`, `admin_directory_link`,
 `admin_directory_unlink`, `admin_directory_alias_add`, `admin_directory_alias_remove` and `admin_directory_departed`, and for imports the tools named under [Guards](#guards). Deciding a report over MCP is the same admin write as
 Review here and `agnes admin directory decide`: only an admin can do it, and it
 is recorded in the audit log the same way.
@@ -685,15 +782,15 @@ is recorded in the audit log the same way.
 
 An identity provider, or a service that carries an HR system's data, can push
 people to {{ brand }} over SCIM 2.0. A SCIM source is a source like an import:
-it ranks in the [source order](#source-order), the first source that speaks for
-a field decides it, an admin edit always wins, and directory sync only fills
-what is left. A new SCIM source goes **last** in the order. Add one in the web or from
+it has a place in the [source order](#source-order), the first source with a
+value for a field decides it, an admin edit always wins, and directory sync only
+fills what is left. It can also be the [main source](#main-source). A new SCIM source goes **last** in the order. Add one in the web or from
 the CLI.
 
 ### In the web
 
 Under Admin > Directory, **Add a source** offers **File import** and **SCIM**.
-A SCIM source takes a name and a rank, then shows its address and the token
+A SCIM source takes a name and an optional rank, then shows its address and the token
 once: copy it before you close the panel. Click a source's row, or choose
 **Open** in its menu, for its panel: the rank, the people, the records waiting
 under Review, the last push, the users pushed, the address to copy and **Issue a
@@ -739,9 +836,11 @@ cannot be created.
   minute (`directory.sources.<name>.rate_limit_per_minute`) and then gets `429`.
   While the People section is off the endpoint answers `503`.
 
-A person who is deactivated by one source and still active in another stays
-active; they leave when every source that holds them says so, and drop out
-after the grace period like any [departure](#departures).
+Without a main source, a person who is deactivated by one source and still
+active in another stays active; they leave when every source that holds them
+says so. With a main source the highest explicit source that holds them
+decides. Either way they drop out after the grace period like any
+[departure](#departures).
 
 ### Matching SCIM users
 
@@ -766,14 +865,19 @@ The REST calls behind the commands, documented in the
 | `PUT /api/admin/directory/sources/{source}` | admins | Plan and apply in one call; the body is `{"generated_at": "...", "rows": [...]}`, plus `"dry_run": true` to plan only and `"accept"`; a guard that trips answers `409 import_guard_not_accepted` |
 | `PUT /api/directory/sources/{source}` | a service account token with `directory-import:{source}` | The same, for a job; counts only |
 | `DELETE /api/admin/directory/sources/{source}` | admins | Remove an imported source and the people it holds, as a plan applied at once that can be reverted |
-| `GET /api/admin/directory/sources` | admins | The sources, imports first in source order, and their counts |
+| `GET /api/admin/directory/sources` | admins | The sources in source order, the main source first and the providers last, and their counts |
 | `POST /api/admin/directory/sources` | admins | Add a SCIM source: `name`, `kind` (`scim`) and an optional `rank` |
 | `GET /api/admin/directory/sources/{source}` | admins | One SCIM source: place in the source order, endpoint, users pushed, last push and unmatched records |
 | `POST /api/admin/directory/sources/{source}/scim-token` | admins | Issue the SCIM bearer token, shown once |
 | `/scim/v2/Users`, `/ServiceProviderConfig`, `/Schemas`, `/ResourceTypes`, `/Groups` | an identity provider with a SCIM token | SCIM 2.0 (RFC 7644) |
-| `PATCH /api/admin/directory/sources/{source}` | admins | Move an imported source in the source order (`rank`), save its `columns` map, set `stale_after_hours` and `mass_removal_threshold` |
+| `PATCH /api/admin/directory/sources/{source}` | admins | Move a source in the source order (`rank`), set the fields it holds even when empty (`held_empty`), save its `columns` map, set `stale_after_hours` and `mass_removal_threshold` |
+| `GET /api/admin/directory/main-source` | admins | The main source and its source order |
+| `POST /api/admin/directory/main-source/preview` | admins | Preview choosing a main source (or none): leaving, leaving with an admin edit, returning, departures, primary-email changes; answers a `plan_id` |
+| `PUT /api/admin/directory/main-source` | admins | Confirm a preview with its `plan_id`; `409` when it is stale |
+| `GET /api/admin/directory/only-in-provider` | admins | People only an identity provider knows while a main source is set |
+| `GET /api/admin/directory/provider-notices` | admins | Accounts disabled in a provider while the source holds the person active |
 | `GET /api/admin/directory/people/{person}` | admins | Read one person's record, edits, aliases and linked records |
-| `PATCH /api/admin/directory/people/{person}` | admins | Set admin edits for a person by email or id |
+| `PATCH /api/admin/directory/people/{person}` | admins | Set admin edits for a person by email or id; `included`, `ignored` or `left` for the review lists |
 | `DELETE /api/admin/directory/people/{person}/edits/{field}` | admins | Release one admin edit |
 | `GET /api/admin/directory/differences` | admins | The admin edits that differ from the sources |
 | `GET /api/admin/directory/unmatched` | admins | The provider records sync could not pair with one person |
