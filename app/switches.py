@@ -3725,6 +3725,51 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="extraction_facts_table_row_edges",
+        purpose="rollout",
+        introduced="2026-11-18",
+        issue=7758,
+        config_keys=("extraction", "facts", "table_row_edges_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Fact extraction reads every table row as a statement with a revised rule: a column header that "
+            "names only an entity type fits every relationship type between those types; a relationship type "
+            "that records something negative, ended, trialled, rejected, former, proposed or alternative is used "
+            "only when the row, its header or the document's own words say so; and when exactly one other type "
+            "joins the row's entity types the row states it, while two or more with no header to choose emit no "
+            "relationship. Replaces the extraction_facts_table_relationships rule when both are on and changes "
+            "the prompt fingerprint. Off: the prompt is unchanged."
+        ),
+    ),
+    Switch(
+        name="extraction_facts_table_reask",
+        purpose="rollout",
+        introduced="2026-11-18",
+        issue=7758,
+        config_keys=("extraction", "facts", "table_reask_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Fact extraction asks once more about a table part whose reply ties under half the rows of its "
+            "tables that can state a fact: tables whose header names a relationship type's source and target "
+            "entity types, or an entity type and one of its attributes. A document whose tables fit in one part "
+            "is checked the same way, with its first call unchanged. At most "
+            "extraction.facts.table_reask_max_per_document re-asks per document and "
+            "extraction.facts.table_reask_max_per_run per pass; the run report counts table_parts_reasked and "
+            "table_reasks_capped. Needs extraction_facts_table_parts. Off: only a part whose rows yield no fact "
+            "is asked again."
+        ),
+    ),
+    Switch(
         name="extraction_facts_coverage_manifest",
         purpose="rollout",
         introduced="2026-11-12",

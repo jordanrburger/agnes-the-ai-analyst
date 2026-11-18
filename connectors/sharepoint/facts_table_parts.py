@@ -399,7 +399,8 @@ def note_done(report: _Report, work: _Work, entry: dict[str, Any]) -> None:
         if reasked:
             report.table_parts_reasked += len(reasked)
             entry["reasked_parts"] = reasked
-        report.table_reasks_capped += capped
+        if capped:
+            report.table_reasks_capped += capped
         empty = empty_positions(work)
         if empty:
             report.table_parts_empty += len(empty)
