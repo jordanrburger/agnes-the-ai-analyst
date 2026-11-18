@@ -1,0 +1,761 @@
+- id: 20261135/wide/01-count/narrow
+  shape: 1
+  shape_name: count
+  covered_by_slice_1: true
+  tier: narrow
+  documents_needed: 1
+  asker: ravi@outfitters.example
+  question: How many products use Natural Latex Lite?
+  params:
+  - material:natural-latex-lite
+  answer:
+    kind: count
+    value: 1
+- id: 20261135/wide/02-count-union/narrow
+  shape: 2
+  shape_name: count-union
+  covered_by_slice_1: false
+  tier: narrow
+  documents_needed: 2
+  asker: jun@outfitters.example
+  question: How many products use Natural Latex Lite or Organic Cotton 140D?
+  params:
+  - material:natural-latex-lite
+  - material:organic-cotton-140d
+  answer:
+    kind: count
+    value: 2
+- id: 20261135/wide/03-node-average/narrow
+  shape: 3
+  shape_name: node-average
+  covered_by_slice_1: true
+  tier: narrow
+  documents_needed: 2
+  asker: ravi@outfitters.example
+  question: What is the average headcount of the suppliers of Closed-Cell Foam 140D?
+  params:
+  - material:closed-cell-foam-140d
+  answer:
+    kind: number
+    value: 2600.0
+    tolerance: 0.5
+- id: 20261135/wide/04-project-average/narrow
+  shape: 4
+  shape_name: project-average
+  covered_by_slice_1: true
+  tier: narrow
+  documents_needed: 1
+  asker: cleo@outfitters.example
+  question: What is the average budget of the projects that evaluated Carbon Composite 70D?
+  params:
+  - material:carbon-composite-70d
+  answer:
+    kind: number
+    value: 453000.0
+    tolerance: 1.0
+- id: 20261135/wide/05-edge-average/narrow
+  shape: 5
+  shape_name: edge-average
+  covered_by_slice_1: true
+  tier: narrow
+  documents_needed: 2
+  asker: lena@outfitters.example
+  question: What was the average yearly contract cost for Closed-Cell Foam 70D in FY2023, across its suppliers?
+  params:
+  - material:closed-cell-foam-70d
+  - '2023'
+  answer:
+    kind: number
+    value: 1836750.0
+    tolerance: 1.0
+- id: 20261135/wide/06-complete-list/narrow
+  shape: 6
+  shape_name: complete-list
+  covered_by_slice_1: true
+  tier: narrow
+  documents_needed: 2
+  asker: ben@outfitters.example
+  question: List every product that uses Merino Blend 210D.
+  params:
+  - material:merino-blend-210d
+  answer:
+    kind: list
+    items:
+    - Sedgemoor Alpine Rain Shell
+    - Valewood Summit Camp Stove
+- id: 20261135/wide/07-period-benchmark/narrow
+  shape: 7
+  shape_name: period-benchmark
+  covered_by_slice_1: true
+  tier: narrow
+  documents_needed: 1
+  asker: cleo@outfitters.example
+  question: What were total sales across the stores in the Far West region in FY2022?
+  params:
+  - Far West
+  - '2022'
+  answer:
+    kind: number
+    value: 4511000.0
+    tolerance: 1.0
+- id: 20261135/wide/09-filter-relationship/narrow
+  shape: 9
+  shape_name: filter-relationship
+  covered_by_slice_1: true
+  tier: narrow
+  documents_needed: 2
+  asker: ravi@outfitters.example
+  question: How many suppliers currently rated Tier 1 supply Carbon Composite Lite?
+  params:
+  - material:carbon-composite-lite
+  answer:
+    kind: count
+    value: 1
+- id: 20261135/wide/10-group-by/narrow
+  shape: 10
+  shape_name: group-by
+  covered_by_slice_1: false
+  tier: narrow
+  documents_needed: 2
+  asker: lena@outfitters.example
+  question: How many suppliers of Carbon Composite 420D are based in each country?
+  params:
+  - material:carbon-composite-420d
+  answer:
+    kind: groups
+    groups:
+      Portugal: 1
+- id: 20261135/wide/16-negation/narrow
+  shape: 16
+  shape_name: negation
+  covered_by_slice_1: false
+  tier: narrow
+  documents_needed: 2
+  asker: sofia@outfitters.example
+  question: How many products in the Map Case category do not use Organic Cotton Grade-B?
+  params:
+  - Map Case
+  - material:organic-cotton-grade-b
+  answer:
+    kind: count
+    value: 1
+- id: 20261135/wide/02-count-union/medium
+  shape: 2
+  shape_name: count-union
+  covered_by_slice_1: false
+  tier: medium
+  documents_needed: 13
+  asker: lena@outfitters.example
+  question: How many products use Closed-Cell Foam 70D or Natural Latex Lite?
+  params:
+  - material:closed-cell-foam-70d
+  - material:natural-latex-lite
+  answer:
+    kind: count
+    value: 13
+- id: 20261135/wide/03-node-average/medium
+  shape: 3
+  shape_name: node-average
+  covered_by_slice_1: true
+  tier: medium
+  documents_needed: 6
+  asker: ravi@outfitters.example
+  question: What is the average headcount of the suppliers of Merino Blend Heavy?
+  params:
+  - material:merino-blend-heavy
+  answer:
+    kind: number
+    value: 1350.0
+    tolerance: 0.5
+- id: 20261135/wide/04-project-average/medium
+  shape: 4
+  shape_name: project-average
+  covered_by_slice_1: true
+  tier: medium
+  documents_needed: 5
+  asker: lena@outfitters.example
+  question: What is the average budget of the projects that evaluated Organic Cotton Lite?
+  params:
+  - material:organic-cotton-lite
+  answer:
+    kind: number
+    value: 940600.0
+    tolerance: 1.0
+- id: 20261135/wide/05-edge-average/medium
+  shape: 5
+  shape_name: edge-average
+  covered_by_slice_1: true
+  tier: medium
+  documents_needed: 10
+  asker: maya@outfitters.example
+  question: What was the average yearly contract cost for Carbon Composite 140D in FY2022, across its suppliers?
+  params:
+  - material:carbon-composite-140d
+  - '2022'
+  answer:
+    kind: number
+    value: 2368611.11
+    tolerance: 1.0
+- id: 20261135/wide/06-complete-list/medium
+  shape: 6
+  shape_name: complete-list
+  covered_by_slice_1: true
+  tier: medium
+  documents_needed: 20
+  asker: devika@outfitters.example
+  question: List every product that uses Silicone Coating Lite.
+  params:
+  - material:silicone-coating-lite
+  answer:
+    kind: list
+    items:
+    - Ashgrove Valley Base Layer
+    - Bluewater Summit Trail Pack
+    - Bracken Canyon Rain Shell
+    - Cairnholm Prairie Trekking Pole
+    - Cedarhurst Trail Rain Shell
+    - Driftwood Ridge Rain Shell
+    - Elmhollow Trail Base Layer
+    - Heathrow Summit Trail Pack
+    - Kingsmead Alpine Camp Stove
+    - Nightingale Canyon Rain Shell
+    - Oakhaven Alpine Sleeping Bag
+    - Ospreyton Prairie Rain Shell
+    - Redbrook Prairie Rain Shell
+    - Redbrook Tundra Trail Pack
+    - Silverbeck Prairie Rain Shell
+    - Tamarisk Meadow Rain Shell
+    - Valewood Tundra Trail Pack
+    - Vetchley Coastal Rain Shell
+    - Westerby Prairie Base Layer
+    - Yewdale Trail Base Layer
+- id: 20261135/wide/07-period-benchmark/medium
+  shape: 7
+  shape_name: period-benchmark
+  covered_by_slice_1: true
+  tier: medium
+  documents_needed: 5
+  asker: cleo@outfitters.example
+  question: What were total sales across the stores in the Highland region in FY2023?
+  params:
+  - Highland
+  - '2023'
+  answer:
+    kind: number
+    value: 27989500.0
+    tolerance: 1.0
+- id: 20261135/wide/08-intersection/medium
+  shape: 8
+  shape_name: intersection
+  covered_by_slice_1: false
+  tier: medium
+  documents_needed: 15
+  asker: ada@outfitters.example
+  question: How many staff hold the Life Cycle Assessment certification and have worked on a project that evaluated a supplier
+    based in Iceland?
+  params:
+  - Life Cycle Assessment
+  - Iceland
+  answer:
+    kind: count
+    value: 1
+  company_answer:
+    kind: count
+    value: 3
+- id: 20261135/wide/09-filter-relationship/medium
+  shape: 9
+  shape_name: filter-relationship
+  covered_by_slice_1: true
+  tier: medium
+  documents_needed: 10
+  asker: lena@outfitters.example
+  question: How many suppliers currently rated Tier 1 supply Carbon Composite 70D?
+  params:
+  - material:carbon-composite-70d
+  answer:
+    kind: count
+    value: 1
+- id: 20261135/wide/10-group-by/medium
+  shape: 10
+  shape_name: group-by
+  covered_by_slice_1: false
+  tier: medium
+  documents_needed: 12
+  asker: ravi@outfitters.example
+  question: How many suppliers of Closed-Cell Foam Grade-A are based in each country?
+  params:
+  - material:closed-cell-foam-grade-a
+  answer:
+    kind: groups
+    groups:
+      Portugal: 2
+      Romania: 1
+      Vietnam: 3
+- id: 20261135/wide/11-median-range/medium
+  shape: 11
+  shape_name: median-range
+  covered_by_slice_1: false
+  tier: medium
+  documents_needed: 6
+  asker: cleo@outfitters.example
+  question: What is the median budget of projects that evaluated Closed-Cell Foam 210D, led by someone in the Quality team,
+    with a budget between $200,000.00 and $1,000,000.00?
+  params:
+  - material:closed-cell-foam-210d
+  - Quality
+  - 200000
+  - 1000000
+  answer:
+    kind: number
+    value: 997000.0
+    tolerance: 1.0
+- id: 20261135/wide/12-range-join/medium
+  shape: 12
+  shape_name: range-join
+  covered_by_slice_1: false
+  tier: medium
+  documents_needed: 7
+  asker: lena@outfitters.example
+  question: How many products priced between $200.00 and $700.00 in FY2023 use a material supplied by Quillmere Alloys Co?
+  params:
+  - supplier:quillmere-alloys
+  - '2023'
+  - 200
+  - 700
+  answer:
+    kind: count
+    value: 2
+- id: 20261135/wide/13-latest-or-range/medium
+  shape: 13
+  shape_name: latest-or-range
+  covered_by_slice_1: false
+  tier: medium
+  documents_needed: 7
+  asker: ken@outfitters.example
+  question: What is the most recent incident costing between $50,000.00 and $300,000.00 on a product that uses Aluminium Alloy
+    Lite or Hydrophobic Down 70D? Give the incident, the product and the date.
+  params:
+  - material:aluminium-alloy-lite
+  - material:hydrophobic-down-70d
+  - 50000
+  - 300000
+  answer:
+    kind: record
+    fields:
+      incident: IR-2023-0160
+      product: Jasperton Summit Rain Shell
+      date: '2023-11-27'
+- id: 20261135/wide/14-latest-three-hops/medium
+  shape: 14
+  shape_name: latest-three-hops
+  covered_by_slice_1: false
+  tier: medium
+  documents_needed: 9
+  asker: lena@outfitters.example
+  question: Of the projects that evaluated a supplier of any material used by the Valewood Summit Camp Stove, which started
+    most recently? Give the project, the team of its lead and the name of its brief document.
+  params:
+  - product:valewood-summit-camp-stove
+  answer:
+    kind: record
+    fields:
+      project: Thornbury Prairie Cost Study
+      team: Sourcing
+      document: project-brief-thornbury-prairie-cost-study.md
+- id: 20261135/wide/15-filtered-list/medium
+  shape: 15
+  shape_name: filtered-list
+  covered_by_slice_1: false
+  tier: medium
+  documents_needed: 5
+  asker: jun@outfitters.example
+  question: List the projects that evaluated Ripstop Polyester Lite and were cancelled in 2023, each with the reason it ended.
+  params:
+  - material:ripstop-polyester-lite
+  - '2023'
+  answer:
+    kind: list
+    items:
+    - Gorsebrook Tundra Material Review
+    reasons:
+      Gorsebrook Tundra Material Review: the lab results did not meet the abrasion target
+  company_answer:
+    kind: list
+    items:
+    - Gorsebrook Tundra Material Review
+    - Sedgemoor Trail Supplier Trial
+    reasons:
+      Gorsebrook Tundra Material Review: the lab results did not meet the abrasion target
+      Sedgemoor Trail Supplier Trial: the unit cost came in above the agreed ceiling
+- id: 20261135/wide/16-negation/medium
+  shape: 16
+  shape_name: negation
+  covered_by_slice_1: false
+  tier: medium
+  documents_needed: 5
+  asker: ken@outfitters.example
+  question: How many products in the Chalk Bag category do not use Aluminium Alloy 70D?
+  params:
+  - Chalk Bag
+  - material:aluminium-alloy-70d
+  answer:
+    kind: count
+    value: 3
+- id: 20261135/wide/01-count/wide
+  shape: 1
+  shape_name: count
+  covered_by_slice_1: true
+  tier: wide
+  documents_needed: 1099
+  asker: ken@outfitters.example
+  question: How many products use Carbon Composite Heavy?
+  params:
+  - material:carbon-composite-heavy
+  answer:
+    kind: count
+    value: 1112
+- id: 20261135/wide/02-count-union/wide
+  shape: 2
+  shape_name: count-union
+  covered_by_slice_1: false
+  tier: wide
+  documents_needed: 117
+  asker: ravi@outfitters.example
+  question: How many products use Bio-Based Resin Heavy or Natural Latex Lite?
+  params:
+  - material:bio-based-resin-heavy
+  - material:natural-latex-lite
+  answer:
+    kind: count
+    value: 117
+- id: 20261135/wide/03-node-average/wide
+  shape: 3
+  shape_name: node-average
+  covered_by_slice_1: true
+  tier: wide
+  documents_needed: 62
+  asker: maya@outfitters.example
+  question: What is the average headcount of the suppliers of Bio-Based Resin Heavy?
+  params:
+  - material:bio-based-resin-heavy
+  answer:
+    kind: number
+    value: 1968.06
+    tolerance: 0.5
+- id: 20261135/wide/05-edge-average/wide
+  shape: 5
+  shape_name: edge-average
+  covered_by_slice_1: true
+  tier: wide
+  documents_needed: 247
+  asker: maya@outfitters.example
+  question: What was the average yearly contract cost for Carbon Composite Heavy in FY2024, across its suppliers?
+  params:
+  - material:carbon-composite-heavy
+  - '2024'
+  answer:
+    kind: number
+    value: 2267909.95
+    tolerance: 1.0
+- id: 20261135/wide/06-complete-list/wide
+  shape: 6
+  shape_name: complete-list
+  covered_by_slice_1: true
+  tier: wide
+  documents_needed: 78
+  asker: ken@outfitters.example
+  question: List every product that uses Waxed Canvas Heavy.
+  params:
+  - material:waxed-canvas-heavy
+  answer:
+    kind: list
+    items:
+    - Alderton Meadow Base Layer
+    - Amberley Alpine Rain Shell
+    - Amberley Tundra Trail Pack
+    - Ashgrove Canyon Trail Pack
+    - Ashgrove Trail Trail Pack
+    - Ashgrove Trail Trekking Pole
+    - Birchwick Meadow Rain Shell
+    - Bluewater Coastal Approach Shoe
+    - Bracken Canyon Base Layer
+    - Bracken Valley Rain Shell
+    - Cairnholm Tundra Base Layer
+    - Cairnholm Valley Camp Stove
+    - Cobblefen Ridge Rain Shell
+    - Dovecote Valley Rain Shell
+    - Driftwood Summit Sleeping Bag
+    - Driftwood Summit Trail Pack
+    - Dunmarsh Alpine Chalk Bag
+    - Dunmarsh Prairie Dome Tent
+    - Elmhollow Canyon Sleeping Bag
+    - Elmhollow Valley Dome Tent
+    - Eskmere Ridge Rain Shell
+    - Evergreen Valley Pack Cover
+    - Foxglove Ridge Rain Shell
+    - Foxglove Trail Trail Pack
+    - Gorsebrook Coastal Tarp Shelter
+    - Gorsebrook Summit Approach Shoe
+    - Hazelmere Alpine Gaiter
+    - Hazelmere Trail Rain Shell
+    - Hazelmere Valley Rain Shell
+    - Heathrow Ridge Rain Shell
+    - Inglenook Meadow Trail Pack
+    - Inglenook Summit Rain Shell
+    - Ironwood Canyon Rain Shell
+    - Ivyford Canyon Camp Stove
+    - Ivyford Coastal Rain Shell
+    - Ivyford Summit Trail Pack
+    - Kestrel Summit Rain Shell
+    - Kestrel Valley Base Layer
+    - Kingsmead Tundra Trail Pack
+    - Knotwood Tundra Rain Shell
+    - Lakemoor Summit Trail Pack
+    - Lindenhurst Alpine Rain Shell
+    - Lindenhurst Canyon Trail Pack
+    - Lindenhurst Tundra Rain Shell
+    - Lindenhurst Valley Base Layer
+    - Marlowe Prairie Trail Pack
+    - Marlowe Summit Camp Stove
+    - Nettlebed Tundra Rain Shell
+    - Nightingale Ridge Rain Shell
+    - Nightingale Tundra Camp Stove
+    - Northfell Ridge Repair Kit
+    - Oakhaven Ridge Rain Shell
+    - Oakhaven Trail Rain Shell
+    - Orchardleigh Prairie Approach Shoe
+    - Orchardleigh Trail Rain Shell
+    - Orchardleigh Trail Trail Sandal
+    - Ospreyton Canyon Base Layer
+    - Ospreyton Ridge Camp Stove
+    - Pinewick Trail Rain Shell
+    - Primrose Meadow Rain Shell
+    - Primrose Prairie Dry Bag
+    - Redbrook Canyon Rain Shell
+    - Sedgemoor Valley Trail Pack
+    - Silverbeck Valley Rain Shell
+    - Stonecrop Ridge Rain Shell
+    - Tamarisk Meadow Map Case
+    - Tarnside Tundra Trail Pack
+    - Umberfield Summit Rain Shell
+    - Valewood Prairie Trail Pack
+    - Valewood Valley Dome Tent
+    - Westerby Coastal Rain Shell
+    - Willowbank Meadow Rain Shell
+    - Willowbank Ridge Rain Shell
+    - Wrenfield Ridge Fleece Pullover
+    - Wrenfield Ridge Rain Shell
+    - Wrenfield Ridge Trail Pack
+    - Wrenfield Summit Headlamp
+    - Yarrowdale Alpine Camp Stove
+    - Yewdale Coastal Rain Shell
+- id: 20261135/wide/07-period-benchmark/wide
+  shape: 7
+  shape_name: period-benchmark
+  covered_by_slice_1: true
+  tier: wide
+  documents_needed: 56
+  asker: cleo@outfitters.example
+  question: What were total sales across the stores in the Northern region in FY2023?
+  params:
+  - Northern
+  - '2023'
+  answer:
+    kind: number
+    value: 273574500.0
+    tolerance: 1.0
+- id: 20261135/wide/08-intersection/wide
+  shape: 8
+  shape_name: intersection
+  covered_by_slice_1: false
+  tier: wide
+  documents_needed: 78
+  asker: ravi@outfitters.example
+  question: How many staff hold the Lean Sourcing certification and have worked on a project that evaluated a supplier based
+    in Tunisia?
+  params:
+  - Lean Sourcing
+  - Tunisia
+  answer:
+    kind: count
+    value: 39
+  company_answer:
+    kind: count
+    value: 57
+- id: 20261135/wide/09-filter-relationship/wide
+  shape: 9
+  shape_name: filter-relationship
+  covered_by_slice_1: true
+  tier: wide
+  documents_needed: 112
+  asker: maya@outfitters.example
+  question: How many suppliers currently rated Tier 1 supply Ripstop Polyester 210D?
+  params:
+  - material:ripstop-polyester-210d
+  answer:
+    kind: count
+    value: 19
+- id: 20261135/wide/10-group-by/wide
+  shape: 10
+  shape_name: group-by
+  covered_by_slice_1: false
+  tier: wide
+  documents_needed: 112
+  asker: ravi@outfitters.example
+  question: How many suppliers of Ripstop Polyester 210D are based in each country?
+  params:
+  - material:ripstop-polyester-210d
+  answer:
+    kind: groups
+    groups:
+      Estonia: 1
+      Mexico: 3
+      Morocco: 4
+      Peru: 1
+      Portugal: 21
+      Romania: 1
+      Taiwan: 6
+      Tunisia: 1
+      Turkey: 7
+      Uruguay: 1
+      Vietnam: 10
+- id: 20261135/wide/11-median-range/wide
+  shape: 11
+  shape_name: median-range
+  covered_by_slice_1: false
+  tier: wide
+  documents_needed: 60
+  asker: cleo@outfitters.example
+  question: What is the median budget of projects that evaluated Recycled Nylon 70D, led by someone in the Retail Operations
+    team, with a budget between $50,000.00 and $500,000.00?
+  params:
+  - material:recycled-nylon-70d
+  - Retail Operations
+  - 50000
+  - 500000
+  answer:
+    kind: number
+    value: 358000.0
+    tolerance: 1.0
+- id: 20261135/wide/12-range-join/wide
+  shape: 12
+  shape_name: range-join
+  covered_by_slice_1: false
+  tier: wide
+  documents_needed: 439
+  asker: ravi@outfitters.example
+  question: How many products priced between $200.00 and $700.00 in FY2023 use a material supplied by Dovecote Fasteners Inc?
+  params:
+  - supplier:dovecote-fasteners
+  - '2023'
+  - 200
+  - 700
+  answer:
+    kind: count
+    value: 240
+- id: 20261135/wide/13-latest-or-range/wide
+  shape: 13
+  shape_name: latest-or-range
+  covered_by_slice_1: false
+  tier: wide
+  documents_needed: 108
+  asker: ada@outfitters.example
+  question: What is the most recent incident costing between $10,000.00 and $200,000.00 on a product that uses Silicone Coating
+    70D or Waxed Canvas Heavy? Give the incident, the product and the date.
+  params:
+  - material:silicone-coating-70d
+  - material:waxed-canvas-heavy
+  - 10000
+  - 200000
+  answer:
+    kind: record
+    fields:
+      incident: IR-2025-0020
+      product: Ironwood Canyon Rain Shell
+      date: '2025-06-23'
+- id: 20261135/wide/14-latest-three-hops/wide
+  shape: 14
+  shape_name: latest-three-hops
+  covered_by_slice_1: false
+  tier: wide
+  documents_needed: 688
+  asker: maya@outfitters.example
+  question: Of the projects that evaluated a supplier of any material used by the Pinewick Coastal Trekking Pole, which started
+    most recently? Give the project, the team of its lead and the name of its brief document.
+  params:
+  - product:pinewick-coastal-trekking-pole
+  answer:
+    kind: record
+    fields:
+      project: Gorsebrook Ridge Range Refresh
+      team: Sourcing
+      document: project-brief-gorsebrook-ridge-range-refresh.md
+  company_answer:
+    kind: record
+    fields:
+      project: Dovecote Valley Material Review
+      team: Sourcing
+      document: project-brief-dovecote-valley-material-review.md
+- id: 20261135/wide/15-filtered-list/wide
+  shape: 15
+  shape_name: filtered-list
+  covered_by_slice_1: false
+  tier: wide
+  documents_needed: 69
+  asker: devika@outfitters.example
+  question: List the projects that evaluated Waxed Canvas Grade-A and were cancelled in 2024, each with the reason it ended.
+  params:
+  - material:waxed-canvas-grade-a
+  - '2024'
+  answer:
+    kind: list
+    items:
+    - Ashgrove Tundra Cost Study
+    - Foxglove Meadow Range Refresh
+    - Lindenhurst Meadow Material Review
+    - Nightingale Summit Range Refresh
+    - Rowanby Meadow Range Refresh
+    - Umberfield Ridge Range Refresh
+    - Vetchley Coastal Cost Study
+    reasons:
+      Ashgrove Tundra Cost Study: the lab results did not meet the abrasion target
+      Foxglove Meadow Range Refresh: the unit cost came in above the agreed ceiling
+      Lindenhurst Meadow Material Review: the sustainability audit found a gap in traceability
+      Nightingale Summit Range Refresh: the sustainability audit found a gap in traceability
+      Rowanby Meadow Range Refresh: the lab results did not meet the abrasion target
+      Umberfield Ridge Range Refresh: the sourcing lead time moved past the season window
+      Vetchley Coastal Cost Study: a cheaper alternative passed testing first
+  company_answer:
+    kind: list
+    items:
+    - Ashgrove Tundra Cost Study
+    - Foxglove Meadow Range Refresh
+    - Hollowell Valley Cost Study
+    - Lindenhurst Meadow Material Review
+    - Nightingale Summit Range Refresh
+    - Rowanby Meadow Range Refresh
+    - Umberfield Ridge Range Refresh
+    - Vetchley Coastal Cost Study
+    reasons:
+      Ashgrove Tundra Cost Study: the lab results did not meet the abrasion target
+      Foxglove Meadow Range Refresh: the unit cost came in above the agreed ceiling
+      Hollowell Valley Cost Study: the unit cost came in above the agreed ceiling
+      Lindenhurst Meadow Material Review: the sustainability audit found a gap in traceability
+      Nightingale Summit Range Refresh: the sustainability audit found a gap in traceability
+      Rowanby Meadow Range Refresh: the lab results did not meet the abrasion target
+      Umberfield Ridge Range Refresh: the sourcing lead time moved past the season window
+      Vetchley Coastal Cost Study: a cheaper alternative passed testing first
+- id: 20261135/wide/16-negation/wide
+  shape: 16
+  shape_name: negation
+  covered_by_slice_1: false
+  tier: wide
+  documents_needed: 108
+  asker: cleo@outfitters.example
+  question: How many products in the Base Layer category do not use Ripstop Polyester 140D?
+  params:
+  - Base Layer
+  - material:ripstop-polyester-140d
+  answer:
+    kind: count
+    value: 107

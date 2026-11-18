@@ -264,6 +264,7 @@ __all__ = [
     "sharepoint_state_repo",
     # SharePoint crawl per-file state (ctag/failed_items/empty_items) — Postgres-only
     "sharepoint_crawl_items_repo",
+    "sharepoint_facts_docs_repo",
     # Node-extraction LLM response cache (cost-levers spec 2026-09-02, lever B) — Postgres-only
     "facts_llm_cache_repo",
     # SharePoint collection consolidation — Postgres-only
@@ -286,6 +287,7 @@ __all__ = [
     # Admin-triggered process restarts (spec 2026-09-29) — Postgres-only
     "process_restart_requests_repo",
     "telemetry_health_repo",
+    "worker_load_repo",
     # Export-sink watermarks (design 2026-09-08 §3.12, Task 11) — Postgres-only
     "export_watermarks_repo",
     # Per-user Google Workspace group sync clock — Postgres-only
@@ -1049,6 +1051,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "telemetry_health": {
         PG: ("src.repositories.telemetry_health_pg", "TelemetryHealthPgRepository"),
     },
+    "worker_load": {
+        PG: ("src.repositories.worker_load_pg", "WorkerLoadPgRepository"),
+    },
     # Corporate-memory detection run logs (issue #1971 Part 3) — POSTGRES-ONLY,
     # A3 ratchet: no DuckDB backend. Resolving this key on a DuckDB-backed
     # instance raises RequiresPostgresBackend (translated to a typed 501 by
@@ -1148,6 +1153,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # (``connectors.sharepoint.state_store``) checks ``use_pg()`` itself.
     "sharepoint_crawl_items": {
         PG: ("src.repositories.sharepoint_crawl_items_pg", "SharepointCrawlItemsPgRepository"),
+    },
+    "sharepoint_facts_docs": {
+        PG: ("src.repositories.sharepoint_facts_docs_pg", "SharepointFactsDocsPgRepository"),
     },
     "facts_llm_cache": {
         PG: ("src.repositories.facts_llm_cache_pg", "FactsLlmCachePgRepository"),
@@ -2326,6 +2334,10 @@ def sharepoint_crawl_items_repo() -> Any:
     return _build("sharepoint_crawl_items")
 
 
+def sharepoint_facts_docs_repo() -> Any:
+    return _build("sharepoint_facts_docs")
+
+
 # Node-extraction LLM response cache (cost-levers spec 2026-09-02, lever B)
 # — POSTGRES-ONLY. Raises RequiresPostgresBackend on a DuckDB-backed
 # instance; the sole caller, connectors.sharepoint.facts_extraction
@@ -2402,6 +2414,10 @@ def process_restart_requests_repo() -> Any:
 
 def telemetry_health_repo() -> Any:
     return _build("telemetry_health")
+
+
+def worker_load_repo() -> Any:
+    return _build("worker_load")
 
 
 # Export-sink watermarks (design 2026-09-08 §3.12, Task 11) — POSTGRES-ONLY,

@@ -114,17 +114,19 @@ def remove(client, sandbox: str) -> None:
     _remove_network(client, network_name(sandbox))
 
 
-def sweep(client) -> None:
+def sweep(client, scope: str) -> None:
     import docker.errors
 
-    for proxy in client.containers.list(all=True, filters={"label": PROXY_LABEL}, ignore_removed=True):
+    if not scope:
+        return
+    for proxy in client.containers.list(all=True, filters={"label": [PROXY_LABEL, scope]}, ignore_removed=True):
         owner = (proxy.labels or {}).get(PROXY_LABEL, "")
         try:
             client.containers.get(owner)
         except docker.errors.NotFound:
             with contextlib.suppress(Exception):
                 proxy.remove(force=True)
-    for network in client.networks.list(filters={"label": NETWORK_LABEL}):
+    for network in client.networks.list(filters={"label": [NETWORK_LABEL, scope]}):
         with contextlib.suppress(Exception):
             network.reload()
             if not (network.attrs or {}).get("Containers"):
@@ -142,15 +144,27 @@ def _wait_ready(container, deadline: float) -> bool:
     return False
 
 
-def create(client, *, sandbox: str, image: str, owner_network: str, spec: dict[str, Any], marks: dict) -> str:
+def subnets(network) -> list[str]:
+    with contextlib.suppress(Exception):
+        network.reload()
+    config = ((getattr(network, "attrs", None) or {}).get("IPAM") or {}).get("Config") or []
+    return [str(entry["Subnet"]) for entry in config if isinstance(entry, dict) and entry.get("Subnet")]
+
+
+def create(
+    client, *, sandbox: str, image: str, owner_network: str, spec: dict[str, Any], marks: dict, scope: str
+) -> str:
     net = network_name(sandbox)
     name = proxy_name(sandbox)
     remove(client, sandbox)
     with contextlib.suppress(Exception):
-        sweep(client)
+        sweep(client, scope)
     owners = [n for n in client.networks.list(names=[owner_network]) if getattr(n, "name", None) == owner_network]
     owner = owners[0] if owners else client.networks.create(owner_network, driver="bridge")
-    client.networks.create(net, driver="bridge", internal=True, labels={**marks, NETWORK_LABEL: sandbox})
+    step_net = client.networks.create(net, driver="bridge", internal=True, labels={**marks, NETWORK_LABEL: sandbox})
+    clients = subnets(step_net)
+    if not clients:
+        raise RuntimeError("step_network_subnet_unknown")
     proxy = client.containers.create(
         image,
         name=name,
@@ -161,6 +175,7 @@ def create(client, *, sandbox: str, image: str, owner_network: str, spec: dict[s
             "STEP_EGRESS_EXPIRES_AT": repr(spec["expires_at"]),
             "STEP_EGRESS_AGNES_HOST": spec["agnes"]["host"],
             "STEP_EGRESS_AGNES_PORT": str(spec["agnes"]["port"]),
+            "STEP_EGRESS_CLIENT_NETWORKS": json.dumps(clients),
         },
         labels={**marks, PROXY_LABEL: sandbox},
         network=net,

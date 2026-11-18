@@ -6570,6 +6570,17 @@
             "title": "From Agent",
             "type": "string"
           },
+          "other_owner": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Other Owner"
+          },
           "state": {
             "title": "State",
             "type": "string"
@@ -26418,6 +26429,17 @@
             "title": "Sessions",
             "type": "integer"
           },
+          "unassigned_sessions": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unassigned Sessions"
+          },
           "user_email": {
             "anyOf": [
               {
@@ -37153,6 +37175,28 @@
             },
             "title": "Identities",
             "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
           }
         },
         "required": [
@@ -37241,6 +37285,17 @@
           "sessions": {
             "title": "Sessions",
             "type": "integer"
+          },
+          "unassigned_sessions": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unassigned Sessions"
           },
           "user_email": {
             "anyOf": [
@@ -44463,6 +44518,18 @@
       "ConversationalAgentRequest": {
         "additionalProperties": false,
         "properties": {
+          "check_before": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Check Before"
+          },
           "connections": {
             "items": {
               "type": "string"
@@ -71279,6 +71346,35 @@
         "title": "HandoffBody",
         "type": "object"
       },
+      "HandoffCandidateOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "owner": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "HandoffCandidateOut",
+        "type": "object"
+      },
       "HandoffListOut": {
         "properties": {
           "data": {
@@ -71335,6 +71431,168 @@
           "message"
         ],
         "title": "HandoffOut",
+        "type": "object"
+      },
+      "HandoffPairOut": {
+        "properties": {
+          "allowed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allowed At"
+          },
+          "from_agent": {
+            "title": "From Agent",
+            "type": "string"
+          },
+          "from_agent_id": {
+            "title": "From Agent Id",
+            "type": "string"
+          },
+          "to_agent": {
+            "title": "To Agent",
+            "type": "string"
+          },
+          "to_agent_id": {
+            "title": "To Agent Id",
+            "type": "string"
+          },
+          "to_agent_owner": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To Agent Owner"
+          }
+        },
+        "required": [
+          "from_agent_id",
+          "from_agent",
+          "to_agent_id",
+          "to_agent"
+        ],
+        "title": "HandoffPairOut",
+        "type": "object"
+      },
+      "HandoffPermissionAllowOut": {
+        "properties": {
+          "allowed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allowed At"
+          },
+          "from_agent": {
+            "title": "From Agent",
+            "type": "string"
+          },
+          "from_agent_id": {
+            "title": "From Agent Id",
+            "type": "string"
+          },
+          "started": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Started",
+            "type": "array"
+          },
+          "to_agent": {
+            "title": "To Agent",
+            "type": "string"
+          },
+          "to_agent_id": {
+            "title": "To Agent Id",
+            "type": "string"
+          },
+          "to_agent_owner": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To Agent Owner"
+          }
+        },
+        "required": [
+          "from_agent_id",
+          "from_agent",
+          "to_agent_id",
+          "to_agent",
+          "started"
+        ],
+        "title": "HandoffPermissionAllowOut",
+        "type": "object"
+      },
+      "HandoffPermissionBody": {
+        "properties": {
+          "from_agent": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "From Agent",
+            "type": "string"
+          },
+          "to_agent": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "To Agent",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from_agent",
+          "to_agent"
+        ],
+        "title": "HandoffPermissionBody",
+        "type": "object"
+      },
+      "HandoffPermissionListOut": {
+        "properties": {
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/HandoffCandidateOut"
+            },
+            "title": "Candidates",
+            "type": "array"
+          },
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/HandoffPairOut"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "waiting": {
+            "items": {
+              "$ref": "#/components/schemas/HandoffWaitingOut"
+            },
+            "title": "Waiting",
+            "type": "array"
+          }
+        },
+        "required": [
+          "data",
+          "waiting",
+          "candidates"
+        ],
+        "title": "HandoffPermissionListOut",
         "type": "object"
       },
       "HandoffView": {
@@ -71436,6 +71694,76 @@
           "status_text"
         ],
         "title": "HandoffView",
+        "type": "object"
+      },
+      "HandoffWaitingOut": {
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "from_agent": {
+            "title": "From Agent",
+            "type": "string"
+          },
+          "from_agent_id": {
+            "title": "From Agent Id",
+            "type": "string"
+          },
+          "goal": {
+            "title": "Goal",
+            "type": "string"
+          },
+          "handoff_id": {
+            "title": "Handoff Id",
+            "type": "string"
+          },
+          "origin": {
+            "enum": [
+              "chat",
+              "channel",
+              "unattended"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
+          "to_agent": {
+            "title": "To Agent",
+            "type": "string"
+          },
+          "to_agent_id": {
+            "title": "To Agent Id",
+            "type": "string"
+          },
+          "to_agent_owner": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To Agent Owner"
+          }
+        },
+        "required": [
+          "handoff_id",
+          "from_agent_id",
+          "from_agent",
+          "to_agent_id",
+          "to_agent",
+          "goal",
+          "origin"
+        ],
+        "title": "HandoffWaitingOut",
         "type": "object"
       },
       "HarnessConnectionOut": {
@@ -73435,6 +73763,12 @@
             "default": false,
             "description": "The `memory_impact_honest_numbers` switch is on: the fields marked so are set and the page shows them.",
             "title": "Honest Numbers",
+            "type": "boolean"
+          },
+          "interactive_only": {
+            "default": false,
+            "description": "The `memory_impact_interactive_only` switch is on: conversation counts, rates, the comparison and every Topic, Category and Theme row count only conversations a person started that ran at least one turn, leaving out scheduled, delegated, workflow and API runs and notification feeds.",
+            "title": "Interactive Only",
             "type": "boolean"
           },
           "items_delivered": {
@@ -82559,6 +82893,31 @@
           "routes"
         ],
         "title": "LlmRoutesResponse",
+        "type": "object"
+      },
+      "LoadPeriod": {
+        "properties": {
+          "minutes": {
+            "title": "Minutes",
+            "type": "integer"
+          },
+          "since": {
+            "format": "date-time",
+            "title": "Since",
+            "type": "string"
+          },
+          "until": {
+            "format": "date-time",
+            "title": "Until",
+            "type": "string"
+          }
+        },
+        "required": [
+          "since",
+          "until",
+          "minutes"
+        ],
+        "title": "LoadPeriod",
         "type": "object"
       },
       "LocalMdRequest": {
@@ -117306,6 +117665,64 @@
         "title": "RouteCompareStarted",
         "type": "object"
       },
+      "RouteLoad": {
+        "properties": {
+          "cpu_ms_max": {
+            "title": "Cpu Ms Max",
+            "type": "number"
+          },
+          "cpu_ms_mean": {
+            "title": "Cpu Ms Mean",
+            "type": "number"
+          },
+          "loop_cpu_ms_sum": {
+            "title": "Loop Cpu Ms Sum",
+            "type": "number"
+          },
+          "method": {
+            "title": "Method",
+            "type": "string"
+          },
+          "requests": {
+            "title": "Requests",
+            "type": "integer"
+          },
+          "route": {
+            "title": "Route",
+            "type": "string"
+          },
+          "thread_cpu_ms_sum": {
+            "title": "Thread Cpu Ms Sum",
+            "type": "number"
+          },
+          "wall_ms_max": {
+            "title": "Wall Ms Max",
+            "type": "number"
+          },
+          "wall_ms_mean": {
+            "title": "Wall Ms Mean",
+            "type": "number"
+          },
+          "wall_ms_sum": {
+            "title": "Wall Ms Sum",
+            "type": "number"
+          }
+        },
+        "required": [
+          "method",
+          "route",
+          "requests",
+          "wall_ms_sum",
+          "wall_ms_mean",
+          "wall_ms_max",
+          "loop_cpu_ms_sum",
+          "thread_cpu_ms_sum",
+          "cpu_ms_mean",
+          "cpu_ms_max"
+        ],
+        "title": "RouteLoad",
+        "type": "object"
+      },
       "RubricBody": {
         "additionalProperties": false,
         "description": "The rubric an admin saves. The read-only fields of the rubric as read are accepted and ignored.",
@@ -120777,6 +121194,58 @@
           "item_id"
         ],
         "title": "ScopeItem",
+        "type": "object"
+      },
+      "ScopeLoadRequest": {
+        "properties": {
+          "scope_id": {
+            "title": "Scope Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "scope_id"
+        ],
+        "title": "ScopeLoadRequest",
+        "type": "object"
+      },
+      "ScopeLoadStarted": {
+        "properties": {
+          "deduped": {
+            "title": "Deduped",
+            "type": "boolean"
+          },
+          "drive_id": {
+            "title": "Drive Id",
+            "type": "string"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "status": {
+            "enum": [
+              "started",
+              "drive_already_managed"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "drive_id",
+          "job_id",
+          "deduped"
+        ],
+        "title": "ScopeLoadStarted",
         "type": "object"
       },
       "ScopeMinModified": {
@@ -130087,6 +130556,21 @@
       },
       "SessionsWithoutAccount": {
         "properties": {
+          "assign": {
+            "anyOf": [
+              {
+                "enum": [
+                  "allowed",
+                  "needs_transcript_access"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assign"
+          },
           "identities": {
             "items": {
               "$ref": "#/components/schemas/UnassignedIdentity"
@@ -140449,6 +140933,54 @@
         "title": "SuggestRequest",
         "type": "object"
       },
+      "SuggestedAccount": {
+        "properties": {
+          "confidence": {
+            "enum": [
+              "high",
+              "low"
+            ],
+            "title": "Confidence",
+            "type": "string"
+          },
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "reason": {
+            "enum": [
+              "email",
+              "contractor",
+              "name"
+            ],
+            "title": "Reason",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "email",
+          "reason",
+          "confidence"
+        ],
+        "title": "SuggestedAccount",
+        "type": "object"
+      },
       "SuggestedCertifiedQuery": {
         "properties": {
           "id": {
@@ -148812,6 +149344,16 @@
             "title": "Sessions",
             "type": "integer"
           },
+          "suggestion": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SuggestedAccount"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "value": {
             "title": "Value",
             "type": "string"
@@ -156327,6 +156869,149 @@
         "title": "WhatsNewVersionModel",
         "type": "object"
       },
+      "WorkerLoad": {
+        "properties": {
+          "background_thread_cpu_ms": {
+            "title": "Background Thread Cpu Ms",
+            "type": "number"
+          },
+          "lag_ms_max": {
+            "title": "Lag Ms Max",
+            "type": "number"
+          },
+          "lag_ms_mean": {
+            "title": "Lag Ms Mean",
+            "type": "number"
+          },
+          "loop_thread_cpu_ms": {
+            "title": "Loop Thread Cpu Ms",
+            "type": "number"
+          },
+          "minutes": {
+            "title": "Minutes",
+            "type": "integer"
+          },
+          "pool_acquires": {
+            "title": "Pool Acquires",
+            "type": "integer"
+          },
+          "pool_capacity": {
+            "title": "Pool Capacity",
+            "type": "integer"
+          },
+          "pool_in_use_max": {
+            "title": "Pool In Use Max",
+            "type": "integer"
+          },
+          "pool_timeouts": {
+            "title": "Pool Timeouts",
+            "type": "integer"
+          },
+          "pool_wait_ms_max": {
+            "title": "Pool Wait Ms Max",
+            "type": "number"
+          },
+          "pool_wait_ms_sum": {
+            "title": "Pool Wait Ms Sum",
+            "type": "number"
+          },
+          "pool_waits": {
+            "title": "Pool Waits",
+            "type": "integer"
+          },
+          "process_cpu_ms": {
+            "title": "Process Cpu Ms",
+            "type": "number"
+          },
+          "replica": {
+            "title": "Replica",
+            "type": "string"
+          },
+          "requests": {
+            "title": "Requests",
+            "type": "integer"
+          },
+          "route_loop_cpu_ms": {
+            "title": "Route Loop Cpu Ms",
+            "type": "number"
+          },
+          "route_thread_cpu_ms": {
+            "title": "Route Thread Cpu Ms",
+            "type": "number"
+          },
+          "unattributed_cpu_ms": {
+            "title": "Unattributed Cpu Ms",
+            "type": "number"
+          }
+        },
+        "required": [
+          "replica",
+          "minutes",
+          "requests",
+          "lag_ms_mean",
+          "lag_ms_max",
+          "process_cpu_ms",
+          "loop_thread_cpu_ms",
+          "route_loop_cpu_ms",
+          "route_thread_cpu_ms",
+          "background_thread_cpu_ms",
+          "unattributed_cpu_ms",
+          "pool_acquires",
+          "pool_waits",
+          "pool_wait_ms_sum",
+          "pool_wait_ms_max",
+          "pool_timeouts",
+          "pool_in_use_max",
+          "pool_capacity"
+        ],
+        "title": "WorkerLoad",
+        "type": "object"
+      },
+      "WorkerLoadResponse": {
+        "properties": {
+          "generated_at": {
+            "format": "date-time",
+            "title": "Generated At",
+            "type": "string"
+          },
+          "period": {
+            "$ref": "#/components/schemas/LoadPeriod"
+          },
+          "routes": {
+            "items": {
+              "$ref": "#/components/schemas/RouteLoad"
+            },
+            "title": "Routes",
+            "type": "array"
+          },
+          "window": {
+            "enum": [
+              "15m",
+              "1h",
+              "6h",
+              "24h"
+            ],
+            "title": "Window",
+            "type": "string"
+          },
+          "workers": {
+            "items": {
+              "$ref": "#/components/schemas/WorkerLoad"
+            },
+            "title": "Workers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "window",
+          "generated_at",
+          "period",
+          "routes",
+          "workers"
+        ],
+        "title": "WorkerLoadResponse",
+        "type": "object"
+      },
       "WorkflowActivateBody": {
         "properties": {
           "acknowledged": {
@@ -156451,6 +157136,50 @@
           "activated_at"
         ],
         "title": "WorkflowActivationOut",
+        "type": "object"
+      },
+      "WorkflowAskLendersBody": {
+        "properties": {
+          "version": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The version whose missing consents to ask for; the active one, else the latest.",
+            "title": "Version"
+          }
+        },
+        "title": "WorkflowAskLendersBody",
+        "type": "object"
+      },
+      "WorkflowAskLendersOut": {
+        "properties": {
+          "asked": {
+            "description": "How many people the version still waits for were asked to lend; someone already asked in this authority epoch is not notified twice.",
+            "title": "Asked",
+            "type": "integer"
+          },
+          "version_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version Number"
+          }
+        },
+        "required": [
+          "asked"
+        ],
+        "title": "WorkflowAskLendersOut",
         "type": "object"
       },
       "WorkflowChangesOut": {
@@ -158393,6 +159122,18 @@
               }
             ],
             "title": "Restored From"
+          },
+          "test_refusal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the caller may test saved versions but not this one, why: an Editor tests only a version the owner saved or one that was activated. Null otherwise.",
+            "title": "Test Refusal"
           },
           "version_number": {
             "title": "Version Number",
@@ -196056,6 +196797,81 @@
         ]
       }
     },
+    "/api/admin/sharepoint/connections/{connection_id}/scopes/load": {
+      "post": {
+        "description": "Start the first load of one scope on a drive the connection has never walked: a permission walk of\nthat drive alone, after which the content delta lists the drive once and ingests what the connection's\nscopes on it cover. No crawl of the connection runs. `status=drive_already_managed` (HTTP 200, nothing\nqueued) when the drive is already walked. `404 scope_not_found`, `409 not_document_mode`,\n`409 walk_in_progress` (a permission walk of the drive was started without a first load),\n`422 site_scope` or `422 no_drive`.",
+        "operationId": "load_scope_api_admin_sharepoint_connections__connection_id__scopes_load_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScopeLoadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScopeLoadStarted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Load Scope",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/admin/sharepoint/connections/{connection_id}/shard-plan": {
       "get": {
         "description": "Read-only preview of the AUTOMATIC parallel crawl (2026-09-03\nauto-parallel-crawl design \u00a74.7, plan Task 9) \u2014 what ``POST \u2026/extract``\nwould plan for this connection's site right now, without triggering\nanything: :func:`connectors.sharepoint.crawler.preview_shard_plan`.\n\n``min_modified`` (``YYYY-MM-DD``, ``400 invalid_min_modified``\notherwise) narrows every document count to files modified on/after\nthat date, for THIS preview call only \u2014 same validation, and the same\n\"what if I backfilled from here\" question, as ``GET \u2026/split-plan``'s\nown query param. Omitted, the plan resolves the connection's own\nconfigured ``extraction.crawl.min_modified`` instead (:func:`connectors.\nsharepoint.crawler.resolve_min_modified`) \u2014 the SAME cutoff an actual\ntriggered run would use, so a preview with no override still matches\nreality.\n\nResponse: ``{mode: \"inline\"|\"sharded\", target_docs, signal, shards:\n[{drive_id, index, label, expected, targets_count}], loose_root_files}``\n\u2014 ``mode == \"inline\"`` (``shards`` empty) exactly when the automatic\nplanner would ALSO stay inline: the active backend is DuckDB (A3\nratchet), ``extraction.crawler.shard_target_docs`` is ``0``, there is\nno confirmed scope to plan against, or the site's summed total stays\nat or under the target. ``expected`` is a live Graph Search count\n(``\u2248``, never exact \u2014 index lag, see :func:`connectors.sharepoint.\ngraph_client.search_document_count`).\n\n``404`` for an unknown/non-SharePoint connection id. ``409\nsharepoint_cert_unresolved`` when this connection's certificate/secret\nis not yet configured (same as every other Graph-backed endpoint in\nthis module). A Graph failure while resolving the plan is a typed\n``502 sharepoint_graph_error`` \u2014 unlike ``GET \u2026/split-plan``'s own\nper-folder-count degrade-to-zero, a shard-plan failure is surfaced\nrather than silently shown as a small, healthy site.",
@@ -201048,7 +201864,7 @@
     },
     "/api/admin/telemetry/health": {
       "get": {
-        "description": "Session telemetry health for one period: whether the OTLP receiver refused requests, how close its slots are to the limit, how far the usage reports are behind what was received, and who is covered. Every figure covers the same minutes (`period`) except `freshness`, which is the state now. `verdict.loss_measured` is false until event completeness is measured, so `ok` never means nothing was lost. Answers 404 while the telemetry health switch is off.",
+        "description": "Session telemetry health for one period: whether the OTLP receiver refused requests, how close its slots are to the limit, how far the usage reports are behind what was received, and who is covered. Every figure covers the same minutes (`period`) except `freshness`, which is the state now. `verdict.loss_measured` is false until event completeness is measured, so `ok` never means nothing was lost. While the telemetry_identity_assign switch is on, each identity under `coverage.sessions_without_account` carries a `suggestion` (an account its hint points at, never applied on its own) and `assign` says whether this admin may assign identities. Answers 404 while the telemetry health switch is off.",
         "operationId": "telemetry_health_api_admin_telemetry_health_get",
         "parameters": [
           {
@@ -201120,7 +201936,7 @@
     },
     "/api/admin/telemetry/identities": {
       "get": {
-        "description": "Client identities seen through shared tokens, with the account each is assigned to and, while the telemetry_identity_hints switch is on, the latest `user.email` and `agnes.user` their sessions sent that matched no account (`hint_*`, a hint for assigning, never used to attribute a session).",
+        "description": "Client identities seen through shared tokens, most recently seen first, with the account each is assigned to, its session count and, while the telemetry_identity_hints switch is on, the latest `user.email` and `agnes.user` their sessions sent that matched no account (`hint_*`, a hint for assigning, never used to attribute a session). While the telemetry_identity_paging switch is on, each identity also carries `unassigned_sessions` (its sessions that count toward no account), `total` counts every identity the filters match and `next_cursor` (`null` on the last page) goes back as `cursor` for the next page; under `with_unassigned_sessions` an identity whose count changes during a walk can move across the cursor. Off: `cursor` and `with_unassigned_sessions` answer `404 identity_paging_disabled`, and `total`, `next_cursor` and `unassigned_sessions` are `null`.",
         "operationId": "list_identities_api_admin_telemetry_identities_get",
         "parameters": [
           {
@@ -201134,6 +201950,18 @@
             }
           },
           {
+            "description": "Only identities with one or more unassigned sessions, most first. Needs the telemetry_identity_paging switch.",
+            "in": "query",
+            "name": "with_unassigned_sessions",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Only identities with one or more unassigned sessions, most first. Needs the telemetry_identity_paging switch.",
+              "title": "With Unassigned Sessions",
+              "type": "boolean"
+            }
+          },
+          {
             "in": "query",
             "name": "limit",
             "required": false,
@@ -201143,6 +201971,24 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "description": "`next_cursor` of the previous page, with the same filters. Needs the telemetry_identity_paging switch.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`next_cursor` of the previous page, with the same filters. Needs the telemetry_identity_paging switch.",
+              "title": "Cursor"
             }
           },
           {
@@ -202869,6 +203715,90 @@
         "summary": "Web Journeys",
         "tags": [
           "admin-telemetry"
+        ]
+      }
+    },
+    "/api/admin/telemetry/worker-load": {
+      "get": {
+        "description": "API worker load for one period. `routes` lists the route templates that used the most CPU, each with its request count, wall time and the CPU time measured while handling it, split into time on the event loop (`loop_cpu_ms_sum`; a response body the framework sends from a task of its own, such as a streamed response, is not included) and time in worker threads (`thread_cpu_ms_sum`). `workers` has one entry per server process: event-loop lag, CPU of the whole process against the CPU attributed to routes and to background work (`unattributed_cpu_ms` is the rest), and the database connection pool (acquisitions, attempts that waited 1 ms or longer including timed-out ones, wait time, timeouts, connections in use against capacity, `-1` when the pool has no limit). Once a process holds 4,000 unwritten minute and route cells (all minutes together, for example while the database is unreachable), further routes are counted under `OTHER __overflow__`. `pool_capacity` is `0` when the period has no acquisition or timeout. A request is counted in the minute it ends. Answers 404 while the worker load metrics switch is off.",
+        "operationId": "worker_load_report_api_admin_telemetry_worker_load_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "window",
+            "required": false,
+            "schema": {
+              "default": "1h",
+              "enum": [
+                "15m",
+                "1h",
+                "6h",
+                "24h"
+              ],
+              "title": "Window",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkerLoadResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Worker Load Report",
+        "tags": [
+          "admin-worker-load"
         ]
       }
     },
@@ -249605,7 +250535,7 @@
     },
     "/api/memory/impact": {
       "get": {
-        "description": "Corporate memory's impact on chat and analyst conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations an item reached with their success rate beside conversations none reached (in the same Conversation Topics when topic clustering has an active run, otherwise all of them), per Topic and rolled up to Category and Theme. That comparison is not a measure of effect: who an item reaches is not random, and reaching a conversation does not mean it was used. A corpus whose usage is not recorded yet is reported as not attributable and left out of the comparison. While the `memory_impact_honest_numbers` switch is on, it also counts the items behind the conversations an item reached, marks which nodes have at least 10 conversations on each side, flags a node whose conversations an item reached succeeded at least 15 points less often (on a Category or Theme, also within its Topics, weighted by the conversations an item reached) with its open Topic Findings and items, and counts the decisions made without a reviewer. Admin only.",
+        "description": "Corporate memory's impact on chat and analyst conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations an item reached with their success rate beside conversations none reached (in the same Conversation Topics when topic clustering has an active run, otherwise all of them), per Topic and rolled up to Category and Theme. That comparison is not a measure of effect: who an item reaches is not random, and reaching a conversation does not mean it was used. A corpus whose usage is not recorded yet is reported as not attributable and left out of the comparison. While the `memory_impact_interactive_only` switch is on, both sides count only conversations a person started that ran at least one turn. While the `memory_impact_honest_numbers` switch is on, it also counts the items behind the conversations an item reached, marks which nodes have at least 10 conversations on each side, flags a node whose conversations an item reached succeeded at least 15 points less often (on a Category or Theme, also within its Topics, weighted by the conversations an item reached) with its open Topic Findings and items, and counts the decisions made without a reviewer. Admin only.",
         "operationId": "memory_impact_api_memory_impact_get",
         "parameters": [
           {
@@ -263174,7 +264104,7 @@
     },
     "/api/users": {
       "get": {
-        "description": "The most recently registered users (``created_at`` DESC), bounded by\n``limit`` and optionally narrowed by ``search`` / ``group_id``. The\n/admin/users page requests a 10-row window and pushes search +\ngroup filtering here instead of loading every account to the client.\n\n``limit`` defaults to 1000 so list-everything callers (the ``agnes admin\nlist-users`` CLI, the setup health check) keep their prior reach; only\nthe ordering changed (recency-first instead of email-sorted).",
+        "description": "The most recently registered users (``created_at`` DESC), bounded by\n``limit`` and optionally narrowed by ``search`` / ``group_id``. The\n/admin/users page requests a 10-row window and pushes search +\ngroup filtering here instead of loading every account to the client.\n\nThere is no offset: a caller that wants every account (``agnes admin\nlist-users``, ``agnes setup verify``) asks for the maximum ``limit`` and\ntreats a full result as possibly cut.",
         "operationId": "list_users_api_users_get",
         "parameters": [
           {
@@ -264932,6 +265862,211 @@
         ]
       }
     },
+    "/api/v1/agent-handoff-permissions": {
+      "get": {
+        "description": "The pairs of agents you allowed to hand work to each other (`data`, each with `allowed_at`, and `to_agent_owner`: the owner's name when the agent is someone else's), and handoffs waiting for you to allow them (`waiting`). With `agent_id` (an agent you may use, by id or slug), only the pairs where that agent hands work on, plus `candidates`: the agents it may still be allowed to hand work to, which are other agents of the same owner that you may use, and, with `agent_handoff_chains` on and the agent your own, the agents shared with you (each with `owner`). A permission is yours alone and is dropped when the handing agent changes owner. `404 handoff_agent_not_found` for an agent you cannot use. With `agent_surface_parity` on, the person may also use the CLI token or their Claude connector; an agent run never can. Needs `agent_handoffs`.",
+        "operationId": "list_handoff_permissions_api_v1_agent_handoff_permissions_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "agent_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Agent Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandoffPermissionListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Handoff Permissions",
+        "tags": [
+          "agent-handoffs"
+        ]
+      },
+      "post": {
+        "description": "Allow, ahead of time, one agent (`from_agent`, id or slug) to hand work to another (`to_agent`), so its handoffs to it, unattended ones included, start without asking. The other agent must be another agent of the same owner that you may use, or, with `agent_handoff_chains` on and `from_agent` your own, any agent you may use, an agent shared with you included (`403 handoff_agent_not_yours`, `404 handoff_agent_not_found`, `422 handoff_to_self`); without `agent_handoff_chains` only the handing agent's owner can allow (`403 handoff_owner_only`). Handoffs between the two that wait for you start now (`started`). Needs a web session or a full-surface personal token (`agnes agent handoff-permission allow`); a Claude connector, a CLI login token and an agent run cannot allow. Needs `agent_handoffs`.",
+        "operationId": "allow_handoff_pair_api_v1_agent_handoff_permissions_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HandoffPermissionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandoffPermissionAllowOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Allow Handoff Pair",
+        "tags": [
+          "agent-handoffs"
+        ]
+      }
+    },
+    "/api/v1/agent-handoff-permissions/{from_agent_id}/{to_agent_id}": {
+      "delete": {
+        "description": "Take back your permission for one agent to hand work to another: its next handoff to it asks you again, and an unattended run waits for your answer. `404 handoff_permission_not_found` when there is none. With `agent_surface_parity` on, the person may also use the CLI token or their Claude connector; an agent run never can. Needs `agent_handoffs`.",
+        "operationId": "revoke_handoff_pair_api_v1_agent_handoff_permissions__from_agent_id___to_agent_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "from_agent_id",
+            "required": true,
+            "schema": {
+              "title": "From Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "to_agent_id",
+            "required": true,
+            "schema": {
+              "title": "To Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Revoke Handoff Pair",
+        "tags": [
+          "agent-handoffs"
+        ]
+      }
+    },
     "/api/v1/agent-handoffs": {
       "get": {
         "description": "Work handed between one person's agents, newest first, with where each stands (`status`: `queued`, `working`, `retrying`, `done` with the `result`, `failed`, `waiting_for_permission`, `denied`) and the conversation the result goes to. From an agent's run: the handoffs this agent made or got, for its owner only. With a person's own sign-in: all handoffs between their agents.",
@@ -265000,7 +266135,7 @@
         ]
       },
       "post": {
-        "description": "Hand work to another agent and carry on, from a run of the handing agent. The other agent is one of the same owner, or, with `agent_handoff_chains` on, any agent the person the run works for may use. `agent` is the other agent's slug, id or name; `goal` says what to do and what done looks like; `context` is what it needs to know. The other agent works on it in the background as a task, as the owner, and its result is posted into the conversation where it was handed off (the owner's private conversation with the handing agent when that was a channel). From a run that holds a task, or an unattended run, the task waits for the result and continues with it (`waiting: true`): stop the run. Only the owner can hand work off: a turn someone else started is refused (`403 handoff_owner_only`). `404 handoff_agent_not_found` (with `candidates`), `403 handoff_agent_not_yours`, `422 handoff_to_self|goal_required|goal_too_long`, `409 handoff_agent_unavailable|handoff_depth_exceeded|handoff_from_answer_run`, `429 handoff_limit_open|handoff_daily_limit|handoff_budget_exhausted`. With `agent_handoff_chains` on: the target may be any agent the person may use, handed-off work may be handed on, a first handoff between two agents answers `status: needs_permission` until the person allows it, and `409 handoff_loop|handoff_chain_too_long|handoff_chain_stopped`.",
+        "description": "Hand work to another agent and carry on, from a run of the handing agent. The other agent is another agent of the handing agent's owner; with `agent_handoff_chains` on, the person the run works for must also be able to use it, and the person's own agent may also hand off to an agent someone shared with them. `agent` is the other agent's slug, id or name; `goal` says what to do and what done looks like; `context` is what it needs to know. The other agent works on it in the background as a task, as the owner, and its result is posted into the conversation where it was handed off (the owner's private conversation with the handing agent when that was a channel). From a run that holds a task, or an unattended run, the task waits for the result and continues with it (`waiting: true`): stop the run. An unattended run (scheduled, webhook, API or task) hands off only between two agents the person allowed: without that permission it answers `409 handoff_needs_permission` with the `handoff_id`, `waiting` and a `message`, the person is asked to allow it, and a waiting task continues once they decide; `409 handoff_permission_changed` when the person took the permission back while the handoff started (try again). Only the owner can hand work off: a turn someone else started is refused (`403 handoff_owner_only`). `404 handoff_agent_not_found` (with `candidates`), `403 handoff_agent_not_yours`, `422 handoff_to_self|goal_required|goal_too_long`, `409 handoff_agent_unavailable|handoff_depth_exceeded|handoff_from_answer_run`, `429 handoff_limit_open|handoff_daily_limit|handoff_budget_exhausted`. With `agent_handoff_chains` on: the target may be another agent of the handing agent's own owner that the person may use, or, from the person's own agent, any agent they may use (an agent shared with them included; someone else's shared agent never hands off to the person's agents), handed-off work may be handed on, a first handoff between two agents answers `status: needs_permission` until the person allows it, and `409 handoff_loop|handoff_chain_too_long|handoff_chain_stopped`.",
         "operationId": "hand_off_api_v1_agent_handoffs_post",
         "parameters": [
           {
@@ -265066,7 +266201,7 @@
     },
     "/api/v1/agent-handoffs/{handoff_id}/allow": {
       "post": {
-        "description": "Allow, once, an agent to hand work to another agent you use; this handoff starts now and later ones between the same two agents start without asking. Only the person the handoff works for, with their own sign-in; anyone else gets `404 handoff_not_found`. A handoff already decided answers `changed: false`. `409 handoff_agent_unavailable` when you can no longer use the receiving agent. Needs a web session or a full-surface personal token (`agnes agent handoff allow`); a Claude connector, a CLI login token and an agent run cannot allow. Needs `agent_handoff_chains`.",
+        "description": "Allow, once, an agent to hand work to another agent you use; this handoff starts now and later ones between the same two agents start without asking. Only the person the handoff works for, with their own sign-in; anyone else gets `404 handoff_not_found`. A handoff already decided answers `changed: false`. `409 handoff_agent_unavailable` when you can no longer use the receiving agent. Needs a web session or a full-surface personal token (`agnes agent handoff allow`); a Claude connector, a CLI login token and an agent run cannot allow.",
         "operationId": "allow_handoff_api_v1_agent_handoffs__handoff_id__allow_post",
         "parameters": [
           {
@@ -265131,7 +266266,7 @@
     },
     "/api/v1/agent-handoffs/{handoff_id}/deny": {
       "post": {
-        "description": "Refuse a handoff that waits for your permission; nothing is handed over, and an agent task waiting for it continues without it. Only the person the handoff works for; anyone else gets `404 handoff_not_found`. With `agent_surface_parity` on, the person may also use the CLI token or their Claude connector; an agent run never can. Needs `agent_handoff_chains`.",
+        "description": "Refuse a handoff that waits for your permission; nothing is handed over, and an agent task waiting for it continues without it. Only the person the handoff works for; anyone else gets `404 handoff_not_found`. With `agent_surface_parity` on, the person may also use the CLI token or their Claude connector; an agent run never can.",
         "operationId": "deny_handoff_api_v1_agent_handoffs__handoff_id__deny_post",
         "parameters": [
           {
@@ -265948,7 +267083,7 @@
         ]
       },
       "post": {
-        "description": "Change the settings of an agent the person owns, from a chat session: name, role, instructions, tone, greeting, knowledge, plugins, connections, sign-in modes, surfaces, action policy, schedules (the full list, clock times in the owner's time zone or `timezone`), `check_before` (what the agent checks with the person before acting: `writes`, `outside`, `deletes`, `every_step`), `status`, `runtime`, `run_review`, `instructions_artifact` (an artifact id, `\"\"` stops), `channels_allowed`, `execution_profile` and `voice` (both merged; `null` resets a field), `paused` and `computer` (the computer it works on: a computer id of the person's, `own` or an empty string for none). A setting switched off on this instance is returned in `ignored`. `agent_id` defaults to the agent of the calling session. In the owner's live human turn (web, Slack or Teams) with an agent they own the change is applied at once (`status: applied`) and can be undone; any other turn (a scheduled, triggered or delegated run) records a proposal the owner confirms (`status: pending`), and so does a critical change (a connection signed in with the owner's account, a new allowed action, allowing team channels, more internet access, a raised run limit, another sandbox or resuming a paused agent) and pausing the agent of the calling session. A turn with an agent someone else owns and shared with the person only proposes. Values are checked like `PUT /api/v1/agents/{agent_id}`; ids the person cannot use are refused (`scope_item_not_accessible`), invalid values are returned in `ignored`. `404 agent_not_found`, `400 nothing_to_change`, `429 too_many_pending_changes`.",
+        "description": "Change the settings of an agent the person owns, from a chat session: name, role, instructions, tone, greeting, knowledge, plugins, connections, sign-in modes, surfaces, action policy, schedules (the full list, clock times in the owner's time zone or `timezone`), `check_before` (what the agent checks with the person before acting: `writes`, `outside`, `deletes`, `every_step`), `status`, `runtime`, `run_review`, `instructions_artifact` (an artifact id, `\"\"` stops), `channels_allowed`, `execution_profile` and `voice` (both merged; `null` resets a field), `paused` and `computer` (the computer it works on: a computer id of the person's, `own` or an empty string for none). A setting switched off on this instance is returned in `ignored`. `agent_id` defaults to the agent of the calling session. In the owner's live human turn (web, Slack or Teams) with an agent they own the change is applied at once (`status: applied`) and can be undone; any other turn (a scheduled, triggered or delegated run) records a proposal the owner confirms (`status: pending`), and so does a critical change (a connection signed in with the owner's account, a new allowed action, allowing team channels, more internet access, a raised run limit, another sandbox or resuming a paused agent) and pausing the agent of the calling session. With `settings_follow_approval_level` on, the owner's approval level for the agent decides in their live turn: `ask` makes every change a proposal, `except_critical` applies it at once unless it is critical, and `everything` applies it at once, critical changes and schedules too; adding or changing a schedule and changing a `check_before` that is set are critical, and deleting the agent, a looser `my_approval_level`, more `unattended_tools`, sharing with everyone and removing every allowed-action limit always wait for the owner. A turn with an agent someone else owns and shared with the person only proposes. Values are checked like `PUT /api/v1/agents/{agent_id}`; ids the person cannot use are refused (`scope_item_not_accessible`), invalid values are returned in `ignored`. `404 agent_not_found`, `400 nothing_to_change`, `429 too_many_pending_changes`.",
         "operationId": "change_agent_settings_api_v1_agent_settings_changes_post",
         "parameters": [
           {
@@ -266230,7 +267365,7 @@
     },
     "/api/v1/agent-settings-changes/{change_id}/confirm": {
       "post": {
-        "description": "Apply a proposed settings change, from the owner's own browser session, or with `agent_surface_parity` on from their own full-surface personal token (`agnes agent settings-change confirm`); never a CLI login token, a Claude connector or an agent run. `409 changed_since` when a field it changes was changed after the proposal, `409 change_not_pending` once it was decided or expired. `revealed` carries what the owner sees once: a new trigger's address and secret, the link to a copy.",
+        "description": "Apply a proposed settings change, from the owner's own browser session, or with `agent_surface_parity` on from their own full-surface personal token (`agnes agent settings-change confirm`); never a CLI login token, a Claude connector or an agent run. With `settings_follow_approval_level` on, a change of the agent's schedules is confirmed only from the browser (`403 schedule_needs_browser`). `409 changed_since` when a field it changes was changed after the proposal, `409 change_not_pending` once it was decided or expired. `revealed` carries what the owner sees once: a new trigger's address and secret, the link to a copy.",
         "operationId": "confirm_settings_change_api_v1_agent_settings_changes__change_id__confirm_post",
         "parameters": [
           {
@@ -266360,7 +267495,7 @@
     },
     "/api/v1/agent-settings-changes/{change_id}/undo": {
       "post": {
-        "description": "Undo an applied settings change from the owner's browser, or with `agent_surface_parity` on from their own full-surface personal token (`agnes agent settings-change undo`): the changed fields return to their values before it. `409 changed_since` when one of them was changed again afterwards, `409 change_not_applied` for a change that is pending, declined or already undone, `409 change_not_undoable` for a copy, a template or a delete.",
+        "description": "Undo an applied settings change from the owner's browser, or with `agent_surface_parity` on from their own full-surface personal token (`agnes agent settings-change undo`): the changed fields return to their values before it. `409 changed_since` when one of them was changed again afterwards, `409 change_not_applied` for a change that is pending, declined or already undone, `409 change_not_undoable` for a copy, a template or a delete. With `settings_follow_approval_level` on, a change of the agent's schedules is undone only from the browser (`403 schedule_needs_browser`).",
         "operationId": "undo_settings_change_api_v1_agent_settings_changes__change_id__undo_post",
         "parameters": [
           {
@@ -281556,7 +282691,7 @@
     },
     "/api/v1/conversational-agents": {
       "post": {
-        "description": "Create a ready, selected-scope agent for the original human in their live chat (web, Slack or Teams).\n\nThe server verifies the current human message and refuses unattended, delegated and shared sessions.\n`name` and `instructions` are optional. A request that states the agent's purpose (`instructions`,\n`description` or `role`) without a `name` answers `422 name_from_purpose_required`: the caller names\nthe agent from that purpose. With neither, the agent gets a generated name, the same on retry.\n`key` identifies this creation within that human message; an identical retry returns the same agent\nand main conversation. Changed terms under the same key return `409 idempotency_conflict`.\nRequested resources must be available to both the human and the current agent session.\n`greeting` is the sentence the new agent opens its conversation with. When `instructions` already\nsay what to check before acting (their last line), the conversation opens with the greeting alone and\nasks no setup questions; when only that check is open, the greeting leads the one question.\nNo owner, scope modes, model policy, credentials, approvals or unattended permissions are accepted.",
+        "description": "Create a ready, selected-scope agent for the original human in their live chat (web, Slack or Teams).\n\nThe server verifies the current human message and refuses unattended, delegated and shared sessions.\n`name` and `instructions` are optional. A request that states the agent's purpose (`instructions`,\n`description` or `role`) without a `name` answers `422 name_from_purpose_required`: the caller names\nthe agent from that purpose. With neither, the agent gets a generated name, the same on retry.\n`key` identifies this creation within that human message; an identical retry returns the same agent\nand main conversation. Changed terms under the same key return `409 idempotency_conflict`.\nRequested resources must be available to both the human and the current agent session.\n`greeting` is the sentence the new agent opens its conversation with. When `instructions` already\nsay what to check before acting (their last line), the conversation opens with the greeting alone and\nasks no setup questions; when only that check is open, the greeting leads the one question.\n`check_before` (`writes`, `outside`, `deletes`, `every_step`) sets that check: it replaces any check\nline in `instructions`; any other value answers `422 invalid_check_before`.\nNo owner, scope modes, model policy, credentials, approvals or unattended permissions are accepted.",
         "operationId": "create_from_conversation_api_v1_conversational_agents_post",
         "parameters": [
           {
@@ -285106,7 +286241,7 @@
     },
     "/api/v1/own-schedules/{name}": {
       "delete": {
-        "description": "Delete one schedule of the agent the calling session belongs to, by name; `404 schedule_not_found` when there is none. Only a session of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`, `409 own_setup_requires_live_chat` from an unattended run).",
+        "description": "Delete one schedule of the agent the calling session belongs to, by name; `404 schedule_not_found` when there is none. Only a session of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`, `409 own_setup_requires_live_chat` from an unattended run). With `settings_follow_approval_level` on, an owner who approves every change gets `202` with a settings-change proposal instead, and nothing is deleted until they confirm it.",
         "operationId": "delete_own_schedule_api_v1_own_schedules__name__delete",
         "parameters": [
           {
@@ -285136,6 +286271,16 @@
           }
         ],
         "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSettingsChangeOut"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
           "204": {
             "description": "Successful Response"
           },
@@ -285452,7 +286597,7 @@
     },
     "/api/v1/own-settings/undo": {
       "post": {
-        "description": "Take the last change to the agent's setup back: instructions, tone, priorities and schedules return to the kept previous version, and the state before the undo becomes the new previous version. `404 own_settings_no_previous_version` when nothing was changed yet. Only a session of the agent's owner (`403 own_settings_owner_only`, `409 own_settings_require_agent_session`, `409 own_setup_requires_live_chat` from an unattended run, `409 own_settings_conflict` when another change to its routines ran at the same moment).",
+        "description": "Take the last change to the agent's setup back: instructions, tone, priorities and schedules return to the kept previous version, and the state before the undo becomes the new previous version. With `settings_follow_approval_level` on, an undo the owner's approval level does not let through at once (it brings a schedule back, changes the check line, or the owner approves every change) changes nothing and answers `202` with a settings-change proposal the owner confirms. `404 own_settings_no_previous_version` when nothing was changed yet. Only a session of the agent's owner (`403 own_settings_owner_only`, `409 own_settings_require_agent_session`, `409 own_setup_requires_live_chat` from an unattended run, `409 own_settings_conflict` when another change to its routines ran at the same moment).",
         "operationId": "undo_own_settings_api_v1_own_settings_undo_post",
         "parameters": [
           {
@@ -285482,6 +286627,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSettingsChangeOut"
+                }
+              }
+            },
+            "description": "Accepted"
           },
           "401": {
             "description": "Not authenticated"
@@ -294358,6 +295513,81 @@
         ]
       }
     },
+    "/api/workflows/{artifact_id}/consent-asks": {
+      "post": {
+        "description": "Ask each person whose consent or lent agent the version still misses to lend it (owner only, a person). Each gets one notification per missing consent and authority epoch; reading readiness asks nobody.",
+        "operationId": "ask_lenders_api_workflows__artifact_id__consent_asks_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkflowAskLendersBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowAskLendersOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ask Lenders",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
     "/api/workflows/{artifact_id}/consent-request": {
       "get": {
         "description": "What this workflow asks you to lend (your agent or your connection), for which steps, and your consents on it. It needs no access to the workflow itself; anyone it asks nothing of gets 404.",
@@ -296425,7 +297655,7 @@
     },
     "/api/workflows/{artifact_id}/test-runs": {
       "post": {
-        "description": "Start a test run: reads run live, writes are simulated. With from_step and seed_run_id it starts at that step; with replay_run_id it runs the active version over that run's input; with version it tests that saved version.",
+        "description": "Start a test run: reads run live, writes are simulated. With from_step and seed_run_id it starts at that step; with replay_run_id it runs the active version over that run's input; with version it tests that saved version. A test reads with the owner's access, so an Editor tests only a version the owner saved or one that was activated (`403 owner_must_test` otherwise).",
         "operationId": "start_test_run_api_workflows__artifact_id__test_runs_post",
         "parameters": [
           {

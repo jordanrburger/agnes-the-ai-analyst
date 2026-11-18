@@ -65,23 +65,57 @@ DATA_DESTINATION_PREFIX = "data:"
 RECIPIENTS_CONTRACT = "agnes.recipients"
 
 
-def data_recipient_step(definition: dict[str, Any], value: Any, field: str) -> str | None:
+def enclosing_loops(definition: dict[str, Any], step: str) -> list[dict[str, Any]] | None:
+    return _loops_in_steps(definition.get("do") or [], step, [])
+
+
+def _loops_in_steps(steps: Any, step: str, loops: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
+    for item in steps if isinstance(steps, list) else []:
+        for name, body in item.items() if isinstance(item, dict) else ():
+            found = _loops_in_body(name, body, step, loops)
+            if found is not None:
+                return found
+    return None
+
+
+def _loops_in_body(name: str, body: Any, step: str, loops: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
+    if name == step:
+        return loops
+    if not isinstance(body, dict):
+        return None
+    nested: list[tuple[Any, list[dict[str, Any]]]] = [(body.get("do"), loops)]
+    for case in body.get("switch") or []:
+        if isinstance(case, dict):
+            nested += [(case.get("do"), loops), (case.get("default"), loops)]
+    loop = body.get("for")
+    if isinstance(loop, dict):
+        nested.append((loop.get("do"), [*loops, loop]))
+    block = body.get("rework")
+    if isinstance(block, dict):
+        nested.append((block.get("do"), loops))
+    for steps, scope in nested:
+        found = _loops_in_steps(steps, step, scope)
+        if found is not None:
+            return found
+    branches = body.get("fork")
+    for branch_name, branch in branches.items() if isinstance(branches, dict) else ():
+        found = _loops_in_body(branch_name, branch, step, loops)
+        if found is not None:
+            return found
+    return None
+
+
+def data_recipient_step(definition: dict[str, Any], value: Any, field: str, step: str) -> str | None:
     match = _LOOP_ITEM.match(value) if isinstance(value, str) else None
     if match is None or match.group(2) != field:
         return None
-    found: str | None = None
-    for _name, body in iter_steps(definition.get("do") or []):
-        loop = body.get("for") if isinstance(body, dict) else None
-        if not isinstance(loop, dict) or loop.get("as", "item") != match.group(1):
-            continue
-        source = _RECIPIENTS_IN.match(loop.get("in")) if isinstance(loop.get("in"), str) else None
-        if source is None or (found is not None and found != source.group(1)):
-            return None
-        found = source.group(1)
-    if found is None:
+    loops = [each for each in enclosing_loops(definition, step) or [] if each.get("as", "item") == match.group(1)]
+    source_ref = loops[-1].get("in") if loops else None
+    source = _RECIPIENTS_IN.match(source_ref) if isinstance(source_ref, str) else None
+    if source is None:
         return None
-    body = step_body(definition, found) or {}
-    return found if (body.get("call") or body.get("action")) == RECIPIENTS_CONTRACT else None
+    body = step_body(definition, source.group(1)) or {}
+    return source.group(1) if (body.get("call") or body.get("action")) == RECIPIENTS_CONTRACT else None
 
 
 def agent_steps(definition: dict[str, Any]) -> list[AgentStep]:
@@ -212,7 +246,7 @@ def step_destinations(definition: dict[str, Any], step: str, contract_name: str)
     found: set[str] = set()
     for field_ in contract.destinations:
         for value in _values_at(call_input, field_.path) or []:
-            data_step = data_recipient_step(definition, value, field_.binding_kinds[0])
+            data_step = data_recipient_step(definition, value, field_.binding_kinds[0], step)
             if data_step is not None:
                 found.add(f"{DATA_DESTINATION_PREFIX}{data_step}")
                 continue

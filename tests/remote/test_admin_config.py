@@ -66,6 +66,7 @@ EXCLUDED_FROM_SWEEP = {
     "sso_group_sync": "an auth surface, not toggled on a shared instance",
     "google_group_source": "an auth surface, not toggled on a shared instance",
     "data_sync_cancel": "turning it on lets the sweep's admin persona stop a data sync running on the shared instance",
+    "sharepoint_scope_load": "its surfaces act on a SharePoint connection, and the shared instance has none",
     "sharepoint_site_registration": "its surfaces act on a SharePoint connection, and the shared instance has none",
     "session_analysis": "turning it on starts a paid LLM backfill over all conversation history",
     "facts_exclude_paths": "its surfaces act on a SharePoint connection, and the shared instance has none",
@@ -273,6 +274,7 @@ SWEEP: dict[str, SweptFlag] = {
     "extraction_facts_table_parts": SweptFlag(("extraction", "facts", "table_parts_enabled")),
     "chat_vertex_background_default": SweptFlag(("chat", "vertex_background_default")),
     "extraction_facts_batch_default": SweptFlag(("extraction", "facts", "batch_by_default")),
+    "extraction_facts_ledger_rows": SweptFlag(("extraction", "facts", "ledger_rows_enabled")),
     "extraction_facts_empty_reply_guard": SweptFlag(("extraction", "facts", "empty_reply_guard_enabled")),
     "extraction_facts_table_relationships": SweptFlag(("extraction", "facts", "table_relationships_enabled")),
     "mcp_query_param_token": SweptFlag(
@@ -448,6 +450,8 @@ SWEEP: dict[str, SweptFlag] = {
     "artifact_reader_version": SweptFlag(("features", "artifact_reader_version")),
     "jobs_retention": SweptFlag(("features", "jobs_retention")),
     "telemetry_identity_hints": SweptFlag(("features", "telemetry_identity_hints")),
+    "telemetry_identity_paging": SweptFlag(("features", "telemetry_identity_paging")),
+    "telemetry_identity_assign": SweptFlag(("features", "telemetry_identity_assign")),
     "vertex_request_labels": SweptFlag(("features", "vertex_request_labels")),
     "service_accounts_v2": SweptFlag(
         ("features", "service_accounts_v2"),
@@ -494,11 +498,13 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "improvement_review_counts"), inert_while_off=("corporate_memory_v2",)
     ),
     "memory_check_recovery": SweptFlag(("features", "memory_check_recovery"), inert_while_off=("corporate_memory_v2",)),
+    "memory_check_backfill": SweptFlag(("features", "memory_check_backfill"), inert_while_off=("corporate_memory_v2",)),
     "admin_queue_skips_linked_reports": SweptFlag(("features", "admin_queue_skips_linked_reports")),
     "keboola_precision_notice": SweptFlag(("features", "keboola_precision_notice")),
     "native_table_definition_push": SweptFlag(("features", "native_table_definition_push")),
     "agent_chat_setup": SweptFlag(("features", "agent_chat_setup")),
     "chat_artifact_sharing": SweptFlag(("features", "chat_artifact_sharing")),
+    "settings_follow_approval_level": SweptFlag(("features", "settings_follow_approval_level")),
     "plain_approval_cards": SweptFlag(("features", "plain_approval_cards")),
     "approval_ask_again": SweptFlag(("features", "approval_ask_again")),
     "approval_levels": SweptFlag(
@@ -567,6 +573,9 @@ SWEEP: dict[str, SweptFlag] = {
     "memory_impact_honest_numbers": SweptFlag(
         ("corporate_memory_v2", "impact_honest_numbers"), inert_while_off=("corporate_memory_v2",)
     ),
+    "memory_impact_interactive_only": SweptFlag(
+        ("corporate_memory_v2", "impact_interactive_only"), inert_while_off=("corporate_memory_v2",)
+    ),
     "memory_question_routing": SweptFlag(
         ("corporate_memory_v2", "question_routing"), inert_while_off=("corporate_memory_v2",)
     ),
@@ -631,6 +640,10 @@ SWEEP: dict[str, SweptFlag] = {
     "telemetry_health": SweptFlag(
         ("features", "telemetry_health"),
         (StatusProbe("admin", "/api/admin/telemetry/health", (404,), (200,)),),
+    ),
+    "worker_load_metrics": SweptFlag(
+        ("features", "worker_load_metrics"),
+        (StatusProbe("admin", "/api/admin/telemetry/worker-load", (404,), (200,)),),
     ),
     "report_actions": SweptFlag(("features", "report_actions_enabled")),
     "watch_channel_edit": SweptFlag(("features", "watch_channel_edit")),

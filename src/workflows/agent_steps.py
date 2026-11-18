@@ -104,6 +104,7 @@ def resolve_tools(
     from app.api.mcp_policy import uses_personal_login
     from src.repositories import mcp_sources_repo, tool_registry_repo
     from src.workflows import definition_view as view
+    from src.workflows import rights
     from src.workflows.actions.tools import tool_pin
 
     rows = tool_registry_repo().list_by_mode("passthrough", enabled_only=True)
@@ -127,7 +128,9 @@ def resolve_tools(
             readable = [
                 r
                 for r in rows
-                if str(r.get("source_id")) == str(pinned) and r.get("original_name") == tool and not r.get("mutating")
+                if str(r.get("source_id")) == str(pinned)
+                and r.get("original_name") == tool
+                and rights.marked_read_only(r)
             ]
             if len(readable) != 1:
                 return fail(f"tool {tool} of {binding} is not one enabled tool an admin marked read-only")

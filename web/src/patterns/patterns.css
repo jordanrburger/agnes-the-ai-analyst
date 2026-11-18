@@ -78,6 +78,7 @@
 
 :root[data-look='next'] .fbar--ranked > nav.tab-strip {
   margin: 0;
+  padding-inline-end: 4px;
 }
 
 :root[data-look='next'] .index-toolbar[data-slices] .index-toolbar__search {
@@ -11947,6 +11948,16 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
 }
 
 @media (max-width: 760px) {
+  :root[data-look='next'] .page-header:has(> .page-header__actions .page-search) {
+    flex-wrap: wrap;
+  }
+
+  :root[data-look='next']
+    .page-header:has(> .page-header__actions .page-search)
+    > .page-header__main {
+    flex: 1 0 100%;
+  }
+
   :root[data-look='next'] .page-header__actions:has(.page-search) {
     flex-wrap: nowrap;
     width: 100%;

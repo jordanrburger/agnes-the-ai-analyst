@@ -2720,6 +2720,12 @@ def _run_sharepoint_crawl_watch(payload: dict) -> dict:
     return run_sharepoint_crawl_watch(payload)
 
 
+def _run_telemetry_identity_watch(payload: dict) -> dict:
+    from app.services.telemetry_identity_watch import run_telemetry_identity_watch
+
+    return run_telemetry_identity_watch(payload)
+
+
 def _run_artifacts_access_ends(payload: dict) -> dict:
     from app.worker.kinds_artifact_access_ends import run_access_ends
 
@@ -3619,6 +3625,15 @@ def register_all_kinds() -> None:
         JobKind(
             name="sharepoint-crawl-watch",
             handler=_run_sharepoint_crawl_watch,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="telemetry-identity-watch",
+            handler=_run_telemetry_identity_watch,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,

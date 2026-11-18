@@ -6527,6 +6527,22 @@ export interface paths {
         patch: operations["set_scopes_mode_api_admin_sharepoint_connections__connection_id__scopes_bulk_patch"];
         trace?: never;
     };
+    "/api/admin/sharepoint/connections/{connection_id}/scopes/load": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["load_scope_api_admin_sharepoint_connections__connection_id__scopes_load_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/sharepoint/connections/{connection_id}/shard-plan": {
         parameters: {
             query?: never;
@@ -7751,6 +7767,22 @@ export interface paths {
             cookie?: never;
         };
         get: operations["web_journeys_api_admin_telemetry_web_journeys_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/telemetry/worker-load": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["worker_load_report_api_admin_telemetry_worker_load_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -19487,6 +19519,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agent-handoff-permissions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_handoff_permissions_api_v1_agent_handoff_permissions_get"];
+        put?: never;
+        post: operations["allow_handoff_pair_api_v1_agent_handoff_permissions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent-handoff-permissions/{from_agent_id}/{to_agent_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["revoke_handoff_pair_api_v1_agent_handoff_permissions__from_agent_id___to_agent_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agent-handoffs": {
         parameters: {
             query?: never;
@@ -24703,6 +24767,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workflows/{artifact_id}/consent-asks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["ask_lenders_api_workflows__artifact_id__consent_asks_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workflows/{artifact_id}/consent-request": {
         parameters: {
             query?: never;
@@ -27290,6 +27370,7 @@ export interface components {
         };
         AgentHandoffPermission: {
             from_agent: string;
+            other_owner?: string | null;
             state: string;
             to_agent: string;
         };
@@ -29823,6 +29904,7 @@ export interface components {
             last_seen_at: string;
             reowned_sessions: number;
             sessions: number;
+            unassigned_sessions?: number | null;
             user_email: string | null;
             user_id: string | null;
             value: string;
@@ -31482,6 +31564,8 @@ export interface components {
         };
         ClientIdentityList: {
             identities: components["schemas"]["ClientIdentityRow"][];
+            next_cursor?: string | null;
+            total?: number | null;
         };
         ClientIdentityRow: {
             assigned_at: string | null;
@@ -31494,6 +31578,7 @@ export interface components {
             kind: string;
             last_seen_at: string;
             sessions: number;
+            unassigned_sessions?: number | null;
             user_email: string | null;
             user_id: string | null;
             value: string;
@@ -32639,6 +32724,7 @@ export interface components {
             web_url?: string | null;
         };
         ConversationalAgentRequest: {
+            check_before?: string | null;
             connections?: string[];
             description?: string | null;
             greeting?: string | null;
@@ -36507,6 +36593,11 @@ export interface components {
             context: string;
             goal: string;
         };
+        HandoffCandidateOut: {
+            id: string;
+            name: string;
+            owner?: string | null;
+        };
         HandoffListOut: {
             data: components["schemas"]["HandoffView"][];
         };
@@ -36517,6 +36608,32 @@ export interface components {
             session_id: string;
             status: "handed_off" | "needs_permission";
             waiting: boolean;
+        };
+        HandoffPairOut: {
+            allowed_at?: string | null;
+            from_agent: string;
+            from_agent_id: string;
+            to_agent: string;
+            to_agent_id: string;
+            to_agent_owner?: string | null;
+        };
+        HandoffPermissionAllowOut: {
+            allowed_at?: string | null;
+            from_agent: string;
+            from_agent_id: string;
+            started: string[];
+            to_agent: string;
+            to_agent_id: string;
+            to_agent_owner?: string | null;
+        };
+        HandoffPermissionBody: {
+            from_agent: string;
+            to_agent: string;
+        };
+        HandoffPermissionListOut: {
+            candidates: components["schemas"]["HandoffCandidateOut"][];
+            data: components["schemas"]["HandoffPairOut"][];
+            waiting: components["schemas"]["HandoffWaitingOut"][];
         };
         HandoffView: {
             created_at?: string | null;
@@ -36530,6 +36647,17 @@ export interface components {
             status: "queued" | "working" | "retrying" | "done" | "failed" | "waiting_for_permission" | "denied";
             status_text: string;
             to_agent: string;
+        };
+        HandoffWaitingOut: {
+            created_at?: string | null;
+            from_agent: string;
+            from_agent_id: string;
+            goal: string;
+            handoff_id: string;
+            origin: "chat" | "channel" | "unattended";
+            to_agent: string;
+            to_agent_id: string;
+            to_agent_owner?: string | null;
         };
         HarnessConnectionOut: {
             id: string;
@@ -36870,6 +36998,7 @@ export interface components {
             corpora: components["schemas"]["CorpusImpactOut"][];
             days: number;
             honest_numbers: boolean;
+            interactive_only: boolean;
             items_delivered: number;
             items_reached: number;
             proposals_applied: number;
@@ -38328,6 +38457,11 @@ export interface components {
                 [key: string]: string;
             };
             window: string;
+        };
+        LoadPeriod: {
+            minutes: number;
+            since: string;
+            until: string;
         };
         LocalMdRequest: {
             content: string;
@@ -43484,6 +43618,18 @@ export interface components {
             job_id: string | null;
             started: boolean;
         };
+        RouteLoad: {
+            cpu_ms_max: number;
+            cpu_ms_mean: number;
+            loop_cpu_ms_sum: number;
+            method: string;
+            requests: number;
+            route: string;
+            thread_cpu_ms_sum: number;
+            wall_ms_max: number;
+            wall_ms_mean: number;
+            wall_ms_sum: number;
+        };
         RubricBody: {
             coordinators_group_id?: string | null;
             enabled: boolean;
@@ -43976,6 +44122,15 @@ export interface components {
         ScopeItem: {
             item_id: string;
             item_type: string;
+        };
+        ScopeLoadRequest: {
+            scope_id: string;
+        };
+        ScopeLoadStarted: {
+            deduped: boolean;
+            drive_id: string;
+            job_id: string | null;
+            status: "started" | "drive_already_managed";
         };
         ScopeMinModified: {
             own_value?: string | null;
@@ -45452,6 +45607,7 @@ export interface components {
             tool_errors: number;
         };
         SessionsWithoutAccount: {
+            assign?: ("allowed" | "needs_transcript_access") | null;
             identities: components["schemas"]["UnassignedIdentity"][];
             sessions_in_period: number;
             sessions_in_period_without_identity: number;
@@ -47047,6 +47203,13 @@ export interface components {
             name: string;
             rationale?: string | null;
         };
+        SuggestedAccount: {
+            confidence: "high" | "low";
+            email: string;
+            name?: string | null;
+            reason: "email" | "contractor" | "name";
+            user_id: string;
+        };
         SuggestedCertifiedQuery: {
             id: string;
             question: string;
@@ -48274,6 +48437,7 @@ export interface components {
             kind: string;
             last_seen_at: string;
             sessions: number;
+            suggestion?: components["schemas"]["SuggestedAccount"] | null;
             value: string;
         };
         UnbackedEvidenceOut: {
@@ -49318,6 +49482,33 @@ export interface components {
             sections: components["schemas"]["WhatsNewSectionModel"][];
             version: string;
         };
+        WorkerLoad: {
+            background_thread_cpu_ms: number;
+            lag_ms_max: number;
+            lag_ms_mean: number;
+            loop_thread_cpu_ms: number;
+            minutes: number;
+            pool_acquires: number;
+            pool_capacity: number;
+            pool_in_use_max: number;
+            pool_timeouts: number;
+            pool_wait_ms_max: number;
+            pool_wait_ms_sum: number;
+            pool_waits: number;
+            process_cpu_ms: number;
+            replica: string;
+            requests: number;
+            route_loop_cpu_ms: number;
+            route_thread_cpu_ms: number;
+            unattributed_cpu_ms: number;
+        };
+        WorkerLoadResponse: {
+            generated_at: string;
+            period: components["schemas"]["LoadPeriod"];
+            routes: components["schemas"]["RouteLoad"][];
+            window: "15m" | "1h" | "6h" | "24h";
+            workers: components["schemas"]["WorkerLoad"][];
+        };
         WorkflowActivateBody: {
             acknowledged?: string[];
             expected_active_activation_id?: string | null;
@@ -49338,6 +49529,13 @@ export interface components {
             owner_user_id: string;
             state: string;
             version_number: number;
+        };
+        WorkflowAskLendersBody: {
+            version?: number | null;
+        };
+        WorkflowAskLendersOut: {
+            asked: number;
+            version_number?: number | null;
         };
         WorkflowChangesOut: {
             against_activation_id?: string | null;
@@ -49636,6 +49834,7 @@ export interface components {
             } | null;
             last_activation?: components["schemas"]["LastActivationOut"] | null;
             restored_from?: number | null;
+            test_refusal?: string | null;
             version_number: number;
             yaml?: string | null;
         };
@@ -71991,6 +72190,53 @@ export interface operations {
             };
         };
     };
+    load_scope_api_admin_sharepoint_connections__connection_id__scopes_load_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScopeLoadRequest"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScopeLoadStarted"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     shard_plan_api_admin_sharepoint_connections__connection_id__shard_plan_get: {
         parameters: {
             query?: {
@@ -75094,7 +75340,9 @@ export interface operations {
         parameters: {
             query?: {
                 unassigned?: boolean;
+                with_unassigned_sessions?: boolean;
                 limit?: number;
+                cursor?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -75999,6 +76247,50 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    worker_load_report_api_admin_telemetry_worker_load_get: {
+        parameters: {
+            query?: {
+                window?: "15m" | "1h" | "6h" | "24h";
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerLoadResponse"];
                 };
             };
             401: {
@@ -114453,6 +114745,136 @@ export interface operations {
             };
         };
     };
+    list_handoff_permissions_api_v1_agent_handoff_permissions_get: {
+        parameters: {
+            query?: {
+                agent_id?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HandoffPermissionListOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    allow_handoff_pair_api_v1_agent_handoff_permissions_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HandoffPermissionBody"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HandoffPermissionAllowOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_handoff_pair_api_v1_agent_handoff_permissions__from_agent_id___to_agent_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                from_agent_id: string;
+                to_agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_handoffs_api_v1_agent_handoffs_get: {
         parameters: {
             query?: {
@@ -127166,6 +127588,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentSettingsChangeOut"];
+                };
+            };
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -127352,6 +127782,14 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OwnSettingsOut"];
+                };
+            };
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentSettingsChangeOut"];
                 };
             };
             401: {
@@ -132440,6 +132878,53 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ask_lenders_api_workflows__artifact_id__consent_asks_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkflowAskLendersBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowAskLendersOut"];
+                };
             };
             401: {
                 headers: {

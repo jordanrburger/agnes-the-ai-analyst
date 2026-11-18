@@ -1188,6 +1188,9 @@ def _ws_resolve_caller(websocket: WebSocket, slug: str) -> tuple[dict | None, bo
         return _resolve_proxy_caller(websocket, slug, conn)
 
 
+_WS_MAX_MESSAGE_BYTES = 200 * 1024 * 1024
+
+
 @router.websocket("/apps/{slug}/{path:path}")
 async def proxy_ws(websocket: WebSocket, slug: str, path: str):
     from app.instance_config import feature_enabled
@@ -1243,21 +1246,20 @@ async def proxy_ws(websocket: WebSocket, slug: str, path: str):
         await websocket.close(code=4403, reason=refusal.reason)
         return
 
-    await websocket.accept()
-
     query = f"?{websocket.url.query}" if websocket.url.query else ""
     upstream_url = f"ws://agnes-dataapp-{slug}:8888/{path}{query}"
 
     import websockets
 
-    # No CALLER headers (incl. `Authorization`/`Cookie`) are forwarded to the
-    # upstream handshake at all — same credential-hygiene guarantee as the
-    # HTTP proxy's `_CREDENTIAL_HEADERS` strip, trivially satisfied here since
-    # this bridge never builds a header dict from `websocket.headers`. The
-    # ONLY headers added are the proxy's own viewer identity headers
-    # (`app/auth/data_app_viewer.py`), exactly as on the HTTP path.
     try:
-        async with websockets.connect(upstream_url, additional_headers=viewer_headers) as upstream:
+        async with websockets.connect(
+            upstream_url,
+            additional_headers=viewer_headers,
+            subprotocols=list(websocket.scope.get("subprotocols") or []) or None,
+            max_size=_WS_MAX_MESSAGE_BYTES,
+            max_queue=1,
+        ) as upstream:
+            await websocket.accept(subprotocol=upstream.subprotocol)
 
             async def client_to_upstream() -> None:
                 try:

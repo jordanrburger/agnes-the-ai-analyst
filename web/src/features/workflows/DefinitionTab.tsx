@@ -262,8 +262,8 @@ export function DefinitionTab({
                 ? [
                     {
                       label: 'Test this version',
-                      disabled: versionTest.isPending,
-                      disabledReason: 'A test run is starting.',
+                      disabled: versionTest.isPending || v.test_refusal != null,
+                      disabledReason: v.test_refusal ?? 'A test run is starting.',
                       onSelect: () => versionTest.mutate(v.version_number),
                     },
                   ]

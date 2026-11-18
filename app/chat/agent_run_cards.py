@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -7,6 +8,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from src.agent_runs import ACTIVE_STATUSES, ATTENTION_STATUSES, end_reason, fix_for, run_report
+
+logger = logging.getLogger(__name__)
 
 ERROR_TEXT_MAX_CHARS = 300
 BODY_MAX_CHARS = 6000
@@ -21,6 +24,7 @@ _FILE_KINDS = {
 }
 
 AI_SETUP_FIX = "Ask an admin to connect an AI model"
+INSTANCE_RUN_BUDGET_FIX = "Ask an admin to raise the spending limits for background runs in Instance settings"
 
 _KNOWN_ERRORS: dict[str, tuple[str, str]] = {
     "kai_integration_not_configured": ("The AI service isn't set up on this workspace.", "ai_setup"),
@@ -170,6 +174,20 @@ def run_body(session_id: str | None, turn_id: str | None) -> str | None:
     return text[:BODY_MAX_CHARS] or None
 
 
+def _copilot_background_run(run_id: Any) -> bool:
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from src.repositories import copilot_background_runs_repo, use_pg
+
+    if not isinstance(run_id, str) or not use_pg():
+        return False
+    try:
+        return copilot_background_runs_repo().get_for_run(run_id) is not None
+    except (SQLAlchemyError, RuntimeError):
+        logger.warning("Background run lookup for the run budget fix failed", exc_info=True)
+        return False
+
+
 def run_fix(row: Mapping[str, Any], agent_id: str | None = None) -> dict[str, Any] | None:
     fix = fix_for(row, agent_id)
     if not fix or row.get("error_code") != "run_budget_exhausted" or fix.get("kind") != "section":
@@ -178,6 +196,8 @@ def run_fix(row: Mapping[str, Any], agent_id: str | None = None) -> dict[str, An
 
     budget = (load_effective_profile(agent_id or row.get("agent_id")) or {}).get("run_budget_usd")
     if budget is None:
+        if _copilot_background_run(row.get("id")):
+            return {"kind": "admin", "label": INSTANCE_RUN_BUDGET_FIX, "href": None}
         return fix
     return {**fix, "label": f"{fix['label']} (now ${float(budget):,.2f} a run)"}
 
@@ -207,6 +227,8 @@ def run_error(
         section = run_fix(row)
         if section and section.get("href") and section["kind"] == "section":
             fix = {"label": section["label"], "href": section["href"]}
+        elif section and section["label"] == INSTANCE_RUN_BUDGET_FIX:
+            fix = {"label": section["label"], "href": None}
     return {
         "text": text or None,
         "code": row.get("error_code"),

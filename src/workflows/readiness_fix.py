@@ -249,25 +249,31 @@ def _operator(action: str) -> Rule:
     return Rule(action, "operator")
 
 
+_ASKED_BY_OWNER = (
+    "The workflow's owner asks them with Ask lenders on the Readiness tab or agnes workflow consent ask, and Agnes "
+    "sends them one notification that opens {page}, where they lend it without needing access to the workflow"
+)
 _LENDER_CONSENT = (
-    "{who} has to lend the connection for everything this workflow asks for. Agnes sends them a notification that "
-    "opens {page}, where they lend it without needing access to the workflow; a narrower consent they already gave "
-    "is withdrawn there first and then lent again"
+    "{who} has to lend the connection for everything this workflow asks for. "
+    + _ASKED_BY_OWNER
+    + "; a narrower consent they already gave is withdrawn there first and then lent again"
 )
 _ASK_TO_LEND = (
-    "Someone has to lend the connection for everything this workflow asks for. Agnes sends them a notification "
-    "that opens {page}, where they lend it without needing access to the workflow; a narrower consent is withdrawn "
-    "there first"
+    "Someone has to lend the connection for everything this workflow asks for. "
+    + _ASKED_BY_OWNER
+    + "; a narrower consent is withdrawn there first"
 )
 _LENDER_AGENT = (
-    "{who} has to lend their agent to this workflow. Agnes sends them a notification that opens {page}, where they "
-    "lend it without needing access to the workflow, or they use the command agnes workflow consent grant, the "
-    "agent as the connection (agent:<agent>) and one --operation run:<step> or approve:<step> per step named above"
+    "{who} has to lend their agent to this workflow. "
+    + _ASKED_BY_OWNER
+    + ", or they use the command agnes workflow consent grant, the agent as the connection (agent:<agent>) and one "
+    "--operation run:<step> or approve:<step> per step named above"
 )
 _ASK_AGENT = (
-    "The agent's owner has to lend it to this workflow. Agnes sends them a notification that opens {page}, where "
-    "they lend it without needing access to the workflow, or they use the command agnes workflow consent grant, the "
-    "agent as the connection (agent:<agent>) and one --operation run:<step> or approve:<step> per step named above"
+    "The agent's owner has to lend it to this workflow. "
+    + _ASKED_BY_OWNER
+    + ", or they use the command agnes workflow consent grant, the agent as the connection (agent:<agent>) and one "
+    "--operation run:<step> or approve:<step> per step named above"
 )
 _SENDER_CONSENT = (
     "{who} has to approve sending email as them with the command agnes workflow consent grant --connection "
@@ -299,7 +305,6 @@ DEFAULT_REMEDIES: dict[str, Rule] = {
     "data_sql_invalid": _designer("correct the SQL"),
     "tool_unavailable": _designer("name a tool the connection offers, or ask an admin to enable it"),
     "tool_not_readable": _designer("use tool.write with an approval, or ask an admin to mark the tool read-only"),
-    "tool_drift": _designer("check the step against the tool's current inputs and activate the workflow again"),
     "agent_tool_not_allowed": _designer(
         "bind an agent whose action policy lists the tool, or add the tool to the agent's action policy"
     ),

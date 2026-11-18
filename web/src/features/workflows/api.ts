@@ -13,6 +13,7 @@ import type {
   WebhookTriggerArm,
   WebhookTriggerSecret,
   WorkflowActivation,
+  WorkflowAskLenders,
   WorkflowConsent,
   WorkflowConsentRequest,
   WorkflowDeputies,
@@ -211,6 +212,13 @@ export function workflowsApi(api: ApiClient) {
       unwrap(
         api.DELETE('/api/workflows/{artifact_id}/consents/{consent_id}', {
           params: { path: { artifact_id: id, consent_id: consentId } },
+        }),
+      ),
+    askLenders: (id: string, version: number | null): Promise<WorkflowAskLenders> =>
+      unwrap(
+        api.POST('/api/workflows/{artifact_id}/consent-asks', {
+          params: { path: { artifact_id: id } },
+          body: { version },
         }),
       ),
     consentRequest: (id: string): Promise<WorkflowConsentRequest> =>

@@ -418,7 +418,12 @@ function WorkflowRoute() {
                     id: 'readiness',
                     title: 'Readiness',
                     content: (
-                      <ReadinessTab api={api} show={show} versionOverride={readinessVersion} />
+                      <ReadinessTab
+                        api={api}
+                        show={show}
+                        versionOverride={readinessVersion}
+                        isOwner={role === 'owner'}
+                      />
                     ),
                   },
                   {

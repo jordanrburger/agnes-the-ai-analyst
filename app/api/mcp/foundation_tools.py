@@ -1115,6 +1115,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "agent_handoff_chain_get",
     "agent_handoff_chain_stop",
     "agent_handoff_deny",
+    "agent_handoff_permissions_list",
     "approval_level_get",
     "my_schedules_list",
     "my_schedule_set",
@@ -1283,6 +1284,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "admin_telemetry_required",
     "admin_telemetry_quiet",
     "admin_telemetry_health",
+    "admin_telemetry_worker_load",
     "telemetry_status",
     "admin_telemetry_identity_assign",
     "admin_telemetry_identity_unassign",
@@ -1717,6 +1719,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "workflow_consents",
     "workflow_consent_request",
     "workflow_consent_grant",
+    "workflow_consent_ask",
     "workflow_consent_revoke",
     "workflow_deputies",
     "workflow_deputy_set",
@@ -2013,6 +2016,7 @@ AGENT_PROFILE_TOOL_NAMES: frozenset[str] = frozenset(
         "agent_handoff_chain_get",
         "agent_handoff_chain_stop",
         "agent_handoff_deny",
+        "agent_handoff_permissions_list",
         "agent_schedule_list",
         "agent_computer",
         "agent_computer_start",
@@ -2045,9 +2049,13 @@ PERSON_HANDOFF_TOOL_NAMES: frozenset[str] = frozenset(
     {"agent_handoff_chains_list", "agent_handoff_chain_get", "agent_handoff_chain_stop", "agent_handoff_deny"}
 )
 
+PERSON_HANDOFF_PERMISSION_TOOL_NAMES: frozenset[str] = frozenset({"agent_handoff_permissions_list"})
+
 PERSON_APPROVAL_LEVEL_TOOL_NAMES: frozenset[str] = frozenset({"approval_level_get"})
 
-PERSON_PARITY_TOOL_NAMES: frozenset[str] = PERSON_HANDOFF_TOOL_NAMES | PERSON_APPROVAL_LEVEL_TOOL_NAMES
+PERSON_PARITY_TOOL_NAMES: frozenset[str] = (
+    PERSON_HANDOFF_TOOL_NAMES | PERSON_HANDOFF_PERMISSION_TOOL_NAMES | PERSON_APPROVAL_LEVEL_TOOL_NAMES
+)
 
 INTERACTIVE_SESSION_ONLY_TOOL_NAMES: frozenset[str] = frozenset(
     {
@@ -2189,6 +2197,7 @@ WORKFLOW_TOOL_NAMES: frozenset[str] = frozenset(
         "workflow_consents",
         "workflow_consent_request",
         "workflow_consent_grant",
+        "workflow_consent_ask",
         "workflow_consent_revoke",
         "workflow_deputies",
         "workflow_deputy_set",
@@ -2800,6 +2809,14 @@ def feature_hidden_tool_names() -> frozenset[str]:
         hidden |= PERSON_HANDOFF_TOOL_NAMES
     try:
         from app.auth.agent_surface_parity import enabled as surface_parity_enabled
+
+        person_permissions_on = handoffs_on and surface_parity_enabled()
+    except Exception:  # noqa: BLE001
+        person_permissions_on = False
+    if not person_permissions_on:
+        hidden |= PERSON_HANDOFF_PERMISSION_TOOL_NAMES
+    try:
+        from app.auth.agent_surface_parity import enabled as surface_parity_enabled
         from app.chat.approval_level import enabled as approval_levels_enabled
 
         person_levels_on = approval_levels_enabled() and surface_parity_enabled()
@@ -2865,6 +2882,14 @@ def feature_hidden_tool_names() -> frozenset[str]:
         health_on = False
     if not health_on:
         hidden.add("admin_telemetry_health")
+    try:
+        from src.observability.worker_load import enabled as worker_load_enabled
+
+        worker_load_on = worker_load_enabled()
+    except Exception:  # noqa: BLE001
+        worker_load_on = False
+    if not worker_load_on:
+        hidden.add("admin_telemetry_worker_load")
     try:
         from src.issue_triage import triage_on
 
@@ -5318,7 +5343,7 @@ def register_foundation_tools(
 
     @tool(read_only=False, idempotent=True)
     async def my_schedule_set(name: str, schedule: str, prompt: str, enabled: bool = True, timezone: str = "") -> dict:
-        """Create or replace one schedule of the agent you are running as, by name: a routine it runs on its own ("Morning brief", "Check the diet answers"). `schedule` is `daily HH:MM[,HH:MM]`, `every Nm` / `every Nh` or `cron <5 fields>`, with clock times in the person's own time zone (or in `timezone`). `prompt` is what the agent does on each run; write it for a run where no one is typing. Use it when the person asks for a routine or changes one, and for your own follow-ups that are not a task. An agent keeps at most 20 schedules. Works only inside a live session of the agent's owner; outside the owner's own turn (a scheduled, triggered or delegated run) it may instead return `status: pending`, a proposal the owner confirms on a card, so do not claim it is done. Runs without a prompt.
+        """Create or replace one schedule of the agent you are running as, by name: a routine it runs on its own ("Morning brief", "Check the diet answers"). `schedule` is `daily HH:MM[,HH:MM]`, `every Nm` / `every Nh` or `cron <5 fields>`, with clock times in the person's own time zone (or in `timezone`). `prompt` is what the agent does on each run; write it for a run where no one is typing. Use it when the person asks for a routine or changes one, and for your own follow-ups that are not a task. An agent keeps at most 20 schedules. Works only inside a live session of the agent's owner; outside the owner's own turn (a scheduled, triggered or delegated run), and in it when the owner chose to approve every change or the change adds or changes a routine, it may instead return `status: pending`, a proposal the owner confirms on a card, so do not claim it is done. Runs without a prompt.
 
         Args:
             name: The schedule's name, as the person calls it (up to 64 characters); an existing one is replaced.
@@ -5341,7 +5366,7 @@ def register_foundation_tools(
 
     @tool(read_only=False, destructive=True, idempotent=True)
     async def my_schedule_delete(name: str) -> dict:
-        """Delete one schedule of the agent you are running as, by name. Deleting a name that does not exist is harmless. Works only inside a live session of the agent's owner. Runs without a prompt.
+        """Delete one schedule of the agent you are running as, by name. Deleting a name that does not exist is harmless. Works only inside a live session of the agent's owner. It may instead return `status: pending`, a proposal the owner confirms on a card, so do not claim it is done. Runs without a prompt.
 
         Args:
             name: The schedule's name, as `my_schedules_list` shows it.
@@ -5349,6 +5374,8 @@ def register_foundation_tools(
         Mirrors ``DELETE /api/v1/own-schedules/{name}``.
         """
         status, data = await _wallet_call("DELETE", f"/api/v1/own-schedules/{_path_segment(name)}")
+        if status == 202:
+            return data
         if status in (200, 204):
             return {"status": "deleted", "name": name}
         if status == 404:
@@ -5410,6 +5437,7 @@ def register_foundation_tools(
         tone: str = "",
         template_entity_id: str = "",
         greeting: str = "",
+        check_before: str = "",
     ) -> dict:
         """Create a lasting Agnes agent for the person: it appears in their Agents list, keeps its own
         conversation and stays after this chat ends. Call it whenever the person asks in this live chat
@@ -5422,10 +5450,15 @@ def register_foundation_tools(
         (two or three words, such as "Invoice Summariser" or "Pipeline Watch"). Leave it empty only when
         they said neither: the agent then gets a generated name they can rename. `instructions`: the
         agent's continuing responsibility, from the person's words; empty when they gave none. Choose a
-        short stable `key` for this creation and reuse it on retry. `greeting`: one sentence the agent
-        opens its conversation with, in the person's language. When the person already said what the
-        agent should check with them before acting, end `instructions` with that check line: the new
-        agent then opens with its greeting and asks no setup questions.
+        short stable `key` for this creation and reuse it on retry. `greeting`: one sentence in which the
+        agent introduces itself to its owner, in the person's language; never a reply to anyone and never
+        the agent's job output. `check_before`: when the person said what the agent should check with them
+        before acting, the closest of `writes` (before any write, send or delete), `outside` (before
+        anything that leaves Agnes: sending, sharing or posting), `deletes` (before deleting anything or
+        spending money) or `every_step` (before every step: show the plan first); the strictest that still
+        lets the job run, `writes` when in doubt. Leave it empty when they said nothing about it: the new
+        agent asks them. With `instructions` and `check_before` set, the agent opens with its greeting and
+        asks no setup questions.
 
         Resolve named knowledge with `library_list(tab="knowledge", query=...)` and confirm its kind and
         id with `library_show(kind=..., item_id=...)`; pass only confirmed ids. Pass specific knowledge,
@@ -5454,6 +5487,7 @@ def register_foundation_tools(
             ("tone", tone),
             ("template_entity_id", template_entity_id),
             ("greeting", greeting),
+            ("check_before", check_before),
         ):
             if value.strip():
                 payload[field] = value
@@ -5511,7 +5545,7 @@ def register_foundation_tools(
 
         Pass only what changes. `instructions` replaces the whole text; `knowledge`, `plugins` and `connections` replace the whole list (ids from `library_list`); `surfaces`, `sign_in_modes` and `action_policy` are merged into what the agent has (`null` removes an entry); `action_policy` is the allowed actions: `{tool_id: {}}` lets the agent call a connection tool with no limits, `{tool_id: {arg: {"fixed": value}}}` or `{arg: {"allowed": [values]}}` limits an argument, and once it holds any tool every other tool is blocked, so to allow only some tools pass those and `null` for the others it holds (tool ids and arguments: `choices.action_policy` of `agent_settings_get`; it is not `unattended_tools`, which only skips the question before a tool the agent may already call). `schedules` is the full list of routines `[{"name", "schedule_local", "prompt", "enabled"}]`, clock times in the person's time zone or `timezone`. `tone` is one of `concise`, `friendly`, `formal`, `playful`. `computer` is the computer the agent works on: a computer id of the person's, `own` for the agent's own computer (created when it has none), or an empty string for no assignment. `status` is `draft` or `ready` (only a ready agent can be shared). `runtime` is `sandbox` or `tools` (how unattended runs execute); `run_review` is `off`, `background` or `always` (review answers before delivery). `instructions_artifact` is the id of an artifact the agent then follows as its instructions (`""` stops); pass the id the person gives even when you cannot read that artifact yourself, because Agnes checks it with the person's own access. `channels_allowed` lets the agent join team channels. `execution_profile` sets run limits, merged (`null` returns a field to the instance default): `sandbox_template`, `egress_allow` (extra internet hosts the sandbox may reach), `max_turns`, `tool_timeout_s`, `run_budget_usd`, `max_run_minutes`. `voice` sets voice calls, merged: `enabled`, `voice_name`, `language_hint` (`auto`, `cs`, `en`), `twilio_number`, `require_pin`. `paused: true` pauses the agent (it starts no runs, schedules or chats), `false` resumes it. `unattended_tools` is the full list of grant keys the agent may use without asking in unattended runs (keys from `agent_settings_get`). `sharing` is the full list of groups (ids or names, `everyone` for the whole workspace) the agent is shared with; `[]` makes it private again; only a `ready` agent can be shared. `spending` sets the agent's standing USD budget: `amount_usd`, `period` (`none` or `monthly`), `task` (what it pays for), `per_purchase_cap_usd`, `expires_in_days`; `{"revoke": true}` removes it. `triggers` maps a trigger name to `{"prompt_template", "verifier", "event_filter", "payload_filter", "rate_limit_per_hour", "enabled"}` (merged; `null` removes the trigger); its address and secret are shown to the person once on the card, never to you. `token_budget_monthly` is the agent's monthly token cap, a whole number of tokens; `0` removes the cap. `my_approval_level` is how much the person lets this agent do without asking them: `ask`, `except_critical`, `everything` or `default`. `lifecycle` is one action: `duplicate`, `save_as_template` or `delete`; `save_as_template` takes `template_name` and `template_description` (at least 60 characters: what the template's agents do). Read the current values and the accepted ones with `agent_settings_get` first; in the person's own live turn its `choices.knowledge` lists the data, memory domains and collections they can give an agent, even ones you cannot see yourself. Adding knowledge, plugins or connections beyond what this agent reaches now becomes a card the person confirms. Never ask the person to type a password, token or secret in the chat: call `agent_secret_offer` for the agent's own connection token, Git token, agent token or a trigger's secret.
 
-        In the person's own live turn the change is applied at once (`status: applied`) and the chat shows it with an Undo; tell them in one line what changed. In a scheduled, triggered or delegated run, or for a critical change (a connection signed in with the owner's account, a new allowed action, team channels, more internet access, a higher run limit, a new runtime or review policy, a higher or removed monthly token cap, turning voice calls on, sharing with more people, a spending budget, a trigger, a change to unattended tools, a looser approval level, deleting the agent, pausing the agent of this chat), it becomes a card the person confirms (`status: pending`); say so and do not claim it is done. `ignored` lists values that were not accepted or are switched off on this instance. Nothing the person cannot use is ever added (`scope_item_not_accessible`). Runs without a prompt.
+        In the person's own live turn the change is usually applied at once (`status: applied`) and the chat shows it with an Undo; tell them in one line what changed. Where the person chose to approve every change, or for a new or changed routine or a changed check, it may instead become a card (`status: pending`), so always read `status`. In a scheduled, triggered or delegated run, or for a critical change (a connection signed in with the owner's account, a new allowed action, team channels, more internet access, a higher run limit, a new runtime or review policy, a higher or removed monthly token cap, turning voice calls on, sharing with more people, a spending budget, a trigger, a change to unattended tools, a looser approval level, deleting the agent, pausing the agent of this chat), it becomes a card the person confirms (`status: pending`); say so and do not claim it is done. `ignored` lists values that were not accepted or are switched off on this instance. Nothing the person cannot use is ever added (`scope_item_not_accessible`). Runs without a prompt.
 
         Mirrors ``POST /api/v1/agent-settings-changes``.
         """
@@ -5674,7 +5708,7 @@ def register_foundation_tools(
         schedules: list[dict] | None = None,
         clear: list[str] | None = None,
     ) -> dict:
-        """Change your own setup when the person who owns you asks for it ("be shorter", "Asana matters more than GitHub", "send the brief at 7:30", "I have no priorities now"), all in one call and applied at once. Pass only what changes: `instructions` replaces your whole instructions text, `tone` the tone line ("concise", "warm and brief"), `priorities` a short text block of what matters most, in order; an empty string leaves that field as it is. To empty a field, name it in `clear` (`clear=["priorities"]` for "drop my priorities"; `tone` cleared falls back to the default tone): never write a placeholder such as "None set." into it. `schedules` is the FULL list of your routines as `[{"name": ..., "schedule_local": "daily 07:30", "prompt": ..., "enabled": true}]`, clock times in the person's time zone; a routine left out of the list is deleted, so start from `my_settings_get`. A routine's time lives only in its schedule: a request such as "send the brief at 7:30" or "back to 08:00" changes the routine's `schedule_local` (here or with `my_schedule_set`) and nothing else, never a standing instruction. The previous version is kept for `my_settings_undo`. Works only inside a live session of the agent's owner; outside the owner's own turn (a scheduled, triggered or delegated run) it may instead return `status: pending`, a proposal the owner confirms on a card, so do not claim it is done. Runs without a prompt.
+        """Change your own setup when the person who owns you asks for it ("be shorter", "Asana matters more than GitHub", "send the brief at 7:30", "I have no priorities now"), all in one call and applied at once. Pass only what changes: `instructions` replaces your whole instructions text, `tone` the tone line ("concise", "warm and brief"), `priorities` a short text block of what matters most, in order; an empty string leaves that field as it is. To empty a field, name it in `clear` (`clear=["priorities"]` for "drop my priorities"; `tone` cleared falls back to the default tone): never write a placeholder such as "None set." into it. `schedules` is the FULL list of your routines as `[{"name": ..., "schedule_local": "daily 07:30", "prompt": ..., "enabled": true}]`, clock times in the person's time zone; a routine left out of the list is deleted, so start from `my_settings_get`. A routine's time lives only in its schedule: a request such as "send the brief at 7:30" or "back to 08:00" changes the routine's `schedule_local` (here or with `my_schedule_set`) and nothing else, never a standing instruction. The previous version is kept for `my_settings_undo`. Works only inside a live session of the agent's owner; outside the owner's own turn (a scheduled, triggered or delegated run), and in it when the owner chose to approve every change or the change adds or changes a routine, it may instead return `status: pending`, a proposal the owner confirms on a card, so do not claim it is done. Runs without a prompt.
 
         Args:
             instructions: New instructions text, or empty to keep the current one.
@@ -5715,12 +5749,12 @@ def register_foundation_tools(
 
     @tool(read_only=False, idempotent=True)
     async def my_settings_undo() -> dict:
-        """Take your last setup change back: instructions, tone, priorities and schedules return to the version kept before the last `my_settings_update`; the state before the undo is kept, so a second call goes forward again. Use it when the person says the change was wrong. Works only inside a live session of the agent's owner. Runs without a prompt.
+        """Take your last setup change back: instructions, tone, priorities and schedules return to the version kept before the last `my_settings_update`; the state before the undo is kept, so a second call goes forward again. Use it when the person says the change was wrong. Works only inside a live session of the agent's owner. It may instead return `status: pending`, a proposal the owner confirms on a card, so do not claim it is done. Runs without a prompt.
 
         Mirrors ``POST /api/v1/own-settings/undo``.
         """
         status, data = await _wallet_call("POST", "/api/v1/own-settings/undo", json_body={})
-        if status == 200:
+        if status in (200, 202):
             return data
         detail = data.get("detail") if isinstance(data, dict) else None
         reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
@@ -5914,7 +5948,7 @@ def register_foundation_tools(
 
     @tool(read_only=False, idempotent=False)
     async def hand_off_to_agent(agent: str, goal: str, context: str = "") -> dict:
-        """Hand work to another of your owner's own agents and carry on: it works on it in the background as your owner, and its result is posted into this conversation when it lands, or into the conversation the answer names, whose link you pass on (in a run that holds a task, your task waits and continues with the result: stop at once). Use it when your owner asks you to have another of their agents do something that takes longer than this reply ("ask my data agent to prepare the weekly numbers"); use `delegate_to_agent` only when you need the answer within this reply. `agent` is the other agent's name, slug or id (several or none matching come back as `candidates`); `goal` says what to do and what done looks like; `context` is what it needs to know. Only your owner can hand work off: in a turn someone else started it is refused (`handoff_owner_only`). Where agent chains are on, you may also hand work to an agent shared with your owner and hand on work handed to you, but never back to an agent already in the chain (`handoff_loop`); otherwise work handed to you cannot be handed on. The first handoff to a given agent returns `status: needs_permission`: your owner allows it once in a card, where the answer says, so tell them in one line and stop. After `status: handed_off`, tell your owner in one line and do not offer to check back. Runs without a prompt.
+        """Hand work to another of your owner's own agents and carry on: it works on it in the background as your owner, and its result is posted into this conversation when it lands, or into the conversation the answer names, whose link you pass on (in a run that holds a task, your task waits and continues with the result: stop at once). Use it when your owner asks you to have another of their agents do something that takes longer than this reply ("ask my data agent to prepare the weekly numbers"); use `delegate_to_agent` only when you need the answer within this reply. `agent` is the other agent's name, slug or id (several or none matching come back as `candidates`); `goal` says what to do and what done looks like; `context` is what it needs to know. Only your owner can hand work off: in a turn someone else started it is refused (`handoff_owner_only`). Where agent chains are on, you may also hand on work handed to you, but never back to an agent already in the chain (`handoff_loop`); otherwise work handed to you cannot be handed on. The first handoff to a given agent returns `status: needs_permission`: your owner allows it once in a card, where the answer says, so tell them in one line and stop. In a run nobody is watching, a handoff your owner has not allowed is refused with `handoff_needs_permission` and a `message`: follow it. After `status: handed_off`, tell your owner in one line and do not offer to check back. Runs without a prompt.
 
         Args:
             agent: The other agent of your owner, by name, slug or id.
@@ -5934,6 +5968,10 @@ def register_foundation_tools(
         denied: dict[str, Any] = {"status": "denied", "reason": reason or f"http_{status}"}
         if isinstance(detail, dict) and detail.get("candidates") is not None:
             denied["candidates"] = detail["candidates"]
+        if isinstance(detail, dict):
+            for key in ("handoff_id", "waiting", "message"):
+                if key in detail:
+                    denied[key] = detail[key]
         if reason == "handoff_owner_only":
             denied["hint"] = (
                 "Only your owner can hand work to their other agents; this turn was started by someone else. "
@@ -6008,6 +6046,19 @@ def register_foundation_tools(
         """
         status, data = await _wallet_call("POST", f"/api/v1/agent-handoffs/{_path_segment(handoff_id)}/deny")
         return _exchange_result(status, data)
+
+    @tool(read_only=True)
+    async def agent_handoff_permissions_list(agent_id: str = "") -> dict:
+        """Which of the person's agents may hand work to which without asking (`data`, each pair with `allowed_at` and, when the receiving agent is someone else's, `to_agent_owner`: that owner's name), and handoffs waiting for the person to allow them (`waiting`). With `agent_id`, only the pairs where that agent hands work on, plus `candidates`: the agents it could still be allowed to hand work to, each with `owner` when it is someone else's agent shared with the person. For the person themselves from their Claude connector; an agent run gets `sandbox_credential_not_allowed`. Read-only: the person allows a pair on the agent's page or with `agnes agent handoff-permission allow`, and takes one back there or with `agnes agent handoff-permission revoke`. Free.
+
+        Args:
+            agent_id: An agent the person may use, by id or slug.
+
+        Mirrors ``GET /api/v1/agent-handoff-permissions``.
+        """
+        params = {"agent_id": agent_id.strip()} if agent_id.strip() else None
+        status, data = await _wallet_call("GET", "/api/v1/agent-handoff-permissions", params=params)
+        return _server_origin(_exchange_result(status, data))
 
     @tool(read_only=True)
     async def approval_level_get(agent_id: str = "") -> dict:
@@ -9737,6 +9788,22 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
+    @tool(read_only=True, title="Read API Worker Load")
+    async def admin_telemetry_worker_load(window: str = "1h", limit: int = 50) -> dict:
+        """API worker load (admin only): the routes that used the most CPU, with request count, wall time and CPU on the event loop and in worker threads, and per server process the event-loop lag, the CPU not attributed to a route and the database connection pool waits. `window` is 15m, 1h, 6h or 24h; `limit` caps the routes listed.
+
+        Mirrors ``GET /api/admin/telemetry/worker-load`` and ``agnes admin telemetry worker-load``.
+        """
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/admin/telemetry/worker-load",
+                headers=headers_fn(),
+                params={"window": window, "limit": limit},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return {**r.json(), "origin": "server"}
+
     @tool(read_only=True, title="Read My Telemetry Status")
     async def telemetry_status() -> dict:
         """When your Claude Code or Codex session telemetry last reached Agnes and whether it went quiet while you kept using Agnes.
@@ -9749,16 +9816,26 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True, title="List Client Identities")
-    async def admin_telemetry_identities(unassigned: bool = False, limit: int = 100) -> dict:
+    async def admin_telemetry_identities(
+        unassigned: bool = False, with_unassigned_sessions: bool = False, limit: int = 100, cursor: str | None = None
+    ) -> dict:
         """Client identities seen through shared telemetry tokens and the account each is assigned to (admin only).
 
+        While the server's identity paging switch is on, each identity carries ``unassigned_sessions``,
+        ``with_unassigned_sessions`` keeps only identities with one or more, most first, and the response's
+        ``next_cursor`` goes back as ``cursor`` for the next page, with ``total`` counting every match.
         Mirrors ``GET /api/admin/telemetry/identities`` and ``agnes admin telemetry identities``.
         """
+        params: dict[str, Any] = {"unassigned": unassigned, "limit": limit}
+        if with_unassigned_sessions:
+            params["with_unassigned_sessions"] = True
+        if cursor:
+            params["cursor"] = cursor
         async with _self_call_client() as c:
             r = await c.get(
                 f"{base_url}/api/admin/telemetry/identities",
                 headers=headers_fn(),
-                params={"unassigned": unassigned, "limit": limit},
+                params=params,
                 timeout=30,
             )
             _raise_for_status_with_detail(r)
@@ -19815,9 +19892,10 @@ def register_foundation_tools(
             versions_before: Page the version list (50 per page): only versions below this number; the
                          response names the next page in ``versions_next_before``.
 
-        Returns ``{"artifact_id", "title", "owner_user_id", "paused", "active_version", "versions": [...],
-        "version": {"version_number", "digest", "definition", "yaml", "contract_drift"}}``. Mirrors
-        ``GET /api/workflows/{id}`` and ``agnes workflow show``.
+        Returns ``{"artifact_id", "title", "owner_user_id", "paused", "active_version", "can_test_versions",
+        "versions": [...], "version": {"version_number", "digest", "definition", "yaml", "contract_drift",
+        "test_refusal"}}``; ``test_refusal`` says why the caller may not test that version, null when they may.
+        Mirrors ``GET /api/workflows/{id}`` and ``agnes workflow show``.
         """
         artifact_id = await _artifact_id(artifact_id)
         query = {
@@ -19963,7 +20041,10 @@ def register_foundation_tools(
                              activation is another one.
             version:         A saved version to test instead of the active one. Its readiness check must show no
                              problem except the data-sharing acknowledgements (``409 not_ready`` otherwise). Not
-                             combined with ``from_step``, ``seed_run_id`` or ``replay_run_id``.
+                             combined with ``from_step``, ``seed_run_id`` or ``replay_run_id``. A test reads with
+                             the owner's access, so an Editor may test only a version the owner saved or one that
+                             was activated (``403 owner_must_test``; ``workflow_show`` gives each version's
+                             ``test_refusal``).
 
         Returns the run. Mirrors ``POST /api/workflows/{id}/test-runs`` and ``agnes workflow test-run``.
         """
@@ -20147,7 +20228,9 @@ def register_foundation_tools(
         its authority is current and all performed readiness checks pass), ``ready_to_activate`` (nothing blocks
         activating this version; disclosures may still need confirming, or the activation needs renewing) or
         ``needs_attention`` (a check blocks activation). ``ready`` only says whether activating now would need
-        no new acknowledgement.
+        no new acknowledgement. An ``ok`` check ``tool_changed_since_activation`` means a connected tool changed
+        since the active version was activated: its runs stop before calling the tool, and activating pins the
+        tool as it is now; tell the owner and give its fix.
 
         Returns ``{"ready", "readiness_state", "version_number", "digest", "authority_epoch",
         "current_activation_id",
@@ -20315,6 +20398,25 @@ def register_foundation_tools(
             if value is not None:
                 payload[key] = value
         return await _artifact_call("post", f"/api/workflows/{_path_segment(artifact_id)}/consents", json=payload)
+
+    @tool(read_only=False, idempotent=True, title="Ask Lenders For A Workflow")
+    async def workflow_consent_ask(artifact_id: str, version: int | None = None) -> dict:
+        """Ask the people a workflow still waits for to lend their connection or agent — its owner only, a person.
+
+        Each person whose consent or lent agent the version misses gets one notification that opens the page
+        where they lend it; asking again in the same authority epoch notifies nobody twice. Checking readiness
+        never asks anyone, and a refused activation asks too.
+
+        Args:
+            artifact_id: The workflow's artifact id, share id, or reader link.
+            version:     The version to check; the active one, else the latest.
+
+        Returns ``{"version_number", "asked"}``. Mirrors ``POST /api/workflows/{id}/consent-asks`` and
+        ``agnes workflow consent ask``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        payload: dict[str, Any] = {} if version is None else {"version": version}
+        return await _artifact_call("post", f"/api/workflows/{_path_segment(artifact_id)}/consent-asks", json=payload)
 
     @tool(read_only=False, destructive=True, idempotent=True, title="Revoke A Workflow Consent")
     async def workflow_consent_revoke(artifact_id: str, consent_id: str) -> dict:
