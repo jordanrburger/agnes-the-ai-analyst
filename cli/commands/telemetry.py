@@ -179,6 +179,11 @@ def _probe_token(server: str, token: str, *, as_json: bool | None) -> int | None
 
 
 MODES = ("always", "opt-in")
+REQUIRED_REFUSAL = "your group must send session telemetry, so it is sent from every folder and cannot be switched"
+UNKNOWN_POLICY_REFUSAL = (
+    "could not check with the server whether your group must send session telemetry, so {change}; "
+    "try again when the server answers"
+)
 
 
 def _apply_mode(mode: str | None, *, as_json: bool | None) -> None:
@@ -199,13 +204,16 @@ def _apply_mode(mode: str | None, *, as_json: bool | None) -> None:
         if mode is not None:
             save_config({"telemetry_mode": mode})
         return
-    if required_by_server() is True:
+    required = required_by_server()
+    if required is not False:
         if mode == "opt-in":
             _fail(
-                "your group must send session telemetry, so it stays on everywhere; --mode opt-in is not available",
+                REQUIRED_REFUSAL if required else UNKNOWN_POLICY_REFUSAL.format(change="--mode opt-in was not set"),
                 as_json=as_json,
                 stage="mode",
             )
+        if required is None and mode is None and load_config().get("telemetry_mode") == "opt-in":
+            return
         save_config({"telemetry_mode": "required"})
         return
     if mode is not None:
@@ -417,14 +425,24 @@ def _switch(value: str, *, everywhere: bool, as_json: bool) -> None:
             as_json=as_json,
             stage="switch",
         )
-    from cli.lib.telemetry_token import MODE_REQUIRED, switch_mode
+    from cli.config import save_config
+    from cli.lib import telemetry_token
+    from cli.lib.telemetry_policy import required_by_server
 
-    if switch_mode() == MODE_REQUIRED:
-        _fail(
-            "your group must send session telemetry, so it is sent from every folder and cannot be switched here",
-            as_json=as_json,
-            stage="switch",
-        )
+    required = required_by_server()
+    stored = telemetry_token.switch_mode()
+    if required is True:
+        if stored != telemetry_token.MODE_REQUIRED:
+            save_config({"telemetry_mode": telemetry_token.MODE_REQUIRED})
+            if telemetry_token.helper_path().exists():
+                telemetry_token.write_script()
+        _fail(REQUIRED_REFUSAL, as_json=as_json, stage="switch")
+    if required is None and (value == "off" or stored == telemetry_token.MODE_REQUIRED):
+        _fail(UNKNOWN_POLICY_REFUSAL.format(change="nothing was changed"), as_json=as_json, stage="switch")
+    if stored == telemetry_token.MODE_REQUIRED:
+        save_config({"telemetry_mode": telemetry_token.MODE_ALWAYS})
+        if telemetry_token.helper_path().exists():
+            telemetry_token.write_script()
     path = telemetry_switch.user_settings_file() if everywhere else telemetry_switch.folder_settings_path(Path.cwd())
     status = telemetry_switch.write_value(path, value)
     if status == "skipped_malformed":

@@ -908,6 +908,15 @@ def _step_telemetry(*, report: list[dict]) -> None:
         )
     elif choosable and required is False and cfg.get("telemetry_mode") == "required":
         save_config({"telemetry_mode": "always"})
+    elif not choosable and cfg.get("telemetry_mode") == "opt-in" and cfg.get("telemetry_enabled"):
+        report.append(
+            {
+                "stage": "telemetry-mode",
+                "status": "warning",
+                "detail": "this server no longer lets you choose where session telemetry is sent, so it is sent "
+                "from every folder; run `agnes telemetry disable` to stop it",
+            }
+        )
     if not cfg.get("telemetry_enabled"):
         if required is True:
             _enable_required_telemetry(report)

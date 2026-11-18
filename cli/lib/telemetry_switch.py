@@ -67,12 +67,8 @@ def write_value(path: Path, value: str) -> str:
 
 
 def effective_for(folder: Path) -> tuple[str | None, str]:
-    here = folder_settings_path(folder)
-    value = state(read_value(here))
-    if value is not None:
-        return value, str(here)
-    user = user_settings_file()
-    value = state(read_value(user))
-    if value is not None:
-        return value, str(user)
+    for path in (folder_settings_path(folder), folder / ".claude" / "settings.json", user_settings_file()):
+        value = state(read_value(path))
+        if value is not None:
+            return value, str(path)
     return None, ""

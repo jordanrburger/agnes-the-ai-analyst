@@ -88,7 +88,10 @@ agnes telemetry on
 `.claude/settings.local.json`, so Claude Code sessions started in that folder
 are sent and sessions anywhere else are not. `agnes telemetry on --everywhere`
 writes it into your Claude Code user settings instead, so every session is
-sent. A setting in a folder wins over the one in your user settings.
+sent. A setting in a folder wins over the one in your user settings. A
+repository can also carry `AGNES_TELEMETRY` in its committed
+`.claude/settings.json`; `agnes telemetry status` shows it, and your own
+`agnes telemetry on` / `off` in that folder wins over it.
 
 In the default mode every session is sent, and `agnes telemetry off` in a
 folder keeps the sessions started there out.
@@ -100,7 +103,12 @@ Limits:
 
 - **If your group must send session telemetry,** every session is sent from
   every folder: opt-in is not available, `AGNES_TELEMETRY` is ignored, and
-  `agnes telemetry on` / `off` refuse.
+  `agnes telemetry on` / `off` refuse. When the server cannot tell whether your
+  group must send, opt-in and `agnes telemetry off` refuse too; try again when
+  it answers.
+- **If your administrator turns the choice off,** your next `agnes update`
+  sends every session from every folder again and tells you so; run
+  `agnes telemetry disable` to stop it.
 - **Codex has no per-folder switch.** In opt-in mode Codex sessions are not
   sent; `agnes telemetry enable --mode always` sends every Codex and Claude Code
   session again.
