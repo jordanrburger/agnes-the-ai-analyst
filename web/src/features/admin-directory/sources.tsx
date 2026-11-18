@@ -99,17 +99,17 @@ function syncRow(row: DirectorySyncProvider, held?: DirectorySource): PartialRow
   }
   if (!row.configured) return { ...base, knows: '—', updated: null, connect: href }
   const problem =
-    row.scope === 'missing'
+    row.people.state === 'missing_permission'
       ? {
           tone: 'needs-you' as const,
-          reason: `Grant ${row.missing_scope ?? 'the read permission'}`,
+          reason: `Grant ${row.people.missing_permission ?? 'the read permission'}`,
           href,
           cta: 'Open settings',
         }
-      : row.last_error
+      : row.people.state === 'error'
         ? {
             tone: 'failed' as const,
-            reason: row.hint ?? 'The last read failed.',
+            reason: row.people.summary,
             href,
             cta: 'Open settings',
           }
