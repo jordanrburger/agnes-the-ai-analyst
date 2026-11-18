@@ -1,10 +1,3 @@
-"""Index the usage lookups by turn and by session id
-
-Revision ID: 0584_usage_lookup_idx
-Revises: 0583_tool_admin_read_only
-Create Date: 2026-11-18
-"""
-
 from __future__ import annotations
 
 import logging
