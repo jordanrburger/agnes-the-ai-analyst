@@ -375,7 +375,6 @@ POSTURE: dict[str, str] = {
     # "POST /webhooks/jira" below. Declared here only to satisfy the
     # mutating-route posture ratchet.
     "POST /api/webhooks/sharepoint/{connection_id}": "webhook.sharepoint_received",
-    "POST /api/directory/sources/{name}/webhook": "directory.source_event",
     # SharePoint ACL mirroring (2026-08-30 plan, Task 5) — admin "sync now"
     # trigger. Handler writes nothing itself; the fallback middleware emits
     # this cataloged action on its behalf (src/audit_events.py CATALOG).
@@ -494,15 +493,7 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/directory/corrections/{correction_id}/decide": "directory.correction_decide",
     "POST /api/admin/directory/sync/run": "directory.sync_run",
     "POST /api/admin/directory/sources": "directory.source_add",
-    "PUT /api/admin/directory/sources/{source}/secret": "directory.source_secret",
-    "POST /api/admin/directory/sources/{source}/test": "directory.source_test",
-    "POST /api/admin/directory/sources/{source}/sweep": "directory.sweep",
     "POST /api/admin/directory/sources/{source}/scim-token": "directory.scim_token_issue",
-    "POST /api/admin/directory/sources/{source}/webhook": "directory.webhook_register",
-    "DELETE /api/admin/directory/sources/{source}/webhook": "directory.webhook_remove",
-    "POST /api/admin/directory/sources/{source}/webhook/rotate": "directory.webhook_rotate",
-    "POST /api/admin/directory/sources/{source}/webhook/ping": "directory.webhook_ping",
-    "POST /api/admin/directory/sources/{source}/webhook/redeliver": "directory.webhook_redeliver",
     "POST /scim/v2/Users": "directory.scim_write",
     "PUT /scim/v2/Users/{scim_id}": "directory.scim_write",
     "PATCH /scim/v2/Users/{scim_id}": "directory.scim_write",
@@ -3453,7 +3444,6 @@ JOB_POSTURE: dict[str, str] = {
     "knowledge-repository-relabel-sweep": "job.run",
     "capability-evidence": "job.run",
     "directory-sweep": "job.run",
-    "directory-source-event": "job.run",
     "knowledge-repository-share-writeback": "job.run",
 }
 
@@ -3693,10 +3683,6 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "directory_unit": "directory.unit_read",
     "admin_directory_sync_status": "directory.sync_status_read",
     "admin_directory_sync_run": "directory.sync_run",
-    "admin_directory_source_test": "directory.source_test",
-    "admin_directory_source_sweep": "directory.sweep",
-    "admin_directory_source_webhook_ping": "directory.webhook_ping",
-    "admin_directory_source_webhook_redeliver": "directory.webhook_redeliver",
     "directory_search": "directory.people_read",
     "directory_units": "directory.units_read",
     "directory_reporting_lines": "directory.reporting_lines_read",

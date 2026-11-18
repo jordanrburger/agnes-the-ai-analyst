@@ -59,16 +59,6 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/directory/unit": ("directory unit", "directory_unit"),
     "/api/admin/directory/sync": ("admin directory sync status", "admin_directory_sync_status"),
     "/api/admin/directory/sync/run": ("admin directory sync run", "admin_directory_sync_run"),
-    "/api/admin/directory/sources/{source}/test": ("admin directory source test", "admin_directory_source_test"),
-    "/api/admin/directory/sources/{source}/sweep": ("admin directory source sweep", "admin_directory_source_sweep"),
-    "/api/admin/directory/sources/{source}/webhook/ping": (
-        "admin directory source webhook ping",
-        "admin_directory_source_webhook_ping",
-    ),
-    "/api/admin/directory/sources/{source}/webhook/redeliver": (
-        "admin directory source webhook redeliver",
-        "admin_directory_source_webhook_redeliver",
-    ),
     "/api/directory/people": ("directory search", "directory_search"),
     "/api/directory/units": ("directory units", "directory_units"),
     "/api/directory/reporting-lines": ("directory reporting-lines", "directory_reporting_lines"),
@@ -1670,16 +1660,12 @@ _COLLAB_SESSIONS_REASON = (
     "guard-rail question, is the lender's approval, which an agent must never give for its person"
 )
 _DIRECTORY_SOURCE_SECRETS_REASON = (
-    "adding an HR or SCIM source, setting its secret, issuing a SCIM token and registering or removing a "
-    "Personio webhook handle credentials, so they are never MCP-exposed (CONTRIBUTING.md's 'admin "
-    "credential-provisioning writes' standing exemption); the CLI reaches them through `agnes admin directory "
-    "source add|secret|token|webhook`"
+    "issuing a SCIM token hands out a credential, so it is never MCP-exposed (CONTRIBUTING.md's 'admin "
+    "credential-provisioning writes' standing exemption); the CLI reaches it through `agnes admin directory "
+    "source token`"
 )
 _EXEMPT: dict[str, str] = {
-    "/api/admin/directory/sources/{source}/secret": _DIRECTORY_SOURCE_SECRETS_REASON,
     "/api/admin/directory/sources/{source}/scim-token": _DIRECTORY_SOURCE_SECRETS_REASON,
-    "/api/admin/directory/sources/{source}/webhook": _DIRECTORY_SOURCE_SECRETS_REASON,
-    "/api/admin/directory/sources/{source}/webhook/rotate": _DIRECTORY_SOURCE_SECRETS_REASON,
     "/api/directory/sources/{source}": (
         "Directory import job route — CLI-reachable via `agnes directory import`, deliberately never "
         "MCP-exposed: it answers only to a service account token scoped `directory-import:<source>`, which an "
@@ -4643,11 +4629,6 @@ _EXEMPT: dict[str, str] = {
         "what it writes is already visible through `agnes issue show` / the issue MCP "
         "tools, which read the same rows"
     ),
-    "/api/directory/sources/{name}/webhook": (
-        "Personio webhook receiver for an HR directory source — system-to-system, verified by the "
-        "delivery's HMAC signature in the handler body, never a session/PAT; same webhook carve-out class as "
-        "/api/webhooks/sharepoint/{connection_id}. No analyst CLI/MCP analogue — Personio is the only caller."
-    ),
     "/api/webhooks/sharepoint/{connection_id}": (
         "Microsoft Graph change-notification receiver (validation handshake + "
         "notification delivery) for a SharePoint connection — system-to-system, "
@@ -6012,8 +5993,6 @@ def test_directory_source_credential_actions_have_no_mcp_tool():
     credential_tools = {
         n
         for n in names
-        if n.startswith("admin_directory_source_")
-        and any(w in n for w in ("add", "create", "secret", "token", "webhook"))
-        and n not in {"admin_directory_source_webhook_ping", "admin_directory_source_webhook_redeliver"}
+        if n.startswith("admin_directory_source_") and any(w in n for w in ("add", "create", "secret", "token"))
     }
     assert not credential_tools, f"{sorted(credential_tools)}: {_DIRECTORY_SOURCE_SECRETS_REASON}"

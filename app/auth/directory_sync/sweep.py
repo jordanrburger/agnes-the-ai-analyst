@@ -164,11 +164,7 @@ def run_due(*, budget_seconds: float = RUN_BUDGET_SECONDS) -> dict[str, Any]:
         if remaining <= 0:
             break
         results[provider] = sweep_provider(provider, budget_seconds=remaining)
-    from app.auth.directory_sync import hr_sweep
-
-    remaining = budget_seconds - (time.monotonic() - started)
-    hr = hr_sweep.run_due(budget_seconds=max(remaining, 0.0)) if remaining > 0 else {}
-    return {"providers": results, "sources": hr}
+    return {"providers": results}
 
 
 def read_one(provider: str, email: str) -> dict[str, Any]:

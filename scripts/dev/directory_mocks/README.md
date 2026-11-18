@@ -1,6 +1,6 @@
 # Directory mocks
 
-Doc-faithful mock servers for the Microsoft Entra (Graph), Okta, Google Workspace, Workday (SOAP `Get_Workers`) and Personio (v2) directory APIs, plus a SCIM driver that plays Entra's and Okta's provisioning clients against an Agnes SCIM endpoint. They serve one invented company, Lumen Labs (`*.lumen-labs.example`): 65 people, 8 agents, a management tree with departments and sub-teams. Identifiers are cross-referenced: the employee ID (`LL-0001`) is Entra `employeeId`, Okta `employeeNumber` and Google `externalIds[type=organization]`, while each system keeps its own immutable id (Entra GUID, Okta `00u...`, Google numeric). Workday and Personio are further views of the same people: Workday `Worker_ID` is the employee ID and its WID changes on a rehire; Personio ids are numeric strings.
+Doc-faithful mock servers for the Microsoft Entra (Graph), Okta and Google Workspace directory APIs. They serve one invented company, Lumen Labs (`*.lumen-labs.example`): 65 people, 8 agents, a management tree with departments and sub-teams. Identifiers are cross-referenced: the employee ID (`LL-0001`) is Entra `employeeId`, Okta `employeeNumber` and Google `externalIds[type=organization]`, while each system keeps its own immutable id (Entra GUID, Okta `00u...`, Google numeric).
 
 Credentials are fake; the mocks check only the shape of token requests. State is held in memory, so run exactly one instance.
 
@@ -10,7 +10,7 @@ Credentials are fake; the mocks check only the shape of token requests. State is
 python -m scripts.dev.directory_mocks --port 8080 --control-secret-file /path/to/secret
 ```
 
-`--control-secret` is accepted too; one of the two is required. Vendors are routed by path prefix: `/entra/...`, `/okta/...`, `/google/...`, `/workday/...`, `/personio/...`. `GET /healthz` answers without a secret. Links in responses (`@odata.nextLink`, `Link: rel="next"`) carry the prefix and the request's `Host` (and `X-Forwarded-Proto`).
+`--control-secret` is accepted too; one of the two is required. Vendors are routed by path prefix: `/entra/...`, `/okta/...`, `/google/...`. `GET /healthz` answers without a secret. Links in responses (`@odata.nextLink`, `Link: rel="next"`) carry the prefix and the request's `Host` (and `X-Forwarded-Proto`).
 
 ## Run on Cloud Run
 
@@ -64,25 +64,8 @@ mock.scenario("paging")
 
 `mock_client` returns an `httpx.Client` on an `httpx.MockTransport`. Hosts `graph.microsoft.com`, `login.microsoftonline.com`, `admin.googleapis.com` and `oauth2.googleapis.com` map to their vendors; any host containing `okta` maps to Okta.
 
-## HR vendors, webhooks and SCIM
+## SCIM
 
 | Scenario | Effect | Body parameters |
 |---|---|---|
-| `terminate` | With `date` (`today` or `YYYY-MM-DD`) sets only the HR termination date, so Workday shows `Terminated` with a future `Termination_Date` | `person`, `date` |
-| `rehire` | Workday gets a new WID for the same Worker_ID; the person is active again | `person` |
-| `leave` | Workday `On_Leave=1`; Personio employment `LEAVE` | `person`, `on` |
-| `future_hire` | Adds an HR-only worker whose hire date is in the future (Workday `Active=0`, Personio `ONBOARDING`); `start` moves an existing one to today | `days`, `start` |
-| `org_units_off` | Personio `412` on org units | `on` |
-| `scim_entra`, `scim_okta` | Replays the Entra or Okta SCIM sequence against `base_url` with the bearer `token` | `base_url`, `token`, `count` |
-| `pe_webhook_events` | One signed delivery each for `person.created`, `person.updated`, `employment.updated` and `person.deleted` | `person` |
-| `pe_webhook_burst` | `count` (30) `person.updated` deliveries for one person | `person`, `count` |
-| `pe_webhook_duplicate` | The same body twice, the second time with a new timestamp | `person` |
-| `pe_webhook_retry` | `count` (10) deliveries; a 5xx or timeout from Agnes is retried up to 6 attempts | `count` |
-| `pe_webhook_bad_signature` | Signed with the wrong key | `person` |
-| `pe_webhook_stale` | A timestamp `minutes` (6) old | `person`, `minutes` |
-| `pe_webhook_rotation` | Rotates every subscription's secret; the signature header carries both entries | `person` |
-| `pe_webhook_missed` | Changes a title without any delivery | `person`, `title` |
-| `pe_webhook_effective` | `employment.started` for workers hired today, `employment.terminated` for those ending today | |
-| `pe_webhook_private_url` | Registration answers `422` for every host | `on` |
-
-The Personio subscription API (`/v2/webhooks`, signing-secret, ping, redelivery, events) is served under `/personio`. Deliveries are posted from the mock to the URL registered; set `mock.webhooks.sender` in tests. Points the vendor documentation does not settle, so the mock's shape is a best reading: the Workday SOAP fault codes and texts, the employment `start_date` field, the nesting of supervisory organizations, and the Personio `problem+json` detail texts.
+| `scim_entra`, `scim_okta` | Replays the Entra or Okta SCIM provisioning sequence against `base_url` with the bearer `token` | `base_url`, `token`, `count` |

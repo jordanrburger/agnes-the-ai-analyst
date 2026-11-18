@@ -979,7 +979,7 @@ def _validate_directory_sources(before: dict, prospective: dict) -> None:
         SOURCE_KINDS,
         base_url_error,
     )
-    from src.directory.sources.hr import ALLOWED_KEYS as HR_SOURCE_KINDS
+    from src.directory.sources.hr import ALLOWED_KEYS as SCIM_SOURCE_KINDS
     from src.directory.sources.hr import validate_source_settings
 
     def block(config: dict) -> Any:
@@ -992,7 +992,7 @@ def _validate_directory_sources(before: dict, prospective: dict) -> None:
     if not isinstance(after, dict):
         raise _directory_source_refusal("sources", "", "directory.sources must map a provider name to its settings")
     for provider, settings in after.items():
-        if provider not in PROVIDERS and isinstance(settings, dict) and settings.get("kind") in HR_SOURCE_KINDS:
+        if provider not in PROVIDERS and isinstance(settings, dict) and settings.get("kind") in SCIM_SOURCE_KINDS:
             problem = validate_source_settings(str(provider), settings)
             if problem is not None:
                 raise _directory_source_refusal(str(provider), problem[0], problem[1])
