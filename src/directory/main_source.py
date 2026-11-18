@@ -11,7 +11,7 @@ import sqlalchemy as sa
 from src.directory.departure import INCLUDED_FIELD, current_main, decide, load_holdings
 from src.directory.pairing import email_holders, people_referring_to, rename_email
 from src.directory.scim import primary_email as scim_primary_email
-from src.directory.sync import SYNC_FIELDS
+from src.directory.sync import SYNC_FIELDS, departure_grace_days
 
 MAIN_KINDS = ("import", "scim")
 SAMPLE = 20
@@ -33,6 +33,19 @@ _PENDING_RENAMES = """SELECT r.person_id, lower(r.email) FROM directory_source_r
      ORDER BY lower(r.email), r.person_id"""
 
 
+_EXPIRED_ROW = "r.removed_at IS NOT NULL AND r.removed_at + make_interval(days => :grace) <= now()"
+_LISTED_NOW = "EXISTS (SELECT 1 FROM user_org_attributes a WHERE a.email = lower(p.primary_email))"
+_PROVIDER_ONLY = """SELECT p.id, lower(p.primary_email),
+          EXISTS (SELECT 1 FROM directory_admin_edits e
+                  WHERE e.person_id = p.id AND e.field = ANY(:value_fields))
+   FROM directory_people p
+   WHERE EXISTS (SELECT 1 FROM directory_sync_rows s WHERE s.person_id = p.id)
+     AND NOT EXISTS (SELECT 1 FROM directory_source_rows r WHERE r.person_id = p.id{rows})
+     AND NOT EXISTS (SELECT 1 FROM directory_admin_edits e
+                     WHERE e.person_id = p.id AND e.field IN (:included, 'hidden')){people}
+   ORDER BY lower(p.primary_email), p.id"""
+
+
 class MainSourceError(Exception):
     def __init__(self, code: str, message: str, status: int) -> None:
         super().__init__(message)
@@ -42,19 +55,17 @@ class MainSourceError(Exception):
 
 
 def provider_only_people(conn: sa.Connection) -> list[dict[str, Any]]:
+    return _provider_only(conn, after_purge=False, listed_now=False)
+
+
+def _provider_only(conn: sa.Connection, *, after_purge: bool, listed_now: bool) -> list[dict[str, Any]]:
+    query = _PROVIDER_ONLY.format(
+        rows=f" AND NOT ({_EXPIRED_ROW})" if after_purge else "",
+        people=f" AND {_LISTED_NOW}" if listed_now else "",
+    )
     rows = conn.execute(
-        sa.text(
-            """SELECT p.id, lower(p.primary_email),
-                      EXISTS (SELECT 1 FROM directory_admin_edits e
-                              WHERE e.person_id = p.id AND e.field = ANY(:value_fields))
-               FROM directory_people p
-               WHERE EXISTS (SELECT 1 FROM directory_sync_rows s WHERE s.person_id = p.id)
-                 AND NOT EXISTS (SELECT 1 FROM directory_source_rows r WHERE r.person_id = p.id)
-                 AND NOT EXISTS (SELECT 1 FROM directory_admin_edits e
-                                 WHERE e.person_id = p.id AND e.field IN (:included, 'hidden'))
-               ORDER BY lower(p.primary_email), p.id"""
-        ),
-        {"value_fields": list(SYNC_FIELDS), "included": INCLUDED_FIELD},
+        sa.text(query),
+        {"value_fields": list(SYNC_FIELDS), "included": INCLUDED_FIELD, "grace": departure_grace_days()},
     ).all()
     names = _names(conn, [r[0] for r in rows])
     return [{"person_id": r[0], "email": r[1], "name": names.get(r[0]), "edited": bool(r[2])} for r in rows]
@@ -121,19 +132,33 @@ def _scim_renames(conn: sa.Connection, source: str) -> list[tuple[str, str]]:
     )
 
 
-def _departures(conn: sa.Connection, current: str | None, target: str | None) -> list[tuple[str, str, str]]:
+def _statuses(
+    conn: sa.Connection, current: str | None, target: str | None
+) -> tuple[dict[str, tuple[str, str]], set[str]]:
+    grace = {"grace": departure_grace_days()}
+    expired = {
+        (r[0], r[1])
+        for r in conn.execute(
+            sa.text(f"SELECT r.person_id, r.source FROM directory_source_rows r WHERE {_EXPIRED_ROW}"), grace
+        ).all()
+    }
     holdings = load_holdings(conn)
-    now = {r[0]: r[1] for r in conn.execute(sa.text("SELECT id, status FROM directory_people")).all()}
-    changed = []
-    for person_id, held in holdings.items():
-        if person_id not in now:
-            continue
-        before = decide(held, main_set=current is not None) or now[person_id]
+    past_grace: set[str] = set()
+    found: dict[str, tuple[str, str]] = {}
+    for person_id, status, past in conn.execute(
+        sa.text(
+            "SELECT id, status, departed_at IS NOT NULL AND departed_at + make_interval(days => :grace) <= now() "
+            "FROM directory_people"
+        ),
+        grace,
+    ).all():
+        if past:
+            past_grace.add(person_id)
+        held = [h for h in holdings.get(person_id, []) if not (h.removed and (person_id, h.source) in expired)]
+        before = decide(held, main_set=current is not None) or status
         rebased = [dataclasses.replace(h, main=h.source == target) for h in held]
-        after = decide(rebased, main_set=target is not None) or now[person_id]
-        if before != after:
-            changed.append((person_id, before, after))
-    return changed
+        found[person_id] = (before, decide(rebased, main_set=target is not None) or status)
+    return found, past_grace
 
 
 def _plan_id(source: str | None, current: str | None, ids: dict[str, list[Any]]) -> str:
@@ -160,15 +185,20 @@ def plan_main_source(conn: sa.Connection, target: str | None) -> dict[str, Any]:
     ids: dict[str, list[Any]] = {name: [] for name in _GROUPS}
     found: dict[str, list[dict[str, Any]]] = {name: [] for name in _GROUPS}
     if target != current:
-        moving = provider_only_people(conn)
+        statuses, past_grace = _statuses(conn, current, target)
         if target is not None and current is None:
+            moving = _provider_only(conn, after_purge=True, listed_now=True)
             found["leaving"] = [_card(p) for p in moving if not p["edited"]]
             found["edited_leaving"] = [_card(p) for p in moving if p["edited"]]
         elif target is None and current is not None:
-            found["returning"] = [_card(p) for p in moving]
+            found["returning"] = [
+                _card(p)
+                for p in _provider_only(conn, after_purge=True, listed_now=False)
+                if not (statuses[p["person_id"]][1] == "departed" and p["person_id"] in past_grace)
+            ]
         for name in ("leaving", "edited_leaving", "returning"):
             ids[name] = [p["person_id"] for p in found[name]]
-        departures = _departures(conn, current, target)
+        departures = [(p, before, after) for p, (before, after) in statuses.items() if before != after]
         renames = (
             []
             if target is None

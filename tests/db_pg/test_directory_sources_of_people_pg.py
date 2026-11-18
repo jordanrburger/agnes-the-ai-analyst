@@ -240,3 +240,25 @@ def test_with_a_main_source_an_import_plan_counts_provider_held_people_as_leavin
     assert imports.held_elsewhere("hr", {"ada@x.com"}) == {"ada@x.com"}
     _set_main(repo, "hr")
     assert imports.held_elsewhere("hr", {"ada@x.com"}) == set()
+
+
+def test_the_preview_counts_only_people_listed_now_and_treats_an_expired_removal_as_gone(repo):
+    _import(repo, "hr", [{"email": "ada@x.com"}, {"email": "eve@x.com"}])
+    _listed(
+        repo,
+        "sync:okta",
+        ListedUser(external_id="o1", email="eve@x.com"),
+        ListedUser(external_id="o2", email="old@x.com", account_status="deleted"),
+    )
+    _import(repo, "hr", [{"email": "ada@x.com"}])
+    execute("UPDATE directory_source_rows SET removed_at = now() - interval '31 days' WHERE email = 'eve@x.com'")
+    execute("UPDATE directory_people SET departed_at = now() - interval '31 days' WHERE primary_email = 'old@x.com'")
+    _listed(repo, "sync:okta", ListedUser(external_id="o2", email="old@x.com", account_status="deleted"))
+    assert (repo.get("old@x.com"), status("eve@x.com")) == (None, "active")
+    plan = repo.main_source_plan("hr")
+    assert [p["email"] for p in plan["leaving"]["sample"]] == ["eve@x.com"]
+    assert (plan["edited_leaving"]["count"], plan["departures"]["count"]) == (0, 0)
+    repo.set_main_source("hr", plan_id=plan["plan_id"])
+    assert (repo.get("eve@x.com"), status("eve@x.com")) == (None, "active")
+    off = repo.main_source_plan(None)
+    assert ([p["email"] for p in off["returning"]["sample"]], off["departures"]["count"]) == (["eve@x.com"], 0)
