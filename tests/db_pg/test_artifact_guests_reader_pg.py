@@ -66,6 +66,7 @@ def world(pg_engine_at_head, monkeypatch):
     monkeypatch.setattr("app.api.artifacts_guest._under_limits", lambda *args: True)
     state["artifact"] = artifacts.get(ARTIFACT_ID)
     state["engine"] = pg_engine_at_head
+    state["config"] = config
     state["guest_repo"] = guest_repo
     state["artifacts_repo"] = artifacts
     return state
@@ -981,34 +982,33 @@ def _watched(client, share: str, token: str):
     return client.get(f"/p/{share}/head", headers={"authorization": f"Bearer {token}", "origin": "null"})
 
 
-def _revoke(client, world, guest) -> None:
-    guests.revoke_guest(str(guest["id"]), actor_user_id="owner-r")
+def _revoke(case: dict) -> None:
+    guests.revoke_guest(str(case["guest"]["id"]), actor_user_id="owner-r")
 
 
-def _move_generation(client, world, guest) -> None:
-    guests.end_guest_session(str(guest["id"]), int(guest["generation"]))
+def _move_generation(case: dict) -> None:
+    guests.end_guest_session(str(case["guest"]["id"]), int(case["guest"]["generation"]))
 
 
-def _end_reader_session(client, world, guest) -> None:
+def _end_reader_session(case: dict) -> None:
     from app.artifacts.reader_auth import end_reader_session
     from src.artifacts.secrets import read_guest_claims
 
-    claims = read_guest_claims(client.cookies.get(GUEST_COOKIE), HOST)
+    claims = read_guest_claims(case["client"].cookies.get(GUEST_COOKIE), HOST)
     assert claims is not None
     assert end_reader_session(claims.session_id, claims.expires_s)
 
 
-def _switch_guests_off(client, world, guest) -> None:
-    world["on"] = False
+def _switch_guests_off(case: dict) -> None:
+    case["world"]["on"] = False
 
 
-def _deny_external_access(client, world, guest) -> None:
-    from app.instance_config import artifacts_config
-
-    artifacts_config()["external_access"] = "deny"
+def _deny_external_access(case: dict) -> None:
+    case["world"]["config"]["external_access"] = "deny"
 
 
-def _trash(client, world, guest) -> None:
+def _trash(case: dict) -> None:
+    world = case["world"]
     with world["engine"].begin() as conn:
         conn.execute(sa.text("UPDATE artifacts SET status = 'trashed' WHERE id = :a"), {"a": world["doc"]["id"]})
 
@@ -1038,7 +1038,7 @@ def test_a_guest_watch_follows_new_versions_while_live_and_stops_when_access_end
     moved = _watched(client, share, token)
     assert (moved.status_code, moved.json()) == (200, {"head_version": 2})
 
-    end(client, doc, guest)
+    end({"client": client, "world": doc, "guest": guest})
     refused = _watched(client, share, token)
     assert refused.status_code in (403, 404)
     assert "head_version" not in refused.text

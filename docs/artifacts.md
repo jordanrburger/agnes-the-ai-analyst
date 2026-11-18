@@ -4701,11 +4701,14 @@ viewer half rides `artifact_viewer`.
   session and level, password epoch), so the answer is never more than a
   reload would show. It shows the same notice, or with `?refresh=auto`
   reloads the page when the head moves, and also when the token is refused
-  or expires so the page's own gates decide again. A signed-in reader opening the link in a tab is forwarded to the
-  viewer with `refresh=auto` kept.
-- **Guest chrome.** The guest chrome on the latest version carries the
-  same script with a guest watch token: kind `knd="g"`, an empty subject,
-  and the guest id, guest session id, invitation `generation`, guest epoch
+  or expires so the page's own gates decide again. A signed-in reader
+  opening the link in a tab is forwarded to the viewer with `refresh=auto`
+  kept.
+- **Guest chrome.** The guest chrome carries the same script only while it
+  shows the latest version of the artifact's main page: not on a page of
+  the artifact (pages version on their own) and not on an older version
+  (`/p/{share_id}/v/N`). It holds a guest watch token: kind `knd="g"`, an
+  empty subject, and the guest id, guest session id, invitation `generation`, guest epoch
   and both end times, expiring no later than the guest session or the
   invitation. `GET /p/{share_id}/head` checks such a token through the
   guest's own gates (`live_principal`, `reader_session_ended`, both guest
@@ -4713,7 +4716,13 @@ viewer half rides `artifact_viewer`.
   and keeps the share generation and password epoch checks. The notice
   reads "A newer version is available · Switch" and Switch loads the newest
   version in the chrome; the guest page never reloads on its own and
-  `?refresh=auto` does not make it follow new versions.
+  `?refresh=auto` does not make it follow new versions. When the head
+  check refuses the token (the guest was removed or signed out, the session
+  ended, guests were switched off, the artifact went to the bin) or the
+  token's lifetime runs out, the script stops asking and removes the
+  notice, so Switch cannot be clicked any more; a refusal is seen at the
+  next check, every 30 seconds while the page is visible, the end of the
+  lifetime at once.
 - **Live data in screen mode.** The live-data helper re-reads the manifest
   every `refresh_min_interval_s` (the artifact's refresh interval, at least
   the instance's `min_refresh_interval_s`), reloads the results the page
@@ -4855,11 +4864,12 @@ guest chrome is the reader-host page around the document
 guest even where the artifact viewer is off: its header shows
 "<name> (guest)" (the full disclosure is the hover text), the byline says
 reads are recorded, and a Sign out button posts the guest sign-out
-directly with the page's CSRF token. While the latest version is open, the
-chrome says when a newer one is published ("A newer version is available ·
-Switch"), and stops asking once the guest is removed, signed out, past the
-session or invitation end, or guests are switched off (see *New versions
-while reading, and screen mode*). The review page says the same in its
+directly with the page's CSRF token. While the latest version of the
+artifact's main page is open (not a page of the artifact, not an older
+version), the chrome says when a newer one is published ("A newer version is
+available · Switch"), and removes that notice once the guest is removed,
+signed out, past the session or invitation end, or guests are switched off
+(see *New versions while reading, and screen mode*). The review page says the same in its
 "who you are" block, with the same Sign out button.
 
 A guest Reader never comments or sends a form answer, even while "Anyone
