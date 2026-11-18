@@ -141,10 +141,16 @@ describe('artifact viewer', () => {
   })
 
   it('drops the way back to Artifacts when framed in the Inbox pane', async () => {
+    const user = userEvent.setup()
     mount('owner', {}, `/artifacts/${ID}`, true)
     await screen.findByRole('heading', { name: 'Q3 revenue review' })
     expect(screen.queryByRole('link', { name: 'Back to Artifacts' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: /^Share/ })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /more actions$/i }))
+    expect(await screen.findByRole('menuitem', { name: /^Open in new tab/ })).toHaveAttribute(
+      'href',
+      `/artifacts/${ID}?standalone=1`,
+    )
   })
 
   it('gives a reader no Share, rename or trash', async () => {
@@ -1088,6 +1094,54 @@ describe('artifact viewer parity with the reader', () => {
       'https://artifacts.example.com/p/a1/v/1?reader=once',
     )
   })
+
+  it('opens the version on screen full screen in a new tab from the bar and from ⋯', async () => {
+    const user = userEvent.setup()
+    window.history.replaceState(null, '', '?version=1')
+    mount('read', {}, `/artifacts/${ID}?version=1`)
+    await readingFrame()
+    expect(screen.getByRole('link', { name: /^Open in new tab/ })).toHaveAttribute(
+      'href',
+      `/artifacts/${ID}?version=1&standalone=1`,
+    )
+    await user.click(screen.getByRole('button', { name: /more actions$/i }))
+    expect(await screen.findByRole('menuitem', { name: /^Open in new tab/ })).toHaveAttribute(
+      'href',
+      `/artifacts/${ID}?version=1&standalone=1`,
+    )
+  })
+
+  it('lets people resize the side panel and remembers the width', async () => {
+    const user = userEvent.setup()
+    mount('read')
+    await readingFrame()
+    await user.click(screen.getByRole('button', { name: /^(Side panel|Comments)/ }))
+    const handle = await screen.findByRole('separator', { name: /^Resize / })
+    expect(handle).toHaveAttribute('aria-valuenow', '400')
+    handle.focus()
+    await user.keyboard('{ArrowLeft}{ArrowLeft}')
+    expect(handle).toHaveAttribute('aria-valuenow', '432')
+    await user.keyboard('{End}')
+    expect(handle).toHaveAttribute('aria-valuenow', '640')
+    expect(window.localStorage.getItem('viewer-page:panel-width')).toBe('640')
+  })
+
+  it('keeps the open document and what was typed in it while the server restarts', async () => {
+    const { queryClient } = mount('read')
+    const frame = await readingFrame()
+    await settled()
+    handlers.set(`GET /api/artifacts/${ID}`, () =>
+      json({ error: 'server_upgrading', retry_after: 15 }, 503),
+    )
+    await act(() => queryClient.invalidateQueries({ queryKey: ['artifact-viewer', ID] }))
+    expect(await screen.findByText('Agnes is restarting.')).toBeInTheDocument()
+    expect(document.querySelector('iframe')).toBe(frame)
+    handlers.set(`GET /api/artifacts/${ID}`, () => json(artifact('read')))
+    await waitFor(() => expect(screen.queryByText('Agnes is restarting.')).toBeNull(), {
+      timeout: 8000,
+    })
+    expect(document.querySelector('iframe')).toBe(frame)
+  }, 15000)
 
   it('asks before following a link where the browser cannot tell a click', async () => {
     withPages()
