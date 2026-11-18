@@ -1111,7 +1111,6 @@
         if (drafts.writes[key] > DRAFT_RESTORE_WRITES) { delete drafts.pending[key]; continue; }
         drafts.restoring = true;
         try { draftWrite(el, value); } finally { drafts.restoring = false; }
-        if (draftRead(el) !== value) { continue; }
       }
       done.push(el);
       drafts.latest[key] = value;

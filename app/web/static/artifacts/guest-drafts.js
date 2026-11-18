@@ -42,10 +42,17 @@
     return { fields: fields, acked: counters(parsed && parsed.acked), opened: counters(parsed && parsed.opened) };
   }
 
+  function newer(a, b) {
+    if (a.rev !== b.rev) { return a.rev > b.rev; }
+    if (a.at !== b.at) { return a.at > b.at; }
+    if (a.deleted !== b.deleted) { return a.deleted; }
+    return a.v > b.v;
+  }
+
   function pick(mine, theirs) {
     if (!mine) { return theirs; }
     if (!theirs) { return mine; }
-    return theirs.rev > mine.rev || (theirs.rev === mine.rev && theirs.at > mine.at) ? theirs : mine;
+    return newer(theirs, mine) ? theirs : mine;
   }
 
   function highest(a, b) {
@@ -102,6 +109,7 @@
     var timer = 0;
     var gone = false;
     var quota = false;
+    var dirty = false;
     var blocked = !storage();
     var overflow = false;
 
@@ -131,6 +139,7 @@
       failed = {};
       quota = false;
       blocked = false;
+      dirty = false;
       overflow = false;
       changed();
     }
@@ -139,7 +148,7 @@
       return Object.keys(record.fields).some(function (key) {
         var mine = record.fields[key];
         var theirs = stored.fields[key];
-        return !theirs || mine.rev > theirs.rev || (mine.rev === theirs.rev && mine.at > theirs.at);
+        return !theirs || newer(mine, theirs);
       });
     }
 
@@ -165,6 +174,7 @@
           if (Object.keys(merged.fields).length) { place.setItem(storageKey, text); } else { place.removeItem(storageKey); }
           quota = false;
           blocked = false;
+          dirty = false;
         } catch (e) {
           var full = !!e && (e.name === "QuotaExceededError" || e.name === "NS_ERROR_DOM_QUOTA_REACHED" || e.code === 22);
           quota = full;
@@ -193,6 +203,7 @@
     }
 
     function put(key, value, deleted) {
+      dirty = true;
       var entry = record.fields[key];
       record.fields[key] = { v: value, rev: (entry ? entry.rev : 0) + 1, at: Date.now(), deleted: deleted };
       delete sizes[key];
@@ -297,7 +308,8 @@
         var reasons = Object.keys(failed).map(function (key) { return failed[key]; });
         if (overflow || reasons.indexOf("full") !== -1) { return "full"; }
         if (reasons.length) { return "refused"; }
-        return this.kept() ? "kept" : "";
+        if (!this.kept()) { return ""; }
+        return dirty ? "pending" : "kept";
       },
       gone: function () { return gone; },
       flush: function () {

@@ -397,6 +397,24 @@ const scenarios = {
     return {country: country.value, city: city.value, oldValue, replaced: city !== oldCity,
       echoed: posted.slice(before).filter(m => m.type === 'draft-set').length};
   },
+  async an_author_transformed_restore_is_written_once() {
+    const notes = add('textarea', {id: 'notes'});
+    let inputs = 0;
+    let changes = 0;
+    document.addEventListener('input', e => {
+      if (e.target !== notes) { return; }
+      inputs += 1;
+      notes.value = notes.value.toUpperCase() + ' (checked)';
+      mutate();
+    });
+    document.addEventListener('change', e => { if (e.target === notes) { changes += 1; } });
+    fromParent({type: 'guest-config', nonce: N1});
+    fromParent({type: 'draft-restore', nonce: N1, fields: {'f:i:notes': 'hi'}});
+    runZero();
+    mutate();
+    runZero();
+    return {inputs, changes, value: notes.value};
+  },
   async a_select_whose_options_arrive_later_is_restored() {
     const city = add('select', {options: []}, {name: 'city'});
     fromParent({type: 'guest-config', nonce: N1});
@@ -474,7 +492,7 @@ const window = {
   addEventListener: (t, fn) => { (winListeners[t] = winListeners[t] || []).push(fn); },
   removeEventListener: (t, fn) => { winListeners[t] = (winListeners[t] || []).filter(f => f !== fn); },
 };
-vm.runInNewContext(SOURCE, {window, document, navigator: {}, URL, TextEncoder});
+vm.runInNewContext(SOURCE, {window, document, navigator: {}, URL, TextEncoder, Date});
 const D = window.AgnesDrafts;
 const fromFrame = (data, source) => (winListeners.message || []).forEach(fn => fn({source: source || frameWindow, data}));
 const hello = (nonce, extra) => fromFrame(Object.assign({type: 'draft-hello', nonce, share: 's1', version: '2', page: ''}, extra || {}));
@@ -515,13 +533,16 @@ const scenarios = {
     hello(n);
     const empty = status.textContent;
     fromFrame({type: 'draft-set', nonce: n, key: 'k0', value: 'v'});
+    const pending = status.textContent;
+    runTimers();
     const kept = status.textContent;
+    const keptClass = status.className;
     for (let i = 1; i < 201; i++) { fromFrame({type: 'draft-set', nonce: n, key: 'k' + i, value: 'v'}); }
     fromFrame({type: 'draft-set', nonce: n, key: 'k0', value: 'x'.repeat(32769)});
     fromFrame({type: 'draft-set', nonce: n, key: 'k'.repeat(300), value: 'v'});
     runTimers();
     const fields = saved().fields;
-    return {empty, kept, shown: status.textContent, count: Object.keys(fields).length, k0: fields.k0.v, has200: 'k200' in fields,
+    return {empty, pending, kept, keptClass, shown: status.textContent, warnClass: status.className, count: Object.keys(fields).length, k0: fields.k0.v, has200: 'k200' in fields,
       states: toFrame.filter(m => m.type === 'draft-state').map(m => m.state)};
   },
   async bytes_quota_and_a_refused_key_reach_the_status() {
@@ -614,6 +635,38 @@ const scenarios = {
     broken = false;
     return {idle, typed, flushed, thrown};
   },
+  async equal_revisions_converge_on_one_value() {
+    const key = 'agnes.draft.v1:s1:13::g:me';
+    const realNow = Date.now;
+    Date.now = () => 5000;
+    const tabA = D.store(key, 'g:me');
+    const tabB = D.store(key, 'g:me');
+    tabA.set('q', 'A');
+    tabB.set('q', 'B');
+    staleKey = key;
+    tabA.flush();
+    const writtenByA = store.get(key);
+    tabB.flush();
+    staleKey = null;
+    const last = winListeners.storage.length;
+    winListeners.storage[last - 2]({key, newValue: store.get(key)});
+    winListeners.storage[last - 1]({key, newValue: writtenByA});
+    runTimers();
+    Date.now = realNow;
+    return {a: tabA.values().q, b: tabB.values().q, stored: saved(key).fields.q.v};
+  },
+  async leaving_right_after_typing_into_refused_storage_warns_honestly() {
+    fromFrame({type: 'guest-ready'});
+    const n = nonce();
+    hello(n);
+    broken = true;
+    fromFrame({type: 'draft-set', nonce: n, key: 'f:i:notes', value: 'typed'});
+    const before = status.textContent;
+    confirmAnswer = false;
+    fromFrame({type: 'guest-open', path: '/p/s1/v/1'});
+    broken = false;
+    return {before, prompt: prompts.slice(-1)[0], shown: status.textContent, warnClass: status.className, stayed: assigned.length};
+  },
   async the_leave_prompt_does_not_claim_unkept_answers_stay() {
     fromFrame({type: 'guest-ready'});
     const n = nonce();
@@ -650,6 +703,7 @@ const scenarios = {
     const idle = warned();
     fromFrame({type: 'draft-set', nonce: n, key: 'f:i:notes', value: 'typed'});
     const typing = warned();
+    runTimers();
     const shown = status.textContent;
     confirmAnswer = false;
     fromFrame({type: 'guest-open', path: '/p/s1/v/1'});
@@ -751,6 +805,14 @@ def test_a_restored_field_the_document_re_renders_is_filled_in_its_new_element()
     assert result["echoed"] == 0
 
 
+def test_a_restore_the_author_transforms_fires_its_events_once():
+    assert _draft_helper("an_author_transformed_restore_is_written_once") == {
+        "inputs": 1,
+        "changes": 1,
+        "value": "HI (checked)",
+    }
+
+
 def test_a_select_whose_options_arrive_later_is_restored_once_they_do():
     result = _draft_helper("a_select_whose_options_arrive_later_is_restored")
     assert result["early"] == ""
@@ -775,8 +837,11 @@ def test_the_chrome_binds_a_load_only_to_its_own_document_and_current_nonce():
 def test_the_chrome_keeps_the_field_count_value_and_key_limits_and_says_so():
     result = _chrome("limits_are_kept_by_the_chrome_and_shown")
     assert result["empty"] == ""
+    assert result["pending"] == ""
     assert result["kept"] == "Answers kept on this device"
+    assert result["keptClass"] == "gr-draft"
     assert result["shown"] == "Answers not kept on this device: too much text"
+    assert result["warnClass"] == "gr-draft gr-draft--warn"
     assert result["count"] == 200
     assert result["k0"] == "v"
     assert result["has200"] is False
@@ -820,10 +885,24 @@ def test_storage_the_browser_refuses_never_reads_as_kept():
     assert result == {"idle": "", "typed": "blocked", "flushed": "blocked", "thrown": "blocked"}
 
 
+def test_equal_revisions_and_times_converge_on_one_value_in_every_tab():
+    assert _chrome("equal_revisions_converge_on_one_value") == {"a": "B", "b": "B", "stored": "B"}
+
+
+def test_leaving_right_after_typing_flushes_first_and_never_promises_unkept_answers():
+    result = _chrome("leaving_right_after_typing_into_refused_storage_warns_honestly")
+    assert result["before"] == ""
+    assert "could not keep all of them" in result["prompt"]
+    assert "stay on this device" not in result["prompt"]
+    assert result["shown"] == "Answers not kept on this device: this browser does not allow it"
+    assert result["warnClass"] == "gr-draft gr-draft--warn"
+    assert result["stayed"] == 0
+
+
 def test_the_leave_prompt_does_not_claim_answers_stay_when_they_were_not_kept():
     result = _chrome("the_leave_prompt_does_not_claim_unkept_answers_stay")
     assert result["shown"] == "Answers not kept on this device: this browser does not allow it"
-    assert "could not keep them" in result["prompt"]
+    assert "could not keep all of them" in result["prompt"]
     assert "stay on this device" not in result["prompt"]
     assert result["stayed"] == 0
 

@@ -73,8 +73,12 @@
   function showDraft() {
     if (!drafts) { return; }
     var state = drafts.gone() ? "" : drafts.status();
+    if (state === "pending") { state = draftState; }
     var text = DRAFT_WORDS[state] || "";
-    if (draftStatus && draftStatus.textContent !== text) { draftStatus.textContent = text; }
+    if (draftStatus && draftStatus.textContent !== text) {
+      draftStatus.textContent = text;
+      draftStatus.className = "gr-draft" + (text && state !== "kept" ? " gr-draft--warn" : "");
+    }
     if (state && state !== draftState && boundNonce && boundNonce === draftNonce) {
       toFrame({ type: "draft-state", nonce: draftNonce, state: state });
     }
@@ -113,12 +117,12 @@
 
   function mayLeave() {
     if (leaving) { return true; }
+    if (drafts) { drafts.flush(); }
     if (drafts && !drafts.gone() && drafts.unsent() && !window.confirm(drafts.status() === "kept" ?
         "You have answers you have not sent. They stay on this device, and nobody else sees them. Leave this page?" :
-        "You have answers you have not sent, and this browser could not keep them. Leave this page?")) {
+        "You have answers you have not sent, and this browser could not keep all of them. Leave this page?")) {
       return false;
     }
-    if (drafts) { drafts.flush(); }
     leaving = true;
     stopWarning();
     return true;

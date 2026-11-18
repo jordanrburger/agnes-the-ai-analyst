@@ -4128,8 +4128,10 @@ Anonymous readers keep nothing. The store is `guest-drafts.js`
   page, keys up to 256 characters, and the serialized record at most 384 KB
   (oldest tombstones go first). A refused value, a storage quota error,
   storage the browser does not allow at all, or an oversized record shows "Answers not kept on this device: …" in the chrome
-  instead of "Answers kept on this device", and `draft-state` tells the
-  document. An explicit guest **Sign out**, from the chrome or the review
+  instead of "Answers kept on this device", in the warning colour and on
+  its own row on a phone, and `draft-state` tells the document. "Answers
+  kept" appears only after a write succeeded; equal revisions and times
+  resolve the same way in every tab (a tombstone, then the greater value). An explicit guest **Sign out**, from the chrome or the review
   page, removes every key of that reader on the device and writes a
   sign-out marker (`agnes.draft.signout.v1:{reader}`); any other open tab of
   that reader drops its answers and stops writing when it sees the marker.
