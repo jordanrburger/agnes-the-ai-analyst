@@ -263010,7 +263010,7 @@
     },
     "/api/users": {
       "get": {
-        "description": "The most recently registered users (``created_at`` DESC), bounded by\n``limit`` and optionally narrowed by ``search`` / ``group_id``. The\n/admin/users page requests a 10-row window and pushes search +\ngroup filtering here instead of loading every account to the client.\n\n``limit`` defaults to 1000 so list-everything callers (the ``agnes admin\nlist-users`` CLI, the setup health check) keep their prior reach; only\nthe ordering changed (recency-first instead of email-sorted).",
+        "description": "The most recently registered users (``created_at`` DESC), bounded by\n``limit`` and optionally narrowed by ``search`` / ``group_id``. The\n/admin/users page requests a 10-row window and pushes search +\ngroup filtering here instead of loading every account to the client.\n\nThere is no offset: a caller that wants every account (``agnes admin\nlist-users``, ``agnes setup verify``) asks for the maximum ``limit`` and\ntreats a full result as possibly cut.",
         "operationId": "list_users_api_users_get",
         "parameters": [
           {
