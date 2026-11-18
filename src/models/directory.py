@@ -50,12 +50,7 @@ class OrgSource(Base):
     sync_cursor: Mapped[str | None] = mapped_column(Text, nullable=True)
     last_sweep_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_error_detail: Mapped[str | None] = mapped_column(String, nullable=True)
-    config_ref: Mapped[str | None] = mapped_column(String, nullable=True)
-    webhook_id: Mapped[str | None] = mapped_column(String, nullable=True)
-    webhook_registered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_event_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    last_ping_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    last_check_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class UserOrgAttributes(Base):
@@ -166,11 +161,11 @@ class DirectoryIdentity(Base):
     __tablename__ = "directory_identities"
     __table_args__ = (
         CheckConstraint(
-            "kind IN ('email','alias','entra','okta','google','employee_id','external','workday','personio','scim')",
+            "kind IN ('email','alias','entra','okta','google','employee_id','external','scim')",
             name="ck_directory_identities_kind",
         ),
         CheckConstraint(
-            "kind NOT IN ('workday','personio','scim') OR source IS NOT NULL",
+            "kind <> 'scim' OR source IS NOT NULL",
             name="ck_directory_identities_vendor_source",
         ),
         Index(
@@ -178,7 +173,7 @@ class DirectoryIdentity(Base):
             "kind",
             text("lower(value)"),
             unique=True,
-            postgresql_where=text("kind NOT IN ('workday','personio','scim')"),
+            postgresql_where=text("kind <> 'scim'"),
         ),
         Index(
             "uq_directory_identities_vendor_source_value",
@@ -186,7 +181,7 @@ class DirectoryIdentity(Base):
             "source",
             text("lower(value)"),
             unique=True,
-            postgresql_where=text("kind IN ('workday','personio','scim')"),
+            postgresql_where=text("kind = 'scim'"),
         ),
         Index("ix_directory_identities_person_id", "person_id"),
     )
@@ -216,7 +211,6 @@ class DirectorySourceRow(Base):
     imported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
     external_ids: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
     employment_status: Mapped[str | None] = mapped_column(String, nullable=True)
-    start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
 
 
@@ -240,24 +234,6 @@ class DirectoryScimResource(Base):
     raw: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
-
-
-class DirectorySourceEvent(Base):
-    __tablename__ = "directory_source_events"
-    __table_args__ = (
-        CheckConstraint("outcome IN ('accepted','duplicate','ignored')", name="ck_directory_source_events_outcome"),
-        Index("ix_directory_source_events_received_at", "received_at"),
-    )
-
-    source: Mapped[str] = mapped_column(String, ForeignKey("org_sources.source", ondelete="CASCADE"), primary_key=True)
-    body_sha256: Mapped[str] = mapped_column(String, primary_key=True)
-    event_name: Mapped[str] = mapped_column(String, nullable=False)
-    occurred_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    person_ref: Mapped[str | None] = mapped_column(String, nullable=True)
-    key_ids: Mapped[str | None] = mapped_column(String, nullable=True)
-    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
-    outcome: Mapped[str] = mapped_column(String, nullable=False)
-    duplicate_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
 
 
 class DirectoryAdminEdit(Base):
