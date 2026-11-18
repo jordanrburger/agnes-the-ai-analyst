@@ -268,6 +268,32 @@ def test_save_rating_keeps_history_and_replaces_chunks(pg_engine_at_head):
     assert repo.get("analyst", "t1")["decision"] == "restrict"
 
 
+def test_a_stale_save_is_refused_and_keeps_the_newer_rating(pg_engine_at_head):
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    _rate(repo, "t2", "normal")
+    stale = repo.get("analyst", "t2")["rated_at"]
+    _rate(repo, "t2", "restrict")
+    saved = repo.save_rating(
+        "analyst",
+        "t2",
+        user_id="owner",
+        provider="builtin",
+        status="ok",
+        error=None,
+        categories={},
+        extras={},
+        versions={},
+        checked=[],
+        checked_chars=0,
+        decision="normal",
+        last_event_at=None,
+        chunks=[],
+        was_rated_at=stale,
+    )
+    assert saved is False
+    assert repo.get("analyst", "t2")["decision"] == "restrict"
+
+
 def test_record_error_sets_the_mark_at_the_limit(pg_engine_at_head):
     repo = SessionClassificationPgRepository(pg_engine_at_head)
     counts = [

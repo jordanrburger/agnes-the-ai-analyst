@@ -288,3 +288,47 @@ def test_held_decision_is_finalized_only_after_the_session_ends(job):
     row = job.row("s10")
     assert (row["decision"], row["content_seen_at"] is not None) == ("normal", True)
     assert len(job.provider.calls) == 2
+
+
+def _uploaded(engine, thread_id, *, started_at, ended_at):
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "insert into usage_session_summary (session_file, session_id, user_id, processor_version, "
+                "started_at, ended_at, uploaded_at) values (:f, :t, 'owner', 1, :s, :e, :e)"
+            ),
+            {"f": f"owner/{thread_id}.jsonl", "t": thread_id, "s": started_at, "e": ended_at},
+        )
+
+
+@pytest.fixture
+def uploaded_events(monkeypatch):
+    from app.worker import kinds_session_sensitivity
+    from src.session_sensitivity.events import SessionEvent
+
+    real = kinds_session_sensitivity.session_events
+
+    def fake(thread_id, user_id):
+        if not thread_id.startswith("f"):
+            return real(thread_id, user_id)
+        return [SessionEvent(f"f:{thread_id}:0", "user", "uploaded text", ENDED, "x")], []
+
+    monkeypatch.setattr(kinds_session_sensitivity, "session_events", fake)
+
+
+def test_uploaded_session_without_a_start_time_is_rated(job, uploaded_events):
+    _uploaded(job.engine, "f1", started_at=None, ended_at=NOW - timedelta(hours=1))
+    assert job.run()["rated"] == 1
+    assert job.row("f1")["status"] == "ok"
+
+
+def test_backfill_takes_sessions_that_end_in_the_window(job, uploaded_events):
+    _enabled_since(job.engine, NOW - timedelta(minutes=10))
+    _uploaded(job.engine, "f2", started_at=ENDED - timedelta(days=3), ended_at=ENDED)
+    _append(job.engine, "s13", ["early"], ENDED - timedelta(days=3))
+    _append(job.engine, "s13", ["late"], ENDED, first=1)
+    _received(job.engine, "s13", ENDED)
+    assert job.run()["rated"] == 0
+    window = {"from": (ENDED - timedelta(hours=1)).isoformat(), "to": (ENDED + timedelta(hours=1)).isoformat()}
+    assert job.run(window)["rated"] == 2
+    assert {job.row("f2")["status"], job.row("s13")["status"]} == {"ok"}
