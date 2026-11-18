@@ -54,6 +54,11 @@ const KINDS: Record<string, KindStyle> = {
     tone: 'neutral',
   },
   service_problem: { label: 'Service problem', glyph: 'connection', tone: 'neutral' },
+  telemetry_identities_unowned: {
+    label: 'Telemetry identities',
+    glyph: 'connection',
+    tone: 'neutral',
+  },
   issue_support_reply: { label: 'Your report', glyph: 'flag', tone: 'neutral' },
   issue_participant: { label: 'Participant', glyph: 'flag', tone: 'neutral' },
   issue_awaiting_reply: { label: 'Waiting for your reply', glyph: 'flag', tone: 'neutral' },

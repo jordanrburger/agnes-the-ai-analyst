@@ -7781,12 +7781,22 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "watcher check."
             ),
         },
+        "recipients_max_per_run": {
+            "kind": "int",
+            "default": 100,
+            "hint": (
+                "The most people one workflow step may contact in a run when it takes their addresses from a "
+                "query (agnes.recipients). A step's own max is cut to this; a longer list fails the run before "
+                "anyone is contacted. 1 to 500; default 100. Read on every run."
+            ),
+        },
         "approver_budget_usd": {
             "kind": "float",
             "default": 0.05,
             "hint": (
-                "The most one approver-agent check of a workflow action may cost, in US dollars. An action whose "
-                "text would cost more to check is denied without asking the approver. Default 0.05. Read on every check."
+                "The most one model's answer to an approver-agent check of a workflow action may cost, in US dollars. "
+                "An action whose text would cost more to check is denied without asking the approver. Default 0.05. "
+                "Read on every check."
             ),
         },
     },
@@ -7860,7 +7870,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "How many days to keep the detail of finished workflow runs before the daily "
                 "retention-prune sweep deletes them. Empty: runs of instance workflows are kept "
                 "30 days and people's workflows forever. A number applies to every workflow; "
-                "0 = keep forever. Open runs and each workflow's newest 50 runs stay, and every "
+                "0 = keep forever, and a number below 7 counts as 7. Open runs, each workflow's newest 50 runs and "
+                "its newest successful run stay, and every "
                 "run leaves a workflow.run.finish audit record, kept for the audit log's own retention. Read fresh by the sweep."
             ),
         },
@@ -9431,6 +9442,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "and API runs and notification feeds."
             ),
         },
+        "use_report": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Memory use report: per approved item, the conversations it was loaded into, searched for and "
+                "cited in, its context cost, and conversations it may have missed."
+            ),
+        },
     },
     "wallet": {
         "enabled": {
@@ -9843,6 +9862,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Exact counts, sums, averages and medians over what each caller can read, through REST, the CLI and the "
                 "graph_aggregate tool. OFF: all three answer as if they don't exist. Refused while "
                 "sharepoint.read_model is document."
+            ),
+        },
+        "typed_values": {
+            "kind": "bool",
+            "default": _flag_default("graph", "typed_values", False),
+            "hint": (
+                "Parse declared number, date and list attributes when facts are stored, and let graph search and "
+                "exact answers filter on dates (before/after) and list items (contains). OFF: values stay text only, "
+                "exact answers refuse those filters and search reads them as plain values."
             ),
         },
         "document_status": {
@@ -10532,6 +10560,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Postgres-backed instance."
             ),
         },
+        "data_request_source_hints": {
+            "kind": "bool",
+            "default": _flag_default("features", "data_request_source_hints", False),
+            "hint": (
+                "Data Requests keep where the person said the data lives (system, table, report) with their "
+                "words, show it to admins, and can be marked in progress. OFF ignores and hides the hints and "
+                "refuses in progress. Needs Can't-Answer Reports on and a Postgres-backed instance."
+            ),
+        },
         "access_policy_remote_surfaces": {
             "kind": "bool",
             "default": _flag_default("features", "access_policy_remote_surfaces", False),
@@ -11033,9 +11070,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Agentic workflows: processes written in a declarative language, stored as a workflow "
                 "Artifact and validated before they can run, with /api/workflows*, `agnes workflow` and "
-                "the workflow_* MCP tools. Needs Artifacts and the Postgres app-state backend. OFF by "
-                "default. Off: every workflow surface answers 404, unless agent_workflows_engine is on. "
-                "Read on every request."
+                "the workflow_* MCP tools. Covers email, Jira, data and web reads, rework loops, other "
+                "people's agents and phone calls; each still needs its own configuration. Needs Artifacts "
+                "and the Postgres app-state backend. OFF by default. Off: every workflow surface answers "
+                "404, unless agent_workflows_engine is on. Read on every request."
             ),
         },
         "agent_workflows_engine": {
@@ -11046,72 +11084,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "triggers run while agent_workflows is off. Non-admins get 404 on every workflow "
                 "surface; admins see only instance workflows and cannot create one. OFF by default. "
                 "Read on every request."
-            ),
-        },
-        "workflow_rework_loops": {
-            "kind": "bool",
-            "default": _flag_default("features", "workflow_rework_loops", False),
-            "hint": (
-                "Workflow rework loops: a rework block returns a workflow to its start when an approval "
-                "inside it is rejected, with the reason, up to a declared number of repeats, and an approver "
-                "agent may hand an approval to a person. Needs Agentic workflows. OFF by default. Off: "
-                "definitions that use them are refused. Read on every request."
-            ),
-        },
-        "workflow_email_send": {
-            "kind": "bool",
-            "default": _flag_default("features", "workflow_email_send", False),
-            "hint": (
-                "Workflow email: a workflow sends an email from the instance's mail relay in a named "
-                "person's name after that person approves the exact text, and reads direct replies "
-                "from the instance's technical reply mailbox. Needs agentic workflows and a "
-                "configured mail relay. OFF by default. Off: the email actions do not exist."
-            ),
-        },
-        "workflow_shared_agents": {
-            "kind": "bool",
-            "default": _flag_default("features", "workflow_shared_agents", False),
-            "hint": (
-                "Other people's agents in workflows: a person can lend an agent to run or approve named steps "
-                "of one workflow; activation copies it into an agent of the workflow's owner. Needs "
-                "agent_workflows. OFF by default. Off: such workflows are not ready and their steps and "
-                "approvals stop. Read on every call."
-            ),
-        },
-        "workflow_data_reads": {
-            "kind": "bool",
-            "default": _flag_default("features", "workflow_data_reads", False),
-            "hint": (
-                "Data for workflow agents: the agnes.query and agnes.search_collection actions, whose "
-                "results reach an agent step as input. Needs agentic workflows. OFF by default. Off: "
-                "workflows cannot use them. Read on every call."
-            ),
-        },
-        "workflow_web_reads": {
-            "kind": "bool",
-            "default": _flag_default("features", "workflow_web_reads", False),
-            "hint": (
-                "Web pages for workflow agents: the web.fetch action reads public https pages from domains a "
-                "workflow binds with web_domain bindings, and hands their text to an agent step as input. "
-                "Needs agentic workflows. OFF by default. Off: workflows cannot use it. Read on every call."
-            ),
-        },
-        "workflow_jira_actions": {
-            "kind": "bool",
-            "default": _flag_default("features", "workflow_jira_actions", False),
-            "hint": (
-                "Workflow Jira action: `jira.create_issue` creates an issue in a Jira project through the "
-                "Atlassian connection, with site, project and issue type fixed by a `jira_project` binding. "
-                "Needs agent_workflows. OFF by default. Off: the action does not exist. Read on every call."
-            ),
-        },
-        "workflow_phone_calls": {
-            "kind": "bool",
-            "default": _flag_default("features", "workflow_phone_calls", False),
-            "hint": (
-                "Workflow phone calls: `phone.call` lets an agent ring a number and ask fixed questions "
-                "after a person approves the exact call. Needs agent_workflows and voice calls. OFF by default. Off: the action does not exist and no new call "
-                "is placed; calls already placed finish. Read on every call."
             ),
         },
         "desktop_app_download": {
@@ -11573,6 +11545,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Share artifacts from chat: in a person's own live chat, sharing with people and groups happens at "
                 "once, with an Undo. OFF by default. Takes effect on the next approval card."
+            ),
+        },
+        "settings_follow_approval_level": {
+            "kind": "bool",
+            "default": _flag_default("features", "settings_follow_approval_level", False),
+            "hint": (
+                "Settings and schedule changes an agent makes from a person's chat follow that person's approval "
+                "level; a few always ask. OFF by default. Takes effect on the next request."
             ),
         },
         "approval_levels": {
@@ -14787,6 +14767,34 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
     ),
     ("instance", "client_navigation"): (
         "it is ignored; every instance uses client-side navigation. Send null to remove a leftover value."
+    ),
+    ("features", "workflow_data_reads"): (
+        "it is ignored; reading Agnes data in a workflow is part of agentic workflows and on wherever features.agent_workflows is on. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "workflow_email_send"): (
+        "it is ignored; sending email from a workflow is part of agentic workflows and on wherever features.agent_workflows is on. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "workflow_jira_actions"): (
+        "it is ignored; the Jira action in a workflow is part of agentic workflows and on wherever features.agent_workflows is on. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "workflow_rework_loops"): (
+        "it is ignored; a rework loop in a workflow is part of agentic workflows and on wherever features.agent_workflows is on. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "workflow_shared_agents"): (
+        "it is ignored; lending an agent to a workflow is part of agentic workflows and on wherever features.agent_workflows is on. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "workflow_web_reads"): (
+        "it is ignored; reading web pages in a workflow is part of agentic workflows and on wherever features.agent_workflows is on. "
+        "Send null to remove a leftover value."
+    ),
+    ("features", "workflow_phone_calls"): (
+        "it is ignored; a phone call from a workflow is part of agentic workflows and on wherever features.agent_workflows is on. "
+        "Send null to remove a leftover value."
     ),
 }
 
