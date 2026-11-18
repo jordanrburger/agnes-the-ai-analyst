@@ -921,7 +921,7 @@ The one line a waiting Improvement Proposal shows on the Review list: the next s
 _Avoid_: Next step column, Check column (as two columns for one status)
 
 **Memory Curator**:
-Someone who reviews, approves and rejects improvement proposals and retires items for a memory domain without being an admin, through a `memory_domain_curation` grant on that domain. A curator approves only proposals whose every domain they curate; on a proposal that also names a domain they do not curate, they may **co-sign** it for their own domain ("Looks right for Sales", shown as "Sales: approved by Tomás"), a note for the admin who decides it. Curating a domain is not holding its decision rights.
+Someone who reviews, approves and rejects improvement proposals and retires items for a memory domain without being an admin, through a `memory_domain_curation` grant on that domain. A curator approves only proposals whose every domain they curate; on a proposal that also names a domain they do not curate, they may **co-sign** it for their own domain ("Looks right for Sales", shown as "Sales: approved by Tomás"), a note for the admin who decides it. While business-owner routing is on, a curator may pass a question or a proposal they may decide to the domain's Decision Owners, with a reason, instead of deciding it. Curating a domain is not holding its decision rights.
 _Avoid_: Moderator, knowledge admin
 
 **Memory Domain**:
@@ -957,7 +957,7 @@ A request, gathered from Can't-Answer Reports, for data that is not in Agnes at 
 _Avoid_: Source Gap (the data is there), data ticket
 
 **Open Knowledge Question**:
-Something people needed the organisation to have decided or written down, and it had not, gathered from every conversation that ran into it, whatever its wording. Its wordings are the different ways people asked it: they are grouped when their conversations share a Conversation Topic and their words overlap, or when an admin merges them, and an admin can split a wording out. An admin answers the question, and the answer goes to review as an improvement proposal like any taught fact, dismisses it, or requests a decision; whichever happens closes every wording. An answered or dismissed question comes back when a conversation the decision did not consider asks it again, so answered is a state, not an end.
+Something people needed the organisation to have decided or written down, and it had not, gathered from every conversation that ran into it, whatever its wording. Its wordings are the different ways people asked it: they are grouped when their conversations share a Conversation Topic and their words overlap, or when an admin merges them, and an admin can split a wording out. An admin answers the question, and the answer goes to review as an improvement proposal like any taught fact, dismisses it, or requests a decision; whichever happens closes every wording. While business-owner routing is on, a Memory Curator of its domain who was asked it may also request a decision from the domain's Decision Owners, with a reason. An answered or dismissed question comes back when a conversation the decision did not consider asks it again, so answered is a state, not an end.
 _Avoid_: Knowledge gap (reads as a gap in a written-down source), open question (alone), missing knowledge, variant (for a wording)
 
 **Memory Check**:

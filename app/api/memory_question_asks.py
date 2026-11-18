@@ -207,5 +207,10 @@ def pass_my_question_ask_to_owners(
         row, request = question_inbox.pass_on(ask_id, user=user, reason=body.reason)
     except OpenQuestionError as exc:
         raise _error(exc) from exc
-    _audit(user, "memory.question_ask_passed_to_owners", ask_id, {"decision_request_id": request["id"]})
+    _audit(
+        user,
+        "memory.question_ask_passed_to_owners",
+        ask_id,
+        {"decision_request_id": request["id"], "domain_id": request["domain_id"], "reason": request["context"]},
+    )
     return QuestionAskPassedOut(**_out(row).model_dump(), decision_request_id=str(request["id"]))

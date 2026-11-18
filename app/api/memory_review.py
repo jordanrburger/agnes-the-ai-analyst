@@ -2785,7 +2785,10 @@ def pass_memory_proposal_to_owners(
         user_id=reviewer.id,
         action="memory.proposal_passed_to_owners",
         resource=f"improvement_proposal:{proposal_id}",
-        params={"domain_ids": sorted((row.get("payload") or {}).get("domain_ids") or [])},
+        params={
+            "domain_ids": sorted((row.get("payload") or {}).get("domain_ids") or []),
+            "reason": ((row.get("payload") or {}).get(PASSED_TO_OWNERS_KEY) or {}).get("reason"),
+        },
         result="success",
     )
     return _proposal(
