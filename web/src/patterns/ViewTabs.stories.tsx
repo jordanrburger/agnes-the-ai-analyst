@@ -88,6 +88,16 @@ export const IconOnlyPlaces: Story = {
   args: { views: [...VIEWS, ...SAVED], places: PLACES, compact: true },
 }
 
+export const IconOnlyPlacesWithOneOpen: Story = {
+  args: {
+    views: [...VIEWS, ...SAVED],
+    places: PLACES,
+    compact: true,
+    activeId: null,
+    activePlaceId: 'trash',
+  },
+}
+
 export const ManyViewsOverflow: Story = {
   args: {
     views: [

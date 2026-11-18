@@ -7,7 +7,7 @@ import {
 } from '@tanstack/react-router'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { ViewTabs, type ViewPlace, type ViewTab, type ViewTabsProps } from './ViewTabs'
 
 const VIEWS: ViewTab[] = [
@@ -56,6 +56,21 @@ describe('ViewTabs', () => {
     const trash = screen.getByRole('link', { name: /Trash/ })
     expect(trash).toHaveAttribute('aria-current', 'page')
     expect(within(trash).getByTestId('trash-icon')).toBeInTheDocument()
+  })
+
+  it('names the open place in the new look even when the other places are icons', async () => {
+    document.documentElement.dataset.look = 'next'
+    onTestFinished(() => {
+      delete document.documentElement.dataset.look
+    })
+    await mount({
+      places: [...PLACES, { id: 'systems', label: 'Systems', icon: <svg />, href: '/systems' }],
+      compact: true,
+      activeId: null,
+      activePlaceId: 'trash',
+    })
+    expect(screen.getByRole('link', { name: 'Trash' })).toHaveTextContent('Trash')
+    expect(screen.getByRole('link', { name: 'Systems' })).toHaveTextContent('')
   })
 
   it('navigates through the router on a plain click', async () => {
