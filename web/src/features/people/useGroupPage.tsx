@@ -15,7 +15,7 @@ import {
   type PeopleGroupMember,
 } from './model'
 import { PersonFace } from './PeopleTable'
-import { chartGroupHref } from './peopleView'
+import { NOT_IN_DIRECTORY, chartGroupHref } from './peopleView'
 
 export function useGroupPage({
   id,
@@ -102,7 +102,7 @@ export function useGroupPage({
           id: 'unit',
           header: 'Unit',
           cell: (row: PeopleGroupMember) =>
-            unitLabel(row.unit_path) || row.unit || 'Not in the directory',
+            row.in_directory ? unitLabel(row.unit_path) || row.unit || '' : NOT_IN_DIRECTORY,
           col: { width: '240px' },
           compact: 'hide' as const,
         },
