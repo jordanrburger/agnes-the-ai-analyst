@@ -21,8 +21,8 @@ ANSWER_CHARS = 16_000
 STATEMENT_CHARS = 1_200
 SUMMARY_CHARS = 2_000
 MAX_ITEMS_PER_CALL = 12
-MAX_OUTPUT_TOKENS = 800
-CHARS_PER_TOKEN = 4
+MAX_OUTPUT_TOKENS = 1_000
+FRAMING_TOKENS = 1_000
 MAX_USD_LIMIT = 50.0
 
 SYSTEM = (
@@ -117,11 +117,38 @@ def plan(evidence: Evidence, answers: Mapping[str, str]) -> list[Task]:
     return tasks
 
 
-def call_estimate_usd(model: str, task: Task) -> float:
+class BudgetSpent(Exception):
+    pass
+
+
+def attempt_ceiling_usd(model: str | None, task: Task) -> float:
     from src.llm_pricing import call_cost_usd
 
-    input_tokens = -(-(len(SYSTEM) + len(task.prompt()) + len(json.dumps(SCHEMA))) // CHARS_PER_TOKEN)
-    return call_cost_usd(model=model or None, input_tokens=input_tokens, output_tokens=MAX_OUTPUT_TOKENS)
+    sent = f"{SYSTEM}{task.prompt()}{json.dumps(SCHEMA)}".encode()
+    return call_cost_usd(model=model or None, input_tokens=len(sent) + FRAMING_TOKENS, output_tokens=MAX_OUTPUT_TOKENS)
+
+
+class Budget:
+    def __init__(self, max_usd: float) -> None:
+        self.max_usd = max_usd
+        self.reserved = 0.0
+
+    def reserve(self, usd: float) -> None:
+        if self.reserved + usd > self.max_usd:
+            raise BudgetSpent
+        self.reserved += usd
+
+
+class Reservation:
+    def __init__(self, budget: Budget, model: str, task: Task) -> None:
+        self.budget = budget
+        self.model = model
+        self.task = task
+        self.attempts = 0
+
+    def __call__(self) -> None:
+        self.budget.reserve(attempt_ceiling_usd(self.model if self.attempts == 0 else None, self.task))
+        self.attempts += 1
 
 
 def _empty_item(item: Mapping) -> dict[str, Any]:
@@ -143,27 +170,30 @@ def judge(
     *,
     model: str,
     max_usd: float,
-    call: Callable[[Task], Mapping[str, Any]],
+    call: Callable[[Task, Reservation], Mapping[str, Any]],
 ) -> dict[str, Any]:
     counts = {str(item["id"]): _empty_item(item) for item in items}
-    spent = 0.0
+    budget = Budget(max_usd)
     made = failed = 0
     stopped = None
     for task in tasks:
-        estimate = call_estimate_usd(model, task)
-        if spent + estimate > max_usd:
+        reservation = Reservation(budget, model, task)
+        try:
+            payload = call(task, reservation)
+        except BudgetSpent:
+            made += reservation.attempts > 0
+            for item_id in task.roles:
+                counts[item_id]["unanswered"] += reservation.attempts > 0
             stopped = "max_usd"
             break
-        spent += estimate
-        made += 1
-        try:
-            payload = call(task)
         except Exception:
+            made += reservation.attempts > 0
             logger.warning("memory use judge: the call for one conversation failed", exc_info=True)
             failed += 1
             for item_id in task.roles:
                 counts[item_id]["unanswered"] += 1
             continue
+        made += 1
         answered = {str(j.get("item_id")): j for j in payload.get("judgements") or [] if isinstance(j, Mapping)}
         for item_id, role in task.roles.items():
             row = counts[item_id]
@@ -187,7 +217,7 @@ def judge(
         "calls_made": made,
         "calls_failed": failed,
         "max_usd": max_usd,
-        "spent_usd_ceiling": round(spent, 6),
+        "spent_usd_ceiling": round(budget.reserved, 6),
         "stopped": stopped,
         "items": per_item,
     }
@@ -196,7 +226,14 @@ def judge(
 def _extractor() -> Any:
     from app.worker.kinds_session_facets import session_analysis_extractor
 
-    return session_analysis_extractor(None, PURPOSE)
+    return session_analysis_extractor(configured_model() or None, PURPOSE)
+
+
+def configured_model() -> str:
+    from app.instance_config import get_value
+
+    value = get_value("session_analysis", "model", default="")
+    return value.strip() if isinstance(value, str) else ""
 
 
 def _model(extractor: Any) -> str:
@@ -226,7 +263,7 @@ def estimate(days: int, now: datetime, max_usd: float, *, extractor: Any = None)
     evidence = gather(days, now, transcripts=True)
     tasks = plan(evidence, _answers(evidence))
     model = _model(extractor) if extractor is not None else _resolved_model()
-    total = sum(call_estimate_usd(model, task) for task in tasks)
+    total = sum(attempt_ceiling_usd(model, task) for task in tasks)
     return {
         "days": days,
         "model": model,
@@ -250,7 +287,7 @@ def run(days: int, now: datetime, max_usd: float, *, extractor: Any = None) -> d
     built = extractor if extractor is not None else _extractor()
     model = _model(built)
 
-    def call(task: Task) -> Mapping[str, Any]:
+    def call(task: Task, reservation: Reservation) -> Mapping[str, Any]:
         with llm_context(workload=WORKLOAD, purpose=PURPOSE, subject_id=task.thread_id):
             return built.extract_json(
                 prompt=task.prompt(),
@@ -258,6 +295,8 @@ def run(days: int, now: datetime, max_usd: float, *, extractor: Any = None) -> d
                 json_schema=SCHEMA,
                 schema_name=PURPOSE,
                 system=SYSTEM,
+                max_attempts=1,
+                before_attempt=reservation,
             )
 
     result = judge(tasks, evidence.items, model=model, max_usd=max_usd, call=call)

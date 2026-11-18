@@ -643,7 +643,10 @@ class UseJudgeEstimateOut(BaseModel):
     conversations: int
     calls: int
     pairs: int = Field(description="Item and conversation pairs the run would judge.")
-    estimated_usd_ceiling: float = Field(description="Every call priced at its full output allowance.")
+    estimated_usd_ceiling: float = Field(
+        description="Every call's first attempt priced at its upper bound: one token per byte sent plus framing, "
+        "and the full output allowance."
+    )
     max_usd: float
     fits_cap: bool
 
@@ -690,7 +693,7 @@ def start_memory_use_judge(
 ) -> UseJudgeStartedOut:
     """Price, and with `confirm` start, the memory use judge: one paid run that asks the session analysis model, per chat conversation of the last `days` days, whether each approved item that was loaded but not cited, or that the use report counts as a candidate miss, applied to the task and was used in the final answer.
 
-    Without `confirm` it only counts the calls and prices them at their full output allowance; no model is called. With `confirm: true` it queues one background run and answers 202 with the job id. The run sends the facet task summary, the final answer (capped) and the item statements, never a full transcript or a private conversation, stops before any call that would take it past `max_usd`, records its calls in the LLM ledger under purpose `memory_use_judge`, writes nothing to memory and keeps only per-item counts. Super admin only, Postgres only (typed 501 otherwise), `404` while the `memory_use_judge` switch is off, `409 nothing_to_judge` when no conversation qualifies.
+    Without `confirm` it only counts the calls and prices each first attempt at its upper bound; no model is called. With `confirm: true` it queues one background run and answers 202 with the job id. The run sends the facet task summary, the final answer (capped) and the item statements, never a full transcript or a private conversation, makes one attempt per model and stops before any attempt, a cascade escalation or fallback included, whose upper-bound cost would take it past `max_usd`, records its calls in the LLM ledger under purpose `memory_use_judge`, writes nothing to memory and keeps only per-item counts. Super admin only, Postgres only (typed 501 otherwise), `404` while the `memory_use_judge` switch is off, `409 nothing_to_judge` when no conversation qualifies.
     """
     from app.worker.registry import job_max_attempts
     from src.corporate_memory import use_judge

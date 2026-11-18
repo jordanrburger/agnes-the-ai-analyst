@@ -11649,10 +11649,10 @@ conversation in the window, whether each item that was loaded but not cited,
 or that the report counts as a candidate miss, applied to the task and was
 used in the final answer. Without `confirm` it answers `estimate`
 (`model`, `conversations`, `calls`, `pairs`, `estimated_usd_ceiling` with
-every call priced at its full output allowance, `max_usd`, `fits_cap`) and
+every first attempt priced at its upper bound, `max_usd`, `fits_cap`) and
 calls nothing. With it, it queues one job and answers 202 with `job_id`;
 `409 nothing_to_judge` when no conversation qualifies. The run stops before
-any call that would pass `max_usd`, records its calls in the LLM ledger under
+any model attempt, escalations included, whose upper-bound cost would pass `max_usd`, records its calls in the LLM ledger under
 purpose `memory_use_judge`, sends only the facet task summary, the final
 answer (capped) and the item statements, and writes nothing to memory.
 `GET /api/memory/use-report/judge/{job_id}` returns the run's state and, once

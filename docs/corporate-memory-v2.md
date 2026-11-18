@@ -1865,14 +1865,19 @@ cannot confirm a candidate miss. With the `memory_use_judge` switch on
 (`POST /api/memory/use-report/judge`). The `memory-use-judge` job (`src/corporate_memory/use_judge.py`)
 takes the same evidence as the report, and for every chat conversation with an item that was
 loaded but not cited, or a candidate miss, makes one call (up to 12 items each) on the session
-analysis model, resolved through the normal routed extractor under purpose `memory_use_judge`, so an
-instance's own model and routes apply. Each call carries the facet task summary, the conversation's
+analysis model (`session_analysis.model`, as facet extraction uses it), resolved through the normal
+routed extractor under purpose `memory_use_judge`, so an instance's own model and routes apply. Each call carries the facet task summary, the conversation's
 last assistant answer without its `sources` block, capped at 16,000 characters, and the item
 titles and statements; never a full transcript, and never a private conversation, which the
 conversation set already leaves out. For each item the model answers `applies` and `used`.
 
-Before each call the run prices it at its full output allowance with `src/llm_pricing.py` and stops
-before the call that would pass `max_usd`, so the cap is a ceiling the real spend stays under; the
+Each call makes one attempt per model: no truncation or rate-limit retries. Before every model
+attempt, including a cascade escalation or a provider fallback, the run reserves that attempt's
+ceiling with `src/llm_pricing.py`: input counted as one token per UTF-8 byte of everything sent plus
+1,000 tokens of framing, which no tokenizer exceeds, and the full output allowance; the first attempt
+is priced on the resolved model, any further one at the most expensive tier. An attempt whose
+reservation would pass `max_usd` is not made and the run stops, so the reserved total is a ceiling
+the real spend stays under. The dry run's `estimated_usd_ceiling` covers first attempts only. The
 calls land in `llm_calls` under purpose `memory_use_judge` for the real figure. The run writes
 nothing to memory. Its job result keeps per-item counts only (`agnes admin memory use-judge-result
 JOB_ID`, `GET /api/memory/use-report/judge/{job_id}`): loaded and judged, applied, used; candidates

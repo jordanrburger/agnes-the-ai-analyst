@@ -139,7 +139,9 @@ class _Judge:
     def __init__(self):
         self.prompts = []
 
-    def extract_json(self, *, prompt, max_tokens, json_schema, schema_name, system):
+    def extract_json(self, *, prompt, max_tokens, json_schema, schema_name, system, max_attempts, before_attempt):
+        assert max_attempts == 1
+        before_attempt()
         self.prompts.append(prompt)
         return {"judgements": [{"item_id": "m_vat", "applies": True, "used": False}]}
 
@@ -160,3 +162,19 @@ def test_use_judge_prices_without_calling_and_stops_at_its_cap(engine):
     assert all("```sources" not in prompt for prompt in judge.prompts)
     capped = use_judge.run(30, NOW, 0.000001, extractor=_Judge())
     assert (capped["calls_made"], capped["stopped"]) == (0, "max_usd")
+
+
+def test_use_judge_reserves_every_model_attempt_including_an_escalation():
+    from src.corporate_memory import use_judge
+
+    task = use_judge.Task("t1", "summary", "answer", ({"id": "m_vat", "title": "VAT", "statement": "net"},), {"m_vat": "loaded"})
+    primary = use_judge.attempt_ceiling_usd("claude-haiku-5-5", task)
+
+    def escalating(task, reservation):
+        reservation()
+        reservation()
+        return {"judgements": []}
+
+    body = use_judge.judge([task, task], [{"id": "m_vat", "title": "VAT"}], model="claude-haiku-5-5", max_usd=primary * 1.5, call=escalating)
+    assert (body["calls_made"], body["stopped"], body["items"][0]["unanswered"]) == (1, "max_usd", 1)
+    assert body["spent_usd_ceiling"] <= primary * 1.5
