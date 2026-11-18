@@ -48,14 +48,11 @@ class TestListUsers:
         assert data[0]["email"] == "alice@x.com"
 
     def test_list_users_lists_more_than_the_server_default_of_1000(self, seeded_app, monkeypatch):
-        from src.db import get_system_db
+        from src.repositories import users_repo
 
-        conn = get_system_db()
-        conn.execute(
-            "INSERT INTO users (id, email, name, created_at, updated_at) "
-            "SELECT 'bulk' || i, 'bulk' || i || '@x.com', 'Bulk', now(), now() FROM range(1001) t(i)"
-        )
-        conn.close()
+        repo = users_repo()
+        for i in range(1001):
+            repo.create(id=f"bulk{i}", email=f"bulk{i}@x.com", name="Bulk")
         client = seeded_app["client"]
         client.headers["Authorization"] = f"Bearer {seeded_app['admin_token']}"
 
