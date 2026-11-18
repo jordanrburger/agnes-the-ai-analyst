@@ -73,6 +73,7 @@ _last_warning = 0.0
 _installed: tuple[Any, Any, Any, Any] | None = None
 _controller: asyncio.Task[None] | None = None
 _controller_lock = threading.Lock()
+_flush_lock = threading.Lock()
 _generation = 0
 
 
@@ -341,6 +342,11 @@ def _forget_closed(taken_at: float, routes: dict, workers: dict) -> None:
 
 
 def flush() -> bool:
+    with _flush_lock:
+        return _flush_serialised()
+
+
+def _flush_serialised() -> bool:
     global _unsupported
     from src import repositories
 

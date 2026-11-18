@@ -1707,8 +1707,9 @@ A request is booked in the minute it ends, so a long request's CPU can land in
 a later minute than the process CPU it belongs to; compare over several
 minutes. A request that is still running when the switch changes stops being
 timed and is not booked at all, so no CPU from a switched-off interval is
-counted. Writes and prunes run with a 5-second statement and pool-wait bound,
-so a stalled database cannot hold them indefinitely. A WebSocket is not measured; a streamed response counts until its
+counted. Writes and prunes run with a 5-second bound on each SQL statement and on the
+wait for a free connection; opening a new connection is bounded only by the
+driver's own timeouts. One write runs at a time per process. A WebSocket is not measured; a streamed response counts until its
 last byte.
 
 ## OpenTelemetry export — opt-in, one span per LLM completion
