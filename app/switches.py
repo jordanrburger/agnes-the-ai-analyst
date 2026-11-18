@@ -2593,6 +2593,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="memory_use_report",
+        purpose="rollout",
+        issue=3258,
+        introduced="2026-11-18",
+        config_keys=("corporate_memory_v2", "use_report"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Memory use report: `GET /api/memory/use-report` and `agnes admin memory use-report` count, per "
+            "approved memory item, the conversations it was loaded into, searched for and cited in, the context it "
+            "cost, and conversations where it may have applied but was neither loaded nor cited (candidates, not "
+            "confirmed). Admin only; the cited, searched and candidate counts need transcript access. Needs "
+            "`corporate_memory_v2` on. Off: the route answers 404. Postgres only. Read on every request."
+        ),
+    ),
+    Switch(
         name="semantic_annotations",
         purpose="rollout",
         introduced="2026-10-09",

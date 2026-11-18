@@ -6483,7 +6483,10 @@ below), and never from `instance.yaml`. All five are read per call, so a
 change needs no restart. The scheduler re-derives its rows every minute, so
 the `support-sync` retry row appears, changes cadence or goes away within about
 a minute of the change (it is dropped only after two consecutive checks find it
-unconfigured, so a brief vault or database error does not unregister it).
+unconfigured, so a brief vault or database error does not unregister it). A
+send that fails transiently also queues one extra `support-sync` run for when
+its backoff ends, or for the answer's `Retry-After` if that is later, unless
+that is a whole retry interval away or more.
 
 ### Issue connector API
 
@@ -11327,6 +11330,7 @@ answered meanwhile.
 - /api/memory/items/{item_id}
 - /api/memory/items/{item_id}/retire
 - /api/memory/items/{item_id}/usage
+- /api/memory/use-report
 - /api/memory/open-questions
 - /api/memory/open-questions/merge
 - /api/memory/open-questions/{question_id}
@@ -11614,6 +11618,28 @@ conversations are left out of every comparison rather than counted as
 unattributed. Probe conversations are never counted. A share is `null` when
 there is nothing to divide. Both are Postgres-only: the typed `501` on the
 DuckDB app-state backend.
+
+`GET /api/memory/use-report` (`days`, 1-90, default 30) says whether approved
+memory items are used when they apply, admin only, over the window's
+conversations that session analysis analysed. `404 not_found` while the
+`memory_use_report` switch is off. `items` lists every active organisation
+item, most loaded first, with `loaded` (conversations it was delivered into),
+`retrieved` (returned by a search or cited), `searched` and `cited` (chat
+only: cited means a memory claim in an answer's sources, searched means
+retrieved and never cited), `retrieved_unsplit` (analyst, where the two are
+not separable), `loaded_and_cited`, `loaded_not_cited`, `cited_without_load`,
+`token_estimate` and `context_tokens` (`token_estimate` × `loaded`),
+`success_rate_when_loaded` and `success_rate_when_cited` (`null` under 10
+conversations), and `candidate_misses` (`same_topic`, `entity_terms`,
+`either`): conversations whose user the item could reach, where it was
+neither loaded nor cited, in a Conversation Topic where it was cited
+elsewhere or whose task summary names one of its entities or title terms.
+Candidates are not confirmed. `totals` adds the conversation counts,
+`loaded_never_cited_share`, `context_tokens_loaded` and `budget_tokens` (the
+organisation share of the memory rules budget). `corpora` lists `chat` and
+`analyst` with `kind_separable`. Counts and item titles only. Without
+transcript access `transcript_derived` is false and the searched, cited and
+candidate fields are `null`. Postgres-only.
 
 `GET /api/memory/proposals` (`status`, `limit`, `action` — one of `create`,
 `update`, `retire` or `resolve_conflict`), `GET /api/memory/proposals/{proposal_id}`

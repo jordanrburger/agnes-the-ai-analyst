@@ -16911,6 +16911,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/memory/use-report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["memory_use_report_api_memory_use_report_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/metric-approvals/{metric_id}": {
         parameters: {
             query?: never;
@@ -48804,6 +48820,56 @@ export interface components {
             description: string;
             prompt: string;
             title: string;
+        };
+        UseReportCandidatesOut: {
+            either: number;
+            entity_terms: number;
+            same_topic: number;
+        };
+        UseReportCorpusOut: {
+            conversations_reached: number;
+            conversations_with_facets: number;
+            kind_separable: boolean;
+            source: string;
+        };
+        UseReportItemOut: {
+            candidate_misses: components["schemas"]["UseReportCandidatesOut"] | null;
+            cited: number | null;
+            cited_without_load: number | null;
+            context_tokens: number;
+            item_id: string;
+            loaded: number;
+            loaded_and_cited: number | null;
+            loaded_not_cited: number | null;
+            retrieved: number;
+            retrieved_unsplit: number;
+            revision: number;
+            searched: number | null;
+            success_rate_when_cited: number | null;
+            success_rate_when_loaded: number | null;
+            title: string;
+            token_estimate: number;
+        };
+        UseReportOut: {
+            corpora: components["schemas"]["UseReportCorpusOut"][];
+            days: number;
+            generated_at: string;
+            items: components["schemas"]["UseReportItemOut"][];
+            totals: components["schemas"]["UseReportTotalsOut"];
+            transcript_derived: boolean;
+        };
+        UseReportTotalsOut: {
+            budget_tokens: number;
+            candidate_misses: number | null;
+            candidate_misses_label: string;
+            context_tokens_loaded: number;
+            conversations_cited: number | null;
+            conversations_loaded: number;
+            conversations_retrieved: number;
+            conversations_retrieved_unsplit: number;
+            conversations_searched: number | null;
+            items_active: number;
+            loaded_never_cited_share: number | null;
         };
         UserActivityResponse: {
             pagination: components["schemas"]["PageInfo"];
@@ -106845,6 +106911,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SourceGapOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    memory_use_report_api_memory_use_report_get: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UseReportOut"];
                 };
             };
             401: {

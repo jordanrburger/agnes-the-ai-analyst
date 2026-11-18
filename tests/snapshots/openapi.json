@@ -152201,6 +152201,353 @@
         "title": "UseCase",
         "type": "object"
       },
+      "UseReportCandidatesOut": {
+        "properties": {
+          "either": {
+            "title": "Either",
+            "type": "integer"
+          },
+          "entity_terms": {
+            "description": "The conversation's task summary names one of the item's entities or title terms.",
+            "title": "Entity Terms",
+            "type": "integer"
+          },
+          "same_topic": {
+            "description": "In a Conversation Topic where the item was cited in another conversation.",
+            "title": "Same Topic",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "same_topic",
+          "entity_terms",
+          "either"
+        ],
+        "title": "UseReportCandidatesOut",
+        "type": "object"
+      },
+      "UseReportCorpusOut": {
+        "properties": {
+          "conversations_reached": {
+            "description": "Conversations with any usage row for an organisation item.",
+            "title": "Conversations Reached",
+            "type": "integer"
+          },
+          "conversations_with_facets": {
+            "title": "Conversations With Facets",
+            "type": "integer"
+          },
+          "kind_separable": {
+            "description": "Whether searched and cited can be told apart in this corpus. False for analyst, where only retrieved is known.",
+            "title": "Kind Separable",
+            "type": "boolean"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "conversations_with_facets",
+          "conversations_reached",
+          "kind_separable"
+        ],
+        "title": "UseReportCorpusOut",
+        "type": "object"
+      },
+      "UseReportItemOut": {
+        "properties": {
+          "candidate_misses": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UseReportCandidatesOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Conversations the item could have reached but was neither loaded into nor cited in. Candidates, not confirmed."
+          },
+          "cited": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Chat conversations whose answer cited it in its sources.",
+            "title": "Cited"
+          },
+          "cited_without_load": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cited Without Load"
+          },
+          "context_tokens": {
+            "description": "token_estimate times loaded.",
+            "title": "Context Tokens",
+            "type": "integer"
+          },
+          "item_id": {
+            "title": "Item Id",
+            "type": "string"
+          },
+          "loaded": {
+            "description": "Conversations it was delivered into.",
+            "title": "Loaded",
+            "type": "integer"
+          },
+          "loaded_and_cited": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Loaded And Cited"
+          },
+          "loaded_not_cited": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Chat conversations it was loaded into and never cited in.",
+            "title": "Loaded Not Cited"
+          },
+          "retrieved": {
+            "description": "Conversations with a retrieved row: returned by a search or cited.",
+            "title": "Retrieved",
+            "type": "integer"
+          },
+          "retrieved_unsplit": {
+            "description": "Analyst conversations with a retrieved row; searched and cited are not separable there.",
+            "title": "Retrieved Unsplit",
+            "type": "integer"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "searched": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Chat conversations whose search returned it but whose answers never cited it.",
+            "title": "Searched"
+          },
+          "success_rate_when_cited": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null under 10 conversations.",
+            "title": "Success Rate When Cited"
+          },
+          "success_rate_when_loaded": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null under 10 conversations.",
+            "title": "Success Rate When Loaded"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "token_estimate": {
+            "description": "Tokens the item costs each time it is loaded.",
+            "title": "Token Estimate",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "item_id",
+          "title",
+          "revision",
+          "token_estimate",
+          "loaded",
+          "retrieved",
+          "searched",
+          "cited",
+          "retrieved_unsplit",
+          "loaded_and_cited",
+          "loaded_not_cited",
+          "cited_without_load",
+          "context_tokens",
+          "success_rate_when_loaded",
+          "success_rate_when_cited",
+          "candidate_misses"
+        ],
+        "title": "UseReportItemOut",
+        "type": "object"
+      },
+      "UseReportOut": {
+        "properties": {
+          "corpora": {
+            "items": {
+              "$ref": "#/components/schemas/UseReportCorpusOut"
+            },
+            "title": "Corpora",
+            "type": "array"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "generated_at": {
+            "title": "Generated At",
+            "type": "string"
+          },
+          "items": {
+            "description": "Active organisation items, most loaded first.",
+            "items": {
+              "$ref": "#/components/schemas/UseReportItemOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/UseReportTotalsOut"
+          },
+          "transcript_derived": {
+            "description": "False when the caller lacks transcript access: searched, cited and candidate counts are null.",
+            "title": "Transcript Derived",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "days",
+          "generated_at",
+          "transcript_derived",
+          "corpora",
+          "totals",
+          "items"
+        ],
+        "title": "UseReportOut",
+        "type": "object"
+      },
+      "UseReportTotalsOut": {
+        "properties": {
+          "budget_tokens": {
+            "description": "The organisation share of the memory rules budget per conversation.",
+            "title": "Budget Tokens",
+            "type": "integer"
+          },
+          "candidate_misses": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidate Misses"
+          },
+          "candidate_misses_label": {
+            "title": "Candidate Misses Label",
+            "type": "string"
+          },
+          "context_tokens_loaded": {
+            "title": "Context Tokens Loaded",
+            "type": "integer"
+          },
+          "conversations_cited": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversations Cited"
+          },
+          "conversations_loaded": {
+            "title": "Conversations Loaded",
+            "type": "integer"
+          },
+          "conversations_retrieved": {
+            "title": "Conversations Retrieved",
+            "type": "integer"
+          },
+          "conversations_retrieved_unsplit": {
+            "title": "Conversations Retrieved Unsplit",
+            "type": "integer"
+          },
+          "conversations_searched": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversations Searched"
+          },
+          "items_active": {
+            "title": "Items Active",
+            "type": "integer"
+          },
+          "loaded_never_cited_share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Of chat item-conversation pairs where the item was loaded, the share it was never cited in.",
+            "title": "Loaded Never Cited Share"
+          }
+        },
+        "required": [
+          "items_active",
+          "conversations_loaded",
+          "conversations_retrieved",
+          "conversations_searched",
+          "conversations_cited",
+          "conversations_retrieved_unsplit",
+          "loaded_never_cited_share",
+          "context_tokens_loaded",
+          "budget_tokens",
+          "candidate_misses",
+          "candidate_misses_label"
+        ],
+        "title": "UseReportTotalsOut",
+        "type": "object"
+      },
       "UserActivityResponse": {
         "properties": {
           "pagination": {
@@ -253516,6 +253863,74 @@
           }
         },
         "summary": "Set Memory Source Gap Domain",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/use-report": {
+      "get": {
+        "description": "Whether approved memory items are used when they apply, over the last `days` days of conversations session analysis has analysed: per active organisation item, the conversations it was loaded into, searched for and cited in, the context it cost, and candidate misses, conversations it could have reached where it was neither loaded nor cited and whose Topic or task summary matches it. Candidates are not confirmed. Searched and cited are told apart only in chat; analyst conversations report `retrieved_unsplit`. Counts and item titles only. Without transcript access the searched, cited and candidate counts are null. `404` while the `memory_use_report` switch is off. Admin only.",
+        "operationId": "memory_use_report_api_memory_use_report_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 90,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UseReportOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Memory Use Report",
         "tags": [
           "memory"
         ]
