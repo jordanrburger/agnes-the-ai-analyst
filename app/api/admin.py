@@ -9442,6 +9442,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "and API runs and notification feeds."
             ),
         },
+        "use_judge": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Memory use judge: let a super admin run a capped, paid check of whether loaded or missed items "
+                "applied to a conversation and were used in its answer."
+            ),
+        },
         "use_report": {
             "kind": "bool",
             "default": False,
@@ -9862,6 +9870,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Exact counts, sums, averages and medians over what each caller can read, through REST, the CLI and the "
                 "graph_aggregate tool. OFF: all three answer as if they don't exist. Refused while "
                 "sharepoint.read_model is document."
+            ),
+        },
+        "typed_values": {
+            "kind": "bool",
+            "default": _flag_default("graph", "typed_values", False),
+            "hint": (
+                "Parse declared number, date and list attributes when facts are stored, and let graph search and "
+                "exact answers filter on dates (before/after) and list items (contains). OFF: values stay text only, "
+                "exact answers refuse those filters and search reads them as plain values."
             ),
         },
         "document_status": {
@@ -10540,6 +10557,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "definition is missing; missing data becomes a Data Request in the admins' Inbox and on the "
                 "Data requests tab. OFF closes the routes and hides the tools and the tab. Needs a "
                 "Postgres-backed instance."
+            ),
+        },
+        "data_request_source_hints": {
+            "kind": "bool",
+            "default": _flag_default("features", "data_request_source_hints", False),
+            "hint": (
+                "Data Requests keep where the person said the data lives (system, table, report) with their "
+                "words, show it to admins, and can be marked in progress. OFF ignores and hides the hints and "
+                "refuses in progress. Needs Can't-Answer Reports on and a Postgres-backed instance."
             ),
         },
         "access_policy_remote_surfaces": {

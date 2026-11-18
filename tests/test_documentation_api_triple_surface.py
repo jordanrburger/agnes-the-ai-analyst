@@ -85,6 +85,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/admin/issue-connectors/{connector_id}": ("admin issue connector show", "issue_connector_get"),
     "/api/admin/data-requests/{request_id}": ("admin data-request show", "data_request_get"),
     "/api/admin/data-requests/{request_id}/resolve": ("admin data-request resolve", "data_request_resolve"),
+    "/api/admin/data-requests/{request_id}/start": ("admin data-request start", "data_request_start"),
     "/api/certified-queries": ("certified-query list", "certified_queries_list"),
     "/api/certified-queries/{query_id}": ("certified-query show", "certified_query_get"),
     "/api/decisions": ("decision list", "decisions_list"),
@@ -4729,6 +4730,13 @@ _EXEMPT: dict[str, str] = {
     "/api/memory/use-report": (
         "admin reads whether approved memory items are loaded, searched and cited; CLI only "
         "(agnes admin memory use-report), never MCP: an agent never curates (spec §7)"
+    ),
+    "/api/memory/use-report/judge": (
+        "a super admin prices or starts the paid memory use judge; CLI only (agnes admin memory use-judge), "
+        "never MCP: an agent never spends on curation (spec §7)"
+    ),
+    "/api/memory/use-report/judge/{job_id}": (
+        "a super admin reads a memory use judge run; CLI only (agnes admin memory use-judge-result), never MCP"
     ),
     "/api/memory/proposals/{proposal_id}/promotion": (
         "an admin promotes a source gap into a memory or semantic-layer proposal; CLI only "

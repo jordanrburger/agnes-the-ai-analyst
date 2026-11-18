@@ -1699,14 +1699,19 @@ def presence_script_tag(share_id: str, *, token: str) -> str:
     )
 
 
-def version_watch_script_tag(share_id: str, *, token: str, ttl_s: int, version: int | None, screen: bool) -> str:
+def version_watch_script_tag(
+    share_id: str, *, token: str, ttl_s: int, version: int | None, screen: bool, guest: bool = False
+) -> str:
     version_text = str(int(version)) if version is not None else ""
     return (
         '<script src="/_static/version-watch.js"'
         f"{_html_attr('data-share', share_id)}"
         f"{_html_attr('data-watch-token', token)}"
         f"{_html_attr('data-watch-token-ttl', str(int(ttl_s)))}"
-        f"{_html_attr('data-version', version_text)}" + (' data-screen="1"' if screen else "") + "></script>"
+        f"{_html_attr('data-version', version_text)}"
+        + (' data-screen="1"' if screen and not guest else "")
+        + (' data-guest="1"' if guest else "")
+        + "></script>"
     )
 
 
