@@ -475,9 +475,9 @@ workflow runs once for each person on the list.
 
 ## Deputies and handover
 
-The owner names a deputy until an end date with `agnes workflow deputy add <workflow> <user> --until <date>`. A deputy can look at the workflow's runs, pause and resume it, settle an unknown outcome and answer approvals routed to the owner; a deputy does not start or cancel runs. When a deputy pauses the workflow, its page names the deputy. Each of these is recorded under the deputy's name, and the owner gets a notification that names the workflow, the deputy and what they did. A deputy never activates, changes consents or uses their own accounts.
+The owner names a deputy until an end date with `agnes workflow deputy add <workflow> <user> --until <date>`, where `<user>` is the person's email or user id. A deputy can look at the workflow's runs, pause and resume it, settle an unknown outcome and answer approvals routed to the owner; a deputy does not start or cancel runs, and is told so when they try. When a deputy pauses the workflow, its page names the deputy. Each of these is recorded under the deputy's name, and the owner gets a notification that names the workflow, the deputy and what they did. A deputy never activates, changes consents or uses their own accounts.
 
-`agnes workflow handover <workflow> --to <user>` gives the workflow to someone else. It is paused, approvals waiting are cancelled, consents that do not allow succession end, and the new owner resumes it, collects the consents it needs and activates it.
+`agnes workflow handover <workflow> --to <user>` gives the workflow to someone else, named by email or user id. Only the owner can hand it over. It is paused, approvals waiting are cancelled, consents that do not allow succession end, and the new owner resumes it, collects the consents it needs and activates it.
 
 Pausing, deactivating and withdrawing a consent keep working even when Workflows are turned off.
 

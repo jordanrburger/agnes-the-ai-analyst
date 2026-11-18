@@ -231,7 +231,7 @@ def workflow_resume(artifact_id: str = _WORKFLOW, as_json: bool = typer.Option(F
 @workflow_app.command("handover", rich_help_panel="Run and own")
 def workflow_handover(
     artifact_id: str = _WORKFLOW,
-    new_owner: str = typer.Option(..., "--to", help="The new owner's user id."),
+    new_owner: str = typer.Option(..., "--to", help="The new owner's email or user id."),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Hand a workflow to another person (owner only)."""
@@ -366,7 +366,7 @@ def deputy_list(artifact_id: str = _WORKFLOW, as_json: bool = typer.Option(False
 @deputy_app.command("add")
 def deputy_add(
     artifact_id: str = _WORKFLOW,
-    deputy: str = typer.Argument(..., metavar="USER", help="The deputy's user id."),
+    deputy: str = typer.Argument(..., metavar="USER", help="The deputy's email or user id."),
     until: str = typer.Option(..., "--until", help="ISO timestamp when the grant ends (at most 366 days ahead)."),
     as_json: bool = typer.Option(False, "--json"),
 ):
@@ -382,7 +382,7 @@ def deputy_add(
 @deputy_app.command("remove")
 def deputy_remove(
     artifact_id: str = _WORKFLOW,
-    deputy: str = typer.Argument(..., metavar="USER", help="The deputy's user id."),
+    deputy: str = typer.Argument(..., metavar="USER", help="The deputy's email or user id."),
 ):
     """End a deputy grant (owner only)."""
     resp = api_delete(f"/api/workflows/{artifact_id}/deputies/{deputy}")

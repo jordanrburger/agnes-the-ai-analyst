@@ -343,14 +343,16 @@ def _operator(user: Any, artifact_id: str, operation: str) -> Operator:
 
     artifact = artifacts_repo().get(artifact_id)
     if isinstance(user, PRINCIPAL_TYPES) and (artifact is None or effective_level(user, artifact) is None):
-        raise HTTPException(status_code=404, detail={"error": "not_found"})
+        raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
     try:
         return operators.resolve_operator(human_id(user), artifact_id, operation, principal=user)
     except E.NotEligible as exc:
         if artifact is None or effective_level(user, artifact) is None:
-            raise HTTPException(status_code=404, detail={"error": "not_found"}) from exc
+            raise HTTPException(status_code=404, detail={"error": "artifact_not_found"}) from exc
         raise _http(exc) from exc
     except E.WorkflowError as exc:
+        if artifact is None or effective_level(user, artifact) is None:
+            raise HTTPException(status_code=404, detail={"error": "artifact_not_found"}) from exc
         raise HTTPException(status_code=404, detail={"error": "not_a_workflow"}) from exc
 
 
@@ -506,12 +508,14 @@ def _actor_role(owner_user_id: str | None, actor_user_id: str) -> str:
 
 
 def _fail(user: Any, artifact_id: str, exc: E.WorkflowError) -> HTTPException:
-    if isinstance(exc, E.NotEligible):
+    if isinstance(exc, E.NotEligible) or exc.message == "no such workflow":
         from src.repositories import artifacts_repo
+        from src.workflows.engine.runs import deputy_of
 
         artifact = artifacts_repo().get(artifact_id)
-        if artifact is None or effective_level(user, artifact) is None:
-            return HTTPException(status_code=404, detail={"error": "not_found"})
+        hidden = artifact is None or effective_level(user, artifact) is None
+        if hidden and not (artifact is not None and deputy_of(artifact_id, human_id(user))):
+            return HTTPException(status_code=404, detail={"error": "artifact_not_found"})
     return _http(exc, viewer=_viewer(user, artifact_id), user=user)
 
 
@@ -525,7 +529,7 @@ def list_consents(artifact_id: str, user: Any = Depends(get_current_user)) -> di
             raise
         operator = None
     if operator is not None and operator.acting_as_deputy and not _can_read(user, artifact_id):
-        raise HTTPException(status_code=404, detail={"error": "not_found"})
+        raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
     rows = consent_rules.list_consents(artifact_id)
     if operator is None:
         me = human_id(user)
@@ -620,7 +624,10 @@ def set_deputy(
     artifact_id: str, deputy_user_id: str, body: WorkflowDeputyBody, user: Any = Depends(require_person_credential)
 ) -> dict:
     """Name a deputy until an end date (owner only). A deputy can pause, resume, rerun failures, settle an unknown outcome and answer approvals routed to the owner; nothing else."""
+    from src.workflows.rights import person_id
+
     owner = human_id(user)
+    deputy_user_id = person_id(deputy_user_id)
     try:
         row = operators.set_deputy(
             owner_user_id=owner, artifact_id=artifact_id, deputy_user_id=deputy_user_id, ends_at=body.ends_at
@@ -639,7 +646,10 @@ def set_deputy(
 @router.delete("/{artifact_id}/deputies/{deputy_user_id}", status_code=204, response_class=Response)
 def remove_deputy(artifact_id: str, deputy_user_id: str, user: Any = Depends(require_person_credential)) -> Response:
     """End a deputy grant (owner only)."""
+    from src.workflows.rights import person_id
+
     owner = human_id(user)
+    deputy_user_id = person_id(deputy_user_id)
     try:
         removed = operators.remove_deputy(owner_user_id=owner, artifact_id=artifact_id, deputy_user_id=deputy_user_id)
     except E.WorkflowError as exc:
@@ -656,18 +666,16 @@ def remove_deputy(artifact_id: str, deputy_user_id: str, user: Any = Depends(req
 @router.post("/{artifact_id}/handover", response_model=WorkflowHandoverOut)
 def handover(artifact_id: str, body: WorkflowHandoverBody, user: Any = Depends(require_person_credential)) -> dict:
     """Hand the workflow to another person (owner only). It is paused, authority moves on, pending approvals are void and consents that do not allow succession lapse."""
+    from src.workflows.rights import person_id
+
     owner = human_id(user)
+    new_owner = person_id(body.new_owner_user_id)
     try:
-        result = handover_rules.hand_over(
-            user_id=owner, artifact_id=artifact_id, new_owner_user_id=body.new_owner_user_id
-        )
+        result = handover_rules.hand_over(user_id=owner, artifact_id=artifact_id, new_owner_user_id=new_owner)
     except E.WorkflowError as exc:
         raise _fail(user, artifact_id, exc) from exc
-    log_safe(
-        user_id=owner,
-        action="workflow.handover",
-        resource=artifact_id,
-        params={"new_owner_user_id": body.new_owner_user_id},
+    handover_rules.audit(
+        actor_user_id=owner, artifact_id=artifact_id, new_owner_user_id=new_owner, outcome=result, by="owner"
     )
     return result
 

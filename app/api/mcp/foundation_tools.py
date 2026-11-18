@@ -20333,7 +20333,7 @@ def register_foundation_tools(
 
         Args:
             artifact_id:    The workflow's artifact id, share id, or reader link.
-            deputy_user_id: The deputy's user id.
+            deputy_user_id: The deputy's email or user id.
             ends_at:        ISO timestamp when the grant ends.
 
         Mirrors ``PUT /api/workflows/{id}/deputies/{user}`` and ``agnes workflow deputy add``.
@@ -20347,7 +20347,8 @@ def register_foundation_tools(
 
     @tool(read_only=False, destructive=True, idempotent=True, title="Remove A Workflow Deputy")
     async def workflow_deputy_remove(artifact_id: str, deputy_user_id: str) -> dict:
-        """End a deputy grant — owner only. Returns ``{"ok": true}``. Mirrors
+        """End a deputy grant — owner only; ``deputy_user_id`` is the deputy's email or user id.
+        Returns ``{"ok": true}``. Mirrors
         ``DELETE /api/workflows/{id}/deputies/{user}`` and ``agnes workflow deputy remove``.
         """
         artifact_id = await _artifact_id(artifact_id)
@@ -20357,7 +20358,7 @@ def register_foundation_tools(
 
     @tool(read_only=False, title="Hand Over A Workflow")
     async def workflow_handover(artifact_id: str, new_owner_user_id: str) -> dict:
-        """Hand a workflow to another person — its owner only, and only a person.
+        """Hand a workflow to another person — its owner only, and only a person, named by email or user id.
 
         The workflow is paused, its authority epoch moves, pending approvals are void, deputies are removed
         and every consent that does not allow succession lapses. The new owner resumes it, asks for the
