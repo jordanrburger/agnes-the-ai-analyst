@@ -6170,12 +6170,13 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Data Requests carry where the person said the data lives and track the work until it is added. "
             "A Can't-Answer Report takes an optional `source_hint` (the system, the schema or table, the report "
-            "or dashboard that already uses the data, and the person's own words that say so); each Data "
-            "Request lists the hints of its reports, and its Inbox notice names where to look. An admin can "
-            "mark an open request in progress (`resolution=in_progress` on "
-            "`POST /api/admin/data-requests/{id}/resolve`), which the people who reported it see on their own "
-            "reports. Needs `cant_answer_reports`. Off: a `source_hint` is ignored, stored hints are not shown "
-            "and `in_progress` is refused. Postgres only. Read on every request."
+            "or dashboard that already uses the data, and the person's own words that say so, left out for a "
+            "private conversation); each Data Request lists the hints of its reports, and its Inbox notice names "
+            "where to look. An admin can mark an open request in progress "
+            "(`POST /api/admin/data-requests/{id}/start`, `agnes admin data-request start`, MCP "
+            "`data_request_start`), which the people who reported it see on their own reports. Needs "
+            "`cant_answer_reports`. Off: a `source_hint` is ignored, stored hints are not shown, `/start` "
+            "answers 404 and the MCP tool is hidden. Postgres only. Read on every request."
         ),
     ),
     Switch(

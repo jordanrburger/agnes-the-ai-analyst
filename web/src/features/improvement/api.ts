@@ -259,6 +259,12 @@ export function improvementApi(api: ApiClient) {
           body,
         }),
       ),
+    startDataRequest: (id: string): Promise<DataRequestDetail> =>
+      unwrap(
+        api.POST('/api/admin/data-requests/{request_id}/start', {
+          params: { path: { request_id: id } },
+        }),
+      ),
   }
 }
 

@@ -14,6 +14,13 @@ def _fail(resp) -> None:
     if resp.status_code == 404 and isinstance(detail, dict) and detail.get("code") == "cant_answer_reports_disabled":
         typer.echo("Error: Can't-Answer Reports are turned off on this instance.", err=True)
         raise typer.Exit(1)
+    if (
+        resp.status_code == 404
+        and isinstance(detail, dict)
+        and detail.get("code") == "data_request_source_hints_disabled"
+    ):
+        typer.echo("Error: tracking data requests in progress is turned off on this instance.", err=True)
+        raise typer.Exit(1)
     typer.echo(f"Error ({resp.status_code}): {error_detail(resp)}", err=True)
     raise typer.Exit(1)
 
@@ -77,17 +84,33 @@ def show(
 @admin_data_request_app.command("resolve")
 def resolve(
     request_id: str = typer.Argument(..., help="Data Request id"),
-    resolution: str = typer.Option(..., "--as", help="in_progress, added, duplicate or declined"),
+    resolution: str = typer.Option(..., "--as", help="added, duplicate or declined"),
     note: str = typer.Option("", "--note", help="Why; required for declined. Reporters may see it"),
     table: list[str] = typer.Option([], "--table", help="With added: a table that now holds the data (repeatable)"),
     duplicate_of: str = typer.Option("", "--duplicate-of", help="With duplicate: the other open Data Request id"),
     as_json: bool = typer.Option(False, "--json", help="Print the resolved request as JSON"),
 ):
-    """Mark a Data Request in progress, or resolve it as added, duplicate or declined."""
+    """Resolve a Data Request as added, a duplicate of another, or declined."""
     body: dict[str, Any] = {"resolution": resolution, "note": note, "table_ids": table}
     if duplicate_of:
         body["duplicate_of"] = duplicate_of
     resp = api_post(f"/api/admin/data-requests/{encode_segment(request_id)}/resolve", json=body)
+    if resp.status_code != 200:
+        _fail(resp)
+    data = resp.json()
+    if as_json:
+        _print(data)
+        return
+    typer.echo(f"{request_id} is now {data['state']}.")
+
+
+@admin_data_request_app.command("start")
+def start(
+    request_id: str = typer.Argument(..., help="Data Request id"),
+    as_json: bool = typer.Option(False, "--json", help="Print the request as JSON"),
+):
+    """Mark a Data Request in progress; the people who asked see it."""
+    resp = api_post(f"/api/admin/data-requests/{encode_segment(request_id)}/start")
     if resp.status_code != 200:
         _fail(resp)
     data = resp.json()

@@ -1068,6 +1068,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "data_request_list",
     "data_request_get",
     "data_request_resolve",
+    "data_request_start",
     "wallet_overview",
     "wallet_purchases",
     "wallet_purchase",
@@ -2068,7 +2069,14 @@ ISSUE_CONNECTOR_TOOL_NAMES: frozenset[str] = frozenset({"issue_connector_list", 
 
 
 CANT_ANSWER_TOOL_NAMES: frozenset[str] = frozenset(
-    {"report_cant_answer", "cant_answer_reports_list", "data_request_list", "data_request_get", "data_request_resolve"}
+    {
+        "report_cant_answer",
+        "cant_answer_reports_list",
+        "data_request_list",
+        "data_request_get",
+        "data_request_resolve",
+        "data_request_start",
+    }
 )
 
 
@@ -2099,6 +2107,7 @@ ADMIN_GATED_TOOL_NAMES: frozenset[str] = frozenset(
         "data_request_list",
         "data_request_get",
         "data_request_resolve",
+        "data_request_start",
         "semantic_model_detach",
         "semantic_dataset_links_list",
         "semantic_dataset_links_unmapped",
@@ -2854,12 +2863,16 @@ def feature_hidden_tool_names() -> frozenset[str]:
         hidden.update(("admin_telemetry_quiet", "telemetry_status"))
     try:
         from app.api.cant_answer import enabled as cant_answer_enabled
+        from app.api.cant_answer import hints_enabled as data_request_hints_enabled
 
         cant_answer_on = cant_answer_enabled()
+        data_request_hints_on = data_request_hints_enabled()
     except Exception:  # noqa: BLE001
-        cant_answer_on = False
+        cant_answer_on = data_request_hints_on = False
     if not cant_answer_on:
         hidden.update(CANT_ANSWER_TOOL_NAMES)
+    if not data_request_hints_on:
+        hidden.add("data_request_start")
     try:
         from src.session_telemetry.health import enabled as telemetry_health_enabled
 
@@ -4500,8 +4513,7 @@ def register_foundation_tools(
 
         Args:
             request_id: The Data Request id.
-            resolution: ``in_progress`` (someone is bringing it in; the request stays open),
-                ``added`` (the data is in Agnes now), ``duplicate`` (another open request asks
+            resolution: ``added`` (the data is in Agnes now), ``duplicate`` (another open request asks
                 for the same thing) or ``declined`` (Agnes will not bring it in).
             note: Why; required for ``declined``. The people who reported it may see it.
             table_ids: For ``added``: the registered tables that now hold the data.
@@ -4517,6 +4529,29 @@ def register_foundation_tools(
             r = await c.post(
                 f"{base_url}/api/admin/data-requests/{_path_segment(request_id)}/resolve",
                 json=payload,
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, idempotent=True)
+    async def data_request_start(request_id: str) -> dict:
+        """Mark an open Data Request in progress: someone is bringing the data in (admin only).
+
+        The request stays open; the people who reported it see ``in_progress`` on their own reports and
+        get no notification. Starting one already in progress changes nothing. Resolve it later with
+        ``data_request_resolve``. ``data_request_source_hints_disabled`` means the feature is off.
+
+        Args:
+            request_id: The Data Request id.
+
+        Mirrors ``POST /api/admin/data-requests/{request_id}/start`` and
+        ``agnes admin data-request start``.
+        """
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/admin/data-requests/{_path_segment(request_id)}/start",
                 headers=headers_fn(),
                 timeout=30,
             )

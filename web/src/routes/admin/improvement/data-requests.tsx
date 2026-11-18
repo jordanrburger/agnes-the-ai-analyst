@@ -27,7 +27,6 @@ const SUBTITLE =
   'Data that is not in Agnes, reported by agents when they could not answer without it. One request per missing thing.'
 
 const RESOLVED_WORDS: Record<DataRequestResolution['resolution'], string> = {
-  in_progress: 'Marked as in progress. The people who asked see it on their reports.',
   added: 'Marked as added.',
   duplicate: 'Marked as a duplicate.',
   declined: 'Declined.',
@@ -97,6 +96,16 @@ function DataRequestsRoute() {
       void queryClient.invalidateQueries({ queryKey: ['improvement', 'data-requests'] })
     },
     onError: (error: Error) => toast(`Could not resolve it: ${failureMessage(error)}`, 'error'),
+  })
+
+  const start = useMutation({
+    mutationFn: (id: string) => client.startDataRequest(id),
+    onSuccess: () => {
+      toast('Marked as in progress. The people who asked see it on their reports.', 'success')
+      void queryClient.invalidateQueries({ queryKey: ['improvement', 'data-requests'] })
+    },
+    onError: (error: Error) =>
+      toast(`Could not mark it in progress: ${failureMessage(error)}`, 'error'),
   })
 
   const show = (id: string | undefined) =>
@@ -205,11 +214,7 @@ function DataRequestsRoute() {
         known,
         {
           resolve: setResolving,
-          markInProgress: (row) =>
-            resolve.mutate({
-              id: row.id,
-              body: { resolution: 'in_progress', note: '', duplicate_of: '' },
-            }),
+          markInProgress: (row) => start.mutate(row.id),
           close: () => show(undefined),
         },
       )}

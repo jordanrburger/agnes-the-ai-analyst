@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import unicodedata
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
@@ -15,7 +16,6 @@ from app.auth.session_binding import request_chat_session_id
 from app.services.admin_queue_notify import refreshes_admin_queue
 from src.audit_helpers import log_safe
 from src.repositories.cant_answer_reports_pg import (
-    IN_PROGRESS,
     USER_HINT,
     RateLimited,
     ResolutionRefused,
@@ -63,10 +63,10 @@ def _refuse(status_code: int, code: str, message: str) -> HTTPException:
 
 
 class SourceHint(BaseModel):
-    system: str = Field(default="", max_length=120)
+    system: str = Field(default="", max_length=200)
     location: str = Field(default="", max_length=200)
     report: str = Field(default="", max_length=200)
-    quote: str = Field(default="", max_length=500)
+    quote: str = Field(default="", max_length=280)
 
 
 class CantAnswerReportBody(BaseModel):
@@ -107,7 +107,7 @@ class CantAnswerReportList(BaseModel):
 
 
 class DataRequestResolutionBody(BaseModel):
-    resolution: Literal["in_progress", "added", "duplicate", "declined"]
+    resolution: Literal["added", "duplicate", "declined"]
     note: str = Field(default="", max_length=2000)
     table_ids: list[str] = Field(default_factory=list, max_length=MAX_TABLE_IDS)
     duplicate_of: str = Field(default="", max_length=64)
@@ -226,10 +226,26 @@ def _require_person(admin: dict) -> None:
 
 
 def _clean(text: str) -> str:
-    return " ".join(text.split())
+    return "".join(ch for ch in " ".join(text.split()) if unicodedata.category(ch)[0] != "C")
 
 
-def _source_hint(body: CantAnswerReportBody) -> dict[str, str] | None:
+def _private_conversation(request: Request, session_kind: str | None, session_id: str | None, user_id: str) -> bool:
+    if not session_id:
+        return False
+    try:
+        if session_kind == "chat":
+            repo = getattr(request.app.state, "chat_repo", None)
+            session = repo.get_session(session_id) if repo is not None else None
+            return session is None or getattr(session, "private_since", None) is not None
+        from src.repositories import client_sessions_repo
+
+        return client_sessions_repo().private_session_of(user_id, [session_id]) is not None
+    except Exception:
+        logger.warning("could not tell whether session %s is private; keeping no quote", session_id, exc_info=True)
+        return True
+
+
+def _source_hint(body: CantAnswerReportBody, *, private: bool) -> dict[str, str] | None:
     hint = body.source_hint
     if hint is None or not hints_enabled():
         return None
@@ -238,7 +254,9 @@ def _source_hint(body: CantAnswerReportBody) -> dict[str, str] | None:
     cleaned = {key: _clean(getattr(hint, key)) for key in ("system", "location", "report", "quote")}
     if not (cleaned["system"] or cleaned["location"] or cleaned["report"]):
         return None
-    if not cleaned["quote"]:
+    if private:
+        cleaned["quote"] = ""
+    elif not cleaned["quote"]:
         raise _refuse(400, "hint_quote_required", "Quote the person's own words that say where the data lives.")
     return {"kind": USER_HINT, "how": "user_said", **cleaned}
 
@@ -292,7 +310,7 @@ def file_cant_answer_report(
     session_kind, session_id = _session(request, user, user_id, body)
     question_key = normalise_key(question)
     table_ids = _readable_tables(user, body.table_ids) if body.missing == "data" else []
-    hint = _source_hint(body)
+    hint = _source_hint(body, private=_private_conversation(request, session_kind, session_id, user_id))
     report = {
         "user_id": user_id,
         "agent_id": request_agent_id(request, user),
@@ -445,14 +463,8 @@ def resolve_data_request(
     admin: dict = Depends(require_admin),
     repo: Any = Depends(_reports_repo),
 ) -> dict[str, Any]:
-    """Resolve a Data Request as added, a duplicate of another open one, or declined with a note (admin only).
-
-    `in_progress` keeps the request open and records who started on it and when; the people who reported it see
-    the state on their own reports. It needs `data_request_source_hints`, else `409 in_progress_unavailable`.
-    """
+    """Resolve a Data Request as added, a duplicate of another open one, or declined with a note (admin only)."""
     _require_person(admin)
-    if body.resolution == IN_PROGRESS:
-        return _mark_in_progress(request_id, admin, repo)
     note = body.note.strip() or None
     if body.resolution == "declined" and not note:
         raise _refuse(400, "note_required", "Say why the data will not be brought in.")
@@ -485,18 +497,29 @@ def resolve_data_request(
     return _with_hints(row)
 
 
-def _mark_in_progress(request_id: str, admin: dict, repo: Any) -> dict[str, Any]:
+@router.post(
+    "/api/admin/data-requests/{request_id}/start",
+    response_model=DataRequestDetail,
+    dependencies=[Depends(require_admin), Depends(require_cant_answer_reports)],
+)
+def start_data_request(
+    request_id: str,
+    admin: dict = Depends(require_admin),
+    repo: Any = Depends(_reports_repo),
+) -> dict[str, Any]:
+    """Mark an open Data Request in progress: someone is bringing the data in (admin only).
+
+    The request stays open and records who started on it and when; the people who reported it see `in_progress`
+    on their own reports and get no notification. Starting a request already in progress changes nothing.
+    `409 data_request_closed` when it was resolved already; `404 data_request_source_hints_disabled` while the
+    `data_request_source_hints` switch is off.
+    """
     if not hints_enabled():
-        raise _refuse(409, "in_progress_unavailable", "Marking a data request in progress is turned off.")
+        raise _refuse(404, "data_request_source_hints_disabled", "Tracking data requests in progress is turned off.")
+    _require_person(admin)
     try:
         row = repo.mark_in_progress(request_id, actor=str(admin["id"]))
     except ResolutionRefused as exc:
         status_code = 404 if exc.code == "data_request_not_found" else 409
         raise _refuse(status_code, exc.code, exc.message) from exc
-    log_safe(
-        user_id=admin["id"],
-        action="data_request.resolve",
-        resource=f"data_request:{request_id}",
-        params={"resolution": IN_PROGRESS},
-    )
     return _with_hints(row)

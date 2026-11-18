@@ -52802,7 +52802,6 @@
           },
           "resolution": {
             "enum": [
-              "in_progress",
               "added",
               "duplicate",
               "declined"
@@ -136463,7 +136462,7 @@
           },
           "quote": {
             "default": "",
-            "maxLength": 500,
+            "maxLength": 280,
             "title": "Quote",
             "type": "string"
           },
@@ -136475,7 +136474,7 @@
           },
           "system": {
             "default": "",
-            "maxLength": 120,
+            "maxLength": 200,
             "title": "System",
             "type": "string"
           }
@@ -169691,7 +169690,7 @@
     },
     "/api/admin/data-requests/{request_id}/resolve": {
       "post": {
-        "description": "Resolve a Data Request as added, a duplicate of another open one, or declined with a note (admin only).\n\n`in_progress` keeps the request open and records who started on it and when; the people who reported it see\nthe state on their own reports. It needs `data_request_source_hints`, else `409 in_progress_unavailable`.",
+        "description": "Resolve a Data Request as added, a duplicate of another open one, or declined with a note (admin only).",
         "operationId": "resolve_data_request_api_admin_data_requests__request_id__resolve_post",
         "parameters": [
           {
@@ -169759,6 +169758,71 @@
           }
         },
         "summary": "Resolve Data Request",
+        "tags": [
+          "cant-answer-reports"
+        ]
+      }
+    },
+    "/api/admin/data-requests/{request_id}/start": {
+      "post": {
+        "description": "Mark an open Data Request in progress: someone is bringing the data in (admin only).\n\nThe request stays open and records who started on it and when; the people who reported it see `in_progress`\non their own reports and get no notification. Starting a request already in progress changes nothing.\n`409 data_request_closed` when it was resolved already; `404 data_request_source_hints_disabled` while the\n`data_request_source_hints` switch is off.",
+        "operationId": "start_data_request_api_admin_data_requests__request_id__start_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataRequestDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Data Request",
         "tags": [
           "cant-answer-reports"
         ]
