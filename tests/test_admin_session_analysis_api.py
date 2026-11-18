@@ -1038,9 +1038,7 @@ def test_reextract_runs_extraction_and_persists_the_row(seeded_app, monkeypatch)
     monkeypatch.setattr(mod, "get_memory_config", lambda: None)
     received_knowledge_signals = []
 
-    def _fake_extract_facets(
-        rec, extractor, *, model, timeout_s=None, knowledge_signals=False, personal_signals=False, sensitivity=None
-    ):
+    def _fake_extract_facets(rec, extractor, *, model, timeout_s=None, knowledge_signals=False, personal_signals=False):
         received_knowledge_signals.append(knowledge_signals)
         deterministic = compute_deterministic(rec)
         llm = LlmFacets(
@@ -1108,9 +1106,7 @@ def test_reextract_passes_knowledge_signals_through_when_memory_is_enabled(seede
     monkeypatch.setattr(mod, "_build_extractor", lambda cfg: (object(), "test-model"))
     received = {}
 
-    def _fake_extract_facets(
-        rec, extractor, *, model, timeout_s=None, knowledge_signals=False, personal_signals=False, sensitivity=None
-    ):
+    def _fake_extract_facets(rec, extractor, *, model, timeout_s=None, knowledge_signals=False, personal_signals=False):
         received["knowledge_signals"] = knowledge_signals
         deterministic = compute_deterministic(rec)
         llm = LlmFacets(

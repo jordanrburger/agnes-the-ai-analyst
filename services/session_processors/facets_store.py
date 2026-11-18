@@ -7,7 +7,6 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from app.instance_config import get_session_sensitivity_config
 from services.session_pipeline.contract import TICK_DEADLINE, ProcessorResult
 from services.session_pipeline.runner import _DEFAULT_TIME_BUDGET_SECONDS, run_processor
 from services.session_processors.facets import FacetsProcessor, record_from_turns
@@ -192,9 +191,7 @@ def run_store_sessions(
 def store_backlog(*, knowledge_signals: bool, now: datetime | None = None) -> dict[str, Any]:
     store = client_sessions_repo()
     settled = (now or datetime.now(UTC)) - QUIET_PERIOD
-    version = facets_prompt_version(
-        knowledge_signals=knowledge_signals, sensitivity=get_session_sensitivity_config() is not None
-    )
+    version = facets_prompt_version(knowledge_signals=knowledge_signals)
     return store.analysis_backlog(settled, ledger=LEDGER_NAME, version=version)
 
 

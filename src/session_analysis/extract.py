@@ -36,7 +36,6 @@ from src.session_analysis.record import (
     ConversationRecord,
     facets_prompt_version,
 )
-from src.session_analysis.sensitivity import Sensitivity, SensitivityConfig, parse_sensitivity
 from src.session_analysis.signals import PERSONAL_KIND, KnowledgeSignalRef, parse_knowledge_signals
 
 MAX_RESPONSE_TOKENS = 4800
@@ -141,7 +140,6 @@ class Facets:
     prompt_version: int = PROMPT_VERSION
     knowledge_signals: tuple[KnowledgeSignalRef, ...] = ()
     is_probe: bool = False
-    sensitivity: Sensitivity | None = None
 
     def to_row(self) -> dict[str, Any]:
         """The flat storage shape. The single definition of the columns.
@@ -231,7 +229,6 @@ def extract_facets(
     timeout_s: float | None = None,
     knowledge_signals: bool = False,
     personal_signals: bool = False,
-    sensitivity: SensitivityConfig | None = None,
 ) -> Facets:
     """Deterministic facets, then one LLM call, then reconciliation.
 
@@ -245,10 +242,10 @@ def extract_facets(
     """
     deterministic = compute_deterministic(record)
     if is_probe(record):
-        return _probe_facets(
-            record, deterministic, knowledge_signals=knowledge_signals, sensitivity=sensitivity is not None
-        )
-    prompt = build_prompt(record, deterministic, knowledge_signals=knowledge_signals, personal_signals=personal_signals)
+        return _probe_facets(record, deterministic, knowledge_signals=knowledge_signals)
+    prompt = build_prompt(
+        record, deterministic, knowledge_signals=knowledge_signals, personal_signals=personal_signals
+    )
 
     # Tag the ledger row this call will produce. `llm_context` is a
     # contextvar, not a client — binding it here rather than in each driver
@@ -264,13 +261,9 @@ def extract_facets(
             payload = extractor.extract_json(
                 prompt=prompt,
                 max_tokens=MAX_RESPONSE_TOKENS,
-                json_schema=facet_schema(
-                    knowledge_signals=knowledge_signals, personal_signals=personal_signals, sensitivity=sensitivity
-                ),
+                json_schema=facet_schema(knowledge_signals=knowledge_signals, personal_signals=personal_signals),
                 schema_name="conversation_facets",
-                system=system_prompt(
-                    knowledge_signals=knowledge_signals, personal_signals=personal_signals, sensitivity=sensitivity
-                ),
+                system=system_prompt(knowledge_signals=knowledge_signals, personal_signals=personal_signals),
                 timeout_s=timeout_s,
             )
     except LLMError as exc:
@@ -289,10 +282,7 @@ def extract_facets(
         reconciled=reconcile(record, deterministic, llm),
         model=extractor_model(extractor) or model,
         extracted_at=datetime.now(UTC),
-        prompt_version=facets_prompt_version(
-            knowledge_signals=knowledge_signals, personal_signals=personal_signals, sensitivity=sensitivity is not None
-        ),
-        sensitivity=parse_sensitivity(payload.get("sensitivity"), sensitivity) if sensitivity is not None else None,
+        prompt_version=facets_prompt_version(knowledge_signals=knowledge_signals, personal_signals=personal_signals),
         knowledge_signals=(
             parse_knowledge_signals(payload.get("knowledge_signals"), message_count=len(record.messages))
             if knowledge_signals
@@ -331,9 +321,7 @@ _PROBE_RECONCILED = Reconciled(
 )
 
 
-def _probe_facets(
-    record: ConversationRecord, deterministic: DeterministicFacets, *, knowledge_signals: bool, sensitivity: bool
-) -> Facets:
+def _probe_facets(record: ConversationRecord, deterministic: DeterministicFacets, *, knowledge_signals: bool) -> Facets:
     return Facets(
         record=record,
         deterministic=deterministic,
@@ -341,6 +329,6 @@ def _probe_facets(
         reconciled=_PROBE_RECONCILED,
         model=PROBE_MODEL,
         extracted_at=datetime.now(UTC),
-        prompt_version=facets_prompt_version(knowledge_signals=knowledge_signals, sensitivity=sensitivity),
+        prompt_version=facets_prompt_version(knowledge_signals=knowledge_signals),
         is_probe=True,
     )
