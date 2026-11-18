@@ -402,6 +402,7 @@ function QuestionsRoute() {
           <DecideDialog
             question={decidingOn}
             metricNotes={metricNotesOn(bootstrap)}
+            decisions={decisionsOn.data === true}
             busy={resolve.isPending}
             error={resolve.error ? 'Could not decide it: ' + humanError(resolve.error) : undefined}
             onDraft={(q) => client.draftQuestionAnswer(q.question_id)}

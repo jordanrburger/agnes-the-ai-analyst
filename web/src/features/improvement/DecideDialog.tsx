@@ -41,6 +41,7 @@ const DRAFT_FAILED: Record<NonNullable<QuestionDraft['failure']>, string> = {
 export function DecideDialog({
   question,
   metricNotes,
+  decisions,
   busy,
   error,
   onDraft,
@@ -49,6 +50,7 @@ export function DecideDialog({
 }: {
   question: OpenQuestion | null
   metricNotes: boolean
+  decisions: boolean
   busy: boolean
   error?: string
   onDraft: (question: OpenQuestion) => Promise<QuestionDraft>
@@ -56,7 +58,8 @@ export function DecideDialog({
   onDecide: (body: QuestionResolutionBody) => void
 }) {
   const [text, setText] = useState('')
-  const [target, setTarget] = useState<QuestionTarget>('decision')
+  const firstTarget: QuestionTarget = decisions ? 'decision' : 'memory'
+  const [target, setTarget] = useState<QuestionTarget>(firstTarget)
   const [title, setTitle] = useState('')
   const [metric, setMetric] = useState('')
   const [draft, setDraft] = useState<QuestionDraft | null>(null)
@@ -69,14 +72,16 @@ export function DecideDialog({
     if (!question) return
     setShown(question)
     setText('')
-    setTarget('decision')
+    setTarget(firstTarget)
     setTitle(question.subject.slice(0, 200))
     setMetric('')
     setDraft(null)
     setDraftError(null)
-  }, [question])
+  }, [question, firstTarget])
 
-  const choices = TARGETS.filter((t) => metricNotes || t.target !== 'metric')
+  const offered = (t: QuestionTarget) =>
+    (metricNotes || t !== 'metric') && (decisions || t !== 'decision')
+  const choices = TARGETS.filter((t) => offered(t.target))
   const suggested = draft?.destination ?? null
 
   const askAgnes = () => {
@@ -90,7 +95,7 @@ export function DecideDialog({
           if (result.answer) setText(result.answer)
           else
             setDraftError(result.failure ? DRAFT_FAILED[result.failure] : DRAFT_FAILED.model_failed)
-          if (result.destination && (metricNotes || result.destination !== 'metric')) {
+          if (result.destination && offered(result.destination)) {
             setTarget(result.destination)
           }
         },

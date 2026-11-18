@@ -58,6 +58,12 @@ _DRAFT_SYSTEM = (
 )
 
 
+def decisions_on() -> bool:
+    from app.instance_config import get_company_decisions_enabled
+
+    return bool(get_company_decisions_enabled())
+
+
 def decide_on() -> bool:
     from app.switches import switch_value
 
@@ -198,6 +204,8 @@ def _locked(question_id: str, work: Callable[[OpenQuestion], Resolution]) -> Res
 
 def _record_decision(user: Mapping[str, Any], text: str, title: str | None) -> Callable[[OpenQuestion], Resolution]:
     def work(question: OpenQuestion) -> Resolution:
+        if not decisions_on():
+            raise OpenQuestionError("decisions_unavailable", 409)
         from src.company_decisions.errors import DecisionError
         from src.company_decisions.rights import person_id
         from src.company_decisions.service import prepare_record
@@ -348,6 +356,11 @@ def _reachable(
                 continue
         if item is not None and not _item_reaches(audience, item):
             continue
+        if item is not None:
+            from src.corporate_memory.delivery import sharepoint_readable
+
+            if not sharepoint_readable(audience, [dict(item)]):
+                continue
         if decision is not None:
             from src.company_decisions.service import can_see_row
 
@@ -366,6 +379,7 @@ def announce(
     decision_id: str | None = None,
     already_told: Iterable[str] = (),
     item: Mapping[str, Any] | None = None,
+    event: str | None = None,
 ) -> int:
     if not decide_on():
         return 0
@@ -386,7 +400,7 @@ def announce(
                     "kind": NOTICE_KIND,
                     "title": f"{headline}: {wordings[user_id]}"[:200],
                     "body": body[:500],
-                    "event_key": f"open_question:{question.question_id}:resolved:{stamp}"[:200],
+                    "event_key": f"open_question:{question.question_id}:resolved:{event or stamp}"[:200],
                     "url": f"/decisions/{decision_id}" if decision_id else None,
                     "target_type": "open_question",
                     "target_id": question.question_id,
@@ -421,7 +435,7 @@ def announce_applied_answer(proposal_id: str, item: Mapping[str, Any], actor_id:
         return 0
     try:
         from src.corporate_memory.scope import MemoryReader
-        from src.repositories import improvement_proposals_repo
+        from src.repositories import improvement_proposals_repo, memory_signals_repo
         from src.repositories.memory_signals_pg import ORIGIN_OPEN_QUESTION
 
         if str(item.get("scope") or "all") != "all":
@@ -436,7 +450,12 @@ def announce_applied_answer(proposal_id: str, item: Mapping[str, Any], actor_id:
                 question = find_open_question(str(row["thread_id"]))
             except OpenQuestionError:
                 continue
-            if question.status != QUESTION_ANSWERED:
+            if question.status != QUESTION_ANSWERED or not question.answer_signal_id:
+                continue
+            current = memory_signals_repo().consumed_by_proposal(
+                question.answer_signal_id, reader=MemoryReader.organisation()
+            )
+            if current != proposal_id:
                 continue
             told += announce(
                 question,
@@ -445,6 +464,7 @@ def announce_applied_answer(proposal_id: str, item: Mapping[str, Any], actor_id:
                 text=str(item.get("statement") or ""),
                 already_told=[str(row["user_id"])] if row.get("user_id") else (),
                 item=item,
+                event=f"applied:{proposal_id}",
             )
         return told
     except Exception:
