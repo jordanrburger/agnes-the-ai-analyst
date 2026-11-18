@@ -93,14 +93,20 @@ describe('Home triage', () => {
 })
 
 describe('Column order', () => {
-  it('keeps Done for you between numbers and artifacts until moved, and keeps a moved order', () => {
-    expect(columnOrder({ sections: {}, today: {} })).toEqual(['numbers', 'done', 'pickup'])
+  it('leads with Done for you, then numbers, what needs you and artifacts until moved, and keeps a moved order', () => {
+    expect(columnOrder({ sections: {}, today: {} })).toEqual([
+      'done',
+      'numbers',
+      'triage',
+      'pickup',
+    ])
     const moved = columnReordered({ sections: {}, today: {}, order: ['needs'] }, [
       'pickup',
       'numbers',
+      'triage',
       'done',
     ])
-    expect(columnOrder(moved)).toEqual(['pickup', 'numbers', 'done'])
+    expect(columnOrder(moved)).toEqual(['pickup', 'numbers', 'triage', 'done'])
     expect(moved.order).toEqual(['needs'])
   })
 })

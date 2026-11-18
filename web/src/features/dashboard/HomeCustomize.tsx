@@ -47,6 +47,7 @@ const SECTION_ICON: Record<HomeSection, ReactNode> = {
   new: <Inbox size={16} />,
   pickup: <FileText size={16} />,
   done: <Bot size={16} />,
+  triage: <Bell size={16} />,
 }
 
 export function CustomizeLink({ onClick }: { onClick: () => void }) {

@@ -339,6 +339,37 @@
   color: var(--ds-accent-warn-ink);
 }
 
+.metric-tile:has(.metric-tile__status) .metric-tile__label {
+  padding-right: 108px;
+  white-space: normal;
+  text-overflow: clip;
+}
+
+.metric-tile[data-alert] {
+  border-color: var(--ds-accent-danger-line);
+}
+
+.metric-tile__status {
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: var(--fs-12, 12px);
+  line-height: var(--lhr-12, 1.4);
+  font-weight: var(--fw-500, 500);
+  white-space: nowrap;
+  color: var(--ds-text-secondary);
+  background: var(--ds-surface-sunken);
+}
+
+.metric-tile__status[data-tone='good'] {
+  color: var(--ds-accent-success-ink);
+  background: var(--ds-accent-success-bg);
+}
+
+.metric-tile__status[data-tone='bad'] {
+  color: var(--ds-accent-danger-ink);
+  background: var(--ds-accent-danger-bg);
+}
+
 .metric-tile__plan {
   margin: 6px 0 0;
   font-size: var(--fs-13, 13px);

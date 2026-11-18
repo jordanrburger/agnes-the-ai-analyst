@@ -209,7 +209,16 @@ export function tileView(result: QueryResult, dataMode?: 'shared' | 'viewer'): T
     series,
   })
   const spark = series ? rows.map(valueOf).filter((v): v is number => v !== null) : undefined
-  const plan = series ? planOf(value, asNumber(current.target), unit) : undefined
+  const target = series ? asNumber(current.target) : null
+  const plan = planOf(value, target, unit)
+  const good = asText(current.good)
+  const onTarget = plan === 'On target'
+  const planTone =
+    target === null || target === 0 || (good !== 'up' && good !== 'down')
+      ? undefined
+      : onTarget || (good === 'up' ? value >= target : value <= target)
+        ? ('good' as const)
+        : ('bad' as const)
   return {
     stale,
     previous,
@@ -222,6 +231,7 @@ export function tileView(result: QueryResult, dataMode?: 'shared' | 'viewer'): T
       },
       change,
       plan,
+      planTone,
       spark,
       note: asText(current.note) ?? undefined,
     },

@@ -1,14 +1,15 @@
-import { AppLink, ListRow, Timestamp } from '../../patterns'
+import { AppLink, Timestamp } from '../../patterns'
+import { formatNumber } from '../../patterns/numberFormat'
 import { SectionFailed } from '../../patterns/SectionEmpty'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
-import { LandingList, LandingSection } from '../../patterns/LandingPage'
+import { LandingSection } from '../../patterns/LandingPage'
 import { keepAcronyms } from '../../patterns/titleText'
 import type { AgentIndexRow } from '../agents-list/model'
 import type { AgentResult, Loaded } from './api'
 import { reportHeadline } from './model'
 import { LoadingRows } from './YourDay'
 
-export const DONE_SHOWN = 3
+export const DONE_SHOWN = 4
 export const DONE_ID = 'home-done-for-you'
 
 export function doneRows(results: AgentResult[]): AgentResult[] {
@@ -43,36 +44,49 @@ export function DoneForYou({
       }
     >
       {results === undefined ? (
-        <LoadingRows count={3} />
+        <LoadingRows count={2} />
       ) : results === null ? (
         <SectionFailed title="Your agents’ recent work couldn’t be loaded" onRetry={onRetry} />
       ) : rows.length === 0 ? (
         <p className="landing-quiet tw:m-0">Your agents haven’t finished anything this week.</p>
       ) : (
-        <LandingList label="Done for you">
+        <ul className="landing-agent-cards" aria-label="Done for you">
           {rows.map(({ run, schedule }) => {
             const agent = agents?.find((row) => row.id === schedule.agent_id)
+            const waits = schedule.attention_count
             return (
-              <ListRow
-                key={schedule.id}
-                size="large"
-                href={`/agents?open=${encodeURIComponent(schedule.agent_id)}&run=${encodeURIComponent(run.id)}`}
-                mark={
+              <li key={schedule.id} className="landing-agent-cards__item">
+                <AppLink
+                  className="landing-agent-card"
+                  href={`/agents?open=${encodeURIComponent(schedule.agent_id)}&run=${encodeURIComponent(run.id)}`}
+                >
                   <AgentAvatar
                     seed={schedule.agent_id}
-                    size={40}
+                    size={32}
                     kind={agent?.is_default ? 'default' : 'named'}
                     look={agent?.avatar}
                   />
-                }
-                title={keepAcronyms(schedule.name)}
-                sub={reportHeadline(run.summary) ?? 'Finished'}
-                meta={<Timestamp value={run.finished_at!} mode="relative" />}
-                clamp={1}
-              />
+                  <span className="landing-agent-card__text">
+                    <span className="landing-agent-card__name">{keepAcronyms(schedule.name)}</span>
+                    <span className="landing-agent-card__did">
+                      <Timestamp value={run.finished_at!} mode="relative" focusable={false} />
+                      {' · '}
+                      {reportHeadline(run.summary) ?? 'Finished'}
+                    </span>
+                    <span className="landing-agent-card__meta">
+                      {[
+                        waits > 0 && `Waits for you: ${formatNumber(waits)}`,
+                        schedule.schedule_label,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </span>
+                  </span>
+                </AppLink>
+              </li>
             )
           })}
-        </LandingList>
+        </ul>
       )}
     </LandingSection>
   )

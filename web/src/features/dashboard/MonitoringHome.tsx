@@ -138,8 +138,13 @@ interface MonitoringSurface {
   lastCheckedAt?: string
   matchesSearch: (pin: HomePin) => boolean
   decoration: (pin: HomePin) => ReactNode
-  describeFinding: (findingId: string) => { name: string; headline: string } | undefined
-  openFinding: (findingId: string) => void
+  describeFinding: (findingId: string) => DescribedFinding | undefined
+  openFinding: (findingId: string, draft?: boolean) => void
+  dismissFinding: (findingId: string) => void
+  findingSettled: (findingId: string) => boolean
+  busy: boolean
+  opener: (pin: HomePin) => (() => void) | undefined
+  summary?: string
   extras: (pins: HomePin[]) => Array<{ key: string; label: string; node: ReactNode }>
   controls: ReactNode
   followSets: () => void
@@ -148,6 +153,14 @@ interface MonitoringSurface {
   onSearch: (search: string) => void
   settled: boolean
 }
+export interface DescribedFinding {
+  name: string
+  headline: string
+  nextStep?: string
+  severity: string
+  settled: boolean
+}
+
 const MonitoringContext = createContext<MonitoringSurface | null>(null)
 export const useMonitoringHome = () => useContext(MonitoringContext)
 
@@ -172,6 +185,7 @@ export function MonitoringHome({
   const [adding, setAdding] = useState(false)
   const [removing, setRemoving] = useState<PinRemoval | null>(null)
   const [shownName, setShownName] = useState<string>()
+  const [draftFirst, setDraftFirst] = useState(false)
   const [selected, setSelected] = useState<{
     setId: string
     indicatorId: string
@@ -289,6 +303,7 @@ export function MonitoringHome({
       revision?: number
       selected?: boolean
       indicator?: boolean
+      message?: string
     }) => {
       if (action.kind === 'follow')
         return unwrap(
@@ -323,10 +338,10 @@ export function MonitoringHome({
         }),
       )
     },
-    onSuccess: () => {
+    onSuccess: (_data, action) => {
       void cache.invalidateQueries({ queryKey: MONITORING_KEY })
       void cache.invalidateQueries({ queryKey: PINS_KEY })
-      toast('Monitoring updated')
+      toast(action.message ?? 'Monitoring updated')
     },
     onError: () => toast('Could not update monitoring. Try again or refresh.', 'error'),
   })
@@ -421,6 +436,7 @@ export function MonitoringHome({
       )
   }
   const openEntry = (entry: Entry, displayName?: string) => {
+    setDraftFirst(false)
     const open = (brief.data?.findings ?? []).filter(
       (row) => row.indicator_id === entry.indicator.id && row.status === 'open',
     )
@@ -505,7 +521,39 @@ export function MonitoringHome({
         )
         return !finding || (!finding.acknowledged && !finding.snoozed)
       }),
-    openFinding: (findingId) => {
+    opener: (pin) => {
+      const entry = forPin(pin)[0]
+      return entry
+        ? () => openEntry(entry, tileLabel(pin.query_name, pin.query_description))
+        : undefined
+    },
+    summary: (brief.data?.data ?? [])
+      .filter(
+        (set) =>
+          set.enabled !== false && set.evaluation?.result?.summary && !set.evaluation?.outdated,
+      )
+      .sort((a, b) =>
+        (b.evaluation?.result?.evaluated_at ?? '').localeCompare(
+          a.evaluation?.result?.evaluated_at ?? '',
+        ),
+      )[0]?.evaluation?.result?.summary,
+    findingSettled: (findingId) => {
+      const finding = brief.data?.findings.find((row) => row.id === findingId)
+      return !!(finding && (finding.acknowledged || finding.snoozed || finding.status !== 'open'))
+    },
+    busy: mutation.isPending,
+    dismissFinding: (findingId) => {
+      const finding = brief.data?.findings.find((row) => row.id === findingId)
+      if (!finding) return
+      mutation.mutate({
+        kind: 'acknowledge',
+        id: finding.id,
+        revision: finding.attention_revision,
+        message: 'Marked as not a problem. Agnes tells you again if it changes.',
+      })
+    },
+    openFinding: (findingId, draft = false) => {
+      setDraftFirst(draft)
       setShownName(surface.describeFinding(findingId)?.name)
       setSelected(null)
       onQuery({ finding: findingId, set: undefined })
@@ -521,7 +569,18 @@ export function MonitoringHome({
         ? cache.getQueryData<HomePinList>(PINS_KEY)?.pins.find((row) => row.id === pinId)
         : undefined
       const name = pin ? tileLabel(pin.query_name, pin.query_description) : indicator?.name
-      return name ? { name, headline: finding.headline } : undefined
+      const step = brief.data?.data
+        .flatMap((set) => set.evaluation?.result?.assessments ?? [])
+        .find((row) => row.indicator_id === finding.indicator_id)?.next_step
+      return name
+        ? {
+            name,
+            headline: finding.headline,
+            nextStep: step?.trim() || undefined,
+            severity: finding.severity,
+            settled: !!(finding.acknowledged || finding.snoozed),
+          }
+        : undefined
     },
     matchesSearch: (pin) => !!query.numbers?.trim() && forPin(pin).length > 0,
     decoration: (pin) => {
@@ -685,6 +744,7 @@ export function MonitoringHome({
       (opened?.finding?.evidence ?? assessment?.evidence ?? []).includes(item.id),
     ) ?? []
   const close = () => {
+    setDraftFirst(false)
     setSelected(null)
     setShownName(undefined)
     onQuery({ finding: undefined, set: undefined })
@@ -870,6 +930,12 @@ export function MonitoringHome({
               >
                 {panelHeadline && <p className="tw:m-0 tw:font-semibold">{panelHeadline}</p>}
                 {panelExplanation && <ProseBlock source={panelExplanation} />}
+                {assessment?.next_step?.trim() && (
+                  <p className="tw:m-0">
+                    <span className="tw:font-semibold">Suggested next step: </span>
+                    {assessment.next_step}
+                  </p>
+                )}
                 {(details?.data_stale || details?.outdated) && (
                   <StateView
                     state="empty"
@@ -960,6 +1026,7 @@ export function MonitoringHome({
                 >
                   <TellSomeone
                     key={openFinding.id}
+                    startOpen={draftFirst}
                     name={panelName}
                     headline={panelHeadline ?? undefined}
                     about={`monitoring set ${opened.set.id}${opened.indicator ? `, indicator ${opened.indicator.id}` : ''}`}

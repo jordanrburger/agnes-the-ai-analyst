@@ -855,7 +855,7 @@ describe('Monitoring review regressions', () => {
         </MonitoringHome>
       </QueryClientProvider>,
     )
-    expect(await screen.findByRole('link', { name: 'Verify margin' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Verify margin' })).toBeInTheDocument()
     expect(screen.getByRole('searchbox')).toHaveValue('zlutoucky hre')
     expect(searches).toContain('zlutoucky hre')
     await userEvent.click(screen.getByRole('button', { name: /Region Žluťoučký hřebec26/ }))

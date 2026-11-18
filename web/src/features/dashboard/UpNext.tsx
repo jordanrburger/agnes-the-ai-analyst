@@ -18,7 +18,7 @@ import { inlineKind, useInboxResolve, type InboxResolve } from '../notifications
 import { upcomingItems, type DayGroup, type DayItem } from './dayModel'
 import { taskFact } from './rowFacts'
 import { LoadingRows, NeedItemRow } from './YourDay'
-import { useMonitoringHome } from './MonitoringHome'
+import { useMonitoringHome, type DescribedFinding } from './MonitoringHome'
 
 export const NEEDS_SHOWN = 5
 export const COMING_SHOWN = 3
@@ -181,12 +181,79 @@ function InboxRow({
   )
 }
 
+const SEVERITY: Record<string, string> = { critical: 'High', warning: 'Medium', info: 'Low' }
+
+function FindingRow({
+  day,
+  finding,
+  findingId,
+  onFinding,
+}: {
+  day: InboxDay
+  finding: DescribedFinding
+  findingId: string
+  onFinding: (findingId: string, draft?: boolean) => void
+}) {
+  const monitoring = useMonitoringHome()
+  const severity = SEVERITY[finding.severity] ?? 'Medium'
+  return (
+    <ListRow
+      onClick={() => onFinding(findingId)}
+      aria-haspopup="dialog"
+      mark={<InboxMark kind={day.item.kind} targetType={day.item.target_type} size={28} />}
+      title={`${finding.name} needs attention`}
+      sub={
+        <>
+          <span className="up-next__severity" data-severity={finding.severity}>
+            {severity}
+          </span>
+          {' · '}
+          {finding.headline}
+          {day.at ? (
+            <>
+              {' · '}
+              <Timestamp value={day.at} mode="relative" />
+            </>
+          ) : null}
+        </>
+      }
+      note={finding.nextStep ? `Next: ${finding.nextStep}` : undefined}
+      clamp={2}
+      action={
+        <span className="up-next__finding-actions">
+          <Button
+            type="button"
+            variant="secondary"
+            size="small"
+            aria-label={`Draft a message about ${finding.name}`}
+            onClick={() => onFinding(findingId, true)}
+          >
+            Draft a message
+          </Button>
+          <Button
+            type="button"
+            variant="invisible"
+            size="small"
+            aria-label={`Not a problem: ${finding.name}`}
+            disabled={!!monitoring?.busy}
+            disabledReason="Agnes is saving your last change."
+            onClick={() => monitoring?.dismissFinding(findingId)}
+          >
+            Not a problem
+          </Button>
+        </span>
+      }
+    />
+  )
+}
+
 function Rows({
   items,
   now,
   label,
   resolve,
   onOpen,
+  onFinding,
   answerHere,
 }: {
   items: DayItem[]
@@ -194,12 +261,29 @@ function Rows({
   label: string
   resolve: InboxResolve
   onOpen: (day: InboxDay) => void
+  onFinding: (findingId: string, draft?: boolean) => void
   answerHere: boolean
 }) {
+  const describe = useMonitoringHome()?.describeFinding
   return (
     <LandingList label={label}>
-      {items.map((item) =>
-        item.kind === 'inbox' ? (
+      {items.map((item) => {
+        const findingId =
+          item.kind === 'inbox' && item.item.kind === 'monitoring_finding'
+            ? item.item.target_id
+            : null
+        const finding = findingId ? describe?.(findingId) : undefined
+        if (item.kind === 'inbox' && findingId && finding)
+          return (
+            <FindingRow
+              key={item.id}
+              day={item}
+              finding={finding}
+              findingId={findingId}
+              onFinding={onFinding}
+            />
+          )
+        return item.kind === 'inbox' ? (
           <InboxRow
             key={item.id}
             day={item}
@@ -209,8 +293,8 @@ function Rows({
           />
         ) : (
           <NeedItemRow key={item.id} item={item} now={now} opensRow dense />
-        ),
-      )}
+        )
+      })}
     </LandingList>
   )
 }
@@ -394,8 +478,16 @@ export function UpNext({
       ? { ...item, title: `${found.name} needs attention`, context: found.headline }
       : { ...item, title: plainTitle(item.title) }
   }
+  const settledFinding = (item: DayItem) =>
+    item.kind === 'inbox' &&
+    item.item.kind === 'monitoring_finding' &&
+    !!item.item.target_id &&
+    !!monitoring?.findingSettled(item.item.target_id)
   const live = (items: DayItem[]) =>
-    items.filter((item) => item.kind !== 'inbox' || !resolve.gone.has(item.item.id)).map(named)
+    items
+      .filter((item) => item.kind !== 'inbox' || !resolve.gone.has(item.item.id))
+      .filter((item) => !settledFinding(item))
+      .map(named)
   const opened = picked && !resolve.leaving.has(picked.item.id) ? picked : null
   const asked = live(tiers.needs)
   const coming = live(tiers.coming)
@@ -415,6 +507,10 @@ export function UpNext({
       label={label}
       resolve={resolve}
       onOpen={open}
+      onFinding={(findingId, draft) => {
+        setDrawer(null)
+        monitoring?.openFinding(findingId, draft)
+      }}
       answerHere={answerHere}
     />
   )
@@ -426,7 +522,7 @@ export function UpNext({
     </ButtonInline>
   )
   return (
-    <>
+    <div className="up-next-tiers">
       <LandingSection
         id={UP_NEXT_ID}
         title="Needs you"
@@ -509,6 +605,6 @@ export function UpNext({
         {rows(coming, 'Everything coming up', !opened)}
       </Drawer>
       <NeedPanel api={api} day={opened} resolve={resolve} onClose={() => setPicked(null)} />
-    </>
+    </div>
   )
 }

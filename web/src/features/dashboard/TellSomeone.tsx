@@ -31,13 +31,15 @@ export function TellSomeone({
   name,
   headline,
   about,
+  startOpen = false,
 }: {
   name: string
   headline?: string
   about: string
+  startOpen?: boolean
 }) {
   const id = useId()
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(startOpen)
   const [who, setWho] = useState('')
   const [draft, setDraft] = useState(() => draftMessage(name, headline))
   if (!open)

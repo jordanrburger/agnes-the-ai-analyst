@@ -298,5 +298,18 @@ describe('Target line on a tile', () => {
     }
     expect(plan(100)).toBeDefined()
     expect(plan(null)).toBeUndefined()
+    const tone = (target: number, good: string) => {
+      const view = tileView({
+        columns: ['period', 'value', 'target', 'good'],
+        rows: [
+          ['2026-10', 90, target, good],
+          ['2026-11', 98, target, good],
+        ],
+      } as never)
+      return view.state.kind === 'ready' ? view.state.planTone : 'not ready'
+    }
+    expect(tone(100, 'up')).toBe('bad')
+    expect(tone(95, 'up')).toBe('good')
+    expect(tone(100, 'down')).toBe('good')
   })
 })

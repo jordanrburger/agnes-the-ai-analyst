@@ -666,6 +666,7 @@ export function HomeBlocks({
   const runsOn = todayOn(layout, 'runs')
   const fill: Record<HomeSection, Fill> = {
     done: 'empty',
+    triage: 'empty',
     numbers: fillOf(
       pins.isPending,
       pins.isError,
@@ -823,6 +824,18 @@ export function HomeColumn({
         onRetry={home.retrySchedules}
       />
     ) : null,
+    triage: on('triage') ? (
+      <UpNext
+        api={api}
+        needs={home.needs.group}
+        meetings={dayGroups(summary, layout)[0]}
+        tasks={tasksGroup(summary)}
+        now={now}
+        onRetryNeeds={home.retryAgents}
+        onRetryMeetings={home.retryMeetings}
+        onRetryTasks={home.retryTasks}
+      />
+    ) : null,
     pickup: on('pickup') ? <PickUp client={client} /> : null,
   }
   const items = columnOrder(layout).flatMap((key) => {
@@ -834,16 +847,6 @@ export function HomeColumn({
   ).map((key) => ({ key, label: sectionLabel(key) }))
   return (
     <DayPanelProvider client={client}>
-      <UpNext
-        api={api}
-        needs={home.needs.group}
-        meetings={dayGroups(summary, layout)[0]}
-        tasks={tasksGroup(summary)}
-        now={now}
-        onRetryNeeds={home.retryAgents}
-        onRetryMeetings={home.retryMeetings}
-        onRetryTasks={home.retryTasks}
-      />
       {items.length > 0 || editing ? (
         <LandingArrange
           label="Home sections"

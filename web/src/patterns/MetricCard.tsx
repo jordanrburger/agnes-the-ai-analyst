@@ -15,6 +15,8 @@ export interface MetricCardProps {
   current?: boolean
   pressed?: boolean
   onPress?: () => void
+  onOpen?: () => void
+  alert?: boolean
   disabled?: boolean
   mark?: ReactNode
   foot?: ReactNode
@@ -35,6 +37,8 @@ export function MetricCard({
   current,
   pressed,
   onPress,
+  onOpen,
+  alert,
   disabled,
   mark,
   foot,
@@ -48,7 +52,8 @@ export function MetricCard({
       className="metric-tile"
       data-state={state}
       data-stale={stale ? '' : undefined}
-      data-link={href || onPress ? '' : undefined}
+      data-link={href || onPress || onOpen ? '' : undefined}
+      data-alert={alert ? '' : undefined}
       data-current={current ? '' : undefined}
       data-pressed={pressed ? '' : undefined}
       data-disabled={disabled ? '' : undefined}
@@ -62,6 +67,16 @@ export function MetricCard({
             aria-label={linkLabel}
             disabled={disabled}
             onClick={onPress}
+          >
+            {label}
+          </button>
+        ) : onOpen ? (
+          <button
+            type="button"
+            className="metric-tile__link"
+            aria-haspopup="dialog"
+            aria-label={linkLabel}
+            onClick={onOpen}
           >
             {label}
           </button>

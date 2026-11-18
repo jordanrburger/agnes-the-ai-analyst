@@ -38,6 +38,7 @@ export type MetricTileState =
       count?: MetricCount
       change?: MetricChange
       plan?: string
+      planTone?: 'good' | 'bad'
       spark?: number[]
       note?: ReactNode
     }
@@ -65,6 +66,9 @@ export interface MetricTileProps {
   problem?: MetricProblem
   select?: MetricTileSelect
   after?: ReactNode
+  status?: { label: string; tone: 'good' | 'bad' | 'neutral' }
+  onOpen?: () => void
+  alert?: boolean
 }
 
 export interface MetricTileSelect {
@@ -286,13 +290,26 @@ function ReadyTile({
   props: MetricTileProps
   state: Extract<MetricTileState, { kind: 'ready' }>
 }) {
-  const { label, href, source, updated, stale, onAsk, onRemove, problem, select } = props
+  const { label, href, source, updated, stale, onAsk, onRemove, problem, select, status, onOpen } =
+    props
   const shown = useCountUp(state.count, state.value)
+  const picked = selectProps(label, select)
   return (
     <MetricCard
-      {...selectProps(label, select)}
+      {...picked}
       label={label}
-      href={href}
+      href={onOpen ? undefined : href}
+      onOpen={onOpen}
+      alert={props.alert}
+      mark={
+        status ? (
+          <span className="metric-tile__status" data-tone={status.tone}>
+            {status.label}
+          </span>
+        ) : (
+          picked.mark
+        )
+      }
       state="ready"
       stale={stale}
       value={shown}
@@ -305,7 +322,7 @@ function ReadyTile({
       }
       actions={
         select ? (
-          selectProps(label, select).actions
+          picked.actions
         ) : onAsk || onRemove ? (
           <Actions label={label} onAsk={onAsk} onRemove={onRemove} />
         ) : undefined

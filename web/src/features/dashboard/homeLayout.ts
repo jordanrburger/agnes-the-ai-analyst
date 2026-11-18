@@ -3,7 +3,15 @@ import type { ConnectionSource } from '../my-connections/api'
 import type { LandingToggle } from '../../patterns/LandingPage'
 import { ALL_FEATURES, type HomeFeatures } from './api'
 
-export type HomeSection = 'numbers' | 'needs' | 'today' | 'tasks' | 'new' | 'pickup' | 'done'
+export type HomeSection =
+  | 'numbers'
+  | 'needs'
+  | 'today'
+  | 'tasks'
+  | 'new'
+  | 'pickup'
+  | 'done'
+  | 'triage'
 
 export interface HomeLayout {
   sections: Partial<Record<HomeSection, boolean>>
@@ -25,6 +33,7 @@ export const SECTION_WIDTH: Record<HomeSection, SectionWidth> = {
   new: 'half',
   pickup: 'full',
   done: 'full',
+  triage: 'full',
 }
 
 export const HOME_SECTIONS: { key: HomeSection; label: string; description: string }[] = [
@@ -42,12 +51,18 @@ export const HOME_SECTIONS: { key: HomeSection; label: string; description: stri
 
 const ARTIFACT_SECTIONS: ReadonlySet<HomeSection> = new Set(['numbers', 'pickup'])
 
-export const COLUMN_SECTIONS: readonly HomeSection[] = ['numbers', 'done', 'pickup']
+export const COLUMN_SECTIONS: readonly HomeSection[] = ['done', 'numbers', 'triage', 'pickup']
 
 const DONE_SECTION = {
   key: 'done' as const,
   label: 'Done for you',
   description: 'What your agents finished this week, newest first',
+}
+
+const TRIAGE_SECTION = {
+  key: 'triage' as const,
+  label: 'What needs you',
+  description: 'Needs you, Coming up and For your information',
 }
 
 export function columnOrder(layout: HomeLayout): HomeSection[] {
@@ -69,7 +84,8 @@ export const availableSections = (features: HomeFeatures) =>
   HOME_SECTIONS.filter(({ key }) => sectionAvailable(features, key))
 
 export const sectionDescription = (key: HomeSection) =>
-  [...HOME_SECTIONS, DONE_SECTION].find((section) => section.key === key)?.description ?? ''
+  [...HOME_SECTIONS, DONE_SECTION, TRIAGE_SECTION].find((section) => section.key === key)
+    ?.description ?? ''
 
 export type LayoutPreset = 'day' | 'numbers' | 'inbox'
 
@@ -95,6 +111,7 @@ export const LAYOUT_PRESETS: {
       numbers: 'full',
       pickup: 'full',
       done: 'full',
+      triage: 'full',
     },
   },
   {
@@ -110,6 +127,7 @@ export const LAYOUT_PRESETS: {
       tasks: 'half',
       new: 'half',
       done: 'full',
+      triage: 'full',
     },
   },
   {
@@ -125,6 +143,7 @@ export const LAYOUT_PRESETS: {
       numbers: 'full',
       pickup: 'full',
       done: 'full',
+      triage: 'full',
     },
   },
 ]
@@ -165,7 +184,8 @@ export function presetOf(
 }
 
 export const sectionLabel = (key: HomeSection) =>
-  [...HOME_SECTIONS, DONE_SECTION].find((section) => section.key === key)?.label ?? key
+  [...HOME_SECTIONS, DONE_SECTION, TRIAGE_SECTION].find((section) => section.key === key)?.label ??
+  key
 
 const TODAY_DEFAULTS: Record<string, boolean> = { runs: true, meeting: true }
 

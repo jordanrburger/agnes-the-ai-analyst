@@ -314,6 +314,16 @@ function PinnedTile({
       source={source}
       onRemove={remove}
       onAsk={moved ? () => askInChat(whyQuestion(label, pin)) : undefined}
+      onOpen={monitoring?.opener(pin)}
+      alert={!!monitoring?.attention(pin)}
+      status={
+        view.state.kind === 'ready' && view.state.planTone
+          ? {
+              label: view.state.planTone === 'good' ? 'On target' : 'Below target',
+              tone: view.state.planTone,
+            }
+          : undefined
+      }
       state={view.state}
       stale={view.stale || data.isError}
       updated={value.refreshed_at}
