@@ -336,8 +336,10 @@ export function ViewerPage<T>({
     }
   }, [panel])
   if (query.isPending) return <PageSkeleton kind="detail" label={loading} />
-  if (query.isError && isNotFound(query.error)) return <>{notFound}</>
-  if (query.isError && query.data === undefined) return failed !== undefined ? <>{failed}</> : null
+  if (query.isError) {
+    if (isNotFound(query.error)) return <>{notFound}</>
+    return failed !== undefined ? <>{failed}</> : null
+  }
   const entity = query.data as T
   const head = bar(entity)
   const tabs = panels?.(entity) ?? []

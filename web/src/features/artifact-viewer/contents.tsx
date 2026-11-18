@@ -227,7 +227,7 @@ function SpaceMapDialog({
       title={`Map of ${map.root.title}`}
       onDismiss={onClose}
       actions={
-        <Button variant="secondary" onClick={onClose}>
+        <Button variant="invisible" onClick={onClose}>
           Close
         </Button>
       }
