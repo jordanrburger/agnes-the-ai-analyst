@@ -49,7 +49,8 @@ UPGRADE = (
 
 RESTORE = (
     "UPDATE org_sources o SET main = true FROM directory_downgrade_stash s "
-    "WHERE s.field = 'w11a_main' AND o.source = s.key",
+    "WHERE s.field = 'w11a_main' AND o.source = s.key AND o.kind IN ('import','scim') "
+    "AND NOT EXISTS (SELECT 1 FROM org_sources m WHERE m.main)",
     "UPDATE org_sources o SET held_empty = ARRAY(SELECT jsonb_array_elements_text(s.value)) "
     "FROM directory_downgrade_stash s WHERE s.field = 'w11a_held_empty' AND o.source = s.key",
     "UPDATE org_sources o SET rank = (s.value #>> '{}')::integer "
@@ -137,3 +138,4 @@ def downgrade() -> None:
         op.execute(statement)
     for statement in DOWNGRADE:
         op.execute(statement)
+    op.execute(DROP_STASH_IF_EMPTY)

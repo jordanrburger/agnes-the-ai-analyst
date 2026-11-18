@@ -131,3 +131,12 @@ def test_main_source_held_fields_removed_rows_and_admin_holds_leave_on_a_downgra
             conn.execute(
                 sa.text("INSERT INTO directory_admin_edits (person_id, field, value) VALUES ('p1', 'salary', '1')")
             )
+
+
+def test_a_downgrade_on_an_empty_database_leaves_no_stash_table_behind(pg_engine):
+    from alembic import command
+
+    cfg = _cfg(str(pg_engine.url))
+    command.upgrade(cfg, _THIS)
+    command.downgrade(cfg, _PREV)
+    assert _scalar(pg_engine, "SELECT to_regclass('directory_downgrade_stash')") is None

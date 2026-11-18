@@ -29,7 +29,10 @@ from src.db_pg import Base
 class OrgSource(Base):
     __tablename__ = "org_sources"
     __table_args__ = (
-        CheckConstraint("kind IN ('import','admin','sync')", name="ck_org_sources_kind"),
+        CheckConstraint(
+            "kind IN ('import','admin','sync','scim','idp:entra','idp:okta','idp:google','file','api','job')",
+            name="ck_org_sources_kind",
+        ),
         Index("uq_org_sources_main", "main", unique=True, postgresql_where=text("main")),
         CheckConstraint("NOT main OR kind IN ('import','scim')", name="ck_org_sources_main_kind"),
         CheckConstraint(
