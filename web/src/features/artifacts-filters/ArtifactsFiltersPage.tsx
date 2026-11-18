@@ -1297,12 +1297,7 @@ export function ArtifactsFiltersPage({
         return next
       }),
     detailsHref,
-    spaceHref: (id) => searchHref({ ...search, space: id, kind: undefined, sel: undefined }),
     currentSpace: search.space,
-    onOpenSpace: (id) => {
-      patch({ space: id, kind: undefined, sel: undefined })
-      window.scrollTo({ top: 0 })
-    },
     watchPendingId: watch.isPending ? (watch.variables?.id ?? null) : null,
     onWatch: (row) => {
       if (!watch.isPending) watch.mutate(row)
@@ -1625,7 +1620,6 @@ export function ArtifactsFiltersPage({
         }}
         onRowActivate={(row) => {
           if (checked.size > 0) return toggleCheck(row, ctx)
-          if (row.is_space && ctx.onOpenSpace) return ctx.onOpenSpace(row.id)
           const url =
             viewer && !row.app
               ? null

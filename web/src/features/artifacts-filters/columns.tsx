@@ -73,9 +73,7 @@ export interface RowContext {
   canWebEdit?: (row: ArtifactRowData) => boolean
   onWebEdit?: (row: ArtifactRowData) => void
   onAddToSpace?: (rows: ArtifactRowData[]) => void
-  spaceHref?: (id: string) => string
   currentSpace?: string
-  onOpenSpace?: (id: string) => void
   modifierOpen?: boolean
   look?: boolean
   kinds?: boolean
@@ -343,24 +341,6 @@ function StatusCell({ row }: { row: ArtifactRowData }) {
   )
 }
 
-function spaceInPlace(
-  row: ArtifactRowData,
-  ctx: RowContext,
-): { href: string; onClick: (event: MouseEvent<HTMLAnchorElement>) => void } | null {
-  if (!row.is_space || !ctx.spaceHref || !ctx.onOpenSpace) return null
-  return {
-    href: ctx.spaceHref(row.id),
-    onClick: (event) => {
-      if (openByModifier(row, ctx, event)) return
-      if (!isPlainClick(event)) return
-      event.preventDefault()
-      event.stopPropagation()
-      if (ctx.checked.size > 0) toggleCheck(row, ctx)
-      else ctx.onOpenSpace?.(row.id)
-    },
-  }
-}
-
 function TitleLine({
   row,
   ctx,
@@ -379,18 +359,15 @@ function TitleLine({
   status?: ReactNode
 }) {
   const flags = showFlags ? rowFlags(row, ctx.me, undefined, ctx.unpublished) : []
-  const inApp = spaceInPlace(row, ctx)
-  const opens = inApp ? null : opensInNewTab(row, ctx)
-  const link = inApp
-    ? inApp
-    : opens
-      ? {
-          href: opens,
-          target: '_blank',
-          rel: 'noopener noreferrer',
-          onClick: toggleWhileSelecting(row, ctx),
-        }
-      : { href: ctx.detailsHref(row), onClick: toggleWhileSelecting(row, ctx) }
+  const opens = opensInNewTab(row, ctx)
+  const link = opens
+    ? {
+        href: opens,
+        target: '_blank',
+        rel: 'noopener noreferrer',
+        onClick: toggleWhileSelecting(row, ctx),
+      }
+    : { href: ctx.detailsHref(row), onClick: toggleWhileSelecting(row, ctx) }
   return (
     <div className={`tw:flex tw:min-w-0 tw:gap-2 ${wrap ? 'tw:items-start' : 'tw:items-center'}`}>
       {lead}
@@ -894,20 +871,6 @@ function PreviewLink({
   preview: ReactNode
   className?: string
 }) {
-  const space = spaceInPlace(row, ctx)
-  if (space)
-    return (
-      <AppLink
-        href={space.href}
-        tabIndex={-1}
-        aria-hidden
-        data-row-actions
-        onClick={space.onClick}
-        className={className}
-      >
-        {preview}
-      </AppLink>
-    )
   const opens = opensInNewTab(row, ctx)
   const href = opens ?? (ctx.viewer ? ctx.detailsHref(row) : null)
   if (!href) return <>{preview}</>
@@ -1194,15 +1157,6 @@ function SearchSnippet({ row }: { row: ArtifactRowData }) {
   return <SummaryLine row={row} summary search compact withFacts={false} />
 }
 
-function openSpaceClick(ctx: RowContext, id: string) {
-  return (event: MouseEvent<HTMLElement>) => {
-    event.stopPropagation()
-    if (!ctx.onOpenSpace || !isPlainClick(event)) return
-    event.preventDefault()
-    ctx.onOpenSpace(id)
-  }
-}
-
 function WhereLine({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
   if (row.is_space) {
     if (!seen(ctx, 'spaces')) return null
@@ -1231,13 +1185,10 @@ function WhereLine({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
           <Fragment key={space.id}>
             {index > 0 && ', '}
             <AppLink
-              href={
-                ctx.spaceHref?.(space.id) ??
-                ctx.detailsHref({ ...row, id: space.id, app: undefined, is_space: true })
-              }
+              href={ctx.detailsHref({ ...row, id: space.id, app: undefined, is_space: true })}
               className="artifact-card__where-link"
               data-row-activate-ignore
-              onClick={openSpaceClick(ctx, space.id)}
+              onClick={(event) => event.stopPropagation()}
             >
               {space.title}
             </AppLink>
