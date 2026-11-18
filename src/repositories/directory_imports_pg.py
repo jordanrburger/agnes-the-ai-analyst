@@ -605,6 +605,7 @@ class DirectoryImportsPgRepository:
                     imported_by=applied_by,
                     replace=row["mode"] == "replace",
                     removals=payload["removals"],
+                    keep_removed=not row["reverts"],
                 )
                 result_header = {
                     "version": written["version"],

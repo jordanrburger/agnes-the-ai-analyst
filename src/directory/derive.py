@@ -164,7 +164,8 @@ def load_contributions(conn: sa.Connection, person_ids: Iterable[str]) -> dict[s
     for r in conn.execute(
         sa.text(
             "SELECT r.person_id, r.source, r.fields, r.present_fields, o.held_empty FROM directory_source_rows r "
-            "JOIN org_sources o ON o.source = r.source WHERE r.person_id = ANY(:ids) "
+            "JOIN org_sources o ON o.source = r.source JOIN directory_people p ON p.id = r.person_id "
+            "WHERE r.person_id = ANY(:ids) AND (r.removed_at IS NULL OR p.status = 'departed') "
             "ORDER BY r.removed_at IS NOT NULL, o.main DESC, o.rank NULLS LAST, r.source"
         ),
         {"ids": list(found)},

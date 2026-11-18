@@ -213,14 +213,14 @@ class DirectoryHrPgRepository:
                 {"s": source},
             ).all()
             people = {r[0] for r in removed}
-            recompute_departure(conn, people)
-            derive(conn, people, locked=True)
             conn.execute(
                 sa.text("DELETE FROM directory_identities WHERE source = :s AND kind = ANY(:k)"),
                 {"s": source, "k": sorted(VENDOR_IDENTITY_KINDS)},
             )
             conn.execute(sa.text("DELETE FROM org_sources WHERE source = :s"), {"s": source})
             _renumber_imports(conn, _ranked_imports(conn))
+            recompute_departure(conn, people)
+            derive(conn, people, locked=True)
         return {"source": source, "kind": found[0], "removed_emails": sorted(r[1] for r in removed if r[2] is None)}
 
     def unmatched_count(self, source: str) -> int:

@@ -112,11 +112,28 @@ def test_an_import_removal_keeps_the_row_departs_the_person_and_a_return_restore
 
 
 def test_with_two_holders_the_person_leaves_only_once_both_drop_them(repo):
-    _import(repo, "hr", [{"email": "ada@x.com"}, {"email": "zed@x.com"}])
-    _import(repo, "contractors", [{"email": "ada@x.com"}, {"email": "zed@x.com"}])
-    _listed(repo, "sync:okta", ListedUser(external_id="o1", email="ada@x.com", account_status="disabled"))
+    _import(repo, "hr", [{"email": "ada@x.com", "title": "Hr"}, {"email": "bea@x.com", "title": "Hr"}])
+    _import(repo, "contractors", [{"email": "ada@x.com", "unit": "Crew"}, {"email": "zed@x.com"}])
+    _listed(
+        repo,
+        "sync:okta",
+        ListedUser(external_id="o1", email="ada@x.com", account_status="disabled"),
+        ListedUser(external_id="o2", email="bea@x.com", title="Okta"),
+    )
     assert status("ada@x.com") == "active"
     _import(repo, "hr", [{"email": "zed@x.com"}])
-    assert status("ada@x.com") == "active"
+    ada, bea = repo.get("ada@x.com"), repo.get("bea@x.com")
+    assert (status("ada@x.com"), ada["source"], ada["title"], ada["unit"]) == ("active", "contractors", None, "Crew")
+    assert (status("bea@x.com"), bea["source"], bea["title"]) == ("active", "sync:okta", "Okta")
     _import(repo, "contractors", [{"email": "zed@x.com"}])
+    ada = repo.get("ada@x.com")
+    assert (status("ada@x.com"), ada["source"], ada["title"], ada["unit"]) == ("departed", "hr", "Hr", "Crew")
+
+
+def test_dropping_the_main_source_decides_its_people_without_a_main_source(repo):
+    _import(repo, "hr", [{"email": "ada@x.com"}])
+    _listed(repo, "sync:okta", ListedUser(external_id="o1", email="ada@x.com", account_status="disabled"))
+    execute("UPDATE org_sources SET main = true WHERE source = 'hr'")
+    assert status("ada@x.com") == "active"
+    assert repo.remove_source("hr")["source"] == "hr"
     assert status("ada@x.com") == "departed"

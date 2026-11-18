@@ -362,10 +362,10 @@ def drop_source(conn: sa.Connection, source: str) -> list[str] | None:
         {"source": source},
     ).all()
     people = {r[1] for r in removed}
-    recompute_departure(conn, people)
-    derive(conn, people, locked=True)
     conn.execute(sa.text("DELETE FROM org_sources WHERE source = :source"), {"source": source})
     _renumber_imports(conn, _ranked_imports(conn))
+    recompute_departure(conn, people)
+    derive(conn, people, locked=True)
     return sorted(r[0] for r in removed if r[2] is None)
 
 
@@ -378,6 +378,7 @@ def write_source_rows(
     imported_by: str | None,
     replace: bool,
     removals: Iterable[str] = (),
+    keep_removed: bool = True,
 ) -> dict[str, Any]:
     conn.execute(
         sa.text(
@@ -407,10 +408,13 @@ def write_source_rows(
     removal_emails = sorted({e for e in removals if e in held})
     people = _people_for_emails(conn, incoming_emails)
     kept_people = sorted({people[e] for e in incoming_emails})
+    removal = (
+        "UPDATE directory_source_rows SET removed_at = now()" if keep_removed else "DELETE FROM directory_source_rows"
+    )
     if replace:
         conn.execute(
             sa.text(
-                "UPDATE directory_source_rows SET removed_at = COALESCE(removed_at, now()) WHERE source = :source "
+                f"{removal} WHERE source = :source AND removed_at IS NULL "
                 "AND NOT (person_id = ANY(CAST(:people AS text[])))"
             ),
             {"source": source, "people": kept_people},
@@ -418,8 +422,7 @@ def write_source_rows(
     elif removal_emails:
         conn.execute(
             sa.text(
-                "UPDATE directory_source_rows SET removed_at = COALESCE(removed_at, now()) "
-                "WHERE source = :source AND person_id = ANY(CAST(:people AS text[]))"
+                f"{removal} WHERE source = :source AND removed_at IS NULL AND person_id = ANY(CAST(:people AS text[]))"
             ),
             {"source": source, "people": [held[e] for e in removal_emails]},
         )
