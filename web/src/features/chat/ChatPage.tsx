@@ -1,5 +1,5 @@
 import { DecisionView, type DecisionHandlers } from './DecisionView'
-import { ChatDock, chatColumn, SidePanel } from '../../patterns'
+import { ChatDock, chatColumn, SidePanel, useNarrow } from '../../patterns'
 import { Button, ChatNotice, useFileDropTarget } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -671,11 +671,22 @@ export const ChatPage = ({
   const paneComputerId = !panelInParent ? (conversationComputerId ?? null) : null
   const chatComputerState = useComputer(conversationComputerId)
   const startingComputer = session.state.turnInFlight && computerIsStarting(chatComputerState.data)
-  const computerPaneOpen = sidePane.isOpen('computer') && paneComputerId !== null
+  const phone = useNarrow()
+  const waitingKey = Object.values(session.state.decisions)
+    .filter((card) => card.decision === null)
+    .map((card) => card.requestId)
+    .join(' ')
+  const [computerOverWaiting, setComputerOverWaiting] = useState<string | null>(null)
+  const computerYields = phone && waitingKey !== '' && computerOverWaiting !== waitingKey
+  const computerPaneOpen = sidePane.isOpen('computer') && paneComputerId !== null && !computerYields
   const openComputerPane = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: COMPUTERS_KEY, exact: true })
     openSidePane('computer')
   }, [queryClient, openSidePane])
+  const showComputerPane = () => {
+    setComputerOverWaiting(waitingKey)
+    openComputerPane()
+  }
   const closeComputerPane = () => {
     computerPaneDismissed.current = chatId
     closeDock()
@@ -1558,6 +1569,9 @@ export const ChatPage = ({
                 computerId={paneComputerId}
                 follow={{ sessionId: chatId, agentId }}
                 onClose={closeComputerPane}
+                onBackToWaiting={
+                  phone && waitingKey !== '' ? () => setComputerOverWaiting(null) : undefined
+                }
               />
             )}
             {backgroundRuns && sidePane.isOpen('run') && detailRunId && (
@@ -1664,7 +1678,7 @@ export const ChatPage = ({
                     {paneComputerId && (
                       <ComputerPaneButton
                         open={computerPaneOpen}
-                        onClick={computerPaneOpen ? closeComputerPane : openComputerPane}
+                        onClick={computerPaneOpen ? closeComputerPane : showComputerPane}
                       />
                     )}
                     {panelToggleAgent && (

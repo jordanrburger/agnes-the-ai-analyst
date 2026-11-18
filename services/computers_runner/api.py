@@ -42,6 +42,7 @@ NESTED_INTERFACE_PREFIXES = ("lo", "docker", "br-", "veth", "virbr")
 SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 MODE_RE = re.compile(r"^0[0-7]{3}$")
 RAW_PROXY_PREFIX_RE = re.compile(rb"^/computers/[^/]+/proxy/[^/]+/")
+UP_LOCKS: dict[str, asyncio.Lock] = {}
 
 
 SNAPSHOT_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$")
@@ -206,11 +207,16 @@ async def _up(incus: Incus, name: str, spec: ComputerSpec) -> dict:
         await incus.volume_create(POOL, volume, spec.disk_gb)
     meta = await incus.get(name)
     launched = meta is None
-    if launched:
-        await incus.ensure_profile(PROFILE)
-        await incus.launch(name, spec.image, rendered["config"], rendered["devices"], spec.kind == "vm")
-    elif meta.get("status") != "Running":
-        await incus.start(name)
+    try:
+        if launched:
+            await incus.ensure_profile(PROFILE)
+            await incus.launch(name, spec.image, rendered["config"], rendered["devices"], spec.kind == "vm")
+        elif meta.get("status") != "Running":
+            await incus.start(name)
+    except IncusError:
+        current = await incus.get(name)
+        if current is None or current.get("status") != "Running":
+            raise
     deadline = time.monotonic() + IPV4_WAIT_SECONDS
     while True:
         meta = await incus.get(name)
@@ -249,7 +255,8 @@ async def list_computers(instance: str = "") -> list[dict]:
 
 @app.post("/computers/{name}/up", dependencies=[Depends(_check_token)])
 async def up(spec: ComputerSpec, name: str = Depends(_name)) -> dict:
-    return await _up(_incus(), name, spec)
+    async with UP_LOCKS.setdefault(name, asyncio.Lock()):
+        return await _up(_incus(), name, spec)
 
 
 @app.get("/computers/{name}/status", dependencies=[Depends(_check_token)])
