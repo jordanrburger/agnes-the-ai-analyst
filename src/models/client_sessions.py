@@ -56,6 +56,7 @@ class ClientSession(Base):
         UniqueConstraint("client", "client_session_id", name="uq_client_sessions_client_session"),
         Index("ix_client_sessions_owner_last", "owner_user_id", "last_received_at"),
         Index("ix_client_sessions_identity", "identity_id"),
+        Index("ix_client_sessions_last_received", "last_received_at"),
     )
 
 

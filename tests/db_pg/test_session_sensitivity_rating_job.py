@@ -107,6 +107,25 @@ def _append(engine, thread_id, texts, start, *, source="telemetry", first=0):
     ClientSessionsPgRepository(engine).append(events, source=source, owner=Owner("owner", "token"))
 
 
+def _attempted(engine, thread_id, *, minutes):
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "update session_classification set attempted_at = now() - make_interval(mins => :m) "
+                "where thread_id = :t"
+            ),
+            {"m": minutes, "t": thread_id},
+        )
+
+
+def _received(engine, thread_id, at):
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text("update client_sessions set last_received_at = :at where client_session_id = :t"),
+            {"at": at, "t": thread_id},
+        )
+
+
 def _keys(row):
     return [pair[0] for pair in row["checked"]]
 
@@ -149,10 +168,50 @@ def test_error_keeps_previous_rating_and_counts_attempts(job):
     _append(job.engine, "s4", ["c"], ENDED, first=2)
     job.provider.fail = True
     assert job.run()["errors"] == 1
-    job.run()
+    assert job.run()["errors"] == 0
+    _attempted(job.engine, "s4", minutes=11)
+    assert job.run()["errors"] == 1
     row = job.row("s4")
     assert (row["status"], row["attempts"], row["decision"]) == ("error", 2, "restrict")
     assert _keys(row) == ["k0", "k1"]
+    assert len(job.provider.calls) == 3
+
+
+def test_new_sessions_go_before_retries(job, monkeypatch):
+    from app.worker import kinds_session_sensitivity
+
+    _append(job.engine, "old", ["a"], ENDED - timedelta(hours=1))
+    job.provider.fail = True
+    job.run()
+    _attempted(job.engine, "old", minutes=60)
+    _append(job.engine, "new", ["b"], ENDED)
+    job.provider.fail = False
+    monkeypatch.setattr(kinds_session_sensitivity, "CANDIDATE_LIMIT", 1)
+    job.run()
+    assert job.provider.calls[-1] == ["k0"] and job.row("new")["status"] == "ok"
+    assert job.row("old")["status"] == "error"
+
+
+def test_a_failing_session_records_an_error(job, monkeypatch):
+    from app.worker import kinds_session_sensitivity
+
+    def broken(thread_id, user_id):
+        raise OSError("unreadable")
+
+    _append(job.engine, "s11", ["a"], ENDED)
+    monkeypatch.setattr(kinds_session_sensitivity, "session_events", broken)
+    assert job.run()["errors"] == 1
+    row = job.row("s11")
+    assert (row["status"], row["attempts"], row["error"]) == ("error", 1, "rating failed")
+    assert job.run()["errors"] == 0
+
+
+def test_a_second_run_skips_while_one_holds_the_lease(job):
+    _append(job.engine, "s12", ["a"], ENDED)
+    with job.repo.rating_lease() as acquired:
+        assert acquired
+        assert job.run()["skipped"] == "already_running"
+    assert job.provider.calls == []
 
 
 def test_running_session_never_loosens(job):
@@ -181,6 +240,7 @@ def test_sessions_before_switch_on_are_skipped(job):
 
 def test_changed_actions_redecide_stored_ratings_without_the_provider(job):
     _append(job.engine, "s7", ["a", "b"], ENDED)
+    _received(job.engine, "s7", ENDED)
     job.provider.answer = {"personal"}
     job.run()
     row = job.row("s7")
@@ -199,7 +259,9 @@ def test_session_without_events_is_not_due(job):
     result = job.run()
     assert (result["rated"], result["errors"]) == (0, 0)
     assert job.provider.calls == []
-    assert job.row("s8") is None
+    row = job.row("s8")
+    assert (row["rated_at"], row["decision"], row["content_seen_at"] is not None) == (None, "pending", True)
+    assert job.repo.due_candidates(10, since=NOW - timedelta(days=1)) == []
 
 
 def test_partly_covered_ended_session_is_rated_again_without_new_content(job):

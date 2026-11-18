@@ -27,7 +27,8 @@ KIND = "session-sensitivity-rate"
 SOURCE = "analyst"
 CANDIDATE_LIMIT = 500
 REDECIDE_PAGE = 200
-BUDGET_SECONDS = 480.0
+LEASE_SECONDS = 600
+BUDGET_SECONDS = LEASE_SECONDS * 0.8
 
 
 def actions_digest(actions: Mapping[str, str]) -> str:
@@ -109,7 +110,7 @@ class _Run:
         self.config = config
         self.digest = actions_digest(config.actions)
         self.held: list[str] = []
-        self.result: dict[str, Any] = {"rated": 0, "errors": 0, "redecided": 0, "skipped": None}
+        self.result: dict[str, Any] = _result()
 
     def redecide_on_actions(self, deadline: float) -> None:
         after = None
@@ -118,29 +119,37 @@ class _Run:
             rows = self.repo.actions_stale_page(self.digest, REDECIDE_PAGE, after)
             now = datetime.now(UTC)
             for row in rows:
-                categories = _stored_categories(row["categories"])
-                if not categories or missing_required(categories, self.config.actions):
-                    continue
-                decision = never_looser(
-                    row["decision"],
-                    decide(categories, self.config.actions),
-                    running=_running(row["last_event_at"], self.config, now),
-                )
-                if self.repo.redecide(
-                    row["source"],
-                    row["thread_id"],
-                    decision=decision,
-                    was_decision=row["decision"],
-                    was_rated_at=row["rated_at"],
-                    erase_after=erase_after,
-                    versions={**(row["versions"] or {}), "actions": self.digest},
-                ):
-                    self.result["redecided"] += int(decision != row["decision"])
-                    if decision not in (NORMAL, row["decision"]) and row["source"] == SOURCE:
-                        self.held.append(row["thread_id"])
+                try:
+                    self.redecide_row(row, now, erase_after)
+                except Exception as exc:
+                    logger.warning(
+                        "session sensitivity: re-deciding %s failed: %s", row["thread_id"], type(exc).__name__
+                    )
             if len(rows) < REDECIDE_PAGE:
                 return
             after = (rows[-1]["source"], rows[-1]["thread_id"])
+
+    def redecide_row(self, row: Mapping[str, Any], now: datetime, erase_after: timedelta) -> None:
+        categories = _stored_categories(row["categories"])
+        if not categories or missing_required(categories, self.config.actions):
+            return
+        decision = never_looser(
+            row["decision"],
+            decide(categories, self.config.actions),
+            running=_running(row["last_event_at"], self.config, now),
+        )
+        if self.repo.redecide(
+            row["source"],
+            row["thread_id"],
+            decision=decision,
+            was_decision=row["decision"],
+            was_rated_at=row["rated_at"],
+            erase_after=erase_after,
+            versions={**(row["versions"] or {}), "actions": self.digest},
+        ):
+            self.result["redecided"] += int(decision != row["decision"])
+            if decision not in (NORMAL, row["decision"]) and row["source"] == SOURCE:
+                self.held.append(row["thread_id"])
 
     def error(self, row: Mapping[str, Any], reason: str) -> None:
         self.repo.record_error(
@@ -167,6 +176,10 @@ class _Run:
         self.repo.mark_seen(SOURCE, row["thread_id"], at=row["changed_at"], was_rated_at=row["rated_at"])
 
     def session(self, row: Mapping[str, Any]) -> None:
+        if row["owners"] != 1:
+            logger.warning("session sensitivity: %s has %d owners; skipped", row["thread_id"], row["owners"])
+            self.repo.mark_empty_seen(SOURCE, row["thread_id"], user_id=None, at=row["changed_at"])
+            return
         events, raw_lines = session_events(row["thread_id"], row["user_id"])
         now = datetime.now(UTC)
         stored = row["checked"] if isinstance(row["checked"], list) else []
@@ -181,6 +194,7 @@ class _Run:
                 was_rated_at=row["rated_at"],
             )
         if not events:
+            self.repo.mark_empty_seen(SOURCE, row["thread_id"], user_id=row["user_id"], at=row["changed_at"])
             return
         last_event_at = _last_event_at(events, row)
         running = _running(last_event_at, self.config, now)
@@ -225,7 +239,7 @@ class _Run:
         covered = keys.index(rating.covered_through_key) + 1
         previous_decision = row["decision"] if row["rated_at"] is not None else None
         decision = never_looser(previous_decision, decide(rating.categories, self.config.actions), running=running)
-        self.repo.save_rating(
+        saved = self.repo.save_rating(
             SOURCE,
             thread_id,
             user_id=row["user_id"],
@@ -247,10 +261,17 @@ class _Run:
             ],
             erase_due_at=_erase_due(decision, last_event_at, self.config),
             content_seen_at=row["changed_at"] if covered == len(events) and not running else None,
+            was_rated_at=row["rated_at"],
         )
+        if not saved:
+            return
         self.result["rated"] += 1
         if decision != NORMAL:
             self.held.append(thread_id)
+
+
+def _result(skipped: str | None = None) -> dict[str, Any]:
+    return {"rated": 0, "errors": 0, "redecided": 0, "skipped": skipped}
 
 
 def run_session_sensitivity(payload: dict) -> dict:
@@ -259,12 +280,19 @@ def run_session_sensitivity(payload: dict) -> dict:
 
     config = get_session_sensitivity_config()
     if config is None:
-        return {"rated": 0, "errors": 0, "skipped": "switch_off"}
+        return _result("switch_off")
     try:
         repo = session_classification_repo()
     except RequiresPostgresBackend:
-        return {"rated": 0, "errors": 0, "skipped": "requires_postgres"}
+        return _result("requires_postgres")
     window = _window(payload or {})
+    with repo.rating_lease() as acquired:
+        if not acquired:
+            return _result("already_running")
+        return _sweep(repo, config, window)
+
+
+def _sweep(repo: Any, config: SensitivityConfig, window: tuple[datetime, datetime] | None) -> dict[str, Any]:
     deadline = time.monotonic() + BUDGET_SECONDS
     run = _Run(repo, provider_for(config), config)
     try:
@@ -277,7 +305,7 @@ def run_session_sensitivity(payload: dict) -> dict:
                 run.session(row)
             except Exception as exc:
                 logger.warning("session sensitivity: rating %s failed: %s", row["thread_id"], type(exc).__name__)
-                run.result["errors"] += 1
+                run.error(row, "rating failed")
     finally:
         if run.held:
             from src.session_purge import withdraw_held_signals

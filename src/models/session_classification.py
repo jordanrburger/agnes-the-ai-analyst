@@ -41,6 +41,7 @@ class SessionClassification(Base):
     last_event_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     erase_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     content_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    attempted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         CheckConstraint(
@@ -52,6 +53,12 @@ class SessionClassification(Base):
         ),
         CheckConstraint("status in ('pending', 'ok', 'error')", name="ck_session_classification_status"),
         Index("ix_session_classification_decision", "decision"),
+        Index(
+            "ix_session_classification_attention",
+            "source",
+            "thread_id",
+            postgresql_where=text("content_seen_at IS NULL OR status = 'error'"),
+        ),
     )
 
 

@@ -144,7 +144,10 @@ class UsageSessionSummary(Base):
     user_id: Mapped[str | None] = mapped_column(String, nullable=True)
     origin: Mapped[str | None] = mapped_column(String, nullable=True)
 
-    __table_args__ = (Index("idx_usage_session_started_file", "started_at", "session_file"),)
+    __table_args__ = (
+        Index("idx_usage_session_started_file", "started_at", "session_file"),
+        Index("ix_usage_session_summary_session_id", "session_id"),
+    )
 
 
 class UsageTurn(Base):

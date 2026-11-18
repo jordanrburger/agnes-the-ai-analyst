@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+import contextlib
+from collections.abc import Iterator, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -22,24 +23,33 @@ _STATE = SessionSensitivityState.__table__
 ENABLED_SINCE_KEY = "enabled_since"
 ANALYST_SOURCE = "analyst"
 STORE_CLIENTS = ("claude_code", "codex")
-CONTENT_KINDS = ("prompt", "response", "tool_call", "tool_result")
+_ATTENTION = "(content_seen_at is null or status = 'error')"
 _DUE_CANDIDATES = sa.text(
-    "with sessions as ("
-    "select s.client_session_id as thread_id, s.owner_user_id as user_id, "
-    "coalesce(s.first_event_at, s.first_received_at) as first_at, "
-    "coalesce(s.last_event_at, s.last_received_at) as end_at, s.last_received_at as changed_at "
-    "from client_sessions s where s.client = any(:clients) and s.owner_user_id is not null "
-    "and exists (select 1 from client_session_events e where e.part = s.part and e.session_id = s.id "
-    "and e.kind = any(:kinds)) "
-    "union all "
-    "select u.session_id, min(u.user_id), min(coalesce(u.started_at, u.uploaded_at, u.extracted_at)), "
-    "max(coalesce(u.ended_at, u.started_at, u.uploaded_at, u.extracted_at)), "
-    "max(greatest(u.uploaded_at, u.extracted_at)) "
-    "from usage_session_summary u where u.user_id is not null and not exists ("
-    "select 1 from client_sessions s where s.client = any(:clients) and s.client_session_id = u.session_id) "
-    "group by u.session_id having count(distinct u.user_id) = 1 "
-    "and sum(u.user_messages + u.assistant_messages + u.tool_calls) > 0) "
-    "select c.thread_id, c.user_id, c.first_at, c.end_at, c.changed_at, "
+    "with tracked as (select thread_id from session_classification "
+    "where source = :source and purged_at is null and " + _ATTENTION + "), "
+    "store_keys as (select client_session_id as thread_id from client_sessions "
+    "where last_received_at >= :floor union select thread_id from tracked), "
+    "file_keys as (select session_id as thread_id from usage_session_summary "
+    "where started_at >= :floor union select thread_id from tracked), "
+    "store as (select s.client_session_id as thread_id, min(s.owner_user_id) as user_id, "
+    "count(distinct s.owner_user_id) as owners, "
+    "min(coalesce(s.first_event_at, s.first_received_at)) as first_at, "
+    "max(coalesce(s.last_event_at, s.last_received_at)) as end_at, max(s.last_received_at) as changed_at "
+    "from client_sessions s join store_keys k on k.thread_id = s.client_session_id "
+    "where s.client = any(:clients) and s.owner_user_id is not null "
+    "group by s.client_session_id), "
+    "files as (select u.session_id as thread_id, min(u.user_id) as user_id, "
+    "count(distinct u.user_id) as owners, "
+    "min(coalesce(u.started_at, u.uploaded_at, u.extracted_at)) as first_at, "
+    "max(coalesce(u.ended_at, u.started_at, u.uploaded_at, u.extracted_at)) as end_at, "
+    "max(greatest(u.ended_at, u.uploaded_at, u.extracted_at)) as changed_at "
+    "from usage_session_summary u join file_keys k on k.thread_id = u.session_id "
+    "where u.user_id is not null "
+    "and not exists (select 1 from client_sessions s "
+    "where s.client = any(:clients) and s.client_session_id = u.session_id) "
+    "group by u.session_id), "
+    "sessions as (select * from store union all select * from files) "
+    "select c.thread_id, c.user_id, c.owners, c.first_at, c.end_at, c.changed_at, "
     "sc.checked, sc.decision, sc.status, sc.rated_at, sc.categories "
     "from sessions c left join session_classification sc on sc.source = :source and sc.thread_id = c.thread_id "
     "where sc.purged_at is null "
@@ -47,10 +57,15 @@ _DUE_CANDIDATES = sa.text(
     "where pc.client_session_id = c.thread_id and pc.user_id = c.user_id) "
     "and (c.first_at >= :since or sc.rated_at is not null or sc.status = 'error' "
     "or c.end_at between cast(:window_from as timestamptz) and cast(:window_to as timestamptz)) "
-    "and (sc.thread_id is null or sc.rated_at is null or sc.status <> 'ok' or sc.content_seen_at is null "
-    "or c.changed_at > sc.content_seen_at) "
-    "order by c.changed_at, c.thread_id limit :limit"
+    "and ((sc.status is distinct from 'error' and (sc.thread_id is null or sc.content_seen_at is null "
+    "or c.changed_at > sc.content_seen_at)) "
+    "or (sc.status = 'error' and (sc.attempted_at is null or sc.attempted_at <= now() - case when sc.error_mark "
+    "then interval '24 hours' else least(interval '10 minutes' * power(2, least(greatest(sc.attempts, 1), 12) - 1), "
+    "interval '6 hours') end))) "
+    "order by coalesce(sc.status = 'error', false), c.changed_at, c.thread_id limit :limit"
 )
+_UNCHECKED: Any = object()
+_RATING_LEASE_ID = 0x41474E59
 
 
 def _effective() -> Any:
@@ -82,7 +97,8 @@ class SessionClassificationPgRepository:
         thresholds_version: int = 1,
         erase_due_at: datetime | None = None,
         content_seen_at: datetime | None = None,
-    ) -> None:
+        was_rated_at: datetime | None = _UNCHECKED,
+    ) -> bool:
         values = {
             "user_id": user_id,
             "provider": provider,
@@ -106,6 +122,9 @@ class SessionClassificationPgRepository:
         with self._engine.begin() as conn:
             where = (_TABLE.c.source == source, _TABLE.c.thread_id == thread_id)
             previous = conn.execute(sa.select(_TABLE).where(*where).with_for_update()).mappings().first()
+            guarded = was_rated_at is not _UNCHECKED
+            if guarded and (previous["rated_at"] if previous is not None else None) != was_rated_at:
+                return False
             if previous is not None and previous["rated_at"] is not None:
                 conn.execute(
                     sa.insert(_HISTORY).values(
@@ -120,12 +139,15 @@ class SessionClassificationPgRepository:
                     )
                 )
             stmt = pg_insert(_TABLE).values(source=source, thread_id=thread_id, **values)
-            conn.execute(
+            written = conn.execute(
                 stmt.on_conflict_do_update(
                     index_elements=["source", "thread_id"],
                     set_={key: stmt.excluded[key] for key in values},
+                    where=_TABLE.c.rated_at.is_not_distinct_from(was_rated_at) if guarded else None,
                 )
-            )
+            ).rowcount
+            if not written:
+                return False
             conn.execute(sa.delete(_CHUNKS).where(_CHUNKS.c.source == source, _CHUNKS.c.thread_id == thread_id))
             if chunks:
                 conn.execute(
@@ -142,6 +164,7 @@ class SessionClassificationPgRepository:
                         for chunk in chunks
                     ],
                 )
+        return True
 
     def record_error(
         self,
@@ -164,6 +187,7 @@ class SessionClassificationPgRepository:
             error_mark=1 >= error_after,
             decision="pending",
             thresholds_version=1,
+            attempted_at=sa.func.now(),
         )
         attempts = _TABLE.c.attempts + 1
         stmt = stmt.on_conflict_do_update(
@@ -175,6 +199,7 @@ class SessionClassificationPgRepository:
                 "error": stmt.excluded.error,
                 "attempts": attempts,
                 "error_mark": sa.or_(_TABLE.c.error_mark, attempts >= error_after),
+                "attempted_at": sa.func.now(),
             },
         ).returning(_TABLE.c.attempts)
         with self._engine.begin() as conn:
@@ -241,8 +266,8 @@ class SessionClassificationPgRepository:
                 {
                     "source": ANALYST_SOURCE,
                     "clients": list(STORE_CLIENTS),
-                    "kinds": list(CONTENT_KINDS),
                     "since": since,
+                    "floor": min(since, window[0]) if window else since,
                     "window_from": window[0] if window else None,
                     "window_to": window[1] if window else None,
                     "limit": limit,
@@ -285,10 +310,22 @@ class SessionClassificationPgRepository:
         return result.rowcount > 0
 
     def actions_stale_page(self, digest: str, limit: int, after: tuple[str, str] | None = None) -> list[dict[str, Any]]:
+        received = (
+            sa.select(sa.func.max(sa.column("last_received_at")))
+            .select_from(
+                sa.table(
+                    "client_sessions",
+                    sa.column("client"),
+                    sa.column("client_session_id"),
+                    sa.column("last_received_at"),
+                )
+            )
+            .where(sa.column("client").in_(STORE_CLIENTS), sa.column("client_session_id") == _TABLE.c.thread_id)
+            .scalar_subquery()
+        )
         conditions = [
             _TABLE.c.purged_at.is_(None),
             _TABLE.c.rated_at.is_not(None),
-            _TABLE.c.thresholds_version != 0,
             _TABLE.c.categories != sa.text("'{}'::jsonb"),
             _TABLE.c.versions["actions"].astext.is_distinct_from(digest),
         ]
@@ -303,13 +340,43 @@ class SessionClassificationPgRepository:
                     _TABLE.c.versions,
                     _TABLE.c.decision,
                     _TABLE.c.rated_at,
-                    _TABLE.c.last_event_at,
+                    sa.func.greatest(_TABLE.c.last_event_at, received).label("last_event_at"),
                 )
                 .where(*conditions)
                 .order_by(_TABLE.c.source, _TABLE.c.thread_id)
                 .limit(limit)
             )
             return [dict(row) for row in rows.mappings()]
+
+    def mark_empty_seen(self, source: str, thread_id: str, *, user_id: str | None, at: datetime) -> None:
+        stmt = pg_insert(_TABLE).values(
+            source=source,
+            thread_id=thread_id,
+            user_id=user_id,
+            decision="pending",
+            thresholds_version=1,
+            content_seen_at=at,
+        )
+        with self._engine.begin() as conn:
+            conn.execute(
+                stmt.on_conflict_do_update(
+                    index_elements=["source", "thread_id"], set_={"content_seen_at": stmt.excluded.content_seen_at}
+                )
+            )
+
+    @contextlib.contextmanager
+    def rating_lease(self) -> Iterator[bool]:
+        with self._engine.connect() as conn:
+            acquired = bool(
+                conn.execute(sa.text("select pg_try_advisory_lock(:key)"), {"key": _RATING_LEASE_ID}).scalar()
+            )
+            conn.commit()
+            try:
+                yield acquired
+            finally:
+                if acquired:
+                    conn.execute(sa.text("select pg_advisory_unlock(:key)"), {"key": _RATING_LEASE_ID})
+                    conn.commit()
 
     def get(self, source: str, thread_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:

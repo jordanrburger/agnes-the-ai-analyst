@@ -3755,12 +3755,14 @@ def register_all_kinds() -> None:
             retry_in_seconds=None,
         )
     )
+    from app.worker.kinds_session_sensitivity import LEASE_SECONDS as SESSION_SENSITIVITY_LEASE_S
+
     register_kind(
         JobKind(
             name="session-sensitivity-rate",
             handler=_run_session_sensitivity,
             lane=LIGHT_LANE,
-            lease_seconds=600,
+            lease_seconds=SESSION_SENSITIVITY_LEASE_S,
             retry_in_seconds=None,
         )
     )
