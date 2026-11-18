@@ -19,7 +19,7 @@ from src.models.improvement_proposals import ImprovementProposal, ImprovementPro
 from src.models.memory_checks import MemoryCheckEvaluation
 from src.models.memory_signals import MemorySignal
 from src.repositories.memory_signals_pg import ITEM_REPORT_SOURCE
-from src.repositories.session_taxonomy_pg import not_private_sql
+from src.repositories.session_taxonomy_pg import not_private_sql, session_content_visible_sql
 from src.session_analysis.record import SOURCES as CONVERSATION_SOURCES
 
 TARGET_KIND_MEMORY = "memory"
@@ -859,7 +859,10 @@ class ImprovementProposalsPgRepository:
     def _evidence_rows(self, conn: Connection, proposal_id: str) -> list[dict]:
         rows = conn.execute(
             sa.select(self._evidence)
-            .where(self._evidence.c.proposal_id == proposal_id)
+            .where(
+                self._evidence.c.proposal_id == proposal_id,
+                sa.text(session_content_visible_sql(self._evidence.name)),
+            )
             .order_by(self._evidence.c.created_at, self._evidence.c.id)
         )
         return [dict(r._mapping) for r in rows]
@@ -908,7 +911,11 @@ class ImprovementProposalsPgRepository:
         evidence = self._evidence
         stmt = (
             sa.select(evidence)
-            .where(evidence.c.proposal_id.in_(wanted), evidence.c.proposal_id.in_(self._admitted(reader)))
+            .where(
+                evidence.c.proposal_id.in_(wanted),
+                evidence.c.proposal_id.in_(self._admitted(reader)),
+                sa.text(session_content_visible_sql(evidence.name)),
+            )
             .order_by(evidence.c.created_at.desc(), evidence.c.id)
             .limit(limit)
         )

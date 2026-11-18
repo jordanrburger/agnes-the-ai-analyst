@@ -36,6 +36,8 @@ class TaxonomyEditRefused(Exception):
         super().__init__(detail)
         self.code = code
         self.detail = detail
+
+
 HEALTH_LEVELS = {"topic": "topic_id", "category": "category_id", "theme": "theme_id"}
 CURRENT_SIGNAL_SQL = (
     "ms.origin = 'session_analysis' AND ms.withdrawn_at IS NULL AND ms.prompt_version = coalesce(("
@@ -59,19 +61,21 @@ def _sensitivity_gate_active() -> bool:
 
 def not_held_sql(alias: str) -> str:
     cleared = (
-        f"SELECT 1 FROM session_classification sc WHERE sc.source = {alias}.source "
-        f"AND sc.thread_id = {alias}.thread_id"
+        f"SELECT 1 FROM session_classification sc WHERE sc.source = {alias}.source AND sc.thread_id = {alias}.thread_id"
     )
     if _sensitivity_gate_active():
-        return (
-            f"({alias}.source <> 'analyst' OR EXISTS ({cleared} "
-            f"AND {_EFFECTIVE_SQL} = 'normal'))"
-        )
+        return f"({alias}.source <> 'analyst' OR EXISTS ({cleared} AND {_EFFECTIVE_SQL} = 'normal'))"
     return f"NOT EXISTS ({cleared} AND {_EFFECTIVE_SQL} <> 'normal')"
 
 
 def not_private_sql(alias: str) -> str:
     return not_held_sql(alias) + " AND " + not_private_only_sql(alias)
+
+
+def session_content_visible_sql(alias: str) -> str:
+    if not _sensitivity_gate_active():
+        return "TRUE"
+    return f"({alias}.source IS NULL OR {not_held_sql(alias)})"
 
 
 def not_private_only_sql(alias: str) -> str:
@@ -419,9 +423,7 @@ class SessionTaxonomyPgRepository:
             ).mappings()
             return [dict(r) for r in rows], int(total or 0)
 
-    def rename(
-        self, node_id: str, *, name: str, description: str | None, actor_user_id: str, now: datetime
-    ) -> bool:
+    def rename(self, node_id: str, *, name: str, description: str | None, actor_user_id: str, now: datetime) -> bool:
         with self._engine.begin() as conn:
             node = _live_for_update(conn, node_id)
             values: dict[str, Any] = {"name": name, "name_pinned": True, "named_at": now, "updated_at": now}
@@ -438,7 +440,9 @@ class SessionTaxonomyPgRepository:
             if before == after:
                 return False
             _update(conn, node_id, values)
-            _record(conn, now, actor_user_id, [{"kind": "renamed", "node_id": node_id, "before": before, "after": after}])
+            _record(
+                conn, now, actor_user_id, [{"kind": "renamed", "node_id": node_id, "before": before, "after": after}]
+            )
             return True
 
     def move(self, node_id: str, *, parent_id: str, actor_user_id: str, now: datetime) -> bool:
@@ -449,7 +453,9 @@ class SessionTaxonomyPgRepository:
                 raise TaxonomyEditRefused("invalid", "a Conversation Theme has no parent to move under")
             parent = _for_update(conn, parent_id)
             if parent["level"] != wanted:
-                raise TaxonomyEditRefused("invalid", f"a {node['level']} moves under a {wanted}, not a {parent['level']}")
+                raise TaxonomyEditRefused(
+                    "invalid", f"a {node['level']} moves under a {wanted}, not a {parent['level']}"
+                )
             if parent["status"] != "active":
                 raise TaxonomyEditRefused("conflict", f"the target {wanted} is {parent['status']}")
             if node["parent_id"] == parent_id:
@@ -471,9 +477,11 @@ class SessionTaxonomyPgRepository:
                     raise TaxonomyEditRefused("conflict", f"node {row['id']} is {row['status']}")
             if node["level"] != survivor["level"]:
                 raise TaxonomyEditRefused("invalid", "only two nodes at the same level can be merged")
-            children = conn.execute(
-                select(n.id).where(n.parent_id == node_id, n.status.in_(LIVE_STATUSES)).order_by(n.id)
-            ).scalars().all()
+            children = (
+                conn.execute(select(n.id).where(n.parent_id == node_id, n.status.in_(LIVE_STATUSES)).order_by(n.id))
+                .scalars()
+                .all()
+            )
             if children:
                 conn.execute(update(n.__table__).where(n.id.in_(children)).values(parent_id=into_id, updated_at=now))
             conn.execute(
@@ -497,9 +505,11 @@ class SessionTaxonomyPgRepository:
         n = SessionTaxonomyNode
         with self._engine.begin() as conn:
             node = _live_for_update(conn, node_id)
-            children = conn.execute(
-                select(n.id).where(n.parent_id == node_id, n.status.in_(LIVE_STATUSES)).order_by(n.id)
-            ).scalars().all()
+            children = (
+                conn.execute(select(n.id).where(n.parent_id == node_id, n.status.in_(LIVE_STATUSES)).order_by(n.id))
+                .scalars()
+                .all()
+            )
             if children:
                 conn.execute(update(n.__table__).where(n.id.in_(children)).values(parent_id=None, updated_at=now))
             _update(conn, node_id, {"status": "retired", "updated_at": now})
@@ -803,6 +813,7 @@ class SessionTaxonomyPgRepository:
             counts["new_themes"] = sum(1 for r in new_nodes if r["id"] in kept_new and r["level"] == "theme")
             _record(conn, now, actor_user_id, created + events, run_id=run_id)
         return counts
+
 
 def _public_columns() -> list[Any]:
     return [c for c in SessionTaxonomyNode.__table__.columns if c.name not in _VECTOR_COLUMNS]
