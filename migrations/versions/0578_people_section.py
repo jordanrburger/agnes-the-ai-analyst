@@ -12,8 +12,8 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "0577_people_section"
-down_revision: str | None = "0576_sharepoint_facts_docs"
+revision: str = "0578_people_section"
+down_revision: str | None = "0577_worker_load_minutes"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

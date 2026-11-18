@@ -82555,6 +82555,31 @@
         "title": "LlmRoutesResponse",
         "type": "object"
       },
+      "LoadPeriod": {
+        "properties": {
+          "minutes": {
+            "title": "Minutes",
+            "type": "integer"
+          },
+          "since": {
+            "format": "date-time",
+            "title": "Since",
+            "type": "string"
+          },
+          "until": {
+            "format": "date-time",
+            "title": "Until",
+            "type": "string"
+          }
+        },
+        "required": [
+          "since",
+          "until",
+          "minutes"
+        ],
+        "title": "LoadPeriod",
+        "type": "object"
+      },
       "LocalMdRequest": {
         "properties": {
           "content": {
@@ -117144,6 +117169,64 @@
           "estimate"
         ],
         "title": "RouteCompareStarted",
+        "type": "object"
+      },
+      "RouteLoad": {
+        "properties": {
+          "cpu_ms_max": {
+            "title": "Cpu Ms Max",
+            "type": "number"
+          },
+          "cpu_ms_mean": {
+            "title": "Cpu Ms Mean",
+            "type": "number"
+          },
+          "loop_cpu_ms_sum": {
+            "title": "Loop Cpu Ms Sum",
+            "type": "number"
+          },
+          "method": {
+            "title": "Method",
+            "type": "string"
+          },
+          "requests": {
+            "title": "Requests",
+            "type": "integer"
+          },
+          "route": {
+            "title": "Route",
+            "type": "string"
+          },
+          "thread_cpu_ms_sum": {
+            "title": "Thread Cpu Ms Sum",
+            "type": "number"
+          },
+          "wall_ms_max": {
+            "title": "Wall Ms Max",
+            "type": "number"
+          },
+          "wall_ms_mean": {
+            "title": "Wall Ms Mean",
+            "type": "number"
+          },
+          "wall_ms_sum": {
+            "title": "Wall Ms Sum",
+            "type": "number"
+          }
+        },
+        "required": [
+          "method",
+          "route",
+          "requests",
+          "wall_ms_sum",
+          "wall_ms_mean",
+          "wall_ms_max",
+          "loop_cpu_ms_sum",
+          "thread_cpu_ms_sum",
+          "cpu_ms_mean",
+          "cpu_ms_max"
+        ],
+        "title": "RouteLoad",
         "type": "object"
       },
       "RubricBody": {
@@ -156174,6 +156257,149 @@
         "title": "WhatsNewVersionModel",
         "type": "object"
       },
+      "WorkerLoad": {
+        "properties": {
+          "background_thread_cpu_ms": {
+            "title": "Background Thread Cpu Ms",
+            "type": "number"
+          },
+          "lag_ms_max": {
+            "title": "Lag Ms Max",
+            "type": "number"
+          },
+          "lag_ms_mean": {
+            "title": "Lag Ms Mean",
+            "type": "number"
+          },
+          "loop_thread_cpu_ms": {
+            "title": "Loop Thread Cpu Ms",
+            "type": "number"
+          },
+          "minutes": {
+            "title": "Minutes",
+            "type": "integer"
+          },
+          "pool_acquires": {
+            "title": "Pool Acquires",
+            "type": "integer"
+          },
+          "pool_capacity": {
+            "title": "Pool Capacity",
+            "type": "integer"
+          },
+          "pool_in_use_max": {
+            "title": "Pool In Use Max",
+            "type": "integer"
+          },
+          "pool_timeouts": {
+            "title": "Pool Timeouts",
+            "type": "integer"
+          },
+          "pool_wait_ms_max": {
+            "title": "Pool Wait Ms Max",
+            "type": "number"
+          },
+          "pool_wait_ms_sum": {
+            "title": "Pool Wait Ms Sum",
+            "type": "number"
+          },
+          "pool_waits": {
+            "title": "Pool Waits",
+            "type": "integer"
+          },
+          "process_cpu_ms": {
+            "title": "Process Cpu Ms",
+            "type": "number"
+          },
+          "replica": {
+            "title": "Replica",
+            "type": "string"
+          },
+          "requests": {
+            "title": "Requests",
+            "type": "integer"
+          },
+          "route_loop_cpu_ms": {
+            "title": "Route Loop Cpu Ms",
+            "type": "number"
+          },
+          "route_thread_cpu_ms": {
+            "title": "Route Thread Cpu Ms",
+            "type": "number"
+          },
+          "unattributed_cpu_ms": {
+            "title": "Unattributed Cpu Ms",
+            "type": "number"
+          }
+        },
+        "required": [
+          "replica",
+          "minutes",
+          "requests",
+          "lag_ms_mean",
+          "lag_ms_max",
+          "process_cpu_ms",
+          "loop_thread_cpu_ms",
+          "route_loop_cpu_ms",
+          "route_thread_cpu_ms",
+          "background_thread_cpu_ms",
+          "unattributed_cpu_ms",
+          "pool_acquires",
+          "pool_waits",
+          "pool_wait_ms_sum",
+          "pool_wait_ms_max",
+          "pool_timeouts",
+          "pool_in_use_max",
+          "pool_capacity"
+        ],
+        "title": "WorkerLoad",
+        "type": "object"
+      },
+      "WorkerLoadResponse": {
+        "properties": {
+          "generated_at": {
+            "format": "date-time",
+            "title": "Generated At",
+            "type": "string"
+          },
+          "period": {
+            "$ref": "#/components/schemas/LoadPeriod"
+          },
+          "routes": {
+            "items": {
+              "$ref": "#/components/schemas/RouteLoad"
+            },
+            "title": "Routes",
+            "type": "array"
+          },
+          "window": {
+            "enum": [
+              "15m",
+              "1h",
+              "6h",
+              "24h"
+            ],
+            "title": "Window",
+            "type": "string"
+          },
+          "workers": {
+            "items": {
+              "$ref": "#/components/schemas/WorkerLoad"
+            },
+            "title": "Workers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "window",
+          "generated_at",
+          "period",
+          "routes",
+          "workers"
+        ],
+        "title": "WorkerLoadResponse",
+        "type": "object"
+      },
       "WorkflowActivateBody": {
         "properties": {
           "acknowledged": {
@@ -160156,7 +160382,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.47.0"
+    "version": "1.5.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -202389,6 +202615,90 @@
         "summary": "Web Journeys",
         "tags": [
           "admin-telemetry"
+        ]
+      }
+    },
+    "/api/admin/telemetry/worker-load": {
+      "get": {
+        "description": "API worker load for one period. `routes` lists the route templates that used the most CPU, each with its request count, wall time and the CPU time measured while handling it, split into time on the event loop (`loop_cpu_ms_sum`; a response body the framework sends from a task of its own, such as a streamed response, is not included) and time in worker threads (`thread_cpu_ms_sum`). `workers` has one entry per server process: event-loop lag, CPU of the whole process against the CPU attributed to routes and to background work (`unattributed_cpu_ms` is the rest), and the database connection pool (acquisitions, attempts that waited 1 ms or longer including timed-out ones, wait time, timeouts, connections in use against capacity, `-1` when the pool has no limit). Once a process holds 4,000 unwritten minute and route cells (all minutes together, for example while the database is unreachable), further routes are counted under `OTHER __overflow__`. `pool_capacity` is `0` when the period has no acquisition or timeout. A request is counted in the minute it ends. Answers 404 while the worker load metrics switch is off.",
+        "operationId": "worker_load_report_api_admin_telemetry_worker_load_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "window",
+            "required": false,
+            "schema": {
+              "default": "1h",
+              "enum": [
+                "15m",
+                "1h",
+                "6h",
+                "24h"
+              ],
+              "title": "Window",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkerLoadResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Worker Load Report",
+        "tags": [
+          "admin-worker-load"
         ]
       }
     },
