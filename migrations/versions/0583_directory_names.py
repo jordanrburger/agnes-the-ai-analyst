@@ -1,7 +1,7 @@
 """A name on every directory row and every directory sync row, and ``name`` as a correctable field.
 
-Revision ID: 0582_directory_names
-Revises: 0581_capability_evidence_asks
+Revision ID: 0583_directory_names
+Revises: 0582_capability_evidence_asks
 
 The downgrade stashes the names and the ``name`` field of the directory rows, and the corrections whose field it
 rewrites to ``other``, into ``directory_downgrade_stash``, and the upgrade restores them. A correction that was
@@ -14,8 +14,8 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "0582_directory_names"
-down_revision: str | None = "0581_capability_evidence_asks"
+revision: str = "0583_directory_names"
+down_revision: str | None = "0582_capability_evidence_asks"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

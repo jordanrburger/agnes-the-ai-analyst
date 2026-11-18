@@ -1,7 +1,7 @@
 """Agent units, Capabilities and Capability evidence, and the Capability on a help record.
 
-Revision ID: 0577_agent_units_capabilities
-Revises: 0576_people_section
+Revision ID: 0578_agent_units_capabilities
+Revises: 0577_people_section
 
 The downgrade stashes every agent unit, Capability, Capability evidence row and help-record Capability link into
 ``directory_downgrade_stash``, and the upgrade restores them with their ids. A row whose user, agent or holder was
@@ -14,8 +14,8 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "0577_agent_units_capabilities"
-down_revision: str | None = "0576_people_section"
+revision: str = "0578_agent_units_capabilities"
+down_revision: str | None = "0577_people_section"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

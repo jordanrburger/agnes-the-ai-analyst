@@ -66,6 +66,7 @@ EXCLUDED_FROM_SWEEP = {
     "sso_group_sync": "an auth surface, not toggled on a shared instance",
     "google_group_source": "an auth surface, not toggled on a shared instance",
     "data_sync_cancel": "turning it on lets the sweep's admin persona stop a data sync running on the shared instance",
+    "sharepoint_scope_load": "its surfaces act on a SharePoint connection, and the shared instance has none",
     "sharepoint_site_registration": "its surfaces act on a SharePoint connection, and the shared instance has none",
     "session_analysis": "turning it on starts a paid LLM backfill over all conversation history",
     "facts_exclude_paths": "its surfaces act on a SharePoint connection, and the shared instance has none",
@@ -279,6 +280,7 @@ SWEEP: dict[str, SweptFlag] = {
     "extraction_facts_table_parts": SweptFlag(("extraction", "facts", "table_parts_enabled")),
     "chat_vertex_background_default": SweptFlag(("chat", "vertex_background_default")),
     "extraction_facts_batch_default": SweptFlag(("extraction", "facts", "batch_by_default")),
+    "extraction_facts_ledger_rows": SweptFlag(("extraction", "facts", "ledger_rows_enabled")),
     "extraction_facts_empty_reply_guard": SweptFlag(("extraction", "facts", "empty_reply_guard_enabled")),
     "extraction_facts_table_relationships": SweptFlag(("extraction", "facts", "table_relationships_enabled")),
     "mcp_query_param_token": SweptFlag(

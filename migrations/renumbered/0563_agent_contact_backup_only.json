@@ -15,7 +15,8 @@
     "0572_client_identity_hints",
     "0573_evidence_kept_reason",
     "0574_resolve_stale_review_holds",
-    "0575_artifact_open_as"
+    "0575_artifact_open_as",
+    "0576_sharepoint_facts_docs"
   ],
-  "stamp": "0579_agent_contact_backup_only"
+  "stamp": "0580_agent_contact_backup_only"
 }

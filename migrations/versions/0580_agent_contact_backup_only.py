@@ -1,7 +1,7 @@
 """An Agent Contact made only by naming a backup.
 
-Revision ID: 0579_agent_contact_backup_only
-Revises: 0578_directory_sync
+Revision ID: 0580_agent_contact_backup_only
+Revises: 0579_directory_sync
 
 The downgrade stashes the contacts that were made only by naming a backup into ``directory_downgrade_stash``, and
 the upgrade restores the flag. A contact that was removed while the database was rolled back is skipped.
@@ -13,8 +13,8 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "0579_agent_contact_backup_only"
-down_revision: str | None = "0578_directory_sync"
+revision: str = "0580_agent_contact_backup_only"
+down_revision: str | None = "0579_directory_sync"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

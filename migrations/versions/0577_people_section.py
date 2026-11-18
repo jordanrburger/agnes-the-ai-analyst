@@ -1,7 +1,7 @@
 """The People section: job descriptions, help records, directory corrections and agent placement.
 
-Revision ID: 0576_people_section
-Revises: 0575_artifact_open_as
+Revision ID: 0577_people_section
+Revises: 0576_sharepoint_facts_docs
 
 The downgrade stashes every row it drops (job descriptions, help records, directory corrections) and every
 value it drops from the ``agents`` placement columns and from ``agent_contacts.is_backup`` into
@@ -15,8 +15,8 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "0576_people_section"
-down_revision: str | None = "0575_artifact_open_as"
+revision: str = "0577_people_section"
+down_revision: str | None = "0576_sharepoint_facts_docs"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
