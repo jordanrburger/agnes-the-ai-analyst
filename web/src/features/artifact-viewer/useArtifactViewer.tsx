@@ -792,7 +792,7 @@ export function useArtifactViewer(
   }, [anchors])
   const commentsCtxRef = useRef(commentsCtx)
   commentsCtxRef.current = commentsCtx
-  const { setPassage, setActive, showAll } = comments
+  const { setPassage, setOffer, setActive, showAll } = comments
   const selectPassage = useRef(comments.select)
   selectPassage.current = comments.select
   const panelNow = useRef(panel)
@@ -813,13 +813,15 @@ export function useArtifactViewer(
   }, [threadList, setActive, showAll, head, showing])
   useEffect(() => {
     setPassage(null)
-  }, [askedPage, setPassage])
+    setOffer(null)
+  }, [askedPage, setPassage, setOffer])
   useEffect(() => {
     postToFrame({ type: 'pub-active', tid: panel === 'comments' ? (comments.active ?? '') : '' })
   }, [comments.active, panel])
   useEffect(() => {
     setPassage(null)
-  }, [showing, setPassage])
+    setOffer(null)
+  }, [showing, setPassage, setOffer])
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       const msg = frameMessage(event, frameRef.current)

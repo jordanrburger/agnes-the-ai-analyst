@@ -53,14 +53,7 @@ function threadStatus(t: Thread): Status {
   return t.status === 'addressed' || t.status === 'dismissed' ? t.status : 'open'
 }
 
-function participants(t: Thread): string[] {
-  const names = [t.author_name, ...(t.replies ?? []).map((r) => r.author_name)].map(
-    (n) => (n ?? '').trim() || 'A reader',
-  )
-  return [...new Set(names)]
-}
-
-const FACETS: Facet<Thread>[] = [
+const STATUS_FACETS: Facet<Thread>[] = [
   {
     key: 'status',
     label: 'Status',
@@ -70,8 +63,42 @@ const FACETS: Facet<Thread>[] = [
     values: (t) => [threadStatus(t)],
     display: (v) => STATUS_WORDS[v as Status] ?? v,
   },
-  { key: 'people', label: 'People', multi: true, values: participants },
 ]
+
+type Person = { author_name?: string | null; author_user_id?: string | null }
+
+function personName(p: Person): string {
+  return (p.author_name ?? '').trim() || 'A reader'
+}
+
+function personKey(p: Person): string {
+  return p.author_user_id ? `u:${p.author_user_id}` : `n:${personName(p)}`
+}
+
+function participants(t: Thread): string[] {
+  return [...new Set([t, ...(t.replies ?? [])].map(personKey))]
+}
+
+function peopleNames(threads: Thread[]): Map<string, string> {
+  const names = new Map<string, string>()
+  for (const t of threads)
+    for (const p of [t, ...(t.replies ?? [])]) names.set(personKey(p), personName(p))
+  return names
+}
+
+function facetsFor(threads: Thread[]): Facet<Thread>[] {
+  const names = peopleNames(threads)
+  return [
+    ...STATUS_FACETS,
+    {
+      key: 'people',
+      label: 'People',
+      multi: true,
+      values: participants,
+      display: (v) => names.get(v) ?? v,
+    },
+  ]
+}
 
 function samePassage(a: Passage | null, b: Passage | null): boolean {
   return !!a && !!b && a.exact === b.exact && a.prefix === b.prefix && a.suffix === b.suffix
@@ -178,6 +205,7 @@ export function useComments(ctx: CommentsContext) {
   const [selection, setSelection] = useState<FacetSelection>(OPEN_ONLY)
   const [order, setOrder] = useState<Order>('newest')
   const [draft, setDraft] = useState('')
+  const [title, setTitle] = useState('')
   const [offer, setOffer] = useState<Passage | null>(null)
   const client = commentsApi(ctx.api, ctx.id)
   const queryClient = useQueryClient()
@@ -236,7 +264,7 @@ export function useComments(ctx: CommentsContext) {
   const [active, setActive] = useState<string | null>(null)
   const [passage, setPassage] = useState<Passage | null>(null)
   const select = (next: Passage) => {
-    if (!draft.trim()) {
+    if (!draft.trim() && !title.trim()) {
       setPassage(next)
       setOffer(null)
     } else setOffer(samePassage(next, passage) ? null : next)
@@ -249,6 +277,8 @@ export function useComments(ctx: CommentsContext) {
     setOffer,
     draft,
     setDraft,
+    title,
+    setTitle,
     filter,
     selection,
     setSelection,
@@ -285,6 +315,7 @@ export function CommentsBody({
   const { query, filter, remove, threads, visible, selection } = state
   const data = query.data
   const scopeOwn = data?.scope === 'own'
+  const facets = useMemo(() => facetsFor(threads), [threads])
   const ownNote = scopeOwn ? ' You see only your own comments; editors see all of them.' : ''
   const openOnly =
     filter === 'open' && !(selection.people ?? []).length && (selection.status ?? []).length === 1
@@ -295,7 +326,7 @@ export function CommentsBody({
         <PanelFilter
           filter={{
             label: 'Filter comments',
-            facets: FACETS,
+            facets,
             rows: threads,
             selection,
             onChange: state.setSelection,
@@ -709,7 +740,8 @@ export function CommentComposer({
 }) {
   const titleId = useId()
   const bodyId = useId()
-  const [title, setTitle] = useState('')
+  const title = state.title
+  const setTitle = state.setTitle
   const body = state.draft
   const setBody = state.setDraft
   const withImages = imagesEnabled && !!artifactId

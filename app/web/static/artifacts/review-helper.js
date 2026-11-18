@@ -534,7 +534,11 @@
   document.addEventListener("keyup", function (event) {
     if (!VIEWER || !(mayComment || mayLink) || !event.shiftKey) { return; }
     var quote = readQuote();
-    if (quote) { showChip(quote); }
+    if (quote) {
+      reported = true;
+      post(quote);
+      showChip(quote);
+    }
   });
 
   var selectionTimer = null;
