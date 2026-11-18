@@ -5283,12 +5283,14 @@ is the job route: only a service account token with the scope `directory-import:
 with the shorthand's body and guards, channel `job`, and a counts-only answer.
 `DELETE /sources/{source}` removes an imported source and the people it holds as a removal plan applied at once (`plan_id`, `removed_count`,
 `removed_emails`; revertable; `404 directory_source_not_found`, `422 directory_source_reserved`), audited as
-`directory.source_remove`. Every row is kept, keyed by the normalized email,
+`directory.source_remove` with `was_main`. Its rows are deleted at once, so a person nobody else holds leaves without the grace
+period and without a Departed entry. Every row is kept, keyed by the normalized email,
 whether or not that person has an account yet; `unmatched_emails` lists the ones without an account
 today so the admin can tell how much of the import is visible. A person appears once, with each field
-decided on its own: an admin edit wins, then the first source in source order that speaks for the field,
-then directory sync fills what is still empty. A source speaks for the fields whose key its rows carry (a
-key sent as `null` is a column with an empty cell and clears the field; a key left out says nothing). A
+decided on its own: an admin edit wins, then the first source in source order that has a value for the field,
+then directory sync fills what is still empty. A source speaks for the fields whose key its rows carry; a key
+sent as `null` or empty means the value is unknown, so the next source fills it unless the source holds that field even
+when empty (`held_empty`), and a key left out says nothing. A
 new import goes last in the source order, and an import never overwrites another source's data or an
 admin edit. `GET /sources` lists the sources (generated and imported times, `rank` and `version`, `stale` and `stale_after_hours`,
 the saved `columns` map, and how many people each holds and how many of them have an account, counted at read time), imports first
@@ -5442,7 +5444,8 @@ import, an API or job source, or a SCIM source can be it. `GET /main-source` ans
 sources with their `people`. `POST /main-source/preview` (body `source`, `null` for none) writes nothing and answers the
 `plan_id` and the groups `leaving`, `edited_leaving`, `returning`, `departures` and `primary_emails`, each with a `count` and
 a `sample` of at most 20. `PUT /main-source` (body `source` and the preview's `plan_id`) applies exactly that preview and
-answers the counts, `edited_leaving` included; `409 main_source_plan_stale` when the directory changed since the preview,
+answers the counts, `edited_leaving` included; the primary emails do not change on confirm but the next time the main source
+sends each person (an import row or a SCIM push), the old address becoming an alias; `409 main_source_plan_stale` when the directory changed since the preview,
 `404 directory_source_not_found`, `422 main_source_not_eligible`. The `PUT` is not offered over MCP; it is `agnes admin directory main-source set`, which previews first and asks. Audited as
 `directory.main_source_read`, `directory.main_source_preview` and `directory.main_source_set`.
 
@@ -5454,12 +5457,17 @@ holds even when it sends them empty. The main source cannot be moved (`409 direc
 
 `GET /only-in-provider` lists the people an identity provider lists whom the main source does not, and
 `GET /provider-notices` the people a provider reports as having left whom a source still keeps (`held_by`, `admin_held`),
-both paged with `limit` and `cursor`. Audited as `directory.only_in_provider_read` and `directory.provider_notices_read`.
-They are decided with `PATCH /people/{person}`: `included` adds a person to the directory (`false` releases it), `ignored`
-ignores one until the provider changes what it says (`409 directory_person_not_only_in_provider`), and `left` marks a
-person an admin keeps as having left (`409 directory_person_not_admin_held`, `409 directory_person_held_by_main_source`).
+with or without a main source, both paged with `limit` and `cursor`; each item's `providers` carry `departure`, true for the
+statuses that count as having left. Audited as `directory.only_in_provider_read` and `directory.provider_notices_read`.
+They are decided with `PATCH /people/{person}`: `included` adds a person the list holds to the directory (`false` releases
+it; `409 directory_person_not_only_in_provider` for anyone else), `ignored` ignores one until the provider changes what it
+says (`409 directory_person_not_only_in_provider`), and `left` marks a person an admin keeps as having left
+(`409 directory_person_not_admin_held`, `409 directory_person_held_by_main_source`). These fields, and releasing `included`
+or `ignored` with `DELETE /people/{person}/edits/{field}`, need the People section on (`409 people_disabled`). When the
+main source or another import or SCIM source starts listing a person an admin added, the hold is released and audited as
+`directory.review_include` with `included: false` and the `source`; that source decides from then on.
 The answer carries `included` and `ignored`. Audited as `directory.review_include`, `directory.review_ignore` and
-`directory.review_left`. CLI: `agnes admin directory only-in-provider|provider-notices` and `person include|ignore|left`; MCP: `admin_directory_only_in_provider`, `admin_directory_provider_notices`, `admin_directory_person_set`. `GET /departed` rows carry `sources` (`source`, `state` of `removed`, `terminated` or `left`).
+`directory.review_left`. CLI: `agnes admin directory only-in-provider|provider-notices` and `person include|ignore|left`; MCP: `admin_directory_only_in_provider`, `admin_directory_provider_notices`, `admin_directory_person_set`. `GET /departed` rows carry `sources` (`source`, `state` of `removed`, `terminated` (the source's own row ended the person's employment) or `left`).
 
 - /api/admin/directory/main-source
 - /api/admin/directory/main-source/preview

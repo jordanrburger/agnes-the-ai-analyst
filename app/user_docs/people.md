@@ -16,8 +16,10 @@ The directory itself, where people sit and whom they report to, is imported by
 an admin from the system that knows the organization, usually HR. A person the
 import does not know appears as **Not in the directory**: they have a card, but
 no unit and no manager. Each field is decided on its own: an admin edit wins,
-then the first source in the source order that speaks for the field, then
-directory sync fills what is still empty.
+then the first source in the source order that has a value for the field, then
+directory sync fills what is still empty. An empty value means unknown, so the
+next source fills it, unless an admin set that source to hold the field even
+when empty.
 
 Everywhere People names a person it uses one name: the name on their Agnes
 account, else the name the directory has for them (an import, the identity
