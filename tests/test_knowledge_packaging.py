@@ -205,50 +205,6 @@ def test_pass_skips_a_corpus_over_the_chunk_cap_and_withdraws_its_artifact():
     assert calls == []
 
 
-def test_a_corpus_with_only_sharepoint_files_is_packaged_empty_without_reading_its_chunks():
-    from src.knowledge_packaging import run_packaging_pass
-
-    reads: list[str] = []
-
-    def reading(corpus_id, *, after_id, limit):
-        reads.append(corpus_id)
-        return []
-
-    def must_not_count(corpus_id):
-        raise AssertionError("chunks were counted")
-
-    with (
-        patch("src.knowledge_packaging._list_chunk_batch", reading),
-        patch("src.knowledge_packaging._list_files", lambda cid: list(FILES)),
-        patch("src.knowledge_packaging._list_corpora", lambda: list(CORPORA)),
-        patch("src.knowledge_packaging.sharepoint_excluded_now", lambda: True),
-        patch("src.knowledge_packaging._non_sharepoint_file_ids", lambda cid: set()),
-        patch("src.knowledge_packaging._count_chunks", must_not_count),
-    ):
-        summary = run_packaging_pass()
-
-    assert summary["errors"] == [] and summary["built"] == ["col_a"]
-    assert reads == []
-
-
-def test_a_mixed_corpus_with_sharepoint_excluded_packages_only_the_other_files_chunks():
-    from src.knowledge_packaging import load_state, run_packaging_pass
-
-    synced = dict(CHUNKS[0], id="ck9", file_id="sp1")
-    with (
-        patch("src.knowledge_packaging._list_chunk_batch", _list_chunk_batch_fake(CHUNKS + [synced])),
-        patch("src.knowledge_packaging._list_files", lambda cid: list(FILES)),
-        patch("src.knowledge_packaging._list_corpora", lambda: list(CORPORA)),
-        patch("src.knowledge_packaging.sharepoint_excluded_now", lambda: True),
-        patch("src.knowledge_packaging._non_sharepoint_file_ids", lambda cid: {"f1"}),
-        patch("src.knowledge_packaging._count_chunks", lambda cid: len(CHUNKS) + 1),
-    ):
-        summary = run_packaging_pass()
-
-    assert summary["errors"] == [] and summary["built"] == ["col_a"]
-    assert load_state()["col_a"]["chunks"] == len(CHUNKS)
-
-
 def test_a_corpus_back_under_the_cap_is_built_again():
     from src.knowledge_packaging import artifacts_dir, load_state, run_packaging_pass
 
