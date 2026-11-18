@@ -2174,6 +2174,7 @@ def review_page(
     identity: str | None = None,
     sign_out_csrf: str | None = None,
     guest_note: str | None = None,
+    draft_reader: str = "",
 ) -> str:
     """The trusted review shell served at ``/p/{share_id}/review`` (spec §8.4).
 
@@ -2215,7 +2216,11 @@ def review_page(
         if signed_in
         else "Sign in to this Agnes instance to comment."
     )
-    sign_out = guest_sign_out_form(share_id, sign_out_csrf, "btn btn-sm") if identity and sign_out_csrf else ""
+    sign_out = (
+        guest_sign_out_form(share_id, sign_out_csrf, "btn btn-sm", draft_reader=draft_reader)
+        if identity and sign_out_csrf
+        else ""
+    )
     copy_button = (
         '<button type="button" class="btn btn-sm rv-iconbtn" id="rv-copy-quote" '
         'aria-label="Copy the passage" title="Copy the passage"><svg viewBox="0 0 16 16" width="14" '
@@ -2700,12 +2705,14 @@ class GuestIdentity:
     label: str
     csrf_token: str
     comments_url: str
+    draft_reader: str = ""
 
 
-def guest_sign_out_form(share_id: str, csrf_token: str, button_class: str) -> str:
+def guest_sign_out_form(share_id: str, csrf_token: str, button_class: str, *, draft_reader: str = "") -> str:
     action = html.escape(_guest_path(share_id, "/signout"), quote=True)
+    reader = _html_attr("data-draft-reader", draft_reader) if draft_reader else ""
     return (
-        f'<form method="post" action="{action}" data-guest-signout>{_csrf_field(csrf_token)}'
+        f'<form method="post" action="{action}" data-guest-signout{reader}>{_csrf_field(csrf_token)}'
         f'<button type="submit" class="{html.escape(button_class, quote=True)}">Sign out</button></form>'
     )
 
@@ -2740,6 +2747,8 @@ def guest_reader_page(
     guest: GuestIdentity | None = None,
     signed_in_comments_url: str | None = None,
     tail: str = "",
+    draft_reader: str = "",
+    draft_page: str = "",
 ) -> str:
     shown = f"{title} › {page_title}" if page_title else title
     label, tone = _GUEST_STATUS.get(status, (status.replace("_", " ").capitalize(), "draft"))
@@ -2846,17 +2855,27 @@ def guest_reader_page(
         disclosure = f"Signed in as {guest.label}. Your reads of this document are recorded under this name."
         sign_in_button = (
             f'<span class="gr-chip" data-guest-state="guest" title="{html.escape(disclosure, quote=True)}">'
-            f"{html.escape(guest.label)}</span>" + guest_sign_out_form(share_id, guest.csrf_token, "gr-btn")
+            f"{html.escape(guest.label)}</span>"
+            + guest_sign_out_form(share_id, guest.csrf_token, "gr-btn", draft_reader=guest.draft_reader)
         )
         byline = byline.replace("</span>", " · reads are recorded</span>", 1)
     passage_attr = f' data-passage-url="{html.escape(passage_url, quote=True)}"' if passage_url else ""
+    draft_attr = ""
+    draft_chip = ""
+    if draft_reader:
+        draft_attr = (
+            _html_attr("data-draft-reader", draft_reader)
+            + _html_attr("data-draft-version", str(int(version)) if version else "")
+            + _html_attr("data-draft-page", draft_page)
+        )
+        draft_chip = '<span class="gr-chip" id="gr-draft" role="status" hidden>Draft kept on this device</span>'
     body = f"""<div class="gr" data-share="{html.escape(share_id, quote=True)}"
- data-copy-url="{html.escape(copy_url, quote=True)}"{passage_attr} data-title="{html.escape(page_title or title, quote=True)}">
+ data-copy-url="{html.escape(copy_url, quote=True)}"{passage_attr}{draft_attr} data-title="{html.escape(page_title or title, quote=True)}">
 <header class="gr-bar">
 <div class="gr-left">
 {_guest_brand_mark()}
 <h1 class="gr-title">{html.escape(shown)}</h1>
-{version_chip}{status_chip}{byline}
+{version_chip}{status_chip}{draft_chip}{byline}
 </div>
 <div class="gr-right">
 {present}{comments}

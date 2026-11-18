@@ -962,3 +962,29 @@ def test_a_guest_choosing_the_reader_keeps_that_choice_for_the_page(client, doc)
     assert f"pub_stay_{share}=" in cookie
     assert "max-age=1800" in cookie.lower()
     assert chose.headers.get("cache-control") == "no-store"
+
+
+def test_only_a_guest_commenter_chrome_keeps_drafts_and_only_with_form_responses_and_guests_on(client, doc):
+    share = str(doc["doc"]["share_id"])
+    artifact_id = str(doc["doc"]["id"])
+    guest = _signed_in_guest(client, doc, "ada@example.org", level="contribute")
+    page = client.get(f"/p/{share}", headers=NAVIGATE)
+    assert page.status_code == 200, page.text[:300]
+    reader = f'data-draft-reader="g:{guest["id"]}"'
+    assert page.text.count(reader) == 2
+    assert 'data-draft-page=""' in page.text
+    assert 'id="gr-draft"' in page.text
+
+    guest = _signed_in_guest(client, doc, "ada@example.org", level="read")
+    page = client.get(f"/p/{share}", headers=NAVIGATE)
+    assert page.text.count(f'data-draft-reader="g:{guest["id"]}"') == 1
+    assert 'id="gr-draft"' not in page.text
+
+    _signed_in_guest(client, doc, "ada@example.org", level="contribute")
+    doc["svc"].update_settings(actor=doc["owner"], artifact_id=artifact_id, form_responses=False)
+    assert "data-draft-reader" not in client.get(f"/p/{share}", headers=NAVIGATE).text
+    assert 'data-form-responses="1"' not in client.get(f"/p/{share}/guest/frame").text
+
+    doc["svc"].update_settings(actor=doc["owner"], artifact_id=artifact_id, form_responses=True)
+    doc["on"] = False
+    assert "data-draft-reader" not in client.get(f"/p/{share}", headers=NAVIGATE).text

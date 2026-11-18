@@ -2969,6 +2969,7 @@ def _guest_reader(
             comments_url=_page_path(ctx, page_id, page_version) + "/review"
             if page_id
             else f"/p/{share}/review" + (f"?v={int(number)}" if number else ""),
+            draft_reader=_draft_reader(ctx),
         )
         if ctx.guest is not None
         else None
@@ -3009,6 +3010,8 @@ def _guest_reader(
         if ctx.user is not None
         else None,
         tail="" if page_id or number else _watch_tail(ctx, request).decode("utf-8"),
+        draft_reader=_draft_reader(ctx) if _may_comment_now(ctx) else "",
+        draft_page=page_id or "",
     )
     response = HTMLResponse(page)
     apply_chrome_headers(response)
@@ -3837,6 +3840,17 @@ def _forms_only_tail(ctx: ReaderContext, number: int) -> bytes | None:
         return None
     tag = pages.live_data_script_tag(str(ctx.artifact["share_id"]), "", form_responses=True, version=int(number))
     return ("\n" + tag).encode("utf-8")
+
+
+def _draft_reader(ctx: ReaderContext) -> str:
+    from src.artifacts.guests import guests_enabled
+
+    if not ctx.artifact.get("form_responses") or not guests_enabled():
+        return ""
+    if ctx.guest is not None:
+        return "g:" + str(ctx.guest.guest_id)
+    actor = (ctx.actor or {}).get("id")
+    return "u:" + str(actor) if actor else ""
 
 
 def _viewer_reads_as_self(ctx: ReaderContext) -> bool:
@@ -4695,6 +4709,7 @@ def review(request: Request, v: int | None = None, ctx: ReaderContext = _READ) -
             identity=_guest_identity_note(ctx),
             sign_out_csrf=token,
             guest_note=_member_guest_note(ctx),
+            draft_reader=_draft_reader(ctx) if ctx.guest is not None else "",
         )
     )
     set_csrf_cookie(response, request, token)
@@ -4798,6 +4813,7 @@ def _page_review_response(request: Request, ctx: ReaderContext, page_id: str, nu
             identity=_guest_identity_note(ctx),
             sign_out_csrf=token,
             guest_note=_member_guest_note(ctx),
+            draft_reader=_draft_reader(ctx) if ctx.guest is not None else "",
             page_id=str(page["id"]),
             revision=int(row["number"]),
             head_revision=int(page["head_version"]),

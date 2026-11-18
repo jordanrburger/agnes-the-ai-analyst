@@ -313,3 +313,11 @@ def test_a_signed_in_reader_still_sees_an_authors_email(hosts, viewer_switch, na
     thread = reader.get(f"/p/{SHARE}/comments").json()["threads"][0]
     assert thread["author_name"] == NAMELESS_EMAIL
     assert thread["mentions"] == [{"name": NAMELESS_EMAIL}]
+
+
+def test_an_anonymous_reader_gets_no_drafts_even_with_form_responses_on(guest, reader_state):
+    reader_state["artifact"]["form_responses"] = True
+    body = guest.get(f"/p/{SHARE}", headers=TAB).text
+    assert 'class="gr-bar"' in body
+    assert "data-draft-reader" not in body
+    assert 'id="gr-draft"' not in body

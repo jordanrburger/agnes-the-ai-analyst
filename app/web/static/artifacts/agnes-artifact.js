@@ -81,6 +81,15 @@
 
   var RELOAD_MESSAGE = "Reload this page to reconnect live data.";
 
+  var DRAFT_MAX_KEY = 200;
+  var DRAFT_MAX_VALUE = 32768;
+  var DRAFT_SKIP_TYPES = /^(password|file|hidden|submit|button|reset|image)$/;
+  var DRAFT_NONCE = /^[0-9a-f]{32}$/;
+  var drafts = {
+    nonce: "", restored: false, restoring: false, touched: {}, latest: {},
+    custom: {}, customSet: {}, pending: {}, observer: null, scheduled: false, state: ""
+  };
+
   function scheduleRenewal(ttlSeconds) {
     if (renewTimer) { window.clearTimeout(renewTimer); renewTimer = null; }
     var ttl = Number(ttlSeconds) || 0;
@@ -777,8 +786,26 @@
         var gesture = !!(activation && activation.isActive);
         var opened = window.open(url, "_blank");
         if (!opened && !gesture) { throw helperError("popup_blocked", "the confirmation window was blocked"); }
+        draftPost({ type: "respond-opened" });
         resolve({ opened: true });
       });
+    },
+
+    draft: {
+      set: function (key, value) {
+        if (typeof key !== "string" || !key || key.length > DRAFT_MAX_KEY) {
+          throw helperError("invalid_key", "a draft key is a non-empty string of up to 200 characters");
+        }
+        if (value !== null && typeof value !== "string") { throw helperError("invalid_value", "a draft value is a string or null"); }
+        if (value !== null && value.length > DRAFT_MAX_VALUE) { throw helperError("too_large", "the draft value is too long to keep"); }
+        drafts.custom[key] = value;
+        drafts.customSet[key] = true;
+        draftSend("c:" + key, value);
+      },
+      get: function (key) {
+        if (typeof key !== "string" || !Object.prototype.hasOwnProperty.call(drafts.custom, key)) { return null; }
+        return drafts.custom[key];
+      }
     },
 
     share: share
@@ -874,6 +901,255 @@
 
   if (formResponses && typeof window.addEventListener === "function") { bridgeFormSubmission(); }
 
+  function draftPost(message) {
+    if (!drafts.nonce || !window.parent || window.parent === window) { return; }
+    message.nonce = drafts.nonce;
+    window.parent.postMessage(message, "*");
+  }
+
+  function draftSend(key, value) {
+    if (value !== null && (typeof value !== "string" || value.length > DRAFT_MAX_VALUE)) { return; }
+    if (Object.prototype.hasOwnProperty.call(drafts.latest, key) && drafts.latest[key] === value) { return; }
+    drafts.latest[key] = value;
+    if (value === null) { draftPost({ type: "draft-clear", key: key }); } else { draftPost({ type: "draft-set", key: key, value: value }); }
+  }
+
+  function isRadio(el) {
+    return el.tagName === "INPUT" && String(el.type || "").toLowerCase() === "radio";
+  }
+
+  function isFormControl(el) {
+    return el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT";
+  }
+
+  function draftControl(node) {
+    var el = node && node.nodeType !== 1 ? node.parentElement : node;
+    if (!el || el.nodeType !== 1) { return null; }
+    if (!isFormControl(el)) {
+      if (!el.isContentEditable) { return null; }
+      while (el.parentElement && el.parentElement.isContentEditable) { el = el.parentElement; }
+    } else if (el.tagName === "INPUT" && DRAFT_SKIP_TYPES.test(String(el.type || "").toLowerCase())) {
+      return null;
+    }
+    if (typeof el.closest === "function" && el.closest("[data-agnes-no-draft], [data-agnes-chrome]")) { return null; }
+    return el;
+  }
+
+  function sameName(name) {
+    var found = [];
+    var named = document.getElementsByName(name);
+    for (var i = 0; i < named.length; i++) {
+      if (isFormControl(named[i]) && draftControl(named[i]) === named[i]) { found.push(named[i]); }
+    }
+    return found;
+  }
+
+  function draftPath(el) {
+    var parts = [];
+    var node = el;
+    while (node && node.nodeType === 1 && node !== document.documentElement && parts.length < 32) {
+      var index = 0;
+      for (var sibling = node.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
+        if (sibling.tagName === node.tagName) { index++; }
+      }
+      parts.unshift(String(node.tagName).toLowerCase() + ":" + index);
+      node = node.parentElement;
+    }
+    return parts.join("/");
+  }
+
+  function draftKey(el) {
+    var field = el.getAttribute("data-agnes-field");
+    if (field) { return "f:a:" + field; }
+    var name = isFormControl(el) ? el.getAttribute("name") : "";
+    if (name) {
+      if (isRadio(el)) { return "f:n:" + name; }
+      var index = 0;
+      var named = sameName(name);
+      for (var i = 0; i < named.length && named[i] !== el; i++) {
+        if (!isRadio(named[i])) { index++; }
+      }
+      return "f:n:" + name + "#" + index;
+    }
+    if (el.id) { return "f:i:" + el.id; }
+    return "f:p:" + draftPath(el);
+  }
+
+  function radioGroup(el) {
+    return sameName(el.getAttribute("name") || "").filter(isRadio);
+  }
+
+  function unnamedToggle(el) {
+    var type = String(el.type || "").toLowerCase();
+    return type === "checkbox" || (type === "radio" && !el.getAttribute("name"));
+  }
+
+  function draftRead(el) {
+    if (el.tagName === "SELECT") {
+      if (!el.multiple) { return String(el.value || ""); }
+      var picked = [];
+      for (var i = 0; i < el.options.length; i++) {
+        if (el.options[i].selected) { picked.push(String(el.options[i].value)); }
+      }
+      return JSON.stringify(picked);
+    }
+    if (el.tagName === "INPUT") {
+      if (unnamedToggle(el)) { return el.checked ? "true" : "false"; }
+      if (isRadio(el)) {
+        var group = radioGroup(el);
+        for (var j = 0; j < group.length; j++) {
+          if (group[j].checked) { return String(group[j].value); }
+        }
+        return "";
+      }
+      return String(el.value || "");
+    }
+    if (el.tagName === "TEXTAREA") { return String(el.value || ""); }
+    return String(el.textContent || "");
+  }
+
+  function fire(el, type) {
+    var event;
+    try { event = new Event(type, { bubbles: true }); } catch (unsupported) { return; }
+    el.dispatchEvent(event);
+  }
+
+  function draftWrite(el, value) {
+    var target = el;
+    if (el.tagName === "SELECT" && el.multiple) {
+      var list = null;
+      try { list = JSON.parse(value); } catch (bad) { list = null; }
+      if (!Array.isArray(list)) { return; }
+      for (var i = 0; i < el.options.length; i++) { el.options[i].selected = list.indexOf(String(el.options[i].value)) !== -1; }
+    } else if (el.tagName === "INPUT" && unnamedToggle(el)) {
+      el.checked = value === "true";
+    } else if (isRadio(el)) {
+      var group = radioGroup(el);
+      for (var j = 0; j < group.length; j++) {
+        group[j].checked = value !== "" && String(group[j].value) === value;
+        if (group[j].checked) { target = group[j]; }
+      }
+    } else if (isFormControl(el)) {
+      el.value = value;
+    } else {
+      el.textContent = value;
+      fire(el, "input");
+      return;
+    }
+    fire(target, "input");
+    fire(target, "change");
+  }
+
+  function draftControls() {
+    var found = [];
+    var nodes = document.querySelectorAll("input, textarea, select, [contenteditable]");
+    for (var i = 0; i < nodes.length; i++) {
+      var el = draftControl(nodes[i]);
+      if (el && found.indexOf(el) === -1) { found.push(el); }
+    }
+    return found;
+  }
+
+  function applyPending() {
+    drafts.scheduled = false;
+    var controls = draftControls();
+    for (var i = 0; i < controls.length; i++) {
+      var key = draftKey(controls[i]);
+      if (!Object.prototype.hasOwnProperty.call(drafts.pending, key)) { continue; }
+      var value = drafts.pending[key];
+      delete drafts.pending[key];
+      if (drafts.touched[key]) { continue; }
+      drafts.latest[key] = value;
+      drafts.restoring = true;
+      try { draftWrite(controls[i], value); } finally { drafts.restoring = false; }
+    }
+    if (Object.keys(drafts.pending).length === 0 && drafts.observer) {
+      drafts.observer.disconnect();
+      drafts.observer = null;
+    }
+  }
+
+  function draftRestore(fields) {
+    if (drafts.restored) { return; }
+    drafts.restored = true;
+    Object.keys(fields).forEach(function (key) {
+      var value = fields[key];
+      if (typeof value !== "string") { return; }
+      if (key.indexOf("c:") === 0) {
+        var name = key.slice(2);
+        if (!drafts.customSet[name]) { drafts.custom[name] = value; drafts.latest[key] = value; }
+      } else if (key.indexOf("f:") === 0) {
+        drafts.pending[key] = value;
+      }
+    });
+    applyPending();
+    if (Object.keys(drafts.pending).length && typeof MutationObserver === "function" && document.documentElement) {
+      drafts.observer = new MutationObserver(function () {
+        if (drafts.scheduled) { return; }
+        drafts.scheduled = true;
+        window.setTimeout(applyPending, 0);
+      });
+      drafts.observer.observe(document.documentElement, { childList: true, subtree: true });
+    }
+    if (typeof document.dispatchEvent === "function" && typeof CustomEvent === "function") {
+      document.dispatchEvent(new CustomEvent("agnes:draft", { detail: {} }));
+    }
+  }
+
+  function draftCapture(event) {
+    if (drafts.restoring) { return; }
+    var path = typeof event.composedPath === "function" ? event.composedPath() : null;
+    var el = draftControl(path && path.length ? path[0] : event.target);
+    if (!el) { return; }
+    var key = draftKey(el);
+    drafts.touched[key] = true;
+    draftSend(key, draftRead(el));
+  }
+
+  function draftCaptureAll() {
+    var controls = draftControls();
+    for (var i = 0; i < controls.length; i++) {
+      var key = draftKey(controls[i]);
+      drafts.touched[key] = true;
+      draftSend(key, draftRead(controls[i]));
+    }
+  }
+
+  function draftReplay() {
+    draftPost({ type: "draft-hello" });
+    Object.keys(drafts.latest).forEach(function (key) {
+      var value = drafts.latest[key];
+      if (value === null) { draftPost({ type: "draft-clear", key: key }); } else { draftPost({ type: "draft-set", key: key, value: value }); }
+    });
+  }
+
+  function captureDrafts() {
+    var origin = window.location ? window.location.protocol + "//" + window.location.host : "";
+    document.addEventListener("input", draftCapture, true);
+    document.addEventListener("change", draftCapture, true);
+    document.addEventListener("reset", function () { window.setTimeout(draftCaptureAll, 0); }, true);
+    window.addEventListener("message", function (event) {
+      if (!window.parent || window.parent === window || event.source !== window.parent || event.origin !== origin) { return; }
+      var data = event.data;
+      if (!data || typeof data !== "object" || typeof data.nonce !== "string") { return; }
+      if (data.type === "guest-config") {
+        if (!DRAFT_NONCE.test(data.nonce) || data.nonce === drafts.nonce) { return; }
+        drafts.nonce = data.nonce;
+        draftReplay();
+        return;
+      }
+      if (!drafts.nonce || data.nonce !== drafts.nonce) { return; }
+      if (data.type === "draft-restore" && data.fields && typeof data.fields === "object") {
+        draftRestore(data.fields);
+      } else if (data.type === "draft-state" && typeof data.state === "string") {
+        drafts.state = data.state;
+      }
+    });
+  }
+
+  if (formResponses && typeof window.addEventListener === "function" && typeof document.addEventListener === "function") {
+    captureDrafts();
+  }
   if (hasData) {
     scheduleRenewal(script.getAttribute("data-token-ttl"));
 
