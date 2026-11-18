@@ -12,11 +12,19 @@ too. Full design: `docs/superpowers/specs/2026-06-05-agnes-dev-agent-kit-design.
    Split delivery only when the next step depends on deploying and verifying
    the preceding step. Name the deployed behavior and the observation that
    must succeed before the next step can proceed.
-2. Verify the requested scenario through its real entry point on the integrated
-   candidate. Run it locally if the environment faithfully exercises the behavior.
-   Use an authorized test deployment only for behavior that depends on its
-   environment. Record what you ran and observed in the PR. Fix failures in the
-   same PR and repeat the affected checks. A new test is written only under an exception in
+2. For a behavior change, verify the requested scenario through its real entry
+   point on the integrated candidate. Run it locally if the environment
+   faithfully exercises the behavior. Behavior that depends on the deployment
+   environment is verified on a test deployment: an instance whose operator has
+   agreed that it follows the branch image `:dev-<branch-slug>`, which
+   `release.yml` builds on every push that changes code
+   ([`docs/RELEASING.md`](docs/RELEASING.md#releaseyml--auto-build-on-every-push)),
+   never an instance a customer or another branch is using. With no such
+   instance, ask the person you work for before marking the PR ready. Record the
+   revision, environment, action and observed result in the PR. Fix failures in
+   the same PR and repeat the affected scenario; a later commit that changes
+   behavior, a review fix included, repeats it too. A change with no behavior to
+   observe (documentation, a refactor, tooling) needs no scenario. A new test is written only under an exception in
    `CONTRIBUTING.md` → *Tests are the exception, not the default*, named in the PR
    description.
 3. Keep customer-specific content out of what ships. The repository is private,

@@ -135,9 +135,12 @@ For a behavior change, drive the requested scenario through its normal entry
 point on the integrated candidate before marking the PR ready. Use a local
 instance (`verify-agnes-app`) when it reproduces the relevant conditions.
 Use a test deployment of the candidate when the outcome depends on an external
-integration, deployment wiring or other condition the local run cannot reproduce.
+integration, deployment wiring or other condition the local run cannot reproduce;
+which instance that is and who agrees to it:
+[`CONTRIBUTING.md` → Dev workflow](../../../CONTRIBUTING.md#dev-workflow), step 2.
 Record the revision, environment, action and observed result in the PR. Fix
-failures on the same PR and repeat the affected scenario.
+failures on the same PR and repeat the affected scenario; a later commit that
+changes behavior repeats it too.
 
 ## Gate 4 — review (judgment only)
 

@@ -213,26 +213,33 @@ this rule. Rules: [`docs/c4/README.md`](docs/c4/README.md).
 
 ## 6. Verified feature delivery and operational switches
 
-A verified feature is available immediately. Permanent configuration switches
-remain available for durable per-instance settings. Review the evidence for the
-requested scenario on the integrated candidate. A faithful local run suffices.
-When the outcome depends on the deployment environment, review the observation
-from a test deployment. Keep fixes on this PR. A separate delivery step needs
-a dependency on deploying and verifying the previous one.
+**Rule.** A behavior change is verified on the integrated candidate before it
+merges, and a verified feature ships enabled unless it needs a switch: a
+rollout switch for staged enablement, a default-on kill switch for a rapid
+shutdown independent of a deployment. One task is one PR, review fixes
+included; a second PR needs the first one deployed and verified. Full text:
+[`CONTRIBUTING.md` → Dev workflow](CONTRIBUTING.md#dev-workflow) and
+[When a feature needs a rollout switch](CONTRIBUTING.md#when-a-feature-needs-a-rollout-switch).
 
-Report a finding when:
+**Flag:**
 
-- The change needs staged enablement or rapid independent shutdown and the
-  control is missing or fails to cover a reachable API, CLI, MCP, UI or
-  background path.
-- The change adds a rollout or kill switch without either operational need,
-  or adds another control for surfaces governed by the same rollout decision.
-- A new temporary rollout switch omits its issue or introduction date, starts
-  enabled, or lacks the required registry, documentation or sweep coverage.
-- The supplied evidence does not demonstrate the requested scenario. Identify
-  the unverified behavior and cite the PR's validation section.
+- a behavior change whose validation section does not show the requested
+  scenario run on this candidate: name the unverified behavior and cite the
+  validation section. A faithful local run is enough; ask for a test
+  deployment only for behavior that depends on the deployment environment;
+- a change that needs staged enablement or rapid independent shutdown and whose
+  control is missing or leaves an API, CLI, MCP, UI or background path
+  reachable;
+- a new rollout or kill switch with neither operational need, or a second
+  control for surfaces governed by the same rollout decision;
+- a new rollout switch that has no `issue` or no `introduced`, starts enabled,
+  or lacks its registry, documentation or sweep entry.
 
-See [When a feature needs a rollout switch](CONTRIBUTING.md#when-a-feature-needs-a-rollout-switch).
+**Do not flag:** missing scenario evidence on a change with no behavior to
+observe (documentation, a refactor, CI or tooling, tests); a permanent
+configuration switch for a durable per-instance setting, which section 4
+covers; a PR that flips an existing switch to `default=True` or deletes a
+switch past its window, which is the lifecycle working as designed.
 
 ## 7. Tests are the exception, not the default
 
