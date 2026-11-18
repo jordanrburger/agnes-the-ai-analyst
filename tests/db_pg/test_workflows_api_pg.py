@@ -560,3 +560,15 @@ def test_admins_operate_instance_workflows_that_may_only_start_their_granted_job
     agnes_id = users_repo().get_by_email("agnes@system.local")["id"]
     handed = c.post(f"/api/workflows/{personal}/handover", json={"new_owner_user_id": agnes_id}, headers=user)
     assert handed.status_code in (400, 409), handed.text
+    assert wf not in [row["artifact_id"] for row in c.get("/api/workflows", headers=user).json()["data"]]
+    assert wf in [row["artifact_id"] for row in c.get("/api/workflows", headers=admin).json()["data"]]
+
+    from src.repositories import workflow_runs_repo
+
+    run, _ = workflow_runs_repo().create_root_run(
+        activation_id=activated.json()["id"], initiator_user_id="admin1", trigger_kind="manual", trigger_key=None
+    )
+    switch["on"], switch["engine"] = False, False
+    assert c.get(f"/api/workflow-runs/{run['id']}", headers=admin).status_code == 200
+    stopped = c.post(f"/api/workflow-runs/{run['id']}/cancel", headers=admin)
+    assert (stopped.status_code, stopped.json()["state"]) == (200, "cancelling"), stopped.text

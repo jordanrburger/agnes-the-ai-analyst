@@ -34,6 +34,13 @@ def user_by_email(email: str) -> dict[str, Any] | None:
     return users_repo().get_by_email_ci(email)
 
 
+def person_id(reference: str) -> str:
+    if "@" not in reference:
+        return reference
+    row = user_by_email(reference.strip())
+    return str(row["id"]) if row else reference
+
+
 def norm_connection(name: str) -> str:
     return str(name).strip().casefold()
 

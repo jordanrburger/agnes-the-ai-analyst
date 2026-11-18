@@ -4,6 +4,7 @@ import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
+from urllib.parse import quote
 
 from src.workflows import rights
 from src.workflows.errors import NotEligible, WorkflowError
@@ -103,7 +104,7 @@ def notify_deputy_action(operator: Operator, event_id: str | None, action: str) 
             "title": f"A deputy acted on {title}" if title else "A deputy acted on your workflow",
             "body": f"{person_name(operator.user_id)} {action}.",
             "event_key": f"workflow-deputy:{event_id}",
-            "url": f"/artifacts/{operator.artifact_id}",
+            "url": f"/workflows/{quote(operator.artifact_id, safe='')}",
             "target_type": "artifact",
             "target_id": operator.artifact_id,
         },
@@ -186,7 +187,7 @@ def set_deputy(
     if deputy_user_id == owner_user_id:
         raise InvalidDeputy("the owner does not need to be their own deputy")
     if not rights.user_is_active(deputy_user_id):
-        raise InvalidDeputy("the deputy has to be an active person")
+        raise InvalidDeputy("the deputy has to be an active person, named by email or user id")
     row = workflow_authority_repo().set_deputy(artifact_id, deputy_user_id, owner_user_id, ends_at)
     _tell_deputy(
         deputy_user_id,
@@ -230,7 +231,7 @@ def _tell_deputy(user_id: str, artifact_id: str, body: str, granted_at: str) -> 
             "title": "You were named a deputy",
             "body": body,
             "event_key": f"workflow-deputy-named:{artifact_id}:{user_id}:{granted_at}",
-            "url": f"/artifacts/{artifact_id}",
+            "url": f"/workflows/{quote(artifact_id, safe='')}",
             "target_type": "artifact",
             "target_id": artifact_id,
         },
