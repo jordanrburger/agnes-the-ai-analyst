@@ -1398,7 +1398,7 @@ def test_readiness_filters_destinations_by_operation_and_checks_every_borrowed_o
 
 def test_a_lent_connection_needs_a_consent_for_every_operation_that_uses_it(world):
     raw = _definition(consent=True)
-    raw["do"][0]["read"]["tools"] = ["linear.read_comments", "linear.read_issues"]
+    raw["do"].insert(1, {"issues": {"call": "linear.read_issues", "input": {"project": "$bindings.project"}}})
     raw["consents"].append(
         {"person": "$bindings.lender", "connection": "linear", "operations": ["linear.read_comments"]}
     )
@@ -1410,6 +1410,32 @@ def test_a_lent_connection_needs_a_consent_for_every_operation_that_uses_it(worl
     report = readiness(aid, 1, acknowledged=_acks(aid, Prober()), prober=Prober())
     uncovered = [c for c in report.checks if c.code == "consent_operation_uncovered"]
     assert [c.subject for c in uncovered] == ["linear.read_issues"]
+
+
+def test_an_agent_steps_read_contract_on_a_lent_connection_uses_the_owners_own_access(world):
+    from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo
+
+    raw = _definition(consent=True)
+    raw["consents"].append(
+        {"person": "$bindings.lender", "connection": "linear", "operations": ["linear.read_comments"]}
+    )
+    aid = workflows.create_workflow(actor={"id": OWNER}, title=None, raw=raw, artifacts_service=world.svc)[
+        "artifact_id"
+    ]
+    _grant(aid)
+    _grant(aid, connection="linear", operations=["linear.read_comments"])
+    group = user_groups_repo().create("linear-users")
+    user_group_members_repo().add_member(LENDER, group["id"], source="system_seed")
+    resource_grants_repo().create(group["id"], "mcp_source", "src-linear")
+    prober = Prober()
+    report = readiness(aid, 1, acknowledged=_acks(aid, prober), prober=prober)
+    assert [(c.code, c.path) for c in report.checks if c.status != "ok"] == [
+        ("connection_not_granted", "do.read.tools")
+    ]
+
+    user_group_members_repo().add_member(OWNER, group["id"], source="system_seed")
+    report = readiness(aid, 1, acknowledged=_acks(aid, prober), prober=prober)
+    assert report.ready, [c.public() for c in report.checks if c.status != "ok"]
 
 
 def test_the_claim_rechecks_the_agent_owner_and_the_owner_account_in_its_transaction(world):

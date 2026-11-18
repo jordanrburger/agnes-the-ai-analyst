@@ -420,6 +420,7 @@ def _evaluate(
     }
     _mutation_checks(run, definition, owner)
     _tool_checks(run, report, definition, owner)
+    _agent_contract_read_checks(run, definition, owner)
     _jira_checks(run, definition, owner, probe)
     _nested_checks(run, report, definition, owner, probe, prober, depth, visited | {run.artifact_id})
     _disclosure_checks(run, report, validated.disclosure, acknowledged, definition)
@@ -1329,11 +1330,12 @@ def _consent_checks(
                 "consent_id": match["id"],
             }
         )
+    called = {name for _step, name, _input in view.call_steps(definition)}
     for provider, used in view.used_operations_by_provider(definition).items():
         provider_pins = [p for p in pins if rights.norm_connection(p["connection"]) == provider]
         if not provider_pins:
             continue
-        for operation in sorted(used):
+        for operation in sorted(used & called):
             if not any(consent_rules_matches(p["operations"], operation) for p in provider_pins):
                 run.red(
                     "consent_operation_uncovered",
@@ -1615,21 +1617,8 @@ def _tool_checks(run: _Run, report: ReadinessReport, definition: dict[str, Any],
         source = rights.find_connection(ref)
         if source is None:
             continue
-        if _is_borrowed(binding, ref, borrowed):
-            access = rights.source_rights(owner, str(source["id"]), ref)
-            if not access.ok:
-                _connection_red(
-                    run,
-                    access,
-                    ref,
-                    steps,
-                    owner_id=owner,
-                    message=f"step {step}'s agent reads {ref} with the owner's own account, never a lent one: "
-                    f"{access.message}",
-                    path=where,
-                    subject=step,
-                )
-                continue
+        if _is_borrowed(binding, ref, borrowed) and not _agent_reads_as_owner(run, owner, step, ref, source):
+            continue
         with workflows_repo().engine.connect() as conn:
             row, problem = rights.registered_tool(conn, str(source["id"]), tool)
             agent_gap = rights.read_tool_gap(conn, str(source["id"]), owner, tool) if row is not None else None
@@ -1664,6 +1653,41 @@ def _tool_checks(run: _Run, report: ReadinessReport, definition: dict[str, Any],
             continue
         run.ok("tool_pinned", f"step {step}'s agent may read with tool {tool}, pinned", path=where, subject=step)
     report.pins["tools"] = pins
+
+
+def _agent_reads_as_owner(run: _Run, owner: str, step: str, ref: str, source: dict[str, Any]) -> bool:
+    access = rights.source_rights(owner, str(source["id"]), ref)
+    if access.ok:
+        return True
+    _connection_red(
+        run,
+        access,
+        ref,
+        ((step, fixes.step_label(step)),),
+        owner_id=owner,
+        message=f"step {step}'s agent reads {ref} with the owner's own login, never a lent one, so the owner needs "
+        f"their own access: {access.message}",
+        path=f"do.{step}.tools",
+        subject=step,
+    )
+    return False
+
+
+def _agent_contract_read_checks(run: _Run, definition: dict[str, Any], owner: str) -> None:
+    borrowed = _borrowed_connections(definition)
+    if not borrowed:
+        return
+    for agent in view.agent_steps(definition):
+        seen: set[str] = set()
+        for name in (view.step_body(definition, agent.name) or {}).get("tools") or []:
+            contract = contract_registry.get_contract(name) if isinstance(name, str) else None
+            if contract is None or contract.credential_source != "owner_connection" or contract.provider in seen:
+                continue
+            seen.add(contract.provider)
+            ref = view.connection_ref(definition, contract.provider)
+            source = rights.find_connection(ref)
+            if source is not None and _is_borrowed(contract.provider, ref, borrowed):
+                _agent_reads_as_owner(run, owner, agent.name, ref, source)
 
 
 def _tool_changed(
