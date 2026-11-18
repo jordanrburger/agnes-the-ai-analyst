@@ -296,8 +296,12 @@ _SUGGESTION_EXAMPLES = 3
 _NAME_JOINERS = re.compile("[-'\u2019]")
 
 
-def _fact_attrs(conn) -> dict[str, dict[str, Any]]:
+ClaimValues = Mapping[str, Mapping[str, frozenset[str]]]
+
+
+def _fact_attrs(conn) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, frozenset[str]]]]:
     out: dict[str, dict[str, Any]] = defaultdict(dict)
+    values: dict[str, dict[str, frozenset[str]]] = defaultdict(dict)
     rows = conn.execute(
         sa.text("SELECT fact_id, attrs FROM claims WHERE fact_id IS NOT NULL AND attrs IS NOT NULL ORDER BY id")
     )
@@ -308,8 +312,11 @@ def _fact_attrs(conn) -> dict[str, dict[str, Any]]:
             except ValueError:
                 continue
         if isinstance(attrs, dict):
-            out[fact_id].update({k: v for k, v in attrs.items() if v not in (None, "", [], {})})
-    return out
+            kept = {k: v for k, v in attrs.items() if v not in (None, "", [], {})}
+            out[fact_id].update(kept)
+            for name, found in held_identifier_values(kept, kept).items():
+                values[fact_id][name] = values[fact_id].get(name, frozenset()) | found
+    return out, values
 
 
 def _keep_apart_groups(conn) -> list[tuple[str, set[str], set[str]]]:
@@ -330,10 +337,6 @@ class _Clusters:
     keys: dict[tuple[str, str], list[MatchKey]]
     held_apart: frozenset[tuple[str, str, str]] = frozenset()
 
-    @property
-    def count(self) -> int:
-        return len(set(self.roots.values()))
-
 
 def _clusters(
     aliases_by_fact: Mapping[str, Sequence[str]],
@@ -342,6 +345,7 @@ def _clusters(
     identity: Mapping[str, TypeIdentity],
     *,
     initials: bool = True,
+    claim_values: ClaimValues | None = None,
 ) -> _Clusters:
     index: dict[tuple[str, str, str], set[str]] = defaultdict(set)
     rules_by_key: dict[tuple[str, str, str], str] = {}
@@ -360,7 +364,11 @@ def _clusters(
     held: dict[str, dict[str, frozenset[str]]] = {}
     for fact_id in aliases_by_fact:
         names = (identity.get(type_by_fact[fact_id]) or TypeIdentity()).identifiers
-        values = held_identifier_values(attrs_by_fact.get(fact_id) or {}, names)
+        if claim_values is not None:
+            stated = claim_values.get(fact_id) or {}
+            values = {name: stated[name] for name in names if stated.get(name)}
+        else:
+            values = held_identifier_values(attrs_by_fact.get(fact_id) or {}, names)
         if values:
             held[fact_id] = values
 
@@ -396,8 +404,9 @@ def _clusters(
         named = [f for f in ordered if f in held]
         bare = [f for f in ordered if f not in held]
         for group in (named, bare):
-            for other in group[1:]:
-                union(group[0], other)
+            for i, other in enumerate(group[1:], 1):
+                for earlier in group[:i]:
+                    union(earlier, other)
         if named and bare:
             links[bare[0]].update(named)
         rules[ordered[0]].add(rule)
@@ -553,6 +562,10 @@ def _candidates(
     return out
 
 
+def _joins(before: _Clusters, after: _Clusters) -> int:
+    return sum(len(group) - 1 for group in _joined_groups(before, after))
+
+
 def _joined_groups(before: _Clusters, after: _Clusters) -> list[list[str]]:
     groups: dict[str, set[str]] = defaultdict(set)
     for fact_id, root in after.roots.items():
@@ -617,6 +630,7 @@ def identity_suggestions(
     attrs_by_fact: Mapping[str, Mapping[str, Any]],
     type_by_fact: Mapping[str, str],
     identity: Mapping[str, TypeIdentity],
+    claim_values: ClaimValues | None = None,
 ) -> list[dict[str, Any]]:
     facts_by_type: dict[str, list[str]] = defaultdict(list)
     for fact_id in sorted(aliases_by_fact):
@@ -631,17 +645,19 @@ def identity_suggestions(
         attrs = {f: attrs_by_fact.get(f) or {} for f in facts}
         current = identity.get(type_) or TypeIdentity()
         flagged = current.identifiers | current.aliases | current.person_names
-        state = _clusters(aliases, types, attrs, {type_: current})
+        state = _clusters(aliases, types, attrs, {type_: current}, claim_values=claim_values)
         candidates = _candidates(type_, facts, aliases, attrs, state, flagged)
         accepted: list[tuple[dict[str, Any], list[list[str]], _Clusters, _Clusters]] = []
         while candidates:
             best: tuple[tuple[int, int, str], str, str, dict[str, int], _Clusters] | None = None
             for attr, candidate in sorted(candidates.items()):
                 tried = {
-                    role: _clusters(aliases, types, attrs, {type_: _with_role(current, role, attr)})
+                    role: _clusters(
+                        aliases, types, attrs, {type_: _with_role(current, role, attr)}, claim_values=claim_values
+                    )
                     for role in candidate["roles"]
                 }
-                by_role = {role: state.count - clusters.count for role, clusters in tried.items()}
+                by_role = {role: _joins(state, clusters) for role, clusters in tried.items()}
                 if attr == "name":
                     role = PERSON_NAME
                     eligible = by_role[PERSON_NAME] > by_role[ALIAS]
@@ -657,7 +673,14 @@ def identity_suggestions(
             candidate = candidates.pop(attr)
             entry = {k: v for k, v in candidate.items() if k != "roles"}
             if role == PERSON_NAME:
-                plain = _clusters(aliases, types, attrs, {type_: _with_role(current, role, attr)}, initials=False)
+                plain = _clusters(
+                    aliases,
+                    types,
+                    attrs,
+                    {type_: _with_role(current, role, attr)},
+                    initials=False,
+                    claim_values=claim_values,
+                )
                 entry["initial_only_joins"] = _initial_joins(_joined_groups(state, after), state, plain)
             accepted.append(
                 (
@@ -683,14 +706,14 @@ def identity_suggestions(
 
 def build_resolution_plan(conn, *, identity: dict[str, TypeIdentity]) -> dict[str, Any]:
     rows = conn.execute(sa.text("SELECT type, natural_key, fact_id FROM node_aliases")).mappings().all()
-    attrs_by_fact = _fact_attrs(conn)
+    attrs_by_fact, claim_values = _fact_attrs(conn)
     kept_apart = _keep_apart_groups(conn)
     aliases_by_fact: dict[str, list[str]] = defaultdict(list)
     type_by_fact: dict[str, str] = {}
     for row in rows:
         aliases_by_fact[row["fact_id"]].append(row["natural_key"])
         type_by_fact[row["fact_id"]] = row["type"]
-    clusters = _clusters(aliases_by_fact, type_by_fact, attrs_by_fact, identity)
+    clusters = _clusters(aliases_by_fact, type_by_fact, attrs_by_fact, identity, claim_values=claim_values)
     components: dict[str, list[str]] = defaultdict(list)
     for fact_id, root in clusters.roots.items():
         components[root].append(fact_id)
@@ -732,7 +755,9 @@ def build_resolution_plan(conn, *, identity: dict[str, TypeIdentity]) -> dict[st
         "skipped_blocks": [],
         "ambiguous_initials": clusters.ambiguous_initials,
         "rules": dict(sorted(rule_counts.items())),
-        "identity_suggestions": identity_suggestions(aliases_by_fact, attrs_by_fact, type_by_fact, identity),
+        "identity_suggestions": identity_suggestions(
+            aliases_by_fact, attrs_by_fact, type_by_fact, identity, claim_values=claim_values
+        ),
         "keys": clusters.keys,
         "totals": {
             "merges": len(merges),
