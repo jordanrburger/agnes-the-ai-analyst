@@ -29791,6 +29791,7 @@ export interface components {
             last_seen_at: string;
             reowned_sessions: number;
             sessions: number;
+            unassigned_sessions?: number | null;
             user_email: string | null;
             user_id: string | null;
             value: string;
@@ -31450,6 +31451,8 @@ export interface components {
         };
         ClientIdentityList: {
             identities: components["schemas"]["ClientIdentityRow"][];
+            next_cursor?: string | null;
+            total?: number | null;
         };
         ClientIdentityRow: {
             assigned_at: string | null;
@@ -31462,6 +31465,7 @@ export interface components {
             kind: string;
             last_seen_at: string;
             sessions: number;
+            unassigned_sessions?: number | null;
             user_email: string | null;
             user_id: string | null;
             value: string;
@@ -32607,6 +32611,7 @@ export interface components {
             web_url?: string | null;
         };
         ConversationalAgentRequest: {
+            check_before?: string | null;
             connections?: string[];
             description?: string | null;
             greeting?: string | null;
@@ -36837,6 +36842,7 @@ export interface components {
             corpora: components["schemas"]["CorpusImpactOut"][];
             days: number;
             honest_numbers: boolean;
+            interactive_only: boolean;
             items_delivered: number;
             items_reached: number;
             proposals_applied: number;
@@ -45423,6 +45429,7 @@ export interface components {
             tool_errors: number;
         };
         SessionsWithoutAccount: {
+            assign?: ("allowed" | "needs_transcript_access") | null;
             identities: components["schemas"]["UnassignedIdentity"][];
             sessions_in_period: number;
             sessions_in_period_without_identity: number;
@@ -47014,6 +47021,13 @@ export interface components {
             name: string;
             rationale?: string | null;
         };
+        SuggestedAccount: {
+            confidence: "high" | "low";
+            email: string;
+            name?: string | null;
+            reason: "email" | "contractor" | "name";
+            user_id: string;
+        };
         SuggestedCertifiedQuery: {
             id: string;
             question: string;
@@ -48240,6 +48254,7 @@ export interface components {
             kind: string;
             last_seen_at: string;
             sessions: number;
+            suggestion?: components["schemas"]["SuggestedAccount"] | null;
             value: string;
         };
         UnbackedEvidenceOut: {
@@ -75074,7 +75089,9 @@ export interface operations {
         parameters: {
             query?: {
                 unassigned?: boolean;
+                with_unassigned_sessions?: boolean;
                 limit?: number;
+                cursor?: string | null;
             };
             header?: {
                 authorization?: string | null;

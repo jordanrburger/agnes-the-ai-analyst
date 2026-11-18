@@ -9423,6 +9423,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "conversations an item reached do worse, and automatic approvals shown apart from a reviewer's."
             ),
         },
+        "impact_interactive_only": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Health & impact: compare only conversations a person started, leaving out scheduled, delegated "
+                "and API runs and notification feeds."
+            ),
+        },
     },
     "wallet": {
         "enabled": {

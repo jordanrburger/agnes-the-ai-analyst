@@ -4268,6 +4268,15 @@ FIELDS: dict[str, _Field] = {
         "its limit, how far the reports are behind and who is covered. The receiver counts either way.",
         "control": "toggle",
     },
+    "features.telemetry_identity_paging": {
+        "label": "Page client identities and count their unassigned sessions",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "The admin list of client identities shows how many of each identity's sessions are unassigned, can "
+        "list only the identities that have some, busiest first, and pages past the first page with a total.",
+        "control": "toggle",
+    },
     "features.telemetry_identity_hints": {
         "label": "Keep e-mail hints on shared-token identities",
         "area": "privacy",
@@ -4276,6 +4285,15 @@ FIELDS: dict[str, _Field] = {
         "help": "When a session sent with a shared telemetry token names an e-mail that matches no account, its "
         "identity keeps that e-mail as a hint for admins assigning it, and admins can read what the identity's "
         "recent telemetry says about who sent it. A hint never attributes a session.",
+        "control": "toggle",
+    },
+    "features.telemetry_identity_assign": {
+        "label": "Assign telemetry identities from Telemetry health",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "Admins can assign an identity without an account from the Telemetry health page, with a "
+        "suggested account from its hint, and get an Inbox notification when identities newly need one.",
         "control": "toggle",
     },
     "features.session_projection_incremental": {
@@ -8150,6 +8168,16 @@ FIELDS: dict[str, _Field] = {
         "help": "Make the item and conversation counts agree, show success rates only from 10 conversations on "
         "each side, flag where conversations an item reached do worse, and split automatic approvals from a "
         "reviewer's.",
+        "control": "toggle",
+    },
+    "corporate_memory_v2.impact_interactive_only": {
+        "label": "Compare only conversations people started",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "On Health & impact and the Conversation Taxonomy, count only conversations a person started that "
+        "ran at least one turn, so scheduled, delegated and API runs and notification feeds don't skew the "
+        "comparison of conversations an item reached with those it didn't.",
         "control": "toggle",
     },
     "features.memory_decision_effects": {
