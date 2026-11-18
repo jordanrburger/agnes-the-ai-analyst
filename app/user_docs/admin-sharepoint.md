@@ -544,6 +544,17 @@ steps of under a minute and keeps its progress, so other background jobs
 run between the steps, and a walk interrupted by a restart continues where
 it stopped.
 
+**First load of a scope.** On a connection in document mode, a scope on a library that has never been walked
+has no documents yet: the content delta only reads changes, and a crawl of the whole connection would stall the
+libraries that are already in sync.
+With `features.sharepoint_scope_load` on (off by default, in the admin server config),
+`agnes admin sharepoint scope load <connection-id> <scope-id>` loads it without a crawl: it walks only that scope's
+library, then the content delta lists the library once and ingests what the connection's scopes on it cover. The
+listing keeps its place, so an interrupted load continues where it stopped, and the other libraries keep syncing
+meanwhile. Run it again to see the job that is already queued. It applies to folder and library scopes (not to a
+scope on a whole site), and `drive_already_managed` means the library was already walked, so nothing starts. Files of a
+scope added later on an already walked library are brought in with `agnes collections reindex-folder`.
+
 **Membership snapshots.** After the first walk, {{ brand }} keeps a
 **Membership Snapshot** of every person who has signed in with their
 Microsoft account through the SSO sign-in: their Entra groups, the Microsoft
@@ -772,6 +783,7 @@ agnes admin sharepoint completeness <connection-id>          # documents in Shar
 agnes admin sharepoint breakdown <connection-id>             # what is missing, by file type and reason
 agnes admin sharepoint access consent-check <connection-id>  # the Microsoft permissions the Document read model needs
 agnes admin sharepoint access walk <connection-id>           # start a permission walk
+agnes admin sharepoint scope load <connection-id> <scope-id> # first load of a scope on a library never walked
 agnes admin sharepoint access status <connection-id>         # permission state and readiness per library
 agnes collections reindex-folder <collection> <folder or link> --wait   # bring one folder up to date
 ```

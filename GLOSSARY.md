@@ -476,6 +476,10 @@ An Artifact whose current published version has completed a creation phase and i
 How an Artifact opens and which presentation choices, reader-menu shortcuts and companion chat it offers. These display choices do not grant or revoke access to the Artifact, its data or commenting.
 _Avoid_: Reader permissions (when only display choices are meant)
 
+**Full page**:
+An Artifact reader experience choice that opens the Artifact for members in its own viewer without the app's navigation, giving the document the whole window, as HTML app prototypes need. By default Artifacts open inside Agnes; the choice applies on the next opening and does not change who can open them.
+_Avoid_: Full screen (Present's browser full screen), standalone mode (implementation term)
+
 **Space**:
 A thematic published place with its own stable link, connecting independently shared Artifacts. Its Home Page can present an automatically maintained overview or authored content with its own design. An existing Artifact can become a Space without changing its identity, document history or sharing. An Artifact, including another Space, may belong to several Spaces; membership grants no access to their contents. In Czech, Prostor.
 _Avoid_: Artifact Collection, collection (a Collection holds Documents in the Library), workspace (the template a sandbox starts from), conversation space (a Chat Channel)
@@ -2162,6 +2166,10 @@ _Avoid_: active user, DAU/WAU (as a definition), engaged user
 **Instance (as reported)**:
 The name an instance gives itself in every product event (`product_events.instance_slug`): the fleet slug, or the public host name when none is set. One instance belongs to one CRM account unless a domain map says otherwise.
 _Avoid_: deployment, environment, tenant
+
+**Instance Slug**:
+The short machine name an instance carries outside its own pages (`instance.slug`): lower-case letters, digits and hyphens, starting with a letter. Vertex billing labels name the instance by it; set by an admin or the fleet's provisioning call.
+_Avoid_: instance id (that is `instance.id`), instance name (that is the display name), tenant
 
 **Usage Receiver**:
 The HTTPS destination an operator configures for product events, such as a Keboola Stream source. The instance sends nothing to it until reporting is turned on.

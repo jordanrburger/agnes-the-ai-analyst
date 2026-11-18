@@ -387,6 +387,7 @@ POSTURE: dict[str, str] = {
     # this cataloged action on its behalf (src/audit_events.py CATALOG).
     "POST /api/admin/sharepoint/connections/{connection_id}/acl-sync": "sharepoint_acl.sync_triggered",
     "POST /api/admin/sharepoint/connections/{connection_id}/access/walk": "sharepoint.access_walk_requested",
+    "POST /api/admin/sharepoint/connections/{connection_id}/scopes/load": "sharepoint.scope_load_requested",
     "POST /api/admin/sharepoint/connections/{connection_id}/access/membership-refresh": (
         "sharepoint.membership_refresh_requested"
     ),

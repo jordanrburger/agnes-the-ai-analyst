@@ -233,6 +233,7 @@ _AGENT_USED_SQL = (
     "OR EXISTS (SELECT 1 FROM chat_messages m WHERE m.session_id = s.id AND m.role = 'user')) LIMIT 1"
 )
 
+
 class ChatSessionPgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
@@ -1143,13 +1144,14 @@ class ChatSessionPgRepository:
         lock_ref: tuple[str, int, int] | None = None,
         retirement: bool = False,
         require_expired: bool = False,
+        idle_timeout_ms: int = 60000,
     ) -> RunnerOwnerClaim | None:
         conn = self._engine.connect()
         try:
             transaction = conn.begin()
             conn.execute(sa.text("SET LOCAL lock_timeout = 2000"))
             conn.execute(sa.text("SET LOCAL statement_timeout = 2000"))
-            conn.execute(sa.text("SET LOCAL idle_in_transaction_session_timeout = 60000"))
+            conn.execute(sa.text(f"SET LOCAL idle_in_transaction_session_timeout = {int(idle_timeout_ms)}"))
             if (retirement and (lock_ref is None or lock_ref[2] not in (0, 4, 5))) or (
                 require_expired and not retirement
             ):

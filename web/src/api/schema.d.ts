@@ -6559,6 +6559,22 @@ export interface paths {
         patch: operations["set_scopes_mode_api_admin_sharepoint_connections__connection_id__scopes_bulk_patch"];
         trace?: never;
     };
+    "/api/admin/sharepoint/connections/{connection_id}/scopes/load": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["load_scope_api_admin_sharepoint_connections__connection_id__scopes_load_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/sharepoint/connections/{connection_id}/shard-plan": {
         parameters: {
             query?: never;
@@ -28321,6 +28337,7 @@ export interface components {
             meta_url?: string | null;
             next_version?: number | null;
             notices?: components["schemas"]["ArtifactNotice"][];
+            open_as?: string | null;
             origin?: string | null;
             original_created_at?: string | null;
             original_updated_at?: string | null;
@@ -28542,6 +28559,7 @@ export interface components {
             live_cursors?: boolean | null;
             meta_url?: string | null;
             next_version?: number | null;
+            open_as?: string | null;
             origin?: string | null;
             original_created_at?: string | null;
             original_updated_at?: string | null;
@@ -28993,6 +29011,7 @@ export interface components {
             my_tags?: string[] | null;
             new_for_me?: boolean | null;
             next_version?: number | null;
+            open_as?: string | null;
             open_comments?: number | null;
             opens_total?: number | null;
             opens_unique?: number | null;
@@ -29111,6 +29130,7 @@ export interface components {
             live_cursors?: boolean | null;
             meta_url?: string | null;
             next_version?: number | null;
+            open_as?: string | null;
             origin?: string | null;
             original_created_at?: string | null;
             original_updated_at?: string | null;
@@ -38257,6 +38277,7 @@ export interface components {
         LlmProvisionBody: {
             background_model?: string;
             chat_enabled?: true;
+            instance_slug?: string;
             model?: string;
             provider: "vertex";
             request_labels?: {
@@ -43966,6 +43987,15 @@ export interface components {
             item_id: string;
             item_type: string;
         };
+        ScopeLoadRequest: {
+            scope_id: string;
+        };
+        ScopeLoadStarted: {
+            deduped: boolean;
+            drive_id: string;
+            job_id: string | null;
+            status: "started" | "drive_already_managed";
+        };
         ScopeMinModified: {
             own_value?: string | null;
             source?: string | null;
@@ -45592,6 +45622,7 @@ export interface components {
             form_responses?: boolean | null;
             instance_audience?: ("everyone" | "shared") | null;
             live_cursors?: boolean | null;
+            open_as?: string | null;
             presentation?: string | null;
             reader_menu?: boolean | null;
             reader_menu_hidden?: string[] | null;
@@ -72001,6 +72032,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    load_scope_api_admin_sharepoint_connections__connection_id__scopes_load_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScopeLoadRequest"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScopeLoadStarted"];
                 };
             };
             401: {

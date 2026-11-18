@@ -2207,6 +2207,12 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An admin started a permission walk of a SharePoint connection's drives.",
     ),
+    "sharepoint.scope_load_requested": AuditEvent(
+        "sharepoint.scope_load_requested",
+        "mutation",
+        "An admin started the first load of one SharePoint scope: a permission walk of its drive alone, "
+        "followed by the content delta's first listing of that drive.",
+    ),
     "sharepoint.membership_refresh_requested": AuditEvent(
         "sharepoint.membership_refresh_requested",
         "mutation",

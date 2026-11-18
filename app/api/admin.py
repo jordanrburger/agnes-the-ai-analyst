@@ -41,6 +41,7 @@ from app.auth.access import require_admin, require_admin_all_surface
 from app.auth.dependencies import _get_db
 from app.auth.group_sources import group_labels
 from app.auth.super_admin import require_super_admin
+from app.chat.copilot_background_policy import BACKGROUND_RUN_BUDGET_USD
 from app.config_env_refs import SECRET_KEY_PATTERNS, refused_env_refs
 from app.coordination import CoordinationUnavailable
 from app.cursor import MAX_INT4, MAX_OFFSET
@@ -283,6 +284,20 @@ def _changed_patch_value(before: dict, sections: dict[str, dict[str, Any]], sect
     if value is None or value == "" or value == stored:
         return None
     return value
+
+
+def _validate_instance_slug_in_patch(before: dict, sections: dict[str, dict[str, Any]]) -> None:
+    from app.instance_config import is_valid_instance_slug
+
+    value = _changed_patch_value(before, sections, "instance", "slug")
+    if value is not None and not is_valid_instance_slug(value):
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "instance.slug must be 1-63 lower-case letters, digits and hyphens, starting with a letter "
+                f"and not ending with a hyphen, got {value!r}"
+            ),
+        )
 
 
 def _validate_logo_mark_in_patch(before: dict, sections: dict[str, dict[str, Any]]) -> None:
@@ -4370,15 +4385,16 @@ def _validate_copilot_activation(before: dict, prospective: dict) -> None:
                     + RUNTIME_SWITCH
                     + " is on; turn it on in the same save or set another model.",
                 )
-        budget = settings.get("background_run_budget_usd", 0.25)
-        if isinstance(budget, bool) or not isinstance(budget, (int, float)) or not math.isfinite(budget) or budget <= 0:
-            raise ValueError("Background run budget must be a finite positive number")
         from app.chat.copilot_background_policy import (
             BACKGROUND_RUN_MODEL,
             BACKGROUND_RUN_TIME_LIMIT_SECONDS,
             validate_background_run_model,
             validate_background_run_time_limit,
         )
+
+        budget = settings.get("background_run_budget_usd", BACKGROUND_RUN_BUDGET_USD)
+        if isinstance(budget, bool) or not isinstance(budget, (int, float)) or not math.isfinite(budget) or budget <= 0:
+            raise ValueError("Background run budget must be a finite positive number")
 
         validate_background_run_model(settings.get("background_run_model", BACKGROUND_RUN_MODEL))
         validate_background_run_time_limit(
@@ -5776,7 +5792,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "vertex_background_default": {
             "kind": "bool",
-            "default": _flag_default("chat", "vertex_background_default", False),
+            "default": _flag_default("chat", "vertex_background_default", True),
             "hint": (
                 "Chat on Vertex AI only: when chat.vertex_background_model is blank, the chat CLI's "
                 "background work runs on the latest Haiku instead of its own default, "
@@ -5790,9 +5806,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": "",
             "hint": (
                 "Chat on Vertex AI only: the Vertex model id the chat CLI uses for its background work "
-                "(reading a web page it fetched and the like), for example claude-haiku-5-5. Blank keeps the "
-                "CLI's own default, which is claude-sonnet-4-5@20250929 and answers 404 in a project "
-                "that has not enabled it. The model must be enabled in the project; an agent with a "
+                "(reading a web page it fetched and the like), for example claude-haiku-5-5. Blank uses the "
+                "latest Haiku while chat.vertex_background_default is on; with it off, the CLI's own default, "
+                "an older Sonnet, answers 404 in a project that has not enabled it. The model must be enabled in the project; an agent with a "
                 "pinned model must also list it in chat.agent_api_utility_models. Read when a chat "
                 "session starts, so a save applies to the next session without a restart."
             ),
@@ -5816,7 +5832,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "fields": {
                 "background_run_budget_usd": {
                     "kind": "float",
-                    "default": 0.25,
+                    "default": BACKGROUND_RUN_BUDGET_USD,
                     "hint": (
                         "Finite positive observed-spend limit for a conversation's background run, in USD. "
                         "Read at admission and dispatch, clamped to smaller agent and conversation limits. "
@@ -11679,6 +11695,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "OFF by default. Takes effect immediately."
             ),
         },
+        "sharepoint_scope_load": {
+            "kind": "bool",
+            "default": _flag_default("features", "sharepoint_scope_load", False),
+            "hint": (
+                "Lets an admin load one SharePoint scope on a library the connection has never walked with "
+                "`agnes admin sharepoint scope load`, without a crawl of the whole connection. OFF by default. "
+                "Takes effect immediately."
+            ),
+        },
         "sharepoint_site_registration": {
             "kind": "bool",
             "default": _flag_default("features", "sharepoint_site_registration", False),
@@ -12674,6 +12699,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "verifying the login page before trusting it treats an unset name "
                 "as unattributed and may refuse to proceed. Distinct from `brand` "
                 "below (the product name) — this is the deploying organization."
+            ),
+        },
+        "slug": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "Short machine name of this instance: lower-case letters, digits and hyphens, starting with a "
+                "letter. Labels this instance's Vertex AI calls as agnes_instance. Empty = the product events "
+                "name, else the host of the public URL."
             ),
         },
         # Product-name brand string (distinct from `name` above — the
@@ -15172,6 +15206,7 @@ def update_server_config(
         overlay_before = _read_overlay_leniently(config_path)
 
         _validate_logo_mark_in_patch(before, request.sections)
+        _validate_instance_slug_in_patch(before, request.sections)
 
         # Field-level danger gate, INSIDE the lock and before any write, on the
         # SAME snapshot the merge below and the audit diff are computed from — a

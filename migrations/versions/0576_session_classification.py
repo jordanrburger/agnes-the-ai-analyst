@@ -6,8 +6,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0575_session_classification"
-down_revision: str | Sequence[str] | None = "0574_resolve_stale_review_holds"
+revision: str = "0576_session_classification"
+down_revision: str | Sequence[str] | None = "0575_artifact_open_as"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
