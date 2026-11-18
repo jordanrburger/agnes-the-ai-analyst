@@ -152,7 +152,9 @@ function AdminDirectoryRoute() {
   )
   const rows = useMemo(
     () =>
-      sources.data ? directorySourceRows(sources.data, syncStatus, peopleOn, scimConfigs) : undefined,
+      sources.data
+        ? directorySourceRows(sources.data, syncStatus, peopleOn, scimConfigs)
+        : undefined,
     [sources.data, syncStatus, peopleOn, scimConfigs],
   )
   useEffect(() => {

@@ -21,11 +21,7 @@ export const scimSourceHref = (name: string): string =>
 
 const sourcePath = (name: string) => `/api/admin/directory/sources/${encodeURIComponent(name)}`
 
-async function send<T>(
-  method: 'GET' | 'POST' | 'PATCH',
-  path: string,
-  body?: unknown,
-): Promise<T> {
+async function send<T>(method: 'GET' | 'POST' | 'PATCH', path: string, body?: unknown): Promise<T> {
   const res = await sessionFetch(path, {
     method,
     credentials: 'include',
