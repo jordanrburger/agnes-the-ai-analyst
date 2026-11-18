@@ -808,9 +808,14 @@ needs a region that serves it; the built-in Haiku default is Haiku 5.5, which
 call. To remove a mapping, send `null` for it through the API.
 
 With the **vertex_request_labels** switch on, Vertex calls carry billing
-labels: `agnes_instance` (the instance's name) and, when the call has one,
-`agnes_workload` (chat, extraction, OCR and so on), which Google copies into
-the billing export. Chat models reached through Vertex's OpenAI-compatible
+labels: `agnes_instance` (the instance's name: **Instance slug** under
+**AI → AI provider**, else the product events name, else the host of the
+public URL), `agnes_hostname` (the
+host of the public URL), when the call has one `agnes_workload` (chat,
+extraction, OCR and so on) and, on Google Cloud, `gcp_project_id` and
+`gcp_project_number` (the project the instance runs in), which Google copies
+into the billing export. An instance outside Google Cloud sends no `gcp_*`
+labels. Chat models reached through Vertex's OpenAI-compatible
 endpoint are not labelled. **AI → vertex → request_labels** adds your own fixed labels, such as
 a cost centre, or replaces `agnes_instance`. Keys and values use lowercase
 letters, digits, `_` and `-`; anything else is cleaned up. Keep the values few
@@ -854,7 +859,9 @@ web page it fetched, on `claude-sonnet-4-5@20250929` unless told otherwise, and
 a project that has not enabled that model answers 404 to it. **Chat → Advanced
 settings → Model for chat background work on Vertex AI** names a model your
 project has enabled, for example `claude-haiku-5-5`, and applies to the
-next chat session. It is separate from the model the chat answers with. An agent
+next chat session. Turn on **Latest Haiku for chat background work on Vertex AI**
+in the same place to use the latest Haiku whenever that model is blank. It is
+separate from the model the chat answers with. An agent
 pinned to another model also needs this model listed in
 `chat.agent_api_utility_models`, or the call is refused.
 

@@ -38207,6 +38207,7 @@ export interface components {
         LlmProvisionBody: {
             background_model?: string;
             chat_enabled?: true;
+            instance_slug?: string;
             model?: string;
             provider: "vertex";
             request_labels?: {

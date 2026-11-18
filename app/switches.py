@@ -3578,6 +3578,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="chat_vertex_background_default",
+        purpose="rollout",
+        introduced="2026-11-18",
+        issue=2146,
+        config_keys=("chat", "vertex_background_default"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Chat on Vertex AI uses the latest Haiku for the command line's background work, such as "
+            "reading a web page it fetched, when chat.vertex_background_model is blank. The command "
+            "line's own default is an older Sonnet, which answers 404 in a project that has "
+            "not enabled it. A model saved in chat.vertex_background_model still wins. Off: a blank "
+            "setting keeps the command line's default."
+        ),
+    ),
+    Switch(
         name="extraction_facts_batch_default",
         purpose="rollout",
         introduced="2026-11-16",
@@ -6940,9 +6960,11 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Vertex billing labels: every Claude call to Vertex AI, from the chat broker and from server-side "
-            "clients, carries the X-Vertex-AI-Labels header with agnes_instance (product_events.instance_slug, "
-            "else the host of server.public_url), agnes_workload when the call has a workload, and the static "
-            "labels in ai.vertex.request_labels, plus one x-goog-agent-platform-observability-label-<key> header "
+            "clients, carries the X-Vertex-AI-Labels header with agnes_instance (instance.slug, else "
+            "product_events.instance_slug, else the host of server.public_url), agnes_workload when the call has a "
+            "workload, agnes_hostname (the host of server.public_url), gcp_project_id and gcp_project_number (read "
+            "once from the GCE metadata server; left out where there is none), and the static labels in "
+            "ai.vertex.request_labels, plus one x-goog-agent-platform-observability-label-<key> header "
             "per label for Vertex's inference request log; Gemini calls through the Vertex SDK carry the labels in the "
             "request body, so the Cloud Billing export splits one Vertex project's spend per instance. Chat "
             "models on Vertex's OpenAI-compatible endpoint stay unlabelled. A label that breaks Vertex's rules is "

@@ -285,6 +285,20 @@ def _changed_patch_value(before: dict, sections: dict[str, dict[str, Any]], sect
     return value
 
 
+def _validate_instance_slug_in_patch(before: dict, sections: dict[str, dict[str, Any]]) -> None:
+    from app.instance_config import is_valid_instance_slug
+
+    value = _changed_patch_value(before, sections, "instance", "slug")
+    if value is not None and not is_valid_instance_slug(value):
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "instance.slug must be 1-63 lower-case letters, digits and hyphens, starting with a letter "
+                f"and not ending with a hyphen, got {value!r}"
+            ),
+        )
+
+
 def _validate_logo_mark_in_patch(before: dict, sections: dict[str, dict[str, Any]]) -> None:
     from app.instance_config import is_logo_mark_markup
 
@@ -5388,6 +5402,7 @@ _KEY_EFFECT: dict[tuple[str, ...], str] = {
     ("chat", "concurrency_per_user"): "live",
     ("chat", "max_message_chars"): "live",
     ("chat", "vertex_background_model"): "live",
+    ("chat", "vertex_background_default"): "live",
     ("chat", "copilot"): "live",
     ("chat", "slack_recheck_seconds"): "live",
     ("chat", "companion_copy_stale_after_seconds"): "live",
@@ -5768,6 +5783,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     },
                 },
             },
+        },
+        "vertex_background_default": {
+            "kind": "bool",
+            "default": _flag_default("chat", "vertex_background_default", False),
+            "hint": (
+                "Chat on Vertex AI only: when chat.vertex_background_model is blank, the chat CLI's "
+                "background work runs on the latest Haiku instead of its own default, "
+                "an older Sonnet, which answers 404 in a project that has not enabled it. Haiku "
+                "must be enabled in the project. A saved chat.vertex_background_model still wins. Read when a "
+                "chat session starts."
+            ),
         },
         "vertex_background_model": {
             "kind": "string",
@@ -10350,7 +10376,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
                 "batch_by_default": {
                     "kind": "bool",
-                    "default": True,
+                    "default": _flag_default_path(("extraction", "facts", "batch_by_default"), True),
                     "hint": (
                         "Use the Anthropic Batches API for extraction when no transport is saved: half the "
                         "price per document, with up to 24 hours of latency per batch. A saved transport on "
@@ -12571,6 +12597,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "verifying the login page before trusting it treats an unset name "
                 "as unattributed and may refuse to proceed. Distinct from `brand` "
                 "below (the product name) — this is the deploying organization."
+            ),
+        },
+        "slug": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "Short machine name of this instance: lower-case letters, digits and hyphens, starting with a "
+                "letter. Labels this instance's Vertex AI calls as agnes_instance. Empty = the product events "
+                "name, else the host of the public URL."
             ),
         },
         # Product-name brand string (distinct from `name` above — the
@@ -15069,6 +15104,7 @@ def update_server_config(
         overlay_before = _read_overlay_leniently(config_path)
 
         _validate_logo_mark_in_patch(before, request.sections)
+        _validate_instance_slug_in_patch(before, request.sections)
 
         # Field-level danger gate, INSIDE the lock and before any write, on the
         # SAME snapshot the merge below and the audit diff are computed from — a

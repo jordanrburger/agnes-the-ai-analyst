@@ -390,6 +390,7 @@ export function Lead() {
 export interface MenuHandlers {
   edit?: OverflowMenuItem
   shownUrl?: string | null
+  newTabHref?: string
   printUrl?: string | null
   chatHref?: string | null
   presentUrl?: string | null
@@ -441,11 +442,7 @@ export function viewerMenu(
   const edit: OverflowMenuItem[] = on.edit && on.narrow && !trashed ? [on.edit] : []
   const links: OverflowMenuItem[] = []
   if (live) {
-    links.push({
-      label: 'Open in new tab',
-      href: `/artifacts/${encodeURIComponent(artifact.id)}?standalone=1`,
-      external: true,
-    })
+    if (on.newTabHref) links.push({ label: 'Open in new tab', href: on.newTabHref, external: true })
     if (!hides.has('copy_link'))
       links.push({
         label: 'Copy link',

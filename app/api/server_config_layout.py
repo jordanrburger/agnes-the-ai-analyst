@@ -413,6 +413,16 @@ FIELDS: dict[str, _Field] = {
         "address. Off by default.",
         "control": "toggle",
     },
+    "chat.vertex_background_default": {
+        "label": "Latest Haiku for chat background work on Vertex AI",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "control": "toggle",
+        "help": "When the model for chat background work is blank, the chat CLI's background work on Vertex AI "
+        "runs on the latest Haiku instead of its own default, which answers 404 in a project that has not "
+        "enabled it. Haiku must be enabled in the project. Applies to the next chat session.",
+    },
     "chat.vertex_background_model": {
         "label": "Model for chat background work on Vertex AI",
         "area": "chat",
@@ -3989,6 +3999,16 @@ FIELDS: dict[str, _Field] = {
         "help": "Shown in the browser tab, on the sign-in page and in emails.",
         "control": "text",
         "essential": 38,
+    },
+    "instance.slug": {
+        "label": "Instance slug",
+        "area": "ai",
+        "group": "AI provider",
+        "tier": "advanced",
+        "help": "Short machine name of this instance: lower-case letters, digits and hyphens, starting with "
+        "a letter. Vertex AI calls carry it as agnes_instance. Leave empty to use the product events name, "
+        "else the host of the public URL.",
+        "control": "text",
     },
     "instance.brand": {
         "label": "Product name",
