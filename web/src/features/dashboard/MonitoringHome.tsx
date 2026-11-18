@@ -697,9 +697,9 @@ export function MonitoringHome({
     },
     followSets: () => setAdding(true),
     controls: (
-      <ButtonInline color="link" onClick={() => setAdding(true)}>
+      <Button variant="invisible" size="small" onClick={() => setAdding(true)}>
         Follow number sets
-      </ButtonInline>
+      </Button>
     ),
     status: (
       <>

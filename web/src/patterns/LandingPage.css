@@ -379,8 +379,6 @@
   height: 52px;
   margin: auto calc(-1 * var(--tile-pad-x)) 0;
   padding-top: 16px;
-  --sparkline-ink: var(--ds-kind-data);
-  --sparkline-ink-end: color-mix(in oklch, var(--ds-kind-data) 70%, white);
 }
 
 .landing-page[data-variant='column'] .metric-tile__actions {
@@ -394,19 +392,17 @@
 
 .landing-page[data-variant='column'] :is(.metric-tile, .metric-tile.metric-tile--suggested) {
   --tile-pad-x: 18px;
-  --card-lift-border: transparent;
   position: relative;
   overflow: hidden;
   min-height: 0;
   padding: 16px var(--tile-pad-x) 0;
-  border-color: transparent;
-  background: var(--ds-kind-data-soft);
+  border-color: color-mix(in srgb, var(--ds-border) 80%, transparent);
+  background: var(--ds-surface);
   box-shadow: none;
 }
 
-.landing-page[data-variant='column'] .metric-tile:is(:hover, :focus-within) {
-  border-color: transparent;
-  background: color-mix(in oklch, var(--ds-kind-data) 9%, var(--ds-kind-data-soft));
+:root[data-theme='dark'] .landing-page[data-variant='column'] .metric-tile {
+  border-color: color-mix(in srgb, var(--ds-text-primary) 12%, transparent);
 }
 
 .landing-page[data-variant='column'] .metric-tile:not(:has(.metric-tile__spark)) {
@@ -472,7 +468,7 @@
 }
 
 .landing-page[data-variant='column'] .metric-tile-add {
-  border: 1px dashed color-mix(in srgb, var(--ds-kind-data) 35%, transparent);
+  border: 1px dashed var(--ds-border);
   background: transparent;
 }
 
@@ -501,14 +497,12 @@
   display: none;
 }
 
-.landing-page[data-variant='column'] .landing-quiet a,
-.landing-page[data-variant='column'] .landing-section__aside button {
+.landing-page[data-variant='column'] .landing-quiet a {
   color: var(--ds-text-link, var(--brand-blue));
   text-decoration: none;
 }
 
-.landing-page[data-variant='column'] .landing-quiet a:hover,
-.landing-page[data-variant='column'] .landing-section__aside button:hover {
+.landing-page[data-variant='column'] .landing-quiet a:hover {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
@@ -538,7 +532,6 @@
 }
 
 .up-next__severity {
-  font-weight: var(--fw-600, 600);
   color: var(--ds-accent-warning-ink, var(--ds-text-secondary));
 }
 
@@ -618,6 +611,16 @@
 
 .up-next__more {
   align-self: flex-start;
+  margin: 8px 0 0 -12px;
+}
+
+.landing-page[data-variant='column'] .landing-section__aside {
+  margin-inline-end: -12px;
+}
+
+.landing-day__kind {
+  font-weight: var(--fw-500, 500);
+  color: var(--ds-text-primary);
 }
 
 .up-next-tiers .list-row[data-action-reveal] .list-row__end {

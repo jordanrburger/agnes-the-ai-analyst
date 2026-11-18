@@ -1,4 +1,4 @@
-import { Button, ButtonInline } from '@keboola/design'
+import { Button } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
@@ -29,6 +29,12 @@ export const COMING_SHOWN = 3
 export const UP_NEXT_ID = 'home-up-next'
 
 export type Tier = 'needs' | 'coming' | 'info'
+
+const ROW_KIND: Partial<Record<DayItem['kind'], string>> = {
+  agent: 'Agent',
+  task: 'Task',
+  meeting: 'Meeting',
+}
 
 type InboxDay = Extract<DayItem, { kind: 'inbox' }>
 type AgentDay = Extract<DayItem, { kind: 'agent' }>
@@ -173,7 +179,15 @@ function InboxRow({
         title={day.title}
         sub={
           <>
-            {day.context ?? whyLine(day)}
+            {(day.context ?? whyLine(day)).startsWith(kindLabel(item)) ? (
+              <span className="landing-day__kind">{day.context ?? whyLine(day)}</span>
+            ) : (
+              <>
+                <span className="landing-day__kind">{kindLabel(item)}</span>
+                {' · '}
+                {day.context ?? whyLine(day)}
+              </>
+            )}
             {day.at ? (
               <>
                 {' · '}
@@ -236,6 +250,8 @@ function FindingRow({
       title={`${finding.name} needs attention`}
       sub={
         <>
+          <span className="landing-day__kind">Number</span>
+          {' · '}
           <span className="up-next__severity" data-severity={finding.severity}>
             {severity}
           </span>
@@ -295,7 +311,12 @@ function AskAdminRow({ item, onAsk }: { item: AgentDay; onAsk: (item: AgentDay) 
       href={`/agents?open=${encodeURIComponent(item.agent.id)}`}
       mark={<AgentMark agent={item.agent} />}
       title={item.title}
-      sub={item.context}
+      sub={
+        <>
+          <span className="landing-day__kind">Agent</span>
+          {item.context ? ` · ${item.context}` : ''}
+        </>
+      }
       clamp={1}
       action={
         <Button
@@ -363,7 +384,14 @@ function Rows({
             answerHere={answerHere}
           />
         ) : (
-          <NeedItemRow key={item.id} item={item} now={now} opensRow dense />
+          <NeedItemRow
+            key={item.id}
+            item={item}
+            now={now}
+            opensRow
+            dense
+            kind={ROW_KIND[item.kind]}
+          />
         )
       })}
     </LandingList>
@@ -789,13 +817,6 @@ export function NeedsYou({
         id={UP_NEXT_ID}
         title="Needs you"
         count={pending || asked.length === 0 ? undefined : asked.length}
-        aside={
-          extra.length > 0 ? (
-            <ButtonInline color="link" onClick={() => showDrawer('needs')}>
-              See all
-            </ButtonInline>
-          ) : undefined
-        }
         quietPending={pending && remembered === 0}
         quiet={
           !pending && asked.length === 0 && !needsFailed
@@ -817,13 +838,14 @@ export function NeedsYou({
               <>
                 {rows(asked.slice(0, NEEDS_SHOWN), 'Needs you', onPage)}
                 {extra.length > 0 && (
-                  <ButtonInline
-                    color="link"
+                  <Button
+                    variant="invisible"
+                    size="small"
                     className="up-next__more"
                     onClick={() => showDrawer('needs', NEEDS_SHOWN)}
                   >
                     Show {formatNumber(extra.length)} more
-                  </ButtonInline>
+                  </Button>
                 )}
               </>
             )}
@@ -850,9 +872,9 @@ export function UpNext() {
     onPage,
   } = useTriage()
   const seeAll = (tier: Tier) => (
-    <ButtonInline color="link" onClick={() => showDrawer(tier)}>
+    <Button variant="invisible" size="small" onClick={() => showDrawer(tier)}>
       See all
-    </ButtonInline>
+    </Button>
   )
   const infoCount = upkeep.length + quietTasks.length + stuck.length
   useRememberShape('coming', pending ? undefined : Math.min(coming.length, COMING_SHOWN))
@@ -901,6 +923,7 @@ export function UpNext() {
                       href={link.href}
                       mark={<InboxMark kind="admin_queue" targetType={link.queue} size={28} />}
                       title={link.label}
+                      sub={<span className="landing-day__kind">Admin queue</span>}
                     />
                   )),
                   ...stuck.map((item) => (
@@ -909,12 +932,17 @@ export function UpNext() {
                       href={`/agents?open=${encodeURIComponent(item.agent.id)}`}
                       mark={<AgentMark agent={item.agent} />}
                       title={item.title}
-                      sub={`${item.context} · only an admin can stop it`}
+                      sub={
+                        <>
+                          <span className="landing-day__kind">Agent</span>
+                          {` · ${item.context} · only an admin can stop it`}
+                        </>
+                      }
                       clamp={1}
                     />
                   )),
                   ...quietTasks.map((item) => (
-                    <NeedItemRow key={item.id} item={item} now={now} opensRow dense />
+                    <NeedItemRow key={item.id} item={item} now={now} opensRow dense kind="Task" />
                   )),
                 ]}
               </LandingList>

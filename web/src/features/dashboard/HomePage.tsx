@@ -315,9 +315,9 @@ function PickUp({ client }: { client: Client }) {
       <LandingSection
         title="Shared with you"
         aside={
-          <AppLink href="/artifacts?view=shared" className="landing-card__link">
-            All shared
-          </AppLink>
+          <Button asChild variant="invisible" size="small">
+            <AppLink href="/artifacts?view=shared">All shared</AppLink>
+          </Button>
         }
       >
         <LandingArtifacts
@@ -348,9 +348,9 @@ function PickUp({ client }: { client: Client }) {
     <LandingSection
       title="Your artifacts"
       aside={
-        <AppLink href={link.href} className="landing-card__link">
-          {link.label}
-        </AppLink>
+        <Button asChild variant="invisible" size="small">
+          <AppLink href={link.href}>{link.label}</AppLink>
+        </Button>
       }
     >
       <LandingArtifacts

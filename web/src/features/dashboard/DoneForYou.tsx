@@ -1,3 +1,4 @@
+import { Button } from '@keboola/design'
 import { AppLink, Timestamp } from '../../patterns'
 import { formatNumber } from '../../patterns/numberFormat'
 import { SectionFailed } from '../../patterns/SectionEmpty'
@@ -41,9 +42,9 @@ export function DoneForYou({
       id={DONE_ID}
       title="Done for you"
       aside={
-        <AppLink href="/agents" className="landing-card__link">
-          All agents
-        </AppLink>
+        <Button asChild variant="invisible" size="small">
+          <AppLink href="/agents">All agents</AppLink>
+        </Button>
       }
       quietPending={results === undefined && remembered === 0}
       quiet={results && rows.length === 0 ? 'Nothing finished this week' : undefined}

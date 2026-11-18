@@ -181,6 +181,7 @@ export function NeedItemRow({
   next = false,
   lines = 1,
   dense = false,
+  kind,
 }: {
   item: DayItem
   now: Date
@@ -188,7 +189,17 @@ export function NeedItemRow({
   next?: boolean
   lines?: 1 | 2
   dense?: boolean
+  kind?: string
 }) {
+  const withKind = (sub: ReactNode) =>
+    kind ? (
+      <>
+        <span className="landing-day__kind">{kind}</span>
+        {sub ? <> · {sub}</> : null}
+      </>
+    ) : (
+      sub
+    )
   const markSize = dense ? 28 : 40
   const rowSize = dense ? undefined : ('large' as const)
   const openDay = useOpenDayItem()
@@ -206,7 +217,7 @@ export function NeedItemRow({
         {...target}
         mark={<TimeColumn start={item.start} end={item.end} live={!!join} allDay={item.allDay} />}
         title={item.title}
-        sub={item.context}
+        sub={withKind(item.context)}
         clamp={lines}
         meta={fact ? <FactBadge fact={fact} /> : undefined}
         action={
@@ -245,7 +256,7 @@ export function NeedItemRow({
           )
         }
         title={item.title}
-        sub={sub.filter(Boolean).join(' · ')}
+        sub={withKind(sub.filter(Boolean).join(' · '))}
         clamp={lines}
         meta={fact ? <FactBadge fact={fact} /> : undefined}
         {...target}
@@ -269,7 +280,7 @@ export function NeedItemRow({
         href={item.action.href}
         mark={mark}
         title={item.title}
-        sub={item.context}
+        sub={withKind(item.context)}
         clamp={lines}
         action={action}
       />
@@ -278,7 +289,7 @@ export function NeedItemRow({
         size={rowSize}
         mark={mark}
         title={item.title}
-        sub={item.context}
+        sub={withKind(item.context)}
         clamp={lines}
         action={action}
       />
@@ -300,7 +311,7 @@ export function NeedItemRow({
         href={item.action.href}
         mark={mark}
         title={item.title}
-        sub={item.context}
+        sub={withKind(item.context)}
         clamp={lines}
         trailing={chevron}
       />
@@ -312,7 +323,7 @@ export function NeedItemRow({
       href={item.action.href}
       mark={mark}
       title={item.title}
-      sub={item.context}
+      sub={withKind(item.context)}
       clamp={lines}
       action={action}
     />
@@ -321,7 +332,7 @@ export function NeedItemRow({
       size={rowSize}
       mark={mark}
       title={item.title}
-      sub={item.context}
+      sub={withKind(item.context)}
       clamp={lines}
       action={action}
     />
