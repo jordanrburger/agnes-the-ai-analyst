@@ -9442,6 +9442,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "and API runs and notification feeds."
             ),
         },
+        "use_judge": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Memory use judge: let a super admin run a capped, paid check of whether loaded or missed items "
+                "applied to a conversation and were used in its answer."
+            ),
+        },
         "use_report": {
             "kind": "bool",
             "default": False,

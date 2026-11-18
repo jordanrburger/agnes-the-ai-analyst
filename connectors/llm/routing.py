@@ -55,6 +55,7 @@ CALL_SITE_DEFAULTS: dict[str, tuple[str | None, str | None]] = {
     "corporate_memory": ("src.corporate_memory.llm_client:memory_legacy_model", None),
     "issue_triage/issue_triage": ("src.issue_triage:triage_legacy_model", None),
     "session_analysis/skill_draft": ("app.worker.kinds_session_facets:facets_legacy_model", None),
+    "session_analysis/memory_use_judge": ("app.worker.kinds_session_facets:facets_legacy_model", None),
     "admin_ask/telemetry_ask": ("app.api.admin_usage:ask_legacy_model", None),
     "readiness": ("app.chat.readiness:probe_model", None),
     "builder/agent_avatar_role": ("app.agent_avatar_ai:avatar_role_model", None),

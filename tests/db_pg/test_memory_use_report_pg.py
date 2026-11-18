@@ -130,3 +130,32 @@ def test_use_report_without_transcript_access_withholds_transcript_derived_count
     assert (item["loaded"], item["retrieved"]) == (2, 2)
     assert (item["searched"], item["cited"], item["candidate_misses"]) == (None, None, None)
     assert body["totals"]["candidate_misses"] is None
+
+
+class _Judge:
+    model = "claude-haiku-5-5"
+
+    def __init__(self):
+        self.prompts = []
+
+    def extract_json(self, *, prompt, max_tokens, json_schema, schema_name, system):
+        self.prompts.append(prompt)
+        return {"judgements": [{"item_id": "m_vat", "applies": True, "used": False}]}
+
+
+def test_use_judge_prices_without_calling_and_stops_at_its_cap(engine):
+    from src.corporate_memory import use_judge
+
+    _seed(engine)
+    judge = _Judge()
+    estimate = use_judge.estimate(30, NOW, 2.0, extractor=judge)
+    assert (estimate["conversations"], estimate["calls"], estimate["pairs"]) == (3, 3, 3)
+    assert estimate["fits_cap"] and judge.prompts == []
+    body = use_judge.run(30, NOW, 2.0, extractor=judge)
+    item = body["items"][0]
+    assert (body["calls_made"], body["stopped"]) == (3, None)
+    assert (item["judged_loaded"], item["applied_when_loaded"], item["used_when_loaded"]) == (1, 1, 0)
+    assert (item["judged_candidates"], item["confirmed_misses"]) == (2, 2)
+    assert all("```sources" not in prompt for prompt in judge.prompts)
+    capped = use_judge.run(30, NOW, 0.000001, extractor=_Judge())
+    assert (capped["calls_made"], capped["stopped"]) == (0, "max_usd")

@@ -8125,6 +8125,16 @@ FIELDS: dict[str, _Field] = {
         "comparison of conversations an item reached with those it didn't.",
         "control": "toggle",
     },
+    "corporate_memory_v2.use_judge": {
+        "label": "Memory use judge",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Let a super admin price, and then start, one paid run that asks the session analysis model whether "
+        "each loaded or possibly missed item applied to a conversation and was used in its final answer. Each run "
+        "has a USD cap and keeps only per-item counts.",
+        "control": "toggle",
+    },
     "corporate_memory_v2.use_report": {
         "label": "Memory use report",
         "area": "knowledge",

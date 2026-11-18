@@ -16927,6 +16927,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/memory/use-report/judge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["start_memory_use_judge_api_memory_use_report_judge_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/memory/use-report/judge/{job_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_memory_use_judge_run_api_memory_use_report_judge__job_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/metric-approvals/{metric_id}": {
         parameters: {
             query?: never;
@@ -48747,6 +48779,40 @@ export interface components {
             description: string;
             prompt: string;
             title: string;
+        };
+        UseJudgeBody: {
+            confirm: boolean;
+            days: number;
+            max_usd: number;
+        };
+        UseJudgeEstimateOut: {
+            calls: number;
+            conversations: number;
+            days: number;
+            estimated_usd_ceiling: number;
+            fits_cap: boolean;
+            max_usd: number;
+            model: string;
+            pairs: number;
+        };
+        UseJudgeRunOut: {
+            created_at: string | null;
+            days: number | null;
+            error: string | null;
+            finished_at: string | null;
+            job_id: string;
+            max_usd: number | null;
+            result: {
+                [key: string]: unknown;
+            } | null;
+            started_at: string | null;
+            status: string;
+        };
+        UseJudgeStartedOut: {
+            deduped: boolean;
+            estimate: components["schemas"]["UseJudgeEstimateOut"];
+            job_id: string | null;
+            started: boolean;
         };
         UseReportCandidatesOut: {
             either: number;
@@ -106881,6 +106947,100 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UseReportOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_memory_use_judge_api_memory_use_report_judge_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UseJudgeBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UseJudgeStartedOut"];
+                };
+            };
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_memory_use_judge_run_api_memory_use_report_judge__job_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UseJudgeRunOut"];
                 };
             };
             401: {

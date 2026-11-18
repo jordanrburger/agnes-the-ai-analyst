@@ -502,6 +502,7 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/telemetry/prune": "usage.prune",
     "POST /api/admin/telemetry/reprocess": "usage.reprocess",
     "POST /api/admin/telemetry/route-compare": "usage.route_compare",
+    "POST /api/memory/use-report/judge": "memory.use_judge",
     # -- app.api.admin_user_sessions --------------------------------------------
     "POST /api/admin/users/{user_id}/revoke-sessions": "user.revoke_sessions",
     # -- app.api.agent_builder -------------------------------------------------
@@ -2469,6 +2470,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/memory/pipeline": "exempt:ui_support",
     "GET /api/memory/impact": "exempt:ui_support",
     "GET /api/memory/use-report": "exempt:ui_support",
+    "GET /api/memory/use-report/judge/{job_id}": "memory.use_judge_result",
     "GET /api/memory/checks": "memory_check.browse",
     "GET /api/memory/checks/{check_id}": "memory_check.browse",
     "GET /api/memory/received": "exempt:self",
@@ -3064,6 +3066,7 @@ READ_SELF_AUDITING: frozenset[str] = frozenset(
         "GET /api/admin/telemetry/kpis",
         "GET /api/admin/telemetry/query",
         "GET /api/admin/telemetry/route-compare/{job_id}",
+        "GET /api/memory/use-report/judge/{job_id}",
         "GET /api/admin/sessions/kpis",
         "GET /api/admin/telemetry/required",
         "GET /api/admin/telemetry/quiet",
@@ -3309,6 +3312,7 @@ JOB_POSTURE: dict[str, str] = {
     "session-topic-findings": "job.run",
     "skill-draft": "job.run",
     "route-compare": "job.run",
+    "memory-use-judge": "job.run",
     "corpus-chunks-embed": "job.run",
     "graph-record-reconcile": "job.run",
     "analytics-rebuild": "job.run",
