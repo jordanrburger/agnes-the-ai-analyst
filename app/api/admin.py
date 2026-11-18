@@ -5772,7 +5772,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "vertex_background_default": {
             "kind": "bool",
-            "default": False,
+            "default": _flag_default("chat", "vertex_background_default", False),
             "hint": (
                 "Chat on Vertex AI only: when chat.vertex_background_model is blank, the chat CLI's "
                 "background work runs on the latest Haiku instead of its own default, "
