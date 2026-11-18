@@ -61,6 +61,7 @@ NOT_TEXT = {
     "home": "structured home-page switches (booleans)",
     "home_route": "a path; get_home_route() accepts a single leading slash only",
     "workspace_dir": "a folder name pasted into a shell command: name-checked at write time and at render (below)",
+    "slug": "a Vertex label value, validated by get_instance_slug; no Jinja or bootstrap sink, admin settings show it as a React input value",
     "workload_type": "an enum",
     "ui_layout": "an enum",
     "nav_style": "an enum",

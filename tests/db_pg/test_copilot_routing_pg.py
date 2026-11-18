@@ -2993,11 +2993,17 @@ def test_fresh_default_preparation_is_owned_deduplicated_and_has_no_paid_turn(fi
 
     async def run():
         handle = FakeHandle()
+        handles = {}
         entered, release = asyncio.Event(), asyncio.Event()
         spawned = []
 
         async def spawn(**kwargs):
             spawned.append(kwargs)
+            if len(spawned) > 1:
+                extra = FakeHandle()
+                extra.sandbox_id = f"routed-sbx-{len(spawned)}"
+                handles[extra.sandbox_id] = extra
+                return extra
             entered.set()
             await release.wait()
             handle.emit({"type": "runner_ready", "relay_protocol_version": 4, "harness": "copilot"})
@@ -3007,10 +3013,10 @@ def test_fresh_default_preparation_is_owned_deduplicated_and_has_no_paid_turn(fi
             raise AssertionError("Native preparation used the remote provider path")
 
         async def destroy(**kwargs):
-            await handle.kill()
+            await handles.get(kwargs.get("sandbox_id"), handle).kill()
 
         async def verify(**kwargs):
-            return handle.killed
+            return handles.get(kwargs.get("sandbox_id"), handle).killed
 
         repo = ChatRepository(None)
         manager = ChatManager(
@@ -3056,6 +3062,20 @@ def test_fresh_default_preparation_is_owned_deduplicated_and_has_no_paid_turn(fi
             stored = repo.get_session(fresh.id)
             assert stored.sandbox_id is None and stored.runner_pid is None
             assert stored.message_count == 0
+
+            with engine.begin() as conn:
+                conn.execute(sa.text("UPDATE agents SET model = 'claude-haiku-5-5' WHERE id = 'route-agent'"))
+            routed = chat_session_repo().create_session(
+                user_email="route@example.test", surface=Surface.WEB, agent_id="route-agent", origin="session"
+            )
+            manager._config = dataclasses.replace(manager.config, on_detach="kill")
+            assert not await manager.prepare_session(routed.id, "other@example.test")
+            assert await manager.prepare_session(routed.id, routed.user_email)
+            assert not await manager.prepare_session(routed.id, routed.user_email)
+            assert await _wait_until(lambda: len(handles) == 1)
+            assert routed.id not in manager._prewarm_fast_ids
+            assert await _wait_until(lambda: routed.id not in manager._live and handles["routed-sbx-2"].killed)
+            assert repo.list_messages(routed.id) == []
         finally:
             release.set()
             await manager.shutdown()

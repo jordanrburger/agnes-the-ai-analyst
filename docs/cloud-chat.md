@@ -681,6 +681,25 @@ approves a call that the gate refuses or asks about, and a call needing approval
 still raises the card. `updatedInput` from a hook is ignored on Copilot: the
 card must show the call that runs. Action-mode sessions load no plugin hooks.
 
+**Refused tool calls on Copilot are audited.** Each refusal by
+`CopilotBridge.pre_tool`, and the approval gate's refusal of a `bash` command,
+is sent to the host as a `tool_denied` frame on the runner's frame channel
+(`{turn_id, tool, reason}`, at most 100 per turn) and never reaches a client.
+The manager writes it, while `copilot_conversations` is on, as one
+`chat.tool_denied` audit row (`result: denied`) whose `params` hold
+`session_id`, `run_id`, `turn_id`, the tool name and a reason class from
+`COPILOT_TOOL_DENIAL_REASONS` in `app/chat/types.py` (`not_authorized`,
+`unpaired`, `subagent_disallowed`, `subagent_refused`, `plugin_hook`,
+`approval_denied`, `approval_gate_unavailable`, `tool_call_budget`,
+`plan_mode`, `root_session_required`, `bound_conversation_required`,
+`tool_discovery_unavailable`, `routing_unavailable`); a tool name or reason
+outside that shape is stored as `other`. Arguments and refusal text are never
+stored. The turn's Copilot diagnostics in `agent_runs.end_detail` count
+`tool_denials` and `unpaired_tool_calls`. Count refusals per day with the
+Activity Center action filter `chat.tool_denied` (`GET
+/api/admin/activity?action_prefix=chat.tool_denied&since_minutes=1440`,
+`agnes admin activity --action chat.tool_denied --since 24h`).
+
 **Workspace instructions on Copilot** (`app/chat/copilot_instructions.py`).
 The session keeps `enable_config_discovery: false` and
 `skip_custom_instructions: true`, so the SDK reads no instruction or MCP file on
@@ -2649,8 +2668,13 @@ actually starts one writes an audit row (`chat.session.prepare`).
 
 **Providers that do not pre-warm answer `False`.** `SandboxProvider.prepare` is
 optional in effect: the docker provider returns `False` because the manager
-already spawns its runner on WebSocket attach, before the user has typed, so
-the wait this removes is not on its critical path.
+already spawns its runner on WebSocket attach. With the selected Docker/Copilot
+engine and the `copilot_conversations` rollout, the manager starts the runner
+itself instead (see *Conversation preparation and background work*): a fresh
+lightweight conversation through its fixed executor, and any other own web
+conversation (routed, pinned model, or one whose sandbox is gone) through the
+same resume-or-spawn path a WebSocket attach takes. Both share the in-flight
+limit (`docker_max_total_sandboxes`), the cooldown and the owner-lease check.
 
 ### Session files — engine wire contract
 
@@ -2823,8 +2847,9 @@ How it works:
 - **No session-title call:** the runner starts the CLI with a session name
   (`--name`), so the CLI never asks a model for a session title of its own;
   Agnes titles chats itself. Without a name, the CLI makes that call on its
-  background model, which on Vertex is `claude-sonnet-4-5@20250929` unless
-  `chat.vertex_background_model` names another, and a project that has not
+  background model, which on Vertex is the latest Haiku unless
+  `chat.vertex_background_model` names another or `chat.vertex_background_default`
+  is off, where it is `claude-sonnet-4-5@20250929` and a project that has not
   enabled that model refuses it twice on every turn.
 
 Operator prerequisites:
@@ -3915,6 +3940,14 @@ before Send. Preparation is tracked and deduplicated, admits no model turn
 and never delays saving a question. Agent and personal-memory choices stay
 editable until Send; changing them or leaving cleans up unused empty work.
 A failed executor preparation retains the owned conversation for normal Send.
+Preparation also starts routed and pinned-model conversations and own
+conversations whose sandbox is gone, so `prepare` is useful without a
+WebSocket. Home's ask bar uses that: the first keystroke creates and prepares
+one conversation, Send opens `/chat?session=<id>` and sends the question into
+it, and leaving Home or 50 seconds without Send releases it. The Ask palette
+does the same from the moment it opens. An unused preparation that no socket
+attached to follows `chat.on_detach` after `min(60 s, idle_grace_seconds)`:
+it is paused, or killed under `on_detach: kill`.
 The browser also establishes its governed WebSocket before Send and adopts
 that exact connection on the first question. Until then, its frames stay
 hidden and only heartbeat traffic is sent. A failed handshake uses a fresh

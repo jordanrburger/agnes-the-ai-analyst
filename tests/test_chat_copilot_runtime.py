@@ -199,7 +199,7 @@ async def test_copilot_native_delegation_and_wallet_tools_reuse_the_claude_gate_
             {},
         )
         assert verdict["permissionDecision"] == "deny"
-        assert not frames
+        assert [frame["type"] for frame in frames] == ["tool_denied"]
         return
     invocation = await _approved_lazy_invocation(bridge, "agnes-wallet-wallet_discover", discover, "call-1")
     assert not [frame for frame in frames if frame["type"] == "approval_request"]
@@ -1333,8 +1333,14 @@ async def test_copilot_mcp_gate_normalizes_and_refuses_unknown(tmp_path):
     assert "use the 2025 table instead" in denied["permissionDecisionReason"]
     over_budget = await bridge.pre_tool({"toolName": "tool_search_tool", "toolArgs": {"pattern": "query"}}, {})
     assert over_budget["permissionDecision"] == "deny"
-    assert frames[-1]["type"] == "confirmation_required"
-    assert frames[-1]["reason"] == "tool_call_budget"
+    assert frames[-2]["type"] == "confirmation_required"
+    assert frames[-2]["reason"] == "tool_call_budget"
+    assert frames[-1] == {
+        "type": "tool_denied",
+        "turn_id": frames[-1]["turn_id"],
+        "tool": "tool_search_tool",
+        "reason": "tool_call_budget",
+    }
 
 
 @pytest.mark.anyio
@@ -1957,6 +1963,12 @@ async def test_copilot_mcp_gate_pairs_identical_and_late_calls_and_counts_unpair
     assert bridge.approved_calls == {"call-1", "call-2", "call-3"}
     assert bridge.diagnostics["unpaired_tool_calls"] == 1
     assert not any(frame["type"] == "approval_request" for frame in frames)
+    assert "denial" not in stopped
+    assert [frame for frame in frames if frame["type"] == "tool_denied"] == [
+        {"type": "tool_denied", "turn_id": "t", "tool": "agnes-catalog", "reason": "unpaired"},
+        {"type": "tool_denied", "turn_id": "t", "tool": "agnes-catalog", "reason": "not_authorized"},
+    ]
+    assert bridge.diagnostics["tool_denials"] == 2
 
 
 @pytest.mark.anyio
