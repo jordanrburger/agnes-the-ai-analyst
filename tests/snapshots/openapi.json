@@ -56546,6 +56546,14 @@
             "title": "Providers",
             "type": "array"
           },
+          "sources": {
+            "description": "The sources that no longer list the person, and how.",
+            "items": {
+              "$ref": "#/components/schemas/DepartedSource"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
           "user_id": {
             "anyOf": [
               {
@@ -56591,6 +56599,30 @@
           "account_status"
         ],
         "title": "DepartedProvider",
+        "type": "object"
+      },
+      "DepartedSource": {
+        "properties": {
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "state": {
+            "description": "`removed`: the source dropped the person; `terminated`: a provider reports the account as ended; `left`: an admin marked the person as having left.",
+            "enum": [
+              "removed",
+              "terminated",
+              "left"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "state"
+        ],
+        "title": "DepartedSource",
         "type": "object"
       },
       "DeployRequest": {
@@ -58094,7 +58126,9 @@
               "manager_email",
               "title",
               "name",
-              "hidden"
+              "hidden",
+              "included",
+              "ignored"
             ],
             "title": "Field",
             "type": "string"
@@ -58392,6 +58426,14 @@
             "title": "Generated At",
             "type": "string"
           },
+          "held_empty": {
+            "description": "Fields the source holds even when it sends them empty.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Held Empty",
+            "type": "array"
+          },
           "imported_at": {
             "format": "date-time",
             "title": "Imported At",
@@ -58417,6 +58459,12 @@
             "default": "import",
             "title": "Kind",
             "type": "string"
+          },
+          "main": {
+            "default": false,
+            "description": "Whether this is the main source.",
+            "title": "Main",
+            "type": "boolean"
           },
           "mass_removal_threshold": {
             "anyOf": [
@@ -58590,6 +58638,14 @@
             "title": "Generated At",
             "type": "string"
           },
+          "held_empty": {
+            "description": "Fields the source holds even when it sends them empty.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Held Empty",
+            "type": "array"
+          },
           "imported_at": {
             "format": "date-time",
             "title": "Imported At",
@@ -58614,6 +58670,12 @@
             "default": "import",
             "title": "Kind",
             "type": "string"
+          },
+          "main": {
+            "default": false,
+            "description": "Whether this is the main source.",
+            "title": "Main",
+            "type": "boolean"
           },
           "mass_removal_threshold": {
             "anyOf": [
@@ -58781,6 +58843,51 @@
           "email"
         ],
         "title": "DirectoryLinkedRecord",
+        "type": "object"
+      },
+      "DirectoryOnlyInProvider": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/OnlyInProviderPerson"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "main_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The main source these people are missing from.",
+            "title": "Main Source"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "main_source",
+          "data",
+          "has_more"
+        ],
+        "title": "DirectoryOnlyInProvider",
         "type": "object"
       },
       "DirectoryPerson": {
@@ -59278,6 +59385,18 @@
             "title": "Hidden",
             "type": "boolean"
           },
+          "ignored": {
+            "default": false,
+            "description": "Whether an admin ignored this person in Only in Okta.",
+            "title": "Ignored",
+            "type": "boolean"
+          },
+          "included": {
+            "default": false,
+            "description": "Whether an admin added this person to the directory from Only in Okta.",
+            "title": "Included",
+            "type": "boolean"
+          },
           "linked": {
             "description": "Provider records an admin linked to this person from the unmatched list.",
             "items": {
@@ -59342,6 +59461,42 @@
             ],
             "description": "`true` removes the person from the directory; `false` releases that edit.",
             "title": "Hidden"
+          },
+          "ignored": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`true` ignores a person only an identity provider lists, until the provider changes what it says; `false` releases that.",
+            "title": "Ignored"
+          },
+          "included": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`true` adds a person only an identity provider lists to the directory; `false` releases that.",
+            "title": "Included"
+          },
+          "left": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`true` marks a person an admin keeps in the directory as having left; `false` takes the mark back.",
+            "title": "Left"
           },
           "manager_email": {
             "anyOf": [
@@ -59422,6 +59577,38 @@
           }
         },
         "title": "DirectoryPersonPatch",
+        "type": "object"
+      },
+      "DirectoryProviderNotices": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/ProviderNotice"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "data",
+          "has_more"
+        ],
+        "title": "DirectoryProviderNotices",
         "type": "object"
       },
       "DirectoryRecord": {
@@ -59707,6 +59894,14 @@
             "title": "Generated At",
             "type": "string"
           },
+          "held_empty": {
+            "description": "Fields the source holds even when it sends them empty.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Held Empty",
+            "type": "array"
+          },
           "imported_at": {
             "format": "date-time",
             "title": "Imported At",
@@ -59727,6 +59922,12 @@
             "default": "import",
             "title": "Kind",
             "type": "string"
+          },
+          "main": {
+            "default": false,
+            "description": "Whether this is the main source.",
+            "title": "Main",
+            "type": "boolean"
           },
           "mass_removal_threshold": {
             "anyOf": [
@@ -59819,6 +60020,14 @@
       },
       "DirectorySourceConfig": {
         "properties": {
+          "held_empty": {
+            "description": "Fields this source holds even when it sends them empty.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Held Empty",
+            "type": "array"
+          },
           "kind": {
             "title": "Kind",
             "type": "string"
@@ -59835,6 +60044,12 @@
             ],
             "description": "When the identity provider last pushed a change to this source.",
             "title": "Last Event At"
+          },
+          "main": {
+            "default": false,
+            "description": "Whether this is the main source.",
+            "title": "Main",
+            "type": "boolean"
           },
           "name": {
             "title": "Name",
@@ -59939,6 +60154,28 @@
             ],
             "description": "Map from a file header (any case) to `email`, `unit`, `unit_path`, `manager_email`, `title` or `name`, or `null` to leave the column out.",
             "title": "Columns"
+          },
+          "held_empty": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "unit",
+                    "manager_email",
+                    "title",
+                    "name"
+                  ],
+                  "type": "string"
+                },
+                "maxItems": 4,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Fields the source holds even when it sends them empty, so an empty value does not fall through to the next source.",
+            "title": "Held Empty"
           },
           "mass_removal_threshold": {
             "anyOf": [
@@ -89434,6 +89671,329 @@
         "title": "MagicLinkVerify",
         "type": "object"
       },
+      "MainSourceCandidate": {
+        "properties": {
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "people": {
+            "description": "How many people the source holds now.",
+            "title": "People",
+            "type": "integer"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "kind",
+          "people"
+        ],
+        "title": "MainSourceCandidate",
+        "type": "object"
+      },
+      "MainSourceGroup": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "sample": {
+            "description": "The first people of the group by email, at most 20.",
+            "items": {
+              "$ref": "#/components/schemas/MainSourcePerson"
+            },
+            "title": "Sample",
+            "type": "array"
+          }
+        },
+        "required": [
+          "count",
+          "sample"
+        ],
+        "title": "MainSourceGroup",
+        "type": "object"
+      },
+      "MainSourceOut": {
+        "properties": {
+          "eligible": {
+            "description": "The sources that can be the main source.",
+            "items": {
+              "$ref": "#/components/schemas/MainSourceCandidate"
+            },
+            "title": "Eligible",
+            "type": "array"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "import",
+                  "scim"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The main source, or `null` when the directory has none.",
+            "title": "Source"
+          }
+        },
+        "required": [
+          "source",
+          "eligible"
+        ],
+        "title": "MainSourceOut",
+        "type": "object"
+      },
+      "MainSourcePerson": {
+        "properties": {
+          "after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The person's status after the change, for departures.",
+            "title": "After"
+          },
+          "before": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The person's status before the change, for departures.",
+            "title": "Before"
+          },
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "new_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The primary email the person gets, for renames.",
+            "title": "New Email"
+          },
+          "person_id": {
+            "title": "Person Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "person_id",
+          "email"
+        ],
+        "title": "MainSourcePerson",
+        "type": "object"
+      },
+      "MainSourcePlanOut": {
+        "properties": {
+          "current": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current"
+          },
+          "departures": {
+            "$ref": "#/components/schemas/MainSourceGroup",
+            "description": "People whose status changes between active and departed."
+          },
+          "edited_leaving": {
+            "$ref": "#/components/schemas/MainSourceGroup",
+            "description": "The same, but with admin edits that stay on the person's record."
+          },
+          "leaving": {
+            "$ref": "#/components/schemas/MainSourceGroup",
+            "description": "People only an identity provider lists, who leave the directory."
+          },
+          "plan_id": {
+            "description": "Pass it to `PUT /main-source` to apply exactly this preview.",
+            "title": "Plan Id",
+            "type": "string"
+          },
+          "primary_emails": {
+            "$ref": "#/components/schemas/MainSourceGroup",
+            "description": "People whose primary email changes to the main source's."
+          },
+          "returning": {
+            "$ref": "#/components/schemas/MainSourceGroup",
+            "description": "People who join the directory again."
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          }
+        },
+        "required": [
+          "source",
+          "current",
+          "plan_id",
+          "leaving",
+          "edited_leaving",
+          "returning",
+          "departures",
+          "primary_emails"
+        ],
+        "title": "MainSourcePlanOut",
+        "type": "object"
+      },
+      "MainSourcePreviewIn": {
+        "properties": {
+          "source": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The source to preview as the main source; `null` previews none.",
+            "title": "Source"
+          }
+        },
+        "title": "MainSourcePreviewIn",
+        "type": "object"
+      },
+      "MainSourceSetIn": {
+        "properties": {
+          "plan_id": {
+            "description": "The `plan_id` of the preview being applied.",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Plan Id",
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The new main source; `null` drops it.",
+            "title": "Source"
+          }
+        },
+        "required": [
+          "plan_id"
+        ],
+        "title": "MainSourceSetIn",
+        "type": "object"
+      },
+      "MainSourceSetOut": {
+        "properties": {
+          "departures": {
+            "title": "Departures",
+            "type": "integer"
+          },
+          "edited_leaving": {
+            "title": "Edited Leaving",
+            "type": "integer"
+          },
+          "leaving": {
+            "title": "Leaving",
+            "type": "integer"
+          },
+          "previous": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous"
+          },
+          "primary_emails": {
+            "title": "Primary Emails",
+            "type": "integer"
+          },
+          "returning": {
+            "title": "Returning",
+            "type": "integer"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          }
+        },
+        "required": [
+          "source",
+          "previous",
+          "leaving",
+          "edited_leaving",
+          "returning",
+          "departures",
+          "primary_emails"
+        ],
+        "title": "MainSourceSetOut",
+        "type": "object"
+      },
       "MandateControlResult": {
         "properties": {
           "after": {
@@ -102871,6 +103431,86 @@
         "title": "OnboardingStatusResponse",
         "type": "object"
       },
+      "OnlyInProviderPerson": {
+        "properties": {
+          "edited": {
+            "description": "Whether an admin edit of a value is stored for the person.",
+            "title": "Edited",
+            "type": "boolean"
+          },
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "person_id": {
+            "title": "Person Id",
+            "type": "string"
+          },
+          "providers": {
+            "description": "What each identity provider says about the person.",
+            "items": {
+              "$ref": "#/components/schemas/ProviderState"
+            },
+            "title": "Providers",
+            "type": "array"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "unit_path": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Path"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          }
+        },
+        "required": [
+          "person_id",
+          "email",
+          "providers",
+          "edited"
+        ],
+        "title": "OnlyInProviderPerson",
+        "type": "object"
+      },
       "OnlyWhen": {
         "properties": {
           "key": {
@@ -113607,6 +114247,90 @@
           "configured"
         ],
         "title": "ProviderKeyStatus",
+        "type": "object"
+      },
+      "ProviderNotice": {
+        "properties": {
+          "admin_held": {
+            "description": "Whether an admin keeps the person, so only an admin can mark them as left.",
+            "title": "Admin Held",
+            "type": "boolean"
+          },
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "held_by": {
+            "description": "The source that keeps the person in the directory.",
+            "title": "Held By",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "person_id": {
+            "title": "Person Id",
+            "type": "string"
+          },
+          "providers": {
+            "items": {
+              "$ref": "#/components/schemas/ProviderState"
+            },
+            "title": "Providers",
+            "type": "array"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          }
+        },
+        "required": [
+          "person_id",
+          "email",
+          "held_by",
+          "admin_held",
+          "providers"
+        ],
+        "title": "ProviderNotice",
+        "type": "object"
+      },
+      "ProviderState": {
+        "properties": {
+          "account_status": {
+            "enum": [
+              "active",
+              "suspended",
+              "disabled",
+              "deleted"
+            ],
+            "title": "Account Status",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "account_status"
+        ],
+        "title": "ProviderState",
         "type": "object"
       },
       "PublishFileBody": {
@@ -175531,7 +176255,7 @@
     },
     "/api/admin/directory/departed": {
       "get": {
-        "description": "The people the identity providers report as having left, newest first, a page of `limit` (at most 200) paged by `cursor` from `next_cursor`: those still inside the grace period (`past_grace: false`, still in the chart) and those past it (`past_grace: true`, out of the chart, counts and search). `grace_ends_at` is `departed_at` plus `directory.sync.departure_grace_days`. `providers` lists what each provider says about the person. Nothing is deleted: the records, admin edits and Job Description stay, and a person who comes back is the same person. While the directory is switched off on the instance it answers `409 directory_disabled`. While the People section is off it answers `409 people_disabled`.",
+        "description": "The people who left the directory, newest first: those their sources dropped after the grace period or a provider reports as having left, and those an admin marked as having left, a page of `limit` (at most 200) paged by `cursor` from `next_cursor`: those still inside the grace period (`past_grace: false`, still in the chart) and those past it (`past_grace: true`, out of the chart, counts and search). `grace_ends_at` is `departed_at` plus `directory.sync.departure_grace_days`. `providers` lists what each provider says about the person and `sources` says which sources dropped them and how (`removed`, `terminated`, `left`). Nothing is deleted: the records, admin edits and Job Description stay, and a person who comes back is the same person. While the directory is switched off on the instance it answers `409 directory_disabled`. While the People section is off it answers `409 people_disabled`.",
         "operationId": "list_departed_people_api_admin_directory_departed_get",
         "parameters": [
           {
@@ -175701,6 +176425,278 @@
         ]
       }
     },
+    "/api/admin/directory/main-source": {
+      "get": {
+        "description": "The main source of the directory and the sources that can become it. The main source decides who is listed: a person it does not list leaves the directory unless an admin keeps them, and its primary email wins. Only an import, an API or job source, or a SCIM source can be the main source (`eligible`, with `people` held now). `source` is `null` while the directory has none, which is how it behaves before an admin chooses one. Change it with `POST /main-source/preview` and `PUT /main-source`. While the directory is switched off on the instance it answers `409 directory_disabled`. While the People section is off it answers `409 people_disabled`.",
+        "operationId": "get_main_source_api_admin_directory_main_source_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MainSourceOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Main Source",
+        "tags": [
+          "admin-directory"
+        ]
+      },
+      "put": {
+        "description": "Make `source` the main source (`null`: drop it), applying the preview named by `plan_id`. The people the preview listed leave or return, statuses and primary emails change, and the main source goes first in the source order. `409 main_source_plan_stale` when the directory changed since the preview; preview again. `404 directory_source_not_found`, `422 main_source_not_eligible`. Answers the counts applied. This route is not offered over MCP: it changes who is in the directory, so the admin confirms it in Directory > Sources or with the CLI. While the directory is switched off on the instance it answers `409 directory_disabled`. While the People section is off it answers `409 people_disabled`.",
+        "operationId": "set_main_source_api_admin_directory_main_source_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MainSourceSetIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MainSourceSetOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Main Source",
+        "tags": [
+          "admin-directory"
+        ]
+      }
+    },
+    "/api/admin/directory/main-source/preview": {
+      "post": {
+        "description": "Show what making `source` the main source (`null`: no main source) would change, and write nothing: who leaves the directory (`leaving`, and `edited_leaving` for people with admin edits that stay), who joins it again (`returning`), who becomes departed or active (`departures`) and whose primary email changes (`primary_emails`), each as a `count` and a `sample` of at most 20. `plan_id` identifies this exact preview; `PUT /main-source` applies it only while nothing changed. `404 directory_source_not_found`, `422 main_source_not_eligible` for a source that is not an import, API, job or SCIM source. While the directory is switched off on the instance it answers `409 directory_disabled`. While the People section is off it answers `409 people_disabled`.",
+        "operationId": "preview_main_source_api_admin_directory_main_source_preview_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MainSourcePreviewIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MainSourcePlanOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Main Source",
+        "tags": [
+          "admin-directory"
+        ]
+      }
+    },
+    "/api/admin/directory/only-in-provider": {
+      "get": {
+        "description": "The people an identity provider lists who the main source does not, by email, a page of `limit` (at most 200) paged by `cursor` from `next_cursor`. Empty while the directory has no main source. Each item says what the providers report about the person (`providers`), whether an admin edit of a value is stored (`edited`) and the account (`user_id`). Decide with `PATCH /api/admin/directory/people/{person}`: `included: true` adds the person to the directory, `ignored: true` hides them until the provider says something different. A person a provider reports as ended is not listed; see `GET /provider-notices`. While the directory is switched off on the instance it answers `409 directory_disabled`. While the People section is off it answers `409 people_disabled`.",
+        "operationId": "list_only_in_provider_api_admin_directory_only_in_provider_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "`next_cursor` of the previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`next_cursor` of the previous page.",
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectoryOnlyInProvider"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Only In Provider",
+        "tags": [
+          "admin-directory"
+        ]
+      }
+    },
     "/api/admin/directory/orphans": {
       "get": {
         "description": "Agents whose owner was deactivated, oldest deactivation first, each with who could take it over: the agent's backup, then the former owner's manager from the directory, each only while they have an active account. A person's own Chief of Staff is not listed. Transfer each agent with `POST /api/admin/agents/{agent_id}/transfer-ownership` (`agnes admin agents transfer`). While the People section is switched off it answers `409 people_disabled`.",
@@ -175824,7 +176820,7 @@
         ]
       },
       "patch": {
-        "description": "Set fields of one person directly as admin edits: `unit` and `unit_path` (the path from the top of the company down, whose last level is the unit), `manager_email`, `title`, `name`, and `hidden` (`true` removes the person from the directory, `false` releases that edit). Only the fields present in the body are set; a present `null` is an edit saying the field is empty. `reason` (at most 500 characters) is stored with each edit. Per field, an admin edit wins; otherwise the first source in source order that speaks for the field (a column present in its rows, even when a cell is empty) wins; otherwise directory sync fills what is still empty. An admin edit survives every import and sync, and stays until released with `DELETE /api/admin/directory/people/{person}/edits/{field}`. `{person}` is an email or a person id; an email nobody in the directory has is accepted when an account has it, otherwise `404 directory_person_not_found`. `422 directory_manager_invalid`, `422 directory_rows_inconsistent`, `422 directory_person_nothing_to_set`. Answers the person's `record` as the directory shows it now plus all their `edits`. While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "description": "Set fields of one person directly as admin edits: `unit` and `unit_path` (the path from the top of the company down, whose last level is the unit), `manager_email`, `title`, `name`, and `hidden` (`true` removes the person from the directory, `false` releases that edit). Three more fields act on the Review lists instead of setting a value: `included: true` adds a person only an identity provider lists to the directory (`false` releases that), `ignored: true` hides such a person from Only in the identity provider until the provider says something different about them (`false` releases that; `409 directory_person_not_only_in_provider` for a person the list does not hold), and `left: true` marks a person an admin keeps in the directory as having left (`false` takes the mark back; `409 directory_person_not_admin_held` for a person nobody added, `409 directory_person_held_by_main_source` while the main source lists them). Only the fields present in the body are set; a present `null` is an edit saying the field is empty. `reason` (at most 500 characters) is stored with each edit. Per field, an admin edit wins; otherwise the first source in source order that speaks for the field (a column present in its rows, even when a cell is empty) wins; otherwise directory sync fills what is still empty. An admin edit survives every import and sync, and stays until released with `DELETE /api/admin/directory/people/{person}/edits/{field}`. `{person}` is an email or a person id; an email nobody in the directory has is accepted when an account has it, otherwise `404 directory_person_not_found`. `422 directory_manager_invalid`, `422 directory_rows_inconsistent`, `422 directory_person_nothing_to_set`. A request is audited as `directory.review_include`, `directory.review_ignore` and `directory.review_left` for the Review fields and `directory.person_set` when it sets values. Answers the person's `record` as the directory shows it now plus their `edits`, with `included` and `ignored` saying what Review decided. While the directory is switched off on the instance it answers `409 directory_disabled`.",
         "operationId": "set_directory_person_api_admin_directory_people__person__patch",
         "parameters": [
           {
@@ -176069,7 +177065,9 @@
                 "manager_email",
                 "title",
                 "name",
-                "hidden"
+                "hidden",
+                "included",
+                "ignored"
               ],
               "title": "Field",
               "type": "string"
@@ -176298,6 +177296,92 @@
         ]
       }
     },
+    "/api/admin/directory/provider-notices": {
+      "get": {
+        "description": "The people an identity provider reports as having left whom a source still keeps in the directory, by email, a page of `limit` (at most 200) paged by `cursor` from `next_cursor`. `held_by` names the source that keeps the person, `admin_held` is true when an admin does; only then can an admin mark the person as having left with `PATCH /api/admin/directory/people/{person}` and `left: true`. While the directory is switched off on the instance it answers `409 directory_disabled`. While the People section is off it answers `409 people_disabled`.",
+        "operationId": "list_provider_notices_api_admin_directory_provider_notices_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "`next_cursor` of the previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`next_cursor` of the previous page.",
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectoryProviderNotices"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Provider Notices",
+        "tags": [
+          "admin-directory"
+        ]
+      }
+    },
     "/api/admin/directory/sources": {
       "get": {
         "description": "The sources the directory was imported from, one row each, imported sources first in source order (`rank` 1 wins a field first): when the source produced its rows, when they were imported, how many people it holds now and how many of them have an account today (counted at read time, so a person who signed in after the import counts as visible). `admin` counts the people with an admin edit. While the directory is switched off on the instance it answers `409 directory_disabled`.",
@@ -176420,7 +177504,7 @@
     },
     "/api/admin/directory/sources/{source}": {
       "delete": {
-        "description": "Remove an imported source and the people it holds as an import plan that applies at once, with the same effect as an import that no longer lists any of them: each person leaves the directory unless another source, directory sync or an admin edit still holds them, and the fields the other sources speak for stay. Admin edits are never removed. The remaining sources close up the source order. The removal is explicit, so the `mass_removal` guard does not apply, and it can be reverted with `POST /sources/{source}/imports/{plan_id}/revert` (which brings back the people, the settings and the place in the order). Answers `plan_id`, `removed_count` and `removed_emails` (sorted, at most 200, `removed_truncated` when cut). `404 directory_source_not_found` for a source that does not exist or is not an import; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`). A SCIM source is removed for good instead: its rows, SCIM identities and SCIM token go, the answer carries `plan_id: null`, and it needs the People section on (`409 people_disabled` otherwise). While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "description": "Remove an imported source and the people it holds as an import plan that applies at once, with the same effect as an import that no longer lists any of them: each person is dropped and leaves the directory after the grace period, showing in the Departed list until then, unless another source, directory sync or an admin edit still holds them, and the fields the other sources speak for stay. Admin edits are never removed. The remaining sources close up the source order. The removal is explicit, so the `mass_removal` guard does not apply, and it can be reverted with `POST /sources/{source}/imports/{plan_id}/revert` (which brings back the people, the settings and the place in the order, and deletes the removal's rows at once instead of waiting for the grace period; the main-source flag is not restored by a revert, it changes only through preview and confirm). Answers `plan_id`, `removed_count` and `removed_emails` (sorted, at most 200, `removed_truncated` when cut). `404 directory_source_not_found` for a source that does not exist or is not an import; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`). A SCIM source is removed for good instead: its rows, SCIM identities and SCIM token go, the answer carries `plan_id: null`, and it needs the People section on (`409 people_disabled` otherwise). While the directory is switched off on the instance it answers `409 directory_disabled`.",
         "operationId": "remove_directory_source_api_admin_directory_sources__source__delete",
         "parameters": [
           {
@@ -176566,16 +177650,16 @@
         ]
       },
       "patch": {
-        "description": "Change one imported source. `rank` moves it to a position in the source order (1 is first): the source in front wins a field before the ones behind it, and the other sources close up around it; a position past the last one means last. Per field, an admin edit wins; otherwise the first source in source order that speaks for the field (a column present in its rows, even when a cell is empty) wins; otherwise directory sync fills what is still empty. `columns` saves the map from a file header to a field that uploads without their own map use. `stale_after_hours` (1 to 2160) sets when the source shows as stale in the list, and `mass_removal_threshold` (1 to 100) the percent of the source's people an import may remove before the `mass_removal` guard refuses it (20 when unset). Only the fields present in the body change; a present `null` clears `columns`, `stale_after_hours` or `mass_removal_threshold`. `404 directory_source_not_found` for a source that does not exist or is not an import; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`); `422 import_columns_invalid`, `422 directory_source_nothing_to_set`. A change of settings is audited as `directory.source_settings` with the changed fields, a move as `directory.source_rank`; a request that does both writes both rows. Answers the sources in their new order. While the directory is switched off on the instance it answers `409 directory_disabled`; the rank of a SCIM source also needs the People section on (`409 people_disabled` otherwise).",
+        "description": "Change one source. `rank` moves it to a position in the one source order (1 is first) that covers imports, SCIM sources and the identity providers (`sync:entra`, `sync:okta`, `sync:google`): the source in front wins a field before the ones behind it, and the other sources close up around it; a position past the last one means last. The main source stays first and answers `409 directory_source_main_pinned`. `held_empty` lists the fields (`unit`, `manager_email`, `title`, `name`; at most four, an empty list clears it) the source holds even when it sends them empty, so an empty value does not fall through to the next source. Per field, an admin edit wins; otherwise the first source in source order that speaks for the field (a column present in its rows, even when a cell is empty, or a field it holds when empty) wins; otherwise directory sync fills what is still empty. `columns` saves the map from a file header to a field that uploads without their own map use. `stale_after_hours` (1 to 2160) sets when the source shows as stale in the list, and `mass_removal_threshold` (1 to 100) the percent of the source's people an import may remove before the `mass_removal` guard refuses it (20 when unset). Only the fields present in the body change; a present `null` clears `columns`, `stale_after_hours` or `mass_removal_threshold`. `columns`, `stale_after_hours` and `mass_removal_threshold` apply to imported sources only. `404 directory_source_not_found` for a source that does not exist; the name `admin` and other names starting with `sync:` are reserved (`422 directory_source_reserved`); `422 import_columns_invalid`, `422 directory_source_nothing_to_set`. A change of settings is audited as `directory.source_settings` with the changed fields, a move as `directory.source_rank`, a change of `held_empty` as `directory.source_held_empty`; a request that does several writes each row. Answers the sources in their new order. While the directory is switched off on the instance it answers `409 directory_disabled`; the settings of a SCIM source or an identity provider also need the People section on (`409 people_disabled` otherwise).",
         "operationId": "rank_directory_source_api_admin_directory_sources__source__patch",
         "parameters": [
           {
-            "description": "Name of the imported source to change.",
+            "description": "Name of the source to change.",
             "in": "path",
             "name": "source",
             "required": true,
             "schema": {
-              "description": "Name of the imported source to change.",
+              "description": "Name of the source to change.",
               "title": "Source",
               "type": "string"
             }
@@ -176641,7 +177725,7 @@
         ]
       },
       "put": {
-        "description": "Plan and apply an import of `source` in one call, the shorthand for `POST /sources/{source}/imports` followed by `POST /sources/{source}/imports/{id}/apply`. `rows` give each person's unit, the path of units above it (whose last entry must be the unit itself, else `422 directory_rows_inconsistent` names the rows), their manager's email, their title and their name; every row is stored, keyed by email, whether or not that person has an account yet, and `unmatched_emails` lists the ones without an account today. `mode` is `replace` (default: the rows are everyone the source holds), `upsert` or `delete` (see the plan route). The answer says how many people were added (`added_count`), kept (`kept_count`) and who left (`removed_count`, `removed_emails` sorted and at most 200, `removed_truncated` when cut), and carries `plan_id`, `no_change` and `notices`. Guards are always on: an import that names nobody with an email, removes more than 20 percent of the source's people (more than 10; the source's `mass_removal_threshold` replaces the 20), carries an older `generated_at` than the stored one, or has rows with no valid email is refused with `409 import_guard_not_accepted`, which lists the guards and the `plan_id`; nothing changes. Send the guard codes in `accept` to import anyway, or apply the kept plan with `POST /sources/{source}/imports/{id}/apply`. With `dry_run: true` the import is planned and nothing is written; the answer is `would_add`, `would_remove`, `would_keep`, `unmatched_count`, the sorted emails (`would_add_emails`, `would_remove_emails`, at most 200 each, with `would_add_truncated` and `would_remove_truncated`), the `guards` that would refuse it and the `plan_id`. Each field of a person is decided on its own: an admin edit wins, then the first source in source order (`GET /api/admin/directory/sources`, reorder with `PATCH /api/admin/directory/sources/{source}`) that speaks for the field, then directory sync fills what is still empty. A source speaks for the fields whose key its rows carry, even when a row sends `null` for it (an empty value in a present column clears the field); a key left out says nothing, so a file with only `title` changes only titles. A new source goes last in the source order, and an import never removes or overwrites another source's data or an admin edit; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`). Which unit the Activity center groups people by is decided by the `instance.activity_leaderboard_teams` setting, not by whether an import exists. While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "description": "Plan and apply an import of `source` in one call, the shorthand for `POST /sources/{source}/imports` followed by `POST /sources/{source}/imports/{id}/apply`. `rows` give each person's unit, the path of units above it (whose last entry must be the unit itself, else `422 directory_rows_inconsistent` names the rows), their manager's email, their title and their name; every row is stored, keyed by email, whether or not that person has an account yet, and `unmatched_emails` lists the ones without an account today. `mode` is `replace` (default: the rows are everyone the source holds), `upsert` or `delete` (see the plan route). The answer says how many people were added (`added_count`), kept (`kept_count`) and who the source dropped (`removed_count`, `removed_emails` sorted and at most 200, `removed_truncated` when cut; a dropped person leaves the directory after the grace period and shows in the Departed list until then, unless another source or an admin keeps them), and carries `plan_id`, `no_change` and `notices`. Guards are always on: an import that names nobody with an email, removes more than 20 percent of the source's people (more than 10; the source's `mass_removal_threshold` replaces the 20), carries an older `generated_at` than the stored one, or has rows with no valid email is refused with `409 import_guard_not_accepted`, which lists the guards and the `plan_id`; nothing changes. Send the guard codes in `accept` to import anyway, or apply the kept plan with `POST /sources/{source}/imports/{id}/apply`. With `dry_run: true` the import is planned and nothing is written; the answer is `would_add`, `would_remove`, `would_keep`, `unmatched_count`, the sorted emails (`would_add_emails`, `would_remove_emails`, at most 200 each, with `would_add_truncated` and `would_remove_truncated`), the `guards` that would refuse it and the `plan_id`. Each field of a person is decided on its own: an admin edit wins, then the first source in source order (`GET /api/admin/directory/sources`, reorder with `PATCH /api/admin/directory/sources/{source}`) that speaks for the field, then directory sync fills what is still empty. A source speaks for the fields whose key its rows carry, even when a row sends `null` for it (an empty value in a present column clears the field); a key left out says nothing, so a file with only `title` changes only titles. A new source goes last in the source order, and an import never removes or overwrites another source's data or an admin edit; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`). Which unit the Activity center groups people by is decided by the `instance.activity_leaderboard_teams` setting, not by whether an import exists. While the directory is switched off on the instance it answers `409 directory_disabled`.",
         "operationId": "replace_directory_source_api_admin_directory_sources__source__put",
         "parameters": [
           {

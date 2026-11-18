@@ -139,6 +139,14 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "removing an imported source deletes `org_sources` and `user_org_attributes` rows, PG-only tables "
         "(0377_directory_attributes, A3 ratchet); the gate resolves before the lookup"
     ),
+    "POST /api/admin/directory/main-source/preview": (
+        "the main source lives in `org_sources`, a PG-only table (0588_directory_main_source, A3 ratchet); "
+        "the gate resolves before body validation"
+    ),
+    "PUT /api/admin/directory/main-source": (
+        "the main source lives in `org_sources`, a PG-only table (0588_directory_main_source, A3 ratchet); "
+        "the gate resolves before body validation"
+    ),
     "POST /api/admin/directory/sync/run": (
         "directory_repo() is PG-only (0575_directory_sync, A3 ratchet); the gate dependency answers the typed "
         "501 on DuckDB, and 409 people_disabled on Postgres while the `people` switch is at its "

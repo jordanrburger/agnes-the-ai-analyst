@@ -22,7 +22,9 @@ from src.repositories.directory_pg import (
     _write_import_counts,
 )
 
-SOURCE_COLUMNS = "source, kind, rank, row_count, matched_count, unmatched_count, imported_at, last_event_at"
+SOURCE_COLUMNS = (
+    "source, kind, rank, main, held_empty, row_count, matched_count, unmatched_count, imported_at, last_event_at"
+)
 
 
 def _new_tally() -> dict[str, Any]:

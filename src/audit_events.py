@@ -5285,6 +5285,45 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An admin changed an imported source's column map, stale limit or mass-removal limit.",
     ),
+    "directory.main_source_read": AuditEvent(
+        "directory.main_source_read",
+        "read",
+        "An admin read the directory's main source and the sources that can be it.",
+    ),
+    "directory.main_source_preview": AuditEvent(
+        "directory.main_source_preview", "read", "An admin previewed what a main source would change in the directory."
+    ),
+    "directory.main_source_set": AuditEvent(
+        "directory.main_source_set", "mutation", "An admin changed the directory's main source."
+    ),
+    "directory.source_held_empty": AuditEvent(
+        "directory.source_held_empty",
+        "mutation",
+        "An admin changed the fields a source holds even when it sends them empty.",
+    ),
+    "directory.review_include": AuditEvent(
+        "directory.review_include",
+        "mutation",
+        "An admin added a person only an identity provider lists, or took it back.",
+    ),
+    "directory.review_ignore": AuditEvent(
+        "directory.review_ignore",
+        "mutation",
+        "An admin ignored a person only an identity provider lists, or took it back.",
+    ),
+    "directory.review_left": AuditEvent(
+        "directory.review_left",
+        "mutation",
+        "An admin marked a person they keep in the directory as having left, or took it back.",
+    ),
+    "directory.only_in_provider_read": AuditEvent(
+        "directory.only_in_provider_read", "read", "An admin read the people only an identity provider lists."
+    ),
+    "directory.provider_notices_read": AuditEvent(
+        "directory.provider_notices_read",
+        "read",
+        "An admin read the people an identity provider reports as having left.",
+    ),
     "directory.differences_read": AuditEvent(
         "directory.differences_read", "read", "An admin read the admin edits that differ from the sources."
     ),

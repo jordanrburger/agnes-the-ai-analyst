@@ -585,7 +585,10 @@ class DirectoryPgRepository:
         return {
             "source": target,
             "previous": previous,
-            **{name: plan[name]["count"] for name in ("leaving", "returning", "departures", "primary_emails")},
+            **{
+                name: plan[name]["count"]
+                for name in ("leaving", "edited_leaving", "returning", "departures", "primary_emails")
+            },
         }
 
     def list_sources(self) -> list[dict[str, Any]]:

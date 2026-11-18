@@ -803,6 +803,7 @@ from app.api.admin_datasource_secrets import router as admin_datasource_secrets_
 from app.api.admin_directory import router as admin_directory_router
 from app.api.admin_directory_imports import job_router as directory_import_job_router
 from app.api.admin_directory_imports import router as admin_directory_imports_router
+from app.api.admin_directory_review import router as admin_directory_review_router
 from app.api.admin_directory_sources import router as admin_directory_sources_router
 from app.api.admin_directory_sync import router as admin_directory_sync_router
 from app.api.admin_people import router as admin_people_router
@@ -4221,6 +4222,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_directory_imports_router)
     app.include_router(directory_import_job_router)
     app.include_router(admin_directory_sources_router)
+    app.include_router(admin_directory_review_router)
     app.include_router(admin_directory_sync_router)
     app.include_router(admin_people_router)
     app.include_router(directory_router)

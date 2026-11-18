@@ -5435,6 +5435,37 @@ audited as `directory.scim_write`. CLI: `agnes admin directory source add|show|u
 
 - /api/admin/directory/sources/{source}/scim-token
 
+### `/api/admin/directory/main-source` — Main source and Review
+
+One source can be the main source of the directory: it decides who is listed, its departures and its primary email. Only an
+import, an API or job source, or a SCIM source can be it. `GET /main-source` answers `source`, `kind` and the `eligible`
+sources with their `people`. `POST /main-source/preview` (body `source`, `null` for none) writes nothing and answers the
+`plan_id` and the groups `leaving`, `edited_leaving`, `returning`, `departures` and `primary_emails`, each with a `count` and
+a `sample` of at most 20. `PUT /main-source` (body `source` and the preview's `plan_id`) applies exactly that preview and
+answers the counts, `edited_leaving` included; `409 main_source_plan_stale` when the directory changed since the preview,
+`404 directory_source_not_found`, `422 main_source_not_eligible`. The `PUT` is not offered over MCP. Audited as
+`directory.main_source_read`, `directory.main_source_preview` and `directory.main_source_set`.
+
+`PATCH /sources/{source}` takes `rank` for every kind of source in the one source order, including `sync:entra`,
+`sync:okta` and `sync:google`, and `held_empty` (a list of `unit`, `manager_email`, `title`, `name`): the fields the source
+holds even when it sends them empty. The main source cannot be moved (`409 directory_source_main_pinned`); `admin` and other
+`sync:` names stay `422 directory_source_reserved`. A change of `held_empty` is audited as `directory.source_held_empty`.
+`GET /sources` rows carry `main` and `held_empty`.
+
+`GET /only-in-provider` lists the people an identity provider lists whom the main source does not, and
+`GET /provider-notices` the people a provider reports as having left whom a source still keeps (`held_by`, `admin_held`),
+both paged with `limit` and `cursor`. Audited as `directory.only_in_provider_read` and `directory.provider_notices_read`.
+They are decided with `PATCH /people/{person}`: `included` adds a person to the directory (`false` releases it), `ignored`
+ignores one until the provider changes what it says (`409 directory_person_not_only_in_provider`), and `left` marks a
+person an admin keeps as having left (`409 directory_person_not_admin_held`, `409 directory_person_held_by_main_source`).
+The answer carries `included` and `ignored`. Audited as `directory.review_include`, `directory.review_ignore` and
+`directory.review_left`. `GET /departed` rows carry `sources` (`source`, `state` of `removed`, `terminated` or `left`).
+
+- /api/admin/directory/main-source
+- /api/admin/directory/main-source/preview
+- /api/admin/directory/only-in-provider
+- /api/admin/directory/provider-notices
+
 ### `/api/directory` — Where people sit
 
 **Refusal envelope (People, Directory, Capabilities and Help Records routes).** A refusal is

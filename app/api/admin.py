@@ -967,7 +967,11 @@ def _refuse_unpinning_chat_models(before_ai: dict, after_ai: dict, prospective: 
 def _directory_source_refusal(provider: str, key: str, message: str) -> HTTPException:
     return HTTPException(
         status_code=422,
-        detail={"error": "directory_source_invalid", "field": f"directory.sources.{provider}.{key}", "message": message},
+        detail={
+            "error": "directory_source_invalid",
+            "field": f"directory.sources.{provider}.{key}",
+            "message": message,
+        },
     )
 
 
@@ -1006,6 +1010,10 @@ def _validate_directory_sources(before: dict, prospective: dict) -> None:
         if not isinstance(settings, dict):
             raise _directory_source_refusal(provider, "", "a provider's settings must be an object")
         for key, value in settings.items():
+            if key == "rank":
+                raise _directory_source_refusal(
+                    provider, key, "rank is not a setting here; the order moved to Directory → Sources"
+                )
             if key not in ("kind", "base_url", "login_url", "interval_minutes"):
                 raise _directory_source_refusal(
                     provider, key, f"{key} is not a setting; use kind, base_url, login_url or interval_minutes"

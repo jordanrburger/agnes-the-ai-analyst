@@ -142,6 +142,18 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "directory_repo() is PG-only (0582_directory_identity_sync, A3 ratchet); the gate dependency answers the "
         "typed 501 on DuckDB, see app/api/admin_directory.py"
     ),
+    "GET /api/admin/directory/main-source": (
+        "directory_repo() is PG-only (0588_directory_main_source, A3 ratchet); the gate dependency answers the "
+        "typed 501 on DuckDB, see app/api/admin_directory_sources.py and app/api/admin_directory_review.py"
+    ),
+    "GET /api/admin/directory/only-in-provider": (
+        "directory_repo() is PG-only (0588_directory_main_source, A3 ratchet); the gate dependency answers the "
+        "typed 501 on DuckDB, see app/api/admin_directory_sources.py and app/api/admin_directory_review.py"
+    ),
+    "GET /api/admin/directory/provider-notices": (
+        "directory_repo() is PG-only (0588_directory_main_source, A3 ratchet); the gate dependency answers the "
+        "typed 501 on DuckDB, see app/api/admin_directory_sources.py and app/api/admin_directory_review.py"
+    ),
     "GET /api/directory/person": (
         "directory_repo() is PG-only (0377_directory_attributes, A3 ratchet); the gate dependency answers the "
         "typed 501 on DuckDB before the caller's own card is resolved, see app/api/directory.py"
