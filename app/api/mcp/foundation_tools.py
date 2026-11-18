@@ -9752,7 +9752,7 @@ def register_foundation_tools(
                 timeout=30,
             )
             _raise_for_status_with_detail(r)
-            return r.json()
+            return {**r.json(), "origin": "server"}
 
     @tool(read_only=True, title="Read My Telemetry Status")
     async def telemetry_status() -> dict:
