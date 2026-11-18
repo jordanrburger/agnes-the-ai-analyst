@@ -9766,16 +9766,26 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True, title="List Client Identities")
-    async def admin_telemetry_identities(unassigned: bool = False, limit: int = 100) -> dict:
+    async def admin_telemetry_identities(
+        unassigned: bool = False, with_unassigned_sessions: bool = False, limit: int = 100, cursor: str | None = None
+    ) -> dict:
         """Client identities seen through shared telemetry tokens and the account each is assigned to (admin only).
 
+        While the server's identity paging switch is on, each identity carries ``unassigned_sessions``,
+        ``with_unassigned_sessions`` keeps only identities with one or more, most first, and the response's
+        ``next_cursor`` goes back as ``cursor`` for the next page, with ``total`` counting every match.
         Mirrors ``GET /api/admin/telemetry/identities`` and ``agnes admin telemetry identities``.
         """
+        params: dict[str, Any] = {"unassigned": unassigned, "limit": limit}
+        if with_unassigned_sessions:
+            params["with_unassigned_sessions"] = True
+        if cursor:
+            params["cursor"] = cursor
         async with _self_call_client() as c:
             r = await c.get(
                 f"{base_url}/api/admin/telemetry/identities",
                 headers=headers_fn(),
-                params={"unassigned": unassigned, "limit": limit},
+                params=params,
                 timeout=30,
             )
             _raise_for_status_with_detail(r)

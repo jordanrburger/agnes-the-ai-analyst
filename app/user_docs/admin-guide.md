@@ -1431,6 +1431,10 @@ days. It says what it cannot see and never claims that nothing was lost. See
   waited, and failed batches by reason.
 - `agnes admin telemetry identities [--unassigned]`: the client
   identities seen through shared tokens. With the
+  `telemetry_identity_paging` switch on, each also shows how many of its
+  sessions are unassigned, `--with-unassigned-sessions` lists only the
+  identities that have some, most first, and the list ends with the total
+  and the `--cursor` for the next page (`--all` reads every page). With the
   `telemetry_identity_hints` switch on, each also shows a `hint`: the
   e-mails its sessions sent that matched no account.
 - `agnes admin telemetry claims <identity-id>`: what the identity's
