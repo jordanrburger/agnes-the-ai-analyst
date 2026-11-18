@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from src.repository_errors import RequiresPostgresBackend
-from src.session_sensitivity.policy import erase_delay
+from src.session_sensitivity.policy import SensitivityConfig, erase_delay
 
 logger = logging.getLogger(__name__)
 
@@ -94,7 +94,6 @@ def redecide_stored(*, now: datetime | None = None) -> dict[str, int]:
 def purge_not_saved(hold_days: int, *, now: datetime | None = None) -> dict[str, Any]:
     from app.instance_config import get_session_sensitivity_config
     from src.repositories import session_classification_repo
-    from src.session_sensitivity.policy import SensitivityConfig
 
     result: dict[str, Any] = {"purged": 0, "failed": [], "deferred": 0}
     if hold_days <= 0:
@@ -112,7 +111,7 @@ def purge_not_saved(hold_days: int, *, now: datetime | None = None) -> dict[str,
             thread_id = row["thread_id"]
             if row["source"] != ANALYST_SOURCE:
                 continue
-            if _resumed(repo, row, delay):
+            if _resumed(repo, row, delay, now):
                 result["deferred"] += 1
                 continue
             if _purge_one(thread_id, row["user_id"], result["failed"]):
@@ -124,12 +123,14 @@ def purge_not_saved(hold_days: int, *, now: datetime | None = None) -> dict[str,
         after = (rows[-1]["due_at"], rows[-1]["thread_id"])
 
 
-def _resumed(repo: Any, row: dict[str, Any], delay: timedelta) -> bool:
-    baseline = row["content_seen_at"] or row["last_event_at"]
-    live = repo.latest_activity(row["source"], row["thread_id"])
+def _resumed(repo: Any, row: dict[str, Any], delay: timedelta, now: datetime) -> bool:
+    baseline = row["content_seen_at"] or row["rated_at"]
+    live = repo.latest_activity(row["thread_id"])
     if live is None or baseline is None or live <= baseline:
         return False
     moved = live + delay
+    if moved <= now:
+        return False
     if moved != row["due_at"]:
         repo.set_erase_due(row["source"], row["thread_id"], moved)
     return True

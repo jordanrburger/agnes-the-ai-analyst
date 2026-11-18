@@ -245,7 +245,7 @@ class SessionClassificationPgRepository:
                 .values(erase_due_at=at)
             )
 
-    def latest_activity(self, source: str, thread_id: str) -> datetime | None:
+    def latest_activity(self, thread_id: str) -> datetime | None:
         files = (
             sa.select(sa.func.max(sa.func.greatest(_USAGE.c.ended_at, _USAGE.c.uploaded_at, _USAGE.c.extracted_at)))
             .where(
@@ -492,8 +492,8 @@ class SessionClassificationPgRepository:
                     _TABLE.c.source,
                     _TABLE.c.thread_id,
                     _TABLE.c.user_id,
-                    _TABLE.c.last_event_at,
                     _TABLE.c.content_seen_at,
+                    sa.func.coalesce(_TABLE.c.rated_at, _TABLE.c.classified_at).label("rated_at"),
                     due_at.label("due_at"),
                 )
                 .where(*conditions)
@@ -624,11 +624,13 @@ class SessionClassificationPgRepository:
     def set_override(
         self, source: str, thread_id: str, decision: str | None, by: str, erase_after: timedelta | None = None
     ) -> bool:
+        if decision == "erase" and erase_after is None:
+            raise ValueError("an erase override needs erase_after")
         values = {
             "override_decision": decision,
             "override_by": by if decision else None,
             "override_at": sa.func.now() if decision else None,
-            "erase_due_at": sa.func.now() + erase_after if decision == "erase" and erase_after else None,
+            "erase_due_at": sa.func.now() + erase_after if decision == "erase" else None,
         }
         with self._engine.begin() as conn:
             result = conn.execute(

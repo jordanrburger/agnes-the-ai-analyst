@@ -513,6 +513,28 @@ def test_resumed_session_moves_the_erase(pg_engine_at_head, monkeypatch):
     assert abs(row["erase_due_at"] - expected) < timedelta(seconds=1)
 
 
+def test_unseen_row_with_old_activity_is_erased(pg_engine_at_head, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    old = datetime.now(UTC) - timedelta(days=9)
+    _rate(repo, "unseen", "erase", last_event_at=old)
+    _insert_store_session(pg_engine_at_head, "unseen", old)
+    _due_all(repo, ["unseen"])
+    assert _purge_run(repo, monkeypatch) == ["unseen"]
+
+
+def test_activity_after_the_baseline_but_past_the_hold_is_erased(pg_engine_at_head, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    seen = datetime.now(UTC) - timedelta(days=20)
+    _rate(repo, "late", "erase", last_event_at=seen, content_seen_at=seen)
+    _insert_store_session(pg_engine_at_head, "late", datetime.now(UTC) - timedelta(days=10))
+    _due_all(repo, ["late"])
+    assert _purge_run(repo, monkeypatch) == ["late"]
+
+
 def test_erase_drops_provider_details_keeps_scores(pg_engine_at_head, monkeypatch):
     from datetime import UTC, datetime, timedelta
 
