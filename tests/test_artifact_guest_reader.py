@@ -204,6 +204,38 @@ def test_sign_in_starts_the_handoff_for_a_stranger(guest):
     assert "/artifacts/handoff?share=" in response.text
 
 
+def test_link_end_date_is_the_notice(guest, reader_state):
+    reader_state["artifact"]["public_link_ends_at"] = "2099-03-04T10:00:00+00:00"
+    reader_state["artifact"]["expires_at"] = "2099-01-01T00:00:00+00:00"
+    body = guest.get(f"/p/{SHARE}", headers=TAB).text
+    assert "This link stops working on Mar 4, 2099." in body
+    assert "Available until" not in body
+    assert "Valid until" not in body
+
+
+def test_no_link_end_means_no_link_notice(guest, reader_state):
+    reader_state["artifact"]["expires_at"] = "2020-01-01T00:00:00+00:00"
+    body = guest.get(f"/p/{SHARE}", headers=TAB).text
+    assert "stops working" not in body
+    assert "Available until" not in body
+
+
+def test_validity_uses_the_viewer_wording_when_the_viewer_shows_it(guest, reader_state, monkeypatch):
+    import app.switches
+
+    real = app.switches.switch_value
+    monkeypatch.setattr(
+        "app.switches.switch_value",
+        lambda name: True if name in ("artifact_viewer", "artifact_settings_redesign") else real(name),
+    )
+    monkeypatch.setattr(_fx.FakeService, "effective_reminder_days", lambda self, pub: 14, raising=False)
+    reader_state["artifact"]["expires_at"] = "2020-01-02T00:00:00+00:00"
+    body = guest.get(f"/p/{SHARE}", headers=TAB).text
+    assert "This may be out of date." in body
+    assert "Valid until Jan 2, 2020. Check with its owner before relying on it." in body
+    assert "stops working" not in body
+
+
 @pytest.fixture
 def embeds(monkeypatch):
     import app.switches

@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0574_resolve_stale_review_holds"
+    "0574_resolve_stale_review_holds",
+    "0575_artifact_open_as"
   ],
-  "stamp": "0576_agent_units_capabilities"
+  "stamp": "0577_agent_units_capabilities"
 }

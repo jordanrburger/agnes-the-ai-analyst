@@ -14645,6 +14645,17 @@
             "title": "Notices",
             "type": "array"
           },
+          "open_as": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Open As"
+          },
           "origin": {
             "anyOf": [
               {
@@ -16519,6 +16530,17 @@
               }
             ],
             "title": "Next Version"
+          },
+          "open_as": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Open As"
           },
           "origin": {
             "anyOf": [
@@ -20063,6 +20085,17 @@
             ],
             "title": "Next Version"
           },
+          "open_as": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Open As"
+          },
           "open_comments": {
             "anyOf": [
               {
@@ -21224,6 +21257,17 @@
             ],
             "title": "Next Version"
           },
+          "open_as": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Open As"
+          },
           "origin": {
             "anyOf": [
               {
@@ -21995,6 +22039,18 @@
           "enabled": {
             "title": "Enabled",
             "type": "boolean"
+          },
+          "head_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The newest version the caller may read now, so the viewer can say one was published.",
+            "title": "Head Version"
           },
           "people": {
             "default": [],
@@ -77696,6 +77752,18 @@
             ],
             "title": "Created By Email"
           },
+          "created_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The reporter's name on their account, when it has one; `created_by_email` otherwise.",
+            "title": "Created By Name"
+          },
           "duplicate_of": {
             "anyOf": [
               {
@@ -79078,7 +79146,20 @@
                 "type": "null"
               }
             ],
+            "description": "Who made the move: an Agnes user's name, or their email when they have none.",
             "title": "Actor"
+          },
+          "actor_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The email of the Agnes user in `actor`.",
+            "title": "Actor Email"
           },
           "actor_source": {
             "anyOf": [
@@ -79324,6 +79405,18 @@
               }
             ],
             "title": "Created By Email"
+          },
+          "created_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The reporter's name on their account, when it has one; `created_by_email` otherwise.",
+            "title": "Created By Name"
           },
           "external_attempts": {
             "title": "External Attempts",
@@ -80850,6 +80943,19 @@
           "can_retire": {
             "title": "Can Retire",
             "type": "boolean"
+          },
+          "check_blocked": {
+            "anyOf": [
+              {
+                "const": "group_unavailable",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the item's checks cannot run: group_unavailable when it is shared with a group that was deleted or has no active members. Null otherwise, and always null while the `memory_group_checks` switch is off.",
+            "title": "Check Blocked"
           },
           "checked_at": {
             "anyOf": [
@@ -84011,6 +84117,97 @@
           "host_allowed"
         ],
         "title": "LlmProviderStatus",
+        "type": "object"
+      },
+      "LlmProvisionBody": {
+        "additionalProperties": false,
+        "properties": {
+          "background_model": {
+            "maxLength": 100,
+            "title": "Background Model",
+            "type": "string"
+          },
+          "chat_enabled": {
+            "const": true,
+            "title": "Chat Enabled",
+            "type": "boolean"
+          },
+          "instance_slug": {
+            "maxLength": 63,
+            "title": "Instance Slug",
+            "type": "string"
+          },
+          "model": {
+            "maxLength": 100,
+            "title": "Model",
+            "type": "string"
+          },
+          "provider": {
+            "const": "vertex",
+            "title": "Provider",
+            "type": "string"
+          },
+          "request_labels": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "maxProperties": 27,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Labels"
+          },
+          "vertex": {
+            "$ref": "#/components/schemas/LlmProvisionVertex"
+          }
+        },
+        "required": [
+          "provider",
+          "vertex"
+        ],
+        "title": "LlmProvisionBody",
+        "type": "object"
+      },
+      "LlmProvisionResult": {
+        "properties": {
+          "changed": {
+            "title": "Changed",
+            "type": "boolean"
+          },
+          "restart_required": {
+            "title": "Restart Required",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "changed",
+          "restart_required"
+        ],
+        "title": "LlmProvisionResult",
+        "type": "object"
+      },
+      "LlmProvisionVertex": {
+        "additionalProperties": false,
+        "properties": {
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "region": {
+            "title": "Region",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id",
+          "region"
+        ],
+        "title": "LlmProvisionVertex",
         "type": "object"
       },
       "LlmRoutePreviewResponse": {
@@ -91757,7 +91954,8 @@
                   "checks_never_ran",
                   "revise_statement",
                   "recheck_failed",
-                  "checks_out_of_tries"
+                  "checks_out_of_tries",
+                  "group_unavailable"
                 ],
                 "type": "string"
               },
@@ -91765,7 +91963,7 @@
                 "type": "null"
               }
             ],
-            "description": "Set when the checks cannot settle this proposal and a person decides: budget_too_small when it ran out of the daily check budget on 7 separate days, checks_out_of_tries when the budget stopped it after its checks had already run three times, checks_never_ran when it was queued again and still got no checks, revise_statement when it proposes the item's current statement unchanged, recheck_failed when an applied item's own check stopped passing and this proposal asks a person to revise or retire it. Null while the memory_check_recovery switch is off.",
+            "description": "Set when the checks cannot settle this proposal and a person decides: budget_too_small when it ran out of the daily check budget on 7 separate days, checks_out_of_tries when the budget stopped it after its checks had already run three times, checks_never_ran when it was queued again and still got no checks, revise_statement when it proposes the item's current statement unchanged, recheck_failed when an applied item's own check stopped passing and this proposal asks a person to revise or retire it, group_unavailable when it is shared with a group that was deleted or has no active members, so it cannot be checked as that group. Null while the memory_check_recovery switch is off.",
             "title": "Needs Person"
           },
           "original_statement": {
@@ -92246,7 +92444,8 @@
                   "checks_never_ran",
                   "revise_statement",
                   "recheck_failed",
-                  "checks_out_of_tries"
+                  "checks_out_of_tries",
+                  "group_unavailable"
                 ],
                 "type": "string"
               },
@@ -92254,7 +92453,7 @@
                 "type": "null"
               }
             ],
-            "description": "Set when the checks cannot settle this proposal and a person decides: budget_too_small when it ran out of the daily check budget on 7 separate days, checks_out_of_tries when the budget stopped it after its checks had already run three times, checks_never_ran when it was queued again and still got no checks, revise_statement when it proposes the item's current statement unchanged, recheck_failed when an applied item's own check stopped passing and this proposal asks a person to revise or retire it. Null while the memory_check_recovery switch is off.",
+            "description": "Set when the checks cannot settle this proposal and a person decides: budget_too_small when it ran out of the daily check budget on 7 separate days, checks_out_of_tries when the budget stopped it after its checks had already run three times, checks_never_ran when it was queued again and still got no checks, revise_statement when it proposes the item's current statement unchanged, recheck_failed when an applied item's own check stopped passing and this proposal asks a person to revise or retire it, group_unavailable when it is shared with a group that was deleted or has no active members, so it cannot be checked as that group. Null while the memory_check_recovery switch is off.",
             "title": "Needs Person"
           },
           "original_statement": {
@@ -115208,6 +115407,83 @@
         "title": "RegisterRequest",
         "type": "object"
       },
+      "RegisterSiteBody": {
+        "properties": {
+          "site_url": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Site Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "site_url"
+        ],
+        "title": "RegisterSiteBody",
+        "type": "object"
+      },
+      "RegisterSiteResult": {
+        "properties": {
+          "collection_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Id"
+          },
+          "created": {
+            "title": "Created",
+            "type": "boolean"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "registered_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Registered At"
+          },
+          "site_id": {
+            "title": "Site Id",
+            "type": "string"
+          },
+          "site_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Site Url"
+          }
+        },
+        "required": [
+          "site_id",
+          "created"
+        ],
+        "title": "RegisterSiteResult",
+        "type": "object"
+      },
       "RegisterTableRequest": {
         "properties": {
           "bq_fqn": {
@@ -115463,6 +115739,79 @@
           "name"
         ],
         "title": "RegisterTableRequest",
+        "type": "object"
+      },
+      "RegisteredSite": {
+        "properties": {
+          "collection_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "registered_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Registered At"
+          },
+          "site_id": {
+            "title": "Site Id",
+            "type": "string"
+          },
+          "site_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Site Url"
+          }
+        },
+        "required": [
+          "site_id"
+        ],
+        "title": "RegisteredSite",
+        "type": "object"
+      },
+      "RegisteredSiteList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RegisteredSite"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "RegisteredSiteList",
         "type": "object"
       },
       "RegisteredTable": {
@@ -115962,6 +116311,35 @@
           "content"
         ],
         "title": "RememberBody",
+        "type": "object"
+      },
+      "RemoveSiteResult": {
+        "properties": {
+          "collection_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Id"
+          },
+          "files_purged": {
+            "title": "Files Purged",
+            "type": "integer"
+          },
+          "site_id": {
+            "title": "Site Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "site_id",
+          "files_purged"
+        ],
+        "title": "RemoveSiteResult",
         "type": "object"
       },
       "RemovedOut": {
@@ -118367,7 +118745,20 @@
                 "type": "null"
               }
             ],
+            "description": "Who made the move: an Agnes user's name, or their email when they have none.",
             "title": "Actor"
+          },
+          "actor_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The email of the Agnes user in `actor`.",
+            "title": "Actor Email"
           },
           "actor_source": {
             "anyOf": [
@@ -133366,6 +133757,17 @@
             ],
             "title": "Live Cursors"
           },
+          "open_as": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Open As"
+          },
           "presentation": {
             "anyOf": [
               {
@@ -136429,6 +136831,113 @@
           "origin"
         ],
         "title": "SiteIn",
+        "type": "object"
+      },
+      "SiteRegistrarTokenBody": {
+        "properties": {
+          "expires_in_days": {
+            "anyOf": [
+              {
+                "maximum": 365.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires In Days"
+          },
+          "service_account_id": {
+            "minLength": 1,
+            "title": "Service Account Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service_account_id"
+        ],
+        "title": "SiteRegistrarTokenBody",
+        "type": "object"
+      },
+      "SiteRegistrarTokenOut": {
+        "properties": {
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "prefix": {
+            "title": "Prefix",
+            "type": "string"
+          },
+          "token": {
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "prefix",
+          "token"
+        ],
+        "title": "SiteRegistrarTokenOut",
+        "type": "object"
+      },
+      "SiteRegistrationBody": {
+        "properties": {
+          "group_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Group Ids",
+            "type": "array"
+          },
+          "service_account_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Service Account Ids",
+            "type": "array"
+          }
+        },
+        "title": "SiteRegistrationBody",
+        "type": "object"
+      },
+      "SiteRegistrationOut": {
+        "properties": {
+          "group_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Group Ids",
+            "type": "array"
+          },
+          "service_account_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Service Account Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "service_account_ids",
+          "group_ids"
+        ],
+        "title": "SiteRegistrationOut",
         "type": "object"
       },
       "SkillAppliedOut": {
@@ -198599,6 +199108,156 @@
         ]
       }
     },
+    "/api/admin/sharepoint/connections/{connection_id}/site-registration": {
+      "put": {
+        "description": "Name the service accounts that may register sites on this connection\nand the groups granted each new site's collection. Replaces both lists;\nthe groups apply to sites registered from now on.",
+        "operationId": "set_site_registration_api_admin_sharepoint_connections__connection_id__site_registration_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SiteRegistrationBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteRegistrationOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Site Registration",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/sharepoint/connections/{connection_id}/site-registration/tokens": {
+      "post": {
+        "description": "Mint a token carrying `write:sharepoint-sites` for a service account\nthis connection names as a site registrar; returned once. Needs an\ninteractive session, like every route that mints a durable token.",
+        "operationId": "mint_site_registrar_token_api_admin_sharepoint_connections__connection_id__site_registration_tokens_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SiteRegistrarTokenBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteRegistrarTokenOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Mint Site Registrar Token",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/admin/sharepoint/connections/{connection_id}/split-plan": {
       "get": {
         "description": "**Deprecated** (2026-09-03 auto-parallel-crawl design): a large site\nnow shards itself automatically on trigger, so the manual N-way split\nthis previews is no longer the recommended path \u2014 see ``GET \u2026/\nshard-plan`` (:func:`shard_plan`) for the automatic preview, and\n``docs/sharepoint-extraction.md`` for the migration recipe. Kept, and\nstill fully functional, as the escape hatch \u2014 the response is\nunchanged from before this design except for one ADDITIVE field,\n``mode`` (below).\n\nRead-only preview of splitting this connection's site into ``n``\nsibling connections (see the module docstring's \"split a large site\"\nentry) \u2014 greedy-packs the drive root's top-level folders into ``n``\ngroups of roughly equal document count, WITHOUT creating anything.\n\n``mode`` \u2014 ``\"sharded\"``/``\"inline\"``, the SAME verdict :func:`shard_plan`\nwould give for this connection right now (:func:`connectors.sharepoint.\ncrawler.preview_shard_plan`) \u2014 an informational hint only: a failure\ncomputing it (a Graph hiccup unrelated to the manual plan below, a\nDuckDB-backed instance) leaves it ``null`` rather than failing this\nendpoint, since the manual N-way plan is still this endpoint's own job.\n\n``drive_id`` is optional \u2014 same inference as ``POST \u2026/scopes/bulk``:\nreused from this connection's first existing scope when omitted, ``400\ndrive_id_required`` when neither is available (a split only makes sense\non a connection that already resolves a drive). ``min_modified``\n(``YYYY-MM-DD``, ``400 invalid_min_modified`` otherwise) narrows each\nfolder's document count to files modified on/after that date, via the\nsame Graph Search filter :func:`connectors.sharepoint.graph_client.\nsearch_document_count` builds.\n\nDrive-root items that are FILES, not folders, are reported under\n``loose_root_files`` \u2014 they are in no folder, so a folder-based split\n(this one, and the manual ``clone`` + ``scopes/bulk`` workflow it\nautomates) can never cover them; an admin sees exactly what would be\nleft behind rather than discovering it after the fact.\n\n``target_collection_id``/``target_name``/``per_folder_collections`` \u2014\nsame options and validation as ``POST \u2026/splits`` (see\n:func:`_resolve_split_target_collection_ref`) \u2014 preview what collection\nthe apply call WOULD route every part's scopes to, without minting\nanything: the response's ``collection`` is ``null`` only when\n``per_folder_collections=true``, otherwise ``{id, name, slug}`` with\n``id``/``slug`` themselves ``null`` for a collection that does not\nexist yet (a named target, or the \"mint one after the source\" default).\n\nResponse: ``{drive_id, folders: [{name, documents}], loose_root_files:\n[names], groups: [{name, folders: [{name, documents}], documents}],\ntotal_documents, collection}`` \u2014 ``groups[].name`` is the EXACT name\n``POST \u2026/splits`` will give the corresponding clone\n(:func:`connectors.sharepoint.site_split.format_group_name`), so an\nadmin previewing this can see ahead of time what will collide with\n``409 split_exists`` on a repeat apply.\n\n``404`` for an unknown/non-SharePoint connection id. A Graph failure\nwhile listing the root (not a per-folder count failure \u2014 those degrade\nto ``documents: 0``, never fail the whole preview) is a typed ``502\nsharepoint_graph_error``.",
@@ -217425,7 +218084,7 @@
     },
     "/api/artifacts/{artifact_id}/presence": {
       "get": {
-        "description": "Who is reading this version (or Page) now, for the artifact viewer.\n\nOnly people who chose to be shown are listed, at most 50, with the name\nand colour the live-cursor socket uses. ``enabled`` is false, with nobody\nlisted, unless the caller is a person in their own browser session and\nlive cursors are on for the instance and the artifact. ``visibility`` is\nthe caller's own choice. Behind the ``artifact_viewer`` switch.",
+        "description": "Who is reading this version (or Page) now, for the artifact viewer.\n\nOnly people who chose to be shown are listed, at most 50, with the name\nand colour the live-cursor socket uses. ``enabled`` is false, with nobody\nlisted, unless the caller is a person in their own browser session and\nlive cursors are on for the instance and the artifact. ``visibility`` is\nthe caller's own choice. ``head_version`` is the newest version the caller\nmay read, answered whether live cursors are on or not, so the viewer\nnotices a new version while it is open. Behind the ``artifact_viewer``\nswitch.",
         "operationId": "get_presence_api_artifacts__artifact_id__presence_get",
         "parameters": [
           {
@@ -260816,6 +261475,251 @@
         ]
       }
     },
+    "/api/sharepoint/connections/{connection_id}/sites": {
+      "delete": {
+        "description": "Remove a registered site, by `site_id` or by the `site_url` it was\nregistered with, and purge it: its scope, documents, chunks, extracted\nfacts and collection. No Graph call, so it works after the grant is gone.",
+        "operationId": "remove_site_api_sharepoint_connections__connection_id__sites_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "site_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Site Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "site_url",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 2048,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Site Url"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoveSiteResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Site",
+        "tags": [
+          "sharepoint"
+        ]
+      },
+      "get": {
+        "description": "The sites registered on this connection through this API, oldest first.",
+        "operationId": "list_registered_sites_api_sharepoint_connections__connection_id__sites_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegisteredSiteList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Registered Sites",
+        "tags": [
+          "sharepoint"
+        ]
+      },
+      "post": {
+        "description": "Register a site the app is granted, by URL. Answers 201 with the new\nsite, or 200 when the site is already a scope on this connection (no\nchange). The site gets its own collection, named after the site and\ngranted to the connection's preset groups; with no preset group the call\nanswers 409 `no_preset_groups`. The next scheduled crawl picks it up.",
+        "operationId": "register_site_api_sharepoint_connections__connection_id__sites_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterSiteBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegisterSiteResult"
+                }
+              }
+            },
+            "description": "The site is already a scope; nothing changed."
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegisterSiteResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Register Site",
+        "tags": [
+          "sharepoint"
+        ]
+      }
+    },
     "/api/sharing/groups": {
       "get": {
         "description": "Audiences the caller may share into \u2014 their own memberships, plus\neveryone (the ``\"everyone\"`` sentinel, flagged ``is_everyone``).\n\nDrives the Library's Share dialog. An admin sees every group.",
@@ -300777,6 +301681,48 @@
           }
         },
         "summary": "Keboola Login",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/auth/llm/provision": {
+      "post": {
+        "description": "Point chat and the main AI provider at a Vertex project, authenticated\nby the instance's `X-Bootstrap-Token`. Creates no account and no session.\nWrites only `chat.llm` and `ai` provider, Vertex project and region,\n`chat.enabled = true` when `chat_enabled` is sent and the overlay holds no\nadmin's `chat.enabled: false`, `chat.llm.model`, `ai.model` and\n`chat.vertex_background_model` only while unset, and,\nwhen `request_labels` is sent, `ai.vertex.request_labels` and\n`features.vertex_request_labels`, and, when `instance_slug` is sent,\n`instance.slug` and `features.vertex_request_labels`, through the\nserver-config save path. An\nidentical repeat changes nothing; only the keys whose effective value\ndiffers are saved.",
+        "operationId": "llm_provision_auth_llm_provision_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LlmProvisionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LlmProvisionResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Llm Provision",
         "tags": [
           "auth"
         ]

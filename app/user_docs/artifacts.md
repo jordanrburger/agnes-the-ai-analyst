@@ -246,9 +246,8 @@ What you type lives in a **working copy**: your private text, visible to nobody
 else. It is saved as you type and the header of the editor says where it stands: *Saving*,
 *Saved privately*, *Offline, kept on this device* or *Save failed*. Closing the
 tab loses nothing; the next time you open the working copy, {{ brand }} offers to restore what
-this browser still held. Your working copies are listed under **Open in the editor, not
-published** at the top of [Artifacts](/artifacts), where you can open or
-discard them. Each says when it was last saved: *Unpublished changes* for an
+this browser still held. **N unpublished** in the toolbar of [Artifacts](/artifacts)
+lists your working copies, where you can open or discard them. Each says when it was last saved: *Unpublished changes* for an
 edit of a published artifact, *New artifact, never published* for a new document.
 A new document can have several pages before it is first published. Choose
 **Pages** in the editor to see the **Homepage** and its pages, and **New page**
@@ -1707,12 +1706,13 @@ Actions need an agent the reader may run. Read what a version declares with
 
 ### Views
 
-Tabs above the list are views of your artifacts: **All I can see**, **My work**
-(what you own), **Sent to me** (what was sent to you or one of your groups),
-**Watching**, and for admins **All on instance** (while super admin mode is on,
-only a super admin can open it). Each starts from its own,
-empty set of filters. **Sent to me** leaves out what everyone on {{ brand }}
-can open; those are in **All I can see**.
+Tabs above the list are views of your artifacts: **All**, **Mine**
+(what you own), **Shared with me** (what was sent to you or one of your groups),
+**Watching**, **Recent** (what you opened lately), and for admins **All on
+instance** (while super admin mode is on, only a super admin can open it). Each
+starts from its own, empty set of filters. **Shared with me** leaves out what
+everyone on {{ brand }} can open; those are in **All**. Search sits in the page
+header, and the tab row stays at the top of the page while you scroll.
 
 An admin's extra reach over other people's artifacts belongs to the browser and
 to a full-surface personal token. A chat agent, an MCP connector and the token
@@ -1721,7 +1721,7 @@ else's private artifact is not found there and **All on instance** is refused. A
 chat cannot be opened about an artifact that is not shared with you, even from
 the browser, because its agent could not read it.
 
-At the end of the tabs, **Design systems** lists the design systems your
+The **⋯** menu next to **New** opens **Systems** and **Trash**. **Design systems** lists the design systems your
 artifacts can use, with a link to each one's style guide; **New design system**
 creates one there, and admins can add the starter set that ships with
 {{ brand }}. **Content systems** lists the document types (the outline a
@@ -1765,8 +1765,8 @@ the message brings a deleted view back. When tabs do not fit,
 the rest wait in the **more** menu after them, built-in tabs included; when
 the open view is in there, the menu is highlighted and offers to edit it.
 On a phone, one menu holds every view, Systems and Trash.
-Grouping and fields on the built-in tabs belong to each tab, so grouping My work
-does not regroup All I can see. A link to a saved view opened in a browser
+Grouping and fields on the built-in tabs belong to each tab, so grouping Mine
+does not regroup All. A link to a saved view opened in a browser
 that does not have it shows its filters and says so. Saved views
 are yours alone and, for now, stay in the browser you made them in.
 
@@ -1857,9 +1857,9 @@ design system. Publishing opens the new artifact. On the Systems tab,
 Form). Pointing at one shows a short animation of the result and the prompt;
 **Ask Agnes** opens a new chat with that prompt filled in, and the copy button
 copies it. Where Apps are off it's called **What can artifacts do?** and lists
-the pages only. When All I can see or My work is empty, the same choices show
+the pages only. When All or Mine is empty, the same choices show
 in full, with **New page**.
-**My watches**, above the list, opens your [watches page](/me/artifact-watches), where
+**My watches**, in the **⋯** menu next to **New**, opens your [watches page](/me/artifact-watches), where
 you choose where notifications go.
 
 If nothing matches, the page says which filter to remove to get results back.
@@ -2049,7 +2049,12 @@ is held for a check, a note says so with **Contact the author**, and it stays
 on screen while presenting. **Present** shows the same page full screen: the
 arrow keys move between slides and Escape leaves; an artifact the author set
 to open as a presentation starts presenting by itself, and a link ending in
-`#present=3` starts on slide 3. Pages can be presented too. When live cursors
+`#present=3` starts on slide 3. Pages can be presented too. **Opens in** in the
+artifact's settings picks how members open it: **Agnes** (the default) in the
+normal viewer, or **Full page**, the standalone viewer that gives the artifact
+the whole window. Use Full page for HTML app prototypes
+and mockups; a change applies the next time someone opens it. `agnes artifact settings <id> --open-as viewer|full-page` and the
+`artifact_settings` tool's `open_as` (`viewer` or `full_page`) set it. When live cursors
 are on, the bar shows who is reading now, and the first time you are asked
 whether to show your cursor and name to others; you can change it from the
 same menu at any time. A link inside the document to another page or version
@@ -2063,6 +2068,15 @@ About items from readers. A comment's author and an Editor can delete it, and
 **Copy link** on a comment copies a link straight to that thread. When a space
 turns its navigation off, readers do not see the space trail or the space's
 contents.
+**Open in new tab** (the expand button in the bar, also in the **⋯** menu) opens
+the page or version you are reading full screen in a new tab, with only the
+artifact's own bar above it. In a space, **Open map** under **Contents** shows the map of
+the space over the page; click a document on it to open it.
+Drag the edge of **Contents** or of
+the side panel to make it wider or narrower (or focus the edge and use the arrow
+keys); the width is remembered, and a double click puts it back. While {{ brand }}
+is restarting, the open document stays as it is, with anything you typed into it;
+a note says {{ brand }} is restarting or cannot be reached and goes away when it is back.
 
 On the
 Artifacts page, Space (or the expand button on a row) opens a **Quick look**
@@ -2244,6 +2258,25 @@ copies any of the four. In the command line the Knowledge map is
   shortcuts*. Hiding a shortcut only removes it from the menu — it does not
   stop anyone who can open the document from reaching that page by its
   address. The status lines at the top cannot be hidden.
+
+### Show an artifact on a screen
+
+While you read an artifact, {{ brand }} checks about every 30 seconds whether
+a newer version was published and, if so, says "v5 has been published · Show
+it". It never switches on its own, so you keep your place until you choose
+*Show it*.
+
+To keep an artifact up to date on a wall screen or a TV, open its link with
+`?refresh=auto` at the end, for example
+`https://<artifacts host>/p/<link>?refresh=auto`. In the artifact viewer,
+*Copy link for a screen* under *More links* copies it for you. A page opened
+this way switches to each new version by itself and reloads its live data at
+the artifact's refresh interval, running the same automatic refresh an
+opening reader would, never more often than the author allows. It works with
+a public link, a password-protected link once the password is entered, and
+for a signed-in reader. On a password-protected link the screen asks for the
+password again when the unlock expires, about every 12 hours. The screen sees only what that reader could see by
+reloading the page.
 
 ## Asking {{ brand }} about an artifact
 

@@ -21,7 +21,8 @@
     "0571_memory_question_asks",
     "0572_client_identity_hints",
     "0573_evidence_kept_reason",
-    "0574_resolve_stale_review_holds"
+    "0574_resolve_stale_review_holds",
+    "0575_artifact_open_as"
   ],
-  "stamp": "0580_capability_evidence_asks"
+  "stamp": "0581_capability_evidence_asks"
 }

@@ -551,3 +551,5 @@ export {
 } from './ChatThread'
 export { PageSheet, sheetLines, type PageSheetProps } from './PageSheet'
 export { SpaceStack, type SpaceStackCover, type SpaceStackProps } from './SpaceStack'
+export { SpaceFolderCard, type SpaceFolderCardProps } from './SpaceFolderCard'
+export { KindSketch, type KindSketchProps, type SketchKind } from './KindSketch'

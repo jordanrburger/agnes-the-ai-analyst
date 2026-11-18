@@ -44,6 +44,7 @@ import asyncio
 import contextlib
 import functools
 import gc
+import json
 import logging
 import math
 import os
@@ -838,6 +839,8 @@ from app.api.admin_session_taxonomy_health import router as admin_session_taxono
 from app.api.admin_sessions import router as admin_sessions_router
 from app.api.admin_sharepoint import router as admin_sharepoint_router
 from app.api.admin_sharepoint_access import router as admin_sharepoint_access_router
+from app.api.sharepoint_sites import admin_router as sharepoint_sites_admin_router
+from app.api.sharepoint_sites import router as sharepoint_sites_router
 from app.api.admin_slack_secrets import router as admin_slack_secrets_router
 from app.api.admin_source_connections import router as source_connections_admin_router
 from app.api.admin_source_discovery import router as source_discovery_admin_router
@@ -1963,6 +1966,14 @@ async def lifespan(app):
         configured_allowlist()
     except Exception:
         pass
+
+    try:
+        from src.llm_vertex_labels import labels_enabled, prefetch_gcp_project
+
+        if labels_enabled():
+            prefetch_gcp_project()
+    except Exception:
+        logger.warning("vertex label metadata prefetch could not start", exc_info=True)
 
     # Same reason for the operator brand file: it is read lazily by the render
     # path, so a file that fails the schema used to announce itself on the first
@@ -4221,6 +4232,8 @@ def create_app() -> FastAPI:
     app.include_router(source_connections_admin_router)
     app.include_router(admin_sharepoint_router)
     app.include_router(admin_sharepoint_access_router)
+    app.include_router(sharepoint_sites_router)
+    app.include_router(sharepoint_sites_admin_router)
     app.include_router(sharepoint_webhooks_router)
     app.include_router(admin_extraction_router)
     app.include_router(admin_processes_router)
@@ -4924,6 +4937,19 @@ def create_app() -> FastAPI:
           contract.
         """
         path_is_api = _is_api_path(request) or (request.url.path == "/admin/chat" and _asks_for_json(request))
+        if request.url.path.startswith("/api/broker/") and 400 <= exc.status_code < 500 and exc.status_code != 404:
+            logger.warning(
+                "broker_refused %s",
+                json.dumps(
+                    {
+                        "method": request.method,
+                        "path": request.url.path[:200],
+                        "status": exc.status_code,
+                        "detail": exc.detail,
+                    },
+                    default=str,
+                )[:1000],
+            )
 
         if request.scope.get("agnes_artifacts_host") and _wants_html(request):
             # The artifacts reader host serves none of the main origin's
