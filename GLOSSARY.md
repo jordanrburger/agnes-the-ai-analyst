@@ -1230,6 +1230,10 @@ _Avoid_: user, device
 The latest e-mails a client identity's sessions sent (`user.email`, `agnes.user`) that matched no account, shown to admins to help them assign it. Never used to attribute a session.
 _Avoid_: claimed e-mail, suggested owner
 
+**Suggested Account**:
+The one active account an identity's Identity Hint points at, shown to admins beside a client identity without an account: the same e-mail, the hint without a contractor `c_` prefix, or, at lower confidence, a name in the hint that matches exactly one account. Never applied on its own; an admin assigns.
+_Avoid_: suggested owner, automatic assignment
+
 **Identity Claims**:
 What a client identity's stored telemetry batches from the last 7 days say about who sent them: per batch, the `agnes.user`, `user.email`, `service.name` and `os.type` values and whether no e-mail arrived. Admins read them to decide whom to assign the identity to. Not a Knowledge Graph Claim.
 _Avoid_: identity attributes, sender details
@@ -1269,6 +1273,10 @@ _Avoid_: partial usage, incomplete data, no telemetry (that is a machine setting
 **Telemetry Health**:
 The admin view of whether session telemetry reaches the instance for one period: what the receiver refused, how close it is to its limit, how far the usage reports are behind and who is covered. Its verdict is Refusing, Missing Events, Close to the limit or Nothing refused, and it says whether missing events are measured, so a good verdict never claims nothing was lost.
 _Avoid_: telemetry monitoring, telemetry dashboard (that is the page), data loss report
+
+**Worker Load**:
+What handling requests costs each server process, per minute: the requests, wall time and CPU time of every route, the process's event-loop lag, and how long requests waited for a database connection. Recorded only while the worker load metrics switch is on and read by admins.
+_Avoid_: performance metrics, server stats, profiling (nothing is sampled from code), load test (that is the act of generating traffic)
 
 **Request Outcome**:
 How the receiver answered one request carrying session telemetry: accepted, refused because every slot was busy or the database did not answer, refused for size or an undecodable body, turned away as unauthorized (no `Authorization` header, a header that is not a Bearer token, or a token the server refuses, each counted with the client that sent it), or left unanswered because the client gave up (the batch was stored or not confirmed). Counted per minute, per signal.
@@ -1871,8 +1879,12 @@ Work one agent hands to another agent of the same owner to do in the background,
 _Avoid_: Delegation (a synchronous sub-request answered within the same reply), Agent Exchange (between two people's agents)
 
 **Handoff Chain**:
-The agents one piece of handed-off work passed through, in order, shown as one line such as "Pipeline Watch → Deal Desk → Finance Desk". Each agent in it is one the person may use; the person allows each pair of agents once, a handoff back to an agent already in the chain is refused, and Stop stops every agent in it. Exists only where agent chains are turned on.
+The agents one piece of handed-off work passed through, in order, shown as one line such as "Pipeline Watch → Deal Desk → Finance Desk". An agent in it hands on only to agents of its own owner, except that the person's own agent may also hand to an agent shared with them, and the person may use each one; the person allows each pair of agents once, a handoff back to an agent already in the chain is refused, and Stop stops every agent in it. Exists only where agent chains are turned on.
 _Avoid_: Delegation chain, agent pipeline, workflow (a Workflow is a different thing)
+
+**Handoff Permission**:
+One person's standing yes for one agent to hand work to one other agent, in that direction only, such as "Pipeline Watch may hand off to Deal Desk". The receiving agent has the same owner as the handing one or, when the handing agent is the person's own, is an agent shared with them. An unattended run hands off only where a Handoff Permission exists, and otherwise waits for the person to allow it. The person sees, allows ahead of time and takes back each one under "Hands off to" on the agent's page. It belongs to that person alone and is dropped when either agent gets a new owner.
+_Avoid_: Handoff grant, trust (a grant is a group's access to a resource), allowlist
 
 **Thread Footprint**:
 The data a Channel Thread's answers may have been built from; a member reads the thread only while they can read all of it. In this version it is the whole Channel Scope.

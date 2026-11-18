@@ -91,12 +91,30 @@ def test_arguments_are_checked_against_the_tools_input_schema():
             _check_arguments(bad, schema)
 
 
+def test_a_catastrophic_pattern_in_the_upstreams_input_schema_is_refused_within_its_cpu_bound(monkeypatch):
+    from src import schema_evaluation
+
+    monkeypatch.setattr(schema_evaluation, "EVALUATION_CPU_S", 1)
+    schema = {"type": "object", "properties": {"q": {"type": "string", "pattern": "^(a+)+$"}}}
+    with pytest.raises(ActionRefused) as refused:
+        _check_arguments({"q": "a" * 40 + "!"}, schema)
+    assert refused.value.code == "tool_schema_unevaluable"
+    assert "1 seconds of CPU time" in refused.value.message
+
+
 def test_the_pin_changes_when_the_tool_changes_its_inputs_or_its_class():
-    row = {"input_schema": {"type": "object", "properties": {"limit": {"type": "integer"}}}, "mutating": False}
+    row = {
+        "input_schema": {"type": "object", "properties": {"limit": {"type": "integer"}}},
+        "mutating": False,
+        "admin_read_only": True,
+    }
     pin = tool_pin("src", "list_accounts", row)
+    assert pin["mutating"] is False
     assert tool_pin("src", "list_accounts", dict(row)) == pin
     assert tool_pin("src", "list_accounts", {**row, "mutating": True}) != pin
     assert tool_pin("src", "list_accounts", {**row, "input_schema": {"type": "object"}}) != pin
+    hinted = {**row, "admin_read_only": None, "read_only_hint": True}
+    assert tool_pin("src", "list_accounts", hinted)["mutating"] is True
 
 
 def _agent_definition(tools):
@@ -146,6 +164,7 @@ def test_the_step_claim_admits_only_a_pinned_tool_an_admin_marked_read_only(monk
             "original_name": "list_accounts",
             "source_id": "s_crm",
             "mutating": False,
+            "admin_read_only": True,
             "input_schema": schema,
         },
         {
@@ -154,6 +173,14 @@ def test_the_step_claim_admits_only_a_pinned_tool_an_admin_marked_read_only(monk
             "source_id": "s_crm",
             "mutating": True,
             "input_schema": {},
+        },
+        {
+            "tool_id": "t_hinted",
+            "original_name": "list_users",
+            "source_id": "s_crm",
+            "mutating": False,
+            "read_only_hint": True,
+            "input_schema": schema,
         },
         {"tool_id": "t_else", "original_name": "list_accounts", "source_id": "s_other", "mutating": False},
     ]
@@ -171,6 +198,8 @@ def test_the_step_claim_admits_only_a_pinned_tool_an_admin_marked_read_only(monk
 
     assert resolve(["$bindings.crm.list_accounts"]) == (["t_list"], {"t_list": {}}, {"t_list": []}, None)
     assert resolve(["$bindings.crm.create_ticket"])[3]
+    hinted_pins = {**pins, view.agent_tool_key("review", "crm", "list_users"): tool_pin("s_crm", "list_users", rows[2])}
+    assert "an admin marked read-only" in resolve(["$bindings.crm.list_users"], tool_pins=hinted_pins)[3]
     assert resolve(["$bindings.crm.list_accounts"], connections={})[3]
     assert resolve(["$bindings.crm.list_accounts"], tool_pins={})[3]
     drifted = {k: {**v, "schema_digest": "sha256:old"} for k, v in pins.items()}
@@ -199,3 +228,29 @@ def test_readiness_names_an_agent_that_may_not_use_its_step_tool(monkeypatch, ag
     monkeypatch.setattr(mcp_policy, "agent_tool_policy", lambda agent_id: policy)
     found = rights.agent_tool_gap("u1", "reader", "t_list")
     assert (found is None) if gap is None else (gap in found)
+
+
+def _publish(approval):
+    return {
+        "publish": {
+            "call": "artifact.update",
+            "input": {"artifact": "$bindings.report", "markdown": "Accounts reviewed"},
+            "approval": approval,
+        }
+    }
+
+
+@pytest.mark.parametrize(
+    "definition",
+    [_definition(), _agent_definition(["$bindings.crm.list_accounts"])],
+    ids=["tool-read-step", "agent-connected-tool"],
+)
+def test_an_outside_write_after_a_connection_read_needs_a_persons_approval(definition):
+    definition = copy.deepcopy(definition)
+    definition["bindings"]["report"] = {"artifact": "accounts-report"}
+    definition["do"] = [step for step in definition["do"] if "ticket" not in step]
+    definition["do"].append(_publish("none"))
+    assert [i.code for i in validate_definition(definition).errors] == ["outside_write_needs_person"]
+    definition["do"][-1] = _publish("person")
+    result = validate_definition(definition)
+    assert result.valid, [i.public() for i in result.errors]

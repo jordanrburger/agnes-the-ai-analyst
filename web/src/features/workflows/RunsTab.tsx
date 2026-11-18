@@ -211,6 +211,8 @@ export function RunsTab({
   const canStart = mayTest && show.active_version != null
   const canReplay = isOwner && show.active_version != null
   const latestToTest = show.active_version == null && show.can_test_versions ? latest : null
+  const latestRefusal =
+    show.versions.find((v) => v.version_number === latestToTest)?.test_refusal ?? undefined
   const newest = runs.data?.rows ?? []
   const schedule = runs.data?.schedule ?? null
   const known = new Set(newest.map((run) => run.id))
@@ -302,6 +304,7 @@ export function RunsTab({
               variant="secondary"
               size="small"
               disabled={versionTest.isPending}
+              disabledReason={latestRefusal}
               onClick={() => versionTest.mutate(latestToTest)}
             >
               {versionTest.isPending ? 'Starting…' : `Test version ${latestToTest}`}

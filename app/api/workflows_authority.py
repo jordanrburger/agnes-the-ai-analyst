@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field, field_validator
 
 from app.api.workflows import people_info, require_workflows_surface
-from app.artifacts.access import effective_level, human_id
+from app.artifacts.access import effective_level, human_id, require_artifact_level
 from app.auth.access import is_admin_session, require_admin_all_surface
 from app.auth.dependencies import get_current_user, require_person_credential
 from src.audit_helpers import log_safe
@@ -20,6 +20,7 @@ from src.workflows import operators
 from src.workflows.operators import Operator
 
 router = APIRouter(prefix="/api/workflows", tags=["workflows"], dependencies=[Depends(require_workflows_surface)])
+_require_manage = require_artifact_level("manage")
 safety_router = APIRouter(prefix="/api/workflows", tags=["workflows"])
 
 
@@ -92,6 +93,22 @@ class WorkflowReadinessOut(BaseModel):
             "live: at least one connection was asked in this check; recent: connections were judged from recent "
             "answers only; local: connections were not checked."
         )
+    )
+
+
+class WorkflowAskLendersBody(BaseModel):
+    version: int | None = Field(
+        default=None,
+        ge=1,
+        description="The version whose missing consents to ask for; the active one, else the latest.",
+    )
+
+
+class WorkflowAskLendersOut(BaseModel):
+    version_number: int | None = None
+    asked: int = Field(
+        description="How many people the version still waits for were asked to lend; someone already asked in this "
+        "authority epoch is not notified twice."
     )
 
 
@@ -281,6 +298,7 @@ _STATUS: dict[type[Exception], int] = {
     operators.InvalidDeputy: 422,
     activation_rules.FeatureOff: 404,
     activation_rules.ActiveChanged: 409,
+    activation_rules.VersionNotFound: 404,
     job_grants.GrantRefused: 409,
 }
 
@@ -454,7 +472,6 @@ def get_readiness(
         acknowledged=acknowledged or (),
         probe=probe and not reduced and _is_person_credential(request, user),
     )
-    consent_rules.ask_lenders(checked)
     report = checked.public(**_viewer(user, artifact_id))
     return _reduced_readiness(report) if reduced else _with_artifact_titles(report, user)
 
@@ -493,6 +510,27 @@ def activate(artifact_id: str, body: WorkflowActivateBody, user: Any = Depends(r
         },
     )
     return activation
+
+
+@router.post(
+    "/{artifact_id}/consent-asks", response_model=WorkflowAskLendersOut, dependencies=[Depends(_require_manage)]
+)
+def ask_lenders(artifact_id: str, body: WorkflowAskLendersBody, user: Any = Depends(require_person_credential)) -> dict:
+    """Ask each person whose consent or lent agent the version still misses to lend it (owner only, a person). Each gets one notification per missing consent and authority epoch; reading readiness asks nobody."""
+    owner = human_id(user)
+    try:
+        result = activation_rules.ask_lenders(
+            user_id=owner, artifact_id=artifact_id, version_number=body.version, principal=user
+        )
+    except E.WorkflowError as exc:
+        raise _fail(user, artifact_id, exc) from exc
+    log_safe(
+        user_id=owner,
+        action="workflow.consent.ask",
+        resource=artifact_id,
+        params={"version": result["version_number"], "asked": result["asked"]},
+    )
+    return result
 
 
 @safety_router.delete("/{artifact_id}/activation", status_code=204, response_class=Response)

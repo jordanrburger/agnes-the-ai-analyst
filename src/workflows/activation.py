@@ -32,6 +32,10 @@ class InvalidNote(WorkflowError):
     code = "invalid_note"
 
 
+class VersionNotFound(WorkflowError):
+    code = "version_not_found"
+
+
 NO_PRECONDITION: Any = object()
 NOTE_MAX_CHARS = 500
 
@@ -270,6 +274,18 @@ def _tell_lenders(pins: dict[str, Any], activation_id: str, artifact_id: str) ->
                 "target_id": artifact_id,
             },
         )
+
+
+def ask_lenders(
+    *, user_id: str, artifact_id: str, version_number: int | None = None, principal: Any = None
+) -> dict[str, Any]:
+    from src.workflows.consents import ask_lenders as send_asks
+
+    _operator(user_id, artifact_id, "ask_lenders", principal)
+    report = readiness(artifact_id, version_number, probe=False)
+    if report.digest is None:
+        raise VersionNotFound("that version does not exist")
+    return {"version_number": report.version_number, "asked": send_asks(report)}
 
 
 def deactivate(*, user_id: str, artifact_id: str, principal: Any = None) -> dict[str, Any]:

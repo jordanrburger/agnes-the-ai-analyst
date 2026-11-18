@@ -419,6 +419,7 @@ def _argument(name, world, conn):
         "people": ["analyst1"],
         "user_ids": ["analyst1", "admin1"],
         "stale_after_days": 0,
+        "not_drafted_reason": "checks_not_drafted",
         "origin": "explicit",
         "source_ref": "missing",
         "user_id": "analyst1",

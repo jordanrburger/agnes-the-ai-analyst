@@ -46,7 +46,7 @@ wkRuntime -> apiCollectionsApi "collections-purge runs the derived-table purge" 
 wkRuntime -> apiDataAppTables "data-app-tables-rebuild runs the owed view rebuild" "in-process"
 wkRuntime -> apiCollectionsIngest "collections-purge re-ingests the file" "in-process"
 wkRuntime -> apiJiraConnector "jira-refresh updates _meta; jira-org-refresh rebuilds organizations" "in-process"
-wkRuntime -> apiNotify "admin-queue-notifications, sharepoint-crawl-watch and service-account-token-expiry" "in-process"
+wkRuntime -> apiNotify "admin-queue-notifications, sharepoint-crawl-watch, telemetry-identity-watch and service-account-token-expiry" "in-process"
 wkRuntime -> appsRunner "data-app-jobs-due starts, polls, stops and removes App job containers" "HTTP"
 
 wkProductJobs -> gwChatManager "Runs the agent turn on the live ChatManager" "in-process"

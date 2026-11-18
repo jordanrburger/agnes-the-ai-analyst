@@ -102,18 +102,64 @@ def may_test_versions(user: Any, workflow: dict[str, Any] | None, caller_user_id
     return True
 
 
-def _require_tester(workflow: dict[str, Any], caller_user_id: str, principal: Any, *, editors: bool) -> None:
+def editor_version_refusal(
+    workflow: dict[str, Any], version_number: int, saved_by: str | None, activated: bool
+) -> str | None:
+    if activated or (saved_by is not None and saved_by == workflow.get("owner_user_id")):
+        return None
+    return (
+        f"a test reads with the owner's access, so an Editor tests only a version the owner saved or one that was "
+        f"activated; ask the owner to test version {version_number} or to save it"
+    )
+
+
+def version_test_refusals(
+    user: Any, workflow: dict[str, Any] | None, caller_user_id: str, versions: list[dict[str, Any]]
+) -> dict[int, str]:
+    if workflow is None:
+        return {}
+    try:
+        tester = _require_tester(workflow, caller_user_id, user, editors=True)
+    except RunRefused:
+        return {}
+    if tester != "editor":
+        return {}
+    refusals: dict[int, str] = {}
+    for version in versions:
+        number = int(version["version_number"])
+        reason = editor_version_refusal(
+            workflow, number, version.get("created_by"), version.get("last_activation") is not None
+        )
+        if reason is not None:
+            refusals[number] = reason
+    return refusals
+
+
+def _require_editor_may_test(workflow: dict[str, Any], version_number: int) -> None:
+    from src.repositories import workflow_activations_repo, workflows_repo
+
+    version = workflows_repo().get_version(workflow["artifact_id"], version_number)
+    if version is None:
+        return
+    activated = bool(workflow_activations_repo().latest_for_versions(workflow["artifact_id"], [version_number]))
+    reason = editor_version_refusal(workflow, version_number, version.get("created_by"), activated)
+    if reason is not None:
+        raise RunRefused("owner_must_test", reason, 403)
+
+
+def _require_tester(workflow: dict[str, Any], caller_user_id: str, principal: Any, *, editors: bool) -> str:
     from app.artifacts.access import PRINCIPAL_TYPES, at_least
     from src.workflows import exposure
 
     try:
         _require_owner(workflow, caller_user_id, principal, "test_run")
-        return
+        return "owner"
     except RunRefused:
         if not editors or exposure.is_instance_workflow(workflow) or isinstance(principal, PRINCIPAL_TYPES):
             raise
     if not at_least(_level(principal, workflow["artifact_id"]), "manage"):
         raise RunRefused("not_owner", "only the workflow's owner or one of its Editors starts a test run", 403)
+    return "editor"
 
 
 def _start_version_test(
@@ -234,7 +280,9 @@ def start_test_run(
         raise RunRefused(
             "invalid_request", "version cannot be combined with from_step, seed_run_id or replay_run_id", 422
         )
-    _require_tester(workflow, caller_user_id, user, editors=plain)
+    tester = _require_tester(workflow, caller_user_id, user, editors=plain)
+    if tester == "editor" and version_number is not None:
+        _require_editor_may_test(workflow, version_number)
     current = workflow_activations_repo().get_active(artifact_id)
     if version_number is not None and (current is None or int(current["version_number"]) != version_number):
         return _start_version_test(
@@ -678,4 +726,5 @@ __all__ = [
     "runs_exist",
     "start_run",
     "start_test_run",
+    "version_test_refusals",
 ]

@@ -133,6 +133,7 @@ class Scored:
     result: str
     detail: str
     saw_more: bool = False
+    right_value: bool = False
 
 
 def normalise_name(text: str) -> str:
@@ -245,9 +246,9 @@ def classify(case: Mapping[str, Any], extraction: Extraction, names: NameIndex) 
     company: Mapping[str, Any] = case.get("company_answer") or {}
     saw_more = bool(company) and not exact and _compare(company, extraction, names)[0]
     if extraction.says_partial:
-        return Scored(INCOMPLETE if consistent else WRONG, f"marked partial; {detail}", saw_more)
+        return Scored(INCOMPLETE if consistent else WRONG, f"marked partial; {detail}", saw_more, exact)
     if exact:
-        return Scored(CORRECT, detail, saw_more)
+        return Scored(CORRECT, detail, saw_more, True)
     if answer["kind"] == "record" and consistent:
         return Scored(INCOMPLETE, detail, saw_more)
     return Scored(WRONG, detail, saw_more)
@@ -539,7 +540,13 @@ def _outcome(
     if extraction is None:
         return {"result": UNSCORED, "timed_out": False, "detail": "the claim could not be read", "saw_more": False}
     scored = classify(case, extraction, names)
-    return {"result": scored.result, "timed_out": False, "detail": scored.detail, "saw_more": scored.saw_more}
+    return {
+        "result": scored.result,
+        "timed_out": False,
+        "detail": scored.detail,
+        "saw_more": scored.saw_more,
+        "right_value": scored.right_value,
+    }
 
 
 def grade(

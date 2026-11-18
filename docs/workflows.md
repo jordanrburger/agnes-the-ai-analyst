@@ -239,15 +239,29 @@ calls it; the closed registry above stays for the named contracts, and these two
 
 - **The tool.** `tool` is a literal name of one tool of the bound connection; `arguments` is an object that may hold
   references. The author declares the class: `tool.read` or `tool.write`.
-- **Read or write.** A tool is a read only when an admin marked it read-only in the connection's tool registry
-  (`mutating` false); `readOnlyHint` from the server is not trusted. `tool.read` on any other tool is red in readiness
-  (`tool_not_readable`) and refused at run time. A read also needs the tool to be an enabled passthrough tool granted to
-  the owner. `tool.write` needs the owner's mutating grant on the tool, as every connected write does.
+- **Read or write.** A tool is a read only when an admin marked it read-only in the connection's tool registry:
+  `PUT /api/admin/mcp-tools/{id}` with `mutating: false` (`agnes admin mcp tool update <tool_id> --no-mutating`)
+  records `tool_registry.admin_read_only`, and the tool must still be `mutating` false. `readOnlyHint` from the
+  server is not trusted, and neither is the `mutating` false that registration copies from it. `tool.read` on any
+  other tool is red in readiness (`tool_not_readable`, naming the command) and refused at run time; such a tool is a
+  change: `tool.write`, an approval, simulated in a test run and a disclosure destination. A read also needs the tool
+  to be an enabled passthrough tool granted to the credential subject, and `tool.write` needs the subject's mutating
+  grant on the tool, as every connected write does. The subject is the one the authority gate picks (`_permitted`):
+  the owner, or, when a consent lends the binding for `tool.read` or `tool.write`, the lender. A lent binding that no
+  named lender covers for the operation gets no grant check, because the consent checks are already red.
 - **Pinned at activation.** Readiness pins each step's tool (`pins.tools`: the connection, the tool, a digest of its
-  input schema and whether it changes things). When the registry changes either, readiness is red (`tool_drift`) and
-  a run blocks before calling the tool (`tool_changed`) until the owner activates again.
+  input schema and whether it changes things). When the registry changes either, a run of the active activation
+  blocks before calling the tool (`tool_changed`) until the owner activates again. The change belongs to the active
+  activation, not to the version being checked: readiness reports it as `tool_changed_since_activation`, an `ok` check
+  whose fix opens the activation of the checked version, and `readiness_state` is `ready_to_activate` instead of
+  `active_ok` while the active pins differ from the current ones. Activating validates the current rights and pins
+  the tool as it is now, so the old pin never blocks it.
 - **Input.** The rendered arguments are checked against the tool's input schema from the registry (64 KB at most);
-  a mismatch fails the attempt before anything is sent.
+  a mismatch fails the attempt before anything is sent. The upstream wrote that schema, so it is evaluated by
+  `src.schema_evaluation` in a child process held to a few seconds of CPU time and a memory cap, never in the
+  engine: a schema that cannot be evaluated in that bound fails the attempt (`tool_schema_unevaluable`), one that is
+  not valid JSON Schema is not checked, and an evaluator that cannot run blocks the run until it can
+  (`schema_check_unavailable`).
 - **Approvals.** `tool.write` needs `approval` other than `none`. The approval card shows the connection, the tool and
   the exact arguments, and where each value comes from.
 - **Receipts and retries.** A read is retried safely. A write is sent once: the receipt is the reply's digest, an
@@ -266,12 +280,16 @@ calls it; the closed registry above stays for the named contracts, and these two
   tool of the connection itself, with arguments it chooses. What changes in the step session's tool limits: the claim
   (`StepClaim.tool_ids`) admits, next to the named read contracts' tools, the registry id of each such tool, with no
   fixed-argument rule. It is admitted only when it is an enabled passthrough tool on the connection pinned for that
-  binding, an admin marked it read-only (`mutating` false; the upstream's `readOnlyHint` is not required and not
+  binding, an admin marked it read-only (as for `tool.read`; the upstream's `readOnlyHint` is not required and not
   trusted), the connection signs in as each person, and its pin (`pins.tools["<step>/<binding>.<tool>"]`) still
   matches; anything else blocks the step before it starts. The session still uses only the tools that are both in
-  the claim and in the agent's own tool policy, and an agent step never writes. Readiness checks and pins these
-  tools like `tool.read` (`tool_unavailable`, `tool_not_readable`, `tool_drift`); the step's provenance and the
-  disclosure pairs carry the source kind `connection`.
+  the claim and in the agent's own tool policy, and an agent step never writes. An agent step never uses a lent
+  connection's credential: it authorizes `agent.start`, a contract with the owner's service credential, so its
+  session runs as the workflow owner and every tool call checks the owner's sign-in and tool grant
+  (`enforce_action_sign_in`), as it does for the named read contracts in `tools:`. A consent that lends the binding covers only call steps on it. Readiness checks and pins these tools like `tool.read` (`tool_unavailable`,
+  `tool_not_readable`, `tool_changed_since_activation`) against the owner, and when the binding is lent it also checks
+  the owner's own access to the connection; the step's provenance and the disclosure pairs carry the source kind
+  `connection`.
 
 ### Data for agents
 
@@ -360,7 +378,10 @@ email, with the owner's acknowledgement like any other source; they may not reac
 channel, a Linear issue or a Jira project. Because page text can try to steer an agent, a workflow that contains a
 `web.fetch` (or a nested workflow that does) must give every outside write an unconditional `person` approval: `agent` and
 `agent ... or person ...` do not count, including inside nested workflows, switches, forks and loops
-(`web_write_needs_person`). `agent.start` is not an outside write.
+(`web_write_needs_person`). `agent.start` is not an outside write. The same rule covers a connection's tools, whose
+answers are just as unchecked: a `tool.read` step, an agent step listing `$bindings.<connection>.<tool>`, or a nested
+workflow with either, makes every outside write need a person (`outside_write_needs_person` when no web page is read).
+Reviewed read contracts (`linear.read_*`, `email.find_replies`, the `agnes.*` reads) do not trigger it.
 
 ## Contracts of the data model
 
@@ -494,7 +515,7 @@ Step kinds: `switch` takes the first case whose `when` holds, else `default`; `d
 
 A test run reads live and never writes: a write step gets a simulated receipt (`label: simulated`, payload and destination digests) saved in the step, and no invocation. Alongside the receipt the step decision stores `planned: {payload, destination}`, the plan of the write, so run detail can show what the test would have sent; when the UTF-8 JSON of that envelope exceeds 262144 bytes it stores `planned: {too_large: true, bytes, characters, payload_hash}` instead (the hash is the receipt's). The receipt, its hashes and the dedupe state are unchanged, `planned` is stored only for test runs, it is readable by whoever can read the run's step decisions, and it lives and is retained with the run. `from_step` with `seed_run_id` seeds every step before it from the saved run's outputs (same version only); the start step is kept in the run's trigger key. Seeding is checked again on each tick (the starter must still be an Editor).
 
-**A saved version.** `version` (REST, `agnes workflow test-run --version N`, MCP `workflow_test_run`) tests a saved version that is not the active one; naming the active version runs it on the active activation as before. It is part of workflows and needs no switch of its own (`agent_workflows`). The owner and the workflow's Editors may start it, and an Editor may also start a plain test run of the active version (an instance workflow stays admin-only); it cannot be combined with `from_step`, `seed_run_id` or `replay_run_id`. The version's readiness is evaluated as for activation, with live probes and no acknowledgements; any non-green check other than `disclosure_unacknowledged` refuses it with `409 not_ready`. Then, under the workflow lock and in one transaction, `create_version_test_run` writes a **test snapshot**: a `workflow_activations` row in state `test` with the readiness pins and execution snapshot, `activated_by` the starter and `retired_at` null, never active and never superseded, and creates the root run on it in mode `test`. `activation_runs` (`src/workflows/locks.py`) is the one rule for which activation may drive a run: an `active` one, or a `test` one for a run in mode `test`; run creation, the coordinator's `load_info`, the ancestor gates and the step-claim query apply it, so nothing live, scheduled, webhook or form-started can use a snapshot, and an authority-epoch move fails the test run like any other. The snapshot stores the version's required data-sharing pairs in `acknowledgements` (with `shown_to` and `at`, never `acknowledged_by`), so the disclosure check in a write's plan passes and the write is simulated; the run detail returns them as `console.disclosure_not_acknowledged` with `console.version_test`. A version that uses an agent someone lent is refused until a version that uses that agent has been activated, because the lent copy is made only at activation. An idempotency key returns the same run for the same starter and version. Snapshots are left out of the activation history and a version's latest activation; like activations they keep the version and the workflow from being deleted, since their runs are evidence of what ran.
+**A saved version.** `version` (REST, `agnes workflow test-run --version N`, MCP `workflow_test_run`) tests a saved version that is not the active one; naming the active version runs it on the active activation as before. It is part of workflows and needs no switch of its own (`agent_workflows`). The owner may start it for any saved version. A test reads with the owner's access, so an Editor may start it only for a version the owner saved (`workflow_versions.created_by` is the owner) or one that was ever activated (a `workflow_activations` row other than a `test` snapshot); any other version answers `403 owner_must_test` with the reason, and `GET /api/workflows/{id}` gives each version's `test_refusal` for the caller (null when they may test it), which the web, `agnes workflow show` and MCP `workflow_show` pass on. An Editor may also start a plain test run of the active version (an instance workflow stays admin-only); it cannot be combined with `from_step`, `seed_run_id` or `replay_run_id`. The version's readiness is evaluated as for activation, with live probes and no acknowledgements; any non-green check other than `disclosure_unacknowledged` refuses it with `409 not_ready`. Then, under the workflow lock and in one transaction, `create_version_test_run` writes a **test snapshot**: a `workflow_activations` row in state `test` with the readiness pins and execution snapshot, `activated_by` the starter and `retired_at` null, never active and never superseded, and creates the root run on it in mode `test`. `activation_runs` (`src/workflows/locks.py`) is the one rule for which activation may drive a run: an `active` one, or a `test` one for a run in mode `test`; run creation, the coordinator's `load_info`, the ancestor gates and the step-claim query apply it, so nothing live, scheduled, webhook or form-started can use a snapshot, and an authority-epoch move fails the test run like any other. The snapshot stores the version's required data-sharing pairs in `acknowledgements` (with `shown_to` and `at`, never `acknowledged_by`), so the disclosure check in a write's plan passes and the write is simulated; the run detail returns them as `console.disclosure_not_acknowledged` with `console.version_test`. A version that uses an agent someone lent is refused until a version that uses that agent has been activated, because the lent copy is made only at activation. An idempotency key returns the same run for the same starter and version. Snapshots are left out of the activation history and a version's latest activation; like activations they keep the version and the workflow from being deleted, since their runs are evidence of what ran.
 
 **Replay.** `replay_run_id` (REST, `agnes workflow test-run --replay RUN`, MCP `workflow_test_run`) starts a test run over an earlier root run's input and event context. It is owner-only like any test run, and the source must be a non-nested run of the same workflow that the caller may open (owner level, its initiator or an active deputy). It cannot be combined with `from_step` or `seed_run_id`. What it does:
 
@@ -566,7 +587,7 @@ switched off.
 Each batch deletes at most 1,000 runs, up to 50 batches a sweep, one transaction each. The finish records are
 matched in one hash join over the `workflow.run.finish` audit rows of the workflows in question, and the references
 the delete follows (`seeded_from_run_id`, `replayed_from_run_id`, `workflow_invocations.step_run_id`) are indexed
-(migration `0577_workflow_prune_indexes`; on a table over a million rows the migration skips the index and logs the
+(migration `0581_workflow_prune_indexes`; on a table over a million rows the migration skips the index and logs the
 `CREATE INDEX CONCURRENTLY` statement to run off-peak). Measured on 200,000 finished runs: about one second per
 batch, down from 53 seconds without the indexes and with a per-run audit lookup.
 
@@ -611,7 +632,9 @@ operator caps with `agents.execution.allowed_egress_hosts`. At launch the execut
 limits the authority returned and stores it in the step claim (`network`); at dispatch the worker intersects it again
 with the agent's current profile, so a host the agent or the operator withdrew is gone before the sandbox starts. A
 step without a list, or with `sandbox: {network: none}`, gets an empty list: no internet. Hosts are DNS names, a `*.`
-prefix covers subdomains but not the bare name.
+prefix covers subdomains but not the bare name. A step lists at most 20 hosts, the sidecar's own limit
+(`services/apps_runner/step_network.MAX_HOSTS`, which the validator reads), so a step that saves can always start;
+more is `too_many_egress_hosts` at save.
 
 **How it is enforced, per attempt.** The chat manager passes the claim's list and a lease end to
 `DockerSandboxProvider.spawn(step_network=...)`. The apps-runner sidecar (`services/apps_runner/step_network.py`), the
@@ -623,7 +646,17 @@ only process holding the Docker socket, then creates for that one sandbox:
   attached to that network and to `chat.docker_network`. It allows the listed hosts on ports 80 and 443 with the
   post-resolution address check (private, loopback and metadata ranges refused), plus exactly the `host:port` of
   `AGNES_SERVER`, the only private address it lets through, so the in-sandbox relay still reaches Agnes. It runs as
-  `nobody`, read-only, with no capabilities, 64 MB and a quarter of a CPU;
+  `nobody`, read-only, with no capabilities, 64 MB and a quarter of a CPU. It answers only clients from
+  `<sandbox>-net`: the sidecar passes that network's subnet in `STEP_EGRESS_CLIENT_NETWORKS`, and a connection from
+  any other address, such as one from `chat.docker_network` (which the proxy joins as its route out), is closed
+  before a byte is read. It still listens on every interface, because its address on `<sandbox>-net` is assigned only
+  when it starts, and pinning one would need a subnet the sidecar picks itself.
+  It also binds each request to the name it was opened for, so an allowed name cannot front another site behind the
+  same CDN or ingress: a `CONNECT` tunnel must open with a TLS ClientHello whose server name (SNI) is the `CONNECT`
+  host (no SNI for an address), plain bytes are tunnelled only to the Agnes address, and then the first request's
+  `Host` must name it; a plain `http://` request needs exactly one `Host` header naming the requested host. Later
+  requests on a kept-alive plain tunnel to the Agnes address are not parsed; plain HTTP there reaches the app itself,
+  not a shared ingress;
 - the sandbox itself on `<sandbox>-net` only, with `HTTP(S)_PROXY` pointing at that proxy and `NO_PROXY` loopback only.
   A program that ignores the proxy settings has no route at all.
 
@@ -631,9 +664,12 @@ only process holding the Docker socket, then creates for that one sandbox:
 answered, failed or was cancelled), the chat manager kills it as soon as the bound turn is settled instead of pausing
 it, and removing the sandbox removes its proxy and its network in the same sidecar call (measured locally: gone
 within a second of the run ending, 1.8 s after a cancel). The proxy also carries a lease end (`max_run_minutes` of the
-step's limits, 120 minutes when there is none): at that time it refuses new connections, closes the open ones and
-exits, so a sandbox that outlives its removal has no network either. Leftover proxies and empty step networks are
-swept on the next confined spawn.
+step's limits, 120 minutes when there is none, never more than the sidecar's 24 hours), counted from when the step's
+session started, so a sandbox started again for the same attempt keeps the first end and one started after it is
+refused: at that time it refuses new connections, closes the open ones and
+exits, so a sandbox that outlives its removal has no network either. Leftover proxies and empty step networks of the
+same instance (label `agnes.instance`) are swept on the next confined spawn; another instance on the same Docker
+daemon keeps its own.
 
 **Failure is closed.** Readiness probes the sidecar (`GET /sandboxes/<probe>/status`, 3 seconds) and is red
 `step_network_unavailable` (an operator fix) when it does not answer or does not report the `step_network`
@@ -645,8 +681,9 @@ even when the agent has one; it runs in a docker sandbox.
 **Reading pages.** A step with a non-empty list gets one more tool in its `agnes mcp` server: `web_fetch(url)`
 (`cli/mcp/step_web.py`), registered only in a confined workflow-step session. It reads one page with `GET` through the
 step's proxy: `http` or `https` on the default ports, no user info, no cookies, redirects re-checked (at most 5), HTML,
-text or JSON only, at most 2 MB, title plus the first 20,000 characters of text, marked as untrusted. A host outside the
-list, or a connection the proxy refuses, is answered with an `egress_refused:` error; the chat manager latches that
+text or JSON only, at most 2 MB, title plus the first 20,000 characters of text, marked as untrusted. A site's own error page,
+a plain-text 403 included, comes back as the page with its status; only the proxy's own `egress denied:` answer counts
+as a refusal. A host outside the list, or a connection the proxy refuses, is answered with an `egress_refused:` error; the chat manager latches that
 result as the step refusal `egress_refused`, so the attempt fails like any other refused tool.
 
 **Validation and disclosure.** A step with a non-empty `egress_allow` makes the workflow one that reads web pages:
@@ -1319,12 +1356,13 @@ same switch.
 | `POST .../activation`, `agnes workflow activate`, `workflow_activate` | Activates a version (the owner, as a person with their own session or token; never a chat or agent credential) |
 | `DELETE .../activation`, `POST .../pause`, `POST .../resume` | Retire the activation; pause; resume (owner, or a deputy for pauses the owner or a failure limit set) |
 | `GET`/`POST .../consents`, `DELETE .../consents/{id}` | List, lend your own connection, withdraw |
+| `POST .../consent-asks` | The owner asks everyone whose consent or lent agent the version misses |
 | `GET .../deputies`, `PUT`/`DELETE .../deputies/{user}` | Name a deputy until an end date, end the grant, read what deputies did |
 | `POST .../handover` | The owner hands the workflow to another person |
 
 Deactivating, pausing and withdrawing a consent only reduce authority and keep working while the switch is off; everything else answers `404 feature_disabled`.
 
-**Readiness check.** No model is called. Local checks: the definition validates again and still has its digest, no action contract drifted, the owner is active and the workflow not paused, `budget.usd` is set and every agent step's bound fits it (a step without its own `budget.usd` is bounded at 5 USD, so a lower workflow cap is red; `budget_redo_unfundable` is red when a rework block's rewrite can never be paid for: the rewrite of the block's first agent step (the first one before an approval-bearing step) needs that step's whole bound free on top of what the run has already spent, the first round has always spent something, so the rewrite cannot start when `budget.usd` is not above that bound; it proves the rewrite impossible, not the loop affordable, an agent that cannot be resolved skips the block, and the bound comes from `step_reservation_bound`, the same function the executor uses, resolved through the step snapshot so borrowed agents are included), bindings resolve (people exist, artifacts are changeable, connections available), agents exist and are ready, step profiles can be enforced (an agent step while the chat provider is not `docker` (`provider_cannot_confine`), an apps-runner sidecar that does not answer or cannot create a step's own network (`step_network_unavailable`), or an unmapped sandbox template are red), every consent the definition asks for is given and covers the operations, outputs and destinations, nested workflows are active at their pinned digest and ready, and every disclosure pair is either acknowledged by the owner or, if unsupported, blocked. A connection a consenter lends is not required of the owner. Live checks: one per connection with an 8 second timeout, four at a time, twelve connections and 20 seconds in all; a healthy observation under 15 minutes old of a shared source is reused, a per-user source is always probed. A probe that did not answer is `unknown` and, like `red`, blocks activation. The duration is logged and returned. The report carries `fix_url` on every check next to `fix_link` (REST, MCP and the CLI): the link made absolute with the instance's public address (`PUBLIC_URL` or `server.public_url`; http or https origin only, else empty), built after the caller's permission projection so a hidden link has no `fix_url`; and `readiness_state` (computed before the deputy view hides detail, and present in the `422 not_ready` payload of an activation): `needs_attention` when any check other than a disclosure to confirm is red or unknown or the digest is missing; else `active_ok` when the checked version is the active one (same activation, version and digest), the owner and authority epoch are current and every required disclosure is among the active activation's recorded acknowledgements; else `ready_to_activate`. `ready` is unchanged and still means that activating now needs no new acknowledgement; the CLI headline follows `readiness_state` but exit code 1 still follows `ready`.
+**Readiness check.** No model is called. Local checks: the definition validates again and still has its digest, no action contract drifted, the owner is active and the workflow not paused, `budget.usd` is set and every agent step's bound fits it (a step without its own `budget.usd` is bounded at 5 USD, so a lower workflow cap is red; `budget_redo_unfundable` is red when a rework block's rewrite can never be paid for: the rewrite of the block's first agent step (the first one before an approval-bearing step) needs that step's whole bound free on top of what the run has already spent, the first round has always spent something, so the rewrite cannot start when `budget.usd` is not above that bound; it proves the rewrite impossible, not the loop affordable, an agent that cannot be resolved skips the block, and the bound comes from `step_reservation_bound`, the same function the executor uses, resolved through the step snapshot so borrowed agents are included), bindings resolve (people exist, artifacts are changeable, connections available), agents exist and are ready, step profiles can be enforced (an agent step while the chat provider is not `docker` (`provider_cannot_confine`), an apps-runner sidecar that does not answer or cannot create a step's own network (`step_network_unavailable`), or an unmapped sandbox template are red), every consent the definition asks for is given and covers the operations, outputs and destinations, nested workflows are active at their pinned digest and ready, and every disclosure pair is either acknowledged by the owner or, if unsupported, blocked. A connection a consenter lends is not required of the owner, except for an agent step that reads from it, with a named read contract in `tools:` or with `$bindings.<connection>.<tool>`: an agent step always reads with the owner's own login, so readiness checks the owner's access to that connection (a `connection_*` check at `do.<step>.tools`), and `consent_operation_uncovered` counts only the operations of call steps. Live checks: one per connection with an 8 second timeout, four at a time, twelve connections and 20 seconds in all; a healthy observation under 15 minutes old of a shared source is reused, a per-user source is always probed. A probe that did not answer is `unknown` and, like `red`, blocks activation. The duration is logged and returned. The report carries `fix_url` on every check next to `fix_link` (REST, MCP and the CLI): the link made absolute with the instance's public address (`PUBLIC_URL` or `server.public_url`; http or https origin only, else empty), built after the caller's permission projection so a hidden link has no `fix_url`; and `readiness_state` (computed before the deputy view hides detail, and present in the `422 not_ready` payload of an activation): `needs_attention` when any check other than a disclosure to confirm is red or unknown or the digest is missing; else `active_ok` when the checked version is the active one (same activation, version and digest), the owner and authority epoch are current, the active activation's connected-tool pins equal the ones the check computed now, and every required disclosure is among the active activation's recorded acknowledgements; else `ready_to_activate`. `ready` is unchanged and still means that activating now needs no new acknowledgement; the CLI headline follows `readiness_state` but exit code 1 still follows `ready`.
 
 **Disclosure.** An acknowledgement id (`pair_id`) hashes the resolved source and destination values (project, channel), so changing either invalidates the owner's earlier acknowledgement.
 
@@ -1334,9 +1372,9 @@ Deactivating, pausing and withdrawing a consent only reduce authority and keep w
 
 **`authorize_operation`** is called right before each claim. It binds one credential subject (the owner, or the consenter when the activation pins a consent for that connection) and intersects that subject's current rights, the consent scope, the activation and the agent limits. The caller cannot choose the operation or connection: they come from the contract, and the step must declare the contract (an agent step only its read tools). `claim_attempt` always runs the same check again inside its transaction, derived from the locked invocation's stored subject, consent and contract: the subject's account, the consent's liveness (`clock_timestamp()`), that a consent pinned for the connection is the one carried, and the subject's current access to the connection (enabled, granted, connected). The permitted subject comes from the activation (the owner, or the consenter pinned for that connection) and the invocation must carry exactly that subject; the connection checked is the one pinned by id at activation, not a lookup by name. An invocation planned without a subject cannot be claimed unless its contract uses the owner's service, and the service contracts re-check their own authority at the claim (the owner's manage level on every artifact an `artifact.update` step can target; every pinned agent still ready, unpaused and unedited). Group-grant visibility and the connection's state are re-read inside the claim transaction; the artifact level check runs just before it opens, so it is not atomic with it. The executor builds the `Operation` with `step` the step name (steps inside `do`, `switch`, `fork` and `for` are found by name), `resources` only the destination values and `outputs` a field to values map.
 
-**Consents.** Granted by the person for their own connection, only for what the definition asks; a narrower scope is accepted. Granting and withdrawing move the authority epoch, so an active workflow has to be activated again; withdrawing pauses it, and a run started while the workflow is paused is refused with `409 workflow_paused` and a sentence that names the pause reason and what to do (`src/workflows/errors.py` `paused_message`; the pause is checked before the epoch).
+**Consents.** Granted by the person for their own connection, only for what the definition asks; a narrower scope is accepted. A lent connection serves the call steps whose operations the consent covers, named contracts and `tool.read`/`tool.write` alike, with the lender's credentials and tool grants; an agent step never uses it, whether it reads with a named read contract or with `$bindings.<connection>.<tool>`, and reads with the owner's own sign-in, so a consent never needs to cover an agent step's read. Granting and withdrawing move the authority epoch, so an active workflow has to be activated again; withdrawing pauses it, and a run started while the workflow is paused is refused with `409 workflow_paused` and a sentence that names the pause reason and what to do (`src/workflows/errors.py` `paused_message`; the pause is checked before the epoch).
 
-**Asking a lender.** When `GET …/readiness` or a refused activation finds `agent_loan_missing`, `consent_missing`, `consent_resources` or `consent_outputs`, `consents.ask_lenders` maps the red check's path (`bindings.<name>` or `consents[<i>]`) back to the requirement and sends that person one `workflow_consent_request` inbox item (a needs-you kind). Its event key hashes the authority epoch, the person, the connection and the operations, so it is sent once per missing consent and again only after the epoch moves. It links to `/workflow-consents/<id>`, served by `GET /api/workflows/{id}/consent-request`: the workflow's title and owner and, for the caller only, each agent or connection the definition (latest or active version) asks them for, the steps that use it, the operations, the disclosure sentence and their live consent, with no other part of the definition. A grant that leaves nothing asked of that person unlent resolves the item. The `agnes-mail` sender consent is not offered there; it still needs the digest, fingerprint and version from readiness. Readiness names the page in the fix text of the four codes.
+**Asking a lender.** Reading readiness never notifies anyone, because a deputy or an agent reads it too and a read must not send in the owner's name. The owner asks with `POST …/consent-asks` (the Readiness tab's **Ask lenders**, `agnes workflow consent ask`, MCP `workflow_consent_ask`; owner only, a person), and a refused activation asks as before. When that local check finds `agent_loan_missing`, `consent_missing`, `consent_resources` or `consent_outputs`, `consents.ask_lenders` maps the red check's path (`bindings.<name>` or `consents[<i>]`) back to the requirement and sends that person one `workflow_consent_request` inbox item (a needs-you kind). Its event key hashes the authority epoch, the person, the connection and the operations, so it is sent once per missing consent and again only after the epoch moves. It links to `/workflow-consents/<id>`, served by `GET /api/workflows/{id}/consent-request`: the workflow's title and owner and, for the caller only, each agent or connection the definition (latest or active version) asks them for, the steps that use it, the operations, the disclosure sentence and their live consent, with no other part of the definition. A grant that leaves nothing asked of that person unlent resolves the item. The `agnes-mail` sender consent is not offered there; it still needs the digest, fingerprint and version from readiness. Readiness names the page in the fix text of the four codes.
 
 **Other people's agents.** An agent binding may carry an `owner` (a person binding). The workflow owner borrows the agent: the agent runs as a copy that belongs to the workflow's owner, so there is one execution model for owned and borrowed agents.
 

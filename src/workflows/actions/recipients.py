@@ -218,7 +218,7 @@ def approved_addresses(ctx: StepContext, raw: str, field: str) -> tuple[str, set
     from src.workflows.actions.disclosure import pinned_definition
 
     definition, _ = pinned_definition(ctx)
-    step = view.data_recipient_step(definition, raw, field)
+    step = view.data_recipient_step(definition, raw, field, ctx.step_name)
     if step is None:
         return None
     addresses: set[str] = set()

@@ -116,6 +116,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/workflows/{artifact_id}/consents": ("workflow consent grant", "workflow_consent_grant"),
     "/api/workflows/{artifact_id}/consents/{consent_id}": ("workflow consent revoke", "workflow_consent_revoke"),
     "/api/workflows/{artifact_id}/consent-request": ("workflow consent asked", "workflow_consent_request"),
+    "/api/workflows/{artifact_id}/consent-asks": ("workflow consent ask", "workflow_consent_ask"),
     "/api/workflows/{artifact_id}/deputies": ("workflow deputy list", "workflow_deputies"),
     "/api/workflows/{artifact_id}/deputies/{deputy_user_id}": ("workflow deputy add", "workflow_deputy_set"),
     "/api/workflows/{artifact_id}/handover": ("workflow handover", "workflow_handover"),
@@ -245,6 +246,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/admin/telemetry/required": ("admin telemetry required", "admin_telemetry_required"),
     "/api/admin/telemetry/quiet": ("admin telemetry quiet", "admin_telemetry_quiet"),
     "/api/admin/telemetry/health": ("admin telemetry health", "admin_telemetry_health"),
+    "/api/admin/telemetry/worker-load": ("admin telemetry worker-load", "admin_telemetry_worker_load"),
     "/api/me/telemetry": ("telemetry status", "telemetry_status"),
     "/api/admin/telemetry/identities/{identity_id}": ("admin telemetry assign", "admin_telemetry_identity_assign"),
     "/api/admin/telemetry/identities/{identity_id}/claims": (
@@ -461,6 +463,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/v1/agent-handoff-chains": ("agent handoff chains", "agent_handoff_chains_list"),
     "/api/v1/agent-handoff-chains/{chain_id}": ("agent handoff show", "agent_handoff_chain_get"),
     "/api/v1/agent-handoff-chains/{chain_id}/stop": ("agent handoff stop", "agent_handoff_chain_stop"),
+    "/api/v1/agent-handoff-permissions": ("agent handoff-permission list", "agent_handoff_permissions_list"),
     "/api/me/preferences/approval-level": ("agent approval-level show", "approval_level_get"),
     "/api/me/preferences/approval-level/agents/{agent_id}": ("agent approval-level set", "approval_level_get"),
     # Hosted data apps control-plane (data-apps platform plan, Task 7/10/11) —
@@ -1653,6 +1656,11 @@ _EXEMPT: dict[str, str] = {
         "the person's one-time permission for one agent to hand work to another: the chat card or `agnes agent "
         "handoff allow` with a full-surface personal token. No MCP analogue by design: an agent, or a model behind "
         "a connector, must never grant a handoff permission"
+    ),
+    "/api/v1/agent-handoff-permissions/{from_agent_id}/{to_agent_id}": (
+        "the person takes back a handoff permission on the agent's page or with `agnes agent handoff-permission "
+        "revoke`. MCP gets the read tool `agent_handoff_permissions_list` only, by decision (TEAG-2105): which "
+        "agents may hand work to which stays the person's own choice on the page or in the terminal"
     ),
     "/api/admin/semantic-coverage/drafter-access": (
         "grants the semantic-drafter system group Data Packages; the CLI is `agnes admin semantic coverage "
@@ -4440,6 +4448,11 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/sharepoint/connections/{connection_id}/access/walk": (
         "admin trigger for the sp-acl-walk job — CLI-reachable (agnes admin sharepoint access walk), not "
         "MCP-exposed, same reasoning as the acl-sync trigger: an operator job trigger, not an analyst surface"
+    ),
+    "/api/admin/sharepoint/connections/{connection_id}/scopes/load": (
+        "admin trigger for the first load of one SharePoint scope — CLI-reachable (agnes admin sharepoint scope "
+        "load), not MCP-exposed, same reasoning as the acl-sync trigger: an operator job trigger, not an analyst "
+        "surface"
     ),
     "/api/admin/sharepoint/connections/{connection_id}/access/acl-refresh": (
         "admin trigger for sp-acl-refresh runs of every managed drive — CLI-reachable (agnes admin sharepoint "

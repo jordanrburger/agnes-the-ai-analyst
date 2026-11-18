@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -165,13 +166,17 @@ def mutating_tool_gap_detail(conn: Any, source_id: str, user_id: str, contract: 
     return None
 
 
+def marked_read_only(row: Mapping[str, Any]) -> bool:
+    return row.get("mutating") is False and row.get("admin_read_only") is True
+
+
 def registered_tool(conn: Any, source_id: str, tool: str) -> tuple[dict[str, Any] | None, str | None]:
     import sqlalchemy as sa
 
     rows = list(
         conn.execute(
             sa.text(
-                "SELECT tool_id, enabled, mode, mutating, input_schema FROM tool_registry "
+                "SELECT tool_id, enabled, mode, mutating, admin_read_only, input_schema FROM tool_registry "
                 "WHERE source_id = :s AND original_name = :n ORDER BY tool_id"
             ),
             {"s": source_id, "n": tool},
@@ -193,10 +198,12 @@ def read_tool_gap(conn: Any, source_id: str, user_id: str, tool: str) -> str | N
     row, problem = registered_tool(conn, source_id, tool)
     if row is None:
         return problem
-    if row["mutating"]:
+    if not marked_read_only(row):
         return (
-            f"tool {tool} is not marked read-only by an admin, so a workflow treats it as a change: "
-            "use tool.write with an approval, or ask an admin to mark it read-only"
+            f"tool {tool} is not marked read-only by an admin, so a workflow treats it as a change "
+            "(what the connected server says about its own tool does not count): use tool.write with an approval, "
+            f"or ask an admin to mark it read-only with the command agnes admin mcp tool update {row['tool_id']} "
+            "--no-mutating"
         )
     granted = conn.execute(
         sa.text(

@@ -77,7 +77,11 @@ def workflow_test_run(
         None, "--input", help="For a workflow that starts from a form: the answers as JSON, @FILE or - for stdin."
     ),
     version: int | None = typer.Option(
-        None, "--version", min=1, help="Test this saved version instead of the active one."
+        None,
+        "--version",
+        min=1,
+        help="Test this saved version instead of the active one. An Editor may test only a version the owner saved "
+        "or one that was activated.",
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):

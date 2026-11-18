@@ -1702,6 +1702,30 @@ evaluation per revision (`audience_not_checkable` for a group item,
 names none) and is never proposed for
 update on that basis.
 
+**Items applied without a check** (`memory_check_backfill`, off by default).
+An item applied without memory checks is never due, because only items with
+an active check are. With the switch on, a tick that has fewer than three
+items due, did not stop on the budget, and still has room in today's check
+budget drafts checks for one such item: active, shared with everyone or a
+group, no active check, changed longest ago. That includes an item whose
+checks were all retired, which is the same gap. Items the runner cannot read
+as their audience are skipped when the item is picked, so a group item comes
+back once group checks can read it. The tick reads candidates 20 at a time,
+at most 200, until it finds one it can read. Drafting uses the proposal path's drafter with the
+item's statement as the claim and the item as the expected source, at most
+two checks. They are stored with origin `authored` and `created_by`
+`memory-check-backfill`, and the item's re-check is requested, so the next
+tick runs them through the table above: a failing check files the usual
+`update` proposal for a person. When drafting returns no check, the item gets
+one `unverified` evaluation with reason `checks_not_drafted` at its revision
+and is not tried again until it is revised. A format error or a refusal is
+an answer and counts the same; a timeout, rate limit or other model error
+records nothing, and a later tick tries the item again. What it spends: one drafting
+call (`memory_check_draft`) per item, counted in `check_daily_budget_usd`,
+then the re-check's own attempts. At most 24 items a day, with one per
+hourly tick. The tick's stats report `checks_backfilled`,
+`checks_not_drafted` and `check_draft_errors`.
+
 **Staleness.** Each tick also proposes retiring active items that nobody
 received or retrieved, and no re-check verified, for `stale_after_days`
 (default `90`; `0` turns it off), and that changed no later than that. At most
@@ -1763,6 +1787,16 @@ Category and Theme, by durable taxonomy node, so it holds across refits
 recorded usage in the window is shown as not attributable yet and left out
 of the comparison. Both routes are admin only; on the DuckDB app-state backend
 they answer the typed `501`.
+
+With the `memory_impact_interactive_only` switch on (`corporate_memory_v2.impact_interactive_only`,
+off by default), `compute_impact` and the taxonomy's node impact count only interactive conversations
+on both sides: those `started_by_sql` classifies as `person` with a `turn_count` above 0. Automated
+runs (schedule, webhook, delegation, event and task triggers, delegated chats), API runs and
+notification feeds with no turn are left out. `session_facets.agent_id` cannot serve as the marker,
+because ordinary web chat runs on the default agent and carries it too. Without this switch, a node
+can be flagged only because scheduled runs that get no items succeed at a different rate from chats
+that get every item. The response carries `interactive_only: true`, and the page's comparison note
+says so.
 
 With the `memory_impact_honest_numbers` switch on (`corporate_memory_v2.impact_honest_numbers`,
 off by default), both responses carry `honest_numbers: true` and the page reads them:

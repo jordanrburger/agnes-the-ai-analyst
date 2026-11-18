@@ -65,16 +65,17 @@ class RoutingClaims:
         self.claims = list(claims)
 
     def release(self) -> None:
-        failure = None
+        interrupted = None
         for claim in reversed(self.claims):
             try:
                 claim.release()
-            except BaseException as exc:
+            except Exception:
                 logger.warning("Copilot routing claim release failed", exc_info=True)
-                failure = failure or exc
+            except BaseException as exc:
+                interrupted = interrupted or exc
         self.claims.clear()
-        if failure is not None:
-            raise failure
+        if interrupted is not None:
+            raise interrupted
 
 
 class RoutedRequestBody(httpx.AsyncByteStream):
@@ -331,18 +332,22 @@ def prepare_attempt(
         raise HTTPException(status_code=403, detail={"code": "copilot_routing_capability_required"})
     assert owner is not None
     mark("routing_ready")
+    idle_timeout_ms = int(2 * BODY_DISPATCH_SECONDS * 1000)
     root_claim = None
     try:
         if fast and copilot_background_runs.enabled():
-            root_claim = copilot_background_runs.hold_parent_root(session_id)
+            root_claim = copilot_background_runs.hold_parent_root(session_id, idle_timeout_ms)
         elif background is not None:
-            root_claim = copilot_background_runs.hold_worker_root(background)
+            root_claim = copilot_background_runs.hold_worker_root(background, idle_timeout_ms)
     except BackgroundRunRefused as exc:
         raise background_refusal(session_id, exc) from exc
     mark("root_claim_complete")
     try:
         claim = chat_session_repo().hold_runner_owner(
-            session_id, owner_gateway=owner["owner_gateway"], owner_generation=owner["generation"]
+            session_id,
+            owner_gateway=owner["owner_gateway"],
+            owner_generation=owner["generation"],
+            idle_timeout_ms=idle_timeout_ms,
         )
     except BaseException:
         if root_claim is not None:
@@ -354,8 +359,7 @@ def prepare_attempt(
         raise HTTPException(status_code=403, detail={"code": "copilot_routing_owner_changed"})
     runner_claim = claim
     mark("runner_claim_complete")
-    if root_claim is not None:
-        claim = RoutingClaims(root_claim, claim)
+    claim = RoutingClaims(*(held for held in (root_claim, runner_claim) if held is not None))
     try:
         guarded_owner = chat_turns_repo().get_owner(session_id)
         if guarded_owner is None or (guarded_owner["owner_gateway"], guarded_owner["generation"]) != (
@@ -401,6 +405,7 @@ def prepare_attempt(
                 agent["id"],
                 owner["owner_gateway"],
                 expected_generation=expected.authority.get("job_generation") if expected else None,
+                idle_timeout_ms=idle_timeout_ms,
             )
             if job_claim is None:
                 raise HTTPException(status_code=403, detail={"code": "copilot_routing_turn_inactive"})

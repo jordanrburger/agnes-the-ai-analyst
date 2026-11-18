@@ -7715,7 +7715,9 @@ class ChatManager:
 
             step_claim = claim_from_session(session)
             if step_claim is not None:
-                step_net = _step_network.lease(step_claim.network, step_claim.profile)
+                step_net = _step_network.lease(
+                    step_claim.network, step_claim.profile, started_at=getattr(session, "started_at", None)
+                )
                 env.update(_step_network.web_hosts_env(step_claim.network))
             if step_claim is not None:
                 exec_profile = step_claim.profile
@@ -14558,7 +14560,7 @@ class ChatManager:
         from app.chat.auto_title import attachment_only_title, fallback_title, generate_title
 
         try:
-            first_user = self._repo.get_first_user_message(live.chat_id)
+            first_user = await asyncio.to_thread(self._repo.get_first_user_message, live.chat_id)
             if first_user:
                 # A companion's first row starts with the server-composed
                 # selection block (Ask Agnes): the title comes from the
@@ -14612,7 +14614,7 @@ class ChatManager:
                 return
             # Conditional write: the user may have renamed the chat while we
             # were awaiting the model, and their name wins.
-            if not self._repo.set_title_if_unset(live.chat_id, title):
+            if not await asyncio.to_thread(self._repo.set_title_if_unset, live.chat_id, title):
                 logger.debug("auto-title: %s was titled meanwhile (user rename); keeping it", live.chat_id)
             # Either way, announce whatever is persisted NOW — ours, or the
             # user's — through the same ordered path the rename endpoint uses,
