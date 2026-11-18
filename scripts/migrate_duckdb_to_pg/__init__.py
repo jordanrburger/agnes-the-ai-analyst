@@ -209,6 +209,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "telegram_links": ["user_id"],
     "pending_codes": ["code"],
     "session_processor_state": ["processor_name", "session_file"],
+    "session_classification": ["source", "thread_id"],
     "session_extraction_state": ["session_file"],
     "usage_session_summary": ["session_file"],
     "usage_tool_daily": ["day", "tool_name", "source"],
