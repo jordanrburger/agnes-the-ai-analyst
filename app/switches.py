@@ -5627,6 +5627,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="telemetry_opt_in",
+        purpose="rollout",
+        issue=7766,
+        introduced="2026-11-18",
+        config_keys=("features", "telemetry_opt_in"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Let a person choose where live session telemetry is sent. `agnes telemetry enable --mode opt-in` "
+            "keeps it off until AGNES_TELEMETRY=on, which `agnes telemetry on` writes for one folder or "
+            "`agnes telemetry on --everywhere` for all; in the default mode AGNES_TELEMETRY=off keeps one folder "
+            "or session out. A person whose group must send telemetry sends from every folder: the helper ignores AGNES_TELEMETRY and `on` / `off` refuse. Off: the CLI "
+            "writes the telemetry header helper exactly as before and has no `on` or `off`. Advertised to the CLI "
+            "as the `telemetry-opt-in` token of the `X-Agnes-Accepts` header; the CLI applies it on its next "
+            "`agnes update`."
+        ),
+    ),
+    Switch(
         name="grok_bot_skills",
         purpose="rollout",
         issue=6598,

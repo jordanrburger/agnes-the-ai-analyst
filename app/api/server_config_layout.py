@@ -4139,6 +4139,17 @@ FIELDS: dict[str, _Field] = {
         "on each person's next agnes update.",
         "control": "toggle",
     },
+    "features.telemetry_opt_in": {
+        "label": "Let people choose where session telemetry is sent",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "People can set session telemetry up so it sends only from folders where they turn it on (agnes "
+        "telemetry enable --mode opt-in, then agnes telemetry on), or keep a folder out with agnes telemetry off. "
+        "Members of a group that must send session telemetry cannot choose. Applied on each person's next agnes "
+        "update.",
+        "control": "toggle",
+    },
     "features.otlp_store_first": {
         "label": "Store telemetry before processing it",
         "area": "privacy",
@@ -8212,7 +8223,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "characters",
         "help": "When a re-read misses a lesson, its evidence stays only if the quote is still in the conversation "
-        "and at least this long, so a short reply such as \"yes\" never keeps evidence. Between 1 and 500.",
+        'and at least this long, so a short reply such as "yes" never keeps evidence. Between 1 and 500.',
     },
     "corporate_memory_v2.stale_after_days": {
         "label": "Propose retiring unused items after",
