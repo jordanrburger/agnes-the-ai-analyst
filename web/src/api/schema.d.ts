@@ -36294,6 +36294,7 @@ export interface components {
             indicator_id: string;
             material_change: boolean;
             material_change_reason: string;
+            next_step: string;
             severity: "info" | "warning" | "critical";
             status: "attention" | "okay" | "unknown";
         };
