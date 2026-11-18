@@ -58,32 +58,45 @@ def test_labels_are_cleaned_to_what_vertex_accepts():
     assert encode_headers(build_labels("", None, {"9bad": "x"})) == {}
 
 
-def _labels_with(monkeypatch, config, public_url, project):
+def _labels_with(monkeypatch, tmp_path, overlay, public_url, project):
+    import yaml
+
     import app.instance_config as instance_config
-    import app.switches as switches
+    import config.loader as config_loader
     import src.llm_vertex_labels as vertex_labels
 
-    def get_value(*path, default=None):
-        node = config
-        for key in path:
-            node = node.get(key) if isinstance(node, dict) else None
-        return default if node is None else node
-
-    monkeypatch.setattr(switches, "switch_value", lambda name: name == vertex_labels.SWITCH)
-    monkeypatch.setattr(instance_config, "get_value", get_value)
-    monkeypatch.setattr(instance_config, "get_public_url", lambda: public_url)
+    static_dir = tmp_path / "config"
+    static_dir.mkdir(exist_ok=True)
+    state_dir = tmp_path / "data" / "state"
+    state_dir.mkdir(parents=True, exist_ok=True)
+    payload = {
+        **overlay,
+        "features": {vertex_labels.SWITCH: True},
+        "server": {"public_url": public_url},
+    }
+    (state_dir / "instance.yaml").write_text(yaml.safe_dump(payload))
+    monkeypatch.setattr(config_loader, "CONFIG_DIR", static_dir)
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.delenv("STATE_DIR", raising=False)
+    for name in ("PUBLIC_URL", "AGNES_BASE_URL", "SERVER_URL"):
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(vertex_labels, "_gcp_project", project)
-    return vertex_labels.request_labels("chat")
+    instance_config.reset_cache()
+    try:
+        return vertex_labels.request_labels("chat")
+    finally:
+        instance_config.reset_cache()
 
 
-def test_instance_label_resolution_order_and_fixed_labels(monkeypatch):
+def test_instance_label_resolution_order_and_fixed_labels(monkeypatch, tmp_path):
     on_gce = ("acme-prod", "123456789012")
     config = {
         "ai": {"vertex": {"request_labels": {"agnes_instance": "override", "gcp_project_id": "spoof", "team": "x"}}},
         "instance": {"slug": "acme"},
         "product_events": {"instance_slug": "legacy"},
     }
-    assert _labels_with(monkeypatch, config, "https://agnes.acme.example", on_gce) == {
+    host = "https://agnes.acme.example"
+    assert _labels_with(monkeypatch, tmp_path, config, host, on_gce) == {
         "agnes_instance": "override",
         "agnes_workload": "chat",
         "agnes_hostname": "agnes-acme-example",
@@ -92,16 +105,16 @@ def test_instance_label_resolution_order_and_fixed_labels(monkeypatch):
         "team": "x",
     }
     del config["ai"]
-    assert _labels_with(monkeypatch, config, "https://agnes.acme.example", on_gce)["agnes_instance"] == "acme"
+    assert _labels_with(monkeypatch, tmp_path, config, host, on_gce)["agnes_instance"] == "acme"
     config["instance"]["slug"] = "Not A Slug"
-    assert _labels_with(monkeypatch, config, "https://agnes.acme.example", on_gce)["agnes_instance"] == "legacy"
+    assert _labels_with(monkeypatch, tmp_path, config, host, on_gce)["agnes_instance"] == "legacy"
     del config["product_events"]
-    assert _labels_with(monkeypatch, config, "https://agnes.acme.example", (None, None)) == {
+    assert _labels_with(monkeypatch, tmp_path, config, host, (None, None)) == {
         "agnes_instance": "agnes-acme-example",
         "agnes_workload": "chat",
         "agnes_hostname": "agnes-acme-example",
     }
-    assert _labels_with(monkeypatch, {}, "http://localhost:8000", (None, None)) == {"agnes_workload": "chat"}
+    assert _labels_with(monkeypatch, tmp_path, {}, "http://localhost:8000", (None, None)) == {"agnes_workload": "chat"}
 
 
 def test_fixed_labels_survive_the_label_cap():
