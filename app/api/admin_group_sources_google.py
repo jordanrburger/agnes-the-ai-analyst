@@ -183,7 +183,7 @@ def _probe_result(result: google.ProbeResult, *, enabled: bool) -> GoogleTestRes
         ok=result.ok,
         enabled=enabled,
         error_code=result.error_code,
-        hint=_HINTS.get(result.error_code, ""),
+        hint=_HINTS.get(result.error_code) or result.error_detail,
         login=result.login,
         groups=[GoogleTestGroup(email=g.email, matches_prefix=g.matches_prefix) for g in result.groups],
         admin_group=GoogleAdminGroupReport(

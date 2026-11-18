@@ -5,9 +5,12 @@ import os
 from dataclasses import dataclass
 
 from app.auth.group_sources import google_config
+from app.auth.group_sources.google_client import keyless_failure
 from app.auth.group_sources.google_config import GoogleConfig
 
 logger = logging.getLogger(__name__)
+
+_PROBE_CODES = {"scope_not_granted": "delegation_denied"}
 
 
 @dataclass(frozen=True)
@@ -32,10 +35,11 @@ class ProbeResult:
     groups: tuple[ProbeGroup, ...]
     admin_group: AdminGroupProbe | None = None
     would_deny_sign_in: bool = False
+    error_detail: str = ""
 
 
-def _failed(code: str, login: str) -> ProbeResult:
-    return ProbeResult(False, code, login, ())
+def _failed(code: str, login: str, detail: str = "") -> ProbeResult:
+    return ProbeResult(False, code, login, (), error_detail=detail)
 
 
 def _http_code(status: int | None) -> str:
@@ -50,13 +54,6 @@ def _http_code(status: int | None) -> str:
     if status is not None and status >= 500:
         return "server_error"
     return "bad_response"
-
-
-def _refresh_code(exc: Exception) -> str:
-    text = " ".join(str(a) for a in exc.args).lower()
-    if "unauthorized_client" in text:
-        return "delegation_denied"
-    return "token_rejected"
 
 
 def effective_for_test(
@@ -127,9 +124,10 @@ def probe(login: str, cfg: GoogleConfig) -> ProbeResult:
         emails = group_sync.list_directory_groups(service, login)
     except HttpError as exc:
         return _failed(_http_code(getattr(exc.resp, "status", None)), login)
-    except RefreshError as exc:
-        return _failed(_refresh_code(exc), login)
-    except (TransportError, OSError):
+    except (RefreshError, TransportError) as exc:
+        failure = keyless_failure(exc, sa_email)
+        return _failed(_PROBE_CODES.get(failure.code, failure.code), login, failure.detail or "")
+    except OSError:
         return _failed("network", login)
     except Exception:
         logger.warning("google group source: unexpected probe failure", exc_info=True)

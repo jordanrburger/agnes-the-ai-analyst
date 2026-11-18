@@ -15,6 +15,10 @@ from src.directory.sync import MISSING_SCOPE, ListedUser, Listing, ListingError,
 
 MAX_PAGES = 5000
 PAGE_SIZE = 500
+KEYLESS_CUSTOM_ADDRESS = (
+    "A custom address for Google needs a stored service-account key: without one, "
+    "Agnes would send a Google access token to that address. Store the key, or remove the custom address."
+)
 
 _lock = threading.Lock()
 _clients: dict[tuple, GoogleDirectoryClient] = {}
@@ -113,6 +117,15 @@ def _listing_error(exc: GoogleUnavailable) -> ListingError:
     return ListingError(exc.code, scope, exc.detail)
 
 
+def _keyless_credentials(subject: str, sa_email: str) -> Any:
+    from app.auth import group_sync
+
+    try:
+        return group_sync.keyless_credentials(subject, sa_email, SCOPE)
+    except group_sync.GroupFetchUnavailable as exc:
+        raise ListingError("not_configured", None, str(exc)) from exc
+
+
 def _client() -> GoogleDirectoryClient:
     from app.auth import group_sync
     from app.auth.group_sources import google_config
@@ -122,16 +135,23 @@ def _client() -> GoogleDirectoryClient:
     if not cfg.enabled or not cfg.subject:
         raise ListingError("not_configured")
     try:
-        subject, key, credentials = group_sync.directory_access(SCOPE)
+        subject, key, sa_email = group_sync.directory_settings()
     except group_sync.GroupFetchUnavailable as exc:
         raise ListingError("not_configured", None, str(exc)) from exc
     base_url = source_settings("google").base_url
-    signer: tuple[str, str | None] = (
+    if key is None and base_url:
+        raise ListingError("not_configured", None, KEYLESS_CUSTOM_ADDRESS)
+    signer = (
         ("key", hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()[:16])
         if key is not None
-        else ("service_account", getattr(credentials, "service_account_email", None))
+        else ("service_account", sa_email)
     )
     cache_key = (subject, signer, base_url)
+    with _lock:
+        cached = _clients.get(cache_key)
+    if cached is not None:
+        return cached
+    credentials = None if key is not None else _keyless_credentials(subject, sa_email)
     with _lock:
         client = _clients.get(cache_key)
         if client is None:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
@@ -7,9 +8,11 @@ import pytest
 import sqlalchemy as sa
 import yaml
 from cryptography.fernet import Fernet
+from google.auth.exceptions import DefaultCredentialsError, RefreshError, TransportError
 
 from scripts.dev.directory_mocks.state import Mock
 from scripts.dev.directory_mocks.transport import mock_client
+from src.directory.sync import MISSING_SCOPE
 from tests._fake_okta import FakeOkta
 
 from ._parity_sweep_util import build_seeded_client
@@ -22,15 +25,22 @@ GOOGLE_SA = "agnes@lumen-labs.iam.gserviceaccount.example"
 alice = {"id": "u-alice", "email": "alice@example.com"}
 
 
+IAM_REFUSAL = "Error calling the IAM signBlob API: {}".format(
+    json.dumps({"error": {"code": 403, "message": "Permission denied.", "status": "PERMISSION_DENIED"}}).encode()
+)
+
+
 class FakeCredentials:
-    valid = True
     service_account_email = GOOGLE_SA
 
-    def __init__(self, token: str) -> None:
+    def __init__(self, token: str, refusal: Exception | None = None) -> None:
         self.token = token
+        self.valid = refusal is None
+        self.refusal = refusal
 
     def refresh(self, request) -> None:
-        pass
+        if self.refusal is not None:
+            raise self.refusal
 
 
 def _settings(tmp_path, *, sync=True, okta_mode="user", sources=None) -> None:
@@ -229,12 +239,10 @@ def test_okta_group_mode_without_users_read_lists_only_the_mirrored_groups(one_s
     assert _sync_emails("sync:okta") == {"alice@example.com", "bob@example.com"}
 
 
-def test_google_keyless_listing_reads_everyone_with_the_group_sync_credentials(one_sync, monkeypatch):
-    from app.auth import group_sync
+def _google_world(monkeypatch) -> None:
     from app.auth.directory_sync import sweep
     from app.auth.group_sources import google_people
     from app.auth.group_sources.google_client import GoogleDirectoryClient
-    from src.directory.sync import MISSING_SCOPE
 
     mock = Mock(control_secret="x")
     mock.tokens["google"].add("keyless-token")
@@ -246,7 +254,15 @@ def test_google_keyless_listing_reads_everyone_with_the_group_sync_credentials(o
             subject, key, http=http, base_url=base_url, credentials=credentials
         ),
     )
+    monkeypatch.setattr(sweep, "SLEEP", lambda seconds: pytest.fail(f"retried after {seconds}s"))
     google_people.reset_clients()
+
+
+def test_google_keyless_listing_reads_everyone_with_the_group_sync_credentials(one_sync, monkeypatch):
+    from app.auth import group_sync
+    from app.auth.directory_sync import sweep
+
+    _google_world(monkeypatch)
     asked = []
     monkeypatch.setattr(
         group_sync,
@@ -255,4 +271,70 @@ def test_google_keyless_listing_reads_everyone_with_the_group_sync_credentials(o
     )
     tally = sweep.sweep_provider("google")
     assert (tally["failed"], tally["read"]) == (0, 65)
-    assert asked == [MISSING_SCOPE["google"]]
+    assert (sweep.sweep_provider("google")["read"], asked) == (65, [MISSING_SCOPE["google"]])
+
+
+@pytest.mark.parametrize(
+    ("refusal", "code", "named", "missing"),
+    [
+        (
+            RefreshError("unauthorized_client: Client is unauthorized to retrieve access tokens"),
+            "scope_not_granted",
+            ("unauthorized_client",),
+            MISSING_SCOPE["google"],
+        ),
+        (RefreshError("invalid_grant: Invalid JWT Signature."), "token_rejected", ("invalid_grant",), None),
+        (
+            TransportError(IAM_REFUSAL),
+            "signing_not_granted",
+            ("Service Account Token Creator", GOOGLE_SA, "IAM → Service accounts → the account → Permissions"),
+            None,
+        ),
+    ],
+)
+def test_a_refused_keyless_google_token_is_named_and_not_retried(one_sync, monkeypatch, refusal, code, named, missing):
+    from app.auth import group_sync
+    from app.auth.directory_sync import sweep
+    from src.repositories import directory_repo
+
+    _google_world(monkeypatch)
+    monkeypatch.setattr(
+        group_sync, "directory_credentials", lambda subject, sa, key, scope: FakeCredentials("t", refusal)
+    )
+    assert sweep.sweep_provider("google")["failed"] == 1
+    header = directory_repo().sync_header("sync:google")
+    assert (header["last_error"], header["missing_scope"]) == (code, missing)
+    assert all(part in header["last_error_detail"] for part in named)
+
+
+def test_keyless_google_is_not_configured_without_credentials_or_with_a_custom_address(one_sync, monkeypatch):
+    from app.auth import group_sync
+    from app.auth.directory_sync import sweep
+    from src.repositories import directory_repo
+
+    _google_world(monkeypatch)
+    asked = []
+
+    def no_credentials(subject, sa, key, scope):
+        asked.append(scope)
+        raise DefaultCredentialsError("Could not automatically determine credentials.")
+
+    monkeypatch.setattr(group_sync, "directory_credentials", no_credentials)
+    first = sweep.sweep_provider("google")
+    assert (first["failed"], len(asked), directory_repo().sync_header("sync:google")["last_error"]) == (
+        1,
+        1,
+        "not_configured",
+    )
+    assert "determine credentials" in first["message"]
+    _settings(
+        one_sync.tmp_path,
+        sources={"google": {"kind": "idp:google", "base_url": "https://mocks.lumen-labs.example/google"}},
+    )
+    second = sweep.sweep_provider("google")
+    assert (second["failed"], len(asked), directory_repo().sync_header("sync:google")["last_error"]) == (
+        1,
+        1,
+        "not_configured",
+    )
+    assert "service-account key" in second["message"]

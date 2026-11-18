@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import re
 import threading
 import time
+from contextvars import ContextVar
 from typing import Any
 from urllib.parse import quote
 
@@ -13,6 +15,12 @@ API_HOST = "https://admin.googleapis.com"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 USERS_PATH = "/admin/directory/v1/users"
 RATE_REASONS = frozenset({"userRateLimitExceeded", "quotaExceeded", "rateLimitExceeded", "dailyLimitExceeded"})
+HTTP_TIMEOUT = 20
+SIGNING_ROLE = "Service Account Token Creator"
+_IAM_SIGNING = re.compile(r"IAM sign(Blob|Jwt) API")
+_IAM_REFUSED = re.compile(r'PERMISSION_DENIED|"code":\s*403')
+_IAM_MESSAGE = re.compile(r'"message":\s*"((?:[^"\\]|\\.)*)"')
+_refresh_timeout: ContextVar[float | None] = ContextVar("google_refresh_timeout", default=None)
 
 
 class GoogleUnavailable(Exception):
@@ -25,6 +33,45 @@ class GoogleUnavailable(Exception):
 
 class GoogleNotFound(Exception):
     pass
+
+
+class BoundedRequest:
+    def __init__(self) -> None:
+        from google.auth.transport.requests import Request
+
+        self._request = Request()
+
+    def __call__(self, url, method="GET", body=None, headers=None, timeout=None, **kwargs):
+        limit = _refresh_timeout.get()
+        if limit is not None:
+            timeout = limit if timeout is None else min(timeout, limit)
+        if timeout is not None:
+            kwargs["timeout"] = timeout
+        return self._request(url, method=method, body=body, headers=headers, **kwargs)
+
+
+def _signing_detail(service_account: str | None, text: str) -> str:
+    account = service_account or "Agnes runs as"
+    detail = (
+        f"The service account {account} needs the {SIGNING_ROLE} role on itself to sign its own tokens. "
+        "Grant it in Google Cloud console → IAM → Service accounts → the account → Permissions."
+    )
+    said = _IAM_MESSAGE.search(text)
+    if said:
+        detail += " Google said: " + said.group(1).replace("\\'", "'").replace("\\n", " ")[:250]
+    return detail
+
+
+def keyless_failure(exc: Exception, service_account: str | None) -> GoogleUnavailable:
+    from google.auth.exceptions import RefreshError
+
+    text = " ".join(str(a) for a in exc.args)
+    if _IAM_SIGNING.search(text) and _IAM_REFUSED.search(text):
+        return GoogleUnavailable("signing_not_granted", detail=_signing_detail(service_account, text))
+    if isinstance(exc, RefreshError):
+        code = "scope_not_granted" if "unauthorized_client" in text.lower() else "token_rejected"
+        return GoogleUnavailable(code, detail=text[:500] or None)
+    return GoogleUnavailable("network", detail=text[:500] or None)
 
 
 def _reason(response: httpx.Response) -> tuple[str | None, str | None]:
@@ -75,7 +122,7 @@ class GoogleDirectoryClient:
         if self._http is None:
             from src.net.ssrf_safe_client import build_client
 
-            self._http = build_client(timeout=20, https_only=True, follow_redirects=False)
+            self._http = build_client(timeout=HTTP_TIMEOUT, https_only=True, follow_redirects=False)
             self._owns_http = True
         return self._http
 
@@ -91,25 +138,24 @@ class GoogleDirectoryClient:
         except Exception as exc:
             raise GoogleUnavailable("network") from exc
 
-    def _keyless_token(self) -> str:
+    def _keyless_token(self, timeout: float | None) -> str:
         from google.auth.exceptions import RefreshError, TransportError
-        from google.auth.transport.requests import Request
 
         with self._lock:
             if not self._credentials.valid:
+                bound = _refresh_timeout.set(timeout if timeout is not None else HTTP_TIMEOUT)
                 try:
-                    self._credentials.refresh(Request())
-                except RefreshError as exc:
-                    text = " ".join(str(a) for a in exc.args)
-                    code = "scope_not_granted" if "unauthorized_client" in text else "token_rejected"
-                    raise GoogleUnavailable(code, detail=text[:500] or None) from exc
-                except TransportError as exc:
-                    raise GoogleUnavailable("network", detail=str(exc)[:500] or None) from exc
+                    self._credentials.refresh(BoundedRequest())
+                except (RefreshError, TransportError) as exc:
+                    account = getattr(self._credentials, "service_account_email", None)
+                    raise keyless_failure(exc, account) from exc
+                finally:
+                    _refresh_timeout.reset(bound)
             return str(self._credentials.token)
 
     def _token(self, timeout: float | None = None) -> str:
         if self._key is None:
-            return self._keyless_token()
+            return self._keyless_token(timeout)
         key = self._key
         with self._lock:
             if self._access and time.time() < self._expires - 60:

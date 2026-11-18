@@ -526,6 +526,7 @@ above.
 | `bad_key` | The stored key is not usable. | Upload the key file again. |
 | `delegation_denied` | Google answered `unauthorized_client`: the delegation entry is missing, or has the wrong client ID or scope. | Add the entry with the service account's client ID and the scope above. |
 | `token_rejected` | Google did not accept the token. | Check the admin email and the server clock. |
+| `signing_not_granted` | Without a key, the service account may not sign its own tokens: Google answered `PERMISSION_DENIED` to the IAM signing call. The hint names the account. | Grant the account the Service Account Token Creator role on itself: Google Cloud console → IAM → Service accounts → the account → Permissions. |
 | `permission_missing` | The Admin SDK answered `403`. | The impersonated user needs directory read privileges; enable the Admin SDK API. |
 | `user_not_found` | No Workspace user has the tested address. | Test an address that exists. |
 | `rate_limited` / `server_error` / `network` / `bad_response` | Google could not be used right now. | Retry later; check egress to `oauth2.googleapis.com` and `admin.googleapis.com`. |

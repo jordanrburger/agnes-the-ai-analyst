@@ -108,13 +108,14 @@ def _detect_sa_email(explicit: str | None = None) -> str | None:
 
 def directory_credentials(subject: str, sa_email: str | None, key: dict | None, scope: str = SCOPE) -> Any:
     from google.auth import default, iam
-    from google.auth.transport.requests import Request
     from google.oauth2 import service_account
+
+    from app.auth.group_sources.google_client import BoundedRequest
 
     if key is not None:
         return service_account.Credentials.from_service_account_info(key, scopes=[scope], subject=subject)
     source, _ = default()
-    signer = iam.Signer(Request(), source, sa_email)
+    signer = iam.Signer(BoundedRequest(), source, sa_email)
     return service_account.Credentials(
         signer=signer,
         service_account_email=sa_email,
@@ -135,16 +136,14 @@ def build_directory_service(subject: str, sa_email: str | None, key: dict | None
     )
 
 
-def directory_access(scope: str) -> tuple[str, dict | None, Any | None]:
-    subject, sa_email, key = _directory_credentials()
-    if key is not None:
-        return subject, key, None
+def keyless_credentials(subject: str, sa_email: str, scope: str) -> Any:
     from google.auth.exceptions import DefaultCredentialsError
 
+    account = _service_account(sa_email)
     try:
-        return subject, None, directory_credentials(subject, sa_email, None, scope)
+        return directory_credentials(subject, account, None, scope)
     except DefaultCredentialsError as e:
-        raise GroupFetchUnavailable(f"no Google credentials to sign as {sa_email}: {e}") from e
+        raise GroupFetchUnavailable(f"no Google credentials to sign as {account}: {e}") from e
 
 
 def list_directory_groups(service, email: str) -> list[str]:
@@ -174,7 +173,7 @@ def _fetch_real(email: str) -> list[str]:
     return _fetch_real_outcome(email, detect_gone=False).groups
 
 
-def _directory_credentials() -> tuple[str, str | None, dict | None]:
+def directory_settings() -> tuple[str, dict | None, str]:
     try:
         import google.auth  # noqa: F401
         import googleapiclient.discovery  # noqa: F401
@@ -198,16 +197,21 @@ def _directory_credentials() -> tuple[str, str | None, dict | None]:
                 raise ValueError("the stored key is not a usable service-account key")
         except Exception as e:
             raise GroupFetchUnavailable(f"service-account key unavailable: {e}") from e
+    return subject, key, cfg.sa_email
 
-    sa_email = None
-    if key is None:
-        sa_email = _detect_sa_email(cfg.sa_email)
-        if not sa_email:
-            raise GroupFetchUnavailable(
-                "could not determine the VM service account email "
-                f"(metadata server unreachable and {SA_EMAIL_ENV} not set)"
-            )
-    return subject, sa_email, key
+
+def _service_account(configured: str) -> str:
+    sa_email = _detect_sa_email(configured)
+    if not sa_email:
+        raise GroupFetchUnavailable(
+            f"could not determine the VM service account email (metadata server unreachable and {SA_EMAIL_ENV} not set)"
+        )
+    return sa_email
+
+
+def _directory_credentials() -> tuple[str, str | None, dict | None]:
+    subject, key, configured = directory_settings()
+    return subject, None if key is not None else _service_account(configured), key
 
 
 def _fetch_real_outcome(email: str, *, detect_gone: bool) -> FetchOutcome:
