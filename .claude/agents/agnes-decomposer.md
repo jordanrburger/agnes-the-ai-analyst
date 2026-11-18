@@ -53,7 +53,8 @@ Derived from the sync-map — surfaces that must change together go in ONE task:
 5. **One operational control per rollout decision.** Plan the verified feature
    as enabled by default. When staged enablement or rapid independent shutdown
    is needed, name the shared control once and assign its registry and
-   documentation changes to one owner. Other tasks reuse it on their surfaces.
+   documentation changes to one task. Every task that reads the control
+   depends on that task and reuses it on its surface.
 
 ## Merge magnets (implementers leave these to the integrator)
 

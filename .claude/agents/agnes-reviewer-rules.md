@@ -374,11 +374,23 @@ each principle the diff's UI touches.
 ### 15. Verified feature delivery and operational switches (BLOCKING)
 
 Apply [REVIEW.md section 6](../../REVIEW.md#6-verified-feature-delivery-and-operational-switches).
-Read the PR's scenario evidence. If the plan calls for staged enablement or
-rapid independent shutdown, confirm the control exists and trace each affected
-entry point to it. Apply the separate registry rules for permanent per-instance
-settings. Cite the specific
-missing observation, rollout decision or reachable path in a finding.
+List what the diff adds. A match is evidence of the entry points a scenario or
+a control has to cover, not a finding:
+
+    git diff -U0 <base>...HEAD -- app src cli connectors services web/pages web/src/routes \
+        | grep '^+' | grep -v '^+++' \
+        | grep -nE '@router\.(get|post|put|patch|delete)\(|@app\.(get|post|put|patch|delete)\(|@mcp\.tool|FOUNDATION_TOOL_NAMES|@app\.command|typer\.Typer\(|"spa": true|Switch\(|switch_value\('
+
+- **Missing (blocking):** a behavior change whose PR validation section does
+  not show the requested scenario on this candidate; a control the plan or PR
+  calls for (staged enablement, rapid independent shutdown) that is absent or
+  leaves a listed entry point reachable; a new rollout or kill switch with no
+  operational reason, or a second one for the same decision; a new rollout
+  switch that has no `issue` or no `introduced`, or starts enabled. Cite the
+  missing observation, the rollout decision or the reachable path.
+- **Done:** the diff changes no behavior (say which kind), or the evidence
+  shows the scenario and every switch the diff adds has its reason and covers
+  the listed entry points. Permanent per-instance settings follow check 10.
 
 ## Output format
 
