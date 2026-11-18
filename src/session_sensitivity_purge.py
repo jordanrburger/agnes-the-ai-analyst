@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any
 
 from src.repository_errors import RequiresPostgresBackend
@@ -44,10 +44,19 @@ def redecide_stored() -> dict[str, int]:
         rows = repo.scored_page(PURGE_PAGE, after)
         for row in rows:
             result["checked"] += 1
-            scores = {name: float(value) for name, value in (row["scores"] or {}).items()}
+            scores = {name: float(value["score"]) for name, value in (row["categories"] or {}).items()}
             decision = decide(scores, config)
             if decision == row["decision"] and row["thresholds_version"] == config.version:
                 continue
+            categories = {
+                name: {
+                    "score": value["score"],
+                    "decision": "yes"
+                    if name in config.categories and value["score"] >= config.categories[name].threshold
+                    else "no",
+                }
+                for name, value in (row["categories"] or {}).items()
+            }
             if repo.redecide(
                 row["source"],
                 row["thread_id"],
@@ -55,6 +64,7 @@ def redecide_stored() -> dict[str, int]:
                 thresholds_version=config.version,
                 was_decision=row["decision"],
                 was_version=row["thresholds_version"],
+                categories=categories,
             ):
                 result["changed"] += int(decision != row["decision"])
                 if decision != NORMAL and row["source"] == ANALYST_SOURCE:
@@ -79,10 +89,11 @@ def purge_not_saved(hold_days: int, *, now: datetime | None = None) -> dict[str,
         repo = session_classification_repo()
     except RequiresPostgresBackend:
         return result
-    cutoff = (now or datetime.now(UTC)) - timedelta(days=hold_days)
+    now = now or datetime.now(UTC)
+    repo.schedule_erase_due(hold_days)
     after = None
     while True:
-        rows = repo.due_for_purge(cutoff, PURGE_PAGE, after)
+        rows = repo.due_for_purge(now, PURGE_PAGE, after)
         for row in rows:
             thread_id = row["thread_id"]
             if row["source"] == ANALYST_SOURCE and _purge_one(thread_id, row["user_id"], result["failed"]):

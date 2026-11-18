@@ -4,11 +4,12 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 NORMAL = "normal"
-RESTRICTED = "restricted"
-NOT_SAVED = "not_saved"
-DECISIONS = (NORMAL, RESTRICTED, NOT_SAVED)
+PENDING = "pending"
+RESTRICT = "restrict"
+ERASE = "erase"
+DECISIONS = (PENDING, NORMAL, RESTRICT, ERASE)
 
-ACTIONS = (RESTRICTED, NOT_SAVED)
+ACTIONS = (RESTRICT, ERASE)
 
 
 @dataclass(frozen=True)
@@ -30,17 +31,17 @@ DEFAULT_CATEGORIES: Mapping[str, Category] = {
             "material non-public information about the organization: unreleased financial results, forecasts or "
             "guidance, mergers and acquisitions, board or investor material"
         ),
-        action=RESTRICTED,
+        action=RESTRICT,
         threshold=0.7,
     ),
     "personal": Category(
         definition="content that has nothing to do with the user's work",
-        action=NOT_SAVED,
+        action=ERASE,
         threshold=0.8,
     ),
     "pii_high": Category(
         definition=("personal data of customers or employees beyond a name and work email, or any bulk personal data"),
-        action=RESTRICTED,
+        action=RESTRICT,
         threshold=0.7,
     ),
 }
@@ -48,10 +49,10 @@ DEFAULT_CATEGORIES: Mapping[str, Category] = {
 
 def decide(scores: Mapping[str, float], config: SensitivityConfig) -> str:
     if any(name not in scores for name in config.categories):
-        return RESTRICTED
+        return RESTRICT
     fired = {category.action for name, category in config.categories.items() if scores[name] >= category.threshold}
-    if NOT_SAVED in fired:
-        return NOT_SAVED
-    if RESTRICTED in fired:
-        return RESTRICTED
+    if ERASE in fired:
+        return ERASE
+    if RESTRICT in fired:
+        return RESTRICT
     return NORMAL

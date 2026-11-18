@@ -72190,6 +72190,15 @@
       },
       "HeldSession": {
         "properties": {
+          "categories": {
+            "additionalProperties": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "default": {},
+            "title": "Categories",
+            "type": "object"
+          },
           "classified_at": {
             "anyOf": [
               {
@@ -72253,22 +72262,6 @@
               }
             ],
             "title": "Purged At"
-          },
-          "reasons": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "default": {},
-            "title": "Reasons",
-            "type": "object"
-          },
-          "scores": {
-            "additionalProperties": {
-              "type": "number"
-            },
-            "default": {},
-            "title": "Scores",
-            "type": "object"
           },
           "source": {
             "title": "Source",
@@ -100994,8 +100987,8 @@
               {
                 "enum": [
                   "normal",
-                  "restricted",
-                  "not_saved"
+                  "restrict",
+                  "erase"
                 ],
                 "type": "string"
               },

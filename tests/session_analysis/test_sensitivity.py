@@ -1,8 +1,8 @@
 from src.session_analysis.sensitivity import (
     DEFAULT_CATEGORIES,
+    ERASE,
     NORMAL,
-    NOT_SAVED,
-    RESTRICTED,
+    RESTRICT,
     SensitivityConfig,
     decide,
 )
@@ -12,10 +12,10 @@ CONFIG = SensitivityConfig(version=1, categories=DEFAULT_CATEGORIES)
 
 def test_decision_ranks_not_saved_over_restricted_and_fails_safe():
     assert decide({"mnpi": 0.1, "personal": 0.1, "pii_high": 0.1}, CONFIG) == NORMAL
-    assert decide({"mnpi": 0.9, "personal": 0.1, "pii_high": 0.1}, CONFIG) == RESTRICTED
-    assert decide({"mnpi": 0.9, "personal": 0.9, "pii_high": 0.9}, CONFIG) == NOT_SAVED
-    assert decide({"mnpi": 0.1}, CONFIG) == RESTRICTED
-    assert decide({}, CONFIG) == RESTRICTED
+    assert decide({"mnpi": 0.9, "personal": 0.1, "pii_high": 0.1}, CONFIG) == RESTRICT
+    assert decide({"mnpi": 0.9, "personal": 0.9, "pii_high": 0.9}, CONFIG) == ERASE
+    assert decide({"mnpi": 0.1}, CONFIG) == RESTRICT
+    assert decide({}, CONFIG) == RESTRICT
 
 
 def test_a_partial_category_config_keeps_the_shipped_categories(monkeypatch):
@@ -33,7 +33,7 @@ def test_a_partial_category_config_keeps_the_shipped_categories(monkeypatch):
     config = cfg.get_session_sensitivity_config()
     assert set(config.categories) == {"mnpi", "personal", "pii_high", "legal"}
     assert config.categories["mnpi"].threshold == 0.5
-    assert config.categories["personal"].action == NOT_SAVED
+    assert config.categories["personal"].action == ERASE
 
 
 def test_purge_one_erases_only_the_owners_uploaded_files(monkeypatch):

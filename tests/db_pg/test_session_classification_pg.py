@@ -4,19 +4,27 @@ from src.repositories import session_taxonomy_pg
 from src.repositories.session_classification_pg import SessionClassificationPgRepository
 
 
-def _classify(repo, thread_id, decision, user_id="owner"):
-    repo.upsert(
-        source="analyst",
-        thread_id=thread_id,
+def _rate(repo, thread_id, decision, user_id="owner", categories=None, chunks=()):
+    repo.save_rating(
+        "analyst",
+        thread_id,
         user_id=user_id,
-        scores={},
-        reasons={},
+        provider="p",
+        status="ok",
+        error=None,
+        categories=categories or {},
+        extras={},
+        versions={},
+        checked=[],
+        checked_chars=0,
         decision=decision,
-        thresholds_version=1,
-        model=None,
-        prompt_version=None,
-        conversation_end=None,
+        last_event_at=None,
+        chunks=chunks,
     )
+
+
+def _classify(repo, thread_id, decision, user_id="owner"):
+    _rate(repo, thread_id, decision, user_id=user_id)
 
 
 def _facet(engine, thread_id, user_id="owner"):
@@ -50,7 +58,7 @@ def test_session_without_a_decision_is_held_back_only_when_scoring_is_on(pg_engi
 
 def test_held_sessions_leave_the_shared_aggregates(pg_engine_at_head, monkeypatch):
     repo = SessionClassificationPgRepository(pg_engine_at_head)
-    for thread, decision in (("clean", "normal"), ("secret", "restricted"), ("junk", "not_saved")):
+    for thread, decision in (("clean", "normal"), ("secret", "restrict"), ("junk", "erase")):
         _facet(pg_engine_at_head, thread)
         _classify(repo, thread, decision)
     _facet(pg_engine_at_head, "pending")
@@ -92,15 +100,15 @@ def test_owner_hold_on_a_session_without_a_decision_can_be_released(pg_engine_at
 
 def test_effective_decisions_follow_override_and_owner_restriction(pg_engine_at_head):
     repo = SessionClassificationPgRepository(pg_engine_at_head)
-    _classify(repo, "model", "restricted")
-    _classify(repo, "released", "restricted")
+    _classify(repo, "model", "restrict")
+    _classify(repo, "released", "restrict")
     repo.set_override("analyst", "released", "normal", "admin")
     _classify(repo, "mine", "normal")
     repo.set_owner_restricted("analyst", "mine", "owner", True)
     assert repo.effective_decisions("analyst", ["model", "released", "mine", "absent"]) == {
-        "model": "restricted",
+        "model": "restrict",
         "released": "normal",
-        "mine": "restricted",
+        "mine": "restrict",
     }
 
 
@@ -122,9 +130,9 @@ def test_purge_skips_unowned_rows_and_reaches_rows_behind_failing_ones(pg_engine
     from src import session_sensitivity_purge as purge
 
     repo = SessionClassificationPgRepository(pg_engine_at_head)
-    _classify(repo, "unowned", "not_saved", user_id=None)
+    _classify(repo, "unowned", "erase", user_id=None)
     for thread in ("a-fails", "b-fails", "c-erasable", "d-erasable"):
-        _classify(repo, thread, "not_saved", user_id="owner")
+        _classify(repo, thread, "erase", user_id="owner")
     _age_all(pg_engine_at_head)
     attempted = []
 
@@ -152,9 +160,12 @@ def test_a_not_saved_override_starts_its_own_hold_period(pg_engine_at_head):
 
     repo = SessionClassificationPgRepository(pg_engine_at_head)
     _classify(repo, "old", "normal")
+    repo.schedule_erase_due(7)
     _age_all(pg_engine_at_head)
-    repo.set_override("analyst", "old", "not_saved", "admin")
-    assert repo.due_for_purge(datetime.now(UTC) - timedelta(days=7), 10) == []
+    repo.set_override("analyst", "old", "erase", "admin")
+    assert repo.due_for_purge(datetime.now(UTC) + timedelta(days=6), 10) == []
+    repo.schedule_erase_due(7)
+    assert repo.due_for_purge(datetime.now(UTC) + timedelta(days=8), 10) != []
 
 
 def test_uploaded_files_are_found_for_the_owner_only(pg_engine_at_head):
@@ -183,23 +194,23 @@ def test_a_threshold_change_redecides_stored_scores_without_touching_erased_or_o
 
     repo = SessionClassificationPgRepository(pg_engine_at_head)
     for thread in ("borderline", "erased", "overridden", "probe"):
-        repo.upsert(
-            source="analyst",
-            thread_id=thread,
-            user_id="owner",
-            scores={} if thread == "probe" else {"mnpi": 0.6, "personal": 0.1, "pii_high": 0.1},
-            reasons={},
-            decision="normal",
-            thresholds_version=1,
-            model=None,
-            prompt_version=None,
-            conversation_end=None,
+        _rate(
+            repo,
+            thread,
+            "normal",
+            categories={}
+            if thread == "probe"
+            else {
+                "mnpi": {"score": 0.6, "decision": "no"},
+                "personal": {"score": 0.1, "decision": "no"},
+                "pii_high": {"score": 0.1, "decision": "no"},
+            },
         )
     repo.mark_purged("analyst", "erased")
     repo.set_override("analyst", "overridden", "normal", "super")
     stricter = SensitivityConfig(
         version=2,
-        categories={**DEFAULT_CATEGORIES, "mnpi": Category(DEFAULT_CATEGORIES["mnpi"].definition, "restricted", 0.5)},
+        categories={**DEFAULT_CATEGORIES, "mnpi": Category(DEFAULT_CATEGORIES["mnpi"].definition, "restrict", 0.5)},
     )
     monkeypatch.setattr(instance_config, "get_session_sensitivity_config", lambda: stricter)
     monkeypatch.setattr("src.repositories.session_classification_repo", lambda: repo)
@@ -209,10 +220,42 @@ def test_a_threshold_change_redecides_stored_scores_without_touching_erased_or_o
     result = session_sensitivity_purge.redecide_stored()
 
     rows = repo.rows_for_threads("analyst", ["borderline", "erased", "overridden", "probe"])
-    assert (rows["borderline"]["decision"], rows["borderline"]["thresholds_version"]) == ("restricted", 2)
+    assert (rows["borderline"]["decision"], rows["borderline"]["thresholds_version"]) == ("restrict", 2)
     assert rows["erased"]["decision"] == "normal"
     assert repo.effective_decisions("analyst", ["overridden"]) == {"overridden": "normal"}
     assert (rows["probe"]["decision"], rows["probe"]["thresholds_version"]) == ("normal", 1)
     assert rows["overridden"]["decision"] == "normal"
     assert withdrawn == ["borderline"]
     assert result["changed"] == 1
+
+
+def test_save_rating_keeps_history_and_replaces_chunks(pg_engine_at_head):
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    first = [{"idx": 0, "sha256": "a", "chars": 5, "details": {"k": 1}}, {"idx": 1, "sha256": "b", "chars": 6}]
+    second = [{"idx": 0, "sha256": "c", "chars": 7, "details": {"k": 2}}]
+    _rate(repo, "t1", "normal", chunks=first)
+    _rate(repo, "t1", "restrict", categories={"mnpi": {"score": 0.9, "decision": "yes"}}, chunks=second)
+    with pg_engine_at_head.connect() as conn:
+        history = conn.execute(sa.text("select decision, status from session_classification_history")).all()
+    assert [tuple(row) for row in history] == [("normal", "ok")]
+    details = repo.chunk_details("analyst", "t1")
+    assert [(row["idx"], row["sha256"]) for row in details] == [(0, "c")]
+    assert repo.get("analyst", "t1")["decision"] == "restrict"
+
+
+def test_record_error_sets_the_mark_at_the_limit(pg_engine_at_head):
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    counts = [
+        repo.record_error("analyst", "t1", user_id="owner", provider="p", error="boom", error_after=3) for _ in range(3)
+    ]
+    assert counts == [1, 2, 3]
+    row = repo.get("analyst", "t1")
+    assert (row["status"], row["decision"], row["error_mark"]) == ("error", "pending", True)
+    _rate(repo, "t1", "normal")
+    row = repo.get("analyst", "t1")
+    assert (row["attempts"], row["error_mark"], row["status"]) == (0, False, "ok")
+
+
+def test_enabled_since_is_set_once(pg_engine_at_head):
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    assert repo.enabled_since() == repo.enabled_since()

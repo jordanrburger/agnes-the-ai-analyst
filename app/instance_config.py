@@ -25,7 +25,8 @@ from src.session_analysis.agent_findings import (
 from src.session_analysis.naming import NamingPolicy
 from src.session_analysis.sensitivity import ACTIONS as SENSITIVITY_ACTIONS
 from src.session_analysis.sensitivity import DEFAULT_CATEGORIES as SENSITIVITY_DEFAULT_CATEGORIES
-from src.session_analysis.sensitivity import RESTRICTED as SENSITIVITY_RESTRICTED
+from src.session_analysis.sensitivity import ERASE as SENSITIVITY_ERASE
+from src.session_analysis.sensitivity import RESTRICT as SENSITIVITY_RESTRICT
 from src.session_analysis.sensitivity import Category, SensitivityConfig
 from src.session_analysis.taxonomy import DEFAULT_MATCH_THRESHOLD, DEFAULT_RETIRE_AFTER_COLD_REFITS, MatchPolicy
 from src.session_analysis.topic_findings import FindingThresholds
@@ -4486,6 +4487,9 @@ def get_session_analysis_config() -> dict | None:
     }
 
 
+_SENSITIVITY_LEGACY_ACTIONS = {"restricted": SENSITIVITY_RESTRICT, "not_saved": SENSITIVITY_ERASE}
+
+
 def get_session_sensitivity_config() -> SensitivityConfig | None:
     """Resolved ``session_analysis.sensitivity`` block, or ``None`` when scoring is off.
 
@@ -4510,13 +4514,13 @@ def get_session_sensitivity_config() -> SensitivityConfig | None:
                 continue
             base = SENSITIVITY_DEFAULT_CATEGORIES.get(name.strip())
             definition = entry.get("definition")
-            action = entry.get("action")
+            action = _SENSITIVITY_LEGACY_ACTIONS.get(entry.get("action"), entry.get("action"))
             threshold = _clamped_float(entry.get("threshold"), default=base.threshold if base else 0.7, lo=0.0, hi=1.0)
             categories[name.strip()] = Category(
                 definition=definition.strip()
                 if isinstance(definition, str) and definition.strip()
                 else (base.definition if base else name.strip()),
-                action=action if action in SENSITIVITY_ACTIONS else (base.action if base else SENSITIVITY_RESTRICTED),
+                action=action if action in SENSITIVITY_ACTIONS else (base.action if base else SENSITIVITY_RESTRICT),
                 threshold=threshold,
             )
     return SensitivityConfig(version=version, categories=categories)

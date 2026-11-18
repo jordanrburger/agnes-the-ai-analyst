@@ -48,7 +48,7 @@ _HEALTH_SIGNAL_KINDS = tuple(sorted(ORGANISATION_KINDS))
 
 
 _EFFECTIVE_SQL = (
-    "CASE WHEN sc.owner_restricted AND coalesce(sc.override_decision, sc.decision) = 'normal' THEN 'restricted' "
+    "CASE WHEN sc.owner_restricted AND coalesce(sc.override_decision, sc.decision) = 'normal' THEN 'restrict' "
     "ELSE coalesce(sc.override_decision, sc.decision) END"
 )
 

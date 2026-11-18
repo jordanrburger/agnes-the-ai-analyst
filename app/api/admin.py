@@ -9017,8 +9017,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                                 },
                                 "action": {
                                     "kind": "select",
-                                    "options": ["restricted", "not_saved"],
-                                    "default": "restricted",
+                                    "options": ["restrict", "erase"],
+                                    "default": "restrict",
                                     "hint": "What a score at or above the threshold does to the session.",
                                 },
                                 "threshold": {
@@ -9039,8 +9039,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                                 },
                                 "action": {
                                     "kind": "select",
-                                    "options": ["restricted", "not_saved"],
-                                    "default": "not_saved",
+                                    "options": ["restrict", "erase"],
+                                    "default": "erase",
                                     "hint": "What a score at or above the threshold does to the session.",
                                 },
                                 "threshold": {
@@ -9061,8 +9061,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                                 },
                                 "action": {
                                     "kind": "select",
-                                    "options": ["restricted", "not_saved"],
-                                    "default": "restricted",
+                                    "options": ["restrict", "erase"],
+                                    "default": "restrict",
                                     "hint": "What a score at or above the threshold does to the session.",
                                 },
                                 "threshold": {

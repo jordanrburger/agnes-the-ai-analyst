@@ -21,7 +21,7 @@ HELD_LIMIT = 100
 
 
 class OverrideBody(BaseModel):
-    decision: Literal["normal", "restricted", "not_saved"] | None = None
+    decision: Literal["normal", "restrict", "erase"] | None = None
 
 
 class HeldSession(BaseModel):
@@ -29,8 +29,7 @@ class HeldSession(BaseModel):
     thread_id: str
     user_id: str | None = None
     decision: str
-    scores: dict[str, float] = {}
-    reasons: dict[str, str] = {}
+    categories: dict[str, dict[str, Any]] = {}
     classified_at: str | None = None
     override_decision: str | None = None
     override_by: str | None = None
@@ -73,8 +72,7 @@ def sensitivity_report(
         {
             **row,
             **{key: _iso(row[key]) for key in ("classified_at", "override_at", "purged_at")},
-            "scores": row.get("scores") if reaches else {},
-            "reasons": row.get("reasons") if reaches else {},
+            "categories": row.get("categories") if reaches else {},
         }
         for row in data["held"]
     ]
@@ -104,7 +102,7 @@ def set_override(
         raise HTTPException(status_code=400, detail="only analyst sessions are classified")
     if not session_classification_repo().set_override(source, thread_id, body.decision, str(user["id"])):
         raise HTTPException(status_code=404, detail="no classification stored for this session")
-    if body.decision in ("restricted", "not_saved"):
+    if body.decision in ("restrict", "erase"):
         from src.session_purge import withdraw_held_signals
 
         withdraw_held_signals([thread_id])

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, Index, Integer, String, text
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, Identity, Index, Integer, String, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -15,12 +15,9 @@ class SessionClassification(Base):
     source: Mapped[str] = mapped_column(String, primary_key=True)
     thread_id: Mapped[str] = mapped_column(String, primary_key=True)
     user_id: Mapped[str | None] = mapped_column(String, nullable=True)
-    scores: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
-    reasons: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
     decision: Mapped[str] = mapped_column(String, nullable=False)
     thresholds_version: Mapped[int] = mapped_column(Integer, nullable=False)
     model: Mapped[str | None] = mapped_column(String, nullable=True)
-    prompt_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
     conversation_end: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     classified_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
@@ -30,12 +27,54 @@ class SessionClassification(Base):
     override_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     owner_restricted: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     purged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    provider: Mapped[str | None] = mapped_column(String, nullable=True)
+    status: Mapped[str] = mapped_column(String, nullable=False, server_default="pending")
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    error: Mapped[str | None] = mapped_column(String, nullable=True)
+    error_mark: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    categories: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    extras: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    versions: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    checked: Mapped[list] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    checked_chars: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    rated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_event_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    erase_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
-        CheckConstraint("decision in ('normal', 'restricted', 'not_saved')", name="ck_session_classification_decision"),
         CheckConstraint(
-            "override_decision is null or override_decision in ('normal', 'restricted', 'not_saved')",
+            "decision in ('pending', 'normal', 'restrict', 'erase')", name="ck_session_classification_decision"
+        ),
+        CheckConstraint(
+            "override_decision is null or override_decision in ('normal', 'restrict', 'erase')",
             name="ck_session_classification_override",
         ),
+        CheckConstraint("status in ('pending', 'ok', 'error')", name="ck_session_classification_status"),
         Index("ix_session_classification_decision", "decision"),
+    )
+
+
+class SessionClassificationHistory(Base):
+    __tablename__ = "session_classification_history"
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    source: Mapped[str] = mapped_column(String, nullable=False)
+    thread_id: Mapped[str] = mapped_column(String, nullable=False)
+    rated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    provider: Mapped[str | None] = mapped_column(String, nullable=True)
+    status: Mapped[str] = mapped_column(String, nullable=False)
+    categories: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    versions: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    decision: Mapped[str] = mapped_column(String, nullable=False)
+
+    __table_args__ = (Index("ix_session_classification_history_thread", "source", "thread_id"),)
+
+
+class SessionSensitivityState(Base):
+    __tablename__ = "session_sensitivity_state"
+
+    key: Mapped[str] = mapped_column(String, primary_key=True)
+    value: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )

@@ -36668,6 +36668,11 @@ export interface components {
             state: "refusing" | "missing_events" | "near_limit" | "ok";
         };
         HeldSession: {
+            categories: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            };
             classified_at?: string | null;
             decision: string;
             override_at?: string | null;
@@ -36675,12 +36680,6 @@ export interface components {
             override_decision?: string | null;
             owner_restricted: boolean;
             purged_at?: string | null;
-            reasons: {
-                [key: string]: string;
-            };
-            scores: {
-                [key: string]: number;
-            };
             source: string;
             thread_id: string;
             user_id?: string | null;
@@ -41033,7 +41032,7 @@ export interface components {
             truncated: boolean;
         };
         OverrideBody: {
-            decision?: ("normal" | "restricted" | "not_saved") | null;
+            decision?: ("normal" | "restrict" | "erase") | null;
         };
         OverrideResult: {
             override_decision?: string | null;

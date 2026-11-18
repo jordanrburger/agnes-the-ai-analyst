@@ -146,18 +146,22 @@ def test_signals_of_an_unscored_or_restricted_analyst_session_are_not_listed_whi
                 }
             ],
         )
-    for thread, decision in (("clean", "normal"), ("secret", "restricted")):
-        session_classification_repo().upsert(
-            source="analyst",
-            thread_id=thread,
+    for thread, decision in (("clean", "normal"), ("secret", "restrict")):
+        session_classification_repo().save_rating(
+            "analyst",
+            thread,
             user_id="u1",
-            scores={},
-            reasons={},
+            provider="p",
+            status="ok",
+            error=None,
+            categories={},
+            extras={},
+            versions={},
+            checked=[],
+            checked_chars=0,
             decision=decision,
-            thresholds_version=1,
-            model=None,
-            prompt_version=None,
-            conversation_end=None,
+            last_event_at=None,
+            chunks=[],
         )
     monkeypatch.setattr(session_taxonomy_pg, "_sensitivity_gate_active", lambda: True)
     body = client.get("/api/memory/signals", headers=_auth(token)).json()

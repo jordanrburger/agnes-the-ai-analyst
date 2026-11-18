@@ -25,7 +25,7 @@ def test_override_is_refused_to_a_non_admin(seeded_app):
     assert resp.status_code == 403
 
 
-def test_scores_and_reasons_are_blanked_for_an_admin_who_cannot_read_restricted_sessions(monkeypatch):
+def test_categories_are_blanked_for_an_admin_who_cannot_read_restricted_sessions(monkeypatch):
     from types import SimpleNamespace
 
     from app.api import admin_session_sensitivity as route
@@ -35,9 +35,8 @@ def test_scores_and_reasons_are_blanked_for_an_admin_who_cannot_read_restricted_
         "source": "analyst",
         "thread_id": "t1",
         "user_id": "u1",
-        "decision": "restricted",
-        "scores": {"mnpi": 0.93},
-        "reasons": {"mnpi": "Forecast figures"},
+        "decision": "restrict",
+        "categories": {"mnpi": {"score": 0.93, "decision": "yes"}},
         "classified_at": None,
         "override_at": None,
         "purged_at": None,
@@ -52,5 +51,4 @@ def test_scores_and_reasons_are_blanked_for_an_admin_who_cannot_read_restricted_
     for reaches in (False, True):
         monkeypatch.setattr(route, "actor_reaches_restricted", lambda actor, conn=None, reaches=reaches: reaches)
         held = route.sensitivity_report(days=30, user={"id": "a"}).held[0]
-        assert bool(held.scores) is reaches
-        assert bool(held.reasons) is reaches
+        assert bool(held.categories) is reaches

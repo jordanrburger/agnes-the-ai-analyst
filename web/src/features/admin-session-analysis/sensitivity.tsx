@@ -22,8 +22,9 @@ import type { PageContext } from './sections'
 
 const DECISION_LABELS: Record<string, string> = {
   normal: 'Normal',
-  restricted: 'Restricted',
-  not_saved: 'Not saved',
+  restrict: 'Restricted',
+  erase: 'Not saved',
+  pending: 'Not rated yet',
 }
 
 type ChoiceValue = SensitivityDecision | 'score'
@@ -35,12 +36,12 @@ const OVERRIDE_CHOICES: { value: ChoiceValue; title: string; description: string
     description: 'Everyone who can open sessions sees it again.',
   },
   {
-    value: 'restricted',
+    value: 'restrict',
     title: 'Restrict',
     description: 'Only the owner and a super admin can read it.',
   },
   {
-    value: 'not_saved',
+    value: 'erase',
     title: 'Do not save',
     description: 'It is erased after the hold period. This cannot be undone once it runs.',
   },
@@ -55,7 +56,7 @@ function availableChoices(row: HeldSession) {
   return OVERRIDE_CHOICES.filter(({ value }) => {
     if (value === 'score') return row.override_decision != null
     if (value === 'normal' && row.owner_restricted) return false
-    if (value === 'not_saved' && !row.user_id) return false
+    if (value === 'erase' && !row.user_id) return false
     return value !== effectiveDecision(row)
   })
 }
@@ -64,12 +65,12 @@ export function sensitivityTiles(report: SensitivityReport): KpiTile[] {
   return [
     {
       label: 'Restricted',
-      value: fmtN(report.counts.restricted ?? 0),
+      value: fmtN(report.counts.restrict ?? 0),
       footnote: 'Visible only to the owner and a super admin',
     },
     {
       label: 'Not saved',
-      value: fmtN(report.counts.not_saved ?? 0),
+      value: fmtN(report.counts.erase ?? 0),
       footnote: `${fmtN(report.purged)} already erased`,
     },
     {
@@ -87,18 +88,15 @@ export function sensitivityTiles(report: SensitivityReport): KpiTile[] {
 
 export function effectiveDecision(row: HeldSession): string {
   const decided = row.override_decision ?? row.decision
-  return row.owner_restricted && decided === 'normal' ? 'restricted' : decided
+  return row.owner_restricted && decided === 'normal' ? 'restrict' : decided
 }
 
 function scoreSummary(row: HeldSession): string {
-  const entries = Object.entries(row.scores ?? {})
+  const entries = Object.entries(row.categories ?? {})
   if (entries.length === 0) return '—'
-  return entries.map(([name, score]) => `${name} ${formatNumber(score, { digits: 2 })}`).join(' · ')
-}
-
-function reasonSummary(row: HeldSession): string {
-  const entries = Object.entries(row.reasons ?? {}).filter(([, reason]) => reason)
-  return entries.map(([name, reason]) => `${name}: ${reason}`).join(' · ') || '—'
+  return entries
+    .map(([name, rating]) => `${name} ${formatNumber(Number(rating.score), { digits: 2 })}`)
+    .join(' · ')
 }
 
 interface Pending {
@@ -140,7 +138,6 @@ function heldColumns(
       ),
     },
     { id: 'scores', header: 'Scores', cell: scoreSummary },
-    { id: 'reasons', header: 'Why', cell: reasonSummary },
     {
       id: 'classified',
       header: 'Classified',
@@ -200,7 +197,7 @@ function HeldTable({ client, report }: { client: SessionAnalysisApi; report: Sen
         confirmLabel="Save decision"
         busyLabel="Saving…"
         busy={override.isPending}
-        tone={pending?.choice === 'not_saved' ? 'danger' : 'primary'}
+        tone={pending?.choice === 'erase' ? 'danger' : 'primary'}
         onCancel={() => setPending(null)}
         onConfirm={() => pending && override.mutate(pending)}
       >
