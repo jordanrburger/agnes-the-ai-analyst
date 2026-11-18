@@ -4985,7 +4985,8 @@ Each artifact has an `open_as` setting (`agnes artifact settings <id>
 `artifact_settings` tool): `viewer` (the default) opens in the in-app viewer for
 members, `full_page` forwards them to the standalone viewer
 (`/artifacts/<id>?standalone=1`) so the artifact gets the whole window. Other
-query parameters on the link are kept.
+query parameters on the link are kept. Saving it needs the `artifact_viewer` switch on; while it is off the
+setting is refused with 409 `artifact_viewer_disabled`.
 
 ## Presenting
 
