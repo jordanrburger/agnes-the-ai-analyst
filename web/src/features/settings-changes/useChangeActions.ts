@@ -14,9 +14,11 @@ const DONE: Record<Action, string> = {
   decline: 'Change declined. Nothing was changed.',
 }
 
+const DELETE_ACTION_LABEL = 'Delete the agent'
+
 const deletesAgent = (row: SettingsChange) =>
   row.status === 'applied' &&
-  row.changes.some((change) => change.field === 'lifecycle' && change.after === 'delete')
+  row.changes.some((change) => change.field === 'lifecycle' && change.after === DELETE_ACTION_LABEL)
 
 const refreshAgent = (queryClient: QueryClient, agentId: string) => {
   void queryClient.invalidateQueries({ queryKey: ['agents-index'] })

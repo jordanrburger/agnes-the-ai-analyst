@@ -1418,6 +1418,7 @@ function AgentsRoute() {
         onAgentDeleted={(agentId) => {
           deletedIds.current.add(agentId)
           void queryClient.invalidateQueries({ queryKey: QUERY_KEY })
+          toast(`Deleted “${openAgent.name}”.`, 'success')
         }}
         context={{
           agent: openAgent,
