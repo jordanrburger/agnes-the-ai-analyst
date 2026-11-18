@@ -1164,6 +1164,7 @@ def project_document(
             }
             if not _metric_row_unchanged(stored_metrics.get(metric_id), metric_row):
                 metric_repo().create(**metric_row)
+                stored_metrics[metric_id] = {**_METRIC_CREATE_DEFAULTS, **metric_row}
             name_index.setdefault(metric_name, {})[metric_id] = (source, source_ref or "")
             written_metric_ids.add(metric_id)
             report.metrics_written += 1
@@ -1218,6 +1219,14 @@ def project_document(
                     # the SAME writer kind) does not answer.
                     source_ref=source_ref,
                 )
+                stored_columns[table_id][column_name] = {
+                    "column_name": column_name,
+                    "basetype": column.get("datatype"),
+                    "description": column.get("description"),
+                    "confidence": "manual",
+                    "source": column_source,
+                    "source_ref": source_ref,
+                }
                 field_names.add(column_name)
                 report.columns_written += 1
 
@@ -1325,8 +1334,11 @@ def prune_model(document_json: dict, *, source: str, source_ref: str | None) -> 
     # rows beat deleting a sibling's live ones. Metric/glossary prunes are
     # unaffected either way — their rows carry the model-id prefix.
     dataset_links = load_dataset_links()
+    snapshot = RegistrySnapshot()
     stored_model_candidates = _stored_model_candidates(source, source_ref)
-    sibling_claims = _sibling_column_claims(source, source_ref, {_model_key(m) for m in models}, dataset_links)
+    sibling_claims = _sibling_column_claims(
+        source, source_ref, {_model_key(m) for m in models}, dataset_links, snapshot
+    )
     if sibling_claims is None:
         logger.warning(
             "Semantic projection (%s/%s): skipping the column prune on model delete — sibling claims "
@@ -1341,7 +1353,7 @@ def prune_model(document_json: dict, *, source: str, source_ref: str | None) -> 
 
         stored_model_id = _stored_model_id(stored_model_candidates, model)
         written_by_table = {
-            _column_table_id(dataset, source, stored_model_id, dataset_links): set()
+            _column_table_id(dataset, source, stored_model_id, dataset_links, snapshot): set()
             for dataset in model.get("datasets") or []
             if isinstance(dataset, dict)
         }
