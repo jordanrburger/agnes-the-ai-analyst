@@ -6,7 +6,6 @@ from unittest.mock import patch, MagicMock
 
 from tests._cli import CliRunner
 from cli.main import app
-from src.user_list import USER_LIST_MAX
 
 runner = CliRunner()
 
@@ -48,22 +47,29 @@ class TestListUsers:
         data = json.loads(result.output)
         assert data[0]["email"] == "alice@x.com"
 
-    def test_list_users_requests_the_server_maximum_and_ends_with_the_count(self):
-        users = [{"email": f"u{i}@x.com", "id": f"id{i:06d}"} for i in range(3)]
-        with patch("cli.commands.admin.api_get", return_value=_resp(200, users)) as get:
-            result = runner.invoke(app, ["admin", "list-users"])
-        assert result.exit_code == 0
-        assert get.call_args.kwargs["params"] == {"limit": USER_LIST_MAX}
-        assert result.stdout.rstrip().splitlines()[-1] == "3 users"
-        assert result.stderr == ""
+    def test_list_users_lists_more_than_the_server_default_of_1000(self, seeded_app, monkeypatch):
+        from src.db import get_system_db
 
-    def test_list_users_warns_on_stderr_when_the_server_maximum_is_reached(self, monkeypatch):
-        monkeypatch.setattr("cli.commands.admin.USER_LIST_MAX", 2)
-        users = [{"email": f"u{i}@x.com", "id": f"id{i:06d}"} for i in range(2)]
-        with patch("cli.commands.admin.api_get", return_value=_resp(200, users)):
-            result = runner.invoke(app, ["admin", "list-users", "--json"])
-        assert result.exit_code == 0
-        assert result.stderr.startswith("Warning:")
+        conn = get_system_db()
+        conn.execute(
+            "INSERT INTO users (id, email, name, created_at, updated_at) "
+            "SELECT 'bulk' || i, 'bulk' || i || '@x.com', 'Bulk', now(), now() FROM range(1001) t(i)"
+        )
+        conn.close()
+        client = seeded_app["client"]
+        client.headers["Authorization"] = f"Bearer {seeded_app['admin_token']}"
+
+        class _InProcess:
+            def __enter__(self):
+                return client
+
+            def __exit__(self, *exc):
+                return None
+
+        monkeypatch.setattr("cli.client.get_client", lambda timeout=30.0: _InProcess())
+        result = runner.invoke(app, ["admin", "list-users", "--json"])
+        assert result.exit_code == 0, result.output
+        assert {f"bulk{i}" for i in range(1001)} <= {u["id"] for u in json.loads(result.stdout)}
 
     def test_list_users_api_error(self):
         with patch("cli.commands.admin.api_get", return_value=_resp(500, {"detail": "Server error"}, "Server error")):
