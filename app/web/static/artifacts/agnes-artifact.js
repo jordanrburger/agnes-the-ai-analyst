@@ -1023,7 +1023,7 @@
       if (isRadio(el)) {
         var group = radioGroup(el);
         for (var j = 0; j < group.length; j++) {
-          if (group[j].checked) { return String(group[j].value); }
+          if (group[j].checked) { return "=" + String(group[j].value); }
         }
         return "";
       }
@@ -1051,7 +1051,7 @@
     } else if (isRadio(el)) {
       var group = radioGroup(el);
       for (var j = 0; j < group.length; j++) {
-        group[j].checked = value !== "" && String(group[j].value) === value;
+        group[j].checked = "=" + String(group[j].value) === value;
         if (group[j].checked) { target = group[j]; }
       }
     } else if (isFormControl(el)) {
@@ -1078,7 +1078,7 @@
     }
     if (el.tagName === "SELECT") { return value === "" || hasOption(el, value); }
     if (isRadio(el) && el.getAttribute("name")) {
-      return value === "" || radioGroup(el).some(function (radio) { return String(radio.value) === value; });
+      return value === "" || radioGroup(el).some(function (radio) { return "=" + String(radio.value) === value; });
     }
     return true;
   }
@@ -1156,9 +1156,8 @@
 
   function draftCapture(event) {
     if (drafts.restoring) { return; }
-    var path = typeof event.composedPath === "function" ? event.composedPath() : null;
-    var el = draftControl(path && path.length ? path[0] : event.target);
-    if (!el) { return; }
+    var el = draftControl(event.target);
+    if (!el || (typeof el.getRootNode === "function" && el.getRootNode() !== document)) { return; }
     var key = draftKey(el);
     drafts.touched[key] = true;
     draftSend(key, draftRead(el));

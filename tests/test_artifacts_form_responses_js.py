@@ -327,7 +327,7 @@ const scenarios = {
     f.q0.value = 'mine'; user(f.q0);
     const before = posted.length;
     fromParent({type: 'draft-restore', nonce: N1, fields: {
-      'f:n:q#0': 'old', 'f:n:q#1': 'kept', 'f:n:color': 'red', 'f:n:tags#0': '["y"]', 'f:n:agree#0': 'true',
+      'f:n:q#0': 'old', 'f:n:q#1': 'kept', 'f:n:color': '=red', 'f:n:tags#0': '["y"]', 'f:n:agree#0': 'true',
       'f:p:body:0/div:0': '<img src=x onerror=alert(1)>', 'c:score': '7', 'f:i:notes': 'note',
     }});
     fromParent({type: 'draft-restore', nonce: N1, fields: {'f:n:q#1': 'second', 'c:score': '8'}});
@@ -415,6 +415,25 @@ const scenarios = {
     runZero();
     return {inputs, changes, value: notes.value};
   },
+  async an_empty_valued_radio_is_not_no_selection() {
+    const none = add('input', {type: 'radio', value: ''}, {name: 'size'});
+    add('input', {type: 'radio', value: 'big'}, {name: 'size'});
+    const quiet = add('input', {type: 'radio', value: ''}, {name: 'tone'});
+    const loud = add('input', {type: 'radio', value: 'loud', checked: true}, {name: 'tone'});
+    fromParent({type: 'guest-config', nonce: N1});
+    none.checked = true; user(none, 'change');
+    fromParent({type: 'draft-restore', nonce: N1, fields: {'f:n:tone': '='}});
+    return {stored: sets(N1)['f:n:size'], quiet: quiet.checked, loud: loud.checked};
+  },
+  async fields_inside_a_shadow_root_are_not_captured() {
+    const shadowRoot = {};
+    const inner = add('input', {type: 'text', getRootNode: () => shadowRoot}, {name: 'inside'});
+    const outer = add('input', {type: 'text', getRootNode: () => document}, {name: 'outside'});
+    fromParent({type: 'guest-config', nonce: N1});
+    inner.value = 'x'; user(inner);
+    outer.value = 'y'; user(outer);
+    return sets(N1);
+  },
   async a_select_whose_options_arrive_later_is_restored() {
     const city = add('select', {options: []}, {name: 'city'});
     fromParent({type: 'guest-config', nonce: N1});
@@ -476,7 +495,8 @@ const frameWindow = {postMessage: message => toFrame.push(JSON.parse(JSON.string
 const stranger = {};
 const frameListeners = {};
 const frame = {contentWindow: frameWindow, addEventListener: (t, fn) => { frameListeners[t] = fn; }, getAttribute: () => '/p/s1/guest/frame', setAttribute: () => {}};
-const status = {textContent: ''};
+const status = {textContent: '', attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }};
+const view = () => ({state: status.attrs['data-state'] || '', visible: status.textContent !== ''});
 const root = {getAttribute: k => rootAttrs[k] ?? null, querySelector: () => null, querySelectorAll: () => [], classList: {contains: () => false},
   addEventListener: (t, fn) => { (rootListeners[t] = rootListeners[t] || []).push(fn); }};
 const document = {
@@ -531,18 +551,17 @@ const scenarios = {
     fromFrame({type: 'guest-ready'});
     const n = nonce();
     hello(n);
-    const empty = status.textContent;
+    const empty = view();
     fromFrame({type: 'draft-set', nonce: n, key: 'k0', value: 'v'});
-    const pending = status.textContent;
+    const pending = view();
     runTimers();
-    const kept = status.textContent;
-    const keptClass = status.className;
+    const kept = view();
     for (let i = 1; i < 201; i++) { fromFrame({type: 'draft-set', nonce: n, key: 'k' + i, value: 'v'}); }
     fromFrame({type: 'draft-set', nonce: n, key: 'k0', value: 'x'.repeat(32769)});
     fromFrame({type: 'draft-set', nonce: n, key: 'k'.repeat(300), value: 'v'});
     runTimers();
     const fields = saved().fields;
-    return {empty, pending, kept, keptClass, shown: status.textContent, warnClass: status.className, count: Object.keys(fields).length, k0: fields.k0.v, has200: 'k200' in fields,
+    return {empty, pending, kept, shown: view(), count: Object.keys(fields).length, k0: fields.k0.v, has200: 'k200' in fields,
       states: toFrame.filter(m => m.type === 'draft-state').map(m => m.state)};
   },
   async bytes_quota_and_a_refused_key_reach_the_status() {
@@ -661,11 +680,61 @@ const scenarios = {
     hello(n);
     broken = true;
     fromFrame({type: 'draft-set', nonce: n, key: 'f:i:notes', value: 'typed'});
-    const before = status.textContent;
+    const before = view();
     confirmAnswer = false;
     fromFrame({type: 'guest-open', path: '/p/s1/v/1'});
     broken = false;
-    return {before, prompt: prompts.slice(-1)[0], shown: status.textContent, warnClass: status.className, stayed: assigned.length};
+    return {before, unkeptPrompt: prompts.slice(-1)[0] === D.PROMPTS.unkept, shown: view(), stayed: assigned.length};
+  },
+  async an_oversized_first_answer_still_counts_as_unsent() {
+    fromFrame({type: 'guest-ready'});
+    const n = nonce();
+    hello(n);
+    fromFrame({type: 'draft-set', nonce: n, key: 'f:i:notes', value: 'x'.repeat(32769)});
+    const guarded = warned();
+    confirmAnswer = false;
+    fromFrame({type: 'guest-open', path: '/p/s1/v/1'});
+    return {guarded, unkeptPrompt: prompts.slice(-1)[0] === D.PROMPTS.unkept, stayed: assigned.length, state: view().state};
+  },
+  async sign_out_asks_when_another_page_of_this_reader_has_unsent_answers() {
+    const older = 'agnes.draft.v1:s1:1::g:me';
+    store.set(older, JSON.stringify({fields: {q: {v: 'old', rev: 1, at: 1, deleted: false}}, opened: {}, acked: {}}));
+    fromFrame({type: 'guest-ready'});
+    hello(nonce());
+    const form = {hasAttribute: a => a === 'data-guest-signout', getAttribute: () => 'g:me'};
+    let prevented = false;
+    confirmAnswer = false;
+    rootListeners.submit.forEach(fn => fn({target: form, preventDefault: () => { prevented = true; }}));
+    const asked = prompts.slice(-1)[0] === D.PROMPTS.signOut;
+    const keptOlder = store.has(older);
+    const reviewProceeds = D.confirmSignOut('g:me', null);
+    const quietOther = D.confirmSignOut('g:other', null);
+    confirmAnswer = true;
+    let preventedAgain = false;
+    rootListeners.submit.forEach(fn => fn({target: form, preventDefault: () => { preventedAgain = true; }}));
+    return {prevented, asked, keptOlder, reviewProceeds, quietOther, preventedAgain, wiped: !store.has(older)};
+  },
+  async a_load_the_chrome_did_not_start_gets_no_nonce() {
+    fromFrame({type: 'guest-ready'});
+    frameListeners.load();
+    const n = nonce();
+    hello(n);
+    fromFrame({type: 'draft-set', nonce: n, key: 'f:i:notes', value: 'mine'});
+    runTimers();
+    const restores = () => toFrame.filter(m => m.type === 'draft-restore').length;
+    const before = restores();
+    const lastConfig = () => toFrame.filter(m => m.type === 'guest-config').slice(-1)[0];
+    fromFrame({type: 'guest-ready'});
+    const afterReady = lastConfig();
+    frameListeners.load();
+    const afterLoad = lastConfig();
+    hello(n);
+    hello('');
+    fromFrame({type: 'draft-set', nonce: n, key: 'f:i:notes', value: 'forged'});
+    fromFrame({type: 'draft-set', nonce: '', key: 'f:i:notes', value: 'forged'});
+    runTimers();
+    return {readyNonce: 'nonce' in afterReady, loadNonce: 'nonce' in afterLoad, restored: restores() - before,
+      stored: saved().fields['f:i:notes'].v};
   },
   async the_leave_prompt_does_not_claim_unkept_answers_stay() {
     fromFrame({type: 'guest-ready'});
@@ -674,11 +743,11 @@ const scenarios = {
     broken = true;
     fromFrame({type: 'draft-set', nonce: n, key: 'f:i:notes', value: 'typed'});
     runTimers();
-    const shown = status.textContent;
+    const shown = view();
     confirmAnswer = false;
     fromFrame({type: 'guest-open', path: '/p/s1/v/1'});
     broken = false;
-    return {shown, prompt: prompts.slice(-1)[0], stayed: assigned.length};
+    return {shown, unkeptPrompt: prompts.slice(-1)[0] === D.PROMPTS.unkept, stayed: assigned.length};
   },
   async a_stale_tab_stops_after_sign_out_elsewhere() {
     const key = 'agnes.draft.v1:s1:4::g:me';
@@ -693,7 +762,7 @@ const scenarios = {
     listening.flush();
     missed.flush();
     const other = D.store('agnes.draft.v1:s1:2::g:other', 'g:other');
-    return {gone: listening.gone(), refused, missedGone: missed.gone(), chromeGone: status.textContent,
+    return {gone: listening.gone(), refused, missedGone: missed.gone(), chromeGone: !view().visible,
       keys: Array.from(store.keys()).sort(), otherAlive: !other.gone()};
   },
   async leaving_warns_only_while_text_is_unsent_and_sign_out_wipes_this_reader() {
@@ -704,9 +773,10 @@ const scenarios = {
     fromFrame({type: 'draft-set', nonce: n, key: 'f:i:notes', value: 'typed'});
     const typing = warned();
     runTimers();
-    const shown = status.textContent;
+    const shown = view();
     confirmAnswer = false;
     fromFrame({type: 'guest-open', path: '/p/s1/v/1'});
+    const keptPrompt = prompts.slice(-1)[0] === D.PROMPTS.kept;
     const stayed = assigned.length;
     fromFrame({type: 'respond-opened', nonce: n});
     const unnamed = warned();
@@ -719,7 +789,7 @@ const scenarios = {
     confirmAnswer = true;
     rootListeners.submit.forEach(fn => fn({target: form, preventDefault: () => { prevented = true; }}));
     runTimers();
-    return {idle, typing, shown, stayed, unnamed, handed, prevented, keys: Array.from(store.keys())};
+    return {idle, typing, shown, keptPrompt, stayed, unnamed, handed, prevented, keys: Array.from(store.keys())};
   },
 };
 scenarios[SCENARIO]().then(r => console.log(JSON.stringify(r)), e => { console.error(e); process.exit(1); });
@@ -753,7 +823,7 @@ def test_drafts_serialize_each_kind_of_field_and_skip_secret_ones():
         "f:n:q#1": "b",
         "f:i:notes": "line",
         "f:n:agree#0": "true",
-        "f:n:color": "blue",
+        "f:n:color": "=blue",
         "f:n:tags#0": '["x","z"]',
         "f:p:body:0/div:0": "<b>hi</b>",
         "f:a:email": "me@example.org",
@@ -794,7 +864,7 @@ def test_the_document_counts_value_limits_in_utf8_bytes():
 
 
 def test_radio_groups_are_one_field_per_form_and_name():
-    assert _draft_helper("radios_group_per_form") == {"f:n:pick@0": "y", "f:n:pick@1": "x"}
+    assert _draft_helper("radios_group_per_form") == {"f:n:pick@0": "=y", "f:n:pick@1": "=x"}
 
 
 def test_a_restored_field_the_document_re_renders_is_filled_in_its_new_element():
@@ -811,6 +881,14 @@ def test_a_restore_the_author_transforms_fires_its_events_once():
         "changes": 1,
         "value": "HI (checked)",
     }
+
+
+def test_a_selected_empty_valued_radio_is_kept_apart_from_no_selection():
+    assert _draft_helper("an_empty_valued_radio_is_not_no_selection") == {"stored": "=", "quiet": True, "loud": False}
+
+
+def test_fields_inside_a_shadow_root_are_neither_captured_nor_restored():
+    assert _draft_helper("fields_inside_a_shadow_root_are_not_captured") == {"f:n:outside#0": "y"}
 
 
 def test_a_select_whose_options_arrive_later_is_restored_once_they_do():
@@ -836,12 +914,10 @@ def test_the_chrome_binds_a_load_only_to_its_own_document_and_current_nonce():
 
 def test_the_chrome_keeps_the_field_count_value_and_key_limits_and_says_so():
     result = _chrome("limits_are_kept_by_the_chrome_and_shown")
-    assert result["empty"] == ""
-    assert result["pending"] == ""
-    assert result["kept"] == "Answers kept on this device"
-    assert result["keptClass"] == "gr-draft"
-    assert result["shown"] == "Answers not kept on this device: too much text"
-    assert result["warnClass"] == "gr-draft gr-draft--warn"
+    assert result["empty"] == {"state": "", "visible": False}
+    assert result["pending"] == {"state": "", "visible": False}
+    assert result["kept"] == {"state": "kept", "visible": True}
+    assert result["shown"] == {"state": "full", "visible": True}
     assert result["count"] == 200
     assert result["k0"] == "v"
     assert result["has200"] is False
@@ -891,19 +967,40 @@ def test_equal_revisions_and_times_converge_on_one_value_in_every_tab():
 
 def test_leaving_right_after_typing_flushes_first_and_never_promises_unkept_answers():
     result = _chrome("leaving_right_after_typing_into_refused_storage_warns_honestly")
-    assert result["before"] == ""
-    assert "could not keep all of them" in result["prompt"]
-    assert "stay on this device" not in result["prompt"]
-    assert result["shown"] == "Answers not kept on this device: this browser does not allow it"
-    assert result["warnClass"] == "gr-draft gr-draft--warn"
+    assert result["before"] == {"state": "", "visible": False}
+    assert result["unkeptPrompt"] is True
+    assert result["shown"] == {"state": "blocked", "visible": True}
     assert result["stayed"] == 0
+
+
+def test_an_answer_refused_on_its_first_paste_still_guards_leaving():
+    result = _chrome("an_oversized_first_answer_still_counts_as_unsent")
+    assert result == {"guarded": 1, "unkeptPrompt": True, "stayed": 0, "state": "full"}
+
+
+def test_sign_out_asks_first_when_any_stored_page_of_the_reader_is_unsent():
+    result = _chrome("sign_out_asks_when_another_page_of_this_reader_has_unsent_answers")
+    assert result["prevented"] is True
+    assert result["asked"] is True
+    assert result["keptOlder"] is True
+    assert result["reviewProceeds"] is False
+    assert result["quietOther"] is True
+    assert result["preventedAgain"] is False
+    assert result["wiped"] is True
+
+
+def test_a_frame_load_the_chrome_did_not_start_gets_no_nonce_and_no_answers():
+    result = _chrome("a_load_the_chrome_did_not_start_gets_no_nonce")
+    assert result["readyNonce"] is False
+    assert result["loadNonce"] is False
+    assert result["restored"] == 0
+    assert result["stored"] == "mine"
 
 
 def test_the_leave_prompt_does_not_claim_answers_stay_when_they_were_not_kept():
     result = _chrome("the_leave_prompt_does_not_claim_unkept_answers_stay")
-    assert result["shown"] == "Answers not kept on this device: this browser does not allow it"
-    assert "could not keep all of them" in result["prompt"]
-    assert "stay on this device" not in result["prompt"]
+    assert result["shown"] == {"state": "blocked", "visible": True}
+    assert result["unkeptPrompt"] is True
     assert result["stayed"] == 0
 
 
@@ -912,7 +1009,7 @@ def test_a_stale_tab_drops_its_answers_after_a_sign_out_in_another_tab():
     assert result["gone"] is True
     assert result["refused"] == "refused"
     assert result["missedGone"] is True
-    assert result["chromeGone"] == ""
+    assert result["chromeGone"] is True
     assert result["keys"] == ["agnes.draft.signout.v1:g:me", "agnes.draft.v1:s1:2::g:other"]
     assert result["otherAlive"] is True
 
@@ -921,7 +1018,8 @@ def test_the_leave_warning_follows_unsent_text_and_sign_out_wipes_only_this_read
     result = _chrome("leaving_warns_only_while_text_is_unsent_and_sign_out_wipes_this_reader")
     assert result["idle"] == 0
     assert result["typing"] == 1
-    assert result["shown"] == "Answers kept on this device"
+    assert result["shown"] == {"state": "kept", "visible": True}
+    assert result["keptPrompt"] is True
     assert result["stayed"] == 0
     assert result["unnamed"] == 1
     assert result["handed"] == 0

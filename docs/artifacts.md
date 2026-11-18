@@ -4077,7 +4077,10 @@ form is kept in the chrome's own `localStorage`, never in the sandboxed
 document, and restored after a reload. It needs the guest switches on,
 `form_responses` on and a reader who may answer (a guest Commenter, or a
 member with commenting rights in that chrome); otherwise the chrome carries
-no `data-draft-reader`, loads no `guest-drafts.js` and stores nothing.
+no draft version or page and stores nothing. A signed-in guest's
+**Sign out** form still carries `data-draft-reader` and loads
+`guest-drafts.js` whatever these settings are, so signing out always clears
+what an earlier visit kept.
 Anonymous readers keep nothing. The store is `guest-drafts.js`
 (`window.AgnesDrafts`), shared by the chrome and the review page.
 
@@ -4085,28 +4088,33 @@ Anonymous readers keep nothing. The store is `guest-drafts.js`
   and `change` in the capture phase on `input`, `textarea`, `select` and
   contenteditable elements, also ones added later. It skips `password`,
   `file`, `hidden` and button types and anything with `data-agnes-no-draft`
-  on itself or an ancestor. The field key is `data-agnes-field`, else `name`
+  on itself or an ancestor, and fields inside a shadow root (open or
+  closed), which are not kept. The field key is `data-agnes-field`, else `name`
   with `#<index>` among the same-name controls that are not radios (a radio
   group is one key per form and name, as browsers group them), else `id`,
   else the element's structural path. Values are strings: text as typed, a
-  checkbox `"true"`/`"false"`, a radio group the checked value, a
+  checkbox `"true"`/`"false"`, a radio group `=` followed by the checked
+  value (`""` when none is checked, so an empty-valued option stays
+  distinct), a
   multi-select a JSON array of values, contenteditable its `textContent`,
   restored as text and never as HTML.
 - *Restore.* Once per document load, into fields the reader has not touched
-  since the load. A select, radio group or checkbox counts as restored
-  only once it holds the wanted value, so options added later are waited
-  for. The helper sets the value and dispatches `input` and
+  since the load. The helper sets the value and dispatches `input` and
   `change` (contenteditable too) so the document's own code sees it, and
-  does not send the restored value back as an edit. A value counts as
-  restored only once it was written into a connected element: for five
-  seconds after the restore the helper retries on DOM changes, so a field
-  the document re-renders after another restored field (a city list after
-  the country) is filled too, at most five times per field.
+  does not send the restored value back as an edit. Once a value was
+  written into a connected element the field is done, even if the
+  document's handler then changes it. For five seconds after the restore
+  the helper retries on DOM changes a select or radio group that lacks the
+  wanted option yet, and a field the document re-renders into a new element
+  (a city list after the country), at most five times per field.
   `Agnes.draft.set(key, value)` (a string, or `null` to clear) and
   `Agnes.draft.get(key)` keep the document's own state with the answers;
   `agnes:draft` fires on `document` once the restore has been applied.
-- *Protocol.* The chrome makes a random load nonce for every frame load and
-  sends it in `guest-config`; the document sends `draft-hello` (with the
+- *Protocol.* The chrome makes a random load nonce only for the frame load
+  it started (the first document in the frame) and sends it in
+  `guest-config`; a later load the chrome did not start, because the frame
+  navigated by itself, gets a `guest-config` without a nonce and no
+  answers; the document sends `draft-hello` (with the
   share id, version and page from its own script tag), `draft-set`,
   `draft-clear`, `draft-skip` and `respond-opened`, the chrome answers
   `draft-restore` and `draft-state`, each with the nonce. The chrome accepts
@@ -4131,11 +4139,14 @@ Anonymous readers keep nothing. The store is `guest-drafts.js`
   instead of "Answers kept on this device", in the warning colour and on
   its own row on a phone, and `draft-state` tells the document. "Answers
   kept" appears only after a write succeeded; equal revisions and times
-  resolve the same way in every tab (a tombstone, then the greater value). An explicit guest **Sign out**, from the chrome or the review
-  page, removes every key of that reader on the device and writes a
+  resolve the same way in every tab (a tombstone, then the greater value).
+  An explicit guest **Sign out**, from the chrome or the review page, asks
+  first when any stored record of that reader (any artifact, version or
+  page) holds unsent answers, then removes every key of that reader on the device and writes a
   sign-out marker (`agnes.draft.signout.v1:{reader}`); any other open tab of
   that reader drops its answers and stops writing when it sees the marker.
-- *Leaving.* While a field changed after it was last sent, the chrome holds
+- *Leaving.* While a field changed after it was last sent, or an answer
+  could not be kept at all, the chrome holds
   a `beforeunload` warning, and its own navigation (a document link to
   another version or page) asks first. A form sent through its submit button
   (the bridged `submit`) marks that form's fields as sent when `respond()`

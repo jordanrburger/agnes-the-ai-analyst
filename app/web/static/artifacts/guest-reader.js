@@ -78,6 +78,7 @@
     if (draftStatus && draftStatus.textContent !== text) {
       draftStatus.textContent = text;
       draftStatus.className = "gr-draft" + (text && state !== "kept" ? " gr-draft--warn" : "");
+      draftStatus.setAttribute("data-state", text ? state : "");
     }
     if (state && state !== draftState && boundNonce && boundNonce === draftNonce) {
       toFrame({ type: "draft-state", nonce: draftNonce, state: state });
@@ -93,7 +94,7 @@
   }
 
   function draftMessage(data) {
-    if (!drafts || leaving || drafts.gone() || typeof data.nonce !== "string" || data.nonce !== draftNonce) { return; }
+    if (!drafts || !draftNonce || leaving || drafts.gone() || typeof data.nonce !== "string" || data.nonce !== draftNonce) { return; }
     if (data.type === "draft-hello") {
       if (!sameDocument(data)) { return; }
       boundNonce = draftNonce;
@@ -118,9 +119,8 @@
   function mayLeave() {
     if (leaving) { return true; }
     if (drafts) { drafts.flush(); }
-    if (drafts && !drafts.gone() && drafts.unsent() && !window.confirm(drafts.status() === "kept" ?
-        "You have answers you have not sent. They stay on this device, and nobody else sees them. Leave this page?" :
-        "You have answers you have not sent, and this browser could not keep all of them. Leave this page?")) {
+    if (drafts && !drafts.gone() && drafts.unsent() &&
+        !window.confirm(drafts.status() === "kept" ? draftApi.PROMPTS.kept : draftApi.PROMPTS.unkept)) {
       return false;
     }
     leaving = true;
@@ -138,31 +138,40 @@
   root.addEventListener("submit", function (event) {
     var form = event.target;
     if (!form || !form.hasAttribute || !form.hasAttribute("data-guest-signout")) { return; }
-    if (drafts && !drafts.gone() && drafts.unsent() &&
-        !window.confirm("Signing out removes the answers you have not sent from this device. Sign out?")) {
+    var reader = form.getAttribute("data-draft-reader") || draftReader;
+    if (!draftApi || !reader) { return; }
+    if (drafts) { drafts.flush(); }
+    if (!draftApi.confirmSignOut(reader, drafts && !drafts.gone() ? drafts : null)) {
       event.preventDefault();
       return;
     }
     leaving = true;
     stopWarning();
     if (drafts) { drafts.wipe(); }
-    if (draftApi) { draftApi.wipe(form.getAttribute("data-draft-reader") || draftReader); }
+    draftApi.wipe(reader);
   });
 
   function sendConfig() {
     if (frame && frame.contentWindow) {
       var config = { type: "guest-config", link: !!passageUrl };
-      if (drafts) { config.nonce = draftNonce; }
+      if (drafts && draftNonce) { config.nonce = draftNonce; }
       frame.contentWindow.postMessage(config, "*");
     }
   }
 
+  var frameLoads = 0;
+
   function newLoad() {
-    if (drafts) { draftNonce = newNonce(); }
+    if (drafts) { draftNonce = frameLoads > 1 ? "" : newNonce(); }
     sendConfig();
   }
 
-  if (frame) { frame.addEventListener("load", newLoad); }
+  if (frame) {
+    frame.addEventListener("load", function () {
+      frameLoads += 1;
+      newLoad();
+    });
+  }
   sendConfig();
 
   if (window.AgnesWhen && window.AgnesWhen.hydrate) { window.AgnesWhen.hydrate(root); }
@@ -311,7 +320,11 @@
       document.exitFullscreen().catch(function () {});
       return;
     }
-    if (data.type === "guest-ready") { newLoad(); return; }
+    if (data.type === "guest-ready") {
+      if (frameLoads > 0) { frameLoads += 1; }
+      newLoad();
+      return;
+    }
     if (data.type === "draft-hello" || data.type === "draft-set" || data.type === "draft-clear" ||
         data.type === "draft-skip" || data.type === "respond-opened") {
       draftMessage(data);
