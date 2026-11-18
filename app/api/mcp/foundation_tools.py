@@ -1718,6 +1718,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "workflow_consents",
     "workflow_consent_request",
     "workflow_consent_grant",
+    "workflow_consent_ask",
     "workflow_consent_revoke",
     "workflow_deputies",
     "workflow_deputy_set",
@@ -2190,6 +2191,7 @@ WORKFLOW_TOOL_NAMES: frozenset[str] = frozenset(
         "workflow_consents",
         "workflow_consent_request",
         "workflow_consent_grant",
+        "workflow_consent_ask",
         "workflow_consent_revoke",
         "workflow_deputies",
         "workflow_deputy_set",
@@ -20172,7 +20174,9 @@ def register_foundation_tools(
         its authority is current and all performed readiness checks pass), ``ready_to_activate`` (nothing blocks
         activating this version; disclosures may still need confirming, or the activation needs renewing) or
         ``needs_attention`` (a check blocks activation). ``ready`` only says whether activating now would need
-        no new acknowledgement.
+        no new acknowledgement. An ``ok`` check ``tool_changed_since_activation`` means a connected tool changed
+        since the active version was activated: its runs stop before calling the tool, and activating pins the
+        tool as it is now; tell the owner and give its fix.
 
         Returns ``{"ready", "readiness_state", "version_number", "digest", "authority_epoch",
         "current_activation_id",
@@ -20340,6 +20344,25 @@ def register_foundation_tools(
             if value is not None:
                 payload[key] = value
         return await _artifact_call("post", f"/api/workflows/{_path_segment(artifact_id)}/consents", json=payload)
+
+    @tool(read_only=False, idempotent=True, title="Ask Lenders For A Workflow")
+    async def workflow_consent_ask(artifact_id: str, version: int | None = None) -> dict:
+        """Ask the people a workflow still waits for to lend their connection or agent — its owner only, a person.
+
+        Each person whose consent or lent agent the version misses gets one notification that opens the page
+        where they lend it; asking again in the same authority epoch notifies nobody twice. Checking readiness
+        never asks anyone, and a refused activation asks too.
+
+        Args:
+            artifact_id: The workflow's artifact id, share id, or reader link.
+            version:     The version to check; the active one, else the latest.
+
+        Returns ``{"version_number", "asked"}``. Mirrors ``POST /api/workflows/{id}/consent-asks`` and
+        ``agnes workflow consent ask``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        payload: dict[str, Any] = {} if version is None else {"version": version}
+        return await _artifact_call("post", f"/api/workflows/{_path_segment(artifact_id)}/consent-asks", json=payload)
 
     @tool(read_only=False, destructive=True, idempotent=True, title="Revoke A Workflow Consent")
     async def workflow_consent_revoke(artifact_id: str, consent_id: str) -> dict:

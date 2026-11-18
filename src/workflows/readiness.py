@@ -237,8 +237,17 @@ class _Run:
         self.checks: list[Check] = []
         self.asked = 0
 
-    def ok(self, code: str, message: str, *, path: str = "", subject: str | None = None, kind: CheckKind = "local"):
-        self.checks.append(Check(code, "ok", kind, message, path, subject))
+    def ok(
+        self,
+        code: str,
+        message: str,
+        *,
+        path: str = "",
+        subject: str | None = None,
+        kind: CheckKind = "local",
+        fix: fixes.Fix | None = None,
+    ):
+        self.checks.append(Check(code, "ok", kind, message, path, subject, fix))
 
     def red(
         self,
@@ -315,6 +324,7 @@ def _readiness_state(report: ReadinessReport) -> ReadinessState:
         and report.authority_epoch is not None
         and int(active["authority_epoch"]) == report.authority_epoch
         and active.get("owner_user_id") == report.owner_user_id
+        and ((active.get("pins") or {}).get("tools") or {}) == (report.pins.get("tools") or {})
     ):
         recorded = {
             item["pair_id"]
@@ -1128,9 +1138,11 @@ def _connection_checks(run: _Run, definition: dict[str, Any], owner: str) -> dic
     return sources
 
 
-def _reactivate_fix(artifact_id: str, version: int | None, text: str, others: str) -> fixes.Fix:
+def _reactivate_fix(
+    artifact_id: str, version: int | None, text: str, others: str, steps: tuple[tuple[str, str], ...] = ()
+) -> fixes.Fix:
     link = f"/workflows/{quote(artifact_id, safe='')}?activate={version}" if version is not None else None
-    return fixes.Fix(text=text, actor="owner", link=link, owner_only=True, others_text=others)
+    return fixes.Fix(text=text, actor="owner", link=link, steps=steps, owner_only=True, others_text=others)
 
 
 def _rebind_fix(artifact_id: str, provider: str) -> fixes.Fix:
@@ -1541,58 +1553,83 @@ def _reply_mailbox_checks(run: _Run, probe: bool) -> None:
 def _tool_checks(run: _Run, report: ReadinessReport, definition: dict[str, Any], owner: str) -> None:
     from src.repositories import workflows_repo
     from src.workflows.actions.tools import tool_pin
+    from src.workflows.consents import required_consents
 
     pins: dict[str, dict[str, Any]] = {}
     active = ((report.active_snapshot or {}).get("pins") or {}).get("tools") or {}
+    requirements = required_consents(definition)
     for step, binding, tool, contract_name in view.tool_steps(definition):
         where = f"do.{step}.input.tool"
+        steps = ((step, fixes.step_label(step)),)
         source = rights.find_connection(view.connection_ref(definition, binding))
         if source is None:
             continue
+        who, whose = _credential_subject(requirements, binding, contract_name, owner) or (None, "")
         with workflows_repo().engine.connect() as conn:
             row, problem = rights.registered_tool(conn, str(source["id"]), tool)
             if row is None:
                 run.red("tool_unavailable", problem or f"tool {tool} is not available", path=where, subject=step)
                 continue
             read_gap = write_gap = None
-            if contract_name == contract_registry.TOOL_READ:
-                read_gap = rights.read_tool_gap(conn, str(source["id"]), owner, tool)
-            else:
+            if who is not None and contract_name == contract_registry.TOOL_READ:
+                read_gap = rights.read_tool_gap(conn, str(source["id"]), who, tool)
+            elif who is not None:
                 contract = view.effective_contract(definition, step, contract_registry.get_contract(contract_name))
-                write_gap = rights.mutating_tool_gap_detail(conn, str(source["id"]), owner, contract)
+                write_gap = rights.mutating_tool_gap_detail(conn, str(source["id"]), who, contract)
         if read_gap:
-            run.red("tool_not_readable", f"step {step}: {read_gap}", path=where, subject=step)
+            run.red("tool_not_readable", f"step {step}: {read_gap} (checked for {whose})", path=where, subject=step)
             continue
         if write_gap:
-            whose = f"the owner {person_name(owner)}"
             run.red(
                 "mutating_tool_not_granted",
-                f"Step '{step}' uses tool {tool}, which changes things outside: {write_gap.message} (missing for {whose})",
+                f"Step '{step}' uses tool {tool}, which changes things outside: {write_gap.message} "
+                f"(missing for {whose})",
                 path=where,
                 subject=step,
-                fix=fixes.mutating_fix(write_gap, source, whose, ((step, step),)),
+                fix=fixes.mutating_fix(write_gap, source, whose, steps),
             )
             continue
         pin = tool_pin(str(source["id"]), tool, row)
         pins[step] = pin
         before = active.get(step)
         if isinstance(before, dict) and before.get("tool") == tool and before != pin:
-            run.red(
-                "tool_drift",
-                f"tool {tool} of step {step} changed since the active version was activated (its inputs or whether "
-                "it changes things); check the step and activate again",
-                path=where,
-                subject=step,
+            _tool_changed(
+                run,
+                report,
+                f"tool {tool} of step {step} changed since the active version was activated (its inputs or "
+                "whether it changes things), so runs of the active version stop before calling it",
+                where,
+                step,
+                steps,
             )
             continue
         run.ok("tool_pinned", f"step {step} uses tool {tool}, pinned with its inputs", path=where, subject=step)
     agent_of = {found.name: found for found in view.agent_steps(definition)}
-    for step, binding, tool in view.agent_tool_reads(definition):
+    reads = view.agent_tool_reads(definition)
+    borrowed = _borrowed_connections(definition) if reads else set()
+    for step, binding, tool in reads:
         where = f"do.{step}.tools"
+        steps = ((step, fixes.step_label(step)),)
         key = view.agent_tool_key(step, binding, tool)
-        source = rights.find_connection(view.connection_ref(definition, binding))
+        ref = view.connection_ref(definition, binding)
+        source = rights.find_connection(ref)
         if source is None:
             continue
+        if _is_borrowed(binding, ref, borrowed):
+            access = rights.source_rights(owner, str(source["id"]), ref)
+            if not access.ok:
+                _connection_red(
+                    run,
+                    access,
+                    ref,
+                    steps,
+                    owner_id=owner,
+                    message=f"step {step}'s agent reads {ref} with the owner's own account, never a lent one: "
+                    f"{access.message}",
+                    path=where,
+                    subject=step,
+                )
+                continue
         with workflows_repo().engine.connect() as conn:
             row, problem = rights.registered_tool(conn, str(source["id"]), tool)
             agent_gap = rights.read_tool_gap(conn, str(source["id"]), owner, tool) if row is not None else None
@@ -1604,16 +1641,6 @@ def _tool_checks(run: _Run, report: ReadinessReport, definition: dict[str, Any],
             continue
         pin = tool_pin(str(source["id"]), tool, row)
         pins[key] = pin
-        before = active.get(key)
-        if isinstance(before, dict) and before != pin:
-            run.red(
-                "tool_drift",
-                f"tool {tool} that step {step}'s agent may read changed since the active version was activated; "
-                "check the step and activate again",
-                path=where,
-                subject=step,
-            )
-            continue
         stepper = agent_of.get(step)
         policy_gap = (
             rights.agent_tool_gap(owner, stepper.slug, str(row["tool_id"]))
@@ -1623,13 +1650,57 @@ def _tool_checks(run: _Run, report: ReadinessReport, definition: dict[str, Any],
         if policy_gap:
             run.red("agent_tool_not_allowed", f"step {step}: {policy_gap}", path=where, subject=step)
             continue
+        before = active.get(key)
+        if isinstance(before, dict) and before != pin:
+            _tool_changed(
+                run,
+                report,
+                f"tool {tool} that step {step}'s agent may read changed since the active version was activated, "
+                "so runs of the active version stop before this step starts",
+                where,
+                step,
+                steps,
+            )
+            continue
         run.ok("tool_pinned", f"step {step}'s agent may read with tool {tool}, pinned", path=where, subject=step)
     report.pins["tools"] = pins
 
 
+def _tool_changed(
+    run: _Run, report: ReadinessReport, what: str, where: str, step: str, steps: tuple[tuple[str, str], ...]
+) -> None:
+    version = report.version_number
+    run.ok(
+        "tool_changed_since_activation",
+        f"{what}. This does not block activating version {version}, which pins the tool as it is now",
+        path=where,
+        subject=step,
+        fix=_reactivate_fix(
+            run.artifact_id,
+            version,
+            f"Check the step against the tool's current inputs, then activate version {version} to pin the tool as "
+            "it is now",
+            f"The owner has to activate version {version} to pin the tool as it is now",
+            steps,
+        ),
+    )
+
+
+def _credential_subject(requirements: list[Any], provider: str, operation: str, owner: str) -> tuple[str, str] | None:
+    from src.workflows.consents import operation_matches
+
+    lent = [r for r in requirements if r.connection == rights.norm_connection(provider)]
+    if not lent:
+        return owner, f"the owner {person_name(owner)}"
+    lender = next((r for r in lent if r.person_user_id and operation_matches(r.operations, operation)), None)
+    if lender is None or lender.person_user_id is None:
+        return None
+    return lender.person_user_id, f"the lender {lender.person_label}"
+
+
 def _mutation_checks(run: _Run, definition: dict[str, Any], owner: str) -> None:
     from src.repositories import workflows_repo
-    from src.workflows.consents import operation_matches, required_consents
+    from src.workflows.consents import required_consents
 
     requirements = required_consents(definition)
     for provider, used in view.used_operations_by_provider(definition).items():
@@ -1640,20 +1711,14 @@ def _mutation_checks(run: _Run, definition: dict[str, Any], owner: str) -> None:
             contract = contract_registry.get_contract(operation)
             if contract is None or contract.effect != "write" or contract.name in contract_registry.GENERIC_TOOLS:
                 continue
-            lender_req = next(
-                (
-                    r
-                    for r in requirements
-                    if r.connection == provider and r.person_user_id and operation_matches(r.operations, operation)
-                ),
-                None,
-            )
-            lender = lender_req.person_user_id if lender_req else None
+            subject = _credential_subject(requirements, provider, operation, owner)
+            if subject is None:
+                continue
+            who, whose = subject
             with workflows_repo().engine.connect() as conn:
-                gap = rights.mutating_tool_gap_detail(conn, source["id"], lender or owner, contract)
+                gap = rights.mutating_tool_gap_detail(conn, source["id"], who, contract)
             if gap:
                 steps = fixes.steps_calling(definition, operation)
-                whose = f"the lender {lender_req.person_label}" if lender_req else f"the owner {person_name(owner)}"
                 names = ", ".join(f"'{label}'" for _id, label in steps) or "A step"
                 run.red(
                     "mutating_tool_not_granted",
