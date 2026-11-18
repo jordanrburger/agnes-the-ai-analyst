@@ -408,20 +408,32 @@ _EXISTING_EVENT_KEYS = sa.text(
     "select event_key from client_session_events "
     "where part = :part and session_id = :session_id and event_key = any(cast(:keys as text[]))"
 )
-_RECEPTION_SELECT = (
+_RECEPTION_SQL = (
     "with tokens as (select t.user_id, min(t.created_at) as token_minted_at from personal_access_tokens t "
     "where t.scopes = :scope and t.revoked_at is null and t.agent_id is null "
-    "and (t.expires_at is null or t.expires_at > :now) group by t.user_id) "
-    "select u.id as user_id, u.email, u.name, k.token_minted_at, "
-    "(select max(s.last_telemetry_at) from client_sessions s where s.owner_user_id = u.id) as last_received_at, "
-    "(select max(a.timestamp) from audit_log a where a.user_id = u.id and a.action = 'session.upload' "
-    "and a.timestamp >= :since) as last_upload_at "
-    "from users u left join tokens k on k.user_id = u.id "
+    "and (t.expires_at is null or t.expires_at > :now) group by t.user_id), "
+    "received as (select s.owner_user_id as user_id, max(s.last_telemetry_at) as last_received_at "
+    "from client_sessions s where s.owner_user_id is not null {sessions_of} group by s.owner_user_id), "
+    "uploads as (select a.user_id, max(a.timestamp) as last_upload_at from audit_log a "
+    "where a.action = 'session.upload' and a.timestamp >= :since {uploads_of} group by a.user_id) "
+    "select u.id as user_id, u.email, u.name, k.token_minted_at, r.last_received_at, p.last_upload_at "
+    "from users u left join tokens k on k.user_id = u.id left join received r on r.user_id = u.id "
+    "left join uploads p on p.user_id = u.id where {people} order by u.email"
 )
 _RECEPTION_OF_HOLDERS = sa.text(
-    _RECEPTION_SELECT + "where k.user_id is not null and u.active and u.kind = 'human' order by u.email"
+    _RECEPTION_SQL.format(
+        sessions_of="and s.owner_user_id in (select user_id from tokens)",
+        uploads_of="",
+        people="k.user_id is not null and u.active and u.kind = 'human'",
+    )
 )
-_RECEPTION_OF_USERS = sa.text(_RECEPTION_SELECT + "where u.id = any(cast(:ids as text[])) order by u.email")
+_RECEPTION_OF_USERS = sa.text(
+    _RECEPTION_SQL.format(
+        sessions_of="and s.owner_user_id = any(cast(:ids as text[]))",
+        uploads_of="and a.user_id = any(cast(:ids as text[]))",
+        people="u.id = any(cast(:ids as text[]))",
+    )
+)
 _LOCK_EVENT_SOURCE = sa.text(f"select source from client_session_events where {_ROW_KEY} for update")
 _REPLACE_EVENT = _with_attrs(
     sa.text(

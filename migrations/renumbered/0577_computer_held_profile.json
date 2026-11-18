@@ -1,7 +1,8 @@
 {
   "apply": [
     "0577_worker_load_minutes",
-    "0578_identity_admin_notified"
+    "0578_identity_admin_notified",
+    "0579_usage_events_time_idx"
   ],
-  "stamp": "0579_computer_held_profile"
+  "stamp": "0580_computer_held_profile"
 }
