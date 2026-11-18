@@ -1476,7 +1476,13 @@ job's problems on the same account.
   not check everything. Newly opened problems in one report are sent together
   in one post to the instance alert webhook (`notifications.alert_webhook_url`),
   if set, including when other problems of the job are already open. Repeating
-  or closing problems sends no post. At most 100 problems; `key` matches `[a-z0-9][a-z0-9._:-]{0,99}` and is
+  or closing problems sends no post. *Service problem posts:* each such post is
+  one row of the `service_problem_posts` outbox, tried once at once and then by
+  the worker's `service-problem-posts` job (every minute) with the same body,
+  backing off from 30 seconds up to an hour, at most 8 tries in all (about two
+  hours); a post that never got through is kept as `dead`. A post whose
+  problems were all closed before it got through, or with no alert webhook set
+  any more, is not sent (`discarded`). Finished rows are deleted after 30 days. At most 100 problems; `key` matches `[a-z0-9][a-z0-9._:-]{0,99}` and is
   listed once; `title` is 1-200 characters, `body` up to 500; newlines and tabs
   fold into single spaces, any other control character is refused;
   otherwise `422 service_problem_invalid` and nothing changes. Answers
@@ -1487,10 +1493,13 @@ job's problems on the same account.
 
   `run_failure` defaults to `false`. Set it only when the problem describes
   this run failing. When the server identifies this run as the live child job
-  of an instance workflow and the workflow engine is enabled, the workflow
-  reports its terminal failure once, using the job's recorded summary. The
-  marked problem creates no separate notification, and that report closes no
-  earlier problems, even with `complete: true`. Other problems in the report
+  of an instance workflow and the workflow engine is enabled, the marked
+  problem is shown on the workflow's own alert (opened at once unless the
+  workflow already has one open), and the workflow reports how the run ended on
+  that same alert, using the job's recorded summary; a job that reports a
+  failure and then exits 0 is therefore still seen. The marked problem creates
+  no separate per-job notification, and that report closes no earlier
+  problems, even with `complete: true`. Other problems in the report
   are still reported. Manual jobs, other workflows and reports without a
   server-recorded instance-workflow origin keep their normal per-job notifications. A client
   cannot choose or override that origin. It is recorded with the job run and

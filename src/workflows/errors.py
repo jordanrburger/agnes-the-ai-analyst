@@ -113,6 +113,7 @@ FEATURE_DISABLED = "feature_disabled"
 WORKFLOW_PAUSED = "workflow_paused"
 NOT_AUTHORIZED = "not_authorized"
 RUN_TIME_LIMIT = "run_time_limit"
+AUTHORITY_UNAVAILABLE = "authority_unavailable"
 
 
 class IterationRetired(WorkflowError):

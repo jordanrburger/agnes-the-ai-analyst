@@ -530,6 +530,13 @@ def test_admins_operate_instance_workflows_that_may_only_start_their_granted_job
     assert granted.json()["service_account_id"] == account_id
     assert check_job_start(wf, app_id, "sync") is None
     assert check_job_start(wf, app_id, "report") == "job_not_granted"
+    scheduled = {"name": "sync", "command": "python sync.py", "schedule": "every 15m", "timeout_s": 600, "position": 0}
+    data_app_jobs_repo().replace_jobs(app_id, [scheduled], deployment_id=None, sha="abd")
+    assert check_job_start(wf, app_id, "sync") == "job_has_schedule"
+    assert c.put(grant_path, json={"app": "data-sync", "job": "sync"}, headers=admin).status_code == 409
+    not_ready = c.post(f"/api/workflows/{wf}/activation", json={}, headers=admin)
+    assert not_ready.status_code == 422 and "job_has_schedule" in not_ready.text, not_ready.text
+    data_app_jobs_repo().replace_jobs(app_id, [{**scheduled, "schedule": "manual"}], deployment_id=None, sha="abe")
 
     activated = c.post(f"/api/workflows/{wf}/activation", json={}, headers=admin)
     assert activated.status_code == 200, activated.text

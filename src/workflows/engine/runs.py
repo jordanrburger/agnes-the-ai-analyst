@@ -527,7 +527,7 @@ def _settle_view(user: Any, caller_user_id: str, run: dict[str, Any]) -> dict[st
     mine = [
         i
         for i in engine.invocations_for_root(root_id)
-        if i["state"] == "outcome_unknown" and can_reconcile(caller_user_id, artifacts[i["run_id"]], i)
+        if i["state"] == "outcome_unknown" and can_reconcile(caller_user_id, artifacts[i["run_id"]], i, user)
     ]
     if not mine:
         return None
@@ -575,7 +575,7 @@ def _inspect_full(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, A
     artifacts = {r["id"]: r["artifact_id"] for r in tree}
     is_person = not isinstance(user, PRINCIPAL_TYPES)
     invocations = [
-        i | {"can_reconcile": is_person and can_reconcile(caller_user_id, artifacts[i["run_id"]], i)}
+        i | {"can_reconcile": is_person and can_reconcile(caller_user_id, artifacts[i["run_id"]], i, user)}
         for i in snapshot["invocations"]
         if i["run_id"] in seen
     ]

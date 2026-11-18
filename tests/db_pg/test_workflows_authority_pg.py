@@ -276,6 +276,14 @@ def test_step_profiles_that_cannot_be_enforced_are_rejected(monkeypatch):
     assert set(reds) == {"template_unmapped", "step_network_unavailable"}
     assert reds["step_network_unavailable"].public(admin=True)["fix_actor"] == "operator"
 
+    monkeypatch.setattr(readiness_mod, "_sandbox_config", lambda: SimpleNamespace(provider="local", docker_images={}))
+    local = readiness_mod._Run("a", datetime.now(UTC))
+    readiness_mod._sandbox_checks(local, definition)
+    reds = {c.code: c for c in local.checks if c.status == "red"}
+    assert set(reds) == {"template_unmapped", "provider_cannot_confine"}
+    assert reds["provider_cannot_confine"].path == "do.s.agent"
+    assert reds["provider_cannot_confine"].public(admin=True)["fix_actor"] == "operator"
+
 
 def test_probes_are_bounded_and_an_unknown_answer_blocks_activation(world, monkeypatch):
     aid = _save(world)

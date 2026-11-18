@@ -31,6 +31,7 @@ from src.workflows.dsl import (
     MAX_NESTING_DEPTH,
     MAX_REWORK_REPEATS,
     MAX_SCHEDULE_MINUTES,
+    MAX_TIME_LIMIT_MINUTES,
     MIN_AFTER_MINUTES,
     MAX_STEPS,
     MIN_SCHEDULE_MINUTES,
@@ -41,6 +42,7 @@ from src.workflows.dsl import (
 )
 from src.workflows.expressions import (
     REFERENCE_PATTERN,
+    TOO_DEEP,
     ExpressionError,
     Reference,
     nests_too_deeply,
@@ -342,6 +344,20 @@ class _Walk:
             out["watch"] = copy.deepcopy(d["watch"])
         return out
 
+    def require_time_limit(self, what: str, why: str) -> None:
+        minutes = (self.definition.get("budget") or {}).get("minutes")
+        if any(issue.code == "time_limit_required" for issue in self.errors):
+            return
+        if not minutes:
+            self.error("time_limit_required", "budget.minutes", f"{what} needs a time limit in budget.minutes, {why}")
+        elif minutes > MAX_TIME_LIMIT_MINUTES:
+            self.error(
+                "time_limit_required",
+                "budget.minutes",
+                f"{what} has a time limit of at most {MAX_TIME_LIMIT_MINUTES} minutes "
+                f"({MAX_TIME_LIMIT_MINUTES // (24 * 60)} days) in budget.minutes, {why}",
+            )
+
     def trigger(self, raw: Any) -> dict[str, Any]:
         if raw is None:
             return {"manual": True}
@@ -355,19 +371,23 @@ class _Walk:
                         "trigger.schedule",
                         f"a delay after the previous run is at least {MIN_AFTER_MINUTES} minute",
                     )
+                elif parsed.minutes < MIN_SCHEDULE_MINUTES and not self.ctx.instance_only:
+                    self.error(
+                        "invalid_schedule",
+                        "trigger.schedule",
+                        f"a person's workflow waits at least {MIN_SCHEDULE_MINUTES} minutes after the previous run; "
+                        "only an instance workflow may start sooner",
+                    )
                 elif parsed.minutes > MAX_SCHEDULE_MINUTES:
                     self.error(
                         "invalid_schedule",
                         "trigger.schedule",
                         f"a delay after the previous run is at most {MAX_SCHEDULE_MINUTES // (24 * 60)} days",
                     )
-                if not (self.definition.get("budget") or {}).get("minutes"):
-                    self.error(
-                        "time_limit_required",
-                        "budget.minutes",
-                        "a workflow that runs after the previous run needs a time limit in budget.minutes, "
-                        "so a run that hangs cannot hold back every later run",
-                    )
+                self.require_time_limit(
+                    "a workflow that runs after the previous run",
+                    "so a run that hangs cannot hold back every later run",
+                )
             elif isinstance(parsed, Interval):
                 if parsed.minutes < MIN_SCHEDULE_MINUTES:
                     self.error(
@@ -667,7 +687,7 @@ class _Walk:
                 where = f"{path}.checks[{index}]"
                 self.check_references(check["validate"], scope, where)
                 if nests_too_deeply(check["validate"]):
-                    self.error("invalid_expression", where, "the expression nests too deeply")
+                    self.error("invalid_expression", where, TOO_DEEP)
             out["checks"] = copy.deepcopy(body["checks"])
 
     def agent_ref(self, value: str, path: str) -> str | None:
@@ -849,14 +869,16 @@ class _Walk:
                 self.recipient_limits[name] = limit
         self.check_sender_contract(contract, input_value, out["approval"], path)
         self.check_person_approval(contract, out["approval"], path)
-        if contract.name == contract_registry.APP_JOB_CONTRACT and not (self.definition.get("budget") or {}).get(
-            "minutes"
-        ):
-            self.error(
-                "time_limit_required",
-                "budget.minutes",
-                "a workflow that runs app.run_job needs a time limit in budget.minutes, so the job is stopped "
-                "when the run is out of time",
+        if contract.name == contract_registry.APP_JOB_CONTRACT:
+            if not self.ctx.instance_only:
+                self.error(
+                    "app_job_instance_only",
+                    f"{path}.call",
+                    "only an instance workflow starts a service app job; create it as an instance workflow and "
+                    "grant it the job",
+                )
+            self.require_time_limit(
+                "a workflow that runs app.run_job", "so the job is stopped when the run is out of time"
             )
         if contract.name == PHONE_CONTRACT:
             self.check_phone_inputs(input_value, path)

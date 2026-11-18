@@ -98,10 +98,11 @@ The rules that matter most:
   (`every 8784h`).
 - `budget.usd` is between 0.000001 and 99999999.999999; a value outside that
   range is refused when you save.
-- `{schedule: "after 5m"}` starts the next run 5 minutes after the previous
+- `{schedule: "after 15m"}` starts the next run 15 minutes after the previous
   run finished, also when it failed or was started by hand (at least
-  `after 1m`). Such a workflow needs a time limit in `budget.minutes`, so a run
-  that hangs cannot hold back every later one.
+  `after 15m`; only an instance workflow may go down to `after 1m`). Such a
+  workflow needs a time limit in `budget.minutes` of at most 10080 minutes (7
+  days), so a run that hangs cannot hold back every later one.
 - A workflow with a schedule runs one live run at a time: **Run now** is
   refused while a run is still open, and a scheduled run waits for it. Test
   runs are not held back. A run with an action marked "Not sure it was sent"
@@ -326,7 +327,7 @@ The owner finds a **Start** form on the workflow page instead of **Run now**. Ev
 
 A run that {{ brand }} itself cannot process also ends as failed: its error starts with "the engine could not process this run" and an administrator finds the details in the server log.
 
-Finished runs are not kept forever on every instance: an administrator can set how many days their steps, sends and results stay (`retention.workflow_runs_days`). The newest 50 runs of each workflow, open runs and runs something still depends on always stay, and each run that ends leaves a short record in the audit log (when it ran, which version, as whom, and how it ended), kept as long as the audit log keeps its entries.
+Finished runs are not kept forever on every instance: an administrator can set how many days their steps, sends and results stay (`retention.workflow_runs_days`). A set period is at least 7 days. The newest 50 runs of each workflow, its newest successful run, open runs, runs with an action whose result is still not known and runs something still depends on always stay, and each run that ends leaves a short record in the audit log (when it ran, which version, as whom, and how it ended), kept as long as the audit log keeps its entries.
 
 After several failed runs in a row a workflow pauses itself. Three is the default; set your own with `watch: {max_failures: 5}` in the definition. A successful run starts the count again. The owner or an active deputy can resume a workflow paused this way.
 
