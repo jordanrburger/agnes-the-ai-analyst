@@ -656,17 +656,17 @@ def test_a_delay_schedule_counts_from_the_end_of_the_previous_run_and_runs_one_a
     from src.repositories.workflow_engine_pg import OpenRunExists
     from src.workflows.engine import jobs
 
-    definition = BASIC.replace("trigger: {manual: true}", "trigger: {schedule: 'after 5m'}\nbudget: {minutes: 30}")
+    definition = BASIC.replace("trigger: {manual: true}", "trigger: {schedule: 'after 15m'}\nbudget: {minutes: 30}")
     _, activation = _save(svc, definition)
     manual = _root(activation)
     with pytest.raises(OpenRunExists):
         _root(activation)
     _root(activation, mode="test")
-    assert jobs.start_due_schedules(activation["activated_at"] + timedelta(minutes=6)) == 0
+    assert jobs.start_due_schedules(activation["activated_at"] + timedelta(minutes=16)) == 0
     assert _drive(manual, _scripted()).state == "succeeded"
     ended = workflow_runs_repo().get(manual)["finished_at"]
-    assert jobs.start_due_schedules(ended + timedelta(minutes=4)) == 0
-    assert jobs.start_due_schedules(ended + timedelta(minutes=5)) == 1
+    assert jobs.start_due_schedules(ended + timedelta(minutes=14)) == 0
+    assert jobs.start_due_schedules(ended + timedelta(minutes=15)) == 1
     with pytest.raises(OpenRunExists):
         _root(activation)
 

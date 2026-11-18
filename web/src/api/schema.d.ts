@@ -24719,6 +24719,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workflows/{artifact_id}/consent-request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["consent_request_api_workflows__artifact_id__consent_request_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workflows/{artifact_id}/consents": {
         parameters: {
             query?: never;
@@ -36005,6 +36021,7 @@ export interface components {
         FormOut: {
             activation_id: string;
             artifact_id: string;
+            can_open_workflow: boolean;
             can_submit: boolean;
             fields: {
                 [key: string]: unknown;
@@ -49399,6 +49416,16 @@ export interface components {
             steps?: components["schemas"]["WorkflowStepRefOut"][];
             subject?: string | null;
         };
+        WorkflowConsentAskOut: {
+            connection: string;
+            consent?: components["schemas"]["WorkflowConsentOut"] | null;
+            disclosure: string;
+            expires_at?: string | null;
+            kind: "agent" | "connection";
+            name: string;
+            operations: string[];
+            steps: components["schemas"]["WorkflowStepRefOut"][];
+        };
         WorkflowConsentBody: {
             connection: string;
             contract_fingerprint?: string | null;
@@ -49432,6 +49459,15 @@ export interface components {
                 [key: string]: unknown;
             };
             succession_allowed: boolean;
+        };
+        WorkflowConsentRequestOut: {
+            artifact_id: string;
+            asks: components["schemas"]["WorkflowConsentAskOut"][];
+            other_consents?: components["schemas"]["WorkflowConsentOut"][];
+            owner_email?: string | null;
+            owner_name?: string | null;
+            owner_user_id?: string | null;
+            workflow_title?: string | null;
         };
         WorkflowCreate: {
             definition?: {
@@ -132495,6 +132531,49 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    consent_request_api_workflows__artifact_id__consent_request_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowConsentRequestOut"];
+                };
             };
             401: {
                 headers: {

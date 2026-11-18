@@ -152,6 +152,8 @@ Tick **Job rights** when you create the account or with **Edit** on its page:
   in their inbox about a problem the job cannot fix itself. New problems in
   one report share one post to the instance alert webhook, even when earlier
   problems remain open. Repeating or closing a problem sends no further post.
+  A post the webhook does not take is tried again for about two hours, unless
+  its problems are closed by then.
 - **Write access policies** (`write:access-policies`): replace the access
   policy of the tables you allowed the account to write, with the same checks
   as your own edit: the table must not be distributed, the policy needs a note,

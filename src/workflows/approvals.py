@@ -656,8 +656,10 @@ class WorkflowApprovalGate:
         except UnsupportedApprover as exc:
             return Verdict(False, str(exc), unavailable=True), None, None, None
         model = max(models, key=_price_rank)
-        bound = approver_bound_usd(approver_system(agent, escalation), approver_prompt(action), model) * len(models)
-        if bound > approver_budget_usd():
+        system, prompt = approver_system(agent, escalation), approver_prompt(action)
+        bounds = [approver_bound_usd(system, prompt, name) for name in models]
+        bound = sum(bounds, Decimal(0))
+        if max(bounds) > approver_budget_usd():
             return (
                 Verdict(
                     False, "the action is too long for the approver to check within its cost limit", unavailable=True

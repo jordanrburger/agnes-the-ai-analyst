@@ -276,6 +276,14 @@ def test_step_profiles_that_cannot_be_enforced_are_rejected(monkeypatch):
     assert set(reds) == {"template_unmapped", "step_network_unavailable"}
     assert reds["step_network_unavailable"].public(admin=True)["fix_actor"] == "operator"
 
+    monkeypatch.setattr(readiness_mod, "_sandbox_config", lambda: SimpleNamespace(provider="local", docker_images={}))
+    local = readiness_mod._Run("a", datetime.now(UTC))
+    readiness_mod._sandbox_checks(local, definition)
+    reds = {c.code: c for c in local.checks if c.status == "red"}
+    assert set(reds) == {"template_unmapped", "provider_cannot_confine"}
+    assert reds["provider_cannot_confine"].path == "do.s.agent"
+    assert reds["provider_cannot_confine"].public(admin=True)["fix_actor"] == "operator"
+
 
 def test_probes_are_bounded_and_an_unknown_answer_blocks_activation(world, monkeypatch):
     aid = _save(world)
@@ -453,6 +461,8 @@ def test_a_consent_revoked_after_authorization_still_stops_the_claim(world):
     with pytest.raises(E.WorkflowError):
         workflow_dispatch_repo().claim_attempt(invocation["id"], worker="w1")
     assert authorize_operation(Operation(run["id"], **SLACK_OP)).allowed is False
+    with pytest.raises(E.WorkflowPaused, match="withdrew a consent"):
+        _run({"id": run["activation_id"]})
 
 
 def test_consent_rules_and_a_retry_after_a_lost_response(world):
@@ -605,6 +615,8 @@ def test_handover_pauses_voids_approvals_lapses_consents_and_clears_deputies(wor
 
     with pytest.raises(E.NotEligible):
         handover.hand_over(user_id=STRANGER, artifact_id=aid, new_owner_user_id=LENDER)
+    with pytest.raises(E.NotEligible):
+        handover.hand_over(user_id=STRANGER, artifact_id=aid, new_owner_user_id=STRANGER)
     result = handover.hand_over(user_id=OWNER, artifact_id=aid, new_owner_user_id=DEPUTY)
     assert (result["approvals_voided"], result["consents_lapsed"], result["deputies_removed"]) == (1, 1, 1)
 
@@ -675,7 +687,10 @@ def test_the_owner_activates_over_http_and_everyone_else_is_refused(api, switch,
     assert done.status_code == 200 and done.json()["state"] == "active", done.text
 
     until = (datetime.now(UTC) + timedelta(days=2)).isoformat()
-    assert c.put(f"{path}/deputies/{DEPUTY}", json={"ends_at": until}, headers=owner).status_code == 200
+    named = c.put(f"{path}/deputies/{DEPUTY}@example.com", json={"ends_at": until}, headers=owner)
+    assert (named.status_code, named.json()["deputy_user_id"]) == (200, DEPUTY), named.text
+    unknown = c.put(f"{path}/deputies/nobody@example.com", json={"ends_at": until}, headers=owner)
+    assert (unknown.status_code, unknown.json()["detail"]["error"]) == (422, "invalid_deputy")
     assert c.put(f"{path}/deputies/{DEPUTY}", json={"ends_at": until}, headers=api.tokens[DEPUTY]).status_code in (
         403,
         404,
@@ -708,7 +723,8 @@ def test_a_deputy_sees_runs_but_cannot_cancel_them_and_a_deputy_pause_names_the_
     detail = c.get(f"/api/workflow-runs/{run_id}", headers=deputy)
     assert detail.status_code == 200 and detail.json()["console"]["definition"] is None
     assert c.get(f"/api/workflow-runs/{run_id}", headers=owner).json()["console"]["definition"]
-    assert c.post(f"/api/workflow-runs/{run_id}/cancel", headers=deputy).status_code == 404
+    refused = c.post(f"/api/workflow-runs/{run_id}/cancel", headers=deputy)
+    assert (refused.status_code, refused.json()["detail"]["error"]) == (403, "insufficient_level")
     assert c.get(f"{path}/runs", headers=api.tokens[STRANGER]).status_code == 404
 
     assert c.post(f"{path}/pause", headers=deputy).status_code == 200
@@ -974,7 +990,6 @@ def test_the_claim_checks_the_pinned_connection_not_a_namesake(world):
         )
 
 
-
 def test_a_claim_on_a_per_person_connection_takes_the_persons_own_token(world, monkeypatch):
     from cryptography.fernet import Fernet
 
@@ -992,6 +1007,7 @@ def test_a_claim_on_a_per_person_connection_takes_the_persons_own_token(world, m
     assert workflow_dispatch_repo().claim_attempt(
         _plan_slack(run, "b", credential_subject_user_id=OWNER)["id"], worker="w1"
     )
+
 
 def _publisher(target: str) -> dict:
     return {
@@ -1560,7 +1576,16 @@ def test_a_deputy_sees_the_workflow_reduced_and_a_lender_only_their_own_consent(
     seen = c.get(path, headers=deputy).json()
     assert seen["deputy_view"] is True and seen["version"] is None and seen["versions"] == []
     assert c.get(f"{path}/readiness", headers=deputy).json()["changes"] is None
+    for suffix, body in (("/activation", {"version": 1}), ("/handover", {"new_owner_user_id": DEPUTY})):
+        refused = c.post(f"{path}{suffix}", json=body, headers=deputy)
+        assert refused.status_code == 403, (suffix, refused.json())
+        assert refused.json()["detail"].get("error") != "artifact_not_found", suffix
     assert c.get(path, headers=api.tokens[STRANGER]).status_code == 404
+    for method, suffix in (("get", "/readiness"), ("get", "/deputies"), ("post", "/pause")):
+        hidden = getattr(c, method)(f"{path}{suffix}", headers=api.tokens[STRANGER])
+        unknown = getattr(c, method)(f"/api/workflows/no-such-workflow{suffix}", headers=api.tokens[STRANGER])
+        assert (hidden.status_code, hidden.json()) == (unknown.status_code, unknown.json()), suffix
+        assert hidden.json()["detail"]["error"] == "artifact_not_found", suffix
 
     assert c.delete(f"/api/artifacts/{aid}", headers=owner).status_code in (200, 204)
     assert c.get(path, headers=deputy).status_code == 404

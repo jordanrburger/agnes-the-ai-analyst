@@ -901,8 +901,8 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "days",
         "help": "How long to keep the steps, sends and results of finished workflow runs. Empty keeps "
-        "instance workflow runs 30 days and people's workflow runs forever; a number applies to all, "
-        "0 keeps them forever. A short record of each run stays in the audit log for as long as the audit log keeps its entries.",
+        "instance workflow runs 30 days and people's workflow runs forever; a number applies to all and is at "
+        "least 7, 0 keeps them forever. A short record of each run stays in the audit log for as long as the audit log keeps its entries.",
     },
     "retention.artifact_visits_days": {
         "label": "Keep artifact visits for",
@@ -7897,7 +7897,8 @@ FIELDS: dict[str, _Field] = {
         "group": "Agents",
         "tier": "advanced",
         "unit": "US dollars",
-        "help": "The ceiling for one approver-agent check of a workflow action. A longer action is denied unchecked.",
+        "help": "The ceiling for one model's answer to an approver-agent check of a workflow action. A longer action "
+        "is denied unchecked.",
     },
     "agent_runtime.file_link_ttl_s": {
         "label": "Agent file links work for",

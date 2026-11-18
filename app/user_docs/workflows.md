@@ -96,10 +96,13 @@ The rules that matter most:
   is refused: write `approval: none` to send without approval.
 - A repeating schedule runs at most once every 366 days at the longest
   (`every 8784h`).
-- `{schedule: "after 5m"}` starts the next run 5 minutes after the previous
+- `budget.usd` is between 0.000001 and 99999999.999999; a value outside that
+  range is refused when you save.
+- `{schedule: "after 15m"}` starts the next run 15 minutes after the previous
   run finished, also when it failed or was started by hand (at least
-  `after 1m`). Such a workflow needs a time limit in `budget.minutes`, so a run
-  that hangs cannot hold back every later one.
+  `after 15m`; only an instance workflow may go down to `after 1m`). Such a
+  workflow needs a time limit in `budget.minutes` of at most 10080 minutes (7
+  days), so a run that hangs cannot hold back every later one.
 - A workflow with a schedule runs one live run at a time: **Run now** is
   refused while a run is still open, and a scheduled run waits for it. Test
   runs are not held back. A run with an action marked "Not sure it was sent"
@@ -333,7 +336,7 @@ Once you have fixed what made a live run fail, open the run and choose **Run aga
 - It is not offered while the failed run still has something in flight (an action not yet settled as sent or not sent, a job or a phone call that has not ended): settle it first. It is not offered for a run that failed inside a rework block or inside a nested workflow, nor after the workflow was activated again; start a new run then.
 - The new run shows "Runs again" with a link to the failed run, and the failed run links to the new one.
 
-Finished runs are not kept forever on every instance: an administrator can set how many days their steps, sends and results stay (`retention.workflow_runs_days`). The newest 50 runs of each workflow, open runs and runs something still depends on always stay, and each run that ends leaves a short record in the audit log (when it ran, which version, as whom, and how it ended), kept as long as the audit log keeps its entries.
+Finished runs are not kept forever on every instance: an administrator can set how many days their steps, sends and results stay (`retention.workflow_runs_days`). A set period is at least 7 days. The newest 50 runs of each workflow, its newest successful run, open runs, runs with an action whose result is still not known and runs something still depends on always stay, and each run that ends leaves a short record in the audit log (when it ran, which version, as whom, and how it ended), kept as long as the audit log keeps its entries.
 
 After several failed runs in a row a workflow pauses itself. Three is the default; set your own with `watch: {max_failures: 5}` in the definition. A successful run starts the count again. The owner or an active deputy can resume a workflow paused this way.
 
@@ -394,11 +397,11 @@ Open the Definition tab, choose the version's menu and pick "Activate this versi
 
 ## Consents
 
-When a workflow uses someone else's connection, the definition names that person. They lend it with `agnes workflow consent grant <workflow> --connection slack --operation slack.post_message`, can narrow it, and withdraw it with `agnes workflow consent revoke`. Giving or withdrawing a consent means the owner activates the workflow again; withdrawing pauses it.
+When a workflow uses someone else's connection or agent, the definition names that person. When the owner checks readiness or tries to activate and that person has not lent it yet, {{ brand }} sends them one notification, "<owner> asks you to lend …", for each thing it asks (again only after the workflow's consents or owner changed). It opens the page `/workflow-consents/<workflow>`, which they can open without access to the workflow: it shows the workflow's name, its owner, what is asked (the agent or connection, the steps that use it and the operations), what lending means, and **Lend** and **Withdraw**. The Readiness tab names the same page in its fix, so the owner can also send the link. From the command line, `agnes workflow consent asked <workflow>` shows the same, they lend with `agnes workflow consent grant <workflow> --connection slack --operation slack.post_message`, can narrow it, and withdraw it with `agnes workflow consent revoke`. Giving or withdrawing a consent means the owner activates the workflow again; withdrawing pauses it, and starting a run then says so in plain words: the workflow is paused because a consent was withdrawn, and it runs again once the consent is back and the owner resumes and activates it.
 
 ### Lending an agent
 
-A workflow can name an agent that belongs to someone else, written as an agent binding with an `owner` (`cos: {agent: chief-of-staff, owner: $bindings.sender}`) and used as a step agent (`agent: $bindings.cos`) or as an approver (`approval: agent($bindings.cos)`). The agent's owner lends it with `agnes workflow consent grant <workflow> --connection agent:chief-of-staff --operation run:<step> --operation approve:<step>`, naming the steps. By agreeing, the owner also agrees that the agent's resolved instructions are copied into runs of that workflow; if they come from an artifact, you must be allowed to hand that artifact out, not only to read it.
+A workflow can name an agent that belongs to someone else, written as an agent binding with an `owner` (`cos: {agent: chief-of-staff, owner: $bindings.sender}`) and used as a step agent (`agent: $bindings.cos`) or as an approver (`approval: agent($bindings.cos)`). The agent's owner lends it with **Lend** on the page their notification opens, or with `agnes workflow consent grant <workflow> --connection agent:chief-of-staff --operation run:<step> --operation approve:<step>`, naming the steps. Until they do, readiness shows only that the loan is missing, not that the agent is missing. When the workflow is activated, they get a notice naming the workflow and its owner. By agreeing, the owner also agrees that the agent's resolved instructions are copied into runs of that workflow; if they come from an artifact, you must be allowed to hand that artifact out, not only to read it.
 
 When the workflow's owner activates it, {{ brand }} makes a copy of the agent for them. The copy runs under the workflow owner's account and budget, you cannot see its runs, and later edits to your agent do not change an activated workflow; activating again takes the new text. The agent only gives an advisory check as an approver, and mail in a person's name still needs that person's own approval. Withdrawing the consent, letting it expire or deactivating your account stops the next run, approval or action of the workflow; something already sent can still finish. With the switch off, such a workflow is not ready and its approvals and steps stop.
 
@@ -484,9 +487,9 @@ workflow runs once for each person on the list.
 
 ## Deputies and handover
 
-The owner names a deputy until an end date with `agnes workflow deputy add <workflow> <user> --until <date>`. A deputy can look at the workflow's runs, pause and resume it, settle an unknown outcome, answer approvals routed to the owner and run a failed run again from its failed step; a deputy does not start new runs or cancel them. When a deputy pauses the workflow, its page names the deputy. Each of these is recorded under the deputy's name, and the owner gets a notification that names the workflow, the deputy and what they did. A deputy never activates, changes consents or uses their own accounts.
+The owner names a deputy until an end date with `agnes workflow deputy add <workflow> <user> --until <date>`, where `<user>` is the person's email or user id. A deputy can look at the workflow's runs, pause and resume it, settle an unknown outcome, answer approvals routed to the owner and run a failed run again from its failed step; a deputy does not start new runs or cancel them, and is told so when they try. When a deputy pauses the workflow, its page names the deputy. Each of these is recorded under the deputy's name, and the owner gets a notification that names the workflow, the deputy and what they did. A deputy never activates, changes consents or uses their own accounts.
 
-`agnes workflow handover <workflow> --to <user>` gives the workflow to someone else. It is paused, approvals waiting are cancelled, consents that do not allow succession end, and the new owner resumes it, collects the consents it needs and activates it.
+`agnes workflow handover <workflow> --to <user>` gives the workflow to someone else, named by email or user id. Only the owner can hand it over. It is paused, approvals waiting are cancelled, consents that do not allow succession end, and the new owner resumes it, collects the consents it needs and activates it.
 
 Pausing, deactivating and withdrawing a consent keep working even when Workflows are turned off.
 
@@ -507,7 +510,9 @@ Pausing, deactivating and withdrawing a consent keep working even when Workflows
 Anyone signed in can write a workflow and becomes its owner. Sharing follows
 Artifacts: a Reader can open it, an Editor can save new versions and start
 test runs, and only the owner and admins manage it. If a workflow is moved to a new owner, or put in the
-bin, it is paused; restoring it from the bin does not turn it back on.
+bin, it is paused; restoring it from the bin does not turn it back on. A workflow in the bin is left out of the
+**Workflows** list and of `agnes workflow list`, for its owner and its deputies too, until it is restored.
+A person who can submit a workflow's form but cannot open the workflow sees the form without a link back to it.
 
 An admin turns Workflows on in the server settings. Until then these commands
 and tools say workflows are not turned on.
@@ -575,4 +580,9 @@ An approver agent can also answer "not sure, ask a person" when the step says
 `approval: agent($bindings.reviewer) or person($bindings.owner)`. If it allows, nobody is asked; if it denies, the
 block is reworked; if it is not sure, the person gets the approval. Inside a rework block a plain `agent` step followed by a `person` step can also answer "not sure"; with no person after it the run ends as rejected. If the approver agent is edited after the workflow was activated, its approvals wait until the workflow is activated again.
 
-You cannot start a test run from a step inside a rework block; start from the block or before it.
+You cannot start a test run from a step inside a rework block; start from the block or before it, so the run page
+offers **Run from this step** only outside such a block. Steps can read the round as `$rework.iteration`, numbered as
+the run page numbers rounds: 1 in the first round, 2 after the first rejection. On the run page a step of a round
+that was sent back shows as Stopped with "sent back for rework", not as Failed, and is not counted among the failed
+steps; the Activity
+list starts a fork or a rework block when it starts, before the steps inside it.

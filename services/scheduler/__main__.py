@@ -1408,6 +1408,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
         "kind": "agent-job-deliveries",
         "idempotency_key": "agent-job-deliveries",
     },
+    "service-problem-posts": {
+        "kind": "service-problem-posts",
+        "idempotency_key": "service-problem-posts",
+    },
     "agent-job-sweep": {
         "kind": "agent-job-sweep",
         "idempotency_key": "agent-job-sweep",
@@ -2331,6 +2335,16 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["agent-job-deliveries"],
+            )
+        )
+        jobs.append(
+            (
+                "service-problem-posts",
+                deliveries_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["service-problem-posts"],
             )
         )
 

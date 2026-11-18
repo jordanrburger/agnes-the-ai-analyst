@@ -5005,8 +5005,9 @@ CATALOG: dict[str, AuditEvent] = {
     "workflow.handover": AuditEvent(
         "workflow.handover",
         "mutation",
-        "A workflow's owner handed it to another person: it was paused, the authority epoch moved, pending "
-        "approvals were voided and consents that do not allow succession lapsed.",
+        "A workflow changed owner, by its owner's handover or an admin's transfer: it was paused, the authority "
+        "epoch moved, pending approvals were voided and consents that do not allow succession lapsed; params "
+        "say who did it (by) and how many approvals, tasks, consents and deputies it ended.",
     ),
     "workflow.job_grant": AuditEvent(
         "workflow.job_grant",

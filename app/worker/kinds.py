@@ -2744,6 +2744,12 @@ def _run_agent_job_deliveries(payload: dict) -> dict:
     return run_agent_job_deliveries(payload)
 
 
+def _run_service_problem_posts(payload: dict) -> dict:
+    from app.worker.kinds_service_problem_posts import run_service_problem_posts
+
+    return run_service_problem_posts(payload)
+
+
 def _run_agent_schedule_result_post(payload: dict) -> Any:
     from app.worker.kinds_agent_schedule_result_post import run_agent_schedule_result_post
 
@@ -3640,6 +3646,15 @@ def register_all_kinds() -> None:
         JobKind(
             name="agent-job-deliveries",
             handler=_run_agent_job_deliveries,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="service-problem-posts",
+            handler=_run_service_problem_posts,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,

@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0577_workflow_prune_indexes",
+    "0578_service_problem_posts"
+  ],
+  "stamp": "0579_workflow_live_rerun"
+}

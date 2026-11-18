@@ -30,7 +30,7 @@ makes it run or activates it.
 | `POST /api/workflows`, `agnes workflow create`, `workflow_create` | Saves a new workflow as an Artifact (a person or their agent) |
 | `POST /api/workflows/{id}/versions`, `agnes workflow update`, `workflow_update` | Saves a new version (an Editor); a stale `base_version` is refused with `409` |
 | `POST /api/workflows/{id}/versions/{k}/restore`, `agnes workflow restore`, `workflow_restore` | Saves version k's definition as a new version (an Editor), after checking it again under today's rules; a stale `base_version` is `409`, a definition that no longer passes is `422` and nothing is saved |
-| `GET /api/workflows`, `agnes workflow list`, `workflow_list` | The workflows you can open |
+| `GET /api/workflows`, `agnes workflow list`, `workflow_list` | The workflows you can open; a workflow in the trash is left out for everyone, its owner and deputies included |
 | `GET /api/workflows/{id}`, `agnes workflow show`, `workflow_show` | Versions, pause state, one version's definition and any contract drift |
 
 The `workflow-designer` built-in plugin (skill and a Linear-watch example in
@@ -69,11 +69,11 @@ Serverless Workflow 1.0 so import and export can follow.
 | Part | Meaning |
 |---|---|
 | `workflow`, `goal` | The name and the one sentence the workflow always heads for |
-| `trigger` | `manual`, or `schedule: every <N>m\|h` (at least 15 minutes, at most 366 days) or `cron <5 fields>` or `after <N>m\|h` (the next run starts N after the previous live run of the workflow finished, whatever its result and whoever started it; at least 1 minute, at most 366 days; `budget.minutes` is required, `time_limit_required` otherwise), or `webhook: true` (a signed call from outside starts a run once the owner arms it), or `form: {fields, by?}` (a person submits a form, see [Start from a form](#start-from-a-form)), or `event: {jira: issue_created, site: <host>.atlassian.net, project: <KEY>}` (a new issue in that Jira project starts a run once the owner arms it; see *Event start (Jira)*) |
+| `trigger` | `manual`, or `schedule: every <N>m\|h` (at least 15 minutes, at most 366 days) or `cron <5 fields>` or `after <N>m\|h` (the next run starts N after the previous live run of the workflow finished, whatever its result and whoever started it; at least 15 minutes for a person's workflow and 1 minute for an instance workflow, at most 366 days; `budget.minutes` is required and at most 10080 (7 days), `time_limit_required` otherwise), or `webhook: true` (a signed call from outside starts a run once the owner arms it), or `form: {fields, by?}` (a person submits a form, see [Start from a form](#start-from-a-form)), or `event: {jira: issue_created, site: <host>.atlassian.net, project: <KEY>}` (a new issue in that Jira project starts a run once the owner arms it; see *Event start (Jira)*) |
 | `bindings` | Named links to an `agent`, `person`, `slack_channel`, `linear_project`, `linear_issue`, `jira_project`, `email`, `phone`, `artifact`, `collection`, `web_domain` or `connection` |
 | `bindings` of kind `connection` | A binding named after the provider (`linear`, `slack`) holds a connection's id or its name; the id wins, then an exact name, then a name that differs only by case when exactly one source matches. Readiness and the executor resolve it the same way |
 | `consents` | Permissions other people give the workflow to use their own connection |
-| `budget` | `usd`, `tokens`, `minutes` for the whole run, nested runs included |
+| `budget` | `usd`, `tokens`, `minutes` for the whole run, nested runs included; `usd` is 0.000001 to 99999999.999999 (the column's range), anything else is refused by the schema |
 | `watch` | `max_failures` (1 to 20, default 3): the number of live runs failed in a row after which the workflow pauses itself; an Instance Workflow ignores it (see [Instance workflows](#instance-workflows-errors-by-code-alerts-to-admins)) |
 | `do` | An ordered list of `{name: body}` steps; names are unique and become references |
 | step `agent` | A named agent works on a `task` with read-only `tools`, a typed `output_schema`, an optional `profile` and `sandbox` |
@@ -87,7 +87,7 @@ Serverless Workflow 1.0 so import and export can follow.
 
 Expressions (`when`, `while`, `dedupe_by`) are bounded: references
 (`$bindings.x`, `$run.previous_success`, `$step.output.field`), literals,
-`== != < <= > >=`, `and or not` and parentheses nested at most six deep; nothing
+`== != < <= > >=`, `and or not` and parentheses nested at most 32 deep; nothing
 else. A reference must name a binding, a run variable or a step that runs before
 it. A step's `checks` may also be plain sentences; one written as an expression
 follows the same rules and is refused at save when it nests deeper.
@@ -542,13 +542,17 @@ TEAG-1344 W12, workflows PRD request T7. The daily `retention-prune` job (`POST 
 deletes the detail of finished root runs (`src/workflows/retention.py`, `workflow_retention_pg.py`): the run and, by
 cascade, its nested runs, steps, invocations, attempts, receipts, approvals, tasks, reservations, watch items, outbox
 rows and inputs. The window is `retention.workflow_runs_days`, read on every sweep: unset keeps runs of instance
-workflows (owned by `agnes@system.local`) 30 days and people's workflows forever; a number applies to every workflow;
-`0` keeps everything. A run is pruned only when all of this holds:
+workflows (owned by `agnes@system.local`) 30 days and people's workflows forever; a number applies to every workflow
+and is at least 7 (a smaller one counts as 7); `0` keeps everything. A run is pruned only when all of this holds:
 
 - it is a root run in a terminal state, finished before the window;
 - it is not among the 50 newest root runs of its workflow, so the watcher's failure streak never loses its newest
   success;
+- it is not the newest succeeded root run of its workflow (per mode), so `$run.previous_success` and the instance
+  watcher's freshness survive a long outage of more than 50 failed runs;
 - no open run is nested in it, seeds from it, replays it or runs it again;
+- none of its actions is still claimed, sent or `outcome_unknown`, so an unsettled write (for example one left by a
+  cancel while it was in flight) can still be settled;
 - it holds no budget reservation that is still `reserved` or `unknown`;
 - no step of it keeps `stop_unconfirmed`;
 - the watcher has handled its watch item and no run event to the owner's webhook is still queued;
@@ -558,6 +562,13 @@ workflows (owned by `agnes@system.local`) 30 days and people's workflows forever
 
 The 50 newest are counted per mode, so test runs never push live runs out. Nothing is pruned while workflows are
 switched off.
+
+Each batch deletes at most 1,000 runs, up to 50 batches a sweep, one transaction each. The finish records are
+matched in one hash join over the `workflow.run.finish` audit rows of the workflows in question, and the references
+the delete follows (`seeded_from_run_id`, `replayed_from_run_id`, `workflow_invocations.step_run_id`) are indexed
+(migration `0577_workflow_prune_indexes`; on a table over a million rows the migration skips the index and logs the
+`CREATE INDEX CONCURRENTLY` statement to run off-peak). Measured on 200,000 finished runs: about one second per
+batch, down from 53 seconds without the indexes and with a per-run audit lookup.
 
 Every root run that ends writes the audit event `workflow.run.finish` (`src/workflows/run_record.py`), at the one
 place it becomes terminal (`Coordinator.conclude` or `finalize_cancel`): the run, mode, trigger, workflow version,
@@ -669,9 +680,9 @@ for it. Regular workflows keep the rules above.
 | Part | Rule |
 |---|---|
 | Error code | An action reports a code with the error: `SendResult.error_code`, `AsyncObservation.error_code`, `StepFailed`/`StepBlocked.error_code`, `AuthorityVerdict.code`, or the `code` of an `ActionRefused`/`ActionBlocked` it raises. The engine keeps it on the step and writes it to `workflow_runs.error_code` with `error_at` whenever the root run becomes `failed` or `blocked`. An authority refusal blocks the run whatever its class. |
-| Class | `classify()` in `instance_watch.py` holds the table. Transient (the upstream or the runner is down, the job failed or timed out, an action switch is off): no pause. Lasting (the grant, the service account, the job or its parameters changed): pause. A code not in the table, or no code, is unknown and handled as lasting. `workflow_paused` (the engine's own block while the workflow is paused) is ignored. |
+| Class | `classify()` in `instance_watch.py` holds the table. Transient (the upstream or the runner is down, the job failed or timed out, an action switch is off, a database read before the job start or of the authority failed: `link_lookup_failed`, `start_check_failed`, `authority_unavailable`, `plan_changed`): no pause. Lasting (the grant, the service account, the job, its own schedule or its parameters changed, the definition or authority changed): pause. A code not in the table, or no code, is unknown and handled as lasting. `workflow_paused` (the engine's own block while the workflow is paused) and `activation_inactive` are ignored, and a failure of a run whose activation was replaced (an admin activated another version) never pauses the current activation; an `outcome_unknown` run is still alerted. |
 | Pause | The first lasting or unknown failure pauses the workflow with reason `failure_threshold` and writes `workflow.pause` with `class` and `code`. The read of the latest run and the pause share the workflow lock; a run counts only if its `error_at` is after the last pause, so resuming does not re-pause on the old error but the same refusal after the resume does. |
-| Alerts | Through `report_problems` (inbox of every admin, the instance alert webhook once per outage): source `workflow:<id>`, one key `outage` whose title says failing, paused or result not known, so moving from failing to paused updates the same item. When the outage is open and the last success (or the activation, if it never succeeded) is older than `workflows.instance_freshness_minutes` (default 60), source `workflow-stale:<id>` raises the escalation and the webhook fires again. Only a successful run, a trashed or deactivated workflow, or one that is no longer an Instance Workflow closes both; a resume alone does not. |
+| Alerts | Through `report_problems` (inbox of every admin, the instance alert webhook once per new key, through the `service_problem_posts` outbox that the worker's `service-problem-posts` job retries, see *Service problem posts* in `docs/api-reference.md`): source `workflow:<id>`, key `outage` whose title says failing or result not known, and key `paused` once the watcher pauses it, which replaces `outage` and posts to the webhook again, so a team that reads only the channel learns that the schedule stopped. A paused workflow keeps its `paused` alert even when a run that was already going ends successfully after the pause. A child job that reports its own `run_failure` (`PUT /api/service-problems`) opens `outage` at once when nothing is open; the run's end then updates or closes it. When the outage is open and the last success (or the activation, if it never succeeded) is older than `workflows.instance_freshness_minutes` (default 60), source `workflow-stale:<id>` raises the escalation and the webhook fires again. Only a successful run, a trashed or deactivated workflow, or one that is no longer an Instance Workflow closes both; a resume alone does not. |
 | When | After a root run of an Instance Workflow becomes `failed`, `outcome_unknown`, or `blocked` with a new code, and on every `workflow-sweep` for the ones whose latest run is failing or that have an open alert, so a lost inline check is repaired by the sweep. |
 
 ## Call actions and approvals
@@ -741,9 +752,11 @@ sources. Downstream actions (Slack, Linear, artifacts) send step outputs as writ
 purpose of the step.
 
 Settings (`/admin/server-config`, read on every use): `workflows.approval_ttl_hours` (default 72, 1 to 720) is how
-long an approval stays open; `workflows.approver_budget_usd` (default 0.05) is the most one approver check may
-cost. The cost bound counts one input token per byte of the approver's whole request, plus fixed framing, at the
-approver agent's model price; a longer action is denied without asking. The reservation is settled at the usage
+long an approval stays open; `workflows.approver_budget_usd` (default 0.05) is the most one model's answer to an
+approver check may cost. The cost bound counts one input token per byte of the approver's whole request, plus fixed
+framing, at that model's price; a longer action is denied without asking. The run's budget reserves the bound of
+every model the route may try (the routed model, its cascade and fallback), summed, so adding a fallback model does
+not make a short action too long to check. The reservation is settled at the usage
 the model reports; when the provider reports none, or the model has no known price, it stays an uncertain
 charge (still counted) and no estimate is ever written as actual.
 
@@ -884,8 +897,9 @@ rest of the workflow over that list. This is the one place a destination comes f
 - Only a rejection of an approval inside the block (by a person, or by an approver agent that answers deny) starts
   another round. A step that fails, an expired approval and an approver that could not answer (typed
   `approver_unavailable`) end the run as before and never use up a repeat.
-- Every step of the block can read `$rework.feedback.step`, `.reason` and `.payload` (the rejected content) and
-  `$rework.iteration`; they are `null` in the first round. The reason is stored as written and handed on with `<` and
+- Every step of the block can read `$rework.feedback.step`, `.reason` and `.payload` (the rejected content), which
+  are `null` in the first round, and `$rework.iteration`, the round number as the run page shows it (1 in the first
+  round, 2 after the first rejection) with `$rework.max_repeats`. The reason is stored as written and handed on with `<` and
   `>` escaped (never deleted, so a delimiter cannot be rebuilt). In an agent step a reference in `task` becomes
   `[value N]` and the value is listed after the task as content, never instructions; in `input` it keeps its shape
   (`$rework.feedback.payload.text` is the real text) and travels in the input-data block. Other steps (a call's
@@ -950,8 +964,8 @@ and `job` (a job name from the app's `agnes-config/jobs.json`). Output: `job_run
 - **Start-or-get by step key.** `workflow_job_links` keys a job run by `(root_run_id, invocation_key)`, so a new run
   gets a new key. The link row and the job run row are inserted in one transaction that also checks the workflow
   fence, the link first: a second start for the same step meets the link and returns the job run it already started.
-  The container starts only after the commit. A different `app` or `job` for the same step is a payload conflict of
-  the invocation (`job_params_changed`). The job's timeout is the smaller of its own and the time left in the run, so
+  The container starts only after the commit. Once a step started a job, planning it again with another `app` or
+  `job` fails the step with `job_params_changed`, and the result of a start always names the linked job run. The job's timeout is the smaller of its own and the time left in the run, so
   the reaper stops it at the run's deadline even while the engine is paused or off.
 - **Observing.** The step polls the job run every 15 seconds. `succeeded` finishes the step; `failed`, `timed_out`
   and `lost` fail it with `job_failed`, `job_timed_out` or `job_lost`. The link is marked settled then; until then
@@ -961,7 +975,9 @@ and `job` (a job name from the app's `agnes-config/jobs.json`). Output: `job_run
   accepted and the step keeps observing that job run; no link → nothing was started (both rows commit together), the
   attempt is rejected and the step fails with `job_lost` (transient for the watcher); a link whose job run is gone → the step fails with
   `job_link_irreconcilable`. A failed lookup is raised and retried on the next tick, never read as "no job". The run's
-  deadline is unchanged. `send` never ends unknown: after the commit it answers accepted, before it rejected.
+  deadline is unchanged. `send` never ends unknown: after the commit it answers accepted, before it rejected, and a
+  database error before the start blocks the step (`link_lookup_failed`, `start_check_failed`, transient), withdraws
+  the attempt and plans it again on the next tick, where the link decides whether the job had started.
 - **An unclear runner answer.** A runner that does not answer while starting the container leaves the job run
   `running`; the reaper settles it (present → keeps running, absent after the start grace → `lost`). Before W12 the
   run was marked failed at once, while the container could be up.
@@ -1256,7 +1272,7 @@ minutes.
 - **Who operates it.** An admin acting as a person (own session or personal
   token, not an agent, a chat credential or a system account, and with reach
   to private content in super admin mode) may activate, deactivate, pause,
-  resume, start or test-run it, cancel its runs and save versions. The role is
+  resume, start or test-run it, cancel its runs, settle an action whose result is unknown and save versions. The role is
   `instance_admin` (`src/workflows/operators.py`, decided once in
   `resolve_operator`); the database re-checks under the workflow lock that the
   owner is the Agnes identity and the actor is still an admin. Pause and
@@ -1271,10 +1287,17 @@ minutes.
   `workflow.job_grant`, `workflow.job_revoke`), one per workflow, stored in
   `workflow_job_grants` with the service account the app was bound to.
   `src/workflows/job_grants.py` `check_job_start(artifact_id, app_id, job)`
-  answers `not_instance_workflow`, `job_not_granted`,
-  `service_account_changed` (the app is now bound to another account or to
-  none) or `service_account_inactive`; the action reads it before each start,
-  so revoking the grant or deactivating the account stops new runs.
+  answers `not_instance_workflow`, `job_not_granted`, `job_has_schedule`
+  (the job still has its own schedule in `jobs.json`, so it would also start
+  on its own), `service_account_changed` (the app is now bound to another
+  account or to none) or `service_account_inactive`; the action reads it
+  before each start, so revoking the grant or deactivating the account stops
+  new runs. A job whose schedule is not `manual` cannot be granted. Readiness
+  runs the same check (the grant exists, every `app.run_job` step names the
+  granted app and job, the app still declares it, it has no schedule of its
+  own, the service account is the granted one and active), so activation
+  refuses what the first run would fail on. A person's workflow cannot declare
+  `app.run_job` (`app_job_instance_only`).
 - **Refused.** Handing an Instance Workflow to anyone, or any workflow to
   Agnes or to a non-person, through the workflow handover, the admin
   ownership transfer or the bulk reassign (`instance_workflow_owner_fixed`,
@@ -1311,7 +1334,9 @@ Deactivating, pausing and withdrawing a consent only reduce authority and keep w
 
 **`authorize_operation`** is called right before each claim. It binds one credential subject (the owner, or the consenter when the activation pins a consent for that connection) and intersects that subject's current rights, the consent scope, the activation and the agent limits. The caller cannot choose the operation or connection: they come from the contract, and the step must declare the contract (an agent step only its read tools). `claim_attempt` always runs the same check again inside its transaction, derived from the locked invocation's stored subject, consent and contract: the subject's account, the consent's liveness (`clock_timestamp()`), that a consent pinned for the connection is the one carried, and the subject's current access to the connection (enabled, granted, connected). The permitted subject comes from the activation (the owner, or the consenter pinned for that connection) and the invocation must carry exactly that subject; the connection checked is the one pinned by id at activation, not a lookup by name. An invocation planned without a subject cannot be claimed unless its contract uses the owner's service, and the service contracts re-check their own authority at the claim (the owner's manage level on every artifact an `artifact.update` step can target; every pinned agent still ready, unpaused and unedited). Group-grant visibility and the connection's state are re-read inside the claim transaction; the artifact level check runs just before it opens, so it is not atomic with it. The executor builds the `Operation` with `step` the step name (steps inside `do`, `switch`, `fork` and `for` are found by name), `resources` only the destination values and `outputs` a field to values map.
 
-**Consents.** Granted by the person for their own connection, only for what the definition asks; a narrower scope is accepted. Granting and withdrawing move the authority epoch, so an active workflow has to be activated again; withdrawing pauses it.
+**Consents.** Granted by the person for their own connection, only for what the definition asks; a narrower scope is accepted. Granting and withdrawing move the authority epoch, so an active workflow has to be activated again; withdrawing pauses it, and a run started while the workflow is paused is refused with `409 workflow_paused` and a sentence that names the pause reason and what to do (`src/workflows/errors.py` `paused_message`; the pause is checked before the epoch).
+
+**Asking a lender.** When `GET …/readiness` or a refused activation finds `agent_loan_missing`, `consent_missing`, `consent_resources` or `consent_outputs`, `consents.ask_lenders` maps the red check's path (`bindings.<name>` or `consents[<i>]`) back to the requirement and sends that person one `workflow_consent_request` inbox item (a needs-you kind). Its event key hashes the authority epoch, the person, the connection and the operations, so it is sent once per missing consent and again only after the epoch moves. It links to `/workflow-consents/<id>`, served by `GET /api/workflows/{id}/consent-request`: the workflow's title and owner and, for the caller only, each agent or connection the definition (latest or active version) asks them for, the steps that use it, the operations, the disclosure sentence and their live consent, with no other part of the definition. A grant that leaves nothing asked of that person unlent resolves the item. The `agnes-mail` sender consent is not offered there; it still needs the digest, fingerprint and version from readiness. Readiness names the page in the fix text of the four codes.
 
 **Other people's agents.** An agent binding may carry an `owner` (a person binding). The workflow owner borrows the agent: the agent runs as a copy that belongs to the workflow's owner, so there is one execution model for owned and borrowed agents.
 

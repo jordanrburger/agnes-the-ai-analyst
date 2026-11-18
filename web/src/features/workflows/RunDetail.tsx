@@ -44,6 +44,10 @@ import {
   stepName,
   stepPathText,
   startedBy,
+  inReworkRound,
+  runProblem,
+  SENT_BACK,
+  sentBackSteps,
 } from './runs'
 import type {
   RerunState,
@@ -160,12 +164,14 @@ function PlannedInTest({ planned }: { planned: PlannedTestAction }) {
 
 function StepDetail({
   step,
+  sentBack,
   invocations,
   rerun,
   owner,
   onSettle,
 }: {
   step: RunStep
+  sentBack: boolean
   invocations: RunInvocation[]
   owner: string
   rerun?: { busy: boolean; start: () => void }
@@ -179,7 +185,12 @@ function StepDetail({
   const stopped = stepState(step) === 'cancelled'
   return (
     <div className="tw:flex tw:flex-col tw:gap-3">
-      {error && (
+      {sentBack && (
+        <Note tone="neutral" heading="This round was sent back for rework">
+          {error ?? 'An approval in this round was refused, so the next round replaced it.'}
+        </Note>
+      )}
+      {error && !sentBack && (
         <Note
           tone={stopped ? 'neutral' : 'danger'}
           heading={stopped ? 'This step was stopped' : 'This step failed'}
@@ -594,24 +605,29 @@ export function RunDetail({
   const blockedChecks = detail.console?.blocked_checks ?? []
   const versionTest = detail.console?.version_test === true
   const notAcknowledged = detail.console?.disclosure_not_acknowledged ?? []
+  const runIssue = runProblem(run)
+  const sentBack = sentBackSteps(steps)
   const items: CollapsibleListItem[] = steps.map((step) => {
-    const mark = stepMark(step)
+    const wasSentBack = sentBack.has(step.id)
+    const mark = stepMark(wasSentBack ? { state: SENT_BACK } : step)
     return {
       id: step.id,
       summary: (
         <>
-          <span title={stepPathText(step)}>{stepName(step)}</span> <StatusMark {...mark} quiet />
+          {stepName(step)} <StatusMark {...mark} quiet />
+          {wasSentBack && ' · sent back for rework'}
           {step.attempts > 0 && ` · Attempt ${step.attempts} of ${step.max_attempts}`}
         </>
       ),
       detail: (
         <StepDetail
           step={step}
+          sentBack={wasSentBack}
           invocations={invocations}
           owner={ownerName}
           onSettle={onSettle}
           rerun={
-            canRerun && step.run_id === run.id
+            canRerun && step.run_id === run.id && !wasSentBack && !inReworkRound(step)
               ? {
                   busy: rerun.isPending,
                   start: () => rerun.mutate(step.step_path),
@@ -620,20 +636,17 @@ export function RunDetail({
           }
         />
       ),
-      defaultOpen: stepState(step) === 'failed' || step.state === 'blocked',
+      defaultOpen: (stepState(step) === 'failed' && !wasSentBack) || step.state === 'blocked',
     }
   })
 
   return (
     <div className="tw:flex tw:flex-col tw:gap-4">
       {back}
-      {run.error && (
-        <Note
-          tone="danger"
-          heading={isOpen(run) ? 'This run needs attention' : 'This run did not finish'}
-        >
+      {runIssue && (
+        <Note tone={run.state === 'cancelled' ? 'neutral' : 'danger'} heading={runIssue.heading}>
           <div className="tw:flex tw:flex-col tw:gap-2">
-            <span>{run.error}</span>
+            <span>{runIssue.text}</span>
             {blockedChecks.map((check) => (
               <CheckFix
                 key={`${check.code}:${check.subject ?? ''}`}
@@ -755,7 +768,7 @@ export function RunDetail({
         {items.length === 0 ? (
           <StateView state="empty" message="No step has started yet." />
         ) : (
-          <CollapsibleList label="Steps of this run" items={items} initialCount={50} />
+          <CollapsibleList label="Steps of this run" items={items} initialCount={50} wrap />
         )}
       </SectionCard>
       {settleDialog}

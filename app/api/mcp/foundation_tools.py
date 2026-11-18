@@ -1716,6 +1716,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "workflow_pause",
     "workflow_resume",
     "workflow_consents",
+    "workflow_consent_request",
     "workflow_consent_grant",
     "workflow_consent_revoke",
     "workflow_deputies",
@@ -2187,6 +2188,7 @@ WORKFLOW_TOOL_NAMES: frozenset[str] = frozenset(
         "workflow_pause",
         "workflow_resume",
         "workflow_consents",
+        "workflow_consent_request",
         "workflow_consent_grant",
         "workflow_consent_revoke",
         "workflow_deputies",
@@ -20265,6 +20267,20 @@ def register_foundation_tools(
         artifact_id = await _artifact_id(artifact_id)
         return await _artifact_call("get", f"/api/workflows/{_path_segment(artifact_id)}/consents")
 
+    @tool(read_only=True, title="Show What A Workflow Asks You To Lend")
+    async def workflow_consent_request(artifact_id: str) -> dict:
+        """Show what a workflow asks you to lend: one of your agents or connections, for which steps or operations.
+
+        Works without access to the workflow itself, for the person it asks. Returns ``{"artifact_id",
+        "workflow_title", "owner_name", "owner_email", "asks": [{"kind", "connection", "name", "operations",
+        "steps", "expires_at", "disclosure", "consent"}], "other_consents"}``; lend one with
+        ``workflow_consent_grant`` (its ``connection`` and ``operations``), withdraw with
+        ``workflow_consent_revoke`` (``consent.id``). Mirrors ``GET /api/workflows/{id}/consent-request`` and
+        ``agnes workflow consent asked``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        return await _artifact_call("get", f"/api/workflows/{_path_segment(artifact_id)}/consent-request")
+
     @tool(read_only=False, title="Grant A Workflow Consent")
     async def workflow_consent_grant(
         artifact_id: str,
@@ -20352,7 +20368,7 @@ def register_foundation_tools(
 
         Args:
             artifact_id:    The workflow's artifact id, share id, or reader link.
-            deputy_user_id: The deputy's user id.
+            deputy_user_id: The deputy's email or user id.
             ends_at:        ISO timestamp when the grant ends.
 
         Mirrors ``PUT /api/workflows/{id}/deputies/{user}`` and ``agnes workflow deputy add``.
@@ -20366,7 +20382,8 @@ def register_foundation_tools(
 
     @tool(read_only=False, destructive=True, idempotent=True, title="Remove A Workflow Deputy")
     async def workflow_deputy_remove(artifact_id: str, deputy_user_id: str) -> dict:
-        """End a deputy grant — owner only. Returns ``{"ok": true}``. Mirrors
+        """End a deputy grant — owner only; ``deputy_user_id`` is the deputy's email or user id.
+        Returns ``{"ok": true}``. Mirrors
         ``DELETE /api/workflows/{id}/deputies/{user}`` and ``agnes workflow deputy remove``.
         """
         artifact_id = await _artifact_id(artifact_id)
@@ -20376,7 +20393,7 @@ def register_foundation_tools(
 
     @tool(read_only=False, title="Hand Over A Workflow")
     async def workflow_handover(artifact_id: str, new_owner_user_id: str) -> dict:
-        """Hand a workflow to another person — its owner only, and only a person.
+        """Hand a workflow to another person — its owner only, and only a person, named by email or user id.
 
         The workflow is paused, its authority epoch moves, pending approvals are void, deputies are removed
         and every consent that does not allow succession lapses. The new owner resumes it, asks for the
