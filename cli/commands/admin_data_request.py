@@ -83,7 +83,7 @@ def resolve(
     duplicate_of: str = typer.Option("", "--duplicate-of", help="With duplicate: the other open Data Request id"),
     as_json: bool = typer.Option(False, "--json", help="Print the resolved request as JSON"),
 ):
-    """Mark a Data Request in progress, or resolve it as added, a duplicate of another, or declined."""
+    """Mark a Data Request in progress, or resolve it as added, duplicate or declined."""
     body: dict[str, Any] = {"resolution": resolution, "note": note, "table_ids": table}
     if duplicate_of:
         body["duplicate_of"] = duplicate_of
