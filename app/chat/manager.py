@@ -1277,7 +1277,7 @@ class LiveSession:
     #: pair that both end one turn.
     turn_run: ChatRun | None = None
     run_bindings: dict[str, str] = field(default_factory=dict)
-    tool_denials_this_turn: tuple[str | None, int] = (None, 0)
+    tool_denials_by_turn: dict[str | None, int] = field(default_factory=dict)
     deferred_turn_opens: dict[str, tuple[str | None, str, str | None]] = field(default_factory=dict)
     #: The last ``(state, outcome)`` pair published on the owner's session
     #: status channel (see ``app/chat/session_status.py``), or ``None``
@@ -9166,13 +9166,18 @@ class ChatManager:
         from app.chat.types import COPILOT_TOOL_DENIAL_FRAMES_PER_TURN, COPILOT_TOOL_DENIAL_REASONS
         from app.switches import switch_value
 
-        counted_turn, count = live.tool_denials_this_turn
-        count = count + 1 if counted_turn == live.turn_id else 1
-        live.tool_denials_this_turn = (live.turn_id, count)
+        turn_id = frame.get("turn_id")
+        if not isinstance(turn_id, str) or not (
+            turn_id == live.turn_id or turn_id in live.turns_undone or turn_id in live.run_bindings
+        ):
+            turn_id = None
+        counts = live.tool_denials_by_turn
+        count = counts.pop(turn_id, 0) + 1
+        counts[turn_id] = count
+        if len(counts) > _RUN_BINDINGS_MAX:
+            counts.pop(next(iter(counts)))
         if count > COPILOT_TOOL_DENIAL_FRAMES_PER_TURN or not switch_value("copilot_conversations"):
             return
-        turn_id = frame.get("turn_id")
-        turn_id = turn_id if isinstance(turn_id, str) and 0 < len(turn_id) <= 64 else None
         tool = frame.get("tool")
         reason = frame.get("reason")
         self._write_audit_off_loop(
