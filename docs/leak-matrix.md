@@ -97,6 +97,33 @@ perform the unshare itself: run it, remove the share, run it again, and swap the
 persona in the declaration. The second run proves the claim went dark with the
 source and not at some later sweep.
 
+### Building the check for one instance
+
+`scripts/leak_matrix_source_parity.py` writes that declaration for a live
+instance, so nobody picks subjects by hand. With an admin token that sees every
+artifact (for discovery) and the non-admin's own token, it takes, for each kind,
+subjects evidenced only by their own source: one claim, from that source, and
+every edge at the subject evidenced by the same source, since an edge's claim
+also makes its endpoints visible. It then reads each source directly as the
+non-admin and keeps up to `--per-kind` subjects they can open and as many they
+can't. A kind with none on one side is reported "not testable" rather than
+widened.
+
+```bash
+python scripts/leak_matrix_source_parity.py --base-url https://agnes.example.com \
+  --discovery-token env:AGNES_ADMIN_TOKEN --persona-token env:AGNES_NONADMIN_TOKEN \
+  --out /tmp/parity.json
+python scripts/leak_matrix.py --config /tmp/parity.json --redact
+```
+
+The config holds subject and source ids and the persona's catalog, so write it
+outside the repository. The generator prints only counts per kind. `--redact`
+makes the sweep print the same way: subjects by their `label` (such as
+`artifact-closed-1`), other resources as `resource#N`, table, collection and
+file lists as counts, and no response text or quoted names; with `--json` it
+writes the same redacted shape and leaves out `base_url`. Pass
+`--organisation-list-table` when organisations are on.
+
 ## Knowledge graph probes
 
 On the fact graph the sweep reports **existence** and **findings**

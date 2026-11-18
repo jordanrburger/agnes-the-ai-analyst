@@ -2620,6 +2620,16 @@ FIELDS: dict[str, _Field] = {
         "for skill and for memory.",
         "control": "toggle",
     },
+    "graph.record_unknown_sources": {
+        "label": "Say which dependents the graph doesn't record",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": "When a graph answer about relationships includes a table or a metric, it also says that data apps and "
+        "pipelines outside Agnes are not recorded, so whether any of them depends on it is unknown. Without this, "
+        "agents can read their absence as \"nothing depends on it\".",
+        "control": "toggle",
+    },
     "graph.record_organisations": {
         "label": "Add organisations from an entity list",
         "area": "knowledge",

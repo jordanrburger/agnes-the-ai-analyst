@@ -78,6 +78,7 @@ from src.sharepoint_access.admin_surface import (
     subject_visible,
 )
 from src.sharepoint_access.scope import ReadScope
+from src.source_anchors import with_untracked_dependents
 
 logger = logging.getLogger(__name__)
 
@@ -428,7 +429,7 @@ def facts_neighbors(
         params={"node_count": len(result.get("nodes", [])), "edge_count": len(result.get("edges", []))},
     )
     turn_marks.note_graph_result(scope, result)
-    return result
+    return with_untracked_dependents(result)
 
 
 @router.post("/edges")
@@ -483,7 +484,7 @@ def facts_edges(
         },
     )
     turn_marks.note_graph_result(scope, result)
-    return result
+    return with_untracked_dependents(result)
 
 
 @router.post("/aggregate", response_model=GraphAggregateOut, response_model_exclude_unset=True)

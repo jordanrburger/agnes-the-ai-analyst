@@ -61,6 +61,7 @@ from src.mcp_tooling import (
     resolve_share_group_ids,
 )
 from src.models.issue_reports import ISSUE_STATUS_ACTIVE
+from src.source_anchors import with_untracked_dependents
 
 logger = logging.getLogger(__name__)
 
@@ -7286,7 +7287,7 @@ def register_foundation_tools(
         except SubjectNotFound:
             raise ValueError(_GRAPH_NOT_FOUND_HINT.format(subject_id=subject_id)) from None
         return compact_graph_result(
-            result,
+            with_untracked_dependents(result),
             "graph_neighbors",
             next_step=(
                 "Lower `limit`/`fanout`, pass `edge_types` to narrow the traversal, or call "
@@ -7400,7 +7401,7 @@ def register_foundation_tools(
         except GraphQueryTimeout as exc:
             raise ValueError(str(exc)) from None
         return compact_graph_result(
-            result,
+            with_untracked_dependents(result),
             "graph_edges",
             next_step=(
                 "Lower `limit`, narrow with `src_type`/`dst_type`/`src_id`/`dst_id`, or call "

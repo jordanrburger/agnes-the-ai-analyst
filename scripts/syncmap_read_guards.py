@@ -73,6 +73,7 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
         "prefixes": (
             "src/sharepoint_access/scope.py",
             "src/sharepoint_access/acl_facets.py",
+            "src/sharepoint_access/collection_stats.py",
             "src/repositories/sp_origin_pg.py",
             "src/repositories/ops_export_pg.py",
             "src/repositories/graph_alias_provenance_pg.py",
