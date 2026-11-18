@@ -153,6 +153,8 @@ class FakeOkta:
             if not expression:
                 limit = int(params.get("limit", "200"))
                 return httpx.Response(200, json=list(self.users.values())[:limit])
+            if params.get("search", "").startswith('lastUpdated gt "'):
+                return httpx.Response(200, json=list(self.users.values()))
             prefix, suffix = 'profile.login eq "', '"'
             if not (expression.startswith(prefix) and expression.endswith(suffix)):
                 return httpx.Response(400, json={"errorCode": "E0000031"})

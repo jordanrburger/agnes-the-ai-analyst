@@ -25,6 +25,7 @@ SSO_PROVIDER_TYPE = "entra_oidc"
 _lock = threading.Lock()
 _factory: Callable[[str, str, str], GraphClient] | None = None
 _clients: dict[tuple, GraphClient] = {}
+_directory_clients: dict[tuple, GraphClient] = {}
 
 
 @dataclass(frozen=True)
@@ -44,10 +45,15 @@ class ProbeResult:
     admin_group: AdminGroupReport | None = None
 
 
-def _close_all_clients() -> None:
-    for client in _clients.values():
+def _close(clients: dict[tuple, GraphClient]) -> None:
+    for client in clients.values():
         client.close()
-    _clients.clear()
+    clients.clear()
+
+
+def _close_all_clients() -> None:
+    _close(_clients)
+    _close(_directory_clients)
 
 
 def set_client_factory(factory: Callable[[str, str, str], GraphClient] | None) -> None:
@@ -62,15 +68,37 @@ def reset_clients() -> None:
         _close_all_clients()
 
 
+def _secret_fingerprint(secret: str) -> str:
+    return hashlib.sha256(secret.encode()).hexdigest()[:16]
+
+
 def _client(cfg: EntraConfig, secret: str) -> GraphClient:
-    key = (cfg.tenant_id, cfg.client_id, hashlib.sha256(secret.encode()).hexdigest()[:16])
+    key = (cfg.tenant_id, cfg.client_id, _secret_fingerprint(secret))
     with _lock:
         client = _clients.get(key)
         if client is None:
-            _close_all_clients()
+            _close(_clients)
             build = _factory or GraphClient
             client = build(cfg.tenant_id, cfg.client_id, secret)
             _clients[key] = client
+        return client
+
+
+def directory_client(cfg: EntraConfig, secret: str) -> GraphClient:
+    from src.directory.sync import source_settings
+
+    endpoints = source_settings("entra")
+    if not endpoints.base_url and not endpoints.login_url:
+        return _client(cfg, secret)
+    key = (cfg.tenant_id, cfg.client_id, _secret_fingerprint(secret), endpoints.base_url, endpoints.login_url)
+    with _lock:
+        client = _directory_clients.get(key)
+        if client is None:
+            _close(_directory_clients)
+            build = _factory or GraphClient
+            client = build(cfg.tenant_id, cfg.client_id, secret)
+            client.set_endpoints(endpoints.base_url, endpoints.login_url)
+            _directory_clients[key] = client
         return client
 
 

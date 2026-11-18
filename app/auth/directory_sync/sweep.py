@@ -28,11 +28,11 @@ SLEEP: Callable[[float], None] = time.sleep
 
 def _module(provider: str) -> ModuleType:
     if provider == "entra":
-        from app.auth.directory_sync import entra as module
+        from app.auth.group_sources import entra_people as module
     elif provider == "okta":
-        from app.auth.directory_sync import okta as module
+        from app.auth.group_sources import okta_people as module
     else:
-        from app.auth.directory_sync import google as module
+        from app.auth.group_sources import google_people as module
     return module
 
 

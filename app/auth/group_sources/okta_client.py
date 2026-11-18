@@ -49,19 +49,6 @@ class OktaUser:
 
 
 @dataclass(frozen=True)
-class OktaProfile:
-    id: str
-    status: str
-    login: str
-    email: str
-    title: str
-    department: str
-    manager_id: str
-    manager: str
-    display_name: str = ""
-
-
-@dataclass(frozen=True)
 class OktaMember:
     id: str
     login: str
@@ -316,31 +303,6 @@ class OktaClient:
         if not isinstance(raw, dict):
             raise OktaUnavailable("bad_response")
         return raw
-
-    def get_profile(self, user_id: str) -> OktaProfile:
-        response = self._get(f"/api/v1/users/{quote(user_id, safe='')}")
-        try:
-            raw = response.json()
-            profile = raw.get("profile")
-            profile = profile if isinstance(profile, dict) else {}
-
-            def text(key: str) -> str:
-                value = profile.get(key)
-                return value if isinstance(value, str) else ""
-
-            return OktaProfile(
-                id=str(raw["id"]),
-                status=str(raw.get("status") or ""),
-                login=text("login"),
-                email=text("email"),
-                title=text("title"),
-                department=text("department"),
-                manager_id=text("managerId"),
-                manager=text("manager"),
-                display_name=text("displayName") or " ".join(p for p in (text("firstName"), text("lastName")) if p),
-            )
-        except (ValueError, KeyError, TypeError, AttributeError) as exc:
-            raise OktaUnavailable("bad_response") from exc
 
     def _paged(self, path: str, parse, overflow: str, extra: dict | None = None) -> list:
         base = {"limit": "200", **(extra or {})}

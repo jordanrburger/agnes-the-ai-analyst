@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from app.auth.group_sources import okta_config
 from app.auth.group_sources.apply import admin_report_from_member_groups
 from app.auth.group_sources.okta_client import GROUPS_SCOPE, OktaClient, OktaNotFound, OktaUnavailable
+from app.auth.group_sources.okta_client import SCOPE as USERS_SCOPE
 from app.auth.group_sources.okta_config import OktaConfig
 from app.auth.group_sources.group_labels import OKTA_ADDED_BY as ADDED_BY
 from app.auth.group_sources.types import (
@@ -26,6 +27,8 @@ _lock = threading.Lock()
 _factory: Callable[[str, str, str], OktaClient] | None = None
 _clients: dict[tuple, OktaClient] = {}
 _retired: list[OktaClient] = []
+_directory_clients: dict[tuple, OktaClient] = {}
+_directory_retired: list[OktaClient] = []
 _RETRY_SECONDS = 60
 
 
@@ -75,18 +78,27 @@ class ProbeResult:
     admin_group: AdminGroupReport | None = None
 
 
-def _discard_clients() -> None:
-    for client in _retired:
+def _retire(clients: dict[tuple, OktaClient], retired: list[OktaClient]) -> None:
+    for client in retired:
         client.close()
-    _retired[:] = _clients.values()
-    _clients.clear()
+    retired[:] = clients.values()
+    clients.clear()
+
+
+def _discard_clients() -> None:
+    _retire(_clients, _retired)
     _membership.clear()
     _listing.clear()
 
 
+def _discard_every_client() -> None:
+    _discard_clients()
+    _retire(_directory_clients, _directory_retired)
+
+
 def _close_all_clients() -> None:
-    _discard_clients()
-    _discard_clients()
+    _discard_every_client()
+    _discard_every_client()
 
 
 def set_client_factory(factory: Callable[[str, str, str], OktaClient] | None) -> None:
@@ -98,7 +110,7 @@ def set_client_factory(factory: Callable[[str, str, str], OktaClient] | None) ->
 
 def reset_clients() -> None:
     with _lock:
-        _discard_clients()
+        _discard_every_client()
 
 
 def _client(cfg: OktaConfig, signing_key: str) -> OktaClient:
@@ -114,6 +126,27 @@ def _client(cfg: OktaConfig, signing_key: str) -> OktaClient:
             _clients[key] = client
         if cfg.group_centric:
             client.set_scope(GROUPS_SCOPE)
+        return client
+
+
+def directory_client(cfg: OktaConfig, signing_key: str) -> OktaClient:
+    from app.auth.group_sources import okta_keys
+    from src.directory.sync import source_settings
+
+    base_url = source_settings("okta").base_url
+    if not cfg.group_centric and not base_url:
+        return _client(cfg, signing_key)
+    key = (cfg.domain, cfg.client_id, okta_keys.public_jwk(signing_key)["kid"], base_url)
+    with _lock:
+        client = _directory_clients.get(key)
+        if client is None:
+            _retire(_directory_clients, _directory_retired)
+            build = _factory or OktaClient
+            client = build(cfg.domain, cfg.client_id, signing_key)
+            if base_url:
+                client.set_base_url(base_url)
+            _directory_clients[key] = client
+        client.set_scope(USERS_SCOPE)
         return client
 
 

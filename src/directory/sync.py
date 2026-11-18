@@ -264,15 +264,6 @@ class Listing:
     complete: bool = True
 
 
-@dataclass(frozen=True)
-class ProfileUnavailable:
-    code: str
-    missing_scope: str | None = None
-
-
-ReadResult = OrgProfile | ProfileGone | ProfileUnavailable
-
-
 def _text(value: object, limit: int) -> str | None:
     if not isinstance(value, str):
         return None

@@ -1,17 +1,14 @@
 from __future__ import annotations
 
-import hashlib
 import json
-import threading
 import time
-from functools import partial
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from typing import Any
 
 from app.auth.directory_sync import retry
 from app.auth.group_sources import entra, entra_config
-from app.auth.group_sources.entra_config import EntraConfig
 from app.auth.group_sources.entra_client import (
     LIST_FIELDS,
     GraphClient,
@@ -19,103 +16,7 @@ from app.auth.group_sources.entra_client import (
     GraphNotFound,
     GraphUnavailable,
 )
-from src.directory.sync import (
-    MISSING_SCOPE,
-    ListedUser,
-    Listing,
-    ListingError,
-    ProfileGone,
-    ProfileUnavailable,
-    ReadResult,
-    clean_profile,
-)
-
-
-_lock = threading.Lock()
-_clients: dict[tuple, GraphClient] = {}
-_built_with: list[object] = [None]
-
-
-def _close_clients() -> None:
-    for client in _clients.values():
-        client.close()
-    _clients.clear()
-
-
-def reset_clients() -> None:
-    with _lock:
-        _close_clients()
-
-
-def _directory_client(cfg: EntraConfig, secret: str) -> GraphClient:
-    from src.directory.sync import source_settings
-
-    endpoints = source_settings("entra")
-    key = (
-        cfg.tenant_id,
-        cfg.client_id,
-        hashlib.sha256(secret.encode()).hexdigest()[:16],
-        endpoints.base_url,
-        endpoints.login_url,
-    )
-    factory = entra._factory
-    with _lock:
-        if factory is not _built_with[0]:
-            _close_clients()
-            _built_with[0] = factory
-        client = _clients.get(key)
-        if client is None:
-            _close_clients()
-            build = factory or GraphClient
-            client = build(cfg.tenant_id, cfg.client_id, secret)
-            if endpoints.base_url or endpoints.login_url:
-                client.set_endpoints(endpoints.base_url, endpoints.login_url)
-            _clients[key] = client
-        return client
-
-
-def _object_id(client: GraphClient, user_id: str, email: str, tenant_id: str) -> str | ReadResult:
-    from src.repositories import group_sync_state_repo
-
-    state = group_sync_state_repo().get(user_id, entra.SOURCE) or {}
-    if state.get("external_id") and state.get("external_tenant") == tenant_id:
-        return str(state["external_id"])
-    known = entra._oid_from_sign_in(user_id, tenant_id)
-    if known:
-        return known
-    hits = client.find_by_login(email)
-    if not hits:
-        return ProfileGone()
-    if len(hits) > 1:
-        return ProfileUnavailable("ambiguous_login")
-    return hits[0].id
-
-
-def read(user_id: str, email: str) -> ReadResult:
-    cfg = entra_config.load()
-    secret = entra_config.client_secret() if cfg.enabled and cfg.complete else None
-    if not secret:
-        return ProfileUnavailable("not_configured")
-    try:
-        client = _directory_client(cfg, secret)
-        object_id = _object_id(client, user_id, email, cfg.tenant_id)
-        if not isinstance(object_id, str):
-            return object_id
-        try:
-            profile = client.get_org_profile(object_id)
-        except GraphNotFound:
-            return ProfileGone()
-    except GraphUnavailable as exc:
-        return ProfileUnavailable(exc.code, MISSING_SCOPE["entra"] if exc.code == "permission_missing" else None)
-    if not profile.account_enabled:
-        return ProfileGone()
-    return clean_profile(
-        profile.id,
-        unit_path=[profile.department] if profile.department else None,
-        manager=profile.manager_mail or profile.manager_upn,
-        title=profile.job_title,
-        name=profile.display_name,
-    )
+from src.directory.sync import MISSING_SCOPE, ListedUser, Listing, ListingError, ProfileGone
 
 
 def _text(value: Any) -> str | None:
@@ -218,7 +119,7 @@ def _client() -> GraphClient:
     secret = entra_config.client_secret() if cfg.enabled and cfg.complete else None
     if not secret:
         raise ListingError("not_configured")
-    return _directory_client(cfg, secret)
+    return entra.directory_client(cfg, secret)
 
 
 MAX_PAGES = 5000
