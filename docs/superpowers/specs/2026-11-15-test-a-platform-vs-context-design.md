@@ -458,8 +458,11 @@ BENCH_PREFIX=agnes-test-a-$S BENCH_AGNES_PORT=8767 BENCH_PG_PORT=5437 BENCH_GATE
 ```
 
 ```bash
-.venv/bin/python -m scripts.eval.wide_company plain --lock $W/protocol.lock --tiers narrow --cases <the world's 5 guard ids> --runs 1 --max-usd 7 --answer-budget-usd 6 --estimate-per-answer-usd 0.15 --out $R/plain-guard
+.venv/bin/python -m scripts.eval.wide_company plain --lock $W/protocol.lock --tiers narrow --cases <the world's 5 guard ids> --runs 1 --max-usd 8 --answer-budget-usd 6 --estimate-per-answer-usd 0.15 --out $R/plain-guard
 ```
+
+   Stage 2 ran this at `--max-usd 7`. Since #7523's review the plain arm reserves its per-answer limit plus 25%
+   before each answer, $7.50 for a $6 answer, so the command needs at least $8 to start.
 
 5. **Scoring, paid.** The planted controls are free to write.
 
