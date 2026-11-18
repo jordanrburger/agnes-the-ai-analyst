@@ -2347,7 +2347,7 @@ flowchart LR
   e_gwAgentRuns -->|"Notifies the owner when a run needs attention [in-process]"| e_apiNotify
   e_wkMonitoring -->|"Updates stable per-person finding notifications [in-process]"| e_apiNotify
   e_wkRuntime -->|"analytics-rebuild materializes the BigQuery extract [in-process]"| e_apiInstanceAdmin
-  e_wkRuntime -->|"admin-queue-notifications, sharepoint-crawl-watch and…"| e_apiNotify
+  e_wkRuntime -->|"admin-queue-notifications, sharepoint-crawl-watch, telemetry-identity-watch…"| e_apiNotify
   e_wkProductJobs -->|"Retries undelivered support reports and comments [in-process]"| e_apiNotify
   e_wkProductJobs -->|"Applies fetched support changes through the receiver's code [in-process]"| e_apiIssues
   e_wkPersonalAgent -->|"One trace per wake model call [in-process]"| e_apiLlmObservability
@@ -3047,7 +3047,7 @@ flowchart LR
   e_wkRuntime -->|"data-app-tables-rebuild runs the owed view rebuild [in-process]"| e_apiDataAppTables
   e_wkRuntime -->|"collections-purge re-ingests the file [in-process]"| e_apiCollectionsIngest
   e_wkRuntime -->|"jira-refresh updates _meta; jira-org-refresh rebuilds organizations [in-process]"| e_apiJiraConnector
-  e_wkRuntime -->|"admin-queue-notifications, sharepoint-crawl-watch and…"| e_apiNotify
+  e_wkRuntime -->|"admin-queue-notifications, sharepoint-crawl-watch, telemetry-identity-watch…"| e_apiNotify
   e_wkRuntime -->|"data-app-jobs-due starts, polls, stops and removes App job containers [HTTP]"| e_appsRunner
   e_wkProductJobs -->|"Runs the agent turn on the live ChatManager [in-process]"| e_gwChatManager
   e_wkProductJobs -->|"Posts exchange status notes, wakes waiting tasks and delivers finished…"| e_gwAgentExchanges

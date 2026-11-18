@@ -7031,6 +7031,30 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="telemetry_identity_assign",
+        purpose="rollout",
+        issue=7747,
+        introduced="2026-11-18",
+        config_keys=("features", "telemetry_identity_assign"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Assign from Telemetry health: each identity under Sessions without an account gets an Assign "
+            "action and, from its identity hint, a suggested account (an exact e-mail match, a contractor "
+            "`c_<user>@<domain>` address, or a personal address whose name matches exactly one account, the "
+            "last at lower confidence); a suggestion is never applied on its own. While telemetry_health is "
+            "also on, the hourly `telemetry-identity-watch` job sends admins one Inbox notification when "
+            "identities newly need an account (a first hint, or several owner-less sessions in a day), once "
+            "per identity. Off: the page "
+            "lists the identities without actions or suggestions and no notification is sent. Postgres only. "
+            "Read on every request and run."
+        ),
+    ),
+    Switch(
         name="vertex_request_labels",
         purpose="rollout",
         issue=7621,
