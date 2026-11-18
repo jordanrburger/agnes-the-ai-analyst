@@ -1,7 +1,7 @@
 """A workflow activation can be a test snapshot of a saved version
 
-Revision ID: 0578_workflow_test_snapshots
-Revises: 0577_worker_load_minutes
+Revision ID: 0579_workflow_test_snapshots
+Revises: 0578_identity_admin_notified
 Create Date: 2026-11-16
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0578_workflow_test_snapshots"
-down_revision: str | Sequence[str] | None = "0577_worker_load_minutes"
+revision: str = "0579_workflow_test_snapshots"
+down_revision: str | Sequence[str] | None = "0578_identity_admin_notified"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

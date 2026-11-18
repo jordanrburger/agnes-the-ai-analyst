@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0577_worker_load_minutes"
+    "0577_worker_load_minutes",
+    "0578_identity_admin_notified"
   ],
-  "stamp": "0579_workflow_prune_indexes"
+  "stamp": "0580_workflow_prune_indexes"
 }
