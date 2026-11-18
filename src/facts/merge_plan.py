@@ -412,8 +412,9 @@ def _clusters(
 
     def join(facts: Sequence[str], rule: str) -> None:
         ordered = sorted(facts)
-        named = [f for f in ordered if f in held]
-        bare = [f for f in ordered if f not in held]
+        roots = sorted({find(f) for f in ordered})
+        named = [r for r in roots if holders.get(r)]
+        bare = [r for r in roots if not holders.get(r)]
         for i, other in enumerate(named[1:], 1):
             fits = sorted({find(e) for e in named[:i]} - {find(other)})
             fits = [r for r in fits if not refused(find(other), r)]
