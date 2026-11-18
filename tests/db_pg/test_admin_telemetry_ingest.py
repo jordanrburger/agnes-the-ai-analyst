@@ -422,7 +422,7 @@ def test_identities_count_unassigned_sessions_and_list_the_busiest(admin_client,
         {"few": at + timedelta(days=2), "many": at, "none": at + timedelta(days=3), "tied": at + timedelta(days=1)},
         {"few": [None, "analyst1"], "many": [None, None, None, "analyst1"], "none": ["analyst1"], "tied": [None]},
     )
-    rows = {r["id"]: r for r in admin_client.get("/api/admin/telemetry/identities").json()["identities"]}
+    rows = _identities(admin_client)
     assert {i: (r["sessions"], r["unassigned_sessions"]) for i, r in rows.items()} == {
         "few": (2, 1),
         "many": (4, 3),
@@ -443,7 +443,11 @@ def test_a_cursor_from_another_listing_or_junk_is_refused(admin_client, paging_o
     _seed_identities({"a": at, "b": at}, {"a": [None], "b": [None]})
     cursor = admin_client.get("/api/admin/telemetry/identities", params={"limit": 1}).json()["next_cursor"]
     url = "/api/admin/telemetry/identities"
-    for params in ({"cursor": cursor, "with_unassigned_sessions": True}, {"cursor": cursor, "unassigned": True}, {"cursor": "junk"}):
+    for params in (
+        {"cursor": cursor, "with_unassigned_sessions": True},
+        {"cursor": cursor, "unassigned": True},
+        {"cursor": "junk"},
+    ):
         r = admin_client.get(url, params=params)
         assert r.status_code == 400 and r.json()["detail"]["error"] == "invalid_cursor"
 

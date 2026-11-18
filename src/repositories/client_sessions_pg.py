@@ -1937,8 +1937,25 @@ class ClientSessionsPgRepository:
         unassigned_sessions_only: bool = False,
         limit: int,
         after: tuple | None = None,
-    ) -> tuple[list[dict], int]:
+        paged: bool = False,
+    ) -> tuple[list[dict], int | None]:
         params: dict[str, Any] = {"all": not unassigned_only, "limit": limit}
+        scope = "where (:all or i.user_id is null)"
+        sessions = "(select count(*) from client_sessions s where s.identity_id = i.id) as sessions"
+        if not paged:
+            with self._engine.connect() as conn:
+                rows = (
+                    conn.execute(
+                        sa.text(
+                            f"select i.*, {sessions} from client_identities i {scope} "
+                            "order by i.last_seen_at desc, i.id limit :limit"
+                        ),
+                        params,
+                    )
+                    .mappings()
+                    .all()
+                )
+            return [dict(r) for r in rows], None
         later = "i.last_seen_at < :ts or (i.last_seen_at = :ts and i.id > :id)"
         if unassigned_sessions_only:
             join, order = "join", "w.n desc, i.last_seen_at desc, i.id"
@@ -1946,28 +1963,24 @@ class ClientSessionsPgRepository:
             keys: tuple[str, ...] = ("n", "ts", "id")
         else:
             join, order, keyset, keys = "left join", "i.last_seen_at desc, i.id", later, ("ts", "id")
+        page_filter = ""
         if after:
             params.update(zip(keys, after, strict=True))
-        source = (
-            f"from client_identities i {join} ({_UNASSIGNED_SESSIONS}) w on w.identity_id = i.id "
-            "where (:all or i.user_id is null)"
-        )
+            page_filter = f" and ({keyset})"
+        source = f"from client_identities i {join} ({_UNASSIGNED_SESSIONS}) w on w.identity_id = i.id {scope}"
         with self._engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
             rows = (
                 conn.execute(
                     sa.text(
-                        "select i.*, (select count(*) from client_sessions s where s.identity_id = i.id) as sessions, "
-                        f"coalesce(w.n, 0) as unassigned_sessions {source}"
-                        f"{f' and ({keyset})' if after else ''} order by {order} limit :limit"
+                        f"select i.*, {sessions}, coalesce(w.n, 0) as unassigned_sessions "
+                        f"{source}{page_filter} order by {order} limit :limit"
                     ),
                     params,
                 )
                 .mappings()
                 .all()
             )
-            counted = (
-                source if unassigned_sessions_only else "from client_identities i where (:all or i.user_id is null)"
-            )
+            counted = source if unassigned_sessions_only else f"from client_identities i {scope}"
             total = conn.execute(sa.text(f"select count(*) {counted}"), {"all": not unassigned_only}).scalar_one()
         return [dict(r) for r in rows], int(total)
 
@@ -1976,9 +1989,9 @@ class ClientSessionsPgRepository:
             row = (
                 conn.execute(
                     sa.text(
-                        "select i.*, (select count(*) from client_sessions s where s.identity_id = i.id) as sessions, "
-                        "(select count(*) from client_sessions s where s.identity_id = i.id "
-                        "and s.owner_user_id is null) as unassigned_sessions from client_identities i where i.id = :id"
+                        "select i.*, c.sessions, c.unassigned_sessions from client_identities i, "
+                        "(select count(*) as sessions, count(*) filter (where owner_user_id is null) "
+                        "as unassigned_sessions from client_sessions where identity_id = :id) c where i.id = :id"
                     ),
                     {"id": identity_id},
                 )

@@ -1543,10 +1543,9 @@ def identities(
         typer.echo(json.dumps(rows, indent=2, default=str))
     else:
         for r in rows:
-            unassigned_count = r.get("unassigned_sessions")
-            counts = f"{r.get('sessions', 0)} sessions" + (
-                f", {unassigned_count} unassigned" if unassigned_count is not None else ""
-            )
+            counts = f"{r.get('sessions', 0)} sessions"
+            if r.get("unassigned_sessions") is not None:
+                counts += f", {r['unassigned_sessions']} unassigned"
             typer.echo(f"{r['id']}  {r['kind']:8s} {r['value']}  -> {r.get('user_email') or 'unassigned'}  ({counts})")
             hint = "  ".join(
                 f"{label} {r[field]}"

@@ -246,23 +246,14 @@ def paging_enabled() -> bool:
     return bool(switch_value("telemetry_identity_paging"))
 
 
-def _unpaged(row: dict) -> dict:
-    row.pop("unassigned_sessions", None)
-    return row
-
-
-def _identity_listing(unassigned: bool, busiest: bool) -> str:
-    return f"{'unassigned' if unassigned else 'all'}/{'busiest' if busiest else 'recent'}"
-
-
-def _identity_cursor(listing: str, row: dict) -> str:
-    key = [str(row["unassigned_sessions"])] if listing.endswith("busiest") else []
+def _identity_cursor(listing: str, row: dict, busiest: bool) -> str:
+    key = [str(row["unassigned_sessions"])] if busiest else []
     return encode_key_cursor([listing, *key, row["last_seen_at"].isoformat(), row["id"]])
 
 
-def _identity_after(listing: str, cursor: str) -> tuple:
+def _identity_after(listing: str, cursor: str, busiest: bool) -> tuple:
     try:
-        key = decode_key_cursor(cursor, parts=4 if listing.endswith("busiest") else 3)
+        key = decode_key_cursor(cursor, parts=4 if busiest else 3)
         if key is None or key[0] != listing:
             raise ValueError("cursor from another listing")
         *count, seen, identity_id = key[1:]
@@ -294,13 +285,17 @@ def list_identities(
     paging = paging_enabled()
     if not paging and (cursor or with_unassigned_sessions):
         raise HTTPException(status_code=404, detail={"code": "identity_paging_disabled"})
-    listing = _identity_listing(unassigned, with_unassigned_sessions)
-    after = _identity_after(listing, cursor) if cursor else None
+    listing = f"{'unassigned' if unassigned else 'all'}/{'busiest' if with_unassigned_sessions else 'recent'}"
+    after = _identity_after(listing, cursor, with_unassigned_sessions) if cursor else None
     rows, total = client_sessions_repo().list_identities(
-        unassigned_only=unassigned, unassigned_sessions_only=with_unassigned_sessions, limit=limit + 1, after=after
+        unassigned_only=unassigned,
+        unassigned_sessions_only=with_unassigned_sessions,
+        limit=limit + 1 if paging else limit,
+        after=after,
+        paged=paging,
     )
-    next_cursor = _identity_cursor(listing, rows[limit - 1]) if paging and len(rows) > limit else None
-    rows = rows[:limit] if paging else [_unpaged(r) for r in rows[:limit]]
+    next_cursor = _identity_cursor(listing, rows[limit - 1], with_unassigned_sessions) if len(rows) > limit else None
+    rows = rows[:limit]
     mask_hints(rows)
     emails = users_repo().get_by_ids([r["user_id"] for r in rows if r["user_id"]])
     for r in rows:
@@ -311,7 +306,7 @@ def list_identities(
         resource="telemetry:identities",
         params={"unassigned": unassigned, "with_unassigned_sessions": with_unassigned_sessions},
     )
-    return {"identities": rows, "total": total if paging else None, "next_cursor": next_cursor}
+    return {"identities": rows, "total": total, "next_cursor": next_cursor}
 
 
 def _assignable_user(ref: str) -> dict:
@@ -351,7 +346,7 @@ def assign_identity(
         raise HTTPException(status_code=404, detail={"code": "identity_not_found"})
     mask_hints([row])
     if not paging_enabled():
-        _unpaged(row)
+        row.pop("unassigned_sessions", None)
     return {**row, "user_email": user["email"], "reowned_sessions": reowned}
 
 
