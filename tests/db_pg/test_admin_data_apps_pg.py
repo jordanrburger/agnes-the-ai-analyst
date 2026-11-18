@@ -96,6 +96,28 @@ def test_transfer_moves_the_app_after_the_owner_data_access_is_confirmed(env):
     assert again.status_code == 409 and again.json()["detail"] == "already_owner"
 
 
+def test_a_failed_credential_revocation_keeps_the_owner_so_a_retry_finishes_the_cleanup(env, monkeypatch):
+    client, tokens = env["client"], env["tokens"]
+    url = "/api/admin/data-apps/board/transfer-ownership"
+    body = {"to": "heir1@test.local", "confirm_owner_data_access": True}
+    from app.api import admin_data_apps
+    from src.repositories import data_apps_repo
+
+    real = admin_data_apps.revoke_app_credentials_or_raise
+
+    def broken(row):
+        raise RuntimeError("revoke failed")
+
+    monkeypatch.setattr(admin_data_apps, "revoke_app_credentials_or_raise", broken)
+    failed = client.post(url, json=body, headers=_auth(tokens["admin"]))
+    assert failed.status_code == 503 and failed.json()["detail"] == "credential_revocation_failed"
+    assert data_apps_repo().get_by_slug("board")["owner_user_id"] == "owner1"
+    monkeypatch.setattr(admin_data_apps, "revoke_app_credentials_or_raise", real)
+    retried = client.post(url, json=body, headers=_auth(tokens["admin"]))
+    assert retried.status_code == 200, retried.text
+    assert data_apps_repo().get_by_slug("board")["owner_user_id"] == "heir1"
+
+
 def test_cleanup_previews_first_and_deletes_only_with_confirmation(env):
     client, tokens = env["client"], env["tokens"]
     admin = _auth(tokens["admin"])

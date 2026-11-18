@@ -1337,7 +1337,16 @@ def _revoke_service_token(row: dict) -> None:
         logger.warning("failed to revoke previous service token %s for data app %s", token_id, row["slug"])
 
 
-def _revoke_container_git_tokens_for_row(row: dict, *, holders: tuple[str | None, ...] = ()) -> None:
+def revoke_app_credentials_or_raise(row: dict) -> None:
+    _revoke_container_git_tokens_for_row(row, strict=True)
+    token_id = row.get("service_token_id")
+    if token_id:
+        access_token_repo().revoke(token_id)
+
+
+def _revoke_container_git_tokens_for_row(
+    row: dict, *, holders: tuple[str | None, ...] = (), strict: bool = False
+) -> None:
     """``_revoke_container_git_tokens`` with the slugs resolved off an app row.
 
     A draft clones its PARENT's repo, so the scope half of the name is the
@@ -1351,7 +1360,7 @@ def _revoke_container_git_tokens_for_row(row: dict, *, holders: tuple[str | None
     if not repo_slug:
         return
     for holder in container_token_holders(row, *holders):
-        _revoke_container_git_tokens(holder, repo_slug, row.get("slug") or "")
+        _revoke_container_git_tokens(holder, repo_slug, row.get("slug") or "", strict=strict)
 
 
 def container_token_holders(row: dict, *also: str | None) -> list[str]:
@@ -1530,7 +1539,9 @@ def _container_git_token_name(repo_slug: str, app_slug: str) -> str:
     return f"data-app-git:{repo_slug} (container {app_slug})"
 
 
-def _revoke_container_git_tokens(owner_id: str, repo_slug: str, app_slug: str, *, keep: str | None = None) -> None:
+def _revoke_container_git_tokens(
+    owner_id: str, repo_slug: str, app_slug: str, *, keep: str | None = None, strict: bool = False
+) -> None:
     """Revoke this app's container git tokens, optionally sparing the newest.
 
     Best-effort per token: on the deploy path this runs after a deploy the
@@ -1541,11 +1552,16 @@ def _revoke_container_git_tokens(owner_id: str, repo_slug: str, app_slug: str, *
     try:
         tokens = access_token_repo().list_for_user(owner_id, include_revoked=False)
     except Exception:
+        if strict:
+            raise
         logger.warning("could not list tokens to revoke container git credentials for %s", app_slug, exc_info=True)
         return
     for token in tokens:
         if token.get("name") == name and token.get("id") != keep:
-            _revoke_quietly(token["id"])
+            if strict:
+                access_token_repo().revoke(token["id"])
+            else:
+                _revoke_quietly(token["id"])
 
 
 def _credential_window_days(key: str) -> int:
