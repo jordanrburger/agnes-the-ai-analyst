@@ -959,10 +959,9 @@ describe('ArtifactsFiltersPage', () => {
     expect(within(card('Quarterly review')).getByText('Private')).toBeInTheDocument()
   })
 
-  it('lists spaces first as folders that open in place, with Quick look only on artifacts', async () => {
+  it('lists spaces first as folders that open in the viewer, with Quick look only on artifacts', async () => {
     lookNext()
     window.localStorage.setItem('agnes.artifacts-filters.layout', 'grid')
-    const user = userEvent.setup()
     const rows = [
       artifact('d1', 'Rough notes', 'final', {
         head_version: 1,
@@ -975,7 +974,7 @@ describe('ArtifactsFiltersPage', () => {
         space_preview: ['Rough notes', 'Pricing sketch'],
       }),
     ]
-    const { history } = mount(
+    mount(
       { 'GET /api/artifacts': listHandler(rows) },
       '/artifacts',
       false,
@@ -986,7 +985,7 @@ describe('ArtifactsFiltersPage', () => {
       { space_reader_enabled: true, static_previews: true },
     )
     const links = await screen.findAllByRole('link', { name: /^Board packs$/ })
-    const space = links.find((link) => link.closest('[data-card-title]')) as HTMLElement
+    expect(links.some((link) => link.closest('[data-card-title]'))).toBe(true)
     expect(links.some((link) => !link.closest('[data-card-title]'))).toBe(true)
     const titles = Array.from(document.querySelectorAll('[data-card-title]')).map(
       (el) => el.textContent,
@@ -997,9 +996,7 @@ describe('ArtifactsFiltersPage', () => {
       screen.queryByRole('button', { name: /Quick look.*Board packs/ }),
     ).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Quick look.*Rough notes/ })).toBeInTheDocument()
-    await user.click(space)
-    await waitFor(() => expect(history.location.search).toContain('space=s1'))
-    expect(await screen.findByRole('heading', { name: /Board packs/ })).toBeInTheDocument()
+    expect(links.every((link) => link.getAttribute('href')?.startsWith('/artifacts/s1'))).toBe(true)
   })
 
   it('shows public tags on grid cards by default with the web editor on, and remembers hiding them', async () => {

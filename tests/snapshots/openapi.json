@@ -120696,6 +120696,58 @@
         "title": "ScopeItem",
         "type": "object"
       },
+      "ScopeLoadRequest": {
+        "properties": {
+          "scope_id": {
+            "title": "Scope Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "scope_id"
+        ],
+        "title": "ScopeLoadRequest",
+        "type": "object"
+      },
+      "ScopeLoadStarted": {
+        "properties": {
+          "deduped": {
+            "title": "Deduped",
+            "type": "boolean"
+          },
+          "drive_id": {
+            "title": "Drive Id",
+            "type": "string"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "status": {
+            "enum": [
+              "started",
+              "drive_already_managed"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "drive_id",
+          "job_id",
+          "deduped"
+        ],
+        "title": "ScopeLoadStarted",
+        "type": "object"
+      },
       "ScopeMinModified": {
         "properties": {
           "own_value": {
@@ -195670,6 +195722,81 @@
           }
         },
         "summary": "Bulk Add Scopes",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/sharepoint/connections/{connection_id}/scopes/load": {
+      "post": {
+        "description": "Start the first load of one scope on a drive the connection has never walked: a permission walk of\nthat drive alone, after which the content delta lists the drive once and ingests what the connection's\nscopes on it cover. No crawl of the connection runs. `status=drive_already_managed` (HTTP 200, nothing\nqueued) when the drive is already walked. `404 scope_not_found`, `409 not_document_mode`,\n`409 walk_in_progress` (a permission walk of the drive was started without a first load),\n`422 site_scope` or `422 no_drive`.",
+        "operationId": "load_scope_api_admin_sharepoint_connections__connection_id__scopes_load_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScopeLoadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScopeLoadStarted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Load Scope",
         "tags": [
           "admin"
         ]

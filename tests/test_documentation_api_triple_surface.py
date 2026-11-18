@@ -4437,6 +4437,11 @@ _EXEMPT: dict[str, str] = {
         "admin trigger for the sp-acl-walk job — CLI-reachable (agnes admin sharepoint access walk), not "
         "MCP-exposed, same reasoning as the acl-sync trigger: an operator job trigger, not an analyst surface"
     ),
+    "/api/admin/sharepoint/connections/{connection_id}/scopes/load": (
+        "admin trigger for the first load of one SharePoint scope — CLI-reachable (agnes admin sharepoint scope "
+        "load), not MCP-exposed, same reasoning as the acl-sync trigger: an operator job trigger, not an analyst "
+        "surface"
+    ),
     "/api/admin/sharepoint/connections/{connection_id}/access/acl-refresh": (
         "admin trigger for sp-acl-refresh runs of every managed drive — CLI-reachable (agnes admin sharepoint "
         "access acl-refresh), not MCP-exposed, same reasoning as the acl-sync trigger"

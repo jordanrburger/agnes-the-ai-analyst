@@ -205,6 +205,8 @@ function HistorySettingsDialog({
 
 export interface RecentlyOpenedParts {
   toolbar: ReactNode
+  search: ReactNode
+  actions: ReactNode
   view: ReactNode
   count: number | undefined
 }
@@ -306,42 +308,46 @@ export function useRecentlyOpened(
   const empty = history.isSuccess && rows.length === 0
   const changing = clear.isPending || retention.isPending || removing.size > 0
   const count = !history.isSuccess || history.hasNextPage ? undefined : rows.length
+  const searchInput = (
+    <SearchInput
+      className="fbar__search-input"
+      role="searchbox"
+      aria-label="Find in history"
+      placeholder="Find in history"
+      autoComplete="off"
+      value={query}
+      disableDebounce
+      allowClear
+      disabled={empty}
+      onValueChange={setQuery}
+    />
+  )
+  const actions = (
+    <Button
+      type="button"
+      variant="secondary"
+      disabled={!settings.data}
+      disabledReason={
+        settings.data
+          ? undefined
+          : settings.isError
+            ? 'Your history settings could not be loaded. Reload the page.'
+            : 'Your history settings are still loading.'
+      }
+      onClick={() => {
+        retention.reset()
+        setEditing(true)
+      }}
+    >
+      History settings
+    </Button>
+  )
   const toolbar = (
     <>
       <div className="fbar__search" role="search" style={{ flexBasis: 180 }}>
-        <SearchInput
-          className="fbar__search-input"
-          role="searchbox"
-          aria-label="Find in history"
-          placeholder="Find in history"
-          autoComplete="off"
-          value={query}
-          disableDebounce
-          allowClear
-          disabled={empty}
-          onValueChange={setQuery}
-        />
+        {searchInput}
       </div>
-      <span className="fbar__end">
-        <Button
-          type="button"
-          variant="secondary"
-          disabled={!settings.data}
-          disabledReason={
-            settings.data
-              ? undefined
-              : settings.isError
-                ? 'Your history settings could not be loaded. Reload the page.'
-                : 'Your history settings are still loading.'
-          }
-          onClick={() => {
-            retention.reset()
-            setEditing(true)
-          }}
-        >
-          History settings
-        </Button>
-      </span>
+      <span className="fbar__end">{actions}</span>
     </>
   )
   const view = (
@@ -463,5 +469,5 @@ export function useRecentlyOpened(
       />
     </>
   )
-  return { toolbar, view, count }
+  return { toolbar, search: searchInput, actions, view, count }
 }

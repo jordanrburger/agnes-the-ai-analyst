@@ -2900,6 +2900,7 @@ whole map, so mapping a second site group never clobbers the first).
 - /api/admin/sharepoint/connections/{connection_id}/acl-sync
 - /api/admin/sharepoint/connections/{connection_id}/access
 - /api/admin/sharepoint/connections/{connection_id}/access/walk
+- /api/admin/sharepoint/connections/{connection_id}/scopes/load
 - /api/admin/sharepoint/connections/{connection_id}/access/membership-refresh
 - /api/admin/sharepoint/users/{user_id}/membership-refresh
 - /api/admin/sharepoint/connections/{connection_id}/access/acl-refresh
@@ -3329,7 +3330,11 @@ binding, and `files_not_ready`: SharePoint files hidden in the `document` read
 model because no fresh, verified binding covers them, which includes the files of a
 site library that has no drive row yet because it was never walked). `POST …/access/walk` enqueues one `sp-acl-walk` job per drive
 the scopes cover (walks run one at a time) and names sites whose drives the app
-cannot see. `POST …/access/membership-refresh` refreshes the site-group snapshots now and
+cannot see. `POST …/scopes/load` (body `{"scope_id"}`) starts the first load of one scope on a drive the connection has never walked: one
+`sp-acl-walk` job for that drive with `first_listing`, after which the content delta lists the drive once (`202`,
+`status=started`, `deduped` when that job is already queued; `200 status=drive_already_managed` when the drive is already
+walked; `404 scope_not_found`, `409 not_document_mode`, `409 walk_in_progress`, `422 site_scope`, `422 no_drive`;
+audit `sharepoint.scope_load_requested`). `POST …/access/membership-refresh` refreshes the site-group snapshots now and
 marks the membership snapshot of every linked user of the connection's tenant
 due now (`params.scope=connection` in the audit record). `POST
 /api/admin/sharepoint/users/{user_id}/membership-refresh` marks one user's

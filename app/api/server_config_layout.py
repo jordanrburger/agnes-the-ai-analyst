@@ -3013,6 +3013,15 @@ FIELDS: dict[str, _Field] = {
         "with up to 24 hours before a document reaches the graph.",
         "control": "toggle",
     },
+    "extraction.facts.ledger_rows_enabled": {
+        "label": "Extraction ledger in rows",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "help": "Keeps the extraction ledger as one row per document, so a checkpoint writes only the "
+        "documents that changed. A connection stays on rows once it has moved.",
+        "control": "toggle",
+    },
     "extraction.facts.empty_reply_guard_enabled": {
         "label": "Retry empty replies",
         "area": "knowledge",
@@ -4929,6 +4938,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Lets admins stop a queued or running data sync from the Sync page or with the CLI. "
         "The next scheduled sync starts as usual; the Admin guide says what data a cancelled run keeps.",
+        "control": "toggle",
+    },
+    "features.sharepoint_scope_load": {
+        "label": "Load one SharePoint scope",
+        "area": "server",
+        "group": "Data sources",
+        "tier": "advanced",
+        "help": "Lets admins load a scope on a SharePoint library the connection has never walked, without a "
+        "crawl of the whole connection.",
         "control": "toggle",
     },
     "features.sharepoint_site_registration": {
