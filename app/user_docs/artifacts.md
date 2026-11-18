@@ -2049,7 +2049,12 @@ is held for a check, a note says so with **Contact the author**, and it stays
 on screen while presenting. **Present** shows the same page full screen: the
 arrow keys move between slides and Escape leaves; an artifact the author set
 to open as a presentation starts presenting by itself, and a link ending in
-`#present=3` starts on slide 3. Pages can be presented too. When live cursors
+`#present=3` starts on slide 3. Pages can be presented too. **Opens in** in the
+artifact's settings picks how members open it: **Agnes** (the default) in the
+normal viewer, or **Full page**, the standalone viewer that gives the artifact
+the whole window. Use Full page for HTML app prototypes
+and mockups; a change applies the next time someone opens it. `agnes artifact settings <id> --open-as viewer|full-page` and the
+`artifact_settings` tool's `open_as` (`viewer` or `full_page`) set it. When live cursors
 are on, the bar shows who is reading now, and the first time you are asked
 whether to show your cursor and name to others; you can change it from the
 same menu at any time. A link inside the document to another page or version

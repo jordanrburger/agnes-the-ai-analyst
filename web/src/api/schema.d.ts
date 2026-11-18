@@ -28289,6 +28289,7 @@ export interface components {
             meta_url?: string | null;
             next_version?: number | null;
             notices?: components["schemas"]["ArtifactNotice"][];
+            open_as?: string | null;
             origin?: string | null;
             original_created_at?: string | null;
             original_updated_at?: string | null;
@@ -28510,6 +28511,7 @@ export interface components {
             live_cursors?: boolean | null;
             meta_url?: string | null;
             next_version?: number | null;
+            open_as?: string | null;
             origin?: string | null;
             original_created_at?: string | null;
             original_updated_at?: string | null;
@@ -28961,6 +28963,7 @@ export interface components {
             my_tags?: string[] | null;
             new_for_me?: boolean | null;
             next_version?: number | null;
+            open_as?: string | null;
             open_comments?: number | null;
             opens_total?: number | null;
             opens_unique?: number | null;
@@ -29079,6 +29082,7 @@ export interface components {
             live_cursors?: boolean | null;
             meta_url?: string | null;
             next_version?: number | null;
+            open_as?: string | null;
             origin?: string | null;
             original_created_at?: string | null;
             original_updated_at?: string | null;
@@ -45525,6 +45529,7 @@ export interface components {
             form_responses?: boolean | null;
             instance_audience?: ("everyone" | "shared") | null;
             live_cursors?: boolean | null;
+            open_as?: string | null;
             presentation?: string | null;
             reader_menu?: boolean | null;
             reader_menu_hidden?: string[] | null;
