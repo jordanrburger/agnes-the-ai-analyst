@@ -176,12 +176,12 @@
 }
 
 .space-folder-card__select {
-  top: calc(var(--folder-tab) + 8px);
+  top: 0;
   left: 8px;
 }
 
 .space-folder-card__actions {
-  top: calc(var(--folder-tab) + 8px);
+  top: 0;
   right: 8px;
 }
 
