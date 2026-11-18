@@ -771,18 +771,22 @@ class UsagePgRepository:
     def telemetry_kpis(self, filters: dict) -> dict:
         where_sql, params = self._events_where(filters)
         with self._engine.connect() as conn:
-            row = conn.execute(
+            rows = conn.execute(
                 sa.text(
-                    f"""SELECT COUNT(*),
-                              COUNT(DISTINCT username),
-                              COUNT(DISTINCT tool_name),
+                    f"""SELECT GROUPING(username), username, tool_name, COUNT(*),
                               SUM(CASE WHEN is_error THEN 1 ELSE 0 END)
-                       FROM usage_events WHERE {where_sql}"""
+                       FROM usage_events WHERE {where_sql}
+                       GROUP BY GROUPING SETS ((username), (tool_name))"""
                 ),
                 params,
-            ).fetchone()
-        total, users, tools, errors = (int(x or 0) for x in row)
-        return {"events_total": total, "distinct_users": users, "distinct_tools": tools, "errors": errors}
+            ).fetchall()
+        by_user = [r for r in rows if r[0] == 0]
+        return {
+            "events_total": sum(int(r[3]) for r in by_user),
+            "distinct_users": sum(1 for r in by_user if r[1] is not None),
+            "distinct_tools": sum(1 for r in rows if r[0] == 1 and r[2] is not None),
+            "errors": sum(int(r[4] or 0) for r in by_user),
+        }
 
     def usage_query(
         self,

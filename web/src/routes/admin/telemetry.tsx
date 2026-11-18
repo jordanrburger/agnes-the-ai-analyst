@@ -8,7 +8,6 @@ import {
   telemetryApi,
   type FilterKey,
   type LlmWindow,
-  type TelemetryKpis,
   type TelemetryWindow,
 } from '../../features/admin-telemetry/api'
 import { telemetrySections, type TelemetrySearch } from '../../features/admin-telemetry/sections'
@@ -41,6 +40,8 @@ export const Route = createFileRoute('/admin/telemetry')({
   component: AdminTelemetryRoute,
 })
 
+const READY = { data: true, isPending: false, isError: false } as const
+
 function hrefFor(search: TelemetrySearch, patch: Partial<TelemetrySearch>): string {
   const params = new URLSearchParams()
   for (const [key, value] of Object.entries({ ...search, ...patch, page: undefined })) {
@@ -65,10 +66,6 @@ function AdminTelemetryRoute() {
     event_type: search.event_type,
     only_errors: search.only_errors === '1',
   }
-  const query = useQuery({
-    queryKey: ['admin-telemetry', 'kpis', window, ''],
-    queryFn: () => telemetryApi(api).kpis({ window, q: '' }),
-  })
   const quiet = useQuery({
     queryKey: ['admin-telemetry', 'quiet'],
     queryFn: () => telemetryApi(api).quiet(),
@@ -84,8 +81,8 @@ function AdminTelemetryRoute() {
     navigate({ resetScroll: false, search: (prev) => ({ ...prev, ...patch, page: undefined }) })
 
   return (
-    <DetailPage<TelemetryKpis>
-      query={query}
+    <DetailPage<true>
+      query={READY}
       header={() => ({
         eyebrow: 'Activity center',
         title: 'Telemetry',
@@ -98,8 +95,8 @@ function AdminTelemetryRoute() {
             : []),
         ],
       })}
-      sections={(kpis) =>
-        telemetrySections(kpis, {
+      sections={() =>
+        telemetrySections({
           api,
           filters,
           group: search.group,
@@ -116,7 +113,7 @@ function AdminTelemetryRoute() {
             }),
           llmWindow,
           onLlmWindowChange: setLlmWindow,
-          quiet: quiet.data,
+          quiet: bootstrap.quiet_telemetry === true ? quiet : undefined,
         })
       }
       wide
