@@ -1,20 +1,29 @@
 from __future__ import annotations
 
+import dataclasses
+import os
 from datetime import datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from app.auth.directory_sync.permission import (
+    group_permission_for,
+    okta_group_mode,
+    okta_reads_mirrored_groups,
+    people_permission_for,
+)
 from src.directory.sync import (
-    GROUP_PERMISSION_CODES,
-    GROUP_PERMISSIONS,
     LABELS,
+    SHORT_LABELS,
     SIGNING_NOT_GRANTED,
+    SIGNING_PERMISSION,
+    TRANSIENT_CODES,
     Permission,
     directory_sync_enabled,
+    listing_error,
     not_configured_message,
-    people_permission,
-    signing_permission,
+    shares_group_token,
     source_for,
 )
 
@@ -24,9 +33,18 @@ SYNCING = "Syncing."
 SIGNING_REFUSED = "Google Cloud refused to let the service account sign its own tokens. {}."
 SYNC_REPORT_DESCRIPTION = (
     "Groups and people read from this provider, each in words: what works, what does not and, "
-    "for a missing permission, which one to grant and where."
+    "for a missing permission, which one to grant and where. `people` is null while the People section is off."
 )
-GOOGLE_NO_ANSWER = "Google answered with no groups, or the refresh could not be saved; people keep the groups they had"
+ENTRA_SIGN_IN_GROUPS = (
+    "Read at sign-in: each person's Entra groups are refreshed when they sign in with Microsoft. "
+    "The Entra Group Source is not used."
+)
+PASS_FAILED = "The last company-wide read failed."
+PERSON_FAILED = "The last profile read with a group refresh failed."
+WRITE_FAILED = (
+    "A profile read with a group refresh could not be saved to the directory. The server log has the details."
+)
+UNKNOWN_REASON = "Agnes has no words for this failure yet; the server log has the details"
 _GROUP_ONLY_CODES = frozenset(
     {
         "too_many_groups",
@@ -40,15 +58,23 @@ _GROUP_ONLY_CODES = frozenset(
         "admin_group_skipped",
     }
 )
-_PEOPLE_REFUSALS = {
-    "entra": {"permission_missing": "Microsoft Graph refused the read of people."},
-    "google": {
-        "delegation_denied": "Google refused to let the service account read people as the admin address.",
-        "permission_missing": "The admin address may not read people; use a Workspace admin and check that the "
-        "Admin SDK API is enabled for the project.",
-        "forbidden": "Google refused the read of people; use a Workspace admin and check that the Admin SDK API "
-        "is enabled for the project.",
-    },
+_PEOPLE_HINTS = {
+    "error": "Agnes hit an unexpected error while reading people; the server log has the details",
+    "read_failed": "Agnes hit an unexpected error while reading the profile; the server log has the details",
+    "bad_base_url": "The custom address for this provider is not an https:// address without credentials. "
+    "Fix it under directory.sources, or remove it",
+    "empty_listing": "The provider listed nobody, so the stored people were kept",
+    "too_many_pages": "The provider returned more pages than one pass reads",
+    "keyless_custom_address": "A custom address for Google needs a stored service-account key: without one, Agnes "
+    "would send a Google access token to that address. Store the key, or remove the custom address",
+}
+_GOOGLE_PEOPLE_HINTS = {
+    "forbidden": "Google refused the read of people although the token was issued, so the scope is granted. "
+    "The admin address needs a Workspace admin role that may read users, and the Admin SDK API must be enabled "
+    "for the project",
+    "unauthorized": "Google rejected the access token Agnes sent. Check the service account, its key and the "
+    "server clock",
+    "page_token_expired": "Google let the page token expire twice in a row; the next pass starts over",
 }
 
 
@@ -69,7 +95,10 @@ class SyncPart(BaseModel):
 
 class SyncReport(BaseModel):
     groups: SyncPart = Field(description="How group memberships are read from the provider.")
-    people: SyncPart = Field(description="How people's directory profiles are read from the provider.")
+    people: SyncPart | None = Field(
+        default=None,
+        description="How people's directory profiles are read from the provider; null while the People section is off.",
+    )
 
 
 def _sentence(text: str) -> str:
@@ -90,32 +119,11 @@ def _hint(provider: str, code: str) -> str | None:
     return GOOGLE_HINTS.get(code)
 
 
-def _google_identity() -> tuple[str | None, str | None]:
-    from app.auth.group_sources import google_config
-
-    key = google_config.service_account_key()
-    if key:
-        return str(key["client_email"]), (str(key["client_id"]) if key.get("client_id") else None)
-    return google_config.load().sa_email or None, None
-
-
-def blocking_permission(provider: str, code: str | None = None) -> Permission:
-    if provider != "google":
-        return people_permission(provider)
-    service_account, client_id = _google_identity()
-    if code == SIGNING_NOT_GRANTED:
-        return signing_permission(service_account)
-    return people_permission(provider, service_account=service_account, client_id=client_id)
-
-
-def _people_hint(provider: str, code: str) -> str | None:
-    refusal = _PEOPLE_REFUSALS.get(provider, {}).get(code)
-    if refusal:
-        permission = blocking_permission(provider)
-        return f"{refusal} Grant {permission.name}: {permission.where_to_grant}."
-    if code in _GROUP_ONLY_CODES:
-        return None
-    return _hint(provider, code)
+def _people_words(provider: str, code: str) -> str:
+    words = _PEOPLE_HINTS.get(code) or (_GOOGLE_PEOPLE_HINTS.get(code) if provider == "google" else None)
+    if words is None and code not in _GROUP_ONLY_CODES:
+        words = _hint(provider, code)
+    return _sentence(words or UNKNOWN_REASON)
 
 
 def _missing(state: SyncState, summary: str, permission: Permission, message: str | None = None) -> SyncPart:
@@ -129,19 +137,12 @@ def _missing(state: SyncState, summary: str, permission: Permission, message: st
     )
 
 
-def _signing(provider: str, message: str | None = None) -> SyncPart:
-    permission = blocking_permission(provider, SIGNING_NOT_GRANTED)
+def _signing(permission: Permission, message: str | None = None) -> SyncPart:
     return _missing("missing_permission", SIGNING_REFUSED.format(permission.without_it), permission, message)
 
 
 def _later(moment: datetime | None, than: datetime | None) -> bool:
     return moment is None or than is None or moment > than
-
-
-def _okta_group_mode() -> bool:
-    from app.auth.group_sources import okta_config
-
-    return okta_config.load().group_centric
 
 
 def _delegated_entra_groups() -> bool:
@@ -150,7 +151,54 @@ def _delegated_entra_groups() -> bool:
     return bool(switch_value("microsoft_group_sync")) or bool(switch_value("sso_group_sync"))
 
 
-def people_part(provider: str, header: dict[str, Any] | None) -> SyncPart:
+def _failed(provider: str, opening: str, code: str, message: str | None) -> SyncPart:
+    own = code in _PEOPLE_HINTS
+    return SyncPart(
+        state="error",
+        summary=f"{opening} {_people_words(provider, code)}.",
+        provider_message=None if own else message,
+    )
+
+
+def _hard_failure(provider: str, code: str) -> bool:
+    return code not in TRANSIENT_CODES and listing_error(provider, code).missing_scope is None
+
+
+def _refused(provider: str, stored: str, groups: SyncPart, message: str | None) -> SyncPart:
+    label = LABELS[provider]
+    permission = people_permission_for(provider, stored)
+    if stored == SIGNING_PERMISSION:
+        return _signing(permission, message)
+    group_mode = provider == "okta" and okta_group_mode()
+    short = SHORT_LABELS[provider]
+    if group_mode and okta_reads_mirrored_groups():
+        works = "Groups and imports keep working." if groups.state == "ok" else "Imports keep working."
+        return _missing(
+            "partial",
+            f"Okta refused the read of every user, so only people in the mirrored groups are read. {works}",
+            permission,
+            message,
+        )
+    groups_refused = groups.state == "missing_permission" and stored in (groups.missing_permission or "")
+    if shares_group_token(provider, stored, group_mode=group_mode) or groups_refused:
+        permission = dataclasses.replace(
+            permission,
+            without_it=f"{permission.without_it}; group memberships from {short} are not refreshed either",
+        )
+        works = (
+            f"Group sync needs the same permission, so group memberships from {short} stop refreshing too. "
+            "Imports keep working."
+        )
+    elif groups.state == "ok":
+        works = "Groups and imports keep working."
+    else:
+        works = "Imports keep working."
+    return _missing(
+        "missing_permission", f"{label} refused the read. {works} {permission.without_it}.", permission, message
+    )
+
+
+def people_part(provider: str, header: dict[str, Any] | None, groups: SyncPart | None = None) -> SyncPart:
     from app.auth.directory_sync.resync import provider_configured
 
     label = LABELS[provider]
@@ -169,37 +217,17 @@ def people_part(provider: str, header: dict[str, Any] | None) -> SyncPart:
     pass_message = header.get("last_error_detail") or None
     person_error = header.get("person_error") or None
     person_message = header.get("person_error_detail") or None
-    if header.get("missing_scope"):
-        permission = blocking_permission(provider)
-        if provider == "okta" and _okta_group_mode():
-            return _missing(
-                "partial",
-                "Okta refused the read of every user, so only people in the mirrored groups are read.",
-                permission,
-                pass_message,
-            )
-        return _missing(
-            "missing_permission",
-            f"{label} refused the read. Groups and imports keep working. {permission.without_it}.",
-            permission,
-            pass_message,
-        )
-    if pass_failed and last_error == SIGNING_NOT_GRANTED:
-        return _signing(provider, pass_message)
-    if person_error == SIGNING_NOT_GRANTED:
-        return _signing(provider, person_message)
+    stored = header.get("missing_scope") or None
+    if pass_failed and last_error and _hard_failure(provider, last_error):
+        return _failed(provider, PASS_FAILED, last_error, pass_message)
+    if stored:
+        return _refused(provider, stored, groups or groups_part(provider), pass_message or person_message)
     if pass_failed and last_error:
-        failed = _sentence(_people_hint(provider, last_error) or last_error)
-        return SyncPart(
-            state="error", summary=f"The last company-wide read failed: {failed}.", provider_message=pass_message
-        )
+        return _failed(provider, PASS_FAILED, last_error, pass_message)
+    if person_error == "write_failed":
+        return SyncPart(state="error", summary=WRITE_FAILED)
     if person_error:
-        failed = _sentence(_people_hint(provider, person_error) or person_error)
-        return SyncPart(
-            state="error",
-            summary=f"The last profile read with a group refresh failed: {failed}.",
-            provider_message=person_message,
-        )
+        return _failed(provider, PERSON_FAILED, person_error, person_message)
     return SyncPart(state="ok", summary=SYNCING)
 
 
@@ -217,7 +245,7 @@ def _group_settings(provider: str) -> tuple[bool, bool]:
     from app.auth.group_sources import google_config
 
     google_cfg = google_config.load()
-    return google_config.switch_on() and bool(google_cfg.subject), google_cfg.enabled
+    return bool(google_cfg.subject) or google_config.MOCK_ENV in os.environ, google_cfg.enabled
 
 
 def _group_stats(provider: str) -> dict[str, Any]:
@@ -234,6 +262,8 @@ def _group_stats(provider: str) -> dict[str, Any]:
 def groups_part(provider: str) -> SyncPart:
     label = LABELS[provider]
     complete, enabled = _group_settings(provider)
+    if not (complete and enabled) and provider == "entra" and _delegated_entra_groups():
+        return SyncPart(state="ok", summary=ENTRA_SIGN_IN_GROUPS)
     if not complete:
         return SyncPart(state="not_configured", summary="Not set up.")
     if not enabled:
@@ -243,21 +273,26 @@ def groups_part(provider: str) -> SyncPart:
     if failed_at is None or not _later(failed_at, stats.get("last_success_at")):
         return SyncPart(state="ok", summary=SYNCING)
     code = str(stats.get("last_failure_outcome") or "").removeprefix("unavailable:")
-    if code == SIGNING_NOT_GRANTED:
-        return _signing(provider)
-    if code in GROUP_PERMISSION_CODES.get(provider, frozenset()):
-        permission = GROUP_PERMISSIONS["okta_groups" if provider == "okta" and _okta_group_mode() else provider]
+    permission = group_permission_for(provider, code)
+    if permission is not None and code == SIGNING_NOT_GRANTED:
+        return _signing(permission)
+    if permission is not None:
         return _missing("missing_permission", f"{label} refused the group read. {permission.without_it}.", permission)
-    words = GOOGLE_NO_ANSWER if provider == "google" and code == "soft_failed" else _hint(provider, code)
-    failed = _sentence(words or code)
-    return SyncPart(state="error", summary=f"The last group refresh failed: {failed}.")
+    return SyncPart(
+        state="error", summary=f"The last group refresh failed. {_sentence(_hint(provider, code) or UNKNOWN_REASON)}."
+    )
 
 
-def sync_report(provider: str, header: dict[str, Any] | None) -> SyncReport:
-    return SyncReport(groups=groups_part(provider), people=people_part(provider, header))
+def sync_report(provider: str, header: dict[str, Any] | None, *, people: bool = True) -> SyncReport:
+    groups = groups_part(provider)
+    return SyncReport(groups=groups, people=people_part(provider, header, groups) if people else None)
 
 
 def load_sync_report(provider: str) -> SyncReport:
+    from src.people.switch import people_enabled
+
+    if not people_enabled():
+        return sync_report(provider, None, people=False)
     header: dict[str, Any] | None = None
     if directory_sync_enabled():
         from src.repositories import RequiresPostgresBackend, directory_repo

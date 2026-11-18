@@ -12,6 +12,35 @@ PROVIDERS = ("entra", "okta", "google")
 admin_directory_sync_app = typer.Typer(help="Admin: sweep the identity providers for people, renames and departures.")
 
 
+NEEDS_YOU = ("missing_permission", "partial")
+
+
+def needed_permissions(provider: dict) -> list[str]:
+    names: list[str] = []
+    for part in (provider.get("groups"), provider.get("people")):
+        if part and part.get("state") in NEEDS_YOU:
+            name = part.get("missing_permission") or "a read permission"
+            if name not in names:
+                names.append(name)
+    return [name for name in names if not any(name != other and name in other for other in names)]
+
+
+def _part_lines(provider: dict) -> list[str]:
+    parts = (provider["groups"], provider["people"])
+    lines: list[str] = []
+    for part in parts:
+        line = f"  Grant {part['missing_permission']}: {part['where_to_grant']}"
+        if part["missing_permission"] and line not in lines:
+            lines.append(line)
+    said = [part["provider_message"] for part in parts]
+    words = f"  In {provider['label']}'s words"
+    if said[0] and said[1] and said[0] != said[1]:
+        lines += [f"{words} (groups): {said[0]}", f"{words} (people): {said[1]}"]
+    elif said[0] or said[1]:
+        lines.append(f"{words}: {said[0] or said[1]}")
+    return lines
+
+
 def _fail(resp) -> None:
     try:
         body = resp.json()
@@ -39,14 +68,10 @@ def status(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
             typer.echo("")
         state = "configured" if provider["configured"] else "not configured"
         typer.echo(f"{provider['label']} ({provider['source']}): {state}")
-        parts = (provider["groups"], provider["people"])
         typer.echo(f"  Groups: {provider['groups']['summary']}")
         typer.echo(f"  People: {provider['people']['summary']}")
-        for part in parts:
-            if part["missing_permission"]:
-                typer.echo(f"  Grant {part['missing_permission']}: {part['where_to_grant']}")
-            if part["provider_message"]:
-                typer.echo(f"  In {provider['label']}'s words: {part['provider_message']}")
+        for line in _part_lines(provider):
+            typer.echo(line)
         typer.echo(f"  Last read: {provider['last_run_at'] or 'never'}")
         typer.echo(f"  Last sweep: {provider['last_sweep_at'] or 'never'} (every {provider['interval_minutes']} min)")
         counts = provider["counts"]

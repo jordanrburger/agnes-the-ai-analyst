@@ -200,6 +200,11 @@ def test_sync_status_prints_groups_and_people_and_how_to_grant(monkeypatch):
     assert "  Grant okta.users.read: Applications -> the Agnes app -> Okta API Scopes -> Grant" in out
     assert "  In Okta's words: invalid_scope" in out
 
+    row["groups"] = {**row["people"], "summary": "Okta refused the group read."}
+    out = CliRunner().invoke(admin_directory_sync_app, ["status"]).output
+    assert out.count("  Grant okta.users.read:") == 1
+    assert out.count("  In Okta's words: invalid_scope") == 1
+
 
 def test_sources_puts_the_main_source_first_and_providers_in_their_rank_with_held_fields(monkeypatch):
     def provider(name, label):

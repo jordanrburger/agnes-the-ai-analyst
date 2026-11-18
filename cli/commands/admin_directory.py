@@ -11,7 +11,7 @@ import yaml
 from cli.client import api_delete, api_get, api_patch, api_post
 from cli.commands.admin_directory_main import _listed, _people, main_source_app
 from cli.commands.admin_directory_source import admin_directory_source_app
-from cli.commands.admin_directory_sync import admin_directory_sync_app
+from cli.commands.admin_directory_sync import admin_directory_sync_app, needed_permissions
 from cli.lib.user_input import read_user_text
 
 BASE = "/api/admin/directory"
@@ -314,8 +314,9 @@ def sources(
         )
         typer.echo(f"{line}, last read {provider['last_run_at'] or 'never'}")
         _print_held(held)
-        if provider["people"]["missing_permission"]:
-            typer.echo(f"   Missing permission: {provider['people']['missing_permission']}")
+        needed = needed_permissions(provider)
+        if needed:
+            typer.echo(f"   Missing permission: {' and '.join(needed)}")
     for provider in offered:
         typer.echo(f"-. {provider['label']} sync ({provider['source']}): Not connected")
 

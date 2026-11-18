@@ -39,7 +39,7 @@ _HINTS = {
     "user_not_found": "No Okta user has this login. The Okta login must equal the account's email.",
     "ambiguous_login": "More than one Okta user has this login.",
     "group_forbidden": "Okta refused to list this group's members. Ask the Okta admin to add the group to the app's allowed groups.",
-    "group_listing_forbidden": "Okta refused to list groups. Ask the Okta admin to allow okta.groups.read for the app, or enter the group IDs to read.",
+    "group_listing_forbidden": "Okta refused to list groups although the app holds okta.groups.read: its admin role may not list groups. Assign the Read-only Administrator role on the app's Admin roles tab, or enter the group IDs to read.",
     "no_groups_found": "No Okta group matched the group prefix. Check the prefix, or enter the group IDs to read.",
     "bad_prefix": "The group prefix is empty or contains quotes, backslashes or control characters.",
     "group_not_found": "Okta has no group with this ID.",

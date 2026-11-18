@@ -309,6 +309,7 @@ def test_a_missing_permission_is_named_in_the_providers_words(world):
     assert people["missing_permission"] == "User.Read.All"
     assert people["where_to_grant"] == PEOPLE_PERMISSIONS["entra"].where_to_grant
     assert people["without_it"] == 'No titles, managers, units or status changes from Entra; no "Only in Entra" list'
+    assert "Groups and imports keep working." in people["summary"]
     assert "Authorization_RequestDenied" in people["provider_message"]
     assert world.status("entra")["groups"]["state"] == "ok"
 

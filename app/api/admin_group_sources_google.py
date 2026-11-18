@@ -33,7 +33,7 @@ _HINTS = {
     "bad_key": "The stored service-account key cannot be used. Store the JSON key file of the service account again.",
     "delegation_denied": f"Google refused to let the service account impersonate the admin. Add its client ID under Domain-wide delegation in the Workspace admin console with the scope {SCOPE}.",
     "token_rejected": "Google did not issue a token. Check the admin address, the service account and the server clock.",
-    "permission_missing": f"The admin address may not read groups. Use a Workspace admin and check that the delegation entry has the scope {SCOPE}, and that the Admin SDK API is enabled for the project.",
+    "permission_missing": "Google issued a token, so the delegation entry has the scope, but the admin address may not read groups. Use a Workspace admin that may read groups, and check that the Admin SDK API is enabled for the project.",
     "user_not_found": "Workspace has no user with this address.",
     "rate_limited": "The Admin SDK is rate limiting requests. Try again in a minute.",
     "server_error": "The Admin SDK answered with a server error. Try again later.",
