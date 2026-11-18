@@ -4110,19 +4110,22 @@ Anonymous readers keep nothing. The store is `guest-drafts.js`
   `Agnes.draft.set(key, value)` (a string, or `null` to clear) and
   `Agnes.draft.get(key)` keep the document's own state with the answers;
   `agnes:draft` fires on `document` once the restore has been applied.
-- *Protocol.* The chrome makes a random load nonce only for the frame load
-  it started (the first document in the frame) and sends it in
-  `guest-config`; a later load the chrome did not start, because the frame
-  navigated by itself, gets a `guest-config` without a nonce and no
-  answers; the document sends `draft-hello` (with the
-  share id, version and page from its own script tag), `draft-set`,
-  `draft-clear`, `draft-skip` and `respond-opened`, the chrome answers
-  `draft-restore` and `draft-state`, each with the nonce. The chrome accepts
-  a message only from `frame.contentWindow` with the current nonce, binds a
-  load only when its `draft-hello` names the share, version and page the
-  chrome itself loaded (no restore and no saves otherwise), and ignores all
-  messages once it navigates away. The reader, version and page in the key
-  come from what the chrome loaded, never from a message.
+- *Protocol.* The server renders a random 32-hex load token into the
+  chrome (`data-draft-load`) and into the frame URL it renders (`dl=`); the
+  frame route puts a valid token on the helper's script tag and drops any
+  other value. The document sends `draft-hello` with that token and the
+  share id, version and page from its own script tag. The chrome answers
+  only a hello whose token, share, version and page equal what it loaded,
+  with `draft-restore` carrying a random nonce it issues then; every later
+  message (`draft-set`, `draft-clear`, `draft-skip`, `respond-opened`,
+  `draft-state`) carries that nonce. A document the frame navigated to by
+  itself was not served for that URL and has no token, so it gets nothing,
+  whatever the order of `load` and `guest-ready`; `guest-config` carries no
+  nonce. The chrome accepts messages only from `frame.contentWindow` and
+  ignores them all once it navigates away. The reader, version and page in
+  the key come from what the chrome loaded, never from a message. Limit:
+  the artifact's own code could hand its token to a page it opens in the
+  frame; that code already sees everything typed into its form.
 - *Storage.* One key per reader, artifact, version and page:
   `agnes.draft.v1:{share}:{version}:{page}:{reader}` (`g:<guest_id>` or
   `u:<user_id>`), each field `{v, rev, at, deleted}`, plus `opened` and

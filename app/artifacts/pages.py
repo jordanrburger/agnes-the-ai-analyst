@@ -1710,6 +1710,9 @@ def version_watch_script_tag(share_id: str, *, token: str, ttl_s: int, version: 
     )
 
 
+_DRAFT_LOAD = re.compile(r"[0-9a-f]{32}")
+
+
 def live_data_script_tag(
     share_id: str,
     token: str,
@@ -1719,6 +1722,7 @@ def live_data_script_tag(
     form_responses: bool = False,
     version: int | None = None,
     screen: bool = False,
+    draft_load: str = "",
 ) -> str:
     """The live-data helper tag (wave 2 §2.3), appended like the menu above.
 
@@ -1746,6 +1750,7 @@ def live_data_script_tag(
         + (' data-form-responses="1"' if form_responses else "")
         + (f' data-version="{html.escape(version_text, quote=True)}"' if form_responses and version is not None else "")
         + (' data-screen="1"' if screen else "")
+        + (_html_attr("data-draft-load", draft_load) if form_responses and _DRAFT_LOAD.fullmatch(draft_load) else "")
         + "></script>"
     )
 
@@ -2750,6 +2755,7 @@ def guest_reader_page(
     tail: str = "",
     draft_reader: str = "",
     draft_page: str = "",
+    draft_load: str = "",
 ) -> str:
     shown = f"{title} › {page_title}" if page_title else title
     label, tone = _GUEST_STATUS.get(status, (status.replace("_", " ").capitalize(), "draft"))
@@ -2868,6 +2874,7 @@ def guest_reader_page(
             _html_attr("data-draft-reader", draft_reader)
             + _html_attr("data-draft-version", str(int(version)) if version else "")
             + _html_attr("data-draft-page", draft_page)
+            + _html_attr("data-draft-load", draft_load)
         )
         draft_chip = '<span class="gr-draft" id="gr-draft" role="status"></span>'
     drafts_script = (

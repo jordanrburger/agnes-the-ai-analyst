@@ -45,10 +45,11 @@
   var draftReader = root.getAttribute("data-draft-reader") || "";
   var draftVersion = root.getAttribute("data-draft-version") || "";
   var draftPage = root.getAttribute("data-draft-page") || "";
+  var draftLoad = root.getAttribute("data-draft-load") || "";
   var draftStatus = document.getElementById("gr-draft");
-  var drafts = draftApi && draftReader && frame ?
+  var drafts = draftApi && draftReader && frame && /^[0-9a-f]{32}$/.test(draftLoad) ?
     draftApi.store(draftApi.PREFIX + share + ":" + draftVersion + ":" + draftPage + ":" + draftReader, draftReader, showDraft) : null;
-  var draftNonce = drafts ? newNonce() : "";
+  var draftNonce = "";
   var boundNonce = "";
   var draftState = "";
   var leaving = false;
@@ -94,13 +95,14 @@
   }
 
   function draftMessage(data) {
-    if (!drafts || !draftNonce || leaving || drafts.gone() || typeof data.nonce !== "string" || data.nonce !== draftNonce) { return; }
+    if (!drafts || leaving || drafts.gone()) { return; }
     if (data.type === "draft-hello") {
-      if (!sameDocument(data)) { return; }
+      if (data.load !== draftLoad || !sameDocument(data)) { return; }
+      if (!draftNonce) { draftNonce = newNonce(); }
       boundNonce = draftNonce;
       toFrame({ type: "draft-restore", nonce: draftNonce, fields: drafts.values() });
       draftState = "";
-    } else if (boundNonce !== draftNonce) {
+    } else if (!draftNonce || typeof data.nonce !== "string" || data.nonce !== draftNonce || boundNonce !== draftNonce) {
       return;
     } else if (data.type === "draft-set" && typeof data.key === "string" && typeof data.value === "string") {
       drafts.set(data.key, data.value);
@@ -154,24 +156,11 @@
   function sendConfig() {
     if (frame && frame.contentWindow) {
       var config = { type: "guest-config", link: !!passageUrl };
-      if (drafts && draftNonce) { config.nonce = draftNonce; }
       frame.contentWindow.postMessage(config, "*");
     }
   }
 
-  var frameLoads = 0;
-
-  function newLoad() {
-    if (drafts) { draftNonce = frameLoads > 1 ? "" : newNonce(); }
-    sendConfig();
-  }
-
-  if (frame) {
-    frame.addEventListener("load", function () {
-      frameLoads += 1;
-      newLoad();
-    });
-  }
+  if (frame) { frame.addEventListener("load", sendConfig); }
   sendConfig();
 
   if (window.AgnesWhen && window.AgnesWhen.hydrate) { window.AgnesWhen.hydrate(root); }
@@ -320,11 +309,7 @@
       document.exitFullscreen().catch(function () {});
       return;
     }
-    if (data.type === "guest-ready") {
-      if (frameLoads > 0) { frameLoads += 1; }
-      newLoad();
-      return;
-    }
+    if (data.type === "guest-ready") { sendConfig(); return; }
     if (data.type === "draft-hello" || data.type === "draft-set" || data.type === "draft-clear" ||
         data.type === "draft-skip" || data.type === "respond-opened") {
       draftMessage(data);

@@ -980,6 +980,12 @@ def test_only_a_guest_commenter_chrome_keeps_drafts_and_only_with_form_responses
     assert f"v={version}&" in frame_src and "latest=1" in frame_src
     frame = client.get(frame_src)
     assert f'data-version="{version}"' in frame.text and f'data-share="{share}"' in frame.text
+    load = re.search(r'data-draft-load="([0-9a-f]{32})"', page.text).group(1)
+    assert f"dl={load}" in frame_src
+    assert f'data-draft-load="{load}"' in frame.text
+    for bad in ("", "&dl=NOTHEX", "&dl=" + "a" * 31):
+        other = client.get(f"/p/{share}/guest/frame?v={version}{bad}").text
+        assert 'data-form-responses="1"' in other and "data-draft-load" not in other
 
     guest = _signed_in_guest(client, doc, "ada@example.org", level="read")
     page = client.get(f"/p/{share}", headers=NAVIGATE)

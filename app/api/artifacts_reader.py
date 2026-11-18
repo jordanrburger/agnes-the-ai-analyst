@@ -40,6 +40,7 @@ import json
 import logging
 import mimetypes
 import re
+import secrets
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import replace
@@ -2381,7 +2382,7 @@ def _open_document(ctx: ReaderContext, number: int, *, source: str) -> Iterator[
     return _Primed(first, iterator)
 
 
-def _data_tail(ctx: ReaderContext, number: int | None, *, screen: bool = False) -> bytes | None:
+def _data_tail(ctx: ReaderContext, number: int | None, *, screen: bool = False, draft_load: str = "") -> bytes | None:
     """The live-data helper tag and this reader's data token, or nothing.
 
     Minted here and only here, for a SIGNED-IN reader of an artifact that
@@ -2394,12 +2395,16 @@ def _data_tail(ctx: ReaderContext, number: int | None, *, screen: bool = False) 
     forms = bool(pub.get("form_responses"))
     shown = number if number is not None else pub.get("head_version")
     if ctx.guest is not None:
-        return _forms_only_tail(ctx, int(shown)) if shown is not None and _may_comment_now(ctx) else None
+        if shown is None or not _may_comment_now(ctx):
+            return None
+        return _forms_only_tail(ctx, int(shown), draft_load=draft_load)
 
     def _bare() -> bytes | None:
         if not forms:
             return None
-        tag = pages.live_data_script_tag(str(pub["share_id"]), "", form_responses=True, version=shown)
+        tag = pages.live_data_script_tag(
+            str(pub["share_id"]), "", form_responses=True, version=shown, draft_load=draft_load
+        )
         return ("\n" + tag).encode("utf-8")
 
     if (pub.get("data_mode") or "none") == "none":
@@ -2430,7 +2435,13 @@ def _data_tail(ctx: ReaderContext, number: int | None, *, screen: bool = False) 
     )
     ttl = data_token_ttl(ctx.binding)
     tag = pages.live_data_script_tag(
-        str(pub["share_id"]), token, ttl_s=ttl, form_responses=forms, version=shown, screen=screen
+        str(pub["share_id"]),
+        token,
+        ttl_s=ttl,
+        form_responses=forms,
+        version=shown,
+        screen=screen,
+        draft_load=draft_load,
     )
     return ("\n" + tag).encode("utf-8")
 
@@ -2952,6 +2963,10 @@ def _guest_reader(
         if viewer_links.screen_from(request.query_params):
             frame_query["refresh"] = "auto"
     frame_query.update(viewer_links.tags_from(request.query_params))
+    draft_reader = _draft_reader(ctx) if _may_comment_now(ctx) else ""
+    draft_load = secrets.token_hex(16) if draft_reader else ""
+    if draft_load:
+        frame_query["dl"] = draft_load
     frame_src = f"/p/{share}/guest/frame" + (f"?{urlencode(frame_query)}" if frame_query else "")
     stored_hidden = pub.get("reader_menu_hidden") or []
     hidden = {key for key in stored_hidden if isinstance(key, str) and key in READER_MENU_ITEMS}
@@ -3011,7 +3026,8 @@ def _guest_reader(
         if ctx.user is not None
         else None,
         tail="" if page_id or number else _watch_tail(ctx, request).decode("utf-8"),
-        draft_reader=_draft_reader(ctx) if _may_comment_now(ctx) else "",
+        draft_reader=draft_reader,
+        draft_load=draft_load,
         draft_page=page_id or "",
     )
     response = HTMLResponse(page)
@@ -3836,10 +3852,12 @@ def _view_frame_tail(ctx: ReaderContext, parent: str) -> bytes:
     return _present_tail(ctx, entry="parent") + bridge.encode("utf-8")
 
 
-def _forms_only_tail(ctx: ReaderContext, number: int) -> bytes | None:
+def _forms_only_tail(ctx: ReaderContext, number: int, *, draft_load: str = "") -> bytes | None:
     if not ctx.artifact.get("form_responses"):
         return None
-    tag = pages.live_data_script_tag(str(ctx.artifact["share_id"]), "", form_responses=True, version=int(number))
+    tag = pages.live_data_script_tag(
+        str(ctx.artifact["share_id"]), "", form_responses=True, version=int(number), draft_load=draft_load
+    )
     return ("\n" + tag).encode("utf-8")
 
 
@@ -4606,6 +4624,7 @@ def guest_frame(
     page: str = "",
     page_version: int | None = None,
     latest: int = 0,
+    dl: str = "",
     ctx: ReaderContext = _READ,
 ) -> Response:
     from app.instance_config import get_artifact_viewer_enabled
@@ -4647,7 +4666,15 @@ def guest_frame(
     )
     tail = (
         (_present_tail(ctx, head=v is None or latest == 1) or b"")
-        + (_data_tail(ctx, int(number), screen=latest == 1 and viewer_links.screen_from(request.query_params)) or b"")
+        + (
+            _data_tail(
+                ctx,
+                int(number),
+                screen=latest == 1 and viewer_links.screen_from(request.query_params),
+                draft_load=dl,
+            )
+            or b""
+        )
         + _engagement_tail(ctx, request, int(number))
         + helper
     )

@@ -1172,20 +1172,25 @@
     }
   }
 
-  function draftReplay() {
-    draftPost({
+  function draftHello(load) {
+    if (!window.parent || window.parent === window) { return; }
+    window.parent.postMessage({
       type: "draft-hello",
+      load: load,
       share: share,
       version: script.getAttribute("data-version") || "",
       page: script.getAttribute("data-page") || ""
-    });
+    }, "*");
+  }
+
+  function draftReplay() {
     Object.keys(drafts.latest).forEach(function (key) {
       var value = drafts.latest[key];
       if (value === null) { draftPost({ type: "draft-clear", key: key }); } else { draftPost({ type: "draft-set", key: key, value: value }); }
     });
   }
 
-  function captureDrafts() {
+  function captureDrafts(load) {
     var origin = window.location ? window.location.protocol + "//" + window.location.host : "";
     document.addEventListener("input", draftCapture, true);
     document.addEventListener("change", draftCapture, true);
@@ -1193,12 +1198,14 @@
     window.addEventListener("message", function (event) {
       if (!window.parent || window.parent === window || event.source !== window.parent || event.origin !== origin) { return; }
       var data = event.data;
-      if (!data || typeof data !== "object" || typeof data.nonce !== "string") { return; }
+      if (!data || typeof data !== "object") { return; }
       if (data.type === "guest-config") {
-        if (!DRAFT_NONCE.test(data.nonce) || data.nonce === drafts.nonce) { return; }
+        if (!drafts.nonce) { draftHello(load); }
+        return;
+      }
+      if (data.type === "draft-restore" && !drafts.nonce && DRAFT_NONCE.test(data.nonce)) {
         drafts.nonce = data.nonce;
         draftReplay();
-        return;
       }
       if (!drafts.nonce || data.nonce !== drafts.nonce) { return; }
       if (data.type === "draft-restore" && data.fields && typeof data.fields === "object") {
@@ -1209,8 +1216,11 @@
     });
   }
 
-  if (formResponses && typeof window.addEventListener === "function" && typeof document.addEventListener === "function") {
-    captureDrafts();
+  var draftLoad = script.getAttribute("data-draft-load") || "";
+  if (formResponses && DRAFT_NONCE.test(draftLoad) && typeof window.addEventListener === "function" &&
+      typeof document.addEventListener === "function") {
+    captureDrafts(draftLoad);
+    draftHello(draftLoad);
   }
   if (hasData) {
     scheduleRenewal(script.getAttribute("data-token-ttl"));
