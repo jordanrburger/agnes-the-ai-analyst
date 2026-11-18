@@ -41,3 +41,16 @@ def test_providers_are_ranked_on_their_source_row_and_always_fill_after_imports(
     assert [s["source"] for s in repo.list_sources()][-2:] == ["sync:okta", "sync:entra"]
     assert repo.set_source_rank("sync:google", 1) is True
     assert repo.set_source_rank("sync:ldap", 1) is False
+
+
+def test_an_empty_value_moves_on_to_the_next_source_unless_that_source_holds_it_even_when_empty(repo):
+    _import(repo, "lms", [{"email": "alice@x.com", "title": None}])
+    _import(repo, "hr", [{"email": "alice@x.com", "title": "Hr Title", "unit": "Sales"}])
+    held = repo.get("alice@x.com")
+    assert (held["source"], held["title"], held["filled_from"]) == ("lms", "Hr Title", {"title": "hr", "unit": "hr"})
+    assert repo.set_source_held_empty("lms", ["title"]) is True
+    assert (repo.get("alice@x.com")["title"], repo.get("alice@x.com")["unit"]) == (None, "Sales")
+    repo.set_admin_edits(repo.resolve_person("alice@x.com")["id"], {"title": "Lead"}, set_by="adm1")
+    assert repo.get("alice@x.com")["title"] == "Lead"
+    assert [s["held_empty"] for s in repo.list_sources() if s["source"] == "lms"] == [["title"]]
+    assert repo.set_source_held_empty("nope", ["title"]) is False

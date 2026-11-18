@@ -93,18 +93,19 @@ class Contribution:
 def _pick(contribution: Contribution, name: str, edits: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
     if name in edits:
         return edit_columns(name, edits[name]), ADMIN_SOURCE
-    chosen: dict[str, Any] | None = None
-    origin: str | None = None
     for held in contribution.imports:
-        if name in held["present_fields"]:
-            chosen, origin = _columns_of(held["fields"], name), held["source"]
-            break
-    if chosen is None or field_value(chosen, name) is None:
-        for held in contribution.syncs:
-            candidate = _columns_of(held, name)
-            if field_value(candidate, name) is not None:
-                return candidate, held["source"]
-    return chosen or _columns_of({}, name), origin
+        if name not in held["present_fields"]:
+            continue
+        candidate = _columns_of(held["fields"], name)
+        if field_value(candidate, name) is not None or name in held["held_empty"]:
+            return candidate, held["source"]
+    for held in contribution.syncs:
+        candidate = _columns_of(held, name)
+        if field_value(candidate, name) is not None:
+            return candidate, held["source"]
+        if held.get("stale_since") is None and name in held["held_empty"]:
+            return candidate, held["source"]
+    return _columns_of({}, name), None
 
 
 def resolve(contribution: Contribution, *, with_edits: bool = True) -> dict[str, Any] | None:
@@ -162,19 +163,26 @@ def load_contributions(conn: sa.Connection, person_ids: Iterable[str]) -> dict[s
         found[person_id].edits[name] = value
     for r in conn.execute(
         sa.text(
-            "SELECT r.person_id, r.source, r.fields, r.present_fields FROM directory_source_rows r "
+            "SELECT r.person_id, r.source, r.fields, r.present_fields, o.held_empty FROM directory_source_rows r "
             "JOIN org_sources o ON o.source = r.source WHERE r.person_id = ANY(:ids) "
-            "ORDER BY o.rank NULLS LAST, r.source"
+            "ORDER BY o.main DESC, o.rank NULLS LAST, r.source"
         ),
         {"ids": list(found)},
     ).all():
         fields = json.loads(r[2]) if isinstance(r[2], str) else r[2] or {}
-        found[r[0]].imports.append({"source": r[1], "fields": fields, "present_fields": set(r[3] or ())})
+        found[r[0]].imports.append(
+            {
+                "source": r[1],
+                "fields": fields,
+                "present_fields": set(r[3] or ()),
+                "held_empty": frozenset(r[4] or ()),
+            }
+        )
     for r in (
         conn.execute(
             sa.text(
                 "SELECT r.person_id, r.source, r.unit, r.unit_path, r.manager_email, r.title, r.name, "
-                "r.stale_since, o.rank AS source_rank "
+                "r.stale_since, o.rank AS source_rank, o.held_empty AS source_held_empty "
                 "FROM directory_sync_rows r LEFT JOIN org_sources o ON o.source = r.source "
                 "WHERE r.person_id = ANY(:ids)"
             ),
@@ -185,6 +193,7 @@ def load_contributions(conn: sa.Connection, person_ids: Iterable[str]) -> dict[s
     ):
         held = row_of(r)
         held["source_rank"] = r["source_rank"]
+        held["held_empty"] = frozenset(r["source_held_empty"] or ())
         found[held["person_id"]].syncs.append(held)
     for contribution in found.values():
         contribution.syncs.sort(key=sync_precedence)

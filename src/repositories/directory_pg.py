@@ -948,6 +948,37 @@ class DirectoryPgRepository:
             derive(conn, shared, locked=True)
         return True
 
+    def set_source_held_empty(self, source: str, fields: Sequence[str]) -> bool:
+        unknown = sorted(set(fields) - set(SYNC_FIELDS))
+        if unknown:
+            raise ValueError(f"cannot hold {unknown} even when empty; allowed: {list(SYNC_FIELDS)}")
+        held = [name for name in SYNC_FIELDS if name in set(fields)]
+        with self._engine.begin() as conn:
+            _lock_all(conn)
+            if source in SYNC_SOURCES:
+                _ensure_sync_source(conn, source)
+            if (
+                conn.execute(sa.text("SELECT 1 FROM org_sources WHERE source = :source"), {"source": source}).first()
+                is None
+            ):
+                return False
+            conn.execute(
+                sa.text("UPDATE org_sources SET held_empty = :held WHERE source = :source"),
+                {"held": held, "source": source},
+            )
+            people = [
+                r[0]
+                for r in conn.execute(
+                    sa.text(
+                        "SELECT person_id FROM directory_source_rows WHERE source = :source "
+                        "UNION SELECT person_id FROM directory_sync_rows WHERE source = :source"
+                    ),
+                    {"source": source},
+                ).all()
+            ]
+            derive(conn, people, locked=True)
+        return True
+
     def apply_listed(self, source: str, users: Sequence[ListedUser], *, batch_size: int = 200) -> dict[str, Any]:
         if source not in SYNC_SOURCES:
             raise ValueError(f"{source!r} is not a directory sync source")
