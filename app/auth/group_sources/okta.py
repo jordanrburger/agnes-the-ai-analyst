@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 
 from app.auth.group_sources import okta_config
 from app.auth.group_sources.apply import admin_report_from_member_groups
-from app.auth.group_sources.okta_client import GROUPS_SCOPE, OktaClient, OktaNotFound, OktaUnavailable
+from app.auth.group_sources.okta_client import GROUPS_SCOPE, OktaClient, OktaMember, OktaNotFound, OktaUnavailable
 from app.auth.group_sources.okta_client import SCOPE as USERS_SCOPE
 from app.auth.group_sources.okta_config import OktaConfig
 from app.auth.group_sources.group_labels import OKTA_ADDED_BY as ADDED_BY
@@ -19,6 +19,7 @@ from app.auth.group_sources.types import (
     Unavailable,
     UserGone,
 )
+from src.directory.sync import ListedUser
 
 SOURCE = "okta_sync"
 GONE_STATUSES = frozenset({"SUSPENDED", "DEPROVISIONED"})
@@ -43,6 +44,7 @@ class _GroupData:
     read_at: float = 0.0
     error: str = ""
     member_count: int = 0
+    people: dict[str, ListedUser] | None = None
 
 
 _membership: dict[str, _GroupData] = {}
@@ -159,7 +161,7 @@ def _mirrored(cfg: OktaConfig, name: str, group_type: str) -> bool:
     return group_type != "BUILT_IN" and name.lower().startswith(cfg.group_prefix.lower())
 
 
-def _read_group(client: OktaClient, group_id: str, name: str) -> _GroupData:
+def _read_group(client: OktaClient, group_id: str, name: str, *, people: bool = False) -> _GroupData:
     data = _membership.setdefault(group_id, _GroupData())
     data.attempted_at = time.monotonic()
     try:
@@ -178,6 +180,7 @@ def _read_group(client: OktaClient, group_id: str, name: str) -> _GroupData:
     data.ids = frozenset(m.id for m in active)
     data.gone = frozenset(m.id for m in members if m.status in GONE_STATUSES)
     data.member_count = len(active)
+    data.people = _profiles(members) if people else None
     data.read_at = data.attempted_at
     data.loaded = True
     data.error = ""
@@ -191,12 +194,19 @@ def _read_group(client: OktaClient, group_id: str, name: str) -> _GroupData:
     return data
 
 
+def _profiles(members: list[OktaMember]) -> dict[str, ListedUser]:
+    from app.auth.group_sources import okta_people
+
+    return {m.id: okta_people.listed_from(m.raw) for m in members}
+
+
 def _refuse(data: _GroupData, code: str) -> None:
     data.loaded = False
     data.by_address = {}
     data.ids = frozenset()
     data.gone = frozenset()
     data.member_count = 0
+    data.people = None
     data.error = code
 
 
@@ -227,7 +237,9 @@ def _discover(cfg: OktaConfig, client: OktaClient, now: float, force: bool) -> N
     _listing.update(error="", path="discovery", groups={g.id: g.name for g in found})
 
 
-def _group_data(cfg: OktaConfig, client: OktaClient, *, force: bool = False) -> list[tuple[str, _GroupData]]:
+def _group_data(
+    cfg: OktaConfig, client: OktaClient, *, force: bool = False, people: bool = False
+) -> list[tuple[str, _GroupData]]:
     from app.auth.group_resync import RESYNC_INTERVAL_SECONDS
 
     now = time.monotonic()
@@ -239,10 +251,23 @@ def _group_data(cfg: OktaConfig, client: OktaClient, *, force: bool = False) -> 
         for group_id, name in _listing["groups"].items():
             data = _membership.get(group_id)
             wait = RESYNC_INTERVAL_SECONDS if data is not None and data.loaded and not data.error else _RETRY_SECONDS
-            if force or data is None or now - data.attempted_at >= wait:
-                data = _read_group(client, group_id, name)
+            unread = people and data is not None and data.loaded and not data.error and data.people is None
+            if force or data is None or unread or now - data.attempted_at >= wait:
+                data = _read_group(client, group_id, name, people=people)
             rows.append((group_id, data))
         return rows
+
+
+def mirrored_people(cfg: OktaConfig, signing_key: str) -> list[ListedUser]:
+    rows = _group_data(cfg, _client(cfg, signing_key), people=True)
+    read = [data.people for _, data in rows if data.loaded and data.people is not None]
+    if not read:
+        raise OktaUnavailable(next((data.error for _, data in rows if data.error), "no_groups_found"))
+    found: dict[str, ListedUser] = {}
+    for profiles in read:
+        for okta_id, person in profiles.items():
+            found.setdefault(okta_id, person)
+    return list(found.values())
 
 
 def _held_groups(user_id: str) -> dict[str, str]:

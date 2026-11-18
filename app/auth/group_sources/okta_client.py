@@ -7,7 +7,7 @@ import re
 import threading
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from urllib.parse import parse_qs, quote, urlparse
 
 import httpx
@@ -54,6 +54,7 @@ class OktaMember:
     login: str
     email: str
     status: str
+    raw: dict = field(default_factory=dict, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -364,6 +365,7 @@ class OktaClient:
                 login=str(raw["profile"]["login"]).lower(),
                 email=str(raw["profile"].get("email") or "").lower(),
                 status=str(raw.get("status") or ""),
+                raw=raw,
             ),
             "too_many_members",
         )

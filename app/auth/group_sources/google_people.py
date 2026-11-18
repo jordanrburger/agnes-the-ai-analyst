@@ -10,7 +10,7 @@ from functools import partial
 from typing import Any
 
 from app.auth.directory_sync import retry
-from app.auth.group_sources.google_client import GoogleDirectoryClient, GoogleNotFound, GoogleUnavailable
+from app.auth.group_sources.google_client import SCOPE, GoogleDirectoryClient, GoogleNotFound, GoogleUnavailable
 from src.directory.sync import MISSING_SCOPE, ListedUser, Listing, ListingError, ProfileGone
 
 MAX_PAGES = 5000
@@ -31,8 +31,10 @@ def reset_clients() -> None:
         _close_clients()
 
 
-def _build_client(subject: str, key: dict[str, Any], base_url: str | None) -> GoogleDirectoryClient:
-    return GoogleDirectoryClient(subject, key, base_url=base_url)
+def _build_client(
+    subject: str, key: dict[str, Any] | None, base_url: str | None, credentials: Any | None = None
+) -> GoogleDirectoryClient:
+    return GoogleDirectoryClient(subject, key, base_url=base_url, credentials=credentials)
 
 
 def _primary_organization(raw: dict) -> dict:
@@ -112,20 +114,29 @@ def _listing_error(exc: GoogleUnavailable) -> ListingError:
 
 
 def _client() -> GoogleDirectoryClient:
+    from app.auth import group_sync
     from app.auth.group_sources import google_config
     from src.directory.sync import source_settings
 
     cfg = google_config.load()
-    key = google_config.service_account_key() if cfg.managed and cfg.enabled else None
-    if not cfg.subject or key is None:
+    if not cfg.enabled or not cfg.subject:
         raise ListingError("not_configured")
+    try:
+        subject, key, credentials = group_sync.directory_access(SCOPE)
+    except group_sync.GroupFetchUnavailable as exc:
+        raise ListingError("not_configured", None, str(exc)) from exc
     base_url = source_settings("google").base_url
-    cache_key = (cfg.subject, hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()[:16], base_url)
+    signer: tuple[str, str | None] = (
+        ("key", hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()[:16])
+        if key is not None
+        else ("service_account", getattr(credentials, "service_account_email", None))
+    )
+    cache_key = (subject, signer, base_url)
     with _lock:
         client = _clients.get(cache_key)
         if client is None:
             _close_clients()
-            client = _build_client(cfg.subject, key, base_url)
+            client = _build_client(subject, key, base_url, credentials)
             _clients[cache_key] = client
         return client
 

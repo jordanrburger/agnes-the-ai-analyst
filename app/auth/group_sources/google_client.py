@@ -51,19 +51,21 @@ class GoogleDirectoryClient:
     def __init__(
         self,
         subject: str,
-        key: dict[str, Any],
+        key: dict[str, Any] | None,
         *,
         http: httpx.Client | None = None,
         base_url: str | None = None,
         scope: str = SCOPE,
+        credentials: Any | None = None,
     ) -> None:
         self._subject = subject
         self._key = key
+        self._credentials: Any = credentials
         self._http = http
         self._owns_http = False
         root = (base_url or "").rstrip("/")
         self._api = root or API_HOST
-        self._token_url = f"{root}/token" if root else str(key.get("token_uri") or TOKEN_URL)
+        self._token_url = f"{root}/token" if root else str((key or {}).get("token_uri") or TOKEN_URL)
         self._scope = scope
         self._access: str | None = None
         self._expires = 0.0
@@ -89,21 +91,40 @@ class GoogleDirectoryClient:
         except Exception as exc:
             raise GoogleUnavailable("network") from exc
 
+    def _keyless_token(self) -> str:
+        from google.auth.exceptions import RefreshError, TransportError
+        from google.auth.transport.requests import Request
+
+        with self._lock:
+            if not self._credentials.valid:
+                try:
+                    self._credentials.refresh(Request())
+                except RefreshError as exc:
+                    text = " ".join(str(a) for a in exc.args)
+                    code = "scope_not_granted" if "unauthorized_client" in text else "token_rejected"
+                    raise GoogleUnavailable(code, detail=text[:500] or None) from exc
+                except TransportError as exc:
+                    raise GoogleUnavailable("network", detail=str(exc)[:500] or None) from exc
+            return str(self._credentials.token)
+
     def _token(self, timeout: float | None = None) -> str:
+        if self._key is None:
+            return self._keyless_token()
+        key = self._key
         with self._lock:
             if self._access and time.time() < self._expires - 60:
                 return self._access
             now = int(time.time())
             assertion = jwt.encode(
                 {
-                    "iss": self._key["client_email"],
+                    "iss": key["client_email"],
                     "sub": self._subject,
                     "scope": self._scope,
                     "aud": self._token_url,
                     "iat": now,
                     "exp": now + 3000,
                 },
-                self._key["private_key"],
+                key["private_key"],
                 algorithm="RS256",
             )
             response = self._send(
@@ -149,6 +170,8 @@ class GoogleDirectoryClient:
         if status == 401:
             with self._lock:
                 self._access = None
+                if self._credentials is not None:
+                    self._credentials.token = None
             raise GoogleUnavailable("unauthorized", detail=detail)
         if status == 403:
             raise GoogleUnavailable("forbidden", detail=detail)

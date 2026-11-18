@@ -117,7 +117,7 @@ def sweep_provider(
         _record_error(provider, ListingError("error"))
         tally.update(failed=1, message="The sweep failed; see the server log.")
         return tally
-    permission.note_missing_permission(provider, None)
+    permission.note_missing_permission(provider, listing.missing_permission)
     departed = [*applied["departed"], *finished["departed"]]
     tally.update(
         read=applied["read"],

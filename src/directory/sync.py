@@ -262,6 +262,7 @@ class Listing:
     full: bool
     cursor: str | None
     complete: bool = True
+    missing_permission: str | None = None
 
 
 def _text(value: object, limit: int) -> str | None:

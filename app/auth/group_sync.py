@@ -47,6 +47,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from typing import Any
 
 from app.auth.group_sources.google_config import MOCK_ENV, SA_EMAIL_ENV, SUBJECT_ENV
 
@@ -105,30 +106,45 @@ def _detect_sa_email(explicit: str | None = None) -> str | None:
         return None
 
 
-def build_directory_service(subject: str, sa_email: str | None, key: dict | None, scope: str = SCOPE):
+def directory_credentials(subject: str, sa_email: str | None, key: dict | None, scope: str = SCOPE) -> Any:
     from google.auth import default, iam
     from google.auth.transport.requests import Request
     from google.oauth2 import service_account
-    from googleapiclient.discovery import build
 
     if key is not None:
-        creds = service_account.Credentials.from_service_account_info(key, scopes=[scope], subject=subject)
-    else:
-        source, _ = default()
-        signer = iam.Signer(Request(), source, sa_email)
-        creds = service_account.Credentials(
-            signer=signer,
-            service_account_email=sa_email,
-            token_uri="https://oauth2.googleapis.com/token",
-            scopes=[scope],
-            subject=subject,
-        )
+        return service_account.Credentials.from_service_account_info(key, scopes=[scope], subject=subject)
+    source, _ = default()
+    signer = iam.Signer(Request(), source, sa_email)
+    return service_account.Credentials(
+        signer=signer,
+        service_account_email=sa_email,
+        token_uri="https://oauth2.googleapis.com/token",
+        scopes=[scope],
+        subject=subject,
+    )
+
+
+def build_directory_service(subject: str, sa_email: str | None, key: dict | None, scope: str = SCOPE):
+    from googleapiclient.discovery import build
+
     return build(
         "admin",
         "directory_v1",
-        credentials=creds,
+        credentials=directory_credentials(subject, sa_email, key, scope),
         cache_discovery=False,
     )
+
+
+def directory_access(scope: str) -> tuple[str, dict | None, Any | None]:
+    subject, sa_email, key = _directory_credentials()
+    if key is not None:
+        return subject, key, None
+    from google.auth.exceptions import DefaultCredentialsError
+
+    try:
+        return subject, None, directory_credentials(subject, sa_email, None, scope)
+    except DefaultCredentialsError as e:
+        raise GroupFetchUnavailable(f"no Google credentials to sign as {sa_email}: {e}") from e
 
 
 def list_directory_groups(service, email: str) -> list[str]:

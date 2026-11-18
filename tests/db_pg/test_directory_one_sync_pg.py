@@ -8,6 +8,8 @@ import sqlalchemy as sa
 import yaml
 from cryptography.fernet import Fernet
 
+from scripts.dev.directory_mocks.state import Mock
+from scripts.dev.directory_mocks.transport import mock_client
 from tests._fake_okta import FakeOkta
 
 from ._parity_sweep_util import build_seeded_client
@@ -16,7 +18,19 @@ pytestmark = pytest.mark.pg_only
 
 OKTA_HOST = "lumen.okta.example"
 OKTA_CLIENT_ID = "0oaLumen"
+GOOGLE_SA = "agnes@lumen-labs.iam.gserviceaccount.example"
 alice = {"id": "u-alice", "email": "alice@example.com"}
+
+
+class FakeCredentials:
+    valid = True
+    service_account_email = GOOGLE_SA
+
+    def __init__(self, token: str) -> None:
+        self.token = token
+
+    def refresh(self, request) -> None:
+        pass
 
 
 def _settings(tmp_path, *, sync=True, okta_mode="user", sources=None) -> None:
@@ -39,7 +53,7 @@ def _settings(tmp_path, *, sync=True, okta_mode="user", sources=None) -> None:
                         "membership_mode": okta_mode,
                         "group_prefix": "agnes-",
                     },
-                    "google": {"enabled": True, "subject": "admin@lumen-labs.example"},
+                    "google": {"enabled": True, "subject": "admin@lumen-labs.example", "sa_email": GOOGLE_SA},
                 },
             }
         )
@@ -63,7 +77,7 @@ def _fake_okta(public_jwk: dict) -> FakeOkta:
 def one_sync(tmp_path, monkeypatch, pg_engine):
     monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
     from app.auth import group_resync
-    from app.auth.group_sources import okta, okta_config, okta_keys
+    from app.auth.group_sources import google_people, okta, okta_config, okta_keys
     from app.auth.group_sources.okta_client import OktaClient
     from src.repositories import google_group_sync_state_repo, system_secrets_repo, users_repo
 
@@ -78,6 +92,7 @@ def one_sync(tmp_path, monkeypatch, pg_engine):
     google_group_sync_state_repo().mark_google_sign_in(alice["id"])
     yield SimpleNamespace(engine=pg_engine, tmp_path=tmp_path, okta=fake)
     okta.set_client_factory(None)
+    google_people.reset_clients()
     group_resync._reset_for_tests()
 
 
@@ -93,6 +108,14 @@ def _okta_key() -> str:
     key = okta_config.signing_key_pem()
     assert key
     return key
+
+
+def _sync_emails(source: str) -> set[str]:
+    from src.db_pg import get_engine
+
+    with get_engine().connect() as conn:
+        rows = conn.execute(sa.text("SELECT email FROM directory_sync_rows WHERE source = :s"), {"s": source}).all()
+    return {row[0] for row in rows}
 
 
 def _audit_actions(engine) -> dict[str, int]:
@@ -181,3 +204,55 @@ def test_a_cached_okta_directory_client_is_handed_out_while_its_token_request_is
         worker.start()
         worker.join(timeout=5)
         assert handed == [client]
+
+
+def test_okta_group_mode_lists_everyone_with_users_read_on_its_own_token(one_sync):
+    from app.auth.directory_sync import sweep
+    from src.repositories import directory_repo
+
+    _settings(one_sync.tmp_path, okta_mode="group")
+    tally = sweep.sweep_provider("okta")
+    assert (tally["read"], tally["full"], tally["failed"]) == (3, True, 0)
+    assert {"okta.users.read"} in one_sync.okta.token_scopes.values()
+    assert directory_repo().sync_header("sync:okta")["missing_scope"] is None
+
+
+def test_okta_group_mode_without_users_read_lists_only_the_mirrored_groups(one_sync):
+    from app.auth.directory_sync import sweep
+    from src.repositories import directory_repo
+
+    _settings(one_sync.tmp_path, okta_mode="group")
+    one_sync.okta.granted_scopes = {"okta.groups.read"}
+    tally = sweep.sweep_provider("okta")
+    assert (tally["read"], tally["full"], tally["gone"], tally["failed"]) == (2, False, 0, 0)
+    assert directory_repo().sync_header("sync:okta")["missing_scope"] == "okta.users.read"
+    assert _sync_emails("sync:okta") == {"alice@example.com", "bob@example.com"}
+
+
+def test_google_keyless_listing_reads_everyone_with_the_group_sync_credentials(one_sync, monkeypatch):
+    from app.auth import group_sync
+    from app.auth.directory_sync import sweep
+    from app.auth.group_sources import google_people
+    from app.auth.group_sources.google_client import GoogleDirectoryClient
+    from src.directory.sync import MISSING_SCOPE
+
+    mock = Mock(control_secret="x")
+    mock.tokens["google"].add("keyless-token")
+    http = mock_client(mock)
+    monkeypatch.setattr(
+        google_people,
+        "_build_client",
+        lambda subject, key, base_url, credentials=None: GoogleDirectoryClient(
+            subject, key, http=http, base_url=base_url, credentials=credentials
+        ),
+    )
+    google_people.reset_clients()
+    asked = []
+    monkeypatch.setattr(
+        group_sync,
+        "directory_credentials",
+        lambda subject, sa, key, scope: asked.append(scope) or FakeCredentials("keyless-token"),
+    )
+    tally = sweep.sweep_provider("google")
+    assert (tally["failed"], tally["read"]) == (0, 65)
+    assert asked == [MISSING_SCOPE["google"]]

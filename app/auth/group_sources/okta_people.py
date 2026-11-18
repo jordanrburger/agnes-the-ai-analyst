@@ -10,7 +10,8 @@ from typing import Any
 from app.auth.directory_sync import retry
 from app.auth.group_sources import okta, okta_config
 from app.auth.group_sources.okta_client import OktaClient, OktaNotFound, OktaUnavailable
-from src.directory.sync import MISSING_SCOPE, ListedUser, Listing, ListingError, ProfileGone
+from app.auth.group_sources.okta_config import OktaConfig
+from src.directory.sync import MISSING_SCOPE, PEOPLE_PERMISSIONS, ListedUser, Listing, ListingError, ProfileGone
 
 OVERLAP = timedelta(minutes=5)
 FULL_EVERY = timedelta(hours=24)
@@ -66,12 +67,32 @@ def _listing_error(exc: OktaUnavailable) -> ListingError:
     return ListingError(exc.code, scope, exc.detail)
 
 
-def _client() -> OktaClient:
+def _config() -> tuple[OktaConfig, str]:
     cfg = okta_config.load()
     signing_key = okta_config.signing_key_pem() if cfg.enabled and cfg.complete else None
     if not signing_key:
         raise ListingError("not_configured")
-    return okta.directory_client(cfg, signing_key)
+    return cfg, signing_key
+
+
+def _client() -> OktaClient:
+    return okta.directory_client(*_config())
+
+
+def _refused_listing(cfg: OktaConfig, signing_key: str, refusal: OktaUnavailable) -> Listing:
+    if not cfg.group_centric or refusal.code != "scope_not_granted":
+        raise _listing_error(refusal) from refusal
+    try:
+        users = okta.mirrored_people(cfg, signing_key)
+    except OktaUnavailable as exc:
+        raise _listing_error(refusal) from exc
+    return Listing(
+        users=users,
+        full=False,
+        cursor=None,
+        complete=False,
+        missing_permission=PEOPLE_PERMISSIONS["okta"].name,
+    )
 
 
 def _read_all(client: OktaClient, search: str, deadline: float, sleep: Callable[[float], None]) -> list[ListedUser]:
@@ -96,7 +117,8 @@ def list_users(
     deadline: float,
     sleep: Callable[[float], None] = time.sleep,
 ) -> Listing:
-    client = _client()
+    cfg, signing_key = _config()
+    client = okta.directory_client(cfg, signing_key)
     now = datetime.now(UTC)
     state = json.loads(cursor) if cursor else {}
     since, full_at = state.get("since"), state.get("full_at")
@@ -111,10 +133,10 @@ def list_users(
         users = _read_all(client, search, deadline, sleep)
     except retry.OutOfTime as exc:
         if isinstance(exc.cause, OktaUnavailable):
-            raise _listing_error(exc.cause) from exc
+            return _refused_listing(cfg, signing_key, exc.cause)
         raise
     except OktaUnavailable as exc:
-        raise _listing_error(exc) from exc
+        return _refused_listing(cfg, signing_key, exc)
     next_state = {
         "since": _stamp(now - OVERLAP),
         "full_at": now.isoformat() if due_full else full_at,

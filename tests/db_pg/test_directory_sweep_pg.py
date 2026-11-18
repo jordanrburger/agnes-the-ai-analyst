@@ -133,7 +133,9 @@ def world(tmp_path, monkeypatch, pg_engine):
     monkeypatch.setattr(
         google_people,
         "_build_client",
-        lambda subject, key, base_url: GoogleDirectoryClient(subject, key, http=http, base_url=base_url),
+        lambda subject, key, base_url, credentials=None: GoogleDirectoryClient(
+            subject, key, http=http, base_url=base_url, credentials=credentials
+        ),
     )
     okta.reset_clients()
     google_people.reset_clients()
@@ -656,7 +658,9 @@ def test_path_prefixed_base_urls_work_for_every_provider_and_a_link_to_another_h
     monkeypatch.setattr(
         google_people,
         "_build_client",
-        lambda subject, key, base_url: GoogleDirectoryClient(subject, key, http=http, base_url=base_url),
+        lambda subject, key, base_url, credentials=None: GoogleDirectoryClient(
+            subject, key, http=http, base_url=base_url, credentials=credentials
+        ),
     )
     okta.reset_clients()
     google_people.reset_clients()
