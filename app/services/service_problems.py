@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Iterator, Sequence
+from collections.abc import Collection, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
@@ -117,7 +117,13 @@ def _post_outage(label: str, problems: list[Problem], url: str | None) -> None:
 
 
 def report_problems(
-    source: str, problems: Sequence[Problem], *, complete: bool, label: str, url: str | None = None
+    source: str,
+    problems: Sequence[Problem],
+    *,
+    complete: bool,
+    label: str,
+    url: str | None = None,
+    announce: Collection[str] | None = None,
 ) -> ProblemReport:
     from app.notifications import INBOX_KEY_MAX, admin_recipients
     from app.services.rolling_notify import announce_to_admins
@@ -137,11 +143,18 @@ def report_problems(
     with _source_lock(inbox, source):
         before = {str(row["event_key"]) for row in inbox.open_by_event_prefix(KIND, prefix)}
         new: list[Problem] = []
+        reported: set[str] = set()
         for problem in clean:
+            key = event_key(source, problem.key)
+            if announce is not None and problem.key not in announce:
+                if key in before:
+                    reported.add(key)
+                    inbox.resolve_except(key, admin_ids, "You are no longer an admin")
+                continue
+            reported.add(key)
             announced = announce_to_admins(_payload(source, problem, label, url), admin_ids)
-            if announced and event_key(source, problem.key) not in before:
+            if announced and key not in before:
                 new.append(problem)
-        reported = {event_key(source, p.key) for p in clean}
         handled = before - reported if complete else set()
         for key in sorted(handled):
             inbox.resolve(key, NO_LONGER_REPORTED)

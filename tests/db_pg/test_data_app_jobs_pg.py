@@ -767,6 +767,7 @@ def test_pruning_a_workflow_run_does_not_reopen_its_retained_job_failure(env, mo
     before_posts = len(posts)
     before_items = client.get("/api/notifications", headers=admin).json()["items"]
     before_generic = notifications_inbox_repo().open_by_event_prefix(KIND, f"{EVENT_PREFIX}job:sync:")
+    env["flags"]["agent_workflows_engine"] = False
     manual = client.post("/api/data-apps/sync/jobs/report/runs", headers=env["owner"])
     assert manual.status_code == 202, manual.text
     runner.exit(manual.json()["id"], 0, "done\n")
