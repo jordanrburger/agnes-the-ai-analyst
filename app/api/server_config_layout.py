@@ -2155,7 +2155,7 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "Session analysis",
         "tier": "advanced",
-        "help": "Restrict hides the session from other people; erase also removes its content after the session ends and the hold passes.",
+        "help": "Restrict hides the session from other people; erase also removes its content after the session ends and the hold passes; record only stores the rating.",
         "hidden": "tuning",
     },
     "session_analysis.sensitivity.actions.personal": {
@@ -2163,7 +2163,7 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "Session analysis",
         "tier": "advanced",
-        "help": "Restrict hides the session from other people; erase also removes its content after the session ends and the hold passes.",
+        "help": "Restrict hides the session from other people; erase also removes its content after the session ends and the hold passes; record only stores the rating.",
         "hidden": "tuning",
     },
     "session_analysis.sensitivity.actions.pii_high": {
@@ -2171,7 +2171,7 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "Session analysis",
         "tier": "advanced",
-        "help": "Restrict hides the session from other people; erase also removes its content after the session ends and the hold passes.",
+        "help": "Restrict hides the session from other people; erase also removes its content after the session ends and the hold passes; record only stores the rating.",
         "hidden": "tuning",
     },
     "session_analysis.sensitivity.erase_hold_days": {

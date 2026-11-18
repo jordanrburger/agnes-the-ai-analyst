@@ -9029,23 +9029,23 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
                 "actions": {
                     "kind": "object",
-                    "hint": "What a category rated yes does to a session. A category not listed here restricts.",
+                    "hint": "What a category rated yes does to a session: restrict, erase, or record (stored only). Setting any action replaces the shipped list; a category not listed restricts.",
                     "fields": {
                         "mnpi": {
                             "kind": "select",
-                            "options": ["restrict", "erase"],
+                            "options": ["restrict", "erase", "record"],
                             "default": "restrict",
                             "hint": "Confidential company information.",
                         },
                         "personal": {
                             "kind": "select",
-                            "options": ["restrict", "erase"],
+                            "options": ["restrict", "erase", "record"],
                             "default": "erase",
                             "hint": "Content unrelated to work.",
                         },
                         "pii_high": {
                             "kind": "select",
-                            "options": ["restrict", "erase"],
+                            "options": ["restrict", "erase", "record"],
                             "default": "erase",
                             "hint": "High-risk personal data.",
                         },

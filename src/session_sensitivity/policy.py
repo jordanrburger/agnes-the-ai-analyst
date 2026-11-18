@@ -13,8 +13,9 @@ PENDING = "pending"
 NORMAL = "normal"
 RESTRICT = "restrict"
 ERASE = "erase"
+RECORD = "record"
 DECISIONS = (PENDING, NORMAL, RESTRICT, ERASE)
-ACTIONS = (RESTRICT, ERASE)
+ACTIONS = (RESTRICT, ERASE, RECORD)
 PROVIDERS = ("builtin", "http")
 AGGREGATES = ("max", "share")
 _STRICTNESS = {PENDING: 0, NORMAL: 1, RESTRICT: 2, ERASE: 3}
@@ -27,7 +28,7 @@ class BuiltinCategory:
     aggregate: Literal["max", "share"]
 
 
-DEFAULT_ACTIONS: Mapping[str, Literal["restrict", "erase"]] = {
+DEFAULT_ACTIONS: Mapping[str, Literal["restrict", "erase", "record"]] = {
     "personal": ERASE,
     "pii_high": ERASE,
     "mnpi": RESTRICT,
@@ -66,7 +67,7 @@ class SensitivityConfig:
     http_url: str | None = None
     http_timeout_s: float = 120.0
     http_retries: int = 5
-    actions: Mapping[str, Literal["restrict", "erase"]] = field(default_factory=lambda: dict(DEFAULT_ACTIONS))
+    actions: Mapping[str, Literal["restrict", "erase", "record"]] = field(default_factory=lambda: dict(DEFAULT_ACTIONS))
     erase_hold_days: int = 7
     owner_reads_restricted: bool = True
     seal_chars: int = 8000
@@ -86,6 +87,7 @@ def decide(
         for name, result in categories.items()
         if result.decision == "yes"
     }
+    fired.discard(RECORD)
     if ERASE in fired:
         return "erase"
     if fired:

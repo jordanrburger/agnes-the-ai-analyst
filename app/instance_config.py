@@ -4522,17 +4522,18 @@ def _sensitivity_action(raw: object) -> str | None:
 
 
 def _sensitivity_actions() -> dict[str, str]:
+    raw = get_value("session_analysis", "sensitivity", "actions", default=None)
+    if isinstance(raw, dict):
+        return {
+            name.strip(): action
+            for name, value in raw.items()
+            if isinstance(name, str) and name.strip() and (action := _sensitivity_action(value))
+        }
     actions: dict[str, str] = dict(SENSITIVITY_DEFAULT_ACTIONS)
     legacy = get_value("session_analysis", "sensitivity", "categories", default=None)
     if isinstance(legacy, dict):
         for name, entry in legacy.items():
             action = _sensitivity_action(entry.get("action")) if isinstance(entry, dict) else None
-            if isinstance(name, str) and name.strip() and action:
-                actions[name.strip()] = action
-    raw = get_value("session_analysis", "sensitivity", "actions", default=None)
-    if isinstance(raw, dict):
-        for name, value in raw.items():
-            action = _sensitivity_action(value)
             if isinstance(name, str) and name.strip() and action:
                 actions[name.strip()] = action
     return actions
