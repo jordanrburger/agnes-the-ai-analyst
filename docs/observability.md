@@ -1628,8 +1628,9 @@ With the `worker_load_metrics` switch on (off by default,
 [`feature-flags.md`](feature-flags.md)), every server process measures what its
 own work costs and writes it to Postgres once every 10 seconds, the same way the
 OTLP receiver keeps its outcome ledger: counters in memory, one upsert per open
-minute, 7 days kept. Off, nothing is measured: a request pays one
-flag check in each of the two middlewares and nothing else runs. Each process rereads the
+minute, 7 days kept. Off, nothing new is measured: a request pays one flag
+check in each of the two middlewares; each process still rereads the switch,
+writes minutes it collected before the switch went off, and prunes hourly. Each process rereads the
 switch every 10 seconds, so a change needs no restart; the write runs beside that
 check, so a slow database never delays turning the measuring off. Pruning runs
 hourly in every process whether the switch is on or off, so rows from an earlier
@@ -1666,7 +1667,7 @@ are counted under `OTHER __overflow__` so no request is lost from the totals):
 | `pool_acquires` | connections taken from the app-state pool |
 | `pool_waits`, `pool_wait_ms_sum`, `pool_wait_ms_max` | acquisitions that took 1 ms or longer (timed-out attempts included), and the time from asking to holding a connection, which includes opening a new one when the pool grows |
 | `pool_timeouts` | acquisitions that gave up |
-| `pool_in_use_max`, `pool_capacity` | most connections checked out at once, against pool size plus overflow (`-1` when the overflow is unlimited) |
+| `pool_in_use_max`, `pool_capacity` | most connections checked out at once, against pool size plus overflow (`-1` when the overflow is unlimited, `0` when no connection was taken in the minute) |
 
 ### What CPU per route means
 

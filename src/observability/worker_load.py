@@ -70,6 +70,8 @@ _workers: dict[int, _WorkerCell] = {}
 _last_warning = 0.0
 _installed: tuple[Any, Any, Any, Any] | None = None
 _controller: asyncio.Task[None] | None = None
+_controller_lock = threading.Lock()
+_generation = 0
 
 
 def active() -> bool:
@@ -166,11 +168,11 @@ class RouteSteps:
         self._steps.close()
 
 
-def _metered_in_thread(func: Callable[..., Any]) -> Callable[..., Any]:
+def _metered_in_thread(func: Callable[..., Any], generation: int) -> Callable[..., Any]:
     request = _request.get()
 
     def run(*args: Any, **kwargs: Any) -> Any:
-        if not _active:
+        if not _active or generation != _generation:
             return func(*args, **kwargs)
         started = time.thread_time()
         try:
@@ -182,19 +184,21 @@ def _metered_in_thread(func: Callable[..., Any]) -> Callable[..., Any]:
 
 
 def _install() -> None:
-    global _installed
+    global _installed, _generation
     if _installed is not None:
         return
     import anyio.to_thread
 
+    _generation += 1
+    generation = _generation
     original_to_thread = asyncio.to_thread
     original_run_sync = anyio.to_thread.run_sync
 
     async def to_thread(func: Callable[..., Any], /, *args: Any, **kwargs: Any) -> Any:
-        return await original_to_thread(_metered_in_thread(func), *args, **kwargs)
+        return await original_to_thread(_metered_in_thread(func, generation), *args, **kwargs)
 
     async def run_sync(func: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
-        return await original_run_sync(_metered_in_thread(func), *args, **kwargs)
+        return await original_run_sync(_metered_in_thread(func, generation), *args, **kwargs)
 
     asyncio.to_thread = to_thread  # type: ignore[assignment]
     anyio.to_thread.run_sync = run_sync  # type: ignore[assignment]
@@ -202,17 +206,24 @@ def _install() -> None:
 
 
 def _uninstall() -> None:
-    global _installed
+    global _installed, _generation
     if _installed is None:
         return
     import anyio.to_thread
 
+    _generation += 1
     original_to_thread, to_thread, original_run_sync, run_sync = _installed
     _installed = None
     if asyncio.to_thread is to_thread:
         asyncio.to_thread = original_to_thread
     if anyio.to_thread.run_sync is run_sync:
         anyio.to_thread.run_sync = original_run_sync
+
+
+def _combined_capacity(held: int, seen: int) -> int:
+    if held < 0 or seen < 0:
+        return -1
+    return max(held, seen)
 
 
 def pool_acquired(waited_seconds: float, in_use: int, capacity: int) -> None:
@@ -226,7 +237,7 @@ def pool_acquired(waited_seconds: float, in_use: int, capacity: int) -> None:
         if waited_seconds >= POOL_WAIT_THRESHOLD_SECONDS:
             cell.pool_waits += 1
         cell.pool_in_use_max = max(cell.pool_in_use_max, in_use)
-        cell.pool_capacity = capacity
+        cell.pool_capacity = _combined_capacity(cell.pool_capacity, capacity)
 
 
 def pool_timed_out(waited_seconds: float, in_use: int, capacity: int) -> None:
@@ -239,7 +250,7 @@ def pool_timed_out(waited_seconds: float, in_use: int, capacity: int) -> None:
         cell.pool_wait_s_sum += waited_seconds
         cell.pool_wait_s_max = max(cell.pool_wait_s_max, waited_seconds)
         cell.pool_in_use_max = max(cell.pool_in_use_max, in_use)
-        cell.pool_capacity = capacity
+        cell.pool_capacity = _combined_capacity(cell.pool_capacity, capacity)
 
 
 def _sample(lag: float, process_cpu: float, loop_thread_cpu: float) -> None:
@@ -410,6 +421,18 @@ def _idle(task: asyncio.Task[None] | None) -> bool:
     return task is None or task.done()
 
 
+def _has_pending() -> bool:
+    with _lock:
+        return bool(_routes or _workers)
+
+
+async def _drain(tasks: list[asyncio.Task[None]]) -> None:
+    from app.api.health_probes import drain_budget_s
+
+    if tasks:
+        await asyncio.wait(tasks, timeout=drain_budget_s())
+
+
 async def _control(interval: float) -> None:
     loop = asyncio.get_running_loop()
     sampler: asyncio.Task[None] | None = None
@@ -427,9 +450,7 @@ async def _control(interval: float) -> None:
                 if sampler is not None:
                     sampler.cancel()
                     sampler = None
-                if _idle(flushing):
-                    flushing = asyncio.create_task(_flush_now(), name="worker-load-flush")
-            elif _active and _idle(flushing):
+            if _idle(flushing) and (_active or _has_pending()):
                 flushing = asyncio.create_task(_flush_now(), name="worker-load-flush")
             due = last_prune is None or time.monotonic() - last_prune > PRUNE_INTERVAL_SECONDS
             if due and not _unsupported and _idle(pruning):
@@ -437,29 +458,42 @@ async def _control(interval: float) -> None:
                 pruning = asyncio.create_task(_prune_now(), name="worker-load-prune")
             await asyncio.sleep(interval)
     except asyncio.CancelledError:
-        was_active = _active
         _deactivate()
-        pending = [task for task in (sampler, pruning) if task is not None]
-        for task in pending:
-            task.cancel()
-        if flushing is not None:
-            pending.append(flushing)
-        await asyncio.gather(*pending, return_exceptions=True)
-        if was_active:
-            await _flush_now()
+        if sampler is not None:
+            sampler.cancel()
+        running = [task for task in (flushing, pruning) if task is not None and not task.done()]
+        await _drain(running)
+        if not any(not task.done() for task in running) and _has_pending():
+            await _drain([asyncio.ensure_future(_flush_now())])
         reset()
         raise
 
 
-async def run_loop(interval: float = FLUSH_INTERVAL_SECONDS) -> None:
+def _claim(task: asyncio.Task[None]) -> bool:
     global _controller
-    if _controller is not None and not _controller.done():
+    with _controller_lock:
+        owner = _controller
+        if owner is not None and not owner.done() and not owner.get_loop().is_closed():
+            return False
+        _controller = task
+        return True
+
+
+def _release(task: asyncio.Task[None]) -> None:
+    global _controller
+    with _controller_lock:
+        if _controller is task:
+            _controller = None
+
+
+async def run_loop(interval: float = FLUSH_INTERVAL_SECONDS) -> None:
+    task = asyncio.current_task()
+    if task is None or not _claim(task):
         return
-    _controller = asyncio.current_task()
     try:
         await _control(interval)
     finally:
-        _controller = None
+        _release(task)
 
 
 def reset() -> None:
