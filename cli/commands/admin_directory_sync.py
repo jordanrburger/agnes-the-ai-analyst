@@ -9,9 +9,7 @@ from cli.client import api_get, api_post
 BASE = "/api/admin/directory/sync"
 PROVIDERS = ("entra", "okta", "google")
 
-admin_directory_sync_app = typer.Typer(
-    help="Admin: sweep the identity providers for people, renames and departures."
-)
+admin_directory_sync_app = typer.Typer(help="Admin: sweep the identity providers for people, renames and departures.")
 
 
 def _fail(resp) -> None:
@@ -41,6 +39,14 @@ def status(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
             typer.echo("")
         state = "configured" if provider["configured"] else "not configured"
         typer.echo(f"{provider['label']} ({provider['source']}): {state}")
+        parts = (provider["groups"], provider["people"])
+        typer.echo(f"  Groups: {provider['groups']['summary']}")
+        typer.echo(f"  People: {provider['people']['summary']}")
+        for part in parts:
+            if part["missing_permission"]:
+                typer.echo(f"  Grant {part['missing_permission']}: {part['where_to_grant']}")
+            if part["provider_message"]:
+                typer.echo(f"  In {provider['label']}'s words: {part['provider_message']}")
         typer.echo(f"  Last read: {provider['last_run_at'] or 'never'}")
         typer.echo(f"  Last sweep: {provider['last_sweep_at'] or 'never'} (every {provider['interval_minutes']} min)")
         counts = provider["counts"]
@@ -49,12 +55,8 @@ def status(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
             f"shadowed {counts['shadowed']}, stale {counts['stale']}, "
             f"leaving {counts['departures_pending']}, unmatched {counts['unmatched']}"
         )
-        if provider["missing_scope"]:
-            typer.echo(f"  Missing permission: {provider['missing_scope']}")
-        elif provider["last_error"]:
+        if provider["last_error"]:
             typer.echo(f"  Last error: {provider['last_error_message'] or provider['last_error']}")
-        if provider["hint"] and (provider["missing_scope"] or provider["last_error"]):
-            typer.echo(f"  {provider['hint']}")
 
 
 @admin_directory_sync_app.command("run")

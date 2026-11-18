@@ -293,8 +293,8 @@ def sources(
         position += 1
         line = f"{position}. {provider['label']} sync ({provider['source']}): {_people(provider['counts']['people'])}"
         typer.echo(f"{line}, last read {provider['last_run_at'] or 'never'}")
-        if provider["missing_scope"]:
-            typer.echo(f"   Missing permission: {provider['missing_scope']}")
+        if provider["people"]["missing_permission"]:
+            typer.echo(f"   Missing permission: {provider['people']['missing_permission']}")
     for provider in offered:
         typer.echo(f"-. {provider['label']} sync ({provider['source']}): Not connected")
 
