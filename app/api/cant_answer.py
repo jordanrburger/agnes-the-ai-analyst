@@ -16,6 +16,7 @@ from app.auth.session_binding import request_chat_session_id
 from app.services.admin_queue_notify import refreshes_admin_queue
 from src.audit_helpers import log_safe
 from src.repositories.cant_answer_reports_pg import (
+    IN_PROGRESS,
     USER_HINT,
     RateLimited,
     ResolutionRefused,
@@ -261,8 +262,15 @@ def _source_hint(body: CantAnswerReportBody, *, private: bool) -> dict[str, str]
     return {"kind": USER_HINT, "how": "user_said", **cleaned}
 
 
+def _progress_shown(row: dict[str, Any], shown: bool) -> dict[str, Any]:
+    if shown or row.get("state") != IN_PROGRESS:
+        return row
+    return {**row, "state": "open", "in_progress_at": None, "in_progress_by": None}
+
+
 def _with_hints(row: dict[str, Any]) -> dict[str, Any]:
     shown = hints_enabled()
+    row = _progress_shown(row, shown)
     reports = []
     hints: list[dict[str, str]] = []
     for report in row.get("request_reports") or []:
@@ -377,7 +385,8 @@ def list_my_cant_answer_reports(
         raise _refuse(403, "needs_person", "A shared channel cannot list one person's Can't-Answer Reports.")
     user_id, _email = _reporter(user)
     items, has_more = repo.reports_of_user(user_id, limit=limit, offset=offset)
-    return {"items": items, "has_more": has_more}
+    shown = hints_enabled()
+    return {"items": [_progress_shown(item, shown) for item in items], "has_more": has_more}
 
 
 def _notify_reporters(repo: Any, row: dict[str, Any], resolution: str) -> None:
@@ -425,7 +434,8 @@ def list_data_requests(
     """Data Requests: missing data agents reported, one per missing thing, most-asked first (admin only)."""
     _require_person(admin)
     items, has_more = repo.list_requests(state=state, limit=limit, offset=offset, q=q)
-    return {"items": items, "has_more": has_more}
+    shown = hints_enabled()
+    return {"items": [_progress_shown(item, shown) for item in items], "has_more": has_more}
 
 
 @router.get(

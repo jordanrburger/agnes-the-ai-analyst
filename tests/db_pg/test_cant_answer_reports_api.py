@@ -265,11 +265,18 @@ def test_a_source_hint_reaches_the_admin_and_in_progress_reaches_the_reporter(en
     detail = client.get(f"{QUEUE}/{request['id']}", headers=_h(admin_token)).json()
     assert detail["source_hints"] == [hint] and detail["can_mark_in_progress"] is True
 
+    _notify(monkeypatch)
+    [item] = _admin_items("admin1")
+    assert "In NetSuite / finance.vendor_bills" in item["body"]
+
     assert client.post(start, headers=_h(analyst)).status_code == 403
     marked = client.post(start, headers=_h(admin_token))
     assert marked.status_code == 200 and marked.json()["state"] == "in_progress"
     [mine] = client.get(FILE, headers=_h(analyst2)).json()["items"]
     assert mine["state"] == "in_progress" and mine["resolved_at"] is None
+    monkeypatch.setattr(switches, "switch_value", real)
+    assert [r["state"] for r in client.get(QUEUE, headers=_h(admin_token)).json()["items"]] == ["open"]
+    assert client.get(FILE, headers=_h(analyst2)).json()["items"][0]["state"] == "open"
     added = client.post(f"{QUEUE}/{request['id']}/resolve", json={"resolution": "added"}, headers=_h(admin_token))
     assert added.status_code == 200 and added.json()["state"] == "added"
     assert client.post(start, headers=_h(admin_token)).status_code == 409
