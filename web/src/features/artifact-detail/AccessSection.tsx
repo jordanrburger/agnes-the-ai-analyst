@@ -189,7 +189,7 @@ export function AccessSection({
           }
         />
       </div>
-      {canEditRules && !canShare ? (
+      {canEditRules ? (
         <CommentRules client={client} artifact={artifact} />
       ) : (
         <div className="tw:flex tw:flex-col tw:gap-1">
@@ -222,6 +222,8 @@ export function AccessSection({
             editPeople: true,
           }}
           extraDirty={extraDirty}
+          findPeople={client.searchPeople}
+          owner={ownerLabel ? { name: ownerLabel, you: false } : undefined}
           onClose={() => {
             setExtraDirty(false)
             setOpen(false)

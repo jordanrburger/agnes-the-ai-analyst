@@ -345,6 +345,52 @@ class ModeMismatch(_Coded):
     STATUS = 422
 
 
+class KindMismatch(_Coded):
+    CODE = "kind_mismatch"
+    STATUS = 409
+
+
+class UnsupportedKind(_Coded):
+    CODE = "unsupported_kind"
+    STATUS = 409
+
+
+class NoSource(_Coded):
+    CODE = "no_source"
+    STATUS = 404
+
+
+class NoWorkbook(_Coded):
+    CODE = "no_workbook"
+    STATUS = 404
+
+
+class SheetStaleRevision(InvalidState):
+    CODE = "stale_revision"
+    STATUS = 409
+
+    def __init__(self, message: str, hint: str | None = None, extra: dict[str, Any] | None = None) -> None:
+        ArtifactError.__init__(self, self.CODE, self.STATUS, message, hint, extra)
+
+
+class EngineVersionMismatch(_Coded):
+    CODE = "engine_version_mismatch"
+    STATUS = 409
+
+    def __init__(self, message: str, hint: str | None = None, extra: dict[str, Any] | None = None) -> None:
+        ArtifactError.__init__(self, self.CODE, self.STATUS, message, hint, extra)
+
+
+class NoDraft(_Coded):
+    CODE = "no_draft"
+    STATUS = 404
+
+
+class SheetsDisabled(NotFound):
+    CODE = "artifact_sheets_disabled"
+    STATUS = 404
+
+
 class InsufficientLevel(_Coded):
     """The caller can see the artifact but not do this to it.
 
@@ -456,6 +502,14 @@ CODE_STATUS: dict[str, int] = {
         EditorDisabled,
         NotMarkdownSource,
         ModeMismatch,
+        KindMismatch,
+        UnsupportedKind,
+        NoSource,
+        NoWorkbook,
+        SheetStaleRevision,
+        EngineVersionMismatch,
+        NoDraft,
+        SheetsDisabled,
         WorkingCopyLimit,
         AssistantNotConfigured,
         AssistInProgress,

@@ -1998,10 +1998,13 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
     except ClientDisconnect:
         return Response(status_code=499)
     mark_broker("body_received")
+    from src.llm_vertex_labels import is_label_header
+
     headers = {
         k: v
         for k, v in request.headers.items()
-        if k.lower()
+        if not is_label_header(k)
+        and k.lower()
         not in (
             "host",
             "authorization",
@@ -2296,7 +2299,10 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
         headers["x-api-key"] = dispatcher_key
     elif wif_mode:
         from app.auth.wif import WIFAuthError, get_federated_access_token
+        from app.chat.llm_main import federation_env_missing
 
+        if federation_env_missing():
+            await asyncio.to_thread(_refuse_without_claude, chat_cfg)
         try:
             # Offload the (synchronous, network-bound, ~10s-timeout) token
             # exchange so a refresh can't stall the single-worker chat event
@@ -2329,6 +2335,8 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
         headers["x-api-key"] = await _main_provider_key(chat_cfg)
     else:
         headers["x-api-key"] = os.environ.get("ANTHROPIC_API_KEY", "")
+        if not headers["x-api-key"]:
+            await asyncio.to_thread(_refuse_without_claude, chat_cfg)
 
     # Outbound path/body: identical to the inbound pair everywhere except
     # vertex mode. A native Vertex path is REBUILT from its parsed, validated
@@ -2578,6 +2586,12 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
             yield body
 
         guarded_native_body = native_copilot and is_completion and routed_body is None
+        if vertex_mode:
+            from src.llm_vertex_labels import label_headers
+
+            headers = {k: v for k, v in headers.items() if not is_label_header(k)} | label_headers(
+                completion_context.workload if completion_context is not None else "chat"
+            )
         try:
             upstream_req = client.build_request(
                 request.method,
@@ -3244,6 +3258,16 @@ def _record_completion_timing(
         ttfb_ms=int((first_byte_at - started) * 1000),
         turn_id=turn_id,
     )
+
+
+def _refuse_without_claude(chat_cfg: Any) -> None:
+    from app.chat.copilot_providers import chat_needs_claude
+    from app.chat.llm_main import NO_CLAUDE, refusal_message, switch_on
+
+    if not switch_on() or chat_needs_claude(chat_cfg):
+        return
+    logger.warning("broker: a Claude call reached the broker, but chat has no Claude credential")
+    raise HTTPException(status_code=503, detail={"code": NO_CLAUDE, "message": refusal_message(NO_CLAUDE, "")})
 
 
 async def _main_provider_key(chat_cfg: Any) -> str:

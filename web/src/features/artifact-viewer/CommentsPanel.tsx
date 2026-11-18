@@ -1,0 +1,766 @@
+import {
+  Button,
+  DropdownMenu,
+  FormGroup,
+  Label,
+  Select,
+  TextInput,
+  Textarea,
+} from '@keboola/design'
+import { ChevronDown } from '@keboola/design/icons'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useRouteContext } from '@tanstack/react-router'
+import { useId, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react'
+import type { ApiClient } from '../../api/client'
+import type { components } from '../../api/schema'
+import {
+  CommentThread,
+  ConfirmAction,
+  copyText,
+  DialogShell,
+  Note,
+  type OverflowMenuItem,
+  StateView,
+  relativeAgo,
+} from '../../patterns'
+import { toast } from '../../patterns/toast'
+import { VIEWER_KEYS } from './api'
+import { reviewHref } from './arrival'
+import { humanError, placeErrors } from '../../api/errorMessages'
+import { guestDiscussionNote, originallyLabel } from '../artifact-detail/comments'
+import { AddImageButton, useCommentImages } from '../artifact-detail/CommentImageDrop'
+import { CommentText } from '../artifact-detail/CommentText'
+
+type Thread = components['schemas']['ArtifactCommentThread']
+type Comments = components['schemas']['ArtifactCommentsResponse']
+type Filter = 'open' | 'addressed' | 'dismissed' | 'all'
+
+export interface Passage {
+  exact: string
+  prefix: string
+  suffix: string
+}
+
+const FILTERS: Filter[] = ['open', 'addressed', 'dismissed', 'all']
+const FILTER_WORDS: Record<Filter, string> = {
+  open: 'Open',
+  addressed: 'Resolved',
+  dismissed: 'Dismissed',
+  all: 'All comments',
+}
+
+export function commentsApi(api: ApiClient, id: string) {
+  const path = { artifact_id: id }
+  return {
+    list: async (status: Filter, allPages = false) => {
+      const { data, error, response } = await api.GET('/api/artifacts/{artifact_id}/comments', {
+        params: {
+          path,
+          query: {
+            ...(status === 'all' ? {} : { status }),
+            ...(allPages ? { all_pages: true } : {}),
+          },
+        },
+      } as never)
+      if (error || !response.ok) throw new Error('Comments couldn’t be loaded.')
+      return data as unknown as Comments
+    },
+    setStatus: async (threadId: string, body: Record<string, unknown>) => {
+      const { error, response } = await api.PATCH(
+        '/api/artifacts/{artifact_id}/comments/{thread_id}',
+        { params: { path: { ...path, thread_id: threadId } }, body } as never,
+      )
+      if (error || !response.ok)
+        throw new Error(detailText(error) ?? 'The comment couldn’t be updated.')
+    },
+    remove: async (threadId: string) => {
+      const { error, response } = await api.DELETE(
+        '/api/artifacts/{artifact_id}/comments/{thread_id}',
+        { params: { path: { ...path, thread_id: threadId } } } as never,
+      )
+      if (error || !response.ok)
+        throw new Error(detailText(error) ?? 'The comment couldn’t be deleted.')
+    },
+    reply: async (threadId: string, body: string) => {
+      const { error, response } = await api.POST(
+        '/api/artifacts/{artifact_id}/comments/{thread_id}/replies',
+        { params: { path: { ...path, thread_id: threadId } }, body: { body } } as never,
+      )
+      if (error || !response.ok)
+        throw new Error(detailText(error) ?? 'The reply couldn’t be posted.')
+    },
+    post: async (body: {
+      body: string
+      title?: string
+      selector?: Passage
+      version?: number
+      page_id?: string
+    }) => {
+      const { error, response } = await api.POST('/api/artifacts/{artifact_id}/comments', {
+        params: { path },
+        body,
+      } as never)
+      if (error || !response.ok)
+        throw new Error(detailText(error) ?? 'The comment couldn’t be posted.')
+    },
+  }
+}
+
+function detailText(error: unknown): string | null {
+  const detail = (error as { detail?: unknown } | undefined)?.detail
+  if (typeof detail === 'string') return detail
+  if (detail && typeof detail === 'object' && 'message' in detail)
+    return String((detail as { message: unknown }).message)
+  return null
+}
+
+export interface CommentsContext {
+  api: ApiClient
+  id: string
+  manage: boolean
+  versions: number[]
+  head: number | null
+  reviewUrl: string | null
+  foldUrl: string | null
+  onShowVersion?: (n: number) => void
+  onShowPassage?: (t: Thread) => void
+  onOpenPage?: (pageId: string) => void
+  onDeleted?: (t: Thread) => void
+  extraActions?: (t: Thread) => ReactNode
+  emptyHint?: string
+  pages?: Readonly<Record<string, string>>
+  imagesEnabled?: boolean
+}
+
+const UPLOAD_WAIT = 'Wait for the image to finish uploading.'
+
+function useComposerImages(
+  artifactId: string,
+  fieldId: string,
+  setBody: Dispatch<SetStateAction<string>>,
+  busy: string | null,
+) {
+  const csrfToken = useRouteContext({ from: '__root__' }).bootstrap.csrf_token
+  return useCommentImages({ artifactId, csrfToken, fieldId, setBody, busy })
+}
+
+type Pending = { thread: Thread; kind: 'dismiss' | 'withdraw' | 'address' | 'delete' } | null
+
+export function useComments(ctx: CommentsContext) {
+  const [filter, setFilter] = useState<Filter>('open')
+  const client = commentsApi(ctx.api, ctx.id)
+  const queryClient = useQueryClient()
+  const allPages = Object.keys(ctx.pages ?? {}).length > 0
+  const query = useQuery({
+    queryKey: [...VIEWER_KEYS.threads(ctx.id), 'panel', filter, allPages],
+    queryFn: () => client.list(filter, allPages),
+    enabled: !!ctx.id,
+  })
+  const counts = query.data?.counts
+  const refresh = () => queryClient.invalidateQueries({ queryKey: VIEWER_KEYS.threads(ctx.id) })
+  const status = useMutation({
+    mutationFn: (v: { thread: Thread; body: Record<string, unknown>; done: string }) =>
+      client.setStatus(v.thread.id, v.body),
+    onSuccess: (_r, v) => {
+      toast.success(v.done)
+      setPending(null)
+      void refresh()
+    },
+    meta: { errorShownInline: true },
+    onError: (e) => toast.error(humanError(e)),
+  })
+  const remove = useMutation({
+    mutationFn: (thread: Thread) => client.remove(thread.id),
+    onSuccess: (_r, thread) => {
+      toast.success('Comment deleted')
+      setPending(null)
+      setPassage(null)
+      setActive((now) => (now === thread.id ? null : now))
+      ctx.onDeleted?.(thread)
+      void refresh()
+    },
+    meta: { errorShownInline: true },
+    onError: (e) => toast.error(humanError(e)),
+  })
+  const [pending, setPending] = useState<Pending>(null)
+  const [active, setActive] = useState<string | null>(null)
+  const [passage, setPassage] = useState<Passage | null>(null)
+  return {
+    passage,
+    setPassage,
+    filter,
+    setFilter,
+    query,
+    counts,
+    status,
+    remove,
+    pending,
+    setPending,
+    refresh,
+    client,
+    active,
+    setActive,
+  }
+}
+
+export type CommentsState = ReturnType<typeof useComments>
+
+export function CommentsBody({ ctx, state }: { ctx: CommentsContext; state: CommentsState }) {
+  const { query, counts, filter, setFilter, remove } = state
+  const data = query.data
+  const scopeOwn = data?.scope === 'own'
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-3">
+      {(filter !== 'open' || (counts?.addressed ?? 0) + (counts?.dismissed ?? 0) > 0) && (
+        <div className="tw:flex tw:justify-end">
+          <DropdownMenu>
+            <DropdownMenu.Trigger asChild>
+              <Button
+                type="button"
+                variant="invisible"
+                size="small"
+                aria-label={filter === 'all' ? 'All comments' : `${FILTER_WORDS[filter]} comments`}
+              >
+                {FILTER_WORDS[filter]}
+                <ChevronDown aria-hidden size={14} />
+              </Button>
+            </DropdownMenu.Trigger>
+            <DropdownMenu.Content align="end">
+              <DropdownMenu.RadioGroup value={filter} onValueChange={(v) => setFilter(v as Filter)}>
+                {FILTERS.map((f) => (
+                  <DropdownMenu.RadioItem key={f} value={f}>
+                    {FILTER_WORDS[f]}
+                    {f !== 'all' && counts ? ` · ${counts[f] ?? 0}` : ''}
+                  </DropdownMenu.RadioItem>
+                ))}
+              </DropdownMenu.RadioGroup>
+            </DropdownMenu.Content>
+          </DropdownMenu>
+        </div>
+      )}
+      {query.isPending ? (
+        <StateView state="loading" message="Loading comments…" />
+      ) : query.isError ? (
+        <StateView
+          state="failed"
+          message="Comments couldn’t be loaded."
+          action={
+            <Button variant="secondary" size="small" onClick={() => void query.refetch()}>
+              Try again
+            </Button>
+          }
+        />
+      ) : data && data.data.length === 0 ? (
+        <StateView
+          state="empty"
+          title={filter === 'open' ? 'No open comments' : 'No comments here'}
+          message={`${filter === 'open' && data.may_comment ? (ctx.emptyHint ?? 'Select text in the page to comment on it, or write a comment below.') : ''}${scopeOwn ? ' You see only your own comments; editors see all of them.' : ''}`}
+        />
+      ) : (
+        <div className="tw:flex tw:flex-col tw:gap-2">
+          {data?.data.map((t) => (
+            <CommentRow key={t.id} t={t} ctx={ctx} state={state} />
+          ))}
+        </div>
+      )}
+      {state.pending?.kind === 'address' && (
+        <AddressDialog ctx={ctx} state={state} thread={state.pending.thread} />
+      )}
+      {state.pending?.kind === 'delete' && (
+        <ConfirmAction
+          open
+          title="Delete this comment?"
+          body="This is permanent."
+          confirmLabel="Delete"
+          busy={remove.isPending}
+          onCancel={() => state.setPending(null)}
+          onConfirm={() => state.pending && remove.mutate(state.pending.thread)}
+        />
+      )}
+      {state.pending && state.pending.kind !== 'address' && state.pending.kind !== 'delete' && (
+        <ConfirmAction
+          open
+          title={
+            state.pending.kind === 'dismiss' ? 'Dismiss this comment?' : 'Withdraw your comment?'
+          }
+          body={
+            state.pending.kind === 'dismiss'
+              ? 'It stays in the list as dismissed; its author can see that.'
+              : 'It stays in the list as withdrawn.'
+          }
+          confirmLabel={state.pending.kind === 'dismiss' ? 'Dismiss' : 'Withdraw'}
+          busy={state.status.isPending}
+          tone="primary"
+          onCancel={() => state.setPending(null)}
+          onConfirm={() =>
+            state.pending &&
+            state.status.mutate({
+              thread: state.pending.thread,
+              body: { status: 'dismissed' },
+              done: state.pending.kind === 'dismiss' ? 'Comment dismissed' : 'Comment withdrawn',
+            })
+          }
+        />
+      )}
+    </div>
+  )
+}
+
+function statusText(t: Thread): string | null {
+  if (t.status === 'addressed') return `Resolved in v${t.addressed_in_version ?? '?'}`
+  if (t.status === 'dismissed') return 'Dismissed'
+  return null
+}
+
+function quoteOf(t: Thread): string | undefined {
+  if (t.kind === 'document') return undefined
+  const exact = String((t.selector as { exact?: string } | null)?.exact ?? '').trim()
+  return exact || undefined
+}
+
+function bodyOf(t: Thread): string {
+  const body = (t.body ?? '').trim()
+  return t.kind === 'document' && t.title ? `**${t.title}**\n\n${body}` : body
+}
+
+function ReplyBox({
+  t,
+  ctx,
+  state,
+  onDone,
+}: {
+  t: Thread
+  ctx: CommentsContext
+  state: CommentsState
+  onDone: () => void
+}) {
+  const id = useId()
+  const [text, setText] = useState('')
+  const withImages = ctx.imagesEnabled === true
+  const send = useMutation({
+    mutationFn: () => state.client.reply(t.id, text.trim()),
+    meta: { errorShownInline: true },
+    onSuccess: () => {
+      setText('')
+      toast.success('Reply posted')
+      onDone()
+      void state.refresh()
+    },
+  })
+  const images = useComposerImages(
+    ctx.id,
+    id,
+    setText,
+    send.isPending ? 'Wait until the reply is posted, then add the image.' : null,
+  )
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-2" {...(withImages ? images.form : {})}>
+      <Label htmlFor={id} className="tw:sr-only">
+        Reply to {t.author_name || 'this comment'}
+      </Label>
+      <Textarea
+        id={id}
+        autoFocus
+        minRows={2}
+        value={text}
+        placeholder="Reply…"
+        onValueChange={setText}
+        onKeyDown={(event) => {
+          if (
+            event.key === 'Enter' &&
+            (event.metaKey || event.ctrlKey) &&
+            text.trim() &&
+            !images.uploading
+          )
+            send.mutate()
+        }}
+      />
+      {guestDiscussionNote(state.query.data?.guest_visibility) && (
+        <p className="tw:m-0 tw:text-xs tw:text-muted-foreground">
+          {guestDiscussionNote(state.query.data?.guest_visibility)}
+        </p>
+      )}
+      {withImages && images.problem && <Note tone="danger">{images.problem}</Note>}
+      {send.error && (
+        <Note tone="danger">
+          {send.error instanceof Error ? humanError(send.error) : 'The reply couldn’t be posted.'}
+        </Note>
+      )}
+      <div className="tw:flex tw:justify-end tw:gap-2">
+        {withImages && (
+          <AddImageButton
+            size="small"
+            disabledReason={send.isPending ? 'Sending the reply.' : undefined}
+            onFiles={images.add}
+          />
+        )}
+        <Button variant="invisible" size="small" disabled={send.isPending} onClick={onDone}>
+          Cancel
+        </Button>
+        <Button
+          size="small"
+          disabled={send.isPending}
+          disabledReason={
+            images.uploading ? UPLOAD_WAIT : text.trim() ? undefined : 'Write a reply first.'
+          }
+          onClick={() => send.mutate()}
+        >
+          {send.isPending ? 'Sending…' : 'Reply'}
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+function CommentRow({ t, ctx, state }: { t: Thread; ctx: CommentsContext; state: CommentsState }) {
+  const [replying, setReplying] = useState(false)
+  const passage = t.kind !== 'document'
+  const lead = ctx.head ?? ctx.versions[0] ?? null
+  const open = t.status === 'open'
+  const items: OverflowMenuItem[] = []
+  const showVersion = ctx.onShowVersion
+  if (showVersion && passage && t.version_number && t.version_number !== ctx.head)
+    items.push({
+      label: `Show v${t.version_number}`,
+      onSelect: () => showVersion(t.version_number!),
+    })
+  const pageThread = !!t.page_id && !!ctx.pages?.[t.page_id]
+  if (passage && (t.url || ctx.reviewUrl))
+    items.push({
+      label: 'Open on the page',
+      href:
+        t.url && (pageThread || !ctx.reviewUrl)
+          ? t.url
+          : reviewHref(ctx.reviewUrl!, t.version_number),
+      external: true,
+    })
+  if (t.url)
+    items.push({
+      label: 'Copy link',
+      onSelect: () => void copyText(t.url!, { copied: 'Link copied' }),
+    })
+  if (ctx.manage && open) {
+    if (ctx.foldUrl)
+      items.push({
+        label: 'Incorporate into a new version',
+        href: `${ctx.foldUrl}&comment=${encodeURIComponent(t.id)}`,
+        separator: items.length > 0,
+      })
+    if (ctx.versions.length > 1)
+      items.push({
+        label: 'Resolve in another version…',
+        onSelect: () => state.setPending({ thread: t, kind: 'address' }),
+      })
+    items.push({
+      label: 'Dismiss',
+      onSelect: () => state.setPending({ thread: t, kind: 'dismiss' }),
+    })
+  }
+  if (ctx.manage && !open)
+    items.push({
+      label: 'Reopen',
+      separator: items.length > 0,
+      onSelect: () =>
+        state.status.mutate({ thread: t, body: { status: 'open' }, done: 'Comment reopened' }),
+    })
+  if (!ctx.manage && t.mine && open)
+    items.push({
+      label: 'Withdraw',
+      separator: items.length > 0,
+      onSelect: () => state.setPending({ thread: t, kind: 'withdraw' }),
+    })
+  if (ctx.manage || t.mine)
+    items.push({
+      label: 'Delete…',
+      danger: true,
+      separator: items.length > 0,
+      onSelect: () => state.setPending({ thread: t, kind: 'delete' }),
+    })
+  const isActive = state.active === t.id
+  const subPage = t.page_id ? (ctx.pages?.[t.page_id] ?? null) : null
+  const mayReply = open && state.query.data?.may_comment !== false
+  return (
+    <CommentThread
+      author={{ name: t.author_name || 'A reader' }}
+      when={t.created_at ? relativeAgo(String(t.created_at)) : undefined}
+      meta={[
+        subPage ? `on ${subPage}` : null,
+        t.version_number ? `v${t.version_number}` : null,
+        passage ? null : 'whole page',
+        originallyLabel(t),
+      ]
+        .filter(Boolean)
+        .join(' · ')}
+      quote={quoteOf(t)}
+      onShowQuote={
+        passage && subPage && t.page_id && ctx.onOpenPage
+          ? () => ctx.onOpenPage?.(t.page_id!)
+          : passage && !subPage && ctx.onShowPassage
+            ? () => ctx.onShowPassage?.(t)
+            : undefined
+      }
+      body={<CommentText source={bodyOf(t)} artifactId={ctx.id} threadId={t.id} />}
+      replies={(t.replies ?? []).map((r) => ({
+        id: r.id,
+        author: { name: r.author_name || 'A reader' },
+        when: r.created_at ? relativeAgo(String(r.created_at)) : undefined,
+        body: <CommentText source={(r.body ?? '').trim()} artifactId={ctx.id} threadId={t.id} />,
+      }))}
+      status={
+        [statusText(t), t.status_note?.trim() || null].filter(Boolean).join(': ') || undefined
+      }
+      muted={!open}
+      active={isActive}
+      onActivate={() => {
+        state.setActive(t.id)
+        if (passage && !subPage) ctx.onShowPassage?.(t)
+      }}
+      menu={items}
+      composer={
+        replying ? (
+          <ReplyBox t={t} ctx={ctx} state={state} onDone={() => setReplying(false)} />
+        ) : undefined
+      }
+      actions={
+        replying ||
+        (!mayReply &&
+          !(ctx.manage && open && lead !== null) &&
+          !(open && ctx.extraActions)) ? undefined : (
+          <>
+            {mayReply && (
+              <Button variant="invisible" size="small" onClick={() => setReplying(true)}>
+                Reply
+              </Button>
+            )}
+            {ctx.manage && open && lead !== null && (
+              <Button
+                variant="invisible"
+                size="small"
+                disabled={state.status.isPending}
+                onClick={() =>
+                  state.status.mutate({
+                    thread: t,
+                    body: { status: 'addressed', addressed_in_version: lead },
+                    done: 'Resolved',
+                  })
+                }
+              >
+                Resolve
+              </Button>
+            )}
+            {open && ctx.extraActions?.(t)}
+          </>
+        )
+      }
+    />
+  )
+}
+
+function AddressDialog({
+  ctx,
+  state,
+  thread,
+}: {
+  ctx: CommentsContext
+  state: CommentsState
+  thread: Thread
+}) {
+  const id = useId()
+  const [version, setVersion] = useState(String(ctx.head ?? ctx.versions[0] ?? ''))
+  return (
+    <DialogShell
+      open
+      title="Resolved in which version?"
+      onDismiss={() => state.setPending(null)}
+      initialFocusId={id}
+      actions={
+        <>
+          <Button variant="invisible" onClick={() => state.setPending(null)}>
+            Cancel
+          </Button>
+          <Button
+            disabled={state.status.isPending}
+            onClick={() =>
+              state.status.mutate({
+                thread,
+                body: { status: 'addressed', addressed_in_version: Number(version) },
+                done: `Resolved in v${version}`,
+              })
+            }
+          >
+            Resolve
+          </Button>
+        </>
+      }
+    >
+      <FormGroup>
+        <Label htmlFor={id}>Version that resolves it</Label>
+        <Select
+          id={id}
+          items={ctx.versions.map((n) => ({ value: String(n), label: `v${n}` }))}
+          value={version}
+          onValueChange={setVersion}
+        />
+      </FormGroup>
+    </DialogShell>
+  )
+}
+
+export function CommentComposer({
+  state,
+  head,
+  showing,
+  trashed,
+  page,
+  artifactId,
+  imagesEnabled = false,
+}: {
+  state: CommentsState
+  head: number | null
+  showing: number | null
+  trashed: boolean
+  page?: { id: string; title: string; version?: number | null } | null
+  artifactId?: string
+  imagesEnabled?: boolean
+}) {
+  const titleId = useId()
+  const bodyId = useId()
+  const [title, setTitle] = useState('')
+  const [body, setBody] = useState('')
+  const withImages = imagesEnabled && !!artifactId
+  const [open, setOpen] = useState(false)
+  const passage = state.passage
+  const post = useMutation({
+    mutationFn: () =>
+      state.client.post(
+        passage
+          ? page
+            ? {
+                body,
+                selector: passage,
+                page_id: page.id,
+                ...(page.version ? { version: page.version } : {}),
+              }
+            : { body, selector: passage, ...(showing ? { version: showing } : {}) }
+          : {
+              body,
+              ...(title.trim() ? { title: title.trim() } : {}),
+              ...(page ? { page_id: page.id } : {}),
+            },
+      ),
+    meta: { errorShownInline: true },
+    onSuccess: () => {
+      setTitle('')
+      setBody('')
+      setOpen(false)
+      state.setPassage(null)
+      toast.success('Comment posted')
+      state.setFilter('open')
+      void state.refresh()
+    },
+  })
+  const images = useComposerImages(
+    artifactId ?? '',
+    bodyId,
+    setBody,
+    post.isPending ? 'Wait until the comment is posted, then add the image.' : null,
+  )
+  const server = placeErrors(post.error, { title: [], body: [] })
+  if (trashed)
+    return <StateView state="empty" message="It’s in the trash and takes no new comments." />
+  if (state.query.data && !state.query.data.may_comment)
+    return <StateView state="empty" message="You can read comments here but not write them." />
+  const expanded = open || body.trim() !== '' || title.trim() !== '' || passage !== null
+  const whole = page ? `Comment on ${page.title || 'this page'}` : 'Comment on the whole page'
+  const label = passage ? 'Comment on the selected passage' : whole
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-2" {...(withImages ? images.form : {})}>
+      {passage && (
+        <div className="tw:flex tw:flex-col tw:items-start tw:gap-1">
+          <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+            On “{passage.exact.length > 160 ? `${passage.exact.slice(0, 160)}…` : passage.exact}”
+          </p>
+          <Button variant="invisible" size="small" onClick={() => state.setPassage(null)}>
+            Comment on the whole page instead
+          </Button>
+        </div>
+      )}
+      {expanded && !passage && (
+        <FormGroup state={server.at('title') ? 'error' : 'default'}>
+          <Label htmlFor={titleId}>Title (optional)</Label>
+          <TextInput id={titleId} value={title} onValueChange={setTitle} />
+          {server.at('title') && (
+            <FormGroup.Error role="alert">{server.at('title')}</FormGroup.Error>
+          )}
+        </FormGroup>
+      )}
+      <FormGroup state={server.at('body') ? 'error' : 'default'}>
+        <Label htmlFor={bodyId} className="tw:sr-only">
+          {label}
+        </Label>
+        <Textarea
+          id={bodyId}
+          key={passage ? passage.exact : 'page'}
+          autoFocus={passage !== null}
+          minRows={expanded ? 3 : 1}
+          value={body}
+          placeholder={passage ? 'Comment on this passage…' : `${whole}…`}
+          onFocus={() => setOpen(true)}
+          onValueChange={setBody}
+          maxLength={204800}
+        />
+        {expanded && (
+          <FormGroup.Help>
+            {showing && showing !== head
+              ? `About v${showing}, an older version.`
+              : `About v${head ?? '—'}, the current version.`}{' '}
+            Markdown works.
+          </FormGroup.Help>
+        )}
+        {expanded && guestDiscussionNote(state.query.data?.guest_visibility) && (
+          <FormGroup.Help>{guestDiscussionNote(state.query.data?.guest_visibility)}</FormGroup.Help>
+        )}
+        {server.at('body') && <FormGroup.Error role="alert">{server.at('body')}</FormGroup.Error>}
+        {withImages && images.problem && (
+          <FormGroup.Error role="alert">{images.problem}</FormGroup.Error>
+        )}
+      </FormGroup>
+      {server.rest && <Note tone="danger">{server.rest}</Note>}
+      {expanded && (
+        <div className="tw:flex tw:justify-end tw:gap-2">
+          {withImages && (
+            <AddImageButton
+              size="small"
+              disabledReason={post.isPending ? 'Posting the comment.' : undefined}
+              onFiles={images.add}
+            />
+          )}
+          <Button
+            variant="invisible"
+            size="small"
+            disabled={post.isPending}
+            onClick={() => {
+              setOpen(false)
+              setTitle('')
+              setBody('')
+              state.setPassage(null)
+              post.reset()
+            }}
+          >
+            Cancel
+          </Button>
+          <Button
+            size="small"
+            disabled={post.isPending}
+            disabledReason={
+              images.uploading ? UPLOAD_WAIT : body.trim() ? undefined : 'Write a comment first.'
+            }
+            onClick={() => post.mutate()}
+          >
+            {post.isPending ? 'Posting…' : 'Post'}
+          </Button>
+        </div>
+      )}
+    </div>
+  )
+}

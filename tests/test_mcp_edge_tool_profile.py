@@ -69,6 +69,11 @@ def edge_config(monkeypatch):
     monkeypatch.setattr(edge, "load", lambda: cfg)
 
 
+@pytest.fixture(autouse=True)
+def _restricted_profile(monkeypatch):
+    monkeypatch.setattr(edge, "full_tools", lambda: False)
+
+
 def _rows():
     rows, _ = audit_repo().query(action="mcp.tool_call", user_id=USER, limit=20)
     return rows
@@ -109,6 +114,21 @@ def test_edge_refused_write_and_audited_read(seeded_app, edge_config):
     assert params["client"] == "edge"
     assert params["edge_client_ip"] == "203.0.113.9"
     assert set(params) == {"tool", "args_hash", "client", "edge_subject", "edge_request_id", "edge_client_ip"}
+
+
+def test_full_tools_serves_listed_write_tools(seeded_app, edge_config, monkeypatch):
+    monkeypatch.setattr(edge, "full_tools", lambda: True)
+    mcp, listing = _build()
+    reset = _as_client(edge.EDGE_CLIENT_ID)
+    try:
+        assert {t.name for t in asyncio.run(listing())} == {"read_thing", "write_thing"}
+        asyncio.run(mcp.call_tool("write_thing", {}, _context()))
+        with pytest.raises(EdgeToolNotAllowed):
+            asyncio.run(mcp.call_tool("read_unlisted", {}, _context()))
+    finally:
+        auth_context_var.reset(reset)
+    results = {r["resource"]: r["result"] for r in _rows()}
+    assert results == {"mcp_tool:write_thing": "success", "mcp_tool:read_unlisted": "error:tool_not_allowed"}
 
 
 def test_edge_refused_private_history_read_tool_is_audited(seeded_app, edge_config):

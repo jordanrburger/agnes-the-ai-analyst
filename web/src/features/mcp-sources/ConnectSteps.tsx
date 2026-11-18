@@ -289,7 +289,7 @@ export function GrantStep({
             onChange(next)
           }}
         >
-          {group.name}
+          {group.display_name || group.name}
         </Checkbox>
       ))}
     </fieldset>

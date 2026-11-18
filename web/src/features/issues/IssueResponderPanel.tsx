@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Button, ButtonInline, Label, Select, Textarea, TextInput } from '@keboola/design'
 import { Note, Timestamp } from '../../patterns'
 import { ResolveBox } from './IssueAdminPanel'
+import { PersonName } from './PersonName'
 import { PANEL } from './styles'
 import type { IssueDetail } from './types'
 
@@ -10,27 +11,12 @@ const DUPLICATE_REASON_MAX_LENGTH = 700
 
 type Triage = NonNullable<IssueDetail['triage']>
 
-const MOVE_LABELS: Record<string, string> = {
-  triage: 'Triage assigned it to',
-  triage_unsure: 'Triage was unsure and gave it to',
-  triage_failed: 'Triage failed and gave it to',
-  reassign: 'Reassigned to',
-  decline: 'Declined by support, back to',
-  withdraw: 'Withdrawn from support to',
-}
-
-const STATUS_LABELS: Record<string, string> = {
-  resolve: 'Resolved',
-  await_reporter: 'Marked waiting on reporter',
-  await_undone: 'Back to open',
-  reporter_replied: 'Back to open: the reporter replied',
-  support_resolve: 'Resolved in the support tracker',
-  support_reopen: 'Reopened in the support tracker',
-  support_follow_up: 'Reopened on a follow-up support ticket',
-  relink: 'Sent to support again',
-}
-
 type Move = Triage['moves'][number]
+
+export type MoveLine = Pick<
+  Move,
+  'move' | 'to_name' | 'from_name' | 'actor' | 'actor_email' | 'related_number' | 'reason'
+>
 
 export const MOVE_KIND_LABELS: Record<string, string> = {
   triage: 'Triage assigned it',
@@ -41,26 +27,108 @@ export const MOVE_KIND_LABELS: Record<string, string> = {
   withdraw: 'Withdrawn from support',
   duplicate: 'Marked a duplicate',
   duplicate_received: 'A duplicate tracked here',
-  ...STATUS_LABELS,
+  resolve: 'Resolved',
+  await_reporter: 'Marked waiting on the reporter',
+  await_undone: 'Back to open',
+  reporter_replied: 'The reporter replied',
+  support_resolve: 'Resolved in the support tracker',
+  support_reopen: 'Reopened in the support tracker',
+  support_follow_up: 'Reopened on a follow-up support ticket',
+  relink: 'Sent to support again',
+  answer_routed: 'Back from the automated answer',
+  answer_solved: 'Answered automatically',
 }
 
-function duplicateText(m: Pick<Move, 'move' | 'related_number'>): string | undefined {
+const ACTED = new Map([
+  ['resolve', 'resolved it'],
+  ['await_reporter', 'marked it waiting on the reporter'],
+  ['await_undone', 'moved it back to open'],
+  ['support_resolve', 'resolved it in the support tracker'],
+  ['support_reopen', 'reopened it in the support tracker'],
+  ['support_follow_up', 'reopened it on a follow-up support ticket'],
+  ['relink', 'sent it to support again'],
+])
+
+function answerRouted(m: MoveLine, label: string): string {
+  const cause = m.reason?.split(';')[0]?.trim()
+  const head = cause ? cause.charAt(0).toUpperCase() + cause.slice(1) : label
+  return head + ' · with ' + m.to_name
+}
+
+export function moveText(m: MoveLine, held = false): string {
+  const said = (did: string, done: string) => (m.actor ? m.actor + ' ' + did : done)
+  const label = MOVE_KIND_LABELS[m.move] ?? m.move
+  const acted = ACTED.get(m.move)
+  if (acted) return said(acted, label)
+  const from = m.from_name ? ' from ' + m.from_name : ''
   const n = m.related_number == null ? '' : ' #' + m.related_number
-  if (m.move === 'duplicate') return 'Marked a duplicate of' + n
-  if (m.move === 'duplicate_received') return 'Duplicate' + n + ' tracked here'
-  return undefined
+  const first = held ? ' · the automated answer first' : ''
+  switch (m.move) {
+    case 'triage':
+      return 'Triage assigned it to ' + m.to_name + first
+    case 'triage_unsure':
+      return 'Triage was unsure and gave it to ' + m.to_name + first
+    case 'triage_failed':
+      return 'Triage failed and gave it to ' + m.to_name + first
+    case 'reassign':
+      return said('reassigned it' + from + ' to ', 'Reassigned' + from + ' to ') + m.to_name
+    case 'decline':
+      return (
+        said('declined it in the support tracker', 'Support declined it') +
+        ' · back to ' +
+        m.to_name
+      )
+    case 'withdraw':
+      return said('withdrew it from support to ', 'Withdrawn from support to ') + m.to_name
+    case 'duplicate':
+      return said('marked it a duplicate of', 'Marked a duplicate of') + n
+    case 'duplicate_received':
+      return said('marked' + n + ' a duplicate of this one', 'Duplicate' + n + ' tracked here')
+    case 'reporter_replied':
+      return said('replied', 'The reporter replied') + ' · back to open'
+    case 'answer_routed':
+      return answerRouted(m, label)
+    case 'answer_solved':
+      return said('answered', label) + ' · waiting on the reporter'
+    default:
+      return (m.actor ? m.actor + ' ' : '') + m.move + ' to ' + m.to_name
+  }
 }
 
-export function moveText(
-  m: Pick<Move, 'move' | 'to_name' | 'from_name' | 'actor' | 'actor_source' | 'related_number'>,
-): string {
-  const status = duplicateText(m) ?? STATUS_LABELS[m.move]
-  const what = status ?? (MOVE_LABELS[m.move] ?? m.move + ' to') + ' ' + m.to_name
-  const from = !status && m.from_name ? ' from ' + m.from_name : ''
-  const by = m.actor
-    ? ' by ' + m.actor + (m.actor_source === 'support_tracker' ? ' in the support tracker' : '')
-    : ''
-  return what + from + by
+export function moveReason(m: MoveLine): string | null {
+  if (m.move !== 'answer_routed' || !m.reason) return m.reason ?? null
+  return m.reason.split(';').slice(1).join(';').trim() || null
+}
+
+export function actorEmail(m: MoveLine): string | undefined {
+  return m.actor_email && m.actor_email !== m.actor ? m.actor_email : undefined
+}
+
+export function MoveSentence({ move, held = false }: { move: MoveLine; held?: boolean }) {
+  const text = moveText(move, held)
+  const email = actorEmail(move)
+  if (!email || !move.actor || !text.startsWith(move.actor)) return <>{text}</>
+  return (
+    <>
+      <PersonName name={move.actor} email={email} />
+      {text.slice(move.actor.length)}
+    </>
+  )
+}
+
+const TRIAGE_MOVES = new Set(['triage', 'triage_unsure', 'triage_failed'])
+const RECEIVED_MOVES = new Set([...TRIAGE_MOVES, 'reassign', 'withdraw', 'relink', 'decline'])
+const ANSWER_MOVES = new Set(['answer_routed', 'answer_solved'])
+
+export function heldAfter(moves: MoveLine[], holding: boolean): boolean[] {
+  const held: boolean[] = []
+  let answered = holding
+  for (const { move } of [...moves].reverse()) {
+    held.push(TRIAGE_MOVES.has(move) && answered)
+    if (RECEIVED_MOVES.has(move)) answered = false
+    else if (ANSWER_MOVES.has(move)) answered = true
+  }
+  return held.reverse()
 }
 
 export interface IssueResponderPanelProps {
@@ -74,6 +142,7 @@ export interface IssueResponderPanelProps {
   markingDuplicate: boolean
   onAwaitingReporter: (waiting: boolean, version: number) => void
   awaitingReporterPending: boolean
+  trackedNotice?: boolean
 }
 
 function MarkDuplicate({
@@ -301,29 +370,23 @@ function RelinkState({ relink }: { relink: Relink }) {
   )
 }
 
-function History({ triage }: { triage: Triage }) {
+function History({ triage, holding }: { triage: Triage; holding: boolean }) {
   if (triage.moves.length === 0) return null
+  const held = heldAfter(triage.moves, holding)
   return (
     <ol className="tw:flex tw:flex-col tw:gap-2" id="iss-responder-history">
-      {triage.moves.map((m, i) => (
-        <li key={i} className="tw:text-sm">
-          <Timestamp value={m.created_at} />
-          {' · ' + moveText(m)}
-          {m.reason ? <span className="tw:block tw:text-muted-foreground">{m.reason}</span> : null}
-        </li>
-      ))}
+      {triage.moves.map((m, i) => {
+        const reason = moveReason(m)
+        return (
+          <li key={i} className="tw:text-sm">
+            <Timestamp value={m.created_at} />
+            {' · '}
+            <MoveSentence move={m} held={held[i]} />
+            {reason ? <span className="tw:block tw:text-muted-foreground">{reason}</span> : null}
+          </li>
+        )
+      })}
     </ol>
-  )
-}
-
-export function ResponderHistory({ triage }: { triage: Triage }) {
-  return (
-    <section className="tw:flex tw:flex-col tw:gap-3" id="iss-responder" style={PANEL}>
-      <h3 className="tw:text-sm tw:font-semibold">
-        {triage.responder ? 'With ' + triage.responder.name : 'Waiting for triage'}
-      </h3>
-      <History triage={triage} />
-    </section>
   )
 }
 
@@ -338,13 +401,12 @@ export function IssueResponderPanel({
   markingDuplicate,
   onAwaitingReporter,
   awaitingReporterPending,
+  trackedNotice = false,
 }: IssueResponderPanelProps) {
   return (
-    <div className="tw:flex tw:flex-col tw:gap-6" key={detail.id}>
+    <div className="tw:flex tw:flex-col tw:gap-6" key={detail.id + ':' + triage.version}>
       <section className="tw:flex tw:flex-col tw:gap-3" id="iss-responder" style={PANEL}>
-        <h3 className="tw:text-sm tw:font-semibold">
-          {triage.responder ? 'With ' + triage.responder.name : 'Waiting for triage'}
-        </h3>
+        <h3 className="tw:text-sm tw:font-semibold">Triage</h3>
         {triage.withdrawal ? <WithdrawalState withdrawal={triage.withdrawal} /> : null}
         {triage.relink && triage.moves.at(-1)?.move === 'relink' ? (
           <RelinkState relink={triage.relink} />
@@ -363,13 +425,13 @@ export function IssueResponderPanel({
           onMarkDuplicate={onMarkDuplicate}
           markingDuplicate={markingDuplicate}
         />
-        <History triage={triage} />
+        <History triage={triage} holding={detail.answer_hold?.state === 'answering'} />
       </section>
       <ResolveBox
         detail={detail}
         onResolve={(note) => onResolve(note, triage.version)}
         resolving={resolving}
-        trackedNotice={false}
+        trackedNotice={trackedNotice}
         keyReleased={triage.withdrawal != null}
         onAwaitingReporter={(waiting) => onAwaitingReporter(waiting, triage.version)}
         awaitingReporterPending={awaitingReporterPending}

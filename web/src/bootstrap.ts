@@ -176,10 +176,13 @@ export const BootstrapSchema = z.object({
     }),
   ),
   flags: FlagsSchema.optional(),
+  version: z.string().optional(),
   chat_return: z.object({ href: z.string(), label: z.string() }).optional(),
   artifacts: z
     .object({
       web_editor: z.boolean().optional(),
+      sheets: z.boolean().optional(),
+      sheet_engine_version: z.string().nullish(),
       space_reader_enabled: z.boolean().optional(),
       confluence_import_enabled: z.boolean().optional(),
       editor_assistant: z
@@ -196,12 +199,18 @@ export const BootstrapSchema = z.object({
       host: z.string().nullable(),
       origin: z.string().nullable().optional(),
       apps: z.boolean().optional(),
+      viewer: z.boolean().optional(),
       metric_governance: z.boolean().optional(),
     })
     .optional(),
   password: z.object({ has_password: z.boolean() }).optional(),
   home: z
-    .object({ artifacts: z.boolean(), agents: z.boolean(), guided_add: z.boolean().optional() })
+    .object({
+      artifacts: z.boolean(),
+      agents: z.boolean(),
+      guided_add: z.boolean().optional(),
+      monitored_indicators: z.boolean().optional(),
+    })
     .optional(),
   settings: z
     .object({
@@ -262,6 +271,7 @@ export const BootstrapSchema = z.object({
       agent_first_prompts: z.boolean().optional(),
       simple_agents_list: z.boolean().optional(),
       compact_agent_panel: z.boolean().optional(),
+      agent_chat_setup: z.boolean().optional(),
       mcp_display_names: z.boolean().optional(),
       sharepoint_parent_scope_proposal: z.boolean().optional(),
       quick_search: z.boolean().optional(),
@@ -271,6 +281,8 @@ export const BootstrapSchema = z.object({
       data_app_service_identity: z.boolean().optional(),
       claude_enterprise_analytics: z.boolean().optional(),
       owned_groups: z.boolean().optional(),
+      synced_row_rules: z.boolean().optional(),
+      sharepoint_site_registration: z.boolean().optional(),
     })
     .optional(),
   chat_pin_to_home: z.boolean().optional(),
@@ -278,6 +290,8 @@ export const BootstrapSchema = z.object({
   chat_stream_block_sealing: z.boolean().optional(),
   chat_merge_follow_ups: z.boolean().optional(),
   chat_quick_choices: z.boolean().optional(),
+  chat_approval_ask_again: z.boolean().optional(),
+  chat_question_offers: z.boolean().optional(),
   voice: z.object({ available: z.boolean(), ready: z.boolean() }).optional(),
   user_memory: z
     .object({

@@ -132,6 +132,7 @@ from app.chat.turn_usage import last_call_prompt_tokens
 from app.chat.types import Surface
 from app.chat.workdir import UPLOADS_DIRNAME, UPLOADS_SYNC_MARKER, user_uploads_dir
 from src.agent_runs import COMPLETION_EXECUTOR_END, COMPLETION_NOT_SUBMITTED, COMPLETION_UNVERIFIED, completion_verified
+from src.mcp_images import scrub_tool_output
 
 logger = logging.getLogger(__name__)
 
@@ -154,6 +155,7 @@ _TOKEN_REFRESH_MARGIN_SECONDS = 15 * 60
 #: manager threads to every provider); the engine enforces its own window
 #: server-side, this value only labels the card.
 _APPROVAL_TIMEOUT_FALLBACK_SECONDS = 300
+_ENGINE_APPROVAL_WINDOW_SECONDS = 300.0
 #: Same, for the question card — its own knob (``AGNES_QUESTION_TIMEOUT_
 #: SECONDS``) and, unlike the approval one, a window this provider actually
 #: ENFORCES: the engine never auto-denies an interactive approval, so the
@@ -276,6 +278,7 @@ _POSTING_TOOLS = frozenset(
         "channel_thread_wait",
         "agent_schedule_list",
         "create_agent_from_conversation",
+        "agent_creation_undo",
         "agent_settings_update",
         "agent_settings_undo",
         "agent_settings_get",
@@ -485,6 +488,7 @@ class _TurnState:
         #: Approval cards raised and not yet resolved (by a web decision, an
         #: engine-side outcome, or turn-end retirement — whichever is first).
         self.pending_approvals: set[str] = set()
+        self.approval_raised_at: dict[str, float] = {}
         #: toolCallId → ``_session_key`` of the call a raised card is about,
         #: so an ``allow_session`` decision knows WHICH call to remember.
         self.approval_keys: dict[str, str] = {}
@@ -543,6 +547,12 @@ class _TurnState:
         # Blank line between parts — the same block join the runner applies
         # to consolidated TextBlocks.
         return "\n\n".join(p for p in ("".join(deltas).strip() for deltas in self.parts.values()) if p)
+
+
+def _engine_resolution(raised_at: float | None) -> str:
+    if raised_at is not None and time.monotonic() - raised_at >= _ENGINE_APPROVAL_WINDOW_SECONDS - 1:
+        return "timeout"
+    return "cancelled"
 
 
 def _resolution_label(decision: str, approved: bool) -> str:
@@ -1369,9 +1379,10 @@ class KaiEngineHandle:
     def _approval_body(self, request_id: str, approved: bool, change: str) -> dict[str, Any]:
         state = self._turn_state
         plan = state is not None and state.tool_names.get(request_id, "") == _PLAN_EXIT_TOOL
-        if approved or not plan or not change.strip():
+        if approved or not change.strip():
             return {"toolUseId": request_id, "approved": approved}
-        return {"toolUseId": request_id, "approved": False, "reason": runner.plan_change_message(change.strip())}
+        message = runner.plan_change_message if plan else runner.action_change_message
+        return {"toolUseId": request_id, "approved": False, "reason": message(change.strip())}
 
     async def _post_approval(
         self,
@@ -1434,6 +1445,7 @@ class KaiEngineHandle:
                 )
                 return
             state.pending_approvals.discard(request_id)
+            state.approval_raised_at.pop(request_id, None)
         # The resolution goes out BEFORE the POST, not after it.
         #
         # What the frame MEANS, precisely: this card is retired and the
@@ -2274,6 +2286,7 @@ class KaiEngineHandle:
                     self._spawn_side_task(self._refuse_plan(tool_call_id, runner.plan_too_long_message(len(raw_plan))))
                     return
             state.pending_approvals.add(tool_call_id)
+            state.approval_raised_at[tool_call_id] = time.monotonic()
             # A plan exit carries the plan itself. Clients branch on this
             # FIELD, not on the tool name, so lifting it out of `args` here
             # is the whole of what makes the engine provider draw the same
@@ -2346,12 +2359,13 @@ class KaiEngineHandle:
                     {
                         "type": "approval_resolved",
                         "request_id": tool_call_id,
-                        "decision": "cancelled",
+                        "decision": _engine_resolution(state.approval_raised_at.pop(tool_call_id, None)),
                         "reason": ENGINE_RESOLVED_APPROVAL_REASON,
                     }
                 )
             if etype == "tool-output-available":
                 output = event.get("output")
+                output = scrub_tool_output(output)
                 result = output if isinstance(output, str) else json.dumps(output, ensure_ascii=False)
             else:
                 result = str(event.get("errorText", "") or "tool failed")

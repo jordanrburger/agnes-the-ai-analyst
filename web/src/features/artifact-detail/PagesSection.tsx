@@ -502,6 +502,7 @@ export function PagesSection({
         query={pages}
         search={{
           label: 'Find a page',
+          placeholder: 'Find a page',
           value: search,
           onChange: setSearch,
           searchText: (row) => row.title,

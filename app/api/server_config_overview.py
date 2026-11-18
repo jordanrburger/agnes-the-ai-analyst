@@ -4,6 +4,7 @@ import json
 import logging
 import re
 from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from types import SimpleNamespace
@@ -23,7 +24,7 @@ from app.api.server_config_ai_providers import (
     chat_target,
     read_signals,
 )
-from app.api.server_config_layout import AREAS, FIELDS
+from app.api.server_config_layout import AREAS, FIELDS, card_shown
 from app.switches import switch_value
 from src.sharepoint_access import read_model
 from src.source_anchors import DOCUMENT_MODE_REFUSAL
@@ -342,7 +343,7 @@ def _restart_state() -> RestartState:
 
 
 def _chat_enabled(merged: dict[str, Any]) -> tuple[bool, SimpleNamespace]:
-    from app.chat.config import _resolve_chat_enabled, _resolve_chat_provider
+    from app.chat.config import _raw_str, _resolve_chat_enabled, _resolve_chat_provider
     from app.chat.llm_main import chat_llm_route
 
     section = merged.get("chat")
@@ -354,6 +355,7 @@ def _chat_enabled(merged: dict[str, Any]) -> tuple[bool, SimpleNamespace]:
     cfg = SimpleNamespace(
         enabled=enabled,
         provider=_resolve_chat_provider(raw),
+        harness=_raw_str(raw, "harness", "claude-code"),
         llm_auth=str(llm.get("auth") or "api_key").strip().lower(),
         llm_provider=route.provider,
         follows_main=route.follows_main,
@@ -398,11 +400,66 @@ def _chat_main_stale(cfg: SimpleNamespace) -> str | None:
 
 
 def _chat_needs_key(cfg: SimpleNamespace) -> bool:
+    from app.chat.copilot_providers import chat_needs_claude
+
+    if not chat_needs_claude(cfg):
+        return False
     if cfg.follows_main:
         return cfg.llm_provider == "anthropic"
     if cfg.llm_provider == "gateway":
         return True
     return cfg.llm_provider != "vertex" and cfg.llm_auth != "workload_identity"
+
+
+@dataclass(frozen=True)
+class _ClaudeWayOut:
+    text: str
+    action: str
+    area: str
+    target: str
+
+
+def _chat_claude_way_out(cfg: SimpleNamespace, chat: ChatModels | None) -> _ClaudeWayOut | None:
+    from app.api.server_config_ai_providers import CHAT_MODEL_LABELS, _quoted
+    from app.chat.copilot_providers import NEEDS_CLAUDE_SWITCH, live_claude_needs
+
+    if (
+        cfg.provider != "docker"
+        or cfg.harness != "copilot"
+        or cfg.follows_main
+        or cfg.llm_provider in ("gateway", "vertex")
+    ):
+        return None
+    needs = live_claude_needs(cfg)
+    models = [need for need in needs if need.code != NEEDS_CLAUDE_SWITCH]
+    switches = [need for need in needs if need.code == NEEDS_CLAUDE_SWITCH]
+    fixes = []
+    if models:
+        purposes = [need for need in models if ".routing." not in need.field] or models
+        labels = [CHAT_MODEL_LABELS.get(need.field, need.field) for need in purposes]
+        fixes.append(f"pick a named provider's model for {_quoted(labels)}")
+    if switches:
+        fixes.append(f"turn on {_quoted([_label_for_path(need.field) for need in switches])}")
+    if not fixes:
+        return None
+    text = f"Chat can't start: it has no Claude provider. Add the chat key, or {' and '.join(fixes)}."
+    servable = chat is not None and any(not option.claude and option.blocked is None for option in chat.options)
+    if servable and models:
+        return _ClaudeWayOut(text, "Pick a chat model", "ai", models[0].field)
+    return _ClaudeWayOut(text, "Add the chat key", "chat", _CHAT_KEY_ITEM)
+
+
+def _chat_waits_for_restart(cfg: SimpleNamespace) -> bool:
+    from app.chat.copilot_providers import chat_needs_claude
+    from app.chat.llm_main import claude_credential, start_refused_without_claude
+
+    return start_refused_without_claude() and not claude_credential(cfg) and not chat_needs_claude(cfg)
+
+
+def _claude_credential(cfg: SimpleNamespace) -> bool:
+    from app.chat.llm_main import claude_credential
+
+    return claude_credential(cfg)
 
 
 def _chat_key_set(cfg: SimpleNamespace) -> bool:
@@ -743,7 +800,12 @@ def build_overview_response() -> ServerConfigOverviewResponse:
         signals = check(
             "the AI provider settings",
             lambda: read_signals(
-                merged, main_key=_ai_key_saved(), chat_key=_chat_key_stored(chat_cfg), chat_on=chat_on
+                merged,
+                main_key=_ai_key_saved(),
+                chat_key=_chat_key_stored(chat_cfg),
+                chat_on=chat_on,
+                claude=_claude_credential(chat_cfg),
+                claude_needed=_chat_needs_key(chat_cfg),
             ),
             None,
         )
@@ -767,7 +829,7 @@ def build_overview_response() -> ServerConfigOverviewResponse:
         )
     for connection, result in check("connection tests", lambda: build_connection_tests_response().results, {}).items():
         place = _CONNECTION_PLACES.get(connection)
-        if result.ok or result.stale or place is None:
+        if result.ok or result.stale or place is None or not card_shown(connection.removeprefix("card-")):
             continue
         area, label = place
         attention.append(
@@ -821,6 +883,14 @@ def build_overview_response() -> ServerConfigOverviewResponse:
                 target="ai.api_key",
             )
         )
+    claude_way = (
+        check("what keeps chat from starting", lambda: _chat_claude_way_out(chat_cfg, ai_chat), None)
+        if chat_no_key and redesign
+        else None
+    )
+    restart_waits = bool(
+        chat_on and check("whether chat waits for a restart", lambda: _chat_waits_for_restart(chat_cfg), False)
+    )
     if chat_no_key and chat_cfg.follows_main:
         if ai_ready:
             attention.append(
@@ -833,6 +903,17 @@ def build_overview_response() -> ServerConfigOverviewResponse:
                     target="ai.api_key",
                 )
             )
+    elif claude_way:
+        attention.append(
+            AttentionItem(
+                id="chat_no_key",
+                severity="warn",
+                text=claude_way.text,
+                action=claude_way.action,
+                area=claude_way.area,
+                target=claude_way.target,
+            )
+        )
     elif chat_no_key:
         gateway = chat_cfg.llm_provider == "gateway"
         attention.append(
@@ -843,6 +924,17 @@ def build_overview_response() -> ServerConfigOverviewResponse:
                 if gateway
                 else "Chat is on but has no AI key.",
                 action="Finish the gateway setup" if gateway else "Add the chat key",
+                area="chat",
+                target=_CHAT_KEY_ITEM,
+            )
+        )
+    if restart_waits:
+        attention.append(
+            AttentionItem(
+                id="chat_start_restart",
+                severity="warn",
+                text="Chat can run without a Claude provider now, but it starts only when Agnes restarts.",
+                action="Open the chat area",
                 area="chat",
                 target=_CHAT_KEY_ITEM,
             )
@@ -912,6 +1004,8 @@ def build_overview_response() -> ServerConfigOverviewResponse:
         else:
             off = "Off. Needs its own AI key before it can work"
         areas["chat"] = AreaStatus(status="off", summary=off)
+    elif restart_waits:
+        areas["chat"] = AreaStatus(status="warn", summary="On after restart")
     elif main_refusal:
         areas["chat"] = AreaStatus(status="bad", summary="On, but it can't use the main provider")
     elif chat_no_key:
@@ -919,6 +1013,8 @@ def build_overview_response() -> ServerConfigOverviewResponse:
             missing = "On, but the LLM gateway is not set up"
         elif chat_cfg.follows_main:
             missing = "On, but the main provider has no key"
+        elif claude_way:
+            missing = "On, but can't start without a Claude provider"
         else:
             missing = "On, but has no key"
         areas["chat"] = AreaStatus(status="warn", summary=missing)

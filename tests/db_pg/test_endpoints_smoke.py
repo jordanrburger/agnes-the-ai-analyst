@@ -57,6 +57,13 @@ class TestAuthSmoke:
         )
         assert r.status_code in (403, 409), r.text
 
+    def test_llm_provision_refuses_without_the_bootstrap_token(self, seeded_app_both):
+        r = seeded_app_both["client"].post(
+            "/auth/llm/provision",
+            json={"provider": "vertex", "vertex": {"project_id": "agnes-fleet-vertex", "region": "eu"}},
+        )
+        assert r.status_code == 403, r.text
+
     def test_password_login_returns_token(self, seeded_app_both):
         """Password login endpoint is reachable (401 expected — no password set)."""
         r = seeded_app_both["client"].post(
@@ -266,6 +273,34 @@ class TestRecentArtifactsSmoke:
             c.post("/api/me/recent-artifacts/remove", json={"artifact_id": artifact_id}, headers=h).status_code == 204
         )
         assert c.delete("/api/me/recent-artifacts", headers=h).status_code == 204
+
+
+@pytest.mark.pg_only
+class TestArtifactViewerStateSmoke:
+    def test_viewer_state_routes_answer(self, seeded_app_both, monkeypatch):
+        from app import switches
+        from tests.artifacts.fakes import FakeObjectStore
+
+        store = FakeObjectStore()
+        real = switches.switch_value
+        on = {"artifact_viewer", "artifact_live_cursors"}
+        monkeypatch.setattr(switches, "switch_value", lambda name: True if name in on else real(name))
+        monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+        monkeypatch.setenv("AGNES_ARTIFACTS_HOST", "hub.agnes.example.com")
+        monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: store)
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        made = c.post("/api/artifacts", json={"markdown": "# Smoke"}, headers=h)
+        assert made.status_code == 201, made.text
+        base = f"/api/artifacts/{made.json()['id']}"
+        status = c.get(f"{base}/data-status", params={"version": 1}, headers=h)
+        assert status.status_code == 200 and status.json()["mode"] == "none", status.text
+        assert status.json()["frame"]["state"] == "unknown"
+        progress = c.get(f"{base}/data-progress", params={"version": 1}, headers=h)
+        assert progress.status_code == 200 and progress.json() == {"state": "idle"}
+        roster = c.get(f"{base}/presence", params={"version": 1}, headers=h)
+        assert roster.status_code == 200 and set(roster.json()) == {"enabled", "visibility", "count", "people", "head_version"}
+        choice = c.put("/api/me/artifact-live-cursors", json={"visibility": "hidden"}, headers=h)
+        assert choice.status_code == 200 and choice.json() == {"visibility": "hidden"}
 
 
 @pytest.mark.pg_only
@@ -1214,8 +1249,60 @@ class TestMemoryOpenQuestionsSmoke:
             assert [r.status_code for r in responses] == [501] * 4, [r.text for r in responses]
             return
         assert [r.status_code for r in responses] == [200, 404, 404, 404], [r.text for r in responses]
-        assert responses[0].json() == {"questions": []}
+        assert responses[0].json() == {"questions": [], "total": 0}
         assert c.get(base, headers=_analyst_headers(seeded_app_both)).status_code == 403
+
+
+class TestMemoryQuestionOffersSmoke:
+    def test_every_route_answers_on_both_backends(self, seeded_app_both, monkeypatch):
+        from app import switches
+
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        pref = "/api/me/preferences/question-offers"
+        assert c.get(pref, headers=h).status_code == 404
+        from app.api import memory_question_offers
+
+        real = switches.switch_value
+        on = {"corporate_memory_v2", "memory_question_offers"}
+        monkeypatch.setattr(switches, "switch_value", lambda name: name in on or real(name))
+        monkeypatch.setattr(memory_question_offers, "offers_on", lambda: True)
+        responses = [
+            c.get(pref, headers=h),
+            c.put(pref, json={"question_offers": False}, headers=h),
+            c.post("/api/question-offers/ask_x/answer", json={"answer": "yes"}, headers=h),
+            c.post("/api/question-offers/ask_x/not-me", headers=h),
+        ]
+        if seeded_app_both["backend"] == "duckdb":
+            assert [r.status_code for r in responses] == [501] * 4, [r.text for r in responses]
+            return
+        assert [r.status_code for r in responses] == [200, 200, 404, 404], [r.text for r in responses]
+        assert [r.json()["detail"]["error"] for r in responses[2:]] == ["ask_not_found"] * 2
+        assert responses[0].json() == {"question_offers": True}
+        assert c.get(pref, headers=h).json() == {"question_offers": False}
+        assert c.get("/api/chat/nope/question-offer", headers=h).status_code in (403, 404)
+
+
+class TestMemoryQuestionAsksSmoke:
+    def test_every_route_answers_on_both_backends(self, seeded_app_both, monkeypatch):
+        from src.corporate_memory import question_routing
+
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        base = "/api/memory/question-asks"
+        assert c.get(base, headers=h).status_code == 404
+        monkeypatch.setattr(question_routing, "asks_on", lambda: True)
+        monkeypatch.setattr("app.api.memory_question_asks.asks_on", lambda: True)
+        responses = [
+            c.get(base, headers=h),
+            c.get(f"{base}/ask_x", headers=h),
+            c.post(f"{base}/ask_x/answer", json={"answer": "yes"}, headers=h),
+            c.post(f"{base}/ask_x/not-me", headers=h),
+            c.post(f"{base}/ask_x/dismissal", json={}, headers=h),
+        ]
+        if seeded_app_both["backend"] == "duckdb":
+            assert [r.status_code for r in responses] == [501] * 5, [r.text for r in responses]
+            return
+        assert [r.status_code for r in responses] == [200, 404, 404, 404, 404], [r.text for r in responses]
+        assert responses[0].json() == {"asks": []}
 
 
 class TestMemorySourceGapsSmoke:
@@ -1987,6 +2074,145 @@ class TestServiceAccountsSmoke:
         lookup = {"by": "email", "values": ["a@example.com"]}
         assert client.post("/api/users/lookup", json=lookup, headers=headers).status_code == 403
         assert client.put("/api/service-problems", json={"problems": []}, headers=headers).status_code == 403
+        policy = {"sql": "SELECT * FROM t WHERE false", "note": "n"}
+        assert client.put("/api/access-policies/t", json=policy, headers=headers).status_code == 403
+
+
+def _issue_connectors_on(tmp_path, monkeypatch, on: bool = True) -> None:
+    import yaml
+
+    from app import instance_config
+
+    (tmp_path / "state").mkdir(exist_ok=True)
+    (tmp_path / "state" / "instance.yaml").write_text(yaml.dump({"features": {"issue_connectors": on}}))
+    monkeypatch.setattr(instance_config, "_instance_config", None)
+
+
+def _bearer(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+class TestIssueConnectorsSmoke:
+    def test_admin_routes(self, seeded_app_both, tmp_path, monkeypatch):
+        s = seeded_app_both
+        client, headers = s["client"], _admin_headers(s)
+        _issue_connectors_on(tmp_path, monkeypatch)
+        if s["backend"] != "pg":
+            r = client.get("/api/admin/issue-connectors", headers=headers)
+            assert r.status_code == 501 and r.json()["error"] == "requires_postgres_backend", r.text
+            return
+        created = client.post("/api/admin/issue-connectors", json={"name": "Smoke bot"}, headers=headers)
+        assert created.status_code == 201, created.text
+        connector_id = created.json()["connector"]["id"]
+        base = f"/api/admin/issue-connectors/{connector_id}"
+        assert client.get("/api/admin/issue-connectors", headers=headers).status_code == 200
+        assert client.get(base, headers=headers).status_code == 200
+        patched = client.patch(base, json={"opens_threads": True, "resume_filing": True}, headers=headers)
+        assert patched.status_code == 200 and patched.json()["opens_threads"] is True, patched.text
+        assert client.post(f"{base}/token", json={}, headers=headers).status_code == 200
+        resynced = client.post(f"{base}/resync", headers=headers)
+        assert resynced.status_code == 200 and resynced.json()["cursor_epoch"] == 2, resynced.text
+        assert client.get("/api/admin/issue-connectors/icn_missing", headers=headers).status_code == 404
+
+    def test_a_connector_token_reaches_only_the_connector_api(self, seeded_app_both, tmp_path, monkeypatch):
+        s = seeded_app_both
+        if s["backend"] != "pg":
+            pytest.skip("Issue Connectors need Postgres app-state; test_admin_routes covers the DuckDB 501")
+        client, admin = s["client"], _admin_headers(s)
+        _issue_connectors_on(tmp_path, monkeypatch)
+        body = {"name": "Help desk", "match_email_domains": ["Example.com", "firma.xn--p1ai"]}
+        created = client.post("/api/admin/issue-connectors", json=body, headers=admin)
+        assert created.status_code == 201, created.text
+        assert created.json()["connector"]["match_email_domains"] == ["example.com", "firma.xn--p1ai"]
+        dup = client.post("/api/admin/issue-connectors", json={"name": "HELP DESK"}, headers=admin)
+        assert dup.status_code == 409 and dup.json()["detail"]["error"] == "name_taken", dup.text
+        connector_id = created.json()["connector"]["id"]
+        token = _bearer(created.json()["token"]["token"])
+
+        me = client.get("/api/issue-connector/v1/me", headers=token)
+        assert me.status_code == 200 and me.json()["name"] == "Help desk", me.text
+        poster = {"user_id": "U1", "name": "Ana"}
+        report = {"thread_ref": "T1", "message_id": "M1", "poster": poster, "body": "Broken"}
+        filed = client.post("/api/issue-connector/v1/reports", json=report, headers=token)
+        assert filed.status_code == 201, filed.text
+        comment = {"thread_ref": "T1", "message_id": "M2", "poster": poster, "body": "Still broken"}
+        assert client.post("/api/issue-connector/v1/comments", json=comment, headers=token).status_code == 201
+        resolve = {"thread_ref": "T1", "actor": poster}
+        refused = client.post("/api/issue-connector/v1/resolve", json=resolve, headers=token)
+        assert refused.status_code == 403 and refused.json()["detail"]["error"] == "actor_cannot_resolve", refused.text
+        answer = {"thread_ref": "T1", "verdict": "escalate"}
+        unheld = client.post("/api/issue-connector/v1/answer", json=answer, headers=token)
+        assert unheld.status_code == 404 and unheld.json()["detail"]["error"] == "not_found", unheld.text
+        feed = client.get("/api/issue-connector/v1/feed", params={"from": "now"}, headers=token)
+        assert feed.status_code == 200 and feed.json()["events"] == [], feed.text
+        acks = {"acks": [{"event_id": "ice_missing", "message_id": "M3"}]}
+        acked = client.post("/api/issue-connector/v1/acks", json=acks, headers=token)
+        assert acked.status_code == 200 and acked.json()["rejected"][0]["error"] == "unknown_event", acked.text
+        links = client.get("/api/issue-connector/v1/links", headers=token)
+        assert links.status_code == 200 and links.json()["data"][0]["thread_ref"] == "T1", links.text
+        for path in ("/api/admin/issue-connectors", "/api/admin/issues", "/api/health/detailed"):
+            refused = client.get(path, headers=token)
+            assert refused.status_code == 401, (path, refused.text)
+            assert refused.json()["detail"] == "Token scope does not allow this request", (path, refused.text)
+
+        rotated = client.post(f"/api/admin/issue-connectors/{connector_id}/token", json={}, headers=admin)
+        assert rotated.status_code == 200 and rotated.json()["revoked_tokens"] == 1, rotated.text
+        fresh = _bearer(rotated.json()["token"]["token"])
+        assert client.get("/api/issue-connector/v1/me", headers=token).status_code == 401
+        assert client.get("/api/issue-connector/v1/me", headers=fresh).status_code == 200
+
+        patched = client.patch(f"/api/admin/issue-connectors/{connector_id}", json={"enabled": False}, headers=admin)
+        assert patched.status_code == 200, patched.text
+        disabled = client.get("/api/issue-connector/v1/me", headers=fresh)
+        assert disabled.status_code == 403 and disabled.json()["detail"]["error"] == "connector_disabled"
+
+    def test_only_a_registered_connector_token_is_a_connector(self, seeded_app_both, tmp_path, monkeypatch):
+        from app.api.tokens import CreateTokenRequest, mint_pat
+
+        s = seeded_app_both
+        if s["backend"] != "pg":
+            pytest.skip("Issue Connectors need Postgres app-state; test_admin_routes covers the DuckDB 501")
+        client, admin = s["client"], _admin_headers(s)
+        _issue_connectors_on(tmp_path, monkeypatch)
+        account = client.post("/api/admin/service-accounts", json={"name": "Bot", "slug": "plain-bot"}, headers=admin)
+        assert account.status_code == 201, account.text
+        scoped = mint_pat(
+            account.json()["id"],
+            account.json()["email"],
+            CreateTokenRequest(name="not a connector", expires_in_days=1),
+            scopes=["write:issue-connector"],
+        )
+        for headers in (_bearer(scoped.token), admin):
+            r = client.get("/api/issue-connector/v1/me", headers=headers)
+            assert r.status_code == 403 and r.json()["detail"]["error"] == "not_a_connector", r.text
+        by_hand = client.post(
+            f"/api/admin/service-accounts/{account.json()['id']}/tokens",
+            json={"name": "x", "scopes": ["write:issue-connector"]},
+            headers=admin,
+        )
+        assert by_hand.status_code in (409, 422), by_hand.text
+
+    def test_switch_off_hides_every_route(self, seeded_app_both, tmp_path, monkeypatch):
+        s = seeded_app_both
+        client, admin = s["client"], _admin_headers(s)
+        _issue_connectors_on(tmp_path, monkeypatch, on=False)
+        for method, path in (
+            ("GET", "/api/admin/issue-connectors"),
+            ("POST", "/api/admin/issue-connectors"),
+            ("PATCH", "/api/admin/issue-connectors/icn_x"),
+            ("POST", "/api/admin/issue-connectors/icn_x/token"),
+            ("POST", "/api/admin/issue-connectors/icn_x/resync"),
+            ("GET", "/api/issue-connector/v1/me"),
+            ("POST", "/api/issue-connector/v1/reports"),
+            ("POST", "/api/issue-connector/v1/comments"),
+            ("POST", "/api/issue-connector/v1/resolve"),
+            ("POST", "/api/issue-connector/v1/answer"),
+            ("GET", "/api/issue-connector/v1/feed"),
+            ("POST", "/api/issue-connector/v1/acks"),
+            ("GET", "/api/issue-connector/v1/links"),
+        ):
+            r = client.request(method, path, json={"name": "x"} if method != "GET" else None, headers=admin)
+            assert r.status_code == 404 and r.json()["detail"]["error"] == "not_found", (method, path, r.text)
 
 
 # ---------------------------------------------------------------------------
@@ -2218,6 +2444,29 @@ class TestSyncSmoke:
         again = c.post("/api/sync/cancel", json={"job_id": job_id}, headers=_admin_headers(seeded_app_both))
         assert again.status_code == 409
         assert again.json()["detail"]["error"] == "sync_not_active"
+
+    def test_sharepoint_sites(self, seeded_app_both, monkeypatch):
+        from app import switches
+
+        monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "true")
+        c = seeded_app_both["client"]
+        path = "/api/sharepoint/connections/missing/sites"
+        assert c.get(path, headers=_admin_headers(seeded_app_both)).status_code == 404
+        original = switches.switch_value
+        monkeypatch.setattr(
+            switches,
+            "switch_value",
+            lambda name: True if name == "sharepoint_site_registration" else original(name),
+        )
+        assert c.get(path, headers=_analyst_headers(seeded_app_both)).status_code == 403
+        r = c.get(path, headers=_admin_headers(seeded_app_both))
+        assert r.status_code == 404 and r.json()["detail"] == "connection_not_found"
+        r = c.put(
+            "/api/admin/sharepoint/connections/missing/site-registration",
+            json={"service_account_ids": [], "group_ids": []},
+            headers=_admin_headers(seeded_app_both),
+        )
+        assert r.status_code == 404
 
     def test_sync_settings(self, seeded_app_both):
         r = seeded_app_both["client"].get("/api/sync/settings", headers=_admin_headers(seeded_app_both))
@@ -4387,6 +4636,24 @@ class TestIssueReportsSmoke:
         marked = s["client"].post(f"/api/admin/issues/{row['id']}/awaiting-reporter", json={}, headers=h)
         assert marked.status_code == 200 and marked.json()["status"] == "awaiting_customer", marked.text
 
+    def test_escalate(self, seeded_app_both, monkeypatch):
+        from app import switches
+
+        s = seeded_app_both
+        h = _analyst_headers(s)
+        off = s["client"].post("/api/issues/iss_x/escalate", headers=h)
+        if s["backend"] != "pg":
+            _assert_issue_501(off)
+            return
+        assert off.status_code == 404 and off.json()["detail"]["error"] == "not_found", off.text
+        real = switches.switch_value
+        monkeypatch.setattr(switches, "switch_value", lambda name: name == "issue_answer_first" or real(name))
+        r = s["client"].post("/api/issues/iss_x/escalate", headers=h)
+        assert r.status_code == 404 and r.json()["detail"]["error"] == "not_found", r.text
+        row = self._file(s).json()
+        unheld = s["client"].post(f"/api/issues/{row['id']}/escalate", headers=h)
+        assert unheld.status_code == 409 and unheld.json()["detail"]["error"] == "not_held", unheld.text
+
     def test_screenshot_roundtrip(self, seeded_app_both, tmp_path, monkeypatch):
         s = seeded_app_both
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
@@ -4633,7 +4900,7 @@ class TestAgentSessionAnswerRoutesSmoke:
 
         class _OneCardManager:
             async def deliver_approval_decision(
-                self, chat_id, request_id, decision, *, sender_email=None, by_person=False
+                self, chat_id, request_id, decision, *, sender_email=None, by_person=False, by_agent=False
             ):
                 if request_id != cls.OPEN_CARD:
                     return Delivery(DeliveryOutcome.FAILED, "unknown_request")
@@ -6217,6 +6484,8 @@ class TestTelemetryIngestAdminSmoke:
         )
         put = c.put("/api/admin/telemetry/identities/nope", json={"user": "admin@test.com"}, headers=h)
         delete = c.delete("/api/admin/telemetry/identities/nope", headers=h)
+        claims = c.get("/api/admin/telemetry/identities/nope/claims", headers=h)
+        assert claims.status_code == 404 and claims.json()["detail"]["code"] == "identity_hints_disabled"
         if s["backend"] == "duckdb":
             for r in (*reads, put, delete):
                 assert r.status_code == 501 and r.json()["error"] == "requires_postgres_backend", r.text

@@ -72,6 +72,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -224,6 +225,34 @@ def chat_run_outcome(
 
 
 def open_chat_run(
+    *,
+    agent_id: str,
+    session_id: str,
+    prompt: str,
+    triggered_by_user_id: str | None,
+    turn_id: str | None = None,
+) -> ChatRun | None:
+    from app.chat.agent_use import AgentUnavailable, using_agent
+
+    with ExitStack() as stack:
+        try:
+            stack.enter_context(using_agent(agent_id))
+        except AgentUnavailable:
+            return None
+        except Exception:
+            logger.warning("chat run: could not fence agent %s for its run (non-fatal)", agent_id, exc_info=True)
+            return None
+        return _open_chat_run(
+            agent_id=agent_id,
+            session_id=session_id,
+            prompt=prompt,
+            triggered_by_user_id=triggered_by_user_id,
+            turn_id=turn_id,
+        )
+    return None
+
+
+def _open_chat_run(
     *,
     agent_id: str,
     session_id: str,

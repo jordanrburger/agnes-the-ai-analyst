@@ -599,12 +599,16 @@ def questions_list(
     resp = api_get("/api/memory/open-questions", params=params)
     if resp.status_code != 200:
         _fail(resp, "list open knowledge questions")
-    rows = resp.json()["questions"]
+    body = resp.json()
+    rows = body["questions"]
     if as_json:
         _echo_json(rows)
         return
     for row in rows:
         _echo_question(row)
+    total = body.get("total")
+    if total is not None:
+        typer.echo(f"showing {len(rows)} of {total}")
 
 
 @questions_app.command("curated")
@@ -881,6 +885,12 @@ def memory_pipeline(
     outside_groups = body.get("authors_outside_listed_groups", 0)
     if outside_groups:
         typer.echo(f"open proposals from people in no listed group: {outside_groups}")
+    offers = body.get("question_offers")
+    if offers:
+        typer.echo(
+            f"questions offered in chat: {offers['asked']}  answered={offers['answered']}  "
+            f"not_me={offers['not_me']}  unanswered={offers['unanswered']}"
+        )
     embeddings = body["embeddings"]
     typer.echo("embeddings: on" if embeddings["available"] else f"embeddings: {embeddings['fallback']} fallback")
     for kind, count in sorted(body["signals"]["by_kind"].items()):
@@ -898,8 +908,13 @@ def memory_pipeline(
         f"captures waiting for a retry: {captures['pending_conversations']}  "
         f"abandoned: {captures['abandoned_conversations']}"
     )
+    reread = body.get("reread_evidence")
+    if reread:
+        typer.echo(f"evidence after conversation re-reads: kept={reread['kept']}  withdrawn={reread['withdrawn']}")
     unbacked = body["unbacked_evidence"]
     typer.echo(f"open memory proposals with evidence no stored signal backs: {unbacked['count']}")
+    if unbacked.get("kept_by_quote"):
+        typer.echo(f"memory proposals with evidence kept because its quote is still in the conversation: {unbacked['kept_by_quote']}")
     for proposal in unbacked["proposals"]:
         typer.echo(f"  {proposal['id']}  {proposal['status']:<10}  {proposal['subject']}")
     for row in body["judgement"]:
@@ -913,6 +928,12 @@ def memory_pipeline(
             f"rejected={row['rejected']}  open={row['open']}{automatic}"
         )
     typer.echo(f"kai notes: active={body['kai']['active']}  withdrawn={body['kai']['withdrawn']}")
+    asks = body.get("question_asks")
+    if asks is not None:
+        typer.echo(
+            f"question asks, last 7 days: asked={asks.get('asked', 0)}  answered={asks.get('answered', 0)}  "
+            f"not-me={asks.get('not_me', 0)}  dismissed={asks.get('dismissed', 0)}  expired={asks.get('expired', 0)}"
+        )
 
 
 def _succeeded(body: dict, total: int, rate: float | None) -> str:

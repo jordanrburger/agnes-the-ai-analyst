@@ -55,6 +55,15 @@ from src.artifacts.action_dispatch import (
     prepare_guard,
 )
 from src.mcp_tool_shape import passthrough_schema_problem
+from src.mcp_images import (
+    begin_call_image_audit,
+    effective_is_error,
+    end_call_image_audit,
+    image_policy,
+    record_call_images,
+    screen_images,
+    with_image_summary,
+)
 from src.mcp_tooling import cap_passthrough_result, passthrough_tool_result, tool_result_is_error
 from src.repositories import mcp_sources_repo, tool_registry_repo
 from src.repositories.tool_registry import PASSTHROUGH
@@ -195,7 +204,7 @@ def _authorize_call(
     if row is not None and any(row.get(name) != fresh.get(name) for name in _IDENTITY_FIELDS):
         _note_unavailable(caller, caller_agent_id, tool_id, "tool_changed")
         raise PassthroughRefusal(TOOL_CHANGED_MESSAGE)
-    if fresh.get("mutating") and _edge_call_is_active():
+    if fresh.get("mutating") and _edge_call_is_active() and not _edge_full_tools():
         raise EdgeToolNotAllowed(str(fresh.get("exposed_name") or tool_id))
     caller = _active_caller(caller)
     if caller_agent_id is None:
@@ -302,6 +311,7 @@ async def _forward_with_gates(
         row=row,
         headers=headers,
     )
+    images_policy = image_policy()
     try:
         result = await forward_guarded(
             call.dispatch_guard,
@@ -336,6 +346,10 @@ async def _forward_with_gates(
     except Exception as exc:
         logger.warning("mcp tool call to source %s failed: %s", call.source.get("id"), exc_summary(exc), exc_info=True)
         raise PassthroughRefusal(upstream_failure_text(exc, call.source, is_admin=call.caller_is_admin)) from exc
+    images = await screen_images(
+        result, pii_fields=call.pii_fields, is_error=effective_is_error(result), policy=images_policy
+    )
+    record_call_images(images)
     if result.is_error:
         error_body = result.text
         error_scrubbed = result.error_text
@@ -357,7 +371,7 @@ async def _forward_with_gates(
 
         text, data = redact_response(text=result.text, data=result.data, pii_fields=call.pii_fields)
     text, data = cap_passthrough_result(text, data, tool_name=call.original_name)
-    return passthrough_tool_result(text, data)
+    return passthrough_tool_result(with_image_summary(text, images, tool_name=call.original_name), data, images.wire())
 
 
 def passthrough_annotations(mutating: Any) -> ToolAnnotations:
@@ -610,14 +624,14 @@ def _personal_history_hidden_tool_names(caller_may_search_fn: Optional[Callable[
 
 
 def _knowledge_repository_hidden_tool_names(caller_may_read_repository_fn: Optional[Callable[[], bool]]) -> set[str]:
-    from app.api.mcp.foundation_tools import KNOWLEDGE_REPOSITORY_TOOL_NAMES
+    from app.api.mcp.foundation_tools import KNOWLEDGE_REPOSITORY_TOOL_NAMES, OWNER_SHARE_TOOL_NAMES
 
     try:
         if caller_may_read_repository_fn is not None and caller_may_read_repository_fn():
             return set()
     except Exception:
         logger.exception("knowledge repository tools/list filtering failed; hiding the repository tools")
-    return set(KNOWLEDGE_REPOSITORY_TOOL_NAMES)
+    return set(KNOWLEDGE_REPOSITORY_TOOL_NAMES | OWNER_SHARE_TOOL_NAMES)
 
 
 def _shared_knowledge_hidden_tool_names(caller_has_shared_notes_fn: Optional[Callable[[], bool]]) -> set[str]:
@@ -664,6 +678,17 @@ def _person_agent_hidden_tool_names(
     return session_hidden | (PERSON_AGENT_TOOL_NAMES - {"agent_duplicate"})
 
 
+def _person_parity_hidden_tool_names(caller_is_person_fn: Callable[[], bool] | None) -> set[str]:
+    from app.api.mcp.foundation_tools import PERSON_PARITY_TOOL_NAMES
+
+    try:
+        if caller_is_person_fn is not None and caller_is_person_fn():
+            return set()
+    except Exception:
+        logger.exception("person parity tools/list filtering failed; hiding the person-only agent tools")
+    return set(PERSON_PARITY_TOOL_NAMES)
+
+
 def _agent_computer_hidden_tool_names(caller_is_person_fn: Callable[[], bool] | None) -> set[str]:
     from app.api.mcp.foundation_tools import AGENT_COMPUTER_TOOL_NAMES
 
@@ -699,16 +724,26 @@ def _edge_call_is_active() -> bool:
     return current_call_is_edge()
 
 
+def _edge_full_tools() -> bool:
+    from app.auth.mcp_edge_identity import full_tools
+
+    return full_tools()
+
+
 def _read_only_names(tools: list[Any]) -> frozenset[str]:
     return frozenset(
         tool.name for tool in tools if getattr(getattr(tool, "annotations", None), "read_only_hint", None) is True
     )
 
 
-def _edge_allowed(read_only: frozenset[str], hidden: set[str]) -> frozenset[str]:
-    from app.auth.mcp_edge_identity import load
+def _edge_permits(read_only: frozenset[str], hidden: set[str]) -> Callable[[str], bool]:
+    from app.auth.mcp_edge_identity import full_tools, load
 
-    return (frozenset(load().tool_allowlist) & read_only) - _admin_hidden_tool_names(None) - hidden
+    allowlist = frozenset(load().tool_allowlist)
+    if full_tools():
+        return lambda name: name not in hidden and (not allowlist or name in allowlist)
+    allowed = (allowlist & read_only) - _admin_hidden_tool_names(None) - hidden
+    return allowed.__contains__
 
 
 def _edge_audit_params(context: Any) -> dict[str, str]:
@@ -761,6 +796,7 @@ def _foundation_hidden(
     hidden |= _delegation_hidden_tool_names(caller_in_artifact_chat_fn)
     hidden |= _graph_hidden_tool_names(caller_graph_disabled_fn)
     hidden |= _person_agent_hidden_tool_names(caller_has_interactive_session_fn, caller_is_person_fn)
+    hidden |= _person_parity_hidden_tool_names(caller_is_person_fn)
     hidden |= _agent_computer_hidden_tool_names(caller_is_person_fn)
     return hidden
 
@@ -795,7 +831,7 @@ def install_passthrough(
 
     def _passthrough_caller() -> Any:
         caller = _caller()
-        if isinstance(caller, str) and _edge_call_is_active():
+        if isinstance(caller, str) and _edge_call_is_active() and not _edge_full_tools():
             from app.api.mcp_policy import CallerAuthority
 
             user_id = _active_caller(caller)
@@ -845,11 +881,11 @@ def install_passthrough(
         return [tool for tool in tools if tool.name not in hidden] if hidden else tools
 
     def _edge_visible(tools: list[Any], read_only: frozenset[str]) -> list[Any]:
-        allowed = _edge_allowed(read_only, _hidden())
-        return [tool for tool in tools if tool.name in allowed]
+        permits = _edge_permits(read_only, _hidden())
+        return [tool for tool in tools if permits(tool.name)]
 
     def _edge_may_call(name: str, read_only: frozenset[str]) -> bool:
-        return name in _edge_allowed(read_only, _hidden())
+        return _edge_permits(read_only, _hidden())(name)
 
     def _list(all_tools: list[Any]) -> list[Any]:
         if _edge_call_is_active():
@@ -906,7 +942,7 @@ def install_passthrough(
     async def _filter_tools_list_response(ctx: Any, call_next: Callable[[Any], Any]) -> Any:
         result = await call_next(ctx)
         if ctx.method in _INSTRUCTION_METHODS:
-            if _edge_call_is_active():
+            if _edge_call_is_active() and not _edge_full_tools():
                 return result
             return await _add_source_instructions(result)
         if ctx.method != "tools/list":
@@ -1007,6 +1043,7 @@ def install_tool_call_audit(
             return await base_call_tool(name, arguments, context)
         started = time.perf_counter()
         result_marker = "success"
+        image_params, image_token = begin_call_image_audit()
         try:
             result = await base_call_tool(name, arguments, context)
             if tool_result_is_error(result):
@@ -1020,6 +1057,7 @@ def install_tool_call_audit(
             )
             raise
         finally:
+            end_call_image_audit(image_token)
             duration_ms = int((time.perf_counter() - started) * 1000)
             private = name in PRIVATE_HISTORY_TOOL_NAMES
             args_hash = None if private else hash_args(arguments)
@@ -1038,6 +1076,7 @@ def install_tool_call_audit(
                         **({"driven_by": driven_by} if driven_by and driven_by != caller_user_id else {}),
                         **({"client": client} if client else {}),
                         **edge_params,
+                        **image_params,
                     },
                     result=result_marker,
                     duration_ms=duration_ms,

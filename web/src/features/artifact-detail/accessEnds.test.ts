@@ -4,8 +4,11 @@ import {
   dayOfEnd,
   endChange,
   endFromDay,
+  END_REMINDER_HOURS,
   endedText,
+  endsSoon,
   extendsEnd,
+  hasEnded,
   isLocalMidnight,
   lastDayBefore,
 } from './accessEnds'
@@ -96,5 +99,30 @@ describe('a foreign group end', () => {
     const afternoon = '2099-06-01T15:00:00+02:00'
     expect(lastDayBefore(afternoon)).toEqual(new Date(2099, 4, 31))
     expect(Date.parse(endFromDay(lastDayBefore(afternoon)!))).toBeLessThan(Date.parse(afternoon))
+  })
+})
+
+describe('access end reminder window', () => {
+  const now = Date.parse('2026-11-13T12:00:00Z')
+  const hours = (n: number) => new Date(now + n * 3_600_000).toISOString()
+
+  it('matches the server default of three days', () => {
+    expect(END_REMINDER_HOURS).toBe(72)
+  })
+
+  it('is soon only inside the window before the end', () => {
+    expect(endsSoon(hours(1), now)).toBe(true)
+    expect(endsSoon(hours(72), now)).toBe(true)
+    expect(endsSoon(hours(73), now)).toBe(false)
+    expect(endsSoon(hours(-1), now)).toBe(false)
+    expect(endsSoon(null, now)).toBe(false)
+    expect(endsSoon('not a date', now)).toBe(false)
+  })
+
+  it('has ended once the instant passes', () => {
+    expect(hasEnded(hours(0), now)).toBe(true)
+    expect(hasEnded(hours(-5), now)).toBe(true)
+    expect(hasEnded(hours(5), now)).toBe(false)
+    expect(hasEnded(undefined, now)).toBe(false)
   })
 })

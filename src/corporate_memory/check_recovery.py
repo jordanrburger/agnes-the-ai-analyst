@@ -17,7 +17,8 @@ NEEDS_CHECKS = "checks_never_ran"
 NEEDS_REVISION = "revise_statement"
 NEEDS_RECHECK = "recheck_failed"
 NEEDS_TRIES = "checks_out_of_tries"
-NEEDS_PERSON_REASONS = (NEEDS_BUDGET, NEEDS_CHECKS, NEEDS_REVISION, NEEDS_RECHECK, NEEDS_TRIES)
+NEEDS_GROUP = "group_unavailable"
+NEEDS_PERSON_REASONS = (NEEDS_BUDGET, NEEDS_CHECKS, NEEDS_REVISION, NEEDS_RECHECK, NEEDS_TRIES, NEEDS_GROUP)
 NO_CHECKS_REASON = "no_checks"
 _TOLERANCE = 1e-9
 FAILING_CHECK_KEY = "failing_check"
@@ -78,7 +79,7 @@ def same_as_item(action: str | None, target_id: str | None, statement: str | Non
     return item is not None and normalise_statement(item.get("statement") or "") == normalise_statement(statement)
 
 
-def _flag(proposal_id: str, reason: str) -> bool:
+def flag_for_person(proposal_id: str, reason: str) -> bool:
     from src.repositories import improvement_proposals_repo
     from src.repositories.improvement_proposals_pg import NEEDS_PERSON_KEY
 
@@ -99,9 +100,9 @@ def _requeue_budget_waiting(remaining: float, each: float, stats: dict) -> float
         waiting_reason=BUDGET_REASON, reader=MemoryReader.organisation(), target_kinds=kinds
     )
     plan = plan_budget_requeue(rows, remaining=remaining, each=each, max_counted=MAX_EVALUATIONS_WAITING_ON_BUDGET)
-    stats["budget_gave_up"] = sum(1 for proposal_id in plan.give_up if _flag(proposal_id, NEEDS_BUDGET)) + sum(
-        1 for proposal_id in plan.out_of_tries if _flag(proposal_id, NEEDS_TRIES)
-    )
+    stats["budget_gave_up"] = sum(
+        1 for proposal_id in plan.give_up if flag_for_person(proposal_id, NEEDS_BUDGET)
+    ) + sum(1 for proposal_id in plan.out_of_tries if flag_for_person(proposal_id, NEEDS_TRIES))
     requeued = [
         proposal_id
         for proposal_id in plan.requeue
@@ -144,9 +145,9 @@ def _recover_unchecked(idle_before: datetime, now: datetime, remaining: float, e
         payload = row.get("payload") or {}
         if same_as_item(row.get("action"), row.get("target_id"), payload.get("statement")):
             reason = NEEDS_RECHECK if row.get("created_by") == RECHECK_ACTOR else NEEDS_REVISION
-            stats["unchecked_flagged"] += _flag(row["id"], reason)
+            stats["unchecked_flagged"] += flag_for_person(row["id"], reason)
         elif payload.get(CHECKS_REQUEUED_KEY):
-            stats["unchecked_flagged"] += _flag(row["id"], NEEDS_CHECKS)
+            stats["unchecked_flagged"] += flag_for_person(row["id"], NEEDS_CHECKS)
         elif remaining + _TOLERANCE >= each > 0 and _requeue_unchecked(proposals, row["id"], now, kinds):
             stats["unchecked_requeued"] += 1
             remaining -= each

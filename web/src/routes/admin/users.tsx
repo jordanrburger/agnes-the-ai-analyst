@@ -43,6 +43,7 @@ import {
   DeactivateAccountDialog,
   MintTokenDialog,
   useBoundApps,
+  useSiteRegistrarChoice,
 } from '../../features/admin-service-account/dialogs'
 import type { MintRequest } from '../../features/admin-service-account/types'
 import { ALL_GROUPS, AddButton, GroupFilter } from '../../features/admin-users/controls'
@@ -83,6 +84,7 @@ function AdminUsersRoute() {
   const accountsClient = useMemo(() => serviceAccountApi(api), [api])
   const handover = useMemo(() => handoverApi(api), [api])
   const accountsV2 = bootstrap.flags?.guards.service_accounts_v2 === true
+  const siteRegistrationOn = bootstrap.switches?.sharepoint_site_registration === true
   const jobsEnabled = bootstrap.flags?.guards.data_app_jobs === true
   const queryClient = useQueryClient()
 
@@ -110,6 +112,11 @@ function AdminUsersRoute() {
   const [creatingAccount, setCreatingAccount] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
   const [mintAccount, setMintAccount] = useState<ServiceAccount | null>(null)
+  const siteRegistration = useSiteRegistrarChoice(
+    accountsClient.siteRegistrarConnections,
+    mintAccount?.id ?? null,
+    siteRegistrationOn,
+  )
   const [mintError, setMintError] = useState<string | null>(null)
   const [minted, setMinted] = useState<{
     token: CreatedToken
@@ -361,7 +368,7 @@ function AdminUsersRoute() {
 
   const audienceFor = (id: string) =>
     audienceQueries[(accounts.data ?? []).findIndex((a) => a.id === id)]?.data
-  const groupNames = new Map((groups.data ?? []).map((g) => [g.id, g.name]))
+  const groupNames = new Map((groups.data ?? []).map((g) => [g.id, g.display_name || g.name]))
   const audiences: Record<string, string[]> = {}
   ;(accounts.data ?? []).forEach((account, index) => {
     const ids = audienceQueries[index]?.data?.group_ids ?? []
@@ -633,6 +640,7 @@ function AdminUsersRoute() {
         error={createError}
         accountsV2={accountsV2}
         jobsEnabled={jobsEnabled}
+        policyWritesEnabled={bootstrap.switches?.synced_row_rules === true}
         groups={groups}
         onCancel={() => setCreatingAccount(false)}
         onSubmit={(body) => createAccount.mutate(body)}
@@ -643,6 +651,7 @@ function AdminUsersRoute() {
         error={mintError}
         minted={minted ? { token: minted.token, kind: minted.kind } : null}
         accountsV2={accountsV2}
+        siteRegistration={siteRegistration}
         onCancel={closeMint}
         onSubmit={(request) => mintAccount && mint.mutate({ account: mintAccount, request })}
       />

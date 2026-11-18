@@ -645,7 +645,7 @@ page is not shown and `agnes artifact follow` answers that it is not available
 to you. Your follows, rules and the agent itself are kept, and it carries on
 when you are included again. It appears on
 [Agents](/agents) once you follow an artifact, belongs to you alone and cannot be
-shared. It reads the changes on the artifacts you follow, in the background,
+shared or deleted; to stop it, pause it in **Agent settings**. It reads the changes on the artifacts you follow, in the background,
 using only what you can read, and sends you a message in {{ brand }} when
 something matters to you. Most changes need no message. It never edits an
 artifact and never changes its own instructions because a comment or a
@@ -697,7 +697,8 @@ When your agent writes to you in a conversation, the digest is posted there in
 full, with links to the artifacts; otherwise you get one notification. You can
 also read it at [Your artifact agent](/me/personal-agent), which also shows
 the agent's state, this month's spend, your rules, its latest wakes and your
-settings. A digest posted in your conversation is checked against what you can
+settings. The agent builder's **Schedules** section for this agent also names your
+digest time and links to these settings. A digest posted in your conversation is checked against what you can
 read at the moment it is posted, and stays in the conversation afterwards. The
 digest on [Your artifact agent](/me/personal-agent) is checked every time you
 open it: something you lost access to is only counted as no longer
@@ -1175,7 +1176,10 @@ During a live conversation an agent can pass one sub-request to another agent
 you are allowed to run. Delegation goes one hop only: the agent that receives
 the request cannot hand it on again, and this limit holds across server
 restarts. Conversations started through the agent API before this release
-cannot delegate; start a new conversation to delegate.
+cannot delegate; start a new conversation to delegate. With the Copilot engine
+enabled, delegation works the same way and asks for your approval the same way.
+In a team channel the agent cannot delegate on either engine, because there it
+can only read the channel's data.
 
 ## Tips
 

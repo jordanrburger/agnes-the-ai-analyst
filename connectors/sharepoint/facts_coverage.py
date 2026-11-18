@@ -21,10 +21,11 @@ IDENTITY_ATTRS = frozenset({"id", "name", "title", "label"})
 _SEPARATOR_CELL = re.compile(r":?-{2,}:?")
 _SENTENCE_END = re.compile(r"[.!?](?=\s+[A-Z\"'(\[])")
 _ABBREVIATION = re.compile(r"(?:^|\s)(?:[A-Z]|Inc|Ltd|Co|Corp|Mr|Mrs|Ms|Dr|No|St|vs|approx|e\.g|i\.e)$")
-_PERSON = re.compile(r"(?<![\w.])(?:[A-Z]\.\s?[A-Z][a-z]+|[A-Z][a-z]+, [A-Z][a-z]+|[A-Z][a-z]+ [A-Z]\.)(?![\w])")
+_PERSON = re.compile(r"(?<![\w.])(?:[A-Z]\.\s?[A-Z][a-z]+|[A-Z][a-z]+ [A-Z]\.)(?![\w])")
+_PERSON_INVERTED = re.compile(r"(?<![\w.])([A-Z][a-z]+), ([A-Z][a-z]+)(?![\w])")
 _ID = re.compile(r"(?<![\w-])[A-Z]{1,6}(?:-[A-Z0-9]+)*-\d{2,}[A-Z0-9-]*(?![\w-])")
 _AMOUNT = re.compile(
-    r"(?:(?:USD|EUR|GBP|CHF)\s?|[$€£])\d[\d,]*(?:\.\d+)?\s?(?:k|K|m|M|bn|million|thousand)?(?![\w])"
+    r"(?:(?:USD|EUR|GBP|CHF)\s?|(?<![A-Za-z$!])[$€£])\d[\d,]*(?:\.\d+)?\s?(?:k|K|m|M|bn|million|thousand)?(?![\w])"
     r"|\d[\d,]*(?:\.\d+)?\s?(?:USD|EUR|GBP|CHF)(?![\w])"
     r"|\d+(?:\.\d+)?\s?%"
     r"|\d+(?:\.\d+)?\s?out of\s?\d+"
@@ -38,6 +39,9 @@ _DATE = re.compile(
 _NUMBER = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*(thousand|million|k|m)?(?![\w])")
 _SCALE = {"k": 1_000.0, "thousand": 1_000.0, "m": 1_000_000.0, "million": 1_000_000.0}
 _NON_ALNUM = re.compile(r"[^a-z0-9]+")
+_EMPTY_CELL = re.compile(r"(?i)(?:nan|none|null|n/?a|nat|-+|\\?\*)?")
+EXPORT_MIN_ROWS = 20
+EXPORT_DATA_SHARE = 0.5
 _EXTRA_TRANSLITERATION = str.maketrans({"ř": "r", "Ř": "R", "ě": "e", "Ě": "E", "ů": "u", "Ů": "U"})
 
 
@@ -57,6 +61,7 @@ class _Claim:
     numbers: tuple[float, ...]
     quotes: tuple[str, ...]
     is_fact: bool
+    names: frozenset[str] = frozenset()
     spans: list[tuple[int, int]] = field(default_factory=list)
 
 
@@ -150,7 +155,17 @@ def _claim(kind: str, raw: Mapping[str, Any]) -> _Claim:
     words = " ".join([*(_slug(i).replace("-", " ") for i in ids if i), *(normalise_text(str(v)) for v in values)])
     quotes = tuple(str(e.get("quote") or "") for e in raw.get("evidence") or [] if isinstance(e, Mapping))
     is_fact = kind == "edge" or any(a not in IDENTITY_ATTRS for a in attrs if attrs[a] not in (None, "", [], {}))
-    return _Claim(frozenset(s for s in slugs if s and s != "x"), words, _numbers(values), quotes, is_fact)
+    names: set[str] = set()
+    if kind == "node":
+        names = {_slug(raw.get("id"))} | {slugify(str(attrs[a])) for a in IDENTITY_ATTRS if attrs.get(a)}
+    return _Claim(
+        frozenset(s for s in slugs if s and s != "x"),
+        words,
+        _numbers(values),
+        quotes,
+        is_fact,
+        frozenset(n for n in names if n and n != "x"),
+    )
 
 
 def _quote_spans(text: str, quote: str) -> list[tuple[int, int]]:
@@ -198,17 +213,60 @@ def _covered(
     return bool(norm) and norm in kept_text
 
 
-def _tokens(body: str) -> list[tuple[str, str, int, int]]:
+def _tokens(body: str, name_words: frozenset[str] = frozenset()) -> list[tuple[str, str, int, int]]:
     tokens = [("id", m.group(0), m.start(), m.end()) for m in _ID.finditer(body)]
     tokens += [("amount", m.group(0), m.start(), m.end()) for m in _AMOUNT.finditer(body)]
     dates = [(m.start(), m.end()) for m in _DATE.finditer(body)]
     taken = [(s, e) for _, _, s, e in tokens] + dates
+    people = [m for m in _PERSON.finditer(body)]
+    people += [m for m in _PERSON_INVERTED.finditer(body) if {slugify(m.group(1)), slugify(m.group(2))} & name_words]
     tokens += [
         ("person", m.group(0), m.start(), m.end())
-        for m in _PERSON.finditer(body)
+        for m in sorted(people, key=lambda m: m.start())
         if not any(_overlaps((m.start(), m.end()), t) for t in taken)
     ]
     return tokens
+
+
+def _empty_row(row: Unit) -> bool:
+    return all(_EMPTY_CELL.fullmatch(cell.strip()) for cell in row.cells)
+
+
+def _numeric(cell: str) -> bool:
+    stripped = cell.strip().replace(",", "").replace("$", "").replace("%", "")
+    return bool(stripped) and bool(re.fullmatch(r"[-+(]?\d[\d.]*\)?", stripped))
+
+
+def export_tables(units: Sequence[Unit]) -> frozenset[int]:
+    rows_of: dict[int, list[Unit]] = defaultdict(list)
+    for unit in units:
+        if unit.kind == "row":
+            rows_of[unit.table or 0].append(unit)
+    out = set()
+    for table, rows in rows_of.items():
+        cells = [cell for row in rows for cell in row.cells]
+        data = sum(1 for cell in cells if _EMPTY_CELL.fullmatch(cell.strip()) or _numeric(cell))
+        if len(rows) >= EXPORT_MIN_ROWS and cells and data >= EXPORT_DATA_SHARE * len(cells):
+            out.add(table)
+    return frozenset(out)
+
+
+def _names_cell(cell: str, names: frozenset[str]) -> bool:
+    slug = slugify(cell)
+    if slug == "x" or len(slug) < 3:
+        return False
+    return slug in names or any(len(n) >= 6 and (slug.startswith(n + "-") or n.startswith(slug + "-")) for n in names)
+
+
+def _named_row(row: Unit, names: frozenset[str], claims: Sequence[_Claim]) -> bool:
+    words = [cell for cell in row.cells if not _EMPTY_CELL.fullmatch(cell.strip()) and not _numeric(cell)]
+    named = [cell for cell in words if _names_cell(cell, names)]
+    if len(named) != 1 or any(len(cell.strip()) > 3 for cell in words if cell not in named):
+        return False
+    matched = frozenset(n for n in names if _names_cell(named[0], frozenset({n})))
+    owned = [n for c in claims if c.slugs & matched or c.names & matched for n in c.numbers]
+    values = [n for cell in row.cells for n in numbers_in(normalise_text(cell)) if n >= 100 or n != int(n)]
+    return all(any(abs(v - n) < 1e-6 for n in owned) for v in values)
 
 
 def _part_of_rows(parts: Sequence[Sequence[str]], rows: Sequence[tuple[str, bool]]) -> list[dict[str, int]]:
@@ -254,6 +312,10 @@ def coverage_manifest(
     value_text = normalise_text(" ".join(c.words for c in claims))
     slugs = frozenset(s for c in claims for s in c.slugs)
     numbers = tuple(n for c in claims for n in c.numbers)
+    names = frozenset(n for c in claims for n in c.names)
+    name_words = frozenset(w for n in names for w in n.split("-") if len(w) >= 3)
+    exports = export_tables(units)
+    rows_skipped = 0
     flags: list[dict[str, Any]] = []
 
     def flag(kind: str, index: int, start: int, end: int) -> None:
@@ -283,15 +345,19 @@ def coverage_manifest(
         stats["rows"] += 1
         quoting = unit_claims.get(index, [])
         stats["rows_quoted"] += int(bool(quoting))
-        tied = any(c.is_fact and _ties(unit, c) for c in quoting)
+        tied = any(c.is_fact and _ties(unit, c) for c in quoting) or _named_row(unit, names, claims)
         stats["rows_tied"] += int(tied)
         row_lines.append((text[unit.start : unit.end].strip(), tied))
-        if not tied:
-            flag("table_row", index, unit.start, unit.end)
+        if tied:
+            continue
+        if unit.table in exports or _empty_row(unit):
+            rows_skipped += 1
+            continue
+        flag("table_row", index, unit.start, unit.end)
     for index, unit in enumerate(units):
         if unit.kind not in ("sentence", "row", "heading"):
             continue
-        for kind, token, s, e in _tokens(text[unit.start : unit.end]):
+        for kind, token, s, e in _tokens(text[unit.start : unit.end], name_words):
             if not _covered(token, kind, kept_text, value_text, slugs, numbers):
                 flag(kind, index, unit.start + s, unit.start + e)
     flagged = {(f["unit_start"], f["unit_end"]) for f in flags}
@@ -309,6 +375,9 @@ def coverage_manifest(
         "rows_quoted": sum(t["rows_quoted"] for t in tables.values()),
         "rows_tied": rows_tied,
         "rows_untied": rows - rows_tied,
+        "rows_skipped": rows_skipped,
+        "tabular_export": bool(exports),
+        "export_tables": len(exports),
         "flag_counts": {kind: n for kind, n in sorted(Counter(str(f["kind"]) for f in flags).items())},
         "flagged_units": len(flagged),
         "flagged_chars": sum(int(end) - int(start) for start, end in flagged),

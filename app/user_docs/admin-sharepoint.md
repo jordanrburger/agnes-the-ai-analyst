@@ -95,8 +95,12 @@ answers worse, and the crawl takes longer.
   default model. A document that cannot be anonymized is left out, never stored
   as it was. It is masking, not access control.
 - **What is skipped.** The crawl skips video, audio, program files, fonts,
-  Visio, SVG, Power BI and similar files, and files over 50 MB
-  (`extraction.crawler.max_file_mb`, set by the server operator).
+  Visio, SVG, Power BI and similar files, and files over 50 MB. Change the
+  size in [Instance settings](/admin/server-config) → **Largest file to
+  index** (`extraction.crawler.max_file_mb`, 0 means no limit).
+- **Slow files.** One file may take 5 minutes plus 20 seconds per MB to
+  convert, up to 30 minutes, and then counts as failed. Change the base in
+  **Per-file conversion time** (`extraction.crawler.item_timeout_s`).
 - **Scans.** A scanned PDF has no text unless scan OCR is on
   (`extraction.scan_ocr.enabled`, off by default because it sends each page
   to the AI model).
@@ -213,9 +217,8 @@ them, while the browser pages still show an admin everything.
   waiting. `--clear-extract-since` brings them back. A trial on named
   documents still reads them.
 - **Daily spend cap** in Instance settings stops extraction for the rest of the
-  UTC day once it has spent the amount you set, across every connection. Turn
-  it on and set an amount: on with no amount caps nothing, and the source says
-  so.
+  UTC day once it has spent the amount you set, across every connection. It is
+  on by default at 50 US dollars a day; set another amount, or 0 for no cap.
 - **Read long tables in parts** in Instance settings (off by default) reads a
   long table, such as a price list, one table part (a run of rows) at a time. Read in one go,
   a table of a few hundred rows is cut off halfway and the rest of its rows
@@ -293,6 +296,37 @@ them, while the browser pages still show an admin everything.
   sharepoint completeness <connection-id>`, lists these as **uncovered
   folders**. Add the ones you want with **Add folders**. A scope on
   the parent folder covers every new subfolder instead.
+
+## Letting the client's IT register sites
+
+When your tenant grants the app one site at a time (Sites.Selected), {{ brand }}
+cannot find the granted sites itself. Your IT's onboarding script can tell
+{{ brand }} about each site it grants or revokes, with a token that can do
+nothing else. This needs `features.sharepoint_site_registration` on.
+
+1. Create a service account for the script, then name it on the connection
+   with the groups that should read each new site:
+   `agnes admin sharepoint site registration <connection-id> --service-account <id> --group <group-id>`.
+2. Mint its token on **Admin → Users**: open the service account, choose
+   **Mint token**, pick the kind **SharePoint site registration** and the
+   connection. The token can only add, remove and list that connection's
+   sites. Copy it and give it to your IT; it is shown once.
+3. The script calls `POST /api/sharepoint/connections/<connection-id>/sites`
+   with the site's URL after it grants the site, and `DELETE` with the same
+   URL after it revokes it. You can do the same with
+   `agnes admin sharepoint site add|remove|list`.
+
+A site the app is not granted is refused, so the token cannot widen access.
+Each new site gets its own collection, named after the site and shared with
+the groups you named, and the next scheduled crawl reads it. Until you name at
+least one group, registering a site is refused, so no site is ever visible to
+admins only.
+
+Removing a site deletes its documents, their text, the facts drawn from them
+and its collection from {{ brand }}; this cannot be undone. The same happens
+when a crawl finds a registered site refused and SharePoint confirms, on a
+second lookup, that the grant is gone. A slow or failing SharePoint never
+causes it.
 
 ## Removing a connection
 
@@ -508,6 +542,17 @@ at a time, and nothing is walked until you start it. A walk works in short
 steps of under a minute and keeps its progress, so other background jobs
 run between the steps, and a walk interrupted by a restart continues where
 it stopped.
+
+**First load of a scope.** On a connection in document mode, a scope on a library that has never been walked
+has no documents yet: the content delta only reads changes, and a crawl of the whole connection would stall the
+libraries that are already in sync.
+With `features.sharepoint_scope_load` on (off by default, in the admin server config),
+`agnes admin sharepoint scope load <connection-id> <scope-id>` loads it without a crawl: it walks only that scope's
+library, then the content delta lists the library once and ingests what the connection's scopes on it cover. The
+listing keeps its place, so an interrupted load continues where it stopped, and the other libraries keep syncing
+meanwhile. Run it again to see the job that is already queued. It applies to folder and library scopes (not to a
+scope on a whole site), and `drive_already_managed` means the library was already walked, so nothing starts. Files of a
+scope added later on an already walked library are brought in with `agnes collections reindex-folder`.
 
 **Membership snapshots.** After the first walk, {{ brand }} keeps a
 **Membership Snapshot** of every person who has signed in with their
@@ -737,6 +782,7 @@ agnes admin sharepoint completeness <connection-id>          # documents in Shar
 agnes admin sharepoint breakdown <connection-id>             # what is missing, by file type and reason
 agnes admin sharepoint access consent-check <connection-id>  # the Microsoft permissions the Document read model needs
 agnes admin sharepoint access walk <connection-id>           # start a permission walk
+agnes admin sharepoint scope load <connection-id> <scope-id> # first load of a scope on a library never walked
 agnes admin sharepoint access status <connection-id>         # permission state and readiness per library
 agnes collections reindex-folder <collection> <folder or link> --wait   # bring one folder up to date
 ```

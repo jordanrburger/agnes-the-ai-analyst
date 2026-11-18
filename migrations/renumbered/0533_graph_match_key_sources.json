@@ -1,0 +1,29 @@
+{
+  "apply": [
+    "0532_drop_required_identity",
+    "0533_workflow_job_grants",
+    "0534_google_chat",
+    "0535_artifact_recent_opens",
+    "0536_extraction_coverage",
+    "0537_workflow_job_links",
+    "0538_claims_document_status",
+    "0539_computers",
+    "0540_computer_hand",
+    "0541_computer_logins",
+    "0542_computer_teach",
+    "0543_ops_turn_outcome_usage",
+    "0544_semantic_dataset_links",
+    "0545_jobs_finished_idx",
+    "0546_support_pull_state",
+    "0547_mcp_source_everyone_scope",
+    "0548_artifact_comment_asset_refs",
+    "0549_artifact_content_kind",
+    "0550_sheet_drafts",
+    "0551_artifact_guests",
+    "0552_artifact_guest_observed",
+    "0553_artifact_guest_reads",
+    "0554_artifact_guest_invites",
+    "0555_debug_ro_role"
+  ],
+  "stamp": "0557_graph_match_key_sources"
+}

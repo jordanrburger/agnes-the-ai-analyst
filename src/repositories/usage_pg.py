@@ -1175,6 +1175,12 @@ class UsagePgRepository:
                 signed_off = f"EXISTS ({ann} AND a.review_state = 'reviewed')"
                 asked_for = f"EXISTS ({ann} AND a.review_state = 'needs_review')"
                 where.append(f"({asked_for} OR ({flagged} AND NOT {signed_off}))")
+        if filters.get("identity_id"):
+            where.append(
+                "EXISTS (SELECT 1 FROM client_sessions c WHERE c.legacy_key = usage_session_summary.session_file "
+                "AND c.identity_id = :identity_id)"
+            )
+            params["identity_id"] = filters["identity_id"]
         source = filters.get("source")
         if source == "chat":
             where.append(f"({_CHAT_FILE_PREDICATE})")
@@ -2128,6 +2134,25 @@ class UsagePgRepository:
     def replace_session_events(self, session_file: str, rows: list[dict], *, processor_version: int) -> int:
         with self._engine.begin() as conn:
             return self.replace_events_in(conn, session_file, rows, processor_version=processor_version)
+
+    def reattribute_in(self, conn: sa.Connection, session_file: str, lookup: Any) -> int:
+        rows = conn.execute(
+            sa.text(
+                "SELECT id, skill_name, subagent_type, command_name, source, ref_id FROM usage_events "
+                "WHERE session_file = :sf AND (skill_name IS NOT NULL OR subagent_type IS NOT NULL "
+                "OR command_name IS NOT NULL OR source <> 'builtin')"
+            ),
+            {"sf": session_file},
+        ).all()
+        changed = []
+        for row in rows:
+            source, parent, _name, _type = lookup.resolve_names(row.skill_name, row.subagent_type, row.command_name)
+            ref_id = parent or None
+            if (source, ref_id) != (row.source, row.ref_id):
+                changed.append({"id": row.id, "source": source, "ref_id": ref_id})
+        if changed:
+            conn.execute(sa.text("UPDATE usage_events SET source = :source, ref_id = :ref_id WHERE id = :id"), changed)
+        return len(changed)
 
     def replace_events_in(
         self,

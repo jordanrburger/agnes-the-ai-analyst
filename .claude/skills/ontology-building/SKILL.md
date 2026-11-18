@@ -125,6 +125,58 @@ Do not model a relationship that a foreign key on the entity already
 expresses, unless the relationship itself carries evidence or attributes —
 which, in a fact graph, it usually does.
 
+## Marking the attributes that identify an entity
+
+The same company, product or person reaches the graph under several names.
+With `features.graph_write_time_resolution` on, a new name joins its existing
+Node when the names match once case, punctuation, legal forms ("Ltd",
+"GmbH", "Incorporated") and a trailing type word ("Lindenhurst Orchard
+Store") are dropped. "Group", "Holding" and "Holdings" are kept, because a
+holding company and its operating company are different entities. Beyond that, the resolver uses only attributes the
+ontology marks with `identity`:
+
+```yaml
+product:
+  attrs:
+    sku: {type: string, identity: true}
+supplier:
+  attrs:
+    former_name: {type: string, identity: alias}
+person:
+  attrs:
+    name: {type: string, identity: person_name}
+```
+
+- `identity: true` — an identifier unique to one entity of the type: a SKU,
+  a project code, an incident number. Two Nodes that share it are one entity,
+  and a Node whose own id is that value ("OMTP-6952106") joins the named
+  one when the type marks only one identifier. A value matches only the same
+  attribute, and two Nodes whose names match but whose identifiers differ
+  become a review item. Never mark an attribute that points at another entity, such as
+  `customer_id`, `parent_id` or `manager_id`: every Node sharing a customer
+  would weld into one.
+- `identity: alias` — another name of the same entity that a document
+  states, such as a former name after a rename.
+- `identity: person_name` — a person's name, so "Nakamura, Quinn" matches
+  "Quinn Nakamura" (middle names must match too), and "Q. Nakamura" joins only
+  while exactly one person has that initial and surname. A second match turns the join into a review item.
+
+Mark nothing you are unsure of. A wrong `identity` welds different entities;
+a missing one only leaves a duplicate for review. `scripts/facts_resolution_plan.py`
+suggests Identifying Attributes on an existing graph, each with its role and the
+Nodes it would join: an identifier counts a value repeated only across name
+clusters, so a SKU-only Node beside the named one is evidence rather than a
+repeat; an alias is proposed when the values join more Nodes through their names
+than as exact values; a person name when the names look like people's and the
+person rules join more Nodes than the names alone. A type's suggestions are
+listed in the order they build on each other, each counted on top of the ones
+before it, and each shows example pairs and its conflicts: pairs of Nodes it
+matches that hold different values of an identifier, which the plan and the
+resolver keep apart instead of joining. Joining many Nodes does not
+make a suggestion right; a shared category code joins many too. Check a
+suggestion's examples with `--identity` before you mark it, and every join stays within the collections whose evidence
+the Node already holds.
+
 ## Evidence is not optional
 
 Every fact carries the document it came from and the **verbatim** sentence

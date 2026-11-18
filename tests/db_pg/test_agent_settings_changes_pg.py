@@ -114,7 +114,13 @@ def test_critical_change_waits_for_the_owner_even_in_their_turn(settings_world):
     proposed = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"action_policy": {"tool-send": {}}}})
     assert proposed.status_code == 201, proposed.text
     assert proposed.json()["status"] == "pending" and proposed.json()["critical"] is True
-    declined = world.client.post(f"{PATH}/{proposed.json()['id']}/decline", headers=_auth(world.owner))
+    from src.repositories import agent_action_policy_repo
+
+    agent_action_policy_repo().replace(world.agent_id, {"tool-send": {}}, "owner1")
+    cleared = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"action_policy": {"tool-send": None}}})
+    assert cleared.status_code == 201, cleared.text
+    assert cleared.json()["status"] == "pending" and cleared.json()["critical"] is True
+    declined = world.client.post(f"{PATH}/{cleared.json()['id']}/decline", headers=_auth(world.owner))
     assert declined.status_code == 200 and declined.json()["status"] == "declined"
 
 
@@ -306,6 +312,67 @@ def test_allowed_actions_come_from_the_tools_the_agent_reaches_and_wait_for_the_
     body = asked.json()
     assert body["status"] == "pending" and body["changes"][0]["added"] == ["list_deals"]
     assert not agent_action_policy_repo().policy_for_agent(world.agent_id)
+
+
+def _person_token(world, surface: str) -> dict:
+    made = world.client.post(
+        "/auth/tokens",
+        headers=_auth(world.owner),
+        json={"name": f"cli-{surface}", "expires_in_days": 5, "surface": surface},
+    )
+    assert made.status_code in (200, 201), made.text
+    return _auth(made.json()["token"])
+
+
+def test_the_owner_reviews_proposals_from_a_terminal_but_only_a_full_token_confirms(settings_world):
+    from app.api.broker import _mint_identity_jwt
+    from tests.helpers.auth import mint_mcp_oauth_token
+
+    world = settings_world
+    world.flags["agent_surface_parity"] = True
+    run = _scheduled(world)
+    first = _chat(world, run, "post", PATH, json={"patch": {"instructions": "Chase late invoices."}}).json()
+    second = _chat(world, _scheduled(world), "post", PATH, json={"patch": {"tone": "formal"}}).json()
+    connector = _auth(mint_mcp_oauth_token("owner1", OWNER))
+    stack, full = _person_token(world, "stack"), _person_token(world, "all")
+
+    listed = world.client.get(PATH, headers=connector, params={"status": "pending"})
+    assert listed.status_code == 200, listed.text
+    assert {c["id"] for c in listed.json()["data"]} == {first["id"], second["id"]}
+    page = world.client.get(PATH, headers=connector, params={"status": "pending", "limit": 1}).json()
+    assert page["has_more"] is True and len(page["data"]) == 1
+    rest = world.client.get(PATH, headers=connector, params={"status": "pending", "cursor": page["next_cursor"]}).json()
+    assert {page["data"][0]["id"], *(c["id"] for c in rest["data"])} == {first["id"], second["id"]}
+    assert rest["has_more"] is False and rest["next_cursor"] is None
+    assert world.client.get(PATH, headers=_auth(_mint_identity_jwt(run.id))).status_code == 403
+    for weak in (connector, stack):
+        assert world.client.post(f"{PATH}/{first['id']}/confirm", headers=weak).status_code == 403
+    assert world.client.post(f"{PATH}/{second['id']}/decline", headers=stack).json()["status"] == "declined"
+    assert world.client.post(f"{PATH}/{first['id']}/confirm", headers=full).json()["status"] == "applied"
+    assert _agent(world)["system_prompt"] == "Chase late invoices."
+    from src.repositories import agents_repo
+
+    agents_repo().update(world.agent_id, token_budget_monthly=500_000)
+    raised = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"token_budget_monthly": 900_000}})
+    assert raised.status_code == 201, raised.text
+    raised = raised.json()
+    assert raised["status"] == "pending" and raised["critical"] is True, raised
+    refused = world.client.post(f"{PATH}/{raised['id']}/confirm", headers=full)
+    assert refused.status_code == 403 and refused.json()["detail"]["code"] == "interactive_session_required"
+    assert world.client.post(f"{PATH}/{raised['id']}/confirm", headers=_auth(world.owner)).status_code == 200
+    lowered = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"token_budget_monthly": 100_000}}).json()
+    assert lowered["status"] == "applied"
+    widening_undo = world.client.post(f"{PATH}/{lowered['id']}/undo", headers=full)
+    assert widening_undo.status_code == 403, widening_undo.text
+    assert world.client.post(f"{PATH}/{first['id']}/undo", headers=full).json()["status"] == "undone"
+
+
+def test_without_the_parity_switch_a_personal_token_cannot_confirm(settings_world):
+    world = settings_world
+    proposed = _chat(world, _scheduled(world), "post", PATH, json={"patch": {"tone": "formal"}}).json()
+
+    assert world.client.post(f"{PATH}/{proposed['id']}/confirm", headers=_person_token(world, "all")).status_code == 403
+    assert world.client.get(PATH, headers=_auth(world.owner)).status_code == 404
 
 
 def test_a_shared_agents_turn_only_proposes_a_change_to_the_persons_own_agent(settings_world):

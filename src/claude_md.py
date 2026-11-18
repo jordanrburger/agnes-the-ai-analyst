@@ -31,6 +31,7 @@ See also: surfaced as the "Agent Workspace Prompt" admin editor at
 from __future__ import annotations
 
 import logging
+import posixpath
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -327,9 +328,9 @@ def _graph_enabled() -> bool:
     tools; the tools themselves (`graph_repo()`) enforce per-caller
     visibility on every call regardless of what this file says.
     """
-    from app.instance_config import feature_enabled_with_legacy
+    from app.instance_config import graph_guidance_enabled
 
-    return feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False)
+    return graph_guidance_enabled()
 
 
 def _marketplaces_for_user(conn: duckdb.DuckDBPyConnection | None, user: Any) -> list[dict[str, Any]]:
@@ -683,6 +684,28 @@ def _with_period_bound_rule(rendered: str) -> str:
     return rendered.rstrip("\n") + "\n" + PERIOD_BOUND_RULE
 
 
+PERSONAL_INSTRUCTIONS_IMPORT = "@.claude/CLAUDE.local.md"
+
+PERSONAL_INSTRUCTIONS_RULE = f"""
+---
+
+## Personal instructions
+
+Your own instructions for this workspace, from `.claude/CLAUDE.local.md` when that file exists:
+
+{PERSONAL_INSTRUCTIONS_IMPORT}
+"""
+
+
+def _with_personal_instructions(rendered: str) -> str:
+    from src.memory_imports import import_targets, strip_comments
+
+    wanted = posixpath.normpath(PERSONAL_INSTRUCTIONS_IMPORT[1:])
+    if any(posixpath.normpath(target) == wanted for target in import_targets(strip_comments(rendered))):
+        return rendered
+    return rendered.rstrip("\n") + "\n" + PERSONAL_INSTRUCTIONS_RULE
+
+
 def render_claude_md(
     # Optional because Postgres instances pass ``None``: the function routes
     # its own state reads through the repository factory, so on PG there is no
@@ -751,4 +774,4 @@ def render_claude_md(
     # for the open-period date-bound rule — see PERIOD_BOUND_RULE.
     if not content:
         return rendered
-    return _with_period_bound_rule(_with_locale_rule(rendered))
+    return _with_personal_instructions(_with_period_bound_rule(_with_locale_rule(rendered)))

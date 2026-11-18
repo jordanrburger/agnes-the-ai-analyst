@@ -1,6 +1,6 @@
 ---
 name: agnes-data-apps-extras
-description: Agnes-specific cadence for AI-authored hosted data apps — scaffold-first, draft-branch discipline, in-chat preview, and promote flow. Use whenever a chat user asks you to build, edit, or ship a dashboard/web app, or to show, open or preview one that already exists; loads alongside the general dataapp-development skill, never instead of it.
+description: Agnes-specific cadence for AI-authored hosted data apps — scaffold-first, draft-branch discipline, in-chat preview, and promote flow. Use when a chat user asks you to build, edit, or ship a hosted app, or to show, open or preview one that already exists; loads alongside the general dataapp-development skill, never instead of it. For a dashboard or report, use an artifact (artifact-publisher skill) instead, unless the person asked for an app or needs what only an app can do.
 ---
 
 # Agnes data-apps extras
@@ -13,6 +13,15 @@ storage-access patterns, and troubleshooting; this skill never re-derives any
 of that. This skill only adds: which scaffold to start from, which git branch
 to touch, how to drive the in-chat preview, and how Agnes deploys/promotes
 differ from the other harnesses `dataapp-development` already knows about.
+
+**Artifact or app?** A dashboard or a report is an artifact by default
+(the `artifact-publisher` skill): an app runs its own container and costs
+many times more. Build an app only when the person asked for one, or the need
+is something an artifact cannot do: its own code or backend, a multi-step
+workflow, writing its own stored records, or input that must be saved. When
+unsure, build the artifact. "The dashboarding default" in
+`dataapp-development` picks an app type once an app is decided; it does not
+make an app the default for dashboards.
 
 If you haven't loaded `dataapp-development` yet, load it now. If you're
 unsure which deployment path applies, see `references/path-d.md` — Agnes is

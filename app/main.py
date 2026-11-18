@@ -44,6 +44,7 @@ import asyncio
 import contextlib
 import functools
 import gc
+import json
 import logging
 import math
 import os
@@ -323,6 +324,14 @@ def _chat_anthropic_key_ok(chat_config) -> bool:
     # Bypass for TESTING=1 — pytest-driven sessions don't need a real key.
     if os.environ.get("TESTING", "").lower() in ("1", "true"):
         return True
+    from app.chat.copilot_providers import chat_needs_claude
+    from app.chat.llm_main import claude_credential
+
+    if not claude_credential(chat_config) and not chat_needs_claude(chat_config):
+        logging.getLogger("app.main").info(
+            "chat has no Claude credential and runs every model it picks by itself on a named provider; starting chat"
+        )
+        return True
     if getattr(chat_config, "follows_main", False):
         from app.chat.llm_main import main_anthropic_key
 
@@ -339,20 +348,9 @@ def _chat_anthropic_key_ok(chat_config) -> bool:
     # deployment fails loudly at startup rather than with a runtime 502 on the
     # first completion.
     if getattr(chat_config, "llm_auth", "api_key") == "workload_identity":
-        missing = [
-            var
-            for var in (
-                "ANTHROPIC_FEDERATION_RULE_ID",
-                "ANTHROPIC_ORGANIZATION_ID",
-                "ANTHROPIC_SERVICE_ACCOUNT_ID",
-            )
-            if not os.environ.get(var, "").strip()
-        ]
-        if not (
-            os.environ.get("ANTHROPIC_IDENTITY_TOKEN", "").strip()
-            or os.environ.get("ANTHROPIC_IDENTITY_TOKEN_FILE", "").strip()
-        ):
-            missing.append("ANTHROPIC_IDENTITY_TOKEN|ANTHROPIC_IDENTITY_TOKEN_FILE")
+        from app.chat.llm_main import federation_env_missing
+
+        missing = federation_env_missing()
         if missing:
             logging.getLogger("app.main").error(
                 "chat.llm.auth=workload_identity requires the federation env to be set "
@@ -795,6 +793,7 @@ from app.api.admin_adoption import router as admin_adoption_router
 from app.api.admin_agents import router as admin_agents_router
 from app.api.admin_ai_key import router as admin_ai_key_router
 from app.api.admin_analytics import router as admin_analytics_router
+from app.api.admin_artifact_guests import router as admin_artifact_guests_router
 from app.api.admin_bigquery_test import router as admin_bigquery_test_router
 from app.api.admin_chat import router as admin_chat_router
 from app.api.admin_contributed_skills import router as admin_contributed_skills_router
@@ -828,6 +827,9 @@ from app.api.admin_route_compare import router as admin_route_compare_router
 from app.api.admin_service_accounts import router as admin_service_accounts_router
 from app.api.own_groups import router as own_groups_router
 from app.api.service_problems import router as service_problems_router
+from app.api.access_policies import router as access_policies_router
+from app.api.issue_connectors import admin_router as issue_connectors_admin_router
+from app.api.issue_connectors import connector_router as issue_connector_router
 from app.api.admin_session_analysis import router as admin_session_analysis_router
 from app.api.admin_session_taxonomy import router as admin_session_taxonomy_router
 from app.api.admin_session_taxonomy_findings import router as admin_session_taxonomy_findings_router
@@ -835,6 +837,8 @@ from app.api.admin_session_taxonomy_health import router as admin_session_taxono
 from app.api.admin_sessions import router as admin_sessions_router
 from app.api.admin_sharepoint import router as admin_sharepoint_router
 from app.api.admin_sharepoint_access import router as admin_sharepoint_access_router
+from app.api.sharepoint_sites import admin_router as sharepoint_sites_admin_router
+from app.api.sharepoint_sites import router as sharepoint_sites_router
 from app.api.admin_slack_secrets import router as admin_slack_secrets_router
 from app.api.admin_source_connections import router as source_connections_admin_router
 from app.api.admin_source_discovery import router as source_discovery_admin_router
@@ -843,6 +847,7 @@ from app.api.admin_support_secrets import router as admin_support_secrets_router
 from app.api.admin_google_chat import router as admin_google_chat_router
 from app.api.admin_teams_secrets import router as admin_teams_secrets_router
 from app.api.admin_telemetry_health import router as admin_telemetry_health_router
+from app.api.admin_worker_load import router as admin_worker_load_router
 from app.api.admin_telemetry_ingest import router as admin_telemetry_ingest_router
 from app.api.admin_upgrade_freeze import router as admin_upgrade_freeze_router
 from app.api.admin_usage import router as admin_usage_router
@@ -898,9 +903,14 @@ from app.api.artifact_decisions import router as artifact_decisions_router
 from app.api.artifact_editor_assistant import router as artifact_editor_assistant_router
 from app.api.artifact_follows import router as artifact_follows_router
 from app.api.artifact_recent_opens import router as artifact_recent_opens_router
+from app.api.artifact_viewer_state import router as artifact_viewer_state_router
 from app.api.artifact_assets import router as artifact_assets_router
 from app.api.artifact_pages import router as artifact_pages_router
+from app.api.artifact_sheets import router as artifact_sheets_router
+from app.api.artifact_edits import router as artifact_edits_router
+from app.api.render import router as render_router
 from app.api.artifact_starters import router as artifact_starters_router
+from app.api.artifact_guests import router as artifact_guests_router
 from app.api.artifact_watches import router as artifact_watches_router
 from app.api.artifact_working_copies import router as artifact_working_copies_router
 from app.api.artifacts import router as artifacts_router
@@ -994,6 +1004,7 @@ from app.api.home_brief import router as home_brief_router
 from app.api.home_day import router as home_day_router
 from app.api.home_layout import router as home_layout_router
 from app.api.home_pins import router as home_pins_router
+from app.api.monitoring import router as monitoring_router
 from app.api.initial_workspace import router as initial_workspace_router
 from app.api.issues import router as issues_router
 from app.api.jira_webhooks import router as jira_webhooks_router
@@ -1007,6 +1018,7 @@ from app.api.knowledge_reports import router as knowledge_reports_router
 from app.api.knowledge_repository import admin_router as knowledge_repository_admin_router
 from app.api.knowledge_repository import router as knowledge_repository_router
 from app.api.knowledge_repository_git import router as knowledge_repository_git_router
+from app.api.knowledge_repository_shares import router as knowledge_repository_shares_router
 from app.api.shared_knowledge import router as shared_knowledge_router
 from app.api.knowledge_search import router as knowledge_search_router
 from app.api.library import router as library_router
@@ -1043,6 +1055,8 @@ from app.api.memory_domain_suggestions import (
 from app.api.memory_domains import router as memory_domains_router
 from app.api.memory_open_questions import curated_router as memory_curated_questions_router
 from app.api.memory_open_questions import router as memory_open_questions_router
+from app.api.memory_question_offers import router as memory_question_offers_router
+from app.api.memory_question_asks import router as memory_question_asks_router
 from app.api.memory_source_gaps import router as memory_source_gaps_router
 from app.api.memory_received import router as memory_received_router
 from app.api.memory_review import admin_router as memory_review_admin_router
@@ -1147,7 +1161,7 @@ from app.auth.rate_limit import (
     limiter as _auth_rate_limiter,
 )
 from app.auth.router import router as auth_router
-from app.instance_config import get_slack_transport
+from app.instance_config import get_new_version_notice_enabled, get_slack_transport
 from app.marketplace_server.git_router import router as marketplace_git_router
 from app.marketplace_server.router import router as marketplace_server_router
 from app.web.server_routes import router as web_router
@@ -1947,6 +1961,14 @@ async def lifespan(app):
     except Exception:
         pass
 
+    try:
+        from src.llm_vertex_labels import labels_enabled, prefetch_gcp_project
+
+        if labels_enabled():
+            prefetch_gcp_project()
+    except Exception:
+        logger.warning("vertex label metadata prefetch could not start", exc_info=True)
+
     # Same reason for the operator brand file: it is read lazily by the render
     # path, so a file that fails the schema used to announce itself on the first
     # themed page view — or, on a quiet instance, not at all. `docs/branding.md`
@@ -2719,6 +2741,9 @@ async def lifespan(app):
                 logger.error(
                     "chat's LLM credential is missing; disabling chat",
                 )
+                from app.chat.llm_main import record_start_refused_without_claude
+
+                record_start_refused_without_claude()
                 app.state.chat_manager = None
             elif (
                 not _chat_kai_agent_ok(app.state.chat_config)
@@ -2774,8 +2799,8 @@ async def lifespan(app):
                 def _export_marketplace(identity: object, dest: Path) -> "list[str]":
                     import shutil
 
-                    from app.chat.marketplace_payload import export_marketplace_tree
-                    from app.chat.skills_catalog import DELIVERY_NONE, marketplace_delivery
+                    from app.chat.marketplace_payload import export_marketplace_tree, skills_only_unloaded_components
+                    from app.chat.skills_catalog import DELIVERY_NONE, DELIVERY_SKILLS, marketplace_delivery
                     from src.db import get_system_db
                     from src.repositories import use_pg, users_repo
 
@@ -2789,12 +2814,21 @@ async def lifespan(app):
                     if user is None:
                         shutil.rmtree(dest, ignore_errors=True)
                         return []
+                    skills_only = marketplace_delivery(app.state.chat_config) == DELIVERY_SKILLS
                     conn = None if use_pg() else get_system_db()
                     try:
-                        return export_marketplace_tree(conn, user, dest)
+                        names = export_marketplace_tree(conn, user, dest, skills_only=skills_only)
                     finally:
                         if conn is not None:
                             conn.close()
+                    if skills_only:
+                        for plugin, kinds in skills_only_unloaded_components(dest).items():
+                            logger.warning(
+                                "marketplace plugin %s ships %s, which chat.harness copilot does not load",
+                                plugin,
+                                ", ".join(kinds),
+                            )
+                    return names
 
                 def _marketplace_fingerprint(identity: object) -> str:
                     from app.chat.skills_catalog import DELIVERY_NONE, marketplace_delivery
@@ -3070,6 +3104,10 @@ async def lifespan(app):
 
     _otlp_ledger_task = asyncio.create_task(otlp_ledger_flush_loop(), name="otlp-outcome-ledger")
 
+    from src.observability.worker_load import run_loop as worker_load_loop
+
+    _worker_load_task = asyncio.create_task(worker_load_loop(), name="worker-load-metrics")
+
     # Worker runtime loop (wave-2B job queue, spec §3.3) — claims and runs
     # jobs off the `jobs` table (src/repositories/jobs.py) via heavy/light
     # lanes (app/worker/runtime.py). Role-gated like the seeds/rebuild-on-boot
@@ -3129,6 +3167,9 @@ async def lifespan(app):
         _otlp_ledger_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await _otlp_ledger_task
+        _worker_load_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await _worker_load_task
         # Drain cloud-chat sessions (#2480): pause them (on_detach='pause')
         # so they survive the restart with memory + running processes
         # intact, or kill them with a user-facing "server restarting" notice
@@ -3384,6 +3425,9 @@ def create_app() -> FastAPI:
     from app.middleware.head_as_get import HeadAsGetMiddleware
     from app.middleware.sharepoint_turn_marks import SharePointTurnMarksMiddleware
 
+    from app.middleware.worker_load import RouteCpuMiddleware
+
+    app.add_middleware(RouteCpuMiddleware)
     app.add_middleware(SharePointTurnMarksMiddleware)
     app.add_middleware(EnforcementSnapshotMiddleware)
     app.add_middleware(HeadAsGetMiddleware)
@@ -3432,6 +3476,8 @@ def create_app() -> FastAPI:
             response.headers["X-Agnes-Latest-Version"] = APP_VERSION
             response.headers["X-Agnes-Min-Version"] = MIN_COMPAT_CLI_VERSION
             response.headers["X-Agnes-Accepts"] = server_capabilities()
+            if get_new_version_notice_enabled():
+                response.headers["X-Agnes-New-Version-Notice"] = "on"
         # Server-rendered HTML must not be heuristically cached by the browser.
         # The setup hero (/home, /setup, /install) bakes render-time values
         # into the markup — RBAC-filtered plugin grants, the live connector
@@ -3807,6 +3853,10 @@ def create_app() -> FastAPI:
             observe_http(request.method, path_template_of(request.scope), 500, duration)
             raise
 
+    from app.middleware.worker_load import WorkerLoadMiddleware
+
+    app.add_middleware(WorkerLoadMiddleware)
+
     # Load .env_overlay (persisted by /api/admin/configure)
     from app.secrets import _state_dir, remember_server_env
 
@@ -4027,6 +4077,8 @@ def create_app() -> FastAPI:
     app.include_router(users_router)
     app.include_router(memory_signals_router)
     app.include_router(memory_open_questions_router)
+    app.include_router(memory_question_offers_router)
+    app.include_router(memory_question_asks_router)
     app.include_router(memory_source_gaps_router)
     app.include_router(memory_curated_questions_router)
     app.include_router(company_decisions_router)
@@ -4046,6 +4098,7 @@ def create_app() -> FastAPI:
     app.include_router(telegram_router)
     app.include_router(admin_router)
     app.include_router(admin_bigquery_test_router)
+    app.include_router(admin_artifact_guests_router)
     app.include_router(admin_doctor_router)
     app.include_router(admin_keboola_test_router)
     app.include_router(access_router)
@@ -4084,6 +4137,9 @@ def create_app() -> FastAPI:
     app.include_router(admin_service_accounts_router)
     app.include_router(own_groups_router)
     app.include_router(service_problems_router)
+    app.include_router(access_policies_router)
+    app.include_router(issue_connectors_admin_router)
+    app.include_router(issue_connector_router)
     app.include_router(agents_admin_router)
     app.include_router(conversational_agents_router)
     app.include_router(agent_settings_changes_router)
@@ -4177,6 +4233,8 @@ def create_app() -> FastAPI:
     app.include_router(source_connections_admin_router)
     app.include_router(admin_sharepoint_router)
     app.include_router(admin_sharepoint_access_router)
+    app.include_router(sharepoint_sites_router)
+    app.include_router(sharepoint_sites_admin_router)
     app.include_router(sharepoint_webhooks_router)
     app.include_router(admin_extraction_router)
     app.include_router(admin_processes_router)
@@ -4317,6 +4375,9 @@ def create_app() -> FastAPI:
     app.include_router(artifact_assets_router)
     app.include_router(artifacts_access_requests_router)
     app.include_router(artifacts_ownership_router)
+    app.include_router(artifact_sheets_router)
+    app.include_router(artifact_edits_router)
+    app.include_router(render_router)
     app.include_router(artifact_working_copies_router)
     app.include_router(artifact_editor_assistant_router)
     app.include_router(artifacts_router)
@@ -4334,9 +4395,11 @@ def create_app() -> FastAPI:
     app.include_router(workflows_safety_router)
     app.include_router(workflows_bpmn_router)
     app.include_router(artifact_actions_router)
+    app.include_router(artifact_guests_router)
     app.include_router(artifact_watches_router)
     app.include_router(artifact_follows_router)
     app.include_router(artifact_recent_opens_router)
+    app.include_router(artifact_viewer_state_router)
     app.include_router(artifact_starters_router)
     app.include_router(design_systems_router)
     app.include_router(design_systems_admin_router)
@@ -4370,6 +4433,7 @@ def create_app() -> FastAPI:
     app.include_router(otlp_router)
     app.include_router(admin_telemetry_ingest_router)
     app.include_router(admin_telemetry_health_router)
+    app.include_router(admin_worker_load_router)
     app.include_router(admin_session_analysis_router)
     app.include_router(admin_session_taxonomy_router)
     app.include_router(admin_session_taxonomy_health_router)
@@ -4404,6 +4468,7 @@ def create_app() -> FastAPI:
     app.include_router(agent_computer_router)
     app.include_router(computers_view_router)
     app.include_router(home_pins_router)
+    app.include_router(monitoring_router)
     app.include_router(home_layout_router)
     app.include_router(home_day_router)
     app.include_router(home_brief_router)
@@ -4425,6 +4490,7 @@ def create_app() -> FastAPI:
     app.include_router(knowledge_repository_router)
     app.include_router(knowledge_repository_admin_router)
     app.include_router(shared_knowledge_router)
+    app.include_router(knowledge_repository_shares_router)
 
     # Control-plane REST for hosted data apps: CRUD, deploy, stop, delete,
     # secrets, logs, readiness, admin reap-idle. See app/api/data_apps.py.
@@ -4448,9 +4514,11 @@ def create_app() -> FastAPI:
     # depends on the scope tag ArtifactsHostMiddleware sets, so on the main
     # origin the whole `/_pub` prefix answers 404 (and does so by route
     # dependency rather than by whether the feature happens to be enabled).
+    from app.api.artifacts_guest import router as artifacts_guest_router
     from app.api.artifacts_reader import router as artifacts_reader_router
 
     app.include_router(artifacts_reader_router)
+    app.include_router(artifacts_guest_router)
 
     # Authenticated Swagger / ReDoc / OpenAPI JSON — requires a valid session
     # so the full admin API surface is not visible to unauthenticated callers.
@@ -4871,6 +4939,19 @@ def create_app() -> FastAPI:
           contract.
         """
         path_is_api = _is_api_path(request) or (request.url.path == "/admin/chat" and _asks_for_json(request))
+        if request.url.path.startswith("/api/broker/") and 400 <= exc.status_code < 500 and exc.status_code != 404:
+            logger.warning(
+                "broker_refused %s",
+                json.dumps(
+                    {
+                        "method": request.method,
+                        "path": request.url.path[:200],
+                        "status": exc.status_code,
+                        "detail": exc.detail,
+                    },
+                    default=str,
+                )[:1000],
+            )
 
         if request.scope.get("agnes_artifacts_host") and _wants_html(request):
             # The artifacts reader host serves none of the main origin's

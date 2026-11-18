@@ -98,11 +98,13 @@ DESCRIBED_BY_LINK = (
 )
 
 
-#: The two gate pages (sign-in, unlock): Agnes's own markup, one same-origin
-#: script (``/_static/gate.js``), inline styles, a same-origin form and one
-#: same-origin ``fetch``. Nothing inline may run and nothing external loads.
+#: The gate pages (sign-in, unlock, errors, guest sign-in): Agnes's own markup,
+#: same-origin scripts and stylesheets (the app's look), inline styles, a
+#: same-origin form and one same-origin ``fetch``. Nothing inline may run and
+#: nothing external loads.
 GATE_CSP = (
-    "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; "
+    "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; "
+    "connect-src 'self'; "
     "img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'"
 )
 
@@ -241,6 +243,8 @@ FRAME_ALLOWLIST_SENTINEL = "x-agnes-frame-allowlist"
 #: A browser origin: scheme, lower-case host (or bracketed IPv6), optional port.
 _ORIGIN_RE = re.compile(r"^https?://(?:[a-z0-9.-]+|\[[0-9a-f:.]+\])(?::\d{1,5})?$")
 
+_CONNECT_SRC_RE = re.compile(r"connect-src [^;]*")
+
 
 def main_origin() -> str:
     """``scheme://host[:port]`` of the MAIN Agnes site, or ``""``.
@@ -276,6 +280,7 @@ def embed_csp(
     ask: bool = False,
     assets: str | None = None,
     google_frames: bool = False,
+    presence: bool = False,
 ) -> str:
     """The content policy for ``/p/{share_id}/v/{n}/embed``.
 
@@ -293,8 +298,11 @@ def embed_csp(
       gets the rules of the reading page, nothing more.
     """
     policy = content_csp(asset_origin, assets=assets, google_frames=google_frames)
-    if asset_origin and not ask:
-        policy = policy.replace(f"connect-src {asset_origin}", "connect-src 'none'")
+    connect = asset_origin if asset_origin and ask else "'none'"
+    socket_origin = _socket_origin(asset_origin) if asset_origin and ask and presence else None
+    if socket_origin:
+        connect = f"{asset_origin} {socket_origin}"
+    policy = _CONNECT_SRC_RE.sub(f"connect-src {connect}", policy)
     ancestors = parent_origin or "'none'"
     return policy.replace("frame-ancestors 'none'", f"frame-ancestors {ancestors}")
 

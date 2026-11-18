@@ -66,6 +66,13 @@ Home sections load independently. Your meetings, tasks and updates can appear wh
 
 ## Metrics
 
+When monitored indicators are enabled, your existing and new pins automatically
+start personal monitoring; removing a pin stops it. Your numbers shows their
+saved contextual assessments alongside the live values. You can follow shared sets or
+personal indicators, read findings and acknowledge or snooze them for yourself.
+See [Monitored indicators](/documentation/monitoring) for setup and the
+difference between number verification and business judgment.
+
 When your admin has turned metrics on Home on, **Add a number** also has a **Metrics** group: the metrics your organization has defined, such as revenue or active customers, limited to those whose data you can read. Pick one and it shows on Home as a live number, computed from the metric's own definition with your access, so it never shows rows you couldn't query yourself.
 
 - A metric that gives one number per period (per month, for example) shows the latest period, the change against the period before, and a small trend line.
