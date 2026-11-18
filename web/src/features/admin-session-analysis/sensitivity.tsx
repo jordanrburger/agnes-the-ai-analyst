@@ -1,22 +1,44 @@
 import { Button } from '@keboola/design'
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  keepPreviousData,
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
 import { useState } from 'react'
 import { errorDetail } from '../../api/errors'
 import {
   ChoiceList,
   ConfirmAction,
+  DateRangeFilter,
   IndexBody,
   KpiTiles,
+  LoadMore,
   Note,
   StateView,
   Timestamp,
+  dayAfter,
   formatNumber,
+  lastDays,
+  parseDay,
   type Column,
+  type DateRangeValue,
   type DetailSection,
   type KpiTile,
 } from '../../patterns'
+import { formatUsd } from '../../patterns/numberFormat'
+import { pluralize } from '../../patterns/pluralize'
 import { toast } from '../../patterns/toast'
-import type { HeldSession, SensitivityDecision, SensitivityReport, SessionAnalysisApi } from './api'
+import type {
+  BackfillEstimate,
+  BackfillWindow,
+  HeldSession,
+  Rating,
+  SensitivityDecision,
+  SensitivityReport,
+  SessionAnalysisApi,
+} from './api'
 import { fmtN } from './format'
 import type { PageContext } from './sections'
 
@@ -91,12 +113,20 @@ export function effectiveDecision(row: HeldSession): string {
   return row.owner_restricted && decided === 'normal' ? 'restrict' : decided
 }
 
-function scoreSummary(row: HeldSession): string {
-  const entries = Object.entries(row.categories ?? {})
+export function scoreText(categories: Record<string, { score?: unknown }> | undefined): string {
+  const entries = Object.entries(categories ?? {})
   if (entries.length === 0) return '—'
   return entries
-    .map(([name, rating]) => `${name} ${formatNumber(Number(rating.score), { digits: 2 })}`)
+    .map(([name, rating]) =>
+      rating.score == null
+        ? `${name} —`
+        : `${name} ${formatNumber(Number(rating.score), { digits: 2 })}`,
+    )
     .join(' · ')
+}
+
+function scoreSummary(row: HeldSession): string {
+  return scoreText(row.categories)
 }
 
 interface Pending {
@@ -215,6 +245,175 @@ function HeldTable({ client, report }: { client: SessionAnalysisApi; report: Sen
   )
 }
 
+const RATINGS_PAGE = 50
+const MAX_BACKFILL_MS = 366 * 24 * 60 * 60 * 1000
+const BACKFILL_PRESETS = [
+  { label: 'Last 7 days', days: 7 },
+  { label: 'Last 30 days', days: 30 },
+  { label: 'Last 90 days', days: 90 },
+  { label: 'Last 180 days', days: 180 },
+]
+
+export function backfillWindow(range: DateRangeValue): BackfillWindow | null {
+  const start = parseDay(range.since)
+  const end = range.until ? parseDay(dayAfter(range.until)) : undefined
+  if (!start || !end || end <= start) return null
+  return { from: start.toISOString(), to: end.toISOString() }
+}
+
+function windowTooLong(span: BackfillWindow): boolean {
+  return Date.parse(span.to) - Date.parse(span.from) > MAX_BACKFILL_MS
+}
+
+function estimateText(estimate: BackfillEstimate): string {
+  const scope = `${pluralize(estimate.sessions, 'session', 'sessions')} ended in this range and need a rating, about ${pluralize(estimate.chunks_estimate, 'chunk', 'chunks')}.`
+  if (estimate.estimated_usd == null)
+    return `${scope} The cost of the ${estimate.provider} provider is not estimated here.`
+  const cost = estimate.estimated_usd
+  return `${scope} Rating them costs about ${formatUsd(cost, cost < 0.01 ? 4 : 2)}.`
+}
+
+function BackfillCost({
+  client,
+  span,
+}: {
+  client: SessionAnalysisApi
+  span: BackfillWindow | null
+}) {
+  const tooLong = span !== null && windowTooLong(span)
+  const estimate = useQuery({
+    queryKey: ['admin-session-analysis', 'sensitivity-backfill-estimate', span],
+    queryFn: () => client.sensitivityBackfillEstimate(span as BackfillWindow),
+    enabled: span !== null && !tooLong,
+  })
+  if (span === null) return <Note tone="neutral">Pick the days to rate.</Note>
+  if (tooLong) return <Note tone="neutral">A backfill covers at most 366 days.</Note>
+  if (estimate.isPending) return <StateView state="loading" message="Estimating the cost…" />
+  if (estimate.isError)
+    return (
+      <Note tone="neutral">{`The cost could not be estimated: ${errorDetail(estimate.error)}`}</Note>
+    )
+  return <Note tone="neutral">{estimateText(estimate.data)}</Note>
+}
+
+function BackfillAction({ client }: { client: SessionAnalysisApi }) {
+  const queryClient = useQueryClient()
+  const [open, setOpen] = useState(false)
+  const [range, setRange] = useState<DateRangeValue>(() => lastDays(30))
+  const span = backfillWindow(range)
+  const run = useMutation({
+    mutationFn: (body: BackfillWindow) => client.sensitivityBackfill(body),
+    onSuccess: (result) => {
+      setOpen(false)
+      toast.success(
+        result.status === 'already_queued'
+          ? 'A backfill for these days is already queued.'
+          : 'Backfill queued. Ratings appear as the run goes.',
+      )
+      void queryClient.invalidateQueries({ queryKey: ['admin-session-analysis'] })
+    },
+  })
+  return (
+    <>
+      <Button type="button" variant="secondary" size="small" onClick={() => setOpen(true)}>
+        Backfill
+      </Button>
+      <ConfirmAction
+        open={open}
+        title="Rate earlier sessions?"
+        body="Sessions that ended in these days and have no current rating are rated by the configured provider."
+        confirmLabel="Start the backfill"
+        busyLabel="Queuing…"
+        busy={run.isPending}
+        confirmDisabled={span === null || windowTooLong(span)}
+        tone="primary"
+        error={run.isError ? `Could not queue the backfill: ${errorDetail(run.error)}` : undefined}
+        onCancel={() => setOpen(false)}
+        onConfirm={() => span && run.mutate(span)}
+      >
+        {open && (
+          <>
+            <DateRangeFilter value={range} onChange={setRange} presets={BACKFILL_PRESETS} />
+            <BackfillCost client={client} span={span} />
+          </>
+        )}
+      </ConfirmAction>
+    </>
+  )
+}
+
+const RATING_COLUMNS: Column<Rating>[] = [
+  {
+    id: 'session',
+    header: 'Session',
+    cell: (row) => (
+      <span className="tw:flex tw:flex-col">
+        <span>{row.thread_id}</span>
+        <small className="tw:text-muted-foreground">{row.user_id ?? 'no owner'}</small>
+      </span>
+    ),
+  },
+  {
+    id: 'decision',
+    header: 'Decision',
+    cell: (row) => DECISION_LABELS[row.decision] ?? row.decision,
+  },
+  { id: 'scores', header: 'Scores', cell: (row) => scoreText(row.categories) },
+  { id: 'provider', header: 'Provider', cell: (row) => row.provider ?? '—' },
+  {
+    id: 'rated',
+    header: 'Rated',
+    cell: (row) => (row.rated_at ? <Timestamp value={row.rated_at} /> : '—'),
+  },
+]
+
+function RatingsTable({ client }: { client: SessionAnalysisApi }) {
+  const ratings = useInfiniteQuery({
+    queryKey: ['admin-session-analysis', 'sensitivity-ratings'],
+    queryFn: ({ pageParam }) => client.sensitivityRatings(pageParam, RATINGS_PAGE),
+    initialPageParam: 0,
+    getNextPageParam: (last) => {
+      const next = last.offset + last.rows.length
+      return next < last.total ? next : undefined
+    },
+  })
+  const rows = ratings.data?.pages.flatMap((page) => page.rows) ?? []
+  const total = ratings.data?.pages[0]?.total ?? 0
+  return (
+    <IndexBody<Rating>
+      columns={RATING_COLUMNS}
+      rows={rows}
+      rowKey={(row) => `${row.source}/${row.thread_id}`}
+      state={
+        ratings.isPending
+          ? 'loading'
+          : ratings.isError
+            ? 'failed'
+            : rows.length === 0
+              ? 'empty'
+              : 'ready'
+      }
+      onRetry={() => void ratings.refetch()}
+      tableClassName="ds-table"
+      messages={{
+        loading: 'Loading ratings…',
+        empty: 'No session has been rated yet.',
+        failed: 'Failed to load ratings.',
+      }}
+      footer={
+        rows.length > 0 ? (
+          <LoadMore
+            hasMore={ratings.hasNextPage}
+            busy={ratings.isFetchingNextPage}
+            onLoad={() => void ratings.fetchNextPage()}
+            shown={{ count: rows.length, noun: `of ${formatNumber(total)} ratings` }}
+          />
+        ) : undefined
+      }
+    />
+  )
+}
+
 export function useSensitivity(client: SessionAnalysisApi, days: number, enabled: boolean) {
   return useQuery({
     queryKey: ['admin-session-analysis', 'sensitivity', days],
@@ -232,6 +431,8 @@ export function sensitivitySections(ctx: PageContext): DetailSection[] {
       id: 'sensitivity',
       title: 'Session sensitivity',
       frame: false,
+      actions:
+        report?.enabled && report.can_override ? <BackfillAction client={client} /> : undefined,
       meta: report
         ? `Last ${report.days} days — analyst sessions restricted or marked not saved.`
         : undefined,
@@ -262,6 +463,16 @@ export function sensitivitySections(ctx: PageContext): DetailSection[] {
               ? 'Release, restrict or erase a session on a super admin’s say-so.'
               : 'Only a super admin can change a decision.',
             body: report ? <HeldTable client={client} report={report} /> : null,
+          },
+        ]
+      : []),
+    ...(report?.enabled && report.can_override
+      ? [
+          {
+            id: 'ratings',
+            title: 'Ratings',
+            meta: 'Every rated session with its scores, newest first. Only super admins see scores.',
+            body: <RatingsTable client={client} />,
           },
         ]
       : []),

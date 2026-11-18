@@ -20,6 +20,7 @@ SCORING_VERSION = 1
 CONTINUED_MARGIN = 40
 SHARE_CUTOFF = 50.0
 MAX_RESPONSE_TOKENS = 400
+CHARS_PER_TOKEN = 4
 CALL_TIMEOUT_S = 120.0
 SCHEMA_NAME = "session_sensitivity"
 SYSTEM_PROMPT = (
@@ -117,6 +118,22 @@ def _configured_model() -> str:
         return str((get_session_analysis_config() or {}).get("model") or "").strip()
     except Exception:
         return ""
+
+
+def chunk_cost_usd(config: SensitivityConfig) -> float:
+    from src.llm_pricing import call_cost_usd
+
+    prompt_chars = (
+        len(SYSTEM_PROMPT)
+        + config.seal_chars
+        + sum(len(name) + len(category.question) + 4 for name, category in config.builtin_categories.items())
+        + 120
+    )
+    return call_cost_usd(
+        model=_configured_model() or None,
+        input_tokens=math.ceil(prompt_chars / CHARS_PER_TOKEN),
+        output_tokens=MAX_RESPONSE_TOKENS,
+    )
 
 
 class BuiltinProvider:

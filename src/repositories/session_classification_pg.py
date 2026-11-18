@@ -69,6 +69,33 @@ _DUE_CANDIDATES = sa.text(
     "interval '6 hours') end))) "
     "order by coalesce(sc.status = 'error', false), c.changed_at, c.thread_id limit :limit"
 )
+_BACKFILL_SESSIONS = sa.text(
+    "with store as (select s.client_session_id as thread_id, min(s.owner_user_id) as user_id, "
+    "max(coalesce(s.last_event_at, s.last_received_at)) as end_at, max(s.last_received_at) as changed_at "
+    "from client_sessions s where s.client = any(:clients) and s.owner_user_id is not null "
+    "and coalesce(s.last_event_at, s.last_received_at) >= :window_from "
+    "group by s.client_session_id), "
+    "files as (select u.session_id as thread_id, min(u.user_id) as user_id, "
+    "max(coalesce(u.ended_at, u.started_at, u.uploaded_at, u.extracted_at)) as end_at, "
+    "max(greatest(u.ended_at, u.uploaded_at, u.extracted_at)) as changed_at "
+    "from usage_session_summary u where u.user_id is not null "
+    "and coalesce(u.ended_at, u.started_at, u.uploaded_at, u.extracted_at) >= :window_from "
+    "and not exists (select 1 from client_sessions s "
+    "where s.client = any(:clients) and s.client_session_id = u.session_id) "
+    "group by u.session_id), "
+    "sessions as (select * from store union all select * from files) "
+    "select count(*) from sessions c "
+    "left join session_classification sc on sc.source = :source and sc.thread_id = c.thread_id "
+    "where c.end_at between :window_from and :window_to and sc.purged_at is null "
+    "and not exists (select 1 from private_client_sessions pc "
+    "where pc.client_session_id = c.thread_id and pc.user_id = c.user_id) "
+    "and (sc.thread_id is null or sc.content_seen_at is null or sc.status = 'error' "
+    "or c.changed_at > sc.content_seen_at)"
+)
+_CHUNKS_PER_SESSION = sa.text(
+    "select count(*)::float / nullif(count(distinct thread_id), 0) "
+    "from session_classification_chunks where source = :source"
+)
 _CLIENT_SESSIONS = sa.table(
     "client_sessions", sa.column("client"), sa.column("client_session_id"), sa.column("last_received_at")
 )
@@ -637,6 +664,45 @@ class SessionClassificationPgRepository:
                 sa.update(_TABLE).where(_TABLE.c.source == source, _TABLE.c.thread_id == thread_id).values(**values)
             )
         return result.rowcount > 0
+
+    def backfill_scope(self, window: tuple[datetime, datetime]) -> dict[str, Any]:
+        with self._engine.connect() as conn:
+            sessions = conn.execute(
+                _BACKFILL_SESSIONS,
+                {
+                    "source": ANALYST_SOURCE,
+                    "clients": list(STORE_CLIENTS),
+                    "window_from": window[0],
+                    "window_to": window[1],
+                },
+            ).scalar_one()
+            per_session = conn.execute(_CHUNKS_PER_SESSION, {"source": ANALYST_SOURCE}).scalar()
+        return {"sessions": int(sessions), "chunks_per_session": float(per_session or 1.0)}
+
+    def ratings_page(self, *, user_id: str | None, limit: int, offset: int) -> tuple[int, list[dict[str, Any]]]:
+        conditions = [_TABLE.c.rated_at.is_not(None)]
+        if user_id is not None:
+            conditions.append(_TABLE.c.user_id == user_id)
+        with self._engine.connect() as conn:
+            total = conn.execute(sa.select(sa.func.count()).select_from(_TABLE).where(*conditions)).scalar_one()
+            rows = conn.execute(
+                sa.select(
+                    _TABLE.c.source,
+                    _TABLE.c.thread_id,
+                    _TABLE.c.user_id,
+                    _TABLE.c.rated_at,
+                    _TABLE.c.provider,
+                    _TABLE.c.status,
+                    _effective().label("decision"),
+                    _TABLE.c.categories,
+                    _TABLE.c.versions,
+                )
+                .where(*conditions)
+                .order_by(_TABLE.c.rated_at.desc(), _TABLE.c.source, _TABLE.c.thread_id)
+                .limit(limit)
+                .offset(offset)
+            ).mappings()
+            return int(total), [dict(row) for row in rows]
 
     def set_owner_restricted(self, source: str, thread_id: str, user_id: str, restricted: bool) -> bool:
         with self._engine.begin() as conn:

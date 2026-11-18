@@ -260,3 +260,65 @@ def test_the_owner_downloads_the_raw_file(seeded_app, tmp_path, monkeypatch):
     )
     assert resp.status_code == 200
     assert resp.content == path.read_bytes()
+
+
+def _sensitivity_on(monkeypatch, *, reaches):
+    from app.api import admin_session_sensitivity as route
+    from src.session_sensitivity.policy import SensitivityConfig
+
+    monkeypatch.setattr(route, "get_session_sensitivity_config", lambda: SensitivityConfig())
+    monkeypatch.setattr(route, "actor_reaches_restricted", lambda actor, conn=None: reaches)
+    return route
+
+
+def test_ordinary_admin_gets_403_on_all_ratings(seeded_app, monkeypatch):
+    _sensitivity_on(monkeypatch, reaches=False)
+    for token in ("admin_token", "analyst_token"):
+        resp = seeded_app["client"].get(
+            "/api/admin/session-analysis/sensitivity/ratings", headers=_auth(seeded_app[token])
+        )
+        assert resp.status_code == 403, resp.text
+
+
+def test_backfill_window_is_validated(seeded_app, monkeypatch):
+    _sensitivity_on(monkeypatch, reaches=True)
+    for body in (
+        {"from": "2026-01-01T00:00:00Z"},
+        {"from": "2026-02-01T00:00:00Z", "to": "2026-01-01T00:00:00Z"},
+        {"from": "2026-01-01T00:00:00Z", "to": "2026-01-01T00:00:00Z"},
+        {"from": "2025-01-01T00:00:00Z", "to": "2026-01-03T00:00:00Z"},
+    ):
+        for path in ("backfill", "backfill/estimate"):
+            resp = seeded_app["client"].post(
+                f"/api/admin/session-analysis/sensitivity/{path}",
+                json=body,
+                headers=_auth(seeded_app["admin_token"]),
+            )
+            assert resp.status_code == 422, (path, body, resp.text)
+
+
+def test_backfill_run_enqueues_a_job(seeded_app, monkeypatch):
+    from types import SimpleNamespace
+
+    route = _sensitivity_on(monkeypatch, reaches=True)
+    enqueued = []
+
+    def enqueue(kind, payload, *, idempotency_key=None, **_):
+        enqueued.append((kind, payload, idempotency_key))
+        return {"id": f"job-{len(enqueued)}", "deduped": False}
+
+    monkeypatch.setattr(route, "session_classification_repo", lambda: SimpleNamespace())
+    monkeypatch.setattr(route, "jobs_repo", lambda: SimpleNamespace(enqueue=enqueue))
+    windows = [
+        {"from": "2026-01-01T00:00:00Z", "to": "2026-02-01T00:00:00Z"},
+        {"from": "2026-02-01T00:00:00Z", "to": "2026-03-01T00:00:00Z"},
+    ]
+    for window in windows:
+        resp = seeded_app["client"].post(
+            "/api/admin/session-analysis/sensitivity/backfill", json=window, headers=_auth(seeded_app["admin_token"])
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["status"] == "enqueued"
+    assert [kind for kind, _, _ in enqueued] == ["session-sensitivity-rate"] * 2
+    assert enqueued[0][1] == {"from": "2026-01-01T00:00:00+00:00", "to": "2026-02-01T00:00:00+00:00"}
+    assert enqueued[0][2] != enqueued[1][2]

@@ -265,6 +265,17 @@ CATALOG: dict[str, AuditEvent] = {
         "A super admin set or cleared the decision on one session's sensitivity classification, "
         "which replaces the model's decision for who can read the session.",
     ),
+    "session_analysis.sensitivity_backfill": AuditEvent(
+        "session_analysis.sensitivity_backfill",
+        "system",
+        "A super admin queued sensitivity rating for the sessions that ended in a date range. "
+        "Cataloged because it can spend money (one model call per chunk with the built-in provider).",
+    ),
+    "session_analysis.sensitivity_rating.list_view": AuditEvent(
+        "session_analysis.sensitivity_rating.list_view",
+        "read",
+        "A super admin listed every session's sensitivity rating with its scores.",
+    ),
     "session.restricted_by_owner": AuditEvent(
         "session.restricted_by_owner",
         "mutation",

@@ -122,6 +122,12 @@ A session rated as unrelated to work is erased from the server after a hold peri
 that your administrator sets, 7 days by default. You can always mark a session
 private yourself, and it is never rated afterwards.
 
+You can see how each of your sessions was rated: the Sessions table of
+[your activity](/me/activity?view=sessions) shows the scores and when the session
+was rated, and `agnes sessions ratings` lists the same for all your rated sessions.
+Other administrators see only that a session is restricted or not checked yet, never
+its scores.
+
 #### When your workspace's export policy is off
 
 When your administrator has turned on *Apply the workspace export policy to

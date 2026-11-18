@@ -6265,6 +6265,44 @@ class TestSemanticLayerSmoke:
         assert c.delete(f"/api/admin/semantic-sources/{source_id}", headers=h).status_code == 204
 
 
+class TestSessionSensitivitySmoke:
+    @staticmethod
+    def _on(env, monkeypatch):
+        from app.api import admin_session_sensitivity, me_session_ratings
+        from src.session_sensitivity.policy import SensitivityConfig
+
+        for module in (admin_session_sensitivity, me_session_ratings):
+            monkeypatch.setattr(module, "get_session_sensitivity_config", lambda: SensitivityConfig())
+        monkeypatch.setattr(admin_session_sensitivity, "actor_reaches_restricted", lambda actor, conn=None: True)
+        return env["client"], {"Authorization": f"Bearer {env['admin_token']}"}
+
+    @staticmethod
+    def _pg_or_501(env, r):
+        if env["backend"] == "duckdb":
+            assert r.status_code == 501, r.text
+            return None
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    def test_ratings_serve_on_pg_and_fail_clean_on_duckdb(self, seeded_app_both, monkeypatch):
+        client, headers = self._on(seeded_app_both, monkeypatch)
+        for path in ("/api/me/sessions/ratings", "/api/admin/session-analysis/sensitivity/ratings"):
+            body = self._pg_or_501(seeded_app_both, client.get(path, headers=headers))
+            if body is not None:
+                assert body["rows"] == []
+
+    def test_backfill_serves_on_pg_and_fails_clean_on_duckdb(self, seeded_app_both, monkeypatch):
+        client, headers = self._on(seeded_app_both, monkeypatch)
+        window = {"from": "2026-01-01T00:00:00Z", "to": "2026-02-01T00:00:00Z"}
+        base = "/api/admin/session-analysis/sensitivity/backfill"
+        estimate = self._pg_or_501(seeded_app_both, client.post(f"{base}/estimate", json=window, headers=headers))
+        if estimate is not None:
+            assert estimate["sessions"] == 0
+        run = self._pg_or_501(seeded_app_both, client.post(base, json=window, headers=headers))
+        if run is not None:
+            assert run["status"] == "enqueued"
+
+
 class TestSessionAnalysisSmoke:
     """Session-facet analysis (design 2026-09-14) — PG-only surface.
 

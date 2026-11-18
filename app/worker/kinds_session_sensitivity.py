@@ -8,6 +8,7 @@ from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from app.worker.registry import Deferred
 from src.repository_errors import RequiresPostgresBackend
 from src.session_sensitivity.contract import CategoryResult, ChunkRecord, Provider
 from src.session_sensitivity.events import SessionEvent, checked_prefix, session_events
@@ -30,6 +31,7 @@ CANDIDATE_LIMIT = 500
 REDECIDE_PAGE = 200
 LEASE_SECONDS = 600
 BUDGET_SECONDS = LEASE_SECONDS * 0.8
+BACKFILL_RETRY = timedelta(minutes=5)
 
 
 def actions_digest(actions: Mapping[str, str]) -> str:
@@ -265,7 +267,7 @@ def _result(skipped: str | None = None) -> dict[str, Any]:
     return {"rated": 0, "errors": 0, "redecided": 0, "skipped": skipped}
 
 
-def run_session_sensitivity(payload: dict) -> dict:
+def run_session_sensitivity(payload: dict) -> dict | Deferred:
     from app.instance_config import get_session_sensitivity_config
     from src.repositories import session_classification_repo
 
@@ -279,6 +281,8 @@ def run_session_sensitivity(payload: dict) -> dict:
     window = _window(payload or {})
     with repo.rating_lease() as acquired:
         if not acquired:
+            if window is not None:
+                return Deferred(run_after=datetime.now(UTC) + BACKFILL_RETRY)
             return _result("already_running")
         return _sweep(repo, config, window)
 

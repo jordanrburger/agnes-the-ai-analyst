@@ -22,6 +22,11 @@ export type Status = Schemas['SessionAnalysisStatus']
 export type SensitivityReport = Schemas['SensitivityReport']
 export type HeldSession = Schemas['HeldSession']
 export type SensitivityDecision = 'normal' | 'restrict' | 'erase'
+export type RatingsPage = Schemas['RatingsPage']
+export type Rating = Schemas['RatingOut']
+export type BackfillWindow = Schemas['BackfillWindow']
+export type BackfillEstimate = Schemas['BackfillEstimateOut']
+export type BackfillResult = Schemas['BackfillResult']
 export type RunResult = Schemas['RunResult']
 export type RunEstimate = Schemas['BackfillEstimate']
 export type PromptDisclosure = Schemas['PromptDisclosure']
@@ -119,6 +124,18 @@ export function sessionAnalysisApi(api: ApiClient) {
       ),
     sensitivity: (days: number): Promise<SensitivityReport> =>
       unwrap(api.GET('/api/admin/session-analysis/sensitivity', { params: { query: { days } } })),
+    sensitivityRatings: (offset: number, limit: number): Promise<RatingsPage> =>
+      unwrap(
+        api.GET('/api/admin/session-analysis/sensitivity/ratings', {
+          params: { query: { offset, limit } },
+        }),
+      ),
+    sensitivityBackfillEstimate: (window: BackfillWindow): Promise<BackfillEstimate> =>
+      unwrap(
+        api.POST('/api/admin/session-analysis/sensitivity/backfill/estimate', { body: window }),
+      ),
+    sensitivityBackfill: (window: BackfillWindow): Promise<BackfillResult> =>
+      unwrap(api.POST('/api/admin/session-analysis/sensitivity/backfill', { body: window })),
     overrideSensitivity: (source: string, threadId: string, decision: SensitivityDecision | null) =>
       unwrap(
         api.PUT('/api/admin/session-analysis/sensitivity/{source}/{thread_id}/override', {

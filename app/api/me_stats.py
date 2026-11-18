@@ -40,6 +40,7 @@ import duckdb
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 
+from app.api.admin_session_sensitivity import CategoryScore, rating_out
 from app.auth.dependencies import _get_db, get_current_user
 from app.cursor import MAX_OFFSET
 from app.services import usage_stats
@@ -78,6 +79,8 @@ class SelfSessionRow(BaseModel):
     sensitivity: str | None = None
     restricted_by_you: bool = False
     restrictable: bool = False
+    rated_at: str | None = None
+    scores: dict[str, CategoryScore] = {}
 
 
 class SelfSessionsResponse(BaseModel):
@@ -455,19 +458,21 @@ def _attach_sensitivity(rows: list[dict], user_id: str) -> bool:
         held = held_back_threads("analyst", thread_ids)
         repo = session_classification_repo()
         decisions = repo.effective_decisions("analyst", list(held))
-        owned = {
-            thread: bool(data.get("owner_restricted"))
-            for thread, data in repo.rows_for_threads("analyst", list(held)).items()
-        }
+        stored = repo.rows_for_threads("analyst", thread_ids)
         analysed = repo.analysed_by_owner("analyst", thread_ids, user_id)
     except RequiresPostgresBackend:
         return False
     for row in rows:
         thread = str(row.get("session_id") or "")
+        data = stored.get(thread)
         if thread in held:
             row["sensitivity"] = decisions.get(thread, "pending")
-            row["restricted_by_you"] = owned.get(thread, False)
+            row["restricted_by_you"] = bool(data and data.get("owner_restricted"))
         row["restrictable"] = thread in analysed
+        if data and data.get("user_id") == user_id and data.get("rated_at") is not None:
+            rating = rating_out(data)
+            row["rated_at"] = rating.rated_at
+            row["scores"] = rating.categories
     return True
 
 

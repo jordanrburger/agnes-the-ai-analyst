@@ -1524,6 +1524,24 @@ admin only, audited as `session_analysis.sensitivity_override`) sets or clears
 (`{"decision": null}`) the decision that applies instead of the model's. Both are
 reached from the Sensitivity view of the Session analysis page (`?view=sensitivity`).
 
+Ratings and backfill (super admin mode on; an ordinary admin gets 403):
+`GET /api/admin/session-analysis/sensitivity/ratings` lists every rating with its scores,
+decision, rating date, provider and versions (the Ratings table of the Sensitivity view,
+`agnes sessions ratings --all`), audited as `session_analysis.sensitivity_rating.list_view`.
+A person reads their own with `GET /api/me/sessions/ratings` (`agnes sessions ratings`, MCP
+`session_ratings`), and `/me/activity` shows the scores and rating date in its Sessions table
+(`GET /api/me/stats/sessions` adds `scores` and `rated_at`). Chunk details and provider extras
+are never returned. The Backfill button of the Sensitivity view and `agnes admin
+sensitivity-backfill --from --to` rate sessions whose conversation ended in a range of at
+most 366 days: `POST .../sensitivity/backfill/estimate` reports the sessions that need a
+rating, the chunks (from the average of stored ratings) and the cost for the built-in provider
+(`null` for the HTTP provider); `POST .../sensitivity/backfill` queues the
+`session-sensitivity-rate` job with the window, one per window, audited as
+`session_analysis.sensitivity_backfill`. A backfill job that finds a rating run holding the
+lock waits five minutes and tries again; a scheduled run skips. One job rates at most 500
+sessions within its time budget; the estimate shows what is left, and queuing the same range
+again continues.
+
 While scoring is on, an analyst session with no stored decision yet (not analysed,
 the provider failed or refused) is restricted like a restricted one until it is analysed; its owner can
 still read it. Restricted and not-saved sessions are also left out of the facet aggregates, the

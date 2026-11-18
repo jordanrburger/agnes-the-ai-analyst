@@ -628,6 +628,16 @@ const RESTRICTION_LABELS: Record<string, string> = {
   pending: 'Not checked yet',
 }
 
+export function ratingScores(scores: SelfSessionRow['scores']): string {
+  const entries = Object.entries(scores ?? {})
+  if (entries.length === 0) return '—'
+  return entries
+    .map(([name, entry]) =>
+      entry.score == null ? `${name} —` : `${name} ${formatNumber(entry.score, { digits: 1 })}`,
+    )
+    .join(' · ')
+}
+
 function sessionColumns(
   sensitivityEnabled: boolean,
   onRestrict: (row: SelfSessionRow, restricted: boolean) => void,
@@ -653,6 +663,21 @@ function sessionColumns(
   if (!sensitivityEnabled) return columns
   return [
     ...columns,
+    {
+      id: 'rating',
+      header: 'Rating',
+      cell: (row) =>
+        row.rated_at ? (
+          <span className="tw:flex tw:flex-col">
+            <span>{ratingScores(row.scores)}</span>
+            <small className="tw:text-muted-foreground">
+              <Timestamp value={row.rated_at} />
+            </small>
+          </span>
+        ) : (
+          <span className="tw:text-muted-foreground">Not rated yet</span>
+        ),
+    },
     {
       id: 'privacy',
       header: 'Who can read it',

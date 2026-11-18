@@ -1239,6 +1239,8 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "admin_store_lint_dismiss",
     "admin_session_taxonomy",
     "admin_session_analysis_status",
+    "session_ratings",
+    "admin_session_sensitivity_backfill_estimate",
     "documentation_api",
     # The user guide shipped with the instance (app/user_docs/). Triple-surface
     # with GET /api/documentation[/{slug}] + `agnes docs list|show`; this is how
@@ -2271,6 +2273,8 @@ _METRIC_INDEX_FIELDS: frozenset[str] = frozenset(
 #: ``data_apps`` are off until an operator opts in. A shared ``default=False``
 #: would have hidden the agent tools from every instance that simply never
 #: mentions the flag — the common case.
+SESSION_SENSITIVITY_TOOL_NAMES = frozenset({"session_ratings", "admin_session_sensitivity_backfill_estimate"})
+
 _FEATURE_GATED_TOOL_GROUPS: tuple[tuple[frozenset[str], str, str, str, bool], ...] = (
     (frozenset(MONITORING_TOOL_NAMES), "features", "monitored_indicators", "", False),
     (GRAPH_TOOL_NAMES, "graph", "enabled", "AGNES_GRAPH_ENABLED", get_switch("graph").default),
@@ -2581,6 +2585,14 @@ def feature_hidden_tool_names() -> frozenset[str]:
         skill_read_on = False
     if not skill_read_on:
         hidden.add("skill_read")
+    try:
+        from app.instance_config import get_session_sensitivity_config
+
+        sensitivity_on = get_session_sensitivity_config() is not None
+    except Exception:
+        sensitivity_on = False
+    if not sensitivity_on:
+        hidden |= SESSION_SENSITIVITY_TOOL_NAMES
     try:
         from src.workflows import exposure
 
@@ -8987,6 +8999,57 @@ def register_foundation_tools(
         """
         async with _self_call_client() as c:
             r = await c.get(f"{base_url}/api/admin/session-analysis/status", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+        return r.json()
+
+    @tool(read_only=True)
+    async def session_ratings(limit: int = 50, offset: int = 0) -> dict:
+        """List how sensitive your own sessions were rated, newest first.
+
+        Each row has ``thread_id``, ``source``, ``rated_at``, ``provider``,
+        ``status``, ``decision`` (``normal``, ``restrict`` or ``erase``),
+        ``categories`` (``{name: {score, decision}}``) and ``versions``;
+        ``total`` counts all of them. Only the caller's own sessions, never
+        conversation text. Reads ``GET /api/me/sessions/ratings``; mirrors
+        ``agnes sessions ratings``. Listed only while the
+        ``session_sensitivity`` switch is on.
+
+        Args:
+            limit: Rows per page, 1 to 200.
+            offset: Rows to skip.
+        """
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/me/sessions/ratings",
+                params={"limit": limit, "offset": offset},
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+        return ensure_output_size(r.json(), "session_ratings", hint="pass a smaller `limit`")
+
+    @tool(read_only=True)
+    async def admin_session_sensitivity_backfill_estimate(window_from: str, window_to: str) -> dict:
+        """Estimate a sensitivity backfill: how many sessions that ended in a window it would rate (super admin).
+
+        Returns ``sessions``, ``chunks_estimate``, ``provider`` and
+        ``estimated_usd`` (the built-in provider only, otherwise null).
+        Spends nothing and starts nothing; the backfill itself runs only
+        from the web page or ``agnes admin sensitivity-backfill``. Reads
+        ``POST /api/admin/session-analysis/sensitivity/backfill/estimate``.
+        Listed only while the ``session_sensitivity`` switch is on.
+
+        Args:
+            window_from: Start of the window, an ISO date or time.
+            window_to: End of the window, an ISO date or time, at most 366 days after the start.
+        """
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/admin/session-analysis/sensitivity/backfill/estimate",
+                json={"from": window_from, "to": window_to},
+                headers=headers_fn(),
+                timeout=30,
+            )
             _raise_for_status_with_detail(r)
         return r.json()
 

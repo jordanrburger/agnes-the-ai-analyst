@@ -264,6 +264,8 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/session-analysis/facets/{source}/{thread_id}/reextract": "session_analysis.reextract",
     "POST /api/admin/session-analysis/facets/chat/{thread_id}/capture": "session_analysis.capture.run",
     "PUT /api/admin/session-analysis/sensitivity/{source}/{thread_id}/override": "session_analysis.sensitivity_override",
+    "POST /api/admin/session-analysis/sensitivity/backfill/estimate": "exempt:ui_support",
+    "POST /api/admin/session-analysis/sensitivity/backfill": "session_analysis.sensitivity_backfill",
     # Enqueues a session-topics-fit job under the shared FIT_IDEMPOTENCY_KEY.
     # The handler writes nothing itself — AuditFallbackMiddleware emits this
     # action on its behalf, same shape as `run` immediately above.
@@ -1784,6 +1786,7 @@ READ_POSTURE: dict[str, str] = {
     # conversation, not just its summary fields.
     "GET /api/admin/session-analysis/facets/{source}/{thread_id}/extraction": "session_analysis.extraction_view",
     "GET /api/admin/session-analysis/sensitivity": "exempt:ui_support",
+    "GET /api/admin/session-analysis/sensitivity/ratings": "session_analysis.sensitivity_rating.list_view",
     "GET /api/admin/session-analysis/status": "exempt:ui_support",
     "GET /api/admin/session-analysis/summary": "exempt:ui_support",
     "GET /api/admin/session-analysis/taxonomy/health": "exempt:ui_support",
@@ -2440,6 +2443,7 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.me_stats --
     "GET /api/me/stats/queries": "exempt:self",
     "GET /api/me/stats/sessions": "exempt:self",
+    "GET /api/me/sessions/ratings": "exempt:self",
     "GET /api/me/stats/summary": "usage.leaderboard_view",
     "GET /api/me/stats/sync": "exempt:self",
     "GET /api/me/stats/tokens": "exempt:self",
@@ -3628,6 +3632,8 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "admin_store_lint_findings": "exempt:ui_support",
     "admin_session_taxonomy": "exempt:ui_support",
     "admin_session_analysis_status": "exempt:ui_support",
+    "session_ratings": "exempt:self",
+    "admin_session_sensitivity_backfill_estimate": "exempt:ui_support",
     "admin_store_lint_audit": "run_store_lint_audit",
     "admin_store_lint_dismiss": "dismiss_store_lint_finding",
     "documentation_api": "exempt:static",  # reads a bundled markdown file, no self-call

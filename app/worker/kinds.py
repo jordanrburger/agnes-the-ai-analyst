@@ -2826,7 +2826,7 @@ def _run_jobs_prune(payload: dict) -> dict:
     return run_jobs_prune(payload)
 
 
-def _run_session_sensitivity(payload: dict) -> dict:
+def _run_session_sensitivity(payload: dict) -> Any:
     from app.worker.kinds_session_sensitivity import run_session_sensitivity
 
     return run_session_sensitivity(payload)

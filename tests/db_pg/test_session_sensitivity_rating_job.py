@@ -332,3 +332,75 @@ def test_backfill_takes_sessions_that_end_in_the_window(job, uploaded_events):
     window = {"from": (ENDED - timedelta(hours=1)).isoformat(), "to": (ENDED + timedelta(hours=1)).isoformat()}
     assert job.run(window)["rated"] == 2
     assert {job.row("f2")["status"], job.row("s13")["status"]} == {"ok"}
+
+
+def test_a_backfill_run_is_deferred_while_one_holds_the_lease(job):
+    from app.worker.registry import Deferred
+
+    window = {"from": (ENDED - timedelta(hours=1)).isoformat(), "to": (ENDED + timedelta(hours=1)).isoformat()}
+    with job.repo.rating_lease() as acquired:
+        assert acquired
+        deferred = job.run(window)
+        assert job.run()["skipped"] == "already_running"
+    assert isinstance(deferred, Deferred)
+    assert deferred.run_after > NOW + timedelta(minutes=4)
+
+
+def _rated(job, thread_id, user_id, *, chunks=1, seen=None):
+    job.repo.save_rating(
+        "analyst",
+        thread_id,
+        user_id=user_id,
+        provider="builtin",
+        status="ok",
+        error=None,
+        categories={"mnpi": {"score": 81.5, "decision": "yes"}},
+        extras={"reason": "EXTRATEXT"},
+        versions={"model": "m"},
+        checked=[],
+        checked_chars=0,
+        decision="restrict",
+        last_event_at=ENDED,
+        chunks=[{"idx": i, "sha256": f"h{i}", "chars": 10, "details": {"why": "CHUNKTEXT"}} for i in range(chunks)],
+        content_seen_at=seen,
+    )
+
+
+def _route_on(monkeypatch, module, job):
+    monkeypatch.setattr(module, "session_classification_repo", lambda: job.repo)
+    monkeypatch.setattr(module, "get_session_sensitivity_config", lambda: SensitivityConfig())
+
+
+def test_owner_sees_own_scores_only(job, monkeypatch):
+    from app.api import me_session_ratings
+
+    _route_on(monkeypatch, me_session_ratings, job)
+    _rated(job, "t-own", "owner")
+    _rated(job, "t-other", "other")
+    page = me_session_ratings.own_ratings(limit=50, offset=0, user={"id": "owner"})
+    assert page.total == 1
+    assert [row.thread_id for row in page.rows] == ["t-own"]
+    assert page.rows[0].categories["mnpi"].score == 81.5
+    dumped = page.model_dump_json()
+    assert "EXTRATEXT" not in dumped and "CHUNKTEXT" not in dumped
+
+
+def test_backfill_estimate_counts_sessions_in_range(job, monkeypatch, uploaded_events):
+    from app.api import admin_session_sensitivity as route
+
+    _route_on(monkeypatch, route, job)
+    monkeypatch.setattr(route, "actor_reaches_restricted", lambda actor, conn=None: True)
+    _uploaded(job.engine, "f3", started_at=ENDED - timedelta(days=2), ended_at=ENDED)
+    _uploaded(job.engine, "f4", started_at=None, ended_at=ENDED)
+    _uploaded(job.engine, "f5", started_at=None, ended_at=ENDED - timedelta(days=5))
+    _uploaded(job.engine, "f6", started_at=None, ended_at=ENDED)
+    _rated(job, "f6", "owner", chunks=3, seen=NOW + timedelta(days=1))
+    _append(job.engine, "s20", ["in window"], ENDED)
+    window = route.BackfillWindow.model_validate(
+        {"from": (ENDED - timedelta(hours=1)).isoformat(), "to": (ENDED + timedelta(hours=1)).isoformat()}
+    )
+    estimate = route.backfill_estimate(window, user={"id": "a"})
+    assert estimate.sessions == 3
+    assert estimate.chunks_estimate == 9
+    assert estimate.provider == "builtin"
+    assert estimate.estimated_usd is not None and estimate.estimated_usd > 0

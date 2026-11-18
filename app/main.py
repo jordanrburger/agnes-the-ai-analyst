@@ -1045,6 +1045,7 @@ from app.api.me_memory import router as me_memory_router
 from app.api.me_phone_numbers import router as me_phone_numbers_router
 from app.api.me_preferences import router as me_preferences_router
 from app.api.me_product_events import router as me_product_events_router
+from app.api.me_session_ratings import router as me_session_ratings_router
 from app.api.me_stats import router as me_stats_router
 from app.api.memory import router as memory_router
 from app.api.memory_domain_suggestions import (
@@ -4092,6 +4093,7 @@ def create_app() -> FastAPI:
     app.include_router(me_access_router)
     app.include_router(me_router)
     app.include_router(me_stats_router)
+    app.include_router(me_session_ratings_router)
     app.include_router(attachments_router)
     app.include_router(jira_webhooks_router)
     app.include_router(metrics_router)
