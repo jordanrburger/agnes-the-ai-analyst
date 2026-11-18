@@ -7,7 +7,6 @@ from typing import Any
 
 from src.directory.sync import (
     PROVIDERS,
-    SIGNING_NOT_GRANTED,
     directory_sync_enabled,
     not_configured_message,
 )
@@ -91,13 +90,12 @@ def stalled(tally: dict[str, Any]) -> bool:
 
 
 def _message(tally: dict[str, Any]) -> str | None:
-    from app.api.directory_sync_report import blocking_permission
+    from app.auth.directory_sync.permission import people_permission_for
 
-    code = tally.get("error")
-    count = tally["blocked"] or (tally["failed"] if code == SIGNING_NOT_GRANTED else 0)
+    count = tally["blocked"]
     if not count:
         return None
-    permission = blocking_permission(tally["provider"], code)
+    permission = people_permission_for(tally["provider"], tally.get("missing_scope"))
     parts = [f"{count} could not be read until {permission.name} is granted: {permission.where_to_grant}."]
     if tally["remaining"] and stalled(tally):
         parts.append(f"Grant {permission.name} in the provider first: running it again reads nobody until then.")

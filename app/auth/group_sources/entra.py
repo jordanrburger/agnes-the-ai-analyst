@@ -14,7 +14,7 @@ from app.auth.group_sources.entra_config import EntraConfig
 from app.auth.group_sources.group_labels import entra_description
 from app.auth.group_sources.types import AdminGroupReport, ExternalGroup, FetchResult, Groups, Unavailable, UserGone
 from app.auth.microsoft_group_sync import MICROSOFT_SYNC_SENTINEL
-from src.directory.sync import ListedUser, ListingError, people_wanted
+from src.directory.sync import ListedUser, ListingError, listing_error, people_wanted
 from src.entra_identity import entra_group_name
 
 logger = logging.getLogger(__name__)
@@ -188,7 +188,7 @@ def _read_person(client: GraphClient, object_id: str) -> tuple[ListedUser | None
     try:
         return _person_from(client.get_listing_record(object_id))
     except GraphUnavailable as exc:
-        return None, ListingError(exc.code, None, exc.detail)
+        return None, listing_error("entra", exc.code, exc.detail)
     except GraphNotFound:
         return None, None
 
@@ -201,7 +201,7 @@ def _read_user(
     try:
         record = client.get_listing_record(object_id)
     except GraphUnavailable as exc:
-        return client.get_user(object_id), None, ListingError(exc.code, None, exc.detail)
+        return client.get_user(object_id), None, listing_error("entra", exc.code, exc.detail)
     try:
         entra_user = GraphClient.user_from(record)
     except (KeyError, TypeError):
@@ -314,7 +314,7 @@ def _apply(user_id: str, email: str) -> str:
         and isinstance(result, Groups)
         and (result.person is not None or result.person_error is not None)
     ):
-        person.hand_over("entra", partial(person.known, result), proves_permission=True)
+        person.hand_over("entra", partial(person.known, result), proves_permission=True, read_at=started)
     return outcome
 
 

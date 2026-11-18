@@ -16,7 +16,7 @@ from app.auth.group_sources.entra_client import (
     GraphNotFound,
     GraphUnavailable,
 )
-from src.directory.sync import MISSING_SCOPE, ListedUser, Listing, ListingError, ProfileGone
+from src.directory.sync import ListedUser, Listing, ListingError, ProfileGone, listing_error
 
 
 def _text(value: Any) -> str | None:
@@ -110,8 +110,7 @@ def listed_from(item: dict, *, full: bool = False) -> ListedUser:
 
 
 def _listing_error(exc: GraphUnavailable) -> ListingError:
-    scope = MISSING_SCOPE["entra"] if exc.code == "permission_missing" else None
-    return ListingError(exc.code, scope, exc.detail)
+    return listing_error("entra", exc.code, exc.detail)
 
 
 def _client() -> GraphClient:

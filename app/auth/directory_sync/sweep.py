@@ -63,8 +63,7 @@ def _record_error(provider: str, error: ListingError) -> None:
     from src.repositories import directory_repo
 
     directory_repo().record_sync_error(source_for(provider), code=error.code, detail=error.detail)
-    if error.missing_scope:
-        permission.note_missing_permission(provider, error.missing_scope)
+    permission.note_refusal(provider, error)
 
 
 def _announce_departures(source: str, people: list[str]) -> None:
@@ -119,7 +118,11 @@ def sweep_provider(
         _record_error(provider, ListingError("error"))
         tally.update(failed=1, message="The sweep failed; see the server log.")
         return tally
-    permission.note_missing_permission(provider, listing.missing_permission)
+    if listing.refusal is not None:
+        permission.note_refusal(provider, listing.refusal)
+    else:
+        permission.note_missing_permission(provider, None)
+    permission.note_person_error(provider, None)
     departed = [*applied["departed"], *finished["departed"]]
     tally.update(
         read=applied["read"],
@@ -172,19 +175,18 @@ def run_due(*, budget_seconds: float = RUN_BUDGET_SECONDS) -> dict[str, Any]:
     return {"providers": results}
 
 
-def write_one(provider: str, listed: ListedUser) -> dict[str, Any]:
+def write_one(provider: str, listed: ListedUser, *, read_at: datetime | None = None) -> dict[str, Any]:
     from src.repositories import directory_repo
 
     source = source_for(provider)
-    repo = directory_repo()
-    applied = repo.apply_listed(source, [listed])
-    finished = repo.finish_sweep(source, cursor=None, seen=None, header=False)
+    written = directory_repo().write_person(source, listed, read_at=read_at)
     tally = _tally(provider, skipped=False)
     tally["read"] = 1
-    tally["updated"] = applied["updated"]
-    tally["unchanged"] = 0 if applied["updated"] or applied["unmatched"] else 1
-    tally["unmatched"] = applied["unmatched"]
-    _announce_departures(source, [*applied["departed"], *finished["departed"]])
+    tally["updated"] = written["updated"]
+    tally["unchanged"] = 0 if written["updated"] or written["unmatched"] else 1
+    tally["unmatched"] = written["unmatched"]
+    tally["superseded"] = written["superseded"]
+    _announce_departures(source, written["departed"])
     return tally
 
 

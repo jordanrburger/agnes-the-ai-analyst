@@ -11,7 +11,7 @@ from app.auth.directory_sync import retry
 from app.auth.group_sources import okta, okta_config
 from app.auth.group_sources.okta_client import OktaClient, OktaNotFound, OktaUnavailable
 from app.auth.group_sources.okta_config import OktaConfig
-from src.directory.sync import MISSING_SCOPE, PEOPLE_PERMISSIONS, ListedUser, Listing, ListingError, ProfileGone
+from src.directory.sync import ListedUser, Listing, ListingError, ProfileGone, listing_error, source_settings
 
 OVERLAP = timedelta(minutes=5)
 FULL_EVERY = timedelta(hours=24)
@@ -63,8 +63,7 @@ def listed_from(raw: dict) -> ListedUser:
 
 
 def _listing_error(exc: OktaUnavailable) -> ListingError:
-    scope = MISSING_SCOPE["okta"] if exc.code == "scope_not_granted" else None
-    return ListingError(exc.code, scope, exc.detail)
+    return listing_error("okta", exc.code, exc.detail)
 
 
 def _config() -> tuple[OktaConfig, str]:
@@ -80,19 +79,14 @@ def _client() -> OktaClient:
 
 
 def _refused_listing(cfg: OktaConfig, signing_key: str, refusal: OktaUnavailable) -> Listing:
-    if not cfg.group_centric or refusal.code != "scope_not_granted":
-        raise _listing_error(refusal) from refusal
+    error = _listing_error(refusal)
+    if not cfg.group_centric or not error.missing_scope or source_settings("okta").base_url:
+        raise error from refusal
     try:
         users = okta.mirrored_people(cfg, signing_key)
     except OktaUnavailable as exc:
-        raise _listing_error(refusal) from exc
-    return Listing(
-        users=users,
-        full=False,
-        cursor=None,
-        complete=False,
-        missing_permission=PEOPLE_PERMISSIONS["okta"].name,
-    )
+        raise error from exc
+    return Listing(users=users, full=False, cursor=None, complete=False, refusal=error)
 
 
 def _read_all(client: OktaClient, search: str, deadline: float, sleep: Callable[[float], None]) -> list[ListedUser]:

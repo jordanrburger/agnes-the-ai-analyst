@@ -1182,6 +1182,31 @@ class DirectoryPgRepository:
                 tally["updated"] += len(changed)
         return tally
 
+    def write_person(self, source: str, listed: ListedUser, *, read_at: datetime | None = None) -> dict[str, Any]:
+        if source not in SYNC_SOURCES:
+            raise ValueError(f"{source!r} is not a directory sync source")
+        result: dict[str, Any] = {"updated": 0, "unmatched": 0, "departed": [], "superseded": False}
+        with self._engine.begin() as conn:
+            _lock_all(conn)
+            if read_at is not None:
+                newer = conn.execute(
+                    sa.text(
+                        "SELECT 1 FROM directory_sync_rows WHERE source = :s AND external_id = :e "
+                        "AND reported_at > :t LIMIT 1"
+                    ),
+                    {"s": source, "e": listed.external_id, "t": read_at},
+                ).first()
+                if newer is not None:
+                    result["superseded"] = True
+                    return result
+            _ensure_sync_source(conn, source)
+            applied = apply_user(conn, source, listed)
+            result["unmatched"] = int(applied.outcome == "unmatched")
+            flips = recompute_departure(conn, applied.touched)
+            result["departed"] = [p for p, status in flips.items() if status == "departed"]
+            result["updated"] = len(derive(conn, applied.touched, locked=True))
+        return result
+
     def finish_sweep(
         self, source: str, *, cursor: str | None, seen: set[str] | None, header: bool = True
     ) -> dict[str, Any]:
@@ -1735,9 +1760,16 @@ class DirectoryPgRepository:
                 {"source": source, "code": code, "detail": detail},
             )
 
+    def _header_value(self, source: str, column: str) -> str | None:
+        with self._engine.connect() as conn:
+            return conn.execute(sa.text(f"SELECT {column} FROM org_sources WHERE source = :s"), {"s": source}).scalar()
+
     def set_missing_permission(self, source: str, permission: str | None) -> tuple[bool, str | None]:
         if source not in SYNC_SOURCES:
             raise ValueError(f"{source!r} is not a directory sync source")
+        current = self._header_value(source, "missing_scope")
+        if current == permission:
+            return False, current
         with self._engine.begin() as conn:
             _ensure_sync_source(conn, source)
             previous = conn.execute(
@@ -1758,20 +1790,19 @@ class DirectoryPgRepository:
     def record_person_error(self, source: str, *, code: str | None, detail: str | None = None) -> bool:
         if source not in SYNC_SOURCES:
             raise ValueError(f"{source!r} is not a directory sync source")
+        if self._header_value(source, "person_error") == code:
+            return False
         with self._engine.begin() as conn:
             _ensure_sync_source(conn, source)
-            previous = conn.execute(
-                sa.text("SELECT person_error FROM org_sources WHERE source = :s FOR UPDATE"), {"s": source}
-            ).scalar()
-            conn.execute(
+            changed = conn.execute(
                 sa.text(
                     "UPDATE org_sources SET person_error = :c, person_error_detail = :d, "
                     "person_error_at = CASE WHEN CAST(:c AS varchar) IS NULL THEN NULL ELSE now() END "
-                    "WHERE source = :s"
+                    "WHERE source = :s AND person_error IS DISTINCT FROM :c"
                 ),
                 {"s": source, "c": code, "d": detail if code is not None else None},
-            )
-        return previous != code
+            ).rowcount
+        return changed > 0
 
     def sync_header(self, source: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:

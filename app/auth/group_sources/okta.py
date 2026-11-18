@@ -292,6 +292,7 @@ def _fetch_from_groups(cfg: OktaConfig, signing_key: str, user_id: str, email: s
     from src.repositories.group_sync_state_pg import BindingConflictError
 
     wanted = people_wanted("okta")
+    since = time.monotonic()
     try:
         rows = _group_data(cfg, _client(cfg, signing_key), people=wanted)
     except OktaUnavailable as exc:
@@ -324,12 +325,13 @@ def _fetch_from_groups(cfg: OktaConfig, signing_key: str, user_id: str, email: s
                 groups.append(ExternalGroup(key=key, label=data.name or gid))
         elif key in held:
             groups.append(ExternalGroup(key=key, label=held[key] or data.name or gid))
-    return Groups(tuple(groups), person=_group_person(rows, okta_id) if wanted else None)
+    return Groups(tuple(groups), person=_group_person(rows, okta_id, since) if wanted else None)
 
 
-def _group_person(rows: list[tuple[str, _GroupData]], okta_id: str | None) -> ListedUser | None:
+def _group_person(rows: list[tuple[str, _GroupData]], okta_id: str | None, since: float) -> ListedUser | None:
     for _, data in rows:
-        if okta_id is not None and data.loaded and data.people is not None and okta_id in data.ids:
+        fresh = data.loaded and data.people is not None and data.read_at >= since
+        if okta_id is not None and fresh and okta_id in data.ids:
             return data.people.get(okta_id)
     return None
 
@@ -413,7 +415,9 @@ def _apply(user_id: str, email: str) -> str:
         and isinstance(result, Groups)
         and (result.person is not None or result.person_error is not None)
     ):
-        person.hand_over("okta", partial(person.known, result), proves_permission=not cfg.group_centric)
+        person.hand_over(
+            "okta", partial(person.known, result), proves_permission=not cfg.group_centric, read_at=started
+        )
     return outcome
 
 
