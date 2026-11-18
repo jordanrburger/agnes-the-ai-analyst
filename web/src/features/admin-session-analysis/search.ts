@@ -8,6 +8,8 @@ import {
   type FacetQuery,
   type MemorySignalKind,
   type StartedBy,
+  TREND_RANGES,
+  type TrendRange,
   WINDOWS,
 } from './api'
 
@@ -30,6 +32,7 @@ export type Quality = 'any' | FacetFlag
 export interface SaSearch {
   view?: Exclude<View, 'overview'>
   days?: 7 | 90
+  range?: Exclude<TrendRange, '4w'>
   corpus?: Exclude<Corpus, 'all'>
   category?: string
   outcome?: Outcome
@@ -83,10 +86,12 @@ export function validateSearch(raw: Record<string, unknown>): SaSearch {
   const corpus = oneOf(raw.corpus, CORPORA)
   const quality = raw.quality === 'any' ? 'any' : oneOf(raw.quality, FLAGS)
   const thread = text(raw.thread)
+  const range = oneOf(raw.range, TREND_RANGES)
   const search: SaSearch = {
     view: view === 'overview' ? undefined : view,
     days: days === '7' || days === '90' ? (Number(days) as 7 | 90) : undefined,
     corpus: corpus === 'all' ? undefined : corpus,
+    range: range === '4w' ? undefined : range,
     category: text(raw.category),
     outcome: oneOf(raw.outcome, OUTCOMES),
     sentiment: text(raw.sentiment),
@@ -124,6 +129,7 @@ export interface Resolved {
   view: View
   days: number
   corpus: Corpus
+  range: TrendRange
 }
 
 export function resolve(search: SaSearch): Resolved {
@@ -131,6 +137,7 @@ export function resolve(search: SaSearch): Resolved {
     view: search.view ?? 'overview',
     days: search.days ?? 30,
     corpus: search.corpus ?? 'all',
+    range: search.range ?? '4w',
   }
 }
 

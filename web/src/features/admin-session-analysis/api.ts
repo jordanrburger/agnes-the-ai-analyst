@@ -41,6 +41,13 @@ export type TaxonomyEvent = Schemas['TaxonomyEvent']
 export type TaxonomyEditResult = Schemas['TaxonomyEditResult']
 export type RebuildResult = Schemas['RebuildResult']
 export type LiveFindings = Schemas['TopicFindings']
+export type History = Schemas['SessionAnalysisHistory']
+export type HistoryWeek = Schemas['SessionAnalysisHistoryWeek']
+export type Snapshot = Schemas['SessionAnalysisSnapshot']
+export type SnapshotSummary = Schemas['SessionAnalysisSnapshotSummary']
+export type SnapshotCounts = Schemas['SessionAnalysisSnapshotCounts']
+export type SnapshotComparison = Schemas['SessionAnalysisSnapshotComparison']
+export type ThemeChange = Schemas['SessionAnalysisThemeChange']
 
 export const MEMORY_SIGNALS = [
   'knowledge_missing',
@@ -49,6 +56,14 @@ export const MEMORY_SIGNALS = [
   'user_taught',
 ] as const
 export type MemorySignalKind = (typeof MEMORY_SIGNALS)[number]
+
+export const TREND_RANGES = ['4w', '3m', 'launch', 'all'] as const
+export type TrendRange = (typeof TREND_RANGES)[number]
+export type ExportFormat = 'markdown' | 'csv'
+
+export function snapshotExportHref(id: string, format: ExportFormat): string {
+  return `/api/admin/session-analysis/snapshots/${encodeURIComponent(id)}/export?format=${format}`
+}
 
 export const WINDOWS = ['7', '30', '90'] as const
 export type Window = (typeof WINDOWS)[number]
@@ -153,10 +168,30 @@ export function sessionAnalysisApi(api: ApiClient) {
           params: { query: cold ? { cold } : {} },
         }),
       ),
-    taxonomy: (days: number): Promise<TaxonomyTree> =>
+    taxonomy: (days: number, trendRange: TrendRange): Promise<TaxonomyTree> =>
       unwrap(
         api.GET('/api/admin/session-analysis/taxonomy', {
-          params: { query: { days, trend: true } },
+          params: { query: { days, trend: true, trend_range: trendRange } },
+        }),
+      ),
+    history: (range: TrendRange): Promise<History> =>
+      unwrap(api.GET('/api/admin/session-analysis/history', { params: { query: { range } } })),
+    snapshots: (): Promise<SnapshotSummary[]> =>
+      unwrap(api.GET('/api/admin/session-analysis/snapshots')).then(
+        (response) => response.snapshots,
+      ),
+    takeSnapshot: (body: { label?: string; as_of?: string }): Promise<Snapshot> =>
+      unwrap(api.POST('/api/admin/session-analysis/snapshots', { body })),
+    snapshot: (id: string): Promise<Snapshot> =>
+      unwrap(
+        api.GET('/api/admin/session-analysis/snapshots/{snapshot_id}', {
+          params: { path: { snapshot_id: id } },
+        }),
+      ),
+    compareSnapshots: (before: string, after: string): Promise<SnapshotComparison> =>
+      unwrap(
+        api.GET('/api/admin/session-analysis/snapshots/compare', {
+          params: { query: { before, after } },
         }),
       ),
     node: (nodeId: string, days: number): Promise<TaxonomyNodeDetail> =>

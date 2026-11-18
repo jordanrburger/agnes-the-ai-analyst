@@ -2409,6 +2409,33 @@ so they refuse too; `taxonomy refit` (`POST /topics/refit?cold=true`) does not.
   `session_conversation_paths`. Both paged lists use the shared `Pager`
   through `?page=`.
 
+### Success history and snapshots
+
+`GET /history?range=4w|3m|launch|all` and the tree's `trend_range` share one
+window (`history_window` in `app/api/admin_session_history.py`): seven-day
+buckets ending now, as many as the range needs. `launch` starts at
+`session_analysis.launch_date` (read live; an unparsable value counts as unset)
+or else at the first analysed conversation; `all` starts at the first analysed
+conversation. Conversations count by `conversation_start`, with the same
+exclusions as `daily_trend` (probes, Correct Refusals, private). Each bucket is
+one grouped query (`weekly_history` on the facets, `node_weekly_trend` per
+taxonomy level), not one query per week. `small_sample` marks a bucket under
+`MIN_RATE_COUNT` (10, `src/session_analysis/history.py`, the same value as
+the page's `MIN_RATE_COUNT`); the page leaves those weeks out of the rate line.
+Neither is gated by a switch.
+
+The `session_analysis_snapshots` rollout switch gates `/snapshots`. A snapshot
+row (`session_analysis_snapshots`, Postgres-only, `0584`) holds `label`,
+`taken_at`, `as_of`, `since` (the launch day, or null for all time),
+`backdated` and a JSON `payload` built by `build_snapshot_payload`: adoption
+since launch and over the four weeks before `as_of` from the facets, and the
+same per Theme from `node_health(level="theme")`. Counts only: no user ids,
+thread ids or summaries, so the JSON, Markdown and CSV renderings carry
+nothing more. Themes come from the live taxonomy, so a back-dated snapshot
+counts old conversations under today's Themes and is flagged. `compare`
+matches Themes by id only and reports the rest as `new` or `gone`. CSV cells
+that start with `=`, `+`, `-` or `@` are prefixed with `'`.
+
 ### Availability
 
 Reading or acting on topics can report one of five distinct reasons rather

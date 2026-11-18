@@ -2512,8 +2512,47 @@ conversation. A dry run, the default, stores nothing; `dry_run=false` stores the
 `GET .../summary` returns `correct_refusals`. See
 [`session-analysis.md`](session-analysis.md#correct-refusals).
 
+`GET taxonomy?trend=true&trend_range=4w|3m|launch|all` adds each node's
+`trend`: weekly `conversations` and `success_rate`, oldest first, in
+seven-day buckets ending now, each with `small_sample` (fewer than 10
+conversations). `4w` (default) is four weeks, `3m` thirteen, `launch` runs
+from the launch date and `all` from the first analysed conversation.
+
+`GET /api/admin/session-analysis/history?range=4w|3m|launch|all` is the same
+history for the whole instance: `weeks` (each with `since`, `until`,
+`conversations`, `people`, `succeeded`, `success_rate`, `small_sample`),
+`totals`, `min_rate_count` and `launch` `{date, source}`, where `source` is
+`admin_set` (`session_analysis.launch_date`) or `first_conversation`.
+Conversations count by when they started; probe and test traffic and Correct
+Refusals are left out. Not gated by a switch. CLI: `agnes admin
+session-analysis history --range`. MCP: `admin_session_analysis_history`.
+
+Snapshots need the `session_analysis_snapshots` switch; while it is off,
+every snapshot route answers `404 session_analysis_snapshots_disabled`.
+`POST /api/admin/session-analysis/snapshots` `{label?, as_of?}` saves a
+snapshot (`201`): adoption (`conversations`, `people`, `succeeded`,
+`success_rate`, `small_sample`) since the launch date up to the end of
+`as_of` (default now) and over the four weeks before it, and the same per
+Conversation Theme. Counts only: no user ids, conversations or summaries.
+An `as_of` before today makes it `backdated`: it counts old conversations
+under the Themes that exist when it is taken. `422` for a future `as_of` or
+one before the launch date. Audited as `session_analysis.snapshot.create`.
+`GET snapshots` lists them newest `as_of` first, `GET snapshots/{id}`
+returns one with its `payload`, and `GET
+snapshots/compare?before=&after=` returns the adoption change and each Theme
+as `new`, `gone` or in `both`, matched by id only. `GET
+snapshots/{id}/export?format=markdown|csv` returns the snapshot as a file,
+audited as `session_analysis.snapshot.export`. CLI: `agnes admin
+session-analysis snapshots list|take|show|compare|export`. MCP:
+`admin_session_analysis_history` reads them; taking one is CLI and REST only.
+
 - /api/admin/session-analysis/summary
 - /api/admin/session-analysis/facets
+- /api/admin/session-analysis/history
+- /api/admin/session-analysis/snapshots
+- /api/admin/session-analysis/snapshots/compare
+- /api/admin/session-analysis/snapshots/{snapshot_id}
+- /api/admin/session-analysis/snapshots/{snapshot_id}/export
 - /api/admin/session-analysis/status
 - /api/admin/session-analysis/audit
 - /api/admin/session-analysis/tools

@@ -6311,6 +6311,51 @@ class TestSessionAnalysisSmoke:
         assert body["by_category"] == []
         assert "enabled" in body
 
+    def test_history_serves_on_pg_and_fails_clean_on_duckdb(self, seeded_app_both):
+        env = seeded_app_both
+        r = env["client"].get("/api/admin/session-analysis/history?range=all", headers=self._headers(env))
+        if env["backend"] == "duckdb":
+            assert r.status_code == 501, r.text
+            assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["range"] == "all"
+        assert len(body["weeks"]) == 4
+        assert body["totals"]["conversations"] == 0
+        assert body["launch"]["source"] is None
+
+    def test_snapshots_round_trip_on_pg_and_fail_clean_on_duckdb(self, seeded_app_both, monkeypatch):
+        from app import switches
+
+        real = switches.switch_value
+        monkeypatch.setattr(
+            switches, "switch_value", lambda name: True if name == "session_analysis_snapshots" else real(name)
+        )
+        env = seeded_app_both
+        c, h = env["client"], self._headers(env)
+        r = c.post("/api/admin/session-analysis/snapshots", json={"label": "At launch"}, headers=h)
+        if env["backend"] == "duckdb":
+            assert r.status_code == 501, r.text
+            assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert r.status_code == 201, r.text
+        snap = r.json()
+        assert snap["label"] == "At launch" and snap["backdated"] is False
+        assert snap["payload"]["adoption"]["conversations"] == 0
+        listed = c.get("/api/admin/session-analysis/snapshots", headers=h).json()["snapshots"]
+        assert snap["id"] in {row["id"] for row in listed}
+        assert c.get(f"/api/admin/session-analysis/snapshots/{snap['id']}", headers=h).status_code == 200
+        compared = c.get(
+            f"/api/admin/session-analysis/snapshots/compare?before={snap['id']}&after={snap['id']}", headers=h
+        )
+        assert compared.status_code == 200, compared.text
+        assert compared.json()["adoption"]["conversations_change"] == 0
+        csv = c.get(f"/api/admin/session-analysis/snapshots/{snap['id']}/export?format=csv", headers=h)
+        assert csv.status_code == 200 and csv.text.startswith("theme_id,theme,")
+        md = c.get(f"/api/admin/session-analysis/snapshots/{snap['id']}/export", headers=h)
+        assert md.status_code == 200 and md.text.startswith("# At launch")
+
     def test_facets_serves_on_pg_and_fails_clean_on_duckdb(self, seeded_app_both):
         env = seeded_app_both
         r = env["client"].get("/api/admin/session-analysis/facets", headers=self._headers(env))

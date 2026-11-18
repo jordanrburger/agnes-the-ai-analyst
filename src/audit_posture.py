@@ -270,6 +270,7 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/session-analysis/taxonomy/nodes/{node_id}/merge": "session_analysis.taxonomy.merge",
     "POST /api/admin/session-analysis/taxonomy/nodes/{node_id}/retire": "session_analysis.taxonomy.retire",
     "POST /api/admin/session-analysis/taxonomy/rebuilds": "session_analysis.taxonomy.rebuild",
+    "POST /api/admin/session-analysis/snapshots": "session_analysis.snapshot.create",
     "POST /api/admin/session-analysis/taxonomy/findings/{finding_id}/dismiss": "session_analysis.finding.dismiss",
     # -- app.api.admin_sharepoint ----------------------------------------------
     "DELETE /api/admin/sharepoint/connections/{connection_id}/scopes": "sharepoint_connection.scope_remove",
@@ -1791,6 +1792,11 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/session-analysis/taxonomy/events": "exempt:ui_support",
     "GET /api/admin/session-analysis/taxonomy/nodes/{node_id}": "session_analysis.taxonomy.node_view",
     "GET /api/admin/session-analysis/taxonomy/findings": "session_analysis.finding.list_view",
+    "GET /api/admin/session-analysis/history": "exempt:ui_support",
+    "GET /api/admin/session-analysis/snapshots": "exempt:ui_support",
+    "GET /api/admin/session-analysis/snapshots/compare": "exempt:ui_support",
+    "GET /api/admin/session-analysis/snapshots/{snapshot_id}": "exempt:ui_support",
+    "GET /api/admin/session-analysis/snapshots/{snapshot_id}/export": "session_analysis.snapshot.export",
     # -- app.api.admin_sessions --
     "GET /api/admin/sessions/facets": "admin.sessions_facets",
     "GET /api/admin/sessions/kpis": "admin.sessions_kpis",
