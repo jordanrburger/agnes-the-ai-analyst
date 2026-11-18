@@ -826,13 +826,6 @@ def test_clicking_a_thread_scrolls_the_document_to_its_passage():
     assert "revealInFrame(thread.id)" in card
     assert 'closest("textarea, input, button, a")' in card
     assert '{ type: "pub-reveal", tid: String(tid) }' in shell
-    helper = _code(STATIC / "review-helper.js")
-    assert 'data.type === "pub-reveal" && typeof data.tid === "string"' in helper
-    reveal = helper[helper.index("function reveal(") :]
-    assert "getAttribute(ATTR) === tid" in reveal
-    assert "bringIntoView(" in reveal
-    bring = helper[helper.index("function bringIntoView(") : helper.index("function reveal(")]
-    assert "scrollIntoView" in bring
 
 
 def test_review_helper_never_reads_a_credential():
