@@ -309,9 +309,7 @@ def test_a_429_is_a_rate_limit_not_a_wrong_url(monkeypatch, caplog):
         result = sender.post_file(_row())
 
     assert result.permanent_error is None and result.retry_after_seconds == 120
-    [record] = [r for r in caplog.records if "rate limited" in r.getMessage()]
-    assert record.levelno == logging.WARNING
-    assert "AGNES_SUPPORT_INTAKE_URL" not in caplog.text
+    assert [r.levelno for r in caplog.records] == [logging.WARNING], "a rate limit is not a wrong URL"
 
 
 @pytest.mark.parametrize(
@@ -346,6 +344,7 @@ def test_retry_after_is_read_as_seconds_or_an_http_date():
     assert sender._retry_after_seconds("90") == 90
     assert 290 <= sender._retry_after_seconds(in_five_minutes) <= 300
     assert sender._retry_after_seconds("soon") is None
+    assert sender._retry_after_seconds("\u00b2") is None
     assert sender._retry_after_seconds(None) is None
 
 

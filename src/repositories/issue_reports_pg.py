@@ -2933,8 +2933,12 @@ class IssueReportsPgRepository:
                 yield acquired
             finally:
                 if acquired:
-                    conn.execute(sa.text("SELECT pg_advisory_unlock(hashtext('support-sync'))"))
-                    conn.commit()
+                    try:
+                        conn.execute(sa.text("SELECT pg_advisory_unlock(hashtext('support-sync'))"))
+                        conn.commit()
+                    except Exception:
+                        conn.invalidate()
+                        raise
         finally:
             conn.close()
 

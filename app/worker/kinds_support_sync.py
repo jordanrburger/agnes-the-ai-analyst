@@ -130,13 +130,20 @@ def run_support_sync(payload: dict) -> dict[str, Any] | Deferred:
         # gates its scheduler row on `use_pg()` AND catches this here.
         logger.info("support-sync needs the Postgres app-state backend; skipping on this instance")
         return {"skipped": "requires_postgres_backend"}
+    from app.services.support_sender import RETRY_SOON_DEFER_SECONDS, collecting_retries, enqueue_retry
+
     with repo.exclusive_sync_run() as acquired:
         if acquired:
-            return _drain(repo)
+            with collecting_retries() as wanted:
+                summary = _drain(repo)
+            if not wanted:
+                return summary
+            if payload.get("retry"):
+                return Deferred(run_after=min(wanted))
+            enqueue_retry(min(wanted))
+            return summary
     if payload.get("retry"):
-        from app.services.support_sender import _BACKOFF_BASE_SECONDS
-
-        return Deferred(run_after=datetime.now(UTC) + timedelta(seconds=_BACKOFF_BASE_SECONDS))
+        return Deferred(run_after=datetime.now(UTC) + timedelta(seconds=RETRY_SOON_DEFER_SECONDS))
     return {"skipped": "another_run"}
 
 

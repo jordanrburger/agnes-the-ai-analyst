@@ -6486,7 +6486,7 @@ a minute of the change (it is dropped only after two consecutive checks find it
 unconfigured, so a brief vault or database error does not unregister it). A
 send that fails transiently also queues one extra `support-sync` run for when
 its backoff ends, or for the answer's `Retry-After` if that is later, unless
-the next scheduled run comes first.
+that is a whole retry interval away or more.
 
 ### Issue connector API
 

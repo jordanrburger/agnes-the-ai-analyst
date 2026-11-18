@@ -50,8 +50,9 @@ import base64
 import logging
 import re
 import time
-from collections.abc import Sequence
-from contextlib import ExitStack
+from collections.abc import Iterator, Sequence
+from contextlib import ExitStack, contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
@@ -120,6 +121,9 @@ _BACKOFF_BASE_SECONDS = 60
 _BACKOFF_MAX_SECONDS = 6 * 3600
 
 RETRY_SOON_KEY = "support-sync:soon"
+RETRY_SOON_DEFER_SECONDS = _BACKOFF_BASE_SECONDS
+
+_retries_wanted: ContextVar[list[datetime] | None] = ContextVar("support_retries_wanted", default=None)
 
 #: **There is no status fallback, and that is the point.** A report leaves the
 #: queue permanently only when the tracker EXPLICITLY said so — its error
@@ -277,7 +281,7 @@ def _retry_after_seconds(value: str | None) -> float | None:
     raw = (value or "").strip()
     if not raw:
         return None
-    if raw.isdigit():
+    if raw.isascii() and raw.isdigit():
         return float(raw)
     try:
         when = parsedate_to_datetime(raw)
@@ -933,26 +937,44 @@ def _backoff_seconds(attempts: int) -> int:
     return min(_BACKOFF_MAX_SECONDS, _BACKOFF_BASE_SECONDS * 2 ** min(attempts - 1, 12))
 
 
-def _retry_soon(attempts: int, result: SendResult, *, not_before: datetime | None = None) -> None:
-    if attempts <= 0:
-        return
-    now = datetime.now(UTC)
-    delay = max(float(_backoff_seconds(attempts)), result.retry_after_seconds or 0.0)
-    if not_before is not None:
-        delay = max(delay, (not_before - now).total_seconds())
-    if delay >= support_config.retry_interval_seconds():
-        return
+@contextmanager
+def collecting_retries() -> Iterator[list[datetime]]:
+    wanted: list[datetime] = []
+    token = _retries_wanted.set(wanted)
+    try:
+        yield wanted
+    finally:
+        _retries_wanted.reset(token)
+
+
+def enqueue_retry(run_after: datetime) -> None:
     try:
         from src.repositories import jobs_repo
 
-        jobs_repo().enqueue(
-            "support-sync",
-            {"retry": True},
-            run_after=now + timedelta(seconds=delay),
-            idempotency_key=RETRY_SOON_KEY,
-        )
+        jobs_repo().enqueue("support-sync", {"retry": True}, run_after=run_after, idempotency_key=RETRY_SOON_KEY)
     except Exception:
         logger.warning("could not schedule an early support-sync; the next tick retries", exc_info=True)
+
+
+def _retry_soon(attempts: int, result: SendResult, *, not_before: datetime | None = None) -> None:
+    if attempts <= 0:
+        return
+    try:
+        now = datetime.now(UTC)
+        delay = max(float(_backoff_seconds(attempts)), result.retry_after_seconds or 0.0)
+        if not_before is not None:
+            delay = max(delay, (not_before - now).total_seconds())
+        if delay >= support_config.retry_interval_seconds():
+            return
+        run_after = now + timedelta(seconds=delay)
+    except Exception:
+        logger.warning("could not work out when to retry early; the next tick retries", exc_info=True)
+        return
+    wanted = _retries_wanted.get()
+    if wanted is None:
+        enqueue_retry(run_after)
+    else:
+        wanted.append(run_after)
 
 
 def _repo() -> Any:
