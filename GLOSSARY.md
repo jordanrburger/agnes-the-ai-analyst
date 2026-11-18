@@ -2159,6 +2159,10 @@ _Avoid_: active user, DAU/WAU (as a definition), engaged user
 The name an instance gives itself in every product event (`product_events.instance_slug`): the fleet slug, or the public host name when none is set. One instance belongs to one CRM account unless a domain map says otherwise.
 _Avoid_: deployment, environment, tenant
 
+**Instance Slug**:
+The short machine name an instance carries outside its own pages (`instance.slug`): lower-case letters, digits and hyphens, starting with a letter. Vertex billing labels name the instance by it; set by an admin or the fleet's provisioning call.
+_Avoid_: instance id (that is `instance.id`), instance name (that is the display name), tenant
+
 **Usage Receiver**:
 The HTTPS destination an operator configures for product events, such as a Keboola Stream source. The instance sends nothing to it until reporting is turned on.
 _Avoid_: collector (that is the OTLP endpoint), sink (the outbox's own word)

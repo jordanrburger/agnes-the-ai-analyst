@@ -1960,6 +1960,14 @@ async def lifespan(app):
     except Exception:
         pass
 
+    try:
+        from src.llm_vertex_labels import labels_enabled, prefetch_gcp_project
+
+        if labels_enabled():
+            prefetch_gcp_project()
+    except Exception:
+        logger.warning("vertex label metadata prefetch could not start", exc_info=True)
+
     # Same reason for the operator brand file: it is read lazily by the render
     # path, so a file that fails the schema used to announce itself on the first
     # themed page view — or, on a quiet instance, not at all. `docs/branding.md`

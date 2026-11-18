@@ -285,6 +285,20 @@ def _changed_patch_value(before: dict, sections: dict[str, dict[str, Any]], sect
     return value
 
 
+def _validate_instance_slug_in_patch(before: dict, sections: dict[str, dict[str, Any]]) -> None:
+    from app.instance_config import is_valid_instance_slug
+
+    value = _changed_patch_value(before, sections, "instance", "slug")
+    if value is not None and not is_valid_instance_slug(value):
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "instance.slug must be 1-63 lower-case letters, digits and hyphens, starting with a letter "
+                f"and not ending with a hyphen, got {value!r}"
+            ),
+        )
+
+
 def _validate_logo_mark_in_patch(before: dict, sections: dict[str, dict[str, Any]]) -> None:
     from app.instance_config import is_logo_mark_markup
 
@@ -12575,6 +12589,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "below (the product name) — this is the deploying organization."
             ),
         },
+        "slug": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "Short machine name of this instance: lower-case letters, digits and hyphens, starting with a "
+                "letter. Labels this instance's Vertex AI calls as agnes_instance. Empty = the product events "
+                "name, else the host of the public URL."
+            ),
+        },
         # Product-name brand string (distinct from `name` above — the
         # deploying organization). Resolved by
         # `app/instance_config.py::get_instance_brand()`.
@@ -15071,6 +15094,7 @@ def update_server_config(
         overlay_before = _read_overlay_leniently(config_path)
 
         _validate_logo_mark_in_patch(before, request.sections)
+        _validate_instance_slug_in_patch(before, request.sections)
 
         # Field-level danger gate, INSIDE the lock and before any write, on the
         # SAME snapshot the merge below and the audit diff are computed from — a
