@@ -1878,7 +1878,9 @@ counted as one token per UTF-8 byte of everything sent plus 1,000 tokens of fram
 tokenizer exceeds, and the full output allowance. Before each call the run stops if what it has
 spent so far plus that ceiling would pass `max_usd`. After each call the call's actual cost, priced
 from the usage the model reported, replaces its ceiling in what was spent; a call that reported no
-usage keeps its ceiling and is counted in `calls_priced_by_estimate`. The dry run's
+usage, or zero input and output tokens, keeps its ceiling and is counted in
+`calls_priced_by_estimate`. Ceiling and actual cost are priced the same way the LLM runtime records
+its calls, so a model the price table does not know is priced from external rates on both sides. The dry run's
 `estimated_usd_ceiling` is the sum of the ceilings. The calls land in `llm_calls` under purpose
 `memory_use_judge`. The run writes
 nothing to memory. Its job result keeps per-item counts only (`agnes admin memory use-judge-result

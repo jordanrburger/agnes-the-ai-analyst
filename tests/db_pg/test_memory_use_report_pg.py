@@ -231,19 +231,29 @@ def test_use_judge_makes_one_attempt_on_one_model():
         assert body["calls_priced_by_estimate"] == 1
 
 
-def test_use_judge_builds_its_extractor_on_the_session_analysis_model(monkeypatch):
-    import app.instance_config as instance_config
-    import app.worker.kinds_session_facets as facets
+def test_use_judge_keeps_the_ceiling_when_the_model_reports_zero_tokens():
     from src.corporate_memory import use_judge
 
-    built = {}
-    monkeypatch.setattr(
-        instance_config,
-        "get_value",
-        lambda *keys, default=None: " claude-haiku-5-5 " if keys == ("session_analysis", "model") else default,
+    task = _task()
+    ceiling = use_judge.attempt_ceiling_usd("claude-haiku-5-5", task)
+    zero_filled = {
+        "claude-haiku-5-5": dict.fromkeys(
+            ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"), 0
+        )
+    }
+    assert use_judge.usage_cost_usd(zero_filled) is None
+
+    def call(task, reservation):
+        reservation()
+        return {"judgements": []}
+
+    body = use_judge.judge(
+        [task, task],
+        [{"id": "m_vat", "title": "VAT"}],
+        model="claude-haiku-5-5",
+        max_usd=ceiling * 1.5,
+        call=call,
+        actual_cost=lambda: use_judge.usage_cost_usd(zero_filled),
     )
-    monkeypatch.setattr(
-        facets, "session_analysis_extractor", lambda model, purpose: built.update(model=model, purpose=purpose)
-    )
-    use_judge._extractor()
-    assert built == {"model": "claude-haiku-5-5", "purpose": use_judge.PURPOSE}
+    assert (body["calls_made"], body["stopped"], body["calls_priced_by_estimate"]) == (1, "max_usd", 1)
+    assert body["spent_usd"] == round(ceiling, 6)

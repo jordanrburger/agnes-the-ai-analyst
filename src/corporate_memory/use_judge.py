@@ -129,13 +129,19 @@ def attempt_ceiling_usd(model: str | None, task: Task) -> float:
     from src.llm_pricing import call_cost_usd
 
     sent = f"{SYSTEM}{task.prompt()}{json.dumps(SCHEMA)}".encode()
-    return call_cost_usd(model=model or None, input_tokens=len(sent) + FRAMING_TOKENS, output_tokens=MAX_OUTPUT_TOKENS)
+    return call_cost_usd(
+        model=model or None,
+        input_tokens=len(sent) + FRAMING_TOKENS,
+        output_tokens=MAX_OUTPUT_TOKENS,
+        external_rates=True,
+    )
 
 
 def usage_cost_usd(by_model: Mapping[str, Mapping[str, int]]) -> float | None:
     from src.llm_pricing import call_cost_usd
 
-    if not by_model:
+    measured = sum(int(u.get("input_tokens") or 0) + int(u.get("output_tokens") or 0) for u in by_model.values())
+    if measured <= 0:
         return None
     return sum(
         call_cost_usd(
@@ -144,6 +150,7 @@ def usage_cost_usd(by_model: Mapping[str, Mapping[str, int]]) -> float | None:
             output_tokens=int(usage.get("output_tokens") or 0),
             cache_read_tokens=int(usage.get("cache_read_input_tokens") or 0),
             cache_creation_tokens=int(usage.get("cache_creation_input_tokens") or 0),
+            external_rates=True,
         )
         for model, usage in by_model.items()
     )
