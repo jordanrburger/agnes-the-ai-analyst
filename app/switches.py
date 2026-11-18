@@ -6206,6 +6206,30 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="data_request_source_hints",
+        purpose="rollout",
+        issue=7774,
+        introduced="2026-11-18",
+        config_keys=("features", "data_request_source_hints"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Data Requests carry where the person said the data lives and track the work until it is added. "
+            "A Can't-Answer Report takes an optional `source_hint` (the system, the schema or table, the report "
+            "or dashboard that already uses the data, and the person's own words that say so, left out for a "
+            "private conversation); each Data Request lists the hints of its reports, and its Inbox notice names "
+            "where to look. An admin can mark an open request in progress "
+            "(`POST /api/admin/data-requests/{id}/start`, `agnes admin data-request start`, MCP "
+            "`data_request_start`), which the people who reported it see on their own reports. Needs "
+            "`cant_answer_reports`. Off: a `source_hint` is ignored, stored hints are not shown, `/start` "
+            "answers 409, the MCP tool is hidden and a request in progress reads as open. Postgres only. Read on every request."
+        ),
+    ),
+    Switch(
         name="table_retirement",
         purpose="rollout",
         issue=5869,

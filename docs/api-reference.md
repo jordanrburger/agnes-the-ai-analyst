@@ -8086,6 +8086,7 @@ resolves) and an admin reads the queue with `certification_request_list`.
 - /api/admin/data-requests
 - /api/admin/data-requests/{request_id}
 - /api/admin/data-requests/{request_id}/resolve
+- /api/admin/data-requests/{request_id}/start
 
 A Can't-Answer Report is what an agent files when it cannot answer because data or a definition is
 missing: the question, what is missing and where it looked, never an answer. Missing data becomes a
@@ -8104,19 +8105,34 @@ typed `501 requires_postgres_backend`.
   `201 {outcome: "recorded", report_id, message}`, whether the report started a request or joined one,
   and never says whether anyone else asked. Asking the same question twice in one session records it
   once. More than 20 reports an hour, or 3 in one conversation, answer `429 cant_answer_rate_limited`:
-  nothing was logged.
+  nothing was logged. With the `data_request_source_hints` switch on, a missing-data report also takes
+  an optional `source_hint` `{system, location, report, quote}`: where the person said the data lives
+  (the system, the schema or table, a report or dashboard that already uses it, at most 200 characters
+  each) and `quote`, their own words that say so (at most 280), required with any of the others
+  (`400 hint_quote_required`; `400 data_only_field` on a definition report). Control characters are
+  stripped. When the filing conversation is a private one, the hint is kept without its quote. With the
+  switch off a `source_hint` is ignored.
 - `GET /api/cant-answer-reports?limit=&offset=` (the same callers) returns `{items, has_more}`: the
   reports filed for you, newest first. Each item carries your `question`, `missing`, `what`, `detail`,
-  `table_ids`, `connector`, `created_at`, `state` (`open`, `added` or `declined` for missing data,
+  `table_ids`, `connector`, `created_at`, `state` (`open`, `in_progress`, `added` or `declined` for missing data,
   `open` or `resolved` for a missing definition), `resolved_at`, and `closing_note`, the admin's note on
   a closed data request (a definition report shows its state alone). A report whose request was closed as
   a duplicate follows the request it moved to. Nothing about other reporters is returned.
 - `GET /api/admin/data-requests?state=open|closed|all&q=&limit=&offset=` (admin)
   returns `{items, has_more}`, open first, then by how many people asked; `q` keeps the requests
   whose `what` holds every word, ignoring case and accents. Each item carries `what`,
-  `state` (`open`, `added`, `duplicate`, `declined`), `people` and `reports`.
+  `state` (`open`, `in_progress`, `added`, `duplicate`, `declined`), `people` and `reports`; an
+  `in_progress` request is still open and carries `in_progress_at` and `in_progress_by`.
 - `GET /api/admin/data-requests/{request_id}` (admin) adds `request_reports`: each
-  report's reporter, surface, question, detail and tables.
+  report's reporter, surface, question, detail and tables. With `data_request_source_hints` on, each
+  report carries its `source_hint`, `source_hints` lists the distinct ones, and `can_mark_in_progress`
+  says whether the request can be started; the admins' Inbox item names where the first hint says the
+  data lives. With the switch off, a request in progress reads as `open` everywhere.
+- `POST /api/admin/data-requests/{request_id}/start` (admin) marks an open request in progress: it
+  stays open, records `in_progress_at` and `in_progress_by`, and its reporters see `in_progress` on
+  their own reports with no notification. Starting one already in progress changes nothing; `409
+  data_request_closed` when it was resolved; `409 data_request_source_hints_disabled` while the
+  `data_request_source_hints` switch is off.
 - `POST /api/admin/data-requests/{request_id}/resolve` (admin) takes
   `resolution`: `added` with optional registered `table_ids` (`422 table_not_registered`), `duplicate`
   with `duplicate_of`, another open request that its reports move to (`409 duplicate_target_not_open`),
@@ -8126,10 +8142,10 @@ typed `501 requires_postgres_backend`.
   note; a `duplicate` sends none.
 
 Audited as `cant_answer_report.file`, `data_request.list`, `data_request.read` and
-`data_request.resolve`. The CLI is `agnes report cant-answer`, `agnes report cant-answer-list` and `agnes admin data-request
-list|show|resolve`; agents file with the MCP tool `report_cant_answer`, list their person's reports with
+`data_request.resolve` and `data_request.start`. The CLI is `agnes report cant-answer`, `agnes report cant-answer-list` and `agnes admin data-request
+list|show|resolve|start`; agents file with the MCP tool `report_cant_answer`, list their person's reports with
 `cant_answer_reports_list`, and an admin works the queue with
-`data_request_list`, `data_request_get` and `data_request_resolve`.
+`data_request_list`, `data_request_get`, `data_request_resolve` and `data_request_start`.
 
 ### `/api/chat` — Chat sessions
 
