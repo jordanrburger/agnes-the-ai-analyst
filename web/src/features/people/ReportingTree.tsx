@@ -55,6 +55,17 @@ function viewUnavailable(error: unknown): boolean {
   )
 }
 
+function groupGone(error: unknown): boolean {
+  if (!(error instanceof ApiError) || error.status !== 404) return false
+  const detail = error.detail
+  return (
+    typeof detail === 'object' &&
+    detail !== null &&
+    'error' in detail &&
+    (detail as { error: unknown }).error === 'people_group_not_found'
+  )
+}
+
 function status(error: unknown): number | undefined {
   return error instanceof ApiError ? error.status : undefined
 }
@@ -70,6 +81,7 @@ export function ReportingTree({
   show,
   views,
   group,
+  accessGroup,
   unit,
   filter,
   onAgents,
@@ -77,6 +89,7 @@ export function ReportingTree({
   onOpenPerson,
   onOpenAgent,
   onClearGroup,
+  onAccessGroup,
   levels,
   from,
   focus,
@@ -90,6 +103,7 @@ export function ReportingTree({
   show: ReportingLinesShow
   views?: ReactNode
   group?: PeopleGroup
+  accessGroup?: string
   unit?: string
   filter?: ReactNode
   onAgents?: (shown: boolean) => void
@@ -97,6 +111,7 @@ export function ReportingTree({
   onOpenPerson?: (email: string) => void
   onOpenAgent?: (id: string) => void
   onClearGroup?: () => void
+  onAccessGroup?: (id: string | undefined) => void
   levels: number
   from: string | undefined
   focus: string | undefined
@@ -116,7 +131,7 @@ export function ReportingTree({
   const findId = useId()
   const sectionTag = usePaneSectionTag()
   const includeAgents = show === 'agents'
-  const lens = { group, unit }
+  const lens = { group, accessGroup, unit }
   const {
     first,
     tree,
@@ -152,6 +167,7 @@ export function ReportingTree({
     viewer,
     depth: levels - 1,
     highlight: group,
+    accessGroup,
     unit,
   })
   useEffect(() => {
@@ -177,11 +193,12 @@ export function ReportingTree({
     () =>
       toChartTree(tree, you, isOpen, {
         group,
+        accessGroup,
         unit,
         onOpenPerson: opener,
         onOpenAgent: agentOpener,
       }),
-    [tree, you, isOpen, group, unit, opener, agentOpener],
+    [tree, you, isOpen, group, accessGroup, unit, opener, agentOpener],
   )
   const stubs = useMemo(() => {
     if (full) return undefined
@@ -217,6 +234,16 @@ export function ReportingTree({
             >
               From the top
             </Button>
+          }
+        />
+      )
+    if (groupGone(first.error))
+      return (
+        <StateView
+          state="nothing_found"
+          message="That group is not shown in People any more. Choose another group."
+          action={
+            onClearGroup ? <Button onClick={onClearGroup}>Clear the group</Button> : undefined
           }
         />
       )
@@ -342,6 +369,8 @@ export function ReportingTree({
         )}
       </span>
     )
+  ) : group === 'access_group' ? (
+    <span>Pick a group to light up its members.</span>
   ) : undefined
 
   return (
@@ -383,6 +412,11 @@ export function ReportingTree({
           from && above ? { name: personName(above), onUp: () => onFrom(above.email) } : undefined
         }
         filter={filter}
+        accessGroup={
+          group === 'access_group' && onAccessGroup
+            ? { value: accessGroup, onChange: onAccessGroup }
+            : undefined
+        }
         levels={levels}
         agents={includeAgents}
         onAgents={onAgents}

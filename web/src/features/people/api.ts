@@ -133,6 +133,7 @@ export interface LinesQuery {
   includeAgents?: boolean
   rootsOffset?: number
   highlight?: string
+  accessGroup?: string
   unit?: string
   reveal?: boolean
   revealOffset?: number
@@ -148,6 +149,7 @@ function linesPath(query: LinesQuery): string {
   if (query.includeAgents) params.set('include_agents', 'true')
   if (query.rootsOffset) params.set('roots_offset', String(query.rootsOffset))
   if (query.highlight) params.set('highlight', query.highlight)
+  if (query.accessGroup) params.set('access_group', query.accessGroup)
   if (query.unit) params.set('unit', query.unit)
   if (query.reveal) params.set('reveal', 'true')
   if (query.revealOffset) params.set('reveal_offset', String(query.revealOffset))

@@ -17,6 +17,7 @@ export interface ReportingLinesArgs {
   viewer: string | undefined
   depth: number
   highlight?: string
+  accessGroup?: string
   unit?: string
 }
 
@@ -26,12 +27,18 @@ export function useReportingLines({
   focus,
   viewer,
   depth,
-  highlight,
+  highlight: asked,
+  accessGroup,
   unit,
 }: ReportingLinesArgs) {
+  const highlight = asked === 'access_group' && !accessGroup ? undefined : asked
   const lensOn = Boolean(highlight || unit)
   const wanted = focus ?? (from || lensOn ? undefined : viewer)
-  const lens = { ...(highlight && { highlight }), ...(unit && { unit }) }
+  const lens = {
+    ...(highlight && { highlight }),
+    ...(highlight === 'access_group' && { accessGroup }),
+    ...(unit && { unit }),
+  }
   const base: LinesQuery = {
     root: from,
     depth,

@@ -3,6 +3,7 @@ import {
   NOT_IN_DIRECTORY_PARAM,
   PEOPLE_VIEW_STORAGE_KEY,
   agentsShown,
+  chartGroupHref,
   isLegacyPeopleSearch,
   parsePeopleSearch,
   peopleCanonicalHref,
@@ -171,5 +172,34 @@ describe('old People URLs', () => {
     expect(to({})).toBe('/people?view=chart&group=my_unit')
     expect(to({}, 'list')).toBe('/people?view=list&group=my_unit')
     expect(to({ view: 'chart' })).toBe('/people?view=chart')
+  })
+})
+
+describe('the Group view address', () => {
+  it('reads a lone access_group as the Group view', () => {
+    expect(parsePeopleSearch({ access_group: 'g1' })).toEqual({
+      group: 'access_group',
+      access_group: 'g1',
+    })
+    expect(isLegacyPeopleSearch({ view: 'chart', access_group: 'g1' })).toBe(true)
+    expect(isLegacyPeopleSearch({ view: 'chart', group: 'access_group', access_group: 'g1' })).toBe(
+      false,
+    )
+    expect(isLegacyPeopleSearch({ view: 'list', group: 'access_group' })).toBe(true)
+  })
+
+  it('keeps the group only on the chart and only for the Group view', () => {
+    expect(peopleHref({ group: 'access_group', access_group: 'g1' }, 'chart')).toContain(
+      'access_group=g1',
+    )
+    const list = peopleHref({ group: 'access_group', access_group: 'g1' }, 'list')
+    expect(list).not.toContain('access_group')
+    expect(peopleHref({ group: 'leads', access_group: 'g1' }, 'chart')).not.toContain(
+      'access_group',
+    )
+  })
+
+  it('builds the chart link for one group', () => {
+    expect(chartGroupHref('g 1')).toBe('/people?view=chart&group=access_group&access_group=g+1')
   })
 })

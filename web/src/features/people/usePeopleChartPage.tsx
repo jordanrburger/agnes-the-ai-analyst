@@ -47,8 +47,11 @@ export function usePeopleChartPage({
       resetScroll: false,
     })
   const group = search.group === 'needs_fixing' && !isAdmin ? undefined : search.group
+  const afterAgents = PEOPLE_VIEWS.findIndex((view) => view.id === 'agents') + 1
   const views = [
-    ...PEOPLE_VIEWS,
+    ...PEOPLE_VIEWS.slice(0, afterAgents),
+    { id: 'access_group' as const, label: 'Group' },
+    ...PEOPLE_VIEWS.slice(afterAgents),
     ...(isAdmin ? [{ id: 'needs_fixing' as const, label: NEEDS_FIXING }] : []),
   ]
   const groupHref = (id: string) =>
@@ -124,6 +127,7 @@ export function usePeopleChartPage({
           agentsShown(search) || group === 'agents' || group === 'coverage' ? 'agents' : 'people'
         }
         group={group}
+        accessGroup={search.access_group}
         unit={search.unit}
         filter={
           <FacetFilter
@@ -144,7 +148,8 @@ export function usePeopleChartPage({
         selected={selected}
         onOpenPerson={openPerson}
         onOpenAgent={openAgent}
-        onClearGroup={() => go({ group: undefined })}
+        onClearGroup={() => go({ group: undefined, access_group: undefined })}
+        onAccessGroup={(id) => go({ group: 'access_group', access_group: id })}
         levels={search.levels ?? DEFAULT_LEVELS}
         from={search.from}
         focus={search.focus}
