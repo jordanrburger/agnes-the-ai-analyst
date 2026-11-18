@@ -63,7 +63,6 @@ from src.directory.sync import (
     SYNC_PREFIX,
     SYNC_SOURCES,
     ListedUser,
-    OrgProfile,
     departure_grace_days,
 )
 from src.directory.units import unit_path_of
@@ -74,7 +73,11 @@ _SOURCE_COLUMNS = (
     "kind, last_error, last_error_at, missing_scope, renamed_from, rank, main, held_empty, version, columns, stale_after_hours, "
     "mass_removal_threshold"
 )
-_SYNC_SOURCE_COLUMNS = _SOURCE_COLUMNS + ", sync_cursor, last_sweep_at, last_error_detail"
+_SYNC_SOURCE_COLUMNS = (
+    _SOURCE_COLUMNS
+    + ", sync_cursor, last_sweep_at, last_error_detail, person_error, person_error_detail, person_error_at"
+)
+_SYNC_HEADERS_SQL = f"SELECT {_SYNC_SOURCE_COLUMNS} FROM org_sources WHERE source = ANY(:sources)"
 _ATTRIBUTE_COLUMNS = "email, source, unit, unit_path, manager_email, title, name, updated_at"
 _PERSON_COLUMNS = "p.id, p.primary_email, p.user_id, p.status"
 _RANKED_KINDS_SQL = "'import', 'scim'"
@@ -103,14 +106,8 @@ def _ensure_sync_source(conn: sa.Connection, source: str) -> None:
     )
 
 
-def _update_sync_header(conn: sa.Connection, source: str, *, succeeded: bool) -> None:
-    _write_sync_header(conn, source, succeeded=succeeded)
-
-
 def _write_sync_header(conn: sa.Connection, source: str, *, succeeded: bool) -> None:
-    success = (
-        ", last_error = NULL, last_error_detail = NULL, missing_scope = NULL, generated_at = now()" if succeeded else ""
-    )
+    success = ", last_error = NULL, last_error_detail = NULL, generated_at = now()" if succeeded else ""
     conn.execute(
         sa.text(
             f"""UPDATE org_sources SET
@@ -1699,68 +1696,6 @@ class DirectoryPgRepository:
         with self._engine.begin() as conn:
             conn.execute(sa.text("DELETE FROM directory_photos"))
 
-    def record_sync_profile(self, source: str, *, email: str, user_id: str, profile: OrgProfile) -> list[str]:
-        if source not in SYNC_SOURCES:
-            raise ValueError(f"{source!r} is not a directory sync source")
-        email = normalize_email(email)
-        path = list(profile.unit_path) if profile.unit_path else None
-        with self._engine.begin() as conn:
-            _lock_emails(conn, [email])
-            _ensure_sync_source(conn, source)
-            person_id = _person_for_email(conn, email, user_id)
-            conn.execute(
-                sa.text(
-                    """INSERT INTO directory_sync_rows
-                         (source, email, user_id, external_id, unit, unit_path, manager_email, title, name,
-                          reported_at, stale_since, person_id)
-                       VALUES (:source, :email, :user_id, :external_id, :unit, CAST(:unit_path AS jsonb),
-                               :manager_email, :title, :name, now(), NULL, :person_id)
-                       ON CONFLICT (source, email) DO UPDATE SET
-                         user_id = EXCLUDED.user_id,
-                         external_id = EXCLUDED.external_id,
-                         unit = EXCLUDED.unit,
-                         unit_path = EXCLUDED.unit_path,
-                         manager_email = EXCLUDED.manager_email,
-                         title = EXCLUDED.title,
-                         name = EXCLUDED.name,
-                         reported_at = now(),
-                         stale_since = NULL,
-                         account_status = 'active',
-                         person_id = EXCLUDED.person_id"""
-                ),
-                {
-                    "source": source,
-                    "email": email,
-                    "user_id": user_id,
-                    "external_id": profile.external_id or None,
-                    "unit": path[-1] if path else None,
-                    "unit_path": json.dumps(path) if path else None,
-                    "manager_email": profile.manager_email,
-                    "title": profile.title,
-                    "name": profile.name,
-                    "person_id": person_id,
-                },
-            )
-            changed = derive(conn, [person_id], locked=True)
-            _update_sync_header(conn, source, succeeded=True)
-        return changed.get(email, [])
-
-    def mark_sync_stale(self, source: str, email: str) -> bool:
-        email = normalize_email(email)
-        with self._engine.begin() as conn:
-            _lock_emails(conn, [email])
-            marked = conn.execute(
-                sa.text(
-                    "UPDATE directory_sync_rows SET stale_since = now() "
-                    "WHERE source = :source AND email = :email AND stale_since IS NULL RETURNING person_id"
-                ),
-                {"source": source, "email": email},
-            ).all()
-            if marked:
-                derive(conn, [r[0] for r in marked if r[0]], locked=True)
-            _update_sync_header(conn, source, succeeded=False)
-        return bool(marked)
-
     def not_reported(self, emails: list[str] | None = None) -> dict[str, dict[str, Any]]:
         if emails is not None and not emails:
             return {}
@@ -1782,9 +1717,7 @@ class DirectoryPgRepository:
             found.setdefault(email, {"source": source, "since": since})
         return found
 
-    def record_sync_error(
-        self, source: str, *, code: str, missing_scope: str | None, detail: str | None = None
-    ) -> None:
+    def record_sync_error(self, source: str, *, code: str, detail: str | None = None) -> None:
         if source not in SYNC_SOURCES:
             raise ValueError(f"{source!r} is not a directory sync source")
         with self._engine.begin() as conn:
@@ -1795,12 +1728,54 @@ class DirectoryPgRepository:
                          imported_at = now(),
                          last_error = :code,
                          last_error_at = now(),
-                         missing_scope = :missing_scope,
                          last_error_detail = :detail
                        WHERE source = :source"""
                 ),
-                {"source": source, "code": code, "missing_scope": missing_scope, "detail": detail},
+                {"source": source, "code": code, "detail": detail},
             )
+
+    def set_missing_permission(self, source: str, permission: str | None) -> tuple[bool, str | None]:
+        if source not in SYNC_SOURCES:
+            raise ValueError(f"{source!r} is not a directory sync source")
+        with self._engine.begin() as conn:
+            _ensure_sync_source(conn, source)
+            previous = conn.execute(
+                sa.text("SELECT missing_scope FROM org_sources WHERE source = :s FOR UPDATE"), {"s": source}
+            ).scalar()
+            changed = (
+                conn.execute(
+                    sa.text(
+                        "UPDATE org_sources SET missing_scope = :p "
+                        "WHERE source = :s AND missing_scope IS DISTINCT FROM :p"
+                    ),
+                    {"s": source, "p": permission},
+                ).rowcount
+                > 0
+            )
+        return changed, previous
+
+    def record_person_error(self, source: str, *, code: str | None, detail: str | None = None) -> bool:
+        if source not in SYNC_SOURCES:
+            raise ValueError(f"{source!r} is not a directory sync source")
+        with self._engine.begin() as conn:
+            _ensure_sync_source(conn, source)
+            previous = conn.execute(
+                sa.text("SELECT person_error FROM org_sources WHERE source = :s FOR UPDATE"), {"s": source}
+            ).scalar()
+            conn.execute(
+                sa.text(
+                    "UPDATE org_sources SET person_error = :c, person_error_detail = :d, "
+                    "person_error_at = CASE WHEN CAST(:c AS varchar) IS NULL THEN NULL ELSE now() END "
+                    "WHERE source = :s"
+                ),
+                {"s": source, "c": code, "d": detail if code is not None else None},
+            )
+        return previous != code
+
+    def sync_header(self, source: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = conn.execute(sa.text(_SYNC_HEADERS_SQL), {"sources": [source]}).mappings().first()
+        return dict(row) if row else None
 
     def sync_state(self) -> dict[str, dict[str, Any]]:
         sources = list(SYNC_SOURCES)
@@ -1809,7 +1784,7 @@ class DirectoryPgRepository:
             with conn.begin():
                 headers = (
                     conn.execute(
-                        sa.text(f"SELECT {_SYNC_SOURCE_COLUMNS} FROM org_sources WHERE source = ANY(:sources)"),
+                        sa.text(_SYNC_HEADERS_SQL),
                         {"sources": sources},
                     )
                     .mappings()

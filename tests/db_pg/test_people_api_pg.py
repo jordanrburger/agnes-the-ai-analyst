@@ -316,24 +316,26 @@ class TestPeopleSearchAndJobDescription:
     def test_a_person_the_provider_stopped_reporting_is_marked_with_the_provider_and_the_date(
         self, tmp_path, monkeypatch, pg_engine
     ):
-        from src.directory.sync import OrgProfile
+        from src.directory.sync import ListedUser
         from src.repositories import directory_repo, users_repo
 
         client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
         _seed_directory(client, admin_token)
         users_repo().create(id="ghost1", email="ghost@test.com", name="Ghost")
         repo = directory_repo()
-        profile = OrgProfile(external_id="u1", unit_path=["Finance", "Treasury"], manager_email=None, title="Clerk")
-        repo.record_sync_profile("sync:okta", email="ghost@test.com", user_id="ghost1", profile=profile)
-        repo.record_sync_profile("sync:okta", email="analyst@test.com", user_id="analyst1", profile=profile)
+
+        def listed(external_id, email):
+            return ListedUser(external_id=external_id, email=email, unit_path=("Finance", "Treasury"), title="Clerk")
+
+        ghost, analyst = listed("u1", "ghost@test.com"), listed("u2", "analyst@test.com")
+        repo.apply_listed("sync:okta", [ghost, analyst])
         petra = create_access_token("petra1", "petra@test.com")
 
         def seen(email):
             return self._every_view_of(client, petra, email, "Treasury")
 
         assert {v["status"] for v in seen("ghost@test.com").values()} == {"active"}
-        assert repo.mark_sync_stale("sync:okta", "ghost@test.com") is True
-        assert repo.mark_sync_stale("sync:okta", "analyst@test.com") is True
+        repo.finish_sweep("sync:okta", cursor=None, seen=set())
         stale = seen("ghost@test.com")
         for view in stale.values():
             assert view["status"] == "not_reported"
@@ -345,7 +347,7 @@ class TestPeopleSearchAndJobDescription:
         ).json()
         assert (imported["status"], imported["not_reported_by"]) == ("active", None)
 
-        repo.record_sync_profile("sync:okta", email="ghost@test.com", user_id="ghost1", profile=profile)
+        repo.apply_listed("sync:okta", [ghost])
         assert {v["status"] for v in seen("ghost@test.com").values()} == {"active"}
 
     def test_the_units_tree_counts_only_the_agents_the_caller_may_run(self, tmp_path, monkeypatch, pg_engine):

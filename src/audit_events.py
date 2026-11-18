@@ -5341,6 +5341,16 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A scheduled or manual directory sweep read one identity provider and updated the directory.",
     ),
+    "directory.permission_missing": AuditEvent(
+        "directory.permission_missing",
+        "system",
+        "An identity provider refused the permission directory sync reads people with; recorded once until a good read.",
+    ),
+    "directory.permission_granted": AuditEvent(
+        "directory.permission_granted",
+        "system",
+        "A read of people from an identity provider succeeded again after a missing permission.",
+    ),
     "directory.link": AuditEvent(
         "directory.link",
         "mutation",

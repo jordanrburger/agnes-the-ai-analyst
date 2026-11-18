@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from types import ModuleType
 from typing import Any
 
-from app.auth.directory_sync import retry
+from app.auth.directory_sync import permission, retry
 from src.directory.sync import (
     PROVIDERS,
     ListedUser,
@@ -59,10 +59,12 @@ def _tally(provider: str, *, skipped: bool) -> dict[str, Any]:
     return _empty_tally(provider, skipped=skipped)
 
 
-def _record_error(source: str, error: ListingError) -> None:
+def _record_error(provider: str, error: ListingError) -> None:
     from src.repositories import directory_repo
 
-    directory_repo().record_sync_error(source, code=error.code, missing_scope=error.missing_scope, detail=error.detail)
+    directory_repo().record_sync_error(source_for(provider), code=error.code, detail=error.detail)
+    if error.missing_scope:
+        permission.note_missing_permission(provider, error.missing_scope)
 
 
 def _announce_departures(source: str, people: list[str]) -> None:
@@ -81,7 +83,7 @@ def sweep_provider(
     tally = _tally(provider, skipped=False)
     if settings.base_url_invalid:
         error = ListingError("bad_base_url", None, "base_url must be an https:// address without credentials.")
-        _record_error(source, error)
+        _record_error(provider, error)
         tally.update(failed=1, message=error.detail)
         return tally
     header = (repo.sync_state().get(source)) or {}
@@ -102,19 +104,20 @@ def sweep_provider(
         tally.update(failed=1, message="Ran out of time waiting for the provider; the next run continues.")
         tally["timed_out"] = True
         _record_error(
-            source, ListingError(getattr(exc.cause, "code", "rate_limited"), None, getattr(exc.cause, "detail", None))
+            provider, ListingError(getattr(exc.cause, "code", "rate_limited"), None, getattr(exc.cause, "detail", None))
         )
         return tally
     except ListingError as error:
-        _record_error(source, error)
+        _record_error(provider, error)
         tally.update(failed=1, blocked=1 if error.missing_scope else 0, missing_scope=error.missing_scope)
         tally["message"] = error.detail or error.code
         return tally
     except Exception:
         logger.warning("%s directory sweep failed", provider, exc_info=True)
-        _record_error(source, ListingError("error"))
+        _record_error(provider, ListingError("error"))
         tally.update(failed=1, message="The sweep failed; see the server log.")
         return tally
+    permission.note_missing_permission(provider, None)
     departed = [*applied["departed"], *finished["departed"]]
     tally.update(
         read=applied["read"],
@@ -189,7 +192,7 @@ def read_one(provider: str, email: str) -> dict[str, Any]:
         applied = repo.apply_listed(source, [listed])
         finished = repo.finish_sweep(source, cursor=None, seen=None, header=False)
     except ListingError as error:
-        _record_error(source, error)
+        _record_error(provider, error)
         tally.update(failed=1, blocked=1 if error.missing_scope else 0, missing_scope=error.missing_scope)
         tally["message"] = error.detail or error.code
         return tally

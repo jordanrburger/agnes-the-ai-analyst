@@ -8,11 +8,57 @@ PROVIDERS = ("entra", "okta", "google")
 SYNC_PREFIX = "sync:"
 SYNC_SOURCES = ("sync:entra", "sync:okta", "sync:google")
 LABELS = {"entra": "Microsoft Entra ID", "okta": "Okta", "google": "Google Workspace"}
-MISSING_SCOPE = {
-    "entra": "User.Read.All",
-    "okta": "okta.users.read",
-    "google": "https://www.googleapis.com/auth/admin.directory.user.readonly",
+
+
+@dataclass(frozen=True)
+class Permission:
+    name: str
+    where_to_grant: str
+    without_it: str
+
+
+PEOPLE_PERMISSIONS: dict[str, Permission] = {
+    "entra": Permission(
+        "User.Read.All",
+        "App registrations → API permissions → Microsoft Graph → Application → User.Read.All → Grant admin consent",
+        'No titles, managers, units or status changes from Entra; no "Only in Entra" list',
+    ),
+    "okta": Permission(
+        "okta.users.read",
+        "Applications → the Agnes app → Okta API Scopes → Grant",
+        'No titles, managers, units or status changes from Okta; no "Only in Okta" list; '
+        "in group mode, only people in the mirrored groups",
+    ),
+    "google": Permission(
+        "https://www.googleapis.com/auth/admin.directory.user.readonly",
+        "Admin console → Security → API controls → Domain-wide delegation → the client id → add the scope",
+        'No titles, managers, units or status changes from Google; no "Only in Google" list',
+    ),
 }
+GROUP_MEMBERSHIPS_STALE = "Group memberships from {} are not refreshed; people keep the groups they had"
+GROUP_PERMISSIONS: dict[str, Permission] = {
+    "entra": Permission(
+        "GroupMember.Read.All and User.Read.All",
+        "App registrations → API permissions → Microsoft Graph → Application → "
+        "GroupMember.Read.All and User.Read.All → Grant admin consent",
+        GROUP_MEMBERSHIPS_STALE.format("Entra"),
+    ),
+    "okta": Permission(
+        "okta.users.read and the Read-only Administrator role",
+        "Applications → the Agnes app → Okta API Scopes → Grant okta.users.read; Admin roles → Read-only Administrator",
+        GROUP_MEMBERSHIPS_STALE.format("Okta"),
+    ),
+    "okta_groups": Permission(
+        "okta.groups.read",
+        "Applications → the Agnes app → Okta API Scopes → Grant okta.groups.read",
+        GROUP_MEMBERSHIPS_STALE.format("Okta"),
+    ),
+}
+GROUP_PERMISSION_CODES: dict[str, frozenset[str]] = {
+    "okta": frozenset({"scope_not_granted", "role_missing", "group_listing_forbidden"}),
+    "entra": frozenset({"permission_missing"}),
+}
+MISSING_SCOPE = {p: PEOPLE_PERMISSIONS[p].name for p in PROVIDERS}
 MISSING_SCOPE_CODES = ("scope_not_granted", "permission_missing")
 SETTINGS_PATH = {
     "entra": "Admin > Settings > Access > Microsoft Entra ID group source",
@@ -32,6 +78,21 @@ def source_for(provider: str) -> str:
     if provider not in PROVIDERS:
         raise ValueError(f"unknown directory sync provider {provider!r}")
     return SYNC_PREFIX + provider
+
+
+def people_permission(provider: str, *, service_account: str | None = None, client_id: str | None = None) -> Permission:
+    permission = PEOPLE_PERMISSIONS[provider]
+    if provider != "google":
+        return permission
+    delegation = "Admin console → Security → API controls → Domain-wide delegation"
+    if client_id:
+        where = f"{delegation} → the client id {client_id} (service account {service_account}) → add the scope"
+    else:
+        where = (
+            f"{delegation} → the client id of the service account {service_account or 'Agnes runs as'} → add the scope. "
+            'The client id is in Google Cloud console → IAM → Service accounts → the account → "OAuth 2 Client ID".'
+        )
+    return Permission(permission.name, where, permission.without_it)
 
 
 def not_configured_message(provider: str) -> str:
