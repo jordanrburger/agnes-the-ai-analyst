@@ -176,12 +176,12 @@
 }
 
 .space-folder-card__select {
-  top: 0;
+  top: 8px;
   left: 8px;
 }
 
 .space-folder-card__actions {
-  top: 0;
+  top: 8px;
   right: 8px;
 }
 
