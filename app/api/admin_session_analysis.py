@@ -36,7 +36,7 @@ import logging
 import time
 import uuid
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -326,6 +326,8 @@ class SessionAnalysisStatus(BaseModel):
     analyzed_count: int
     waiting_count: int | None = None
     oldest_waiting_at: str | None = None
+    skipped_unchanged_7d: int | None = None
+    last_skip_at: str | None = None
     last_analyst_run: str | None
     last_failure: FacetsFailure | None
     hierarchy: bool = False
@@ -609,16 +611,49 @@ def _analyst_failure() -> dict | None:
         return None
     if not rows:
         return None
-    params = rows[0].get("params") or {}
+    refusal = parse_provider_refusal(_run_params(rows[0]).get("provider_refused"))
+    if refusal is None:
+        return None
+    return {**refusal, "corpus": "analyst", "at": _iso(rows[0].get("timestamp"))}
+
+
+def _run_params(row: dict) -> dict:
+    params = row.get("params") or {}
     if isinstance(params, str):
         try:
             params = json.loads(params)
         except ValueError:
-            return None
-    refusal = parse_provider_refusal(params.get("provider_refused") if isinstance(params, dict) else None)
-    if refusal is None:
+            return {}
+    return params if isinstance(params, dict) else {}
+
+
+def _unchanged_skips(cfg: dict | None) -> dict | None:
+    if cfg is None or "analyst" not in cfg["corpora"]:
         return None
-    return {**refusal, "corpus": "analyst", "at": _iso(rows[0].get("timestamp"))}
+    from src.repositories import audit_repo
+
+    count, last = 0, None
+    cursor = None
+    since = datetime.now(UTC) - timedelta(days=7)
+    try:
+        while True:
+            rows, cursor = audit_repo().query(
+                since=since, action="run_session_processor:facets", cursor=cursor, limit=500
+            )
+            for row in rows:
+                store = _run_params(row).get("store")
+                if not isinstance(store, dict):
+                    continue
+                count += int(store.get("skipped_unchanged") or 0)
+                at = store.get("last_skip_at")
+                if isinstance(at, str) and (last is None or at > last):
+                    last = at
+            if cursor is None:
+                break
+    except Exception:
+        logger.debug("session-analysis: could not read the unchanged-skip counts", exc_info=True)
+        return None
+    return {"count": count, "last": last}
 
 
 def _last_failure() -> dict | None:
@@ -895,6 +930,7 @@ def status(_user: dict = Depends(require_transcript_access)) -> dict:
         # Never let an observability read break the page that reports it.
         logger.debug("session-analysis: could not read the last processor run", exc_info=True)
     backlog = _store_backlog(cfg)
+    skips = _unchanged_skips(cfg)
     interval_minutes = (cfg or {}).get("interval_minutes")
     clustering_cfg, clustering_reason = _clustering_availability()
     return {
@@ -912,6 +948,8 @@ def status(_user: dict = Depends(require_transcript_access)) -> dict:
         "analyzed_count": repo.count_rows(None),
         "waiting_count": backlog["count"] if backlog else None,
         "oldest_waiting_at": backlog["oldest"].isoformat() if backlog and backlog["oldest"] else None,
+        "skipped_unchanged_7d": skips["count"] if skips else None,
+        "last_skip_at": skips["last"] if skips else None,
         "last_analyst_run": last_run.isoformat() if last_run else None,
         "last_failure": _last_failure(),
         "hierarchy": hierarchy_enabled(),

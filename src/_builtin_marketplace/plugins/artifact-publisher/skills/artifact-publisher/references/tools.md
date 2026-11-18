@@ -16,6 +16,11 @@ have not made before.
 | `artifact_create` | `agnes artifact create --html F [--markdown-source F] \| --markdown F [--mode M --remote]` | `POST /api/artifacts` | any signed-in user |
 | `artifact_update` | `agnes artifact update ID --base-version N --html F ...` | `POST /api/artifacts/{id}/versions` | Editors, or permitted agent content grant plus current read |
 | `artifact_get` | `agnes artifact show ID` | `GET /api/artifacts/{id}` | readers |
+| `artifact_edit` | `agnes artifact edit ID --base-version N [--from-version M] --old TEXT --new TEXT [--span ID --span-new TEXT] [--ops-file F] [--idempotency-key KEY]` | `POST /api/artifacts/{id}/edits`, body `{base_version, from_version?, ops: [{op: "replace_text", old or span, new}], idempotency_key, note?}`; answers a server `receipt` whose `summary` is quoted as it is, then render the published version | Editors, or permitted agent content grant plus current read; HTML versions only, only while artifact edits are turned on |
+| `artifact_outline(artifact_id=ID, version=N?, cursor=C?, limit=200)` (the head version when left out) | `agnes artifact outline ID [--version N] [--cursor C] [--limit N] [--json]` (the head version when left out) | `GET /api/artifacts/{id}/versions/{n}/outline?limit=200&cursor=C`; spans in `data` with `path`, `heading`, `duplicates`, `occurrence` and, for repeated text, `before`/`after`; continue with `next_cursor` while `has_more` | readers; HTML versions only |
+| `artifact_part_read` | `agnes artifact part ID --version N --part design\|behaviour\|content\|data\|manifest [--name DATASET]` | `GET /api/artifacts/{id}/versions/{n}/parts/{part}?name=` | readers; composed versions only (see `composed.md`) |
+| `artifact_lock` | `agnes artifact lock ID [--unlock]` | `PUT /api/artifacts/{id}/look-lock`, body `{locked}` | the owner; composed artifacts only |
+| `artifact_render` | `agnes render ID [--version N] [--viewport desktop --viewport phone] [--out DIR]` or `agnes render URL --url` | `POST /api/render-jobs` then `GET /api/render-jobs/{id}` | readers of the artifact; a URL only within the instance's sandbox egress rules; only while rendering is turned on |
 | `artifact_list` | `agnes artifact list [QUERY]` | `GET /api/artifacts` | anyone |
 | `artifact_versions` | `agnes artifact versions ID` / `show ID --version N` | `GET /api/artifacts/{id}/versions[/{n}]` | readers |
 | `artifact_diff` | `agnes artifact diff ID A..B [--format unified\|json\|html]` | `GET /api/artifacts/{id}/diff/{a}..{b}?fmt=` | readers |
@@ -284,6 +289,7 @@ How to use them: the `artifact-live-data` skill.
 |---|---|---|
 | `artifact_reads` | `agnes artifact reads ID` | `GET /api/artifacts/{id}/reads` |
 | `artifact_visits` | `agnes artifact visits ID [--include-uninteracted]` | `GET /api/artifacts/{id}/visits` |
+| `artifact_guests` (list only; inviting, role, extend and remove are person-only) | `agnes artifact guests list\|invite\|role\|extend\|remove ID` | `GET`/`POST /api/artifacts/{id}/guests`, `PATCH`/`DELETE /api/artifacts/{id}/guests/{guest_id}` |
 | `artifact_utm_link` | `agnes artifact utm-link ID [--source] [--medium] [--campaign] [--term] [--content]` | computed, no server state |
 | `artifact_webhook_add` | `agnes artifact webhook add ID --url URL [--events version,comment] [--header "Name: value" \| --header-stdin]` | `POST /api/artifacts/{id}/webhooks` |
 | `artifact_webhook_list` | `agnes artifact webhook list ID` | `GET /api/artifacts/{id}/webhooks` |

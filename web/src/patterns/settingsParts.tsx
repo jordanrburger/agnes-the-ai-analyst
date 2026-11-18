@@ -5,6 +5,7 @@ import {
   ChipEditor,
   Combobox,
   FileUpload,
+  MultiCombobox,
   PasswordInput,
   RadioGroup,
   SearchInput,
@@ -15,8 +16,17 @@ import {
   type FileUploadRejection,
 } from '@keboola/design'
 import { useRouter } from '@tanstack/react-router'
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react'
 import { ConfirmAction } from './ConfirmAction'
+import { multiPicker, type PickerGroup } from './EditableRows'
 import { StateView } from './StateView'
 import { DialogShell } from './DialogShell'
 import { StatusMark } from './StatusMark'
@@ -70,6 +80,8 @@ export interface SettingOption {
   value: string
   label: string
   description?: string
+  group?: string
+  groupIcon?: ReactNode
   swatch?: string
   unavailable?: string
 }
@@ -115,6 +127,7 @@ export interface SettingItem {
   implicitValue?: SettingValue
   example?: string
   warning?: string
+  emptyLabel?: string
 }
 
 export interface SettingsChange {
@@ -162,7 +175,7 @@ export function shownValue(item: SettingItem, value: SettingValue, reset = false
     return value ? 'new key' : item.secretSet ? 'stored' : 'not set'
   }
   if (item.control === 'duration' && !value) return 'forever'
-  if (item.control === 'chips' && isEmptyValue(asList(value))) return 'any domain'
+  if (item.control === 'chips' && isEmptyValue(asList(value))) return item.emptyLabel ?? 'none'
   if (item.control === 'checks' || item.control === 'chips') {
     return asList(value)
       .map((v) => item.options?.find((o) => o.value === v)?.label ?? v)
@@ -388,7 +401,9 @@ function ChecksControl({ item, id, value, disabled, onChange }: ControlProps) {
   const list = explicit.length ? explicit : asList(item.implicitValue ?? null)
   const options = item.options ?? []
   const filtering = options.length > QUICK_FILTER_THRESHOLD
-  const shown = filtering ? options.filter((o) => matchesAllTerms(o.label, query)) : options
+  const shown = filtering
+    ? options.filter((o) => matchesAllTerms([o.label, o.description ?? '', o.value], query))
+    : options
   return (
     <div className="settings__control-stack">
       {filtering && (
@@ -437,7 +452,49 @@ function ChecksControl({ item, id, value, disabled, onChange }: ControlProps) {
   )
 }
 
-function ChipsControl({ item, id, value, disabled, onChange }: ControlProps) {
+function OptionChipsControl({ item, id, value, disabled, onChange }: ControlProps) {
+  const { options, accepts } = item
+  const picker = useMemo(
+    () =>
+      multiPicker(
+        (options ?? []).map((o) => ({
+          value: o.value,
+          label: o.label,
+          detail: o.description,
+          group: o.group,
+          groupIcon: o.groupIcon,
+        })),
+        { accepts: accepts && ((v: string) => accepts.test(v)) },
+      ),
+    [options, accepts],
+  )
+  const list = asList(value)
+  return (
+    <MultiCombobox<string, PickerGroup>
+      {...picker}
+      id={id}
+      aria-label={item.label}
+      value={list}
+      disabled={disabled}
+      placeholder={list.length ? 'Add another' : 'Search, then pick'}
+      allowClear
+      allowCreate
+      selectableGroups
+      collapsibleGroups
+      createSeparator=","
+      onValueChange={(next: string[]) =>
+        onChange({ value: item.kind === 'list' ? next : next.join(', ') })
+      }
+    />
+  )
+}
+
+function ChipsControl(props: ControlProps) {
+  if (props.item.options?.length) return <OptionChipsControl {...props} />
+  return <FreeChipsControl {...props} />
+}
+
+function FreeChipsControl({ item, id, value, disabled, onChange }: ControlProps) {
   const list = asList(value)
   const [error, setError] = useState<string | null>(null)
   const write = (next: string[]) =>

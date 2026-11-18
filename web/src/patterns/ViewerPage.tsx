@@ -1,5 +1,14 @@
 import { Presentation, X } from '@keboola/design/icons'
-import { useEffect, useRef, type ReactNode } from 'react'
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react'
 import { ApiError } from '../api/errors'
 import { IconButton } from './IconButton'
 import type { QueryLike } from './IndexPage'
@@ -44,6 +53,7 @@ export interface ViewerPageProps<T> {
   query: QueryLike<T>
   bar: (entity: T) => ViewerBar
   banners?: (entity: T) => ReactNode
+  status?: (entity: T) => ReactNode
   canvas: (entity: T) => ReactNode
   panels?: (entity: T) => ViewerPanel[]
   leading?: (entity: T) => ViewerLeading | null
@@ -54,6 +64,9 @@ export interface ViewerPageProps<T> {
   lastPanel?: string | null
   presenting?: boolean
   onPresentingChange?: (presenting: boolean) => void
+  presentNotes?: (entity: T) => ReactNode
+  onPresentKey?: (key: string) => void
+  presentMode?: 'full' | 'inline'
   loading: ReactNode
   failed?: ReactNode
   notFound: ReactNode
@@ -64,39 +77,211 @@ function isNotFound(error: unknown): boolean {
   return error instanceof ApiError && error.status === 404
 }
 
-function Present({ onExit, children }: { onExit: () => void; children: ReactNode }) {
-  const root = useRef<HTMLDivElement | null>(null)
+function usePresenting(
+  stage: RefObject<HTMLDivElement | null>,
+  presenting: boolean,
+  full: boolean,
+  onExit: () => void,
+  onKey?: (key: string) => void,
+) {
   const exit = useRef(onExit)
   exit.current = onExit
+  const key = useRef(onKey)
+  key.current = onKey
   useEffect(() => {
-    const node = root.current
-    node?.focus()
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') exit.current()
+    if (!presenting) return
+    const node = stage.current
+    const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const frame = node?.querySelector<HTMLIFrameElement>('.viewer-page__canvas iframe')
+    if (frame) frame.focus()
+    else node?.focus()
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!full && (event.defaultPrevented || !inStage(node, event.target))) return
+      if (event.key === 'Escape') {
+        exit.current()
+        return
+      }
+      if (key.current && PRESENT_KEYS.includes(event.key)) {
+        event.preventDefault()
+        key.current(event.key)
+      }
     }
     let entered = false
     const onFullscreen = () => {
       if (document.fullscreenElement) entered = true
       else if (entered) exit.current()
     }
-    document.addEventListener('keydown', onKey)
+    document.addEventListener('keydown', onKeyDown)
     document.addEventListener('fullscreenchange', onFullscreen)
-    void node?.requestFullscreen?.().catch(() => undefined)
+    if (full) void node?.requestFullscreen?.().catch(() => undefined)
     return () => {
-      document.removeEventListener('keydown', onKey)
+      document.removeEventListener('keydown', onKeyDown)
       document.removeEventListener('fullscreenchange', onFullscreen)
       if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined)
+      if (trigger?.isConnected) trigger.focus()
     }
-  }, [])
+  }, [presenting, full, stage])
+}
+
+function inStage(stage: HTMLElement | null, target: EventTarget | null): boolean {
+  if (!stage || !(target instanceof Element)) return false
+  if (!stage.contains(target)) return false
+  if (target instanceof HTMLElement && target.isContentEditable) return false
+  return !target.closest('input, textarea, select, [contenteditable], [role="textbox"]')
+}
+
+const PRESENT_KEYS: readonly string[] = [
+  'ArrowRight',
+  'ArrowLeft',
+  ' ',
+  'PageDown',
+  'PageUp',
+  'Home',
+  'End',
+]
+
+interface Width {
+  key: string
+  start: number
+  min: number
+  max: number
+  grows: 1 | -1
+}
+
+const LEAD_WIDTH: Width = {
+  key: 'viewer-page:lead-width',
+  start: 280,
+  min: 200,
+  max: 480,
+  grows: 1,
+}
+const PANEL_WIDTH: Width = {
+  key: 'viewer-page:panel-width',
+  start: 400,
+  min: 320,
+  max: 640,
+  grows: -1,
+}
+const STEP = 16
+
+function clamp(width: Width, px: number): number {
+  return Math.round(Math.min(width.max, Math.max(width.min, px)))
+}
+
+function savedWidth(width: Width): number {
+  try {
+    const saved = Number(window.localStorage.getItem(width.key))
+    return saved ? clamp(width, saved) : width.start
+  } catch {
+    return width.start
+  }
+}
+
+export interface ViewerResize {
+  px: number
+  handle: (label: string) => ReactNode
+}
+
+const STAGE_MIN = 360
+
+function fit(width: Width, handle: HTMLElement, next: number): number {
+  const panel = handle.parentElement
+  const shown = panel?.getBoundingClientRect().width ?? 0
+  const stage = panel?.parentElement?.querySelector('.viewer-page__stage')?.getBoundingClientRect()
+  const room = stage && stage.width > 0 ? shown + stage.width - STAGE_MIN : Infinity
+  return clamp(width, Math.min(next, Math.max(width.min, room)))
+}
+
+function useWidth(width: Width): ViewerResize {
+  const [px, setPx] = useState(() => savedWidth(width))
+  const drag = useRef<{ x: number; px: number; last: number } | null>(null)
+  useEffect(
+    () => () => {
+      if (drag.current) delete document.documentElement.dataset.viewerResizing
+    },
+    [],
+  )
+  const commit = (handle: HTMLElement, next: number) => {
+    const value = fit(width, handle, next)
+    setPx(value)
+    try {
+      window.localStorage.setItem(width.key, String(value))
+    } catch {
+      return
+    }
+  }
+  const shownWidth = (handle: HTMLElement) =>
+    Math.round(handle.parentElement?.getBoundingClientRect().width || px)
+  const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return
+    event.preventDefault()
+    event.currentTarget.setPointerCapture?.(event.pointerId)
+    const from = shownWidth(event.currentTarget)
+    drag.current = { x: event.clientX, px: from, last: from }
+    document.documentElement.dataset.viewerResizing = ''
+  }
+  const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!drag.current) return
+    drag.current.last = fit(
+      width,
+      event.currentTarget,
+      drag.current.px + (event.clientX - drag.current.x) * width.grows,
+    )
+    setPx(drag.current.last)
+  }
+  const end = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!drag.current) return
+    const start = drag.current
+    drag.current = null
+    delete document.documentElement.dataset.viewerResizing
+    if (event.currentTarget.hasPointerCapture?.(event.pointerId))
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    commit(event.currentTarget, start.last)
+  }
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const from = shownWidth(event.currentTarget)
+    const moves: Record<string, number> = {
+      ArrowLeft: from - STEP * width.grows,
+      ArrowRight: from + STEP * width.grows,
+      Home: width.min,
+      End: width.max,
+    }
+    if (!(event.key in moves)) return
+    event.preventDefault()
+    commit(event.currentTarget, moves[event.key]!)
+  }
+  return {
+    px,
+    handle: (label) => (
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label={label}
+        aria-valuemin={width.min}
+        aria-valuemax={width.max}
+        aria-valuenow={px}
+        tabIndex={0}
+        className="viewer-page__resize"
+        data-edge={width.grows === 1 ? 'end' : 'start'}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={end}
+        onPointerCancel={end}
+        onLostPointerCapture={end}
+        onKeyDown={onKeyDown}
+        onDoubleClick={(event) => commit(event.currentTarget, width.start)}
+      />
+    ),
+  }
+}
+
+function PresentHint({ onExit }: { onExit: () => void }) {
   return (
-    <div ref={root} className="viewer-page__present" tabIndex={-1} role="dialog" aria-modal>
-      {children}
-      <div className="viewer-page__present-hint">
-        <span>Esc to leave</span>
-        <IconButton label="Leave presentation" variant="invisible" size="icon" onClick={onExit}>
-          <X aria-hidden size={16} />
-        </IconButton>
-      </div>
+    <div className="viewer-page__present-hint">
+      <span>Esc to leave</span>
+      <IconButton label="Leave presentation" variant="invisible" size="icon" onClick={onExit}>
+        <X aria-hidden size={16} />
+      </IconButton>
     </div>
   )
 }
@@ -105,6 +290,7 @@ export function ViewerPage<T>({
   query,
   bar,
   banners,
+  status,
   canvas,
   panels,
   leading,
@@ -115,6 +301,9 @@ export function ViewerPage<T>({
   lastPanel = null,
   presenting = false,
   onPresentingChange,
+  presentNotes,
+  onPresentKey,
+  presentMode = 'full',
   loading,
   failed,
   notFound,
@@ -123,6 +312,13 @@ export function ViewerPage<T>({
   const pageRef = useRef<HTMLDivElement | null>(null)
   const focusPanel = useRef(false)
   const focusToggle = useRef(false)
+  const stageRef = useRef<HTMLDivElement | null>(null)
+  const leadResize = useWidth(LEAD_WIDTH)
+  const panelResize = useWidth(PANEL_WIDTH)
+  const present = presenting && !!onPresentingChange
+  const leave = () => onPresentingChange?.(false)
+  const full = present && presentMode === 'full'
+  usePresenting(stageRef, present, full, leave, onPresentKey)
   useEffect(() => {
     const page = pageRef.current
     if (!page) return
@@ -150,6 +346,8 @@ export function ViewerPage<T>({
   const active = tabs.find((t) => t.value === panel) ?? null
   const shown = canvas(entity)
   const notices = banners?.(entity)
+  const floating = status?.(entity)
+  const presented = present ? presentNotes?.(entity) : null
   const reopen = tabs.find((t) => t.value === lastPanel) ?? tabs[0] ?? null
   const lead = onLeadingChange ? (leading?.(entity) ?? null) : null
   return (
@@ -223,18 +421,39 @@ export function ViewerPage<T>({
       />
       <div className="viewer-page__body">
         {lead && leadingOpen && onLeadingChange && (
-          <ViewerLeadPanel label={lead.label} onClose={() => onLeadingChange(false)}>
+          <ViewerLeadPanel
+            label={lead.label}
+            onClose={() => onLeadingChange(false)}
+            resize={leadResize}
+          >
             {lead.body}
           </ViewerLeadPanel>
         )}
-        <div className="viewer-page__stage">
-          {notices && <div className="viewer-page__banners">{notices}</div>}
+        <div
+          ref={stageRef}
+          className="viewer-page__stage"
+          data-presenting={present ? presentMode : undefined}
+          tabIndex={present ? -1 : undefined}
+          role={full ? 'dialog' : undefined}
+          aria-modal={full || undefined}
+          aria-label={full ? head.title : undefined}
+        >
+          {present
+            ? presented && <div className="viewer-page__banners">{presented}</div>
+            : notices && <div className="viewer-page__banners">{notices}</div>}
           <div className="viewer-page__canvas">{shown}</div>
+          {floating && (
+            <div className="viewer-page__status" role="status">
+              {floating}
+            </div>
+          )}
+          {present && <PresentHint onExit={leave} />}
         </div>
         {active && (
           <aside
             className="viewer-page__panel"
             aria-label={active.label}
+            style={{ '--viewer-panel-width': `${panelResize.px}px` } as CSSProperties}
             onKeyDown={(event) => {
               if (event.key !== 'Escape' || event.defaultPrevented) return
               if (
@@ -248,6 +467,7 @@ export function ViewerPage<T>({
               onPanelChange(null)
             }}
           >
+            {panelResize.handle(`Resize ${active.label}`)}
             <SidePanel
               docked
               open
@@ -279,9 +499,6 @@ export function ViewerPage<T>({
           </aside>
         )}
       </div>
-      {presenting && onPresentingChange && (
-        <Present onExit={() => onPresentingChange(false)}>{shown}</Present>
-      )}
       {children}
     </div>
   )
@@ -290,17 +507,24 @@ export function ViewerPage<T>({
 export function ViewerLeadPanel({
   label,
   onClose,
+  resize,
   children,
 }: {
   label: string
   onClose: () => void
+  resize?: ViewerResize
   children: ReactNode
 }) {
   return (
-    <aside className="viewer-page__lead" aria-label={label}>
+    <aside
+      className="viewer-page__lead"
+      aria-label={label}
+      style={resize ? ({ '--viewer-lead-width': `${resize.px}px` } as CSSProperties) : undefined}
+    >
       <SidePanel docked open onOpenChange={(open) => !open && onClose()} title={label}>
         {children}
       </SidePanel>
+      {resize?.handle(`Resize ${label}`)}
     </aside>
   )
 }

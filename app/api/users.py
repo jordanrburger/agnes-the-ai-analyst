@@ -13,6 +13,7 @@ from sqlalchemy import exc as sa_exc
 from app.api._display_name import normalize_display_name
 from app.api.data_apps_identity import revoke_account_credentials
 from app.auth.access import is_user_admin, require_admin
+from app.auth.group_sources import group_labels
 from app.auth.dependencies import _get_db
 from app.auth.super_admin import (
     guard_listed_email,
@@ -98,6 +99,7 @@ class GroupBrief(BaseModel):
     # needs the origin to pick the right swatch.
     origin: str = "custom"
     display_name: str
+    directory_name: str | None = None
 
 
 class UsersSummaryResponse(BaseModel):
@@ -186,6 +188,7 @@ def _user_groups(account: dict, viewer_super: bool = False) -> list[GroupBrief]:
                 is_system=bool(r["is_system"]),
                 origin=origin,
                 display_name=_display_name(r),
+                directory_name=group_labels.directory_name(r),
             )
         )
     return briefs

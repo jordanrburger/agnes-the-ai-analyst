@@ -2010,6 +2010,17 @@ CATALOG: dict[str, AuditEvent] = {
     "access_policy.set": AuditEvent(
         "access_policy.set", "mutation", "An admin attached or edited a table access policy."
     ),
+    "access_policy.writer.allow": AuditEvent(
+        "access_policy.writer.allow", "mutation", "An admin allowed a service account to write a table's access policy."
+    ),
+    "access_policy.writer.remove": AuditEvent(
+        "access_policy.writer.remove",
+        "mutation",
+        "An admin revoked a service account's access-policy writer allowance.",
+    ),
+    "access_policy.context.read": AuditEvent(
+        "access_policy.context.read", "read", "A job checked mapping synchronization times and a full-access group."
+    ),
     "access_policy.clear": AuditEvent("access_policy.clear", "mutation", "An admin cleared a table's access policy."),
     "data_source.bigquery_connection_test": AuditEvent(
         "data_source.bigquery_connection_test",
@@ -2103,6 +2114,33 @@ CATALOG: dict[str, AuditEvent] = {
         "sharepoint_connection.manual_site_remove",
         "mutation",
         "An admin removed a SharePoint site previously added by URL.",
+    ),
+    "sharepoint_connection.site_registration_set": AuditEvent(
+        "sharepoint_connection.site_registration_set",
+        "mutation",
+        "An admin named the service accounts that may register a SharePoint connection's sites, and the groups "
+        "granted each new site's collection.",
+    ),
+    "sharepoint_site.register": AuditEvent(
+        "sharepoint_site.register",
+        "mutation",
+        "A site registrar (a named service account, or an admin) added a granted SharePoint site to a connection.",
+    ),
+    "sharepoint_site.remove": AuditEvent(
+        "sharepoint_site.remove",
+        "mutation",
+        "A site registrar removed a registered SharePoint site and purged its documents, facts and collection.",
+    ),
+    "sharepoint_site.revoked_purge": AuditEvent(
+        "sharepoint_site.revoked_purge",
+        "mutation",
+        "A crawl confirmed the app's grant on a registered SharePoint site is gone and purged the site's documents, "
+        "facts and collection.",
+    ),
+    "sharepoint_site.revoked_purge_held": AuditEvent(
+        "sharepoint_site.revoked_purge_held",
+        "mutation",
+        "A crawl found every registered site on a connection refused at once and held their purges for an admin.",
     ),
     "sharepoint_connection.scope_bulk_add": AuditEvent(
         "sharepoint_connection.scope_bulk_add",
@@ -2339,6 +2377,30 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A person asked for a brief on one of their meetings or issues (returned to them and kept for the day; "
         "the model call itself is in the llm_calls ledger).",
+    ),
+    "monitoring.read": AuditEvent("monitoring.read", "read", "A caller read their authorized monitored indicators."),
+    "monitoring.set_saved": AuditEvent("monitoring.set_saved", "mutation", "An indicator set was saved."),
+    "monitoring.set_deleted": AuditEvent("monitoring.set_deleted", "mutation", "An indicator set was removed."),
+    "monitoring.indicator_saved": AuditEvent(
+        "monitoring.indicator_saved", "mutation", "A monitored indicator was saved."
+    ),
+    "monitoring.indicator_deleted": AuditEvent(
+        "monitoring.indicator_deleted", "mutation", "A monitored indicator was removed."
+    ),
+    "monitoring.selection_changed": AuditEvent(
+        "monitoring.selection_changed", "mutation", "A person's followed indicators changed."
+    ),
+    "monitoring.evaluation_requested": AuditEvent(
+        "monitoring.evaluation_requested", "mutation", "An indicator evaluation was requested."
+    ),
+    "monitoring.finding_acknowledged": AuditEvent(
+        "monitoring.finding_acknowledged", "mutation", "A person acknowledged a finding revision."
+    ),
+    "monitoring.finding_snoozed": AuditEvent(
+        "monitoring.finding_snoozed", "mutation", "A person changed a finding's snooze."
+    ),
+    "monitoring.findings_delivered": AuditEvent(
+        "monitoring.findings_delivered", "mutation", "Delivery of finding revisions was recorded."
     ),
     "home.layout.save": AuditEvent("home.layout.save", "mutation", "A person saved how their Home is arranged."),
     "home.layout.reset": AuditEvent(
@@ -3110,6 +3172,28 @@ CATALOG: dict[str, AuditEvent] = {
         "A person read one note another person shares with them; params name the owner, the path, the principal "
         "that admitted them and the commit.",
     ),
+    "knowledge_repository.shares_listed": AuditEvent(
+        "knowledge_repository.shares_listed",
+        "read",
+        "A person listed what they share from their own Personal Knowledge Repository and with whom.",
+    ),
+    "knowledge_repository.share_reads_read": AuditEvent(
+        "knowledge_repository.share_reads_read",
+        "read",
+        "A person read who was shown which of their shared notes, and when; never what the readers searched for.",
+    ),
+    "knowledge_repository.share_stopped": AuditEvent(
+        "knowledge_repository.share_stopped",
+        "mutation",
+        "A person stopped one of their shares, for everyone or for one person or group, from Agnes; params name "
+        "the share's glob, the principal stopped, the surface and whether the vault is written back.",
+    ),
+    "knowledge_repository.share_stop_cleared": AuditEvent(
+        "knowledge_repository.share_stop_cleared",
+        "mutation",
+        "A person cleared a stop on one of their shares when sharing it again from their vault; params name the "
+        "share's glob and the principal.",
+    ),
     "knowledge_repository.metadata_read": AuditEvent(
         "knowledge_repository.metadata_read",
         "read",
@@ -3177,6 +3261,18 @@ CATALOG: dict[str, AuditEvent] = {
         "A conversation re-read at a newer signal prompt version withdrew the proposal evidence it no longer "
         "supports and re-pointed the rest to the new signals.",
     ),
+    "memory.evidence_kept": AuditEvent(
+        "memory.evidence_kept",
+        "mutation",
+        "A conversation re-read did not find a lesson again, but the proposal evidence's quote is still in the "
+        "conversation word for word, so the evidence was kept instead of withdrawn.",
+    ),
+    "memory.evidence_restored": AuditEvent(
+        "memory.evidence_restored",
+        "mutation",
+        "An operator restored proposal evidence that a conversation re-read had withdrawn, because its quote is "
+        "still in the conversation word for word.",
+    ),
     "memory.source_gap_promoted": AuditEvent(
         "memory.source_gap_promoted",
         "mutation",
@@ -3186,6 +3282,44 @@ CATALOG: dict[str, AuditEvent] = {
         "memory.open_question_answered",
         "mutation",
         "An admin answered an open knowledge question; the answer was recorded as a memory signal for review.",
+    ),
+    "memory.question_offer_requested": AuditEvent(
+        "memory.question_offer_requested",
+        "mutation",
+        "A person's web chat asked, after a finished turn, whether to offer them an open knowledge question; params "
+        "say whether one was offered.",
+    ),
+    "memory.question_offer_answered": AuditEvent(
+        "memory.question_offer_answered",
+        "mutation",
+        "A person answered an open knowledge question offered to them in chat; the answer was recorded as a memory "
+        "signal for review.",
+    ),
+    "memory.question_offer_declined": AuditEvent(
+        "memory.question_offer_declined",
+        "mutation",
+        "A person said an open knowledge question offered to them in chat is not for them.",
+    ),
+    "user.question_offers.update": AuditEvent(
+        "user.question_offers.update",
+        "mutation",
+        "A user turned offers of open knowledge questions in chat on or off for themselves.",
+    ),
+    "memory.question_ask_answered": AuditEvent(
+        "memory.question_ask_answered",
+        "mutation",
+        "A person answered an open knowledge question they were asked; any look-alikes they marked were merged "
+        "first and the answer was recorded as a memory signal for review.",
+    ),
+    "memory.question_ask_passed": AuditEvent(
+        "memory.question_ask_passed",
+        "mutation",
+        "A person said they were not the one to answer an open knowledge question they were asked.",
+    ),
+    "memory.question_ask_dismissed": AuditEvent(
+        "memory.question_ask_dismissed",
+        "mutation",
+        "A person dismissed an open knowledge question they were asked.",
     ),
     "memory.open_question_dismissed": AuditEvent(
         "memory.open_question_dismissed",
@@ -3313,6 +3447,9 @@ CATALOG: dict[str, AuditEvent] = {
     "sharepoint_connection.scopes_read": AuditEvent(
         "sharepoint_connection.scopes_read", "read", "An admin read a SharePoint connection's configured scopes."
     ),
+    "sharepoint_site.list": AuditEvent(
+        "sharepoint_site.list", "read", "A site registrar listed the sites registered on a SharePoint connection."
+    ),
     "sharepoint_connection.tree_browse": AuditEvent(
         "sharepoint_connection.tree_browse",
         "read",
@@ -3423,9 +3560,10 @@ CATALOG: dict[str, AuditEvent] = {
     "data_app.job_run": AuditEvent(
         "data_app.job_run",
         "mutation",
-        "A run of an App job was started, by a person or by the job's schedule, in a one-off container from the "
-        "App's deployed code; params name the job, the run, who started it (`triggered_by`: `schedule` or a user "
-        "id), the deployment and its commit, the data identity the App runs as, the service account when it is "
+        "A run of an App job was started by a person, its schedule or a workflow in a one-off container from the "
+        "App's deployed code; params name the job, the run, its server-recorded origin (`triggered_by`: `schedule`, "
+        "a user id, `workflow:<run_id>` or `workflow:instance:<owner_id>:<run_id>`), the deployment and its commit, "
+        "the data identity the App runs as, the service account when it is "
         "bound to one, and whether the container started.",
     ),
     "data_app.job_run_read": AuditEvent(
@@ -4024,6 +4162,11 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An admin or a responder marked an issue report as waiting on its reporter, or took that back",
     ),
+    "issue.escalated": AuditEvent(
+        "issue.escalated",
+        "mutation",
+        "The reporter or a participant asked for a person on a report held for an automated answer",
+    ),
     "issue.reassigned": AuditEvent(
         "issue.reassigned", "mutation", "An admin or a responder moved an issue report to another responder"
     ),
@@ -4119,6 +4262,51 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "A report's screenshot was viewed through the signed link its chat mirror carried",
     ),
+    "issue_connector.create": AuditEvent(
+        "issue_connector.create",
+        "mutation",
+        "An admin registered an Issue Connector with its own service account and token.",
+    ),
+    "issue_connector.read": AuditEvent(
+        "issue_connector.read", "read", "An admin read the Issue Connectors, with their service accounts."
+    ),
+    "issue_connector.update": AuditEvent(
+        "issue_connector.update", "mutation", "An admin changed an Issue Connector's settings."
+    ),
+    "issue_connector.token_rotate": AuditEvent(
+        "issue_connector.token_rotate",
+        "mutation",
+        "An admin minted a new token for an Issue Connector and revoked its earlier ones.",
+    ),
+    "issue_connector.resync": AuditEvent(
+        "issue_connector.resync", "mutation", "An admin expired every feed cursor an Issue Connector held."
+    ),
+    "issue_connector.filing_paused": AuditEvent(
+        "issue_connector.filing_paused",
+        "mutation",
+        "An Issue Connector went over its filing cap twice within ten minutes, so its filing was paused.",
+    ),
+    "issue.connector_report_filed": AuditEvent(
+        "issue.connector_report_filed", "mutation", "An Issue Connector filed a report from a thread."
+    ),
+    "issue.connector_comment_added": AuditEvent(
+        "issue.connector_comment_added", "mutation", "An Issue Connector added a thread message to a report."
+    ),
+    "issue.connector_resolved": AuditEvent(
+        "issue.connector_resolved", "mutation", "An Issue Connector resolved a report in the name of its responder."
+    ),
+    "issue.connector_answered": AuditEvent(
+        "issue.connector_answered", "mutation", "The answer-first Issue Connector answered a held report."
+    ),
+    "issue.connector_acked": AuditEvent(
+        "issue.connector_acked", "mutation", "An Issue Connector acked the events it posted to its threads."
+    ),
+    "issue.connector_feed_read": AuditEvent(
+        "issue.connector_feed_read", "read", "An Issue Connector read the events of its linked reports."
+    ),
+    "issue.connector_links_read": AuditEvent(
+        "issue.connector_links_read", "read", "An Issue Connector read its links to catch up after a resync."
+    ),
     # -- 2026-09-08 LLM observability design §3.6 — the effective content-export
     # policy is written once at startup so the decision is in the trail.
     # Written by src/observability/content_policy.py with no actor: nobody
@@ -4183,6 +4371,11 @@ CATALOG: dict[str, AuditEvent] = {
         "artifact.version.submit", "mutation", "An Editor published a new version of an artifact."
     ),
     "artifact.version.delete": AuditEvent("artifact.version.delete", "mutation", "A version was deleted."),
+    "artifact.look_lock.set": AuditEvent(
+        "artifact.look_lock.set",
+        "mutation",
+        "The owner locked or unlocked the design and behaviour parts of a composed artifact.",
+    ),
     "artifact.head.pin": AuditEvent(
         "artifact.head.pin",
         "mutation",
@@ -4403,6 +4596,11 @@ CATALOG: dict[str, AuditEvent] = {
         "A guest was removed from an artifact; their sessions and codes end at once and the record stays for "
         "attribution.",
     ),
+    "artifact.guest.list": AuditEvent(
+        "artifact.guest.list",
+        "read",
+        "A manager read the guests invited to an artifact: their names, emails, roles and expiry.",
+    ),
     "artifact.guest.challenge_key_rotate": AuditEvent(
         "artifact.guest.challenge_key_rotate",
         "mutation",
@@ -4417,6 +4615,12 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "artifact.read": AuditEvent(
         "artifact.read", "read", "An artifact's metadata or content was read through the main API."
+    ),
+    "artifact.presence.read": AuditEvent(
+        "artifact.presence.read",
+        "read",
+        "A reader saw who else is reading an artifact page now (names of readers who chose to be shown); "
+        "one row per person, artifact and page per 15 minutes, params hold only the version and the count listed.",
     ),
     "artifact.sheet.create": AuditEvent(
         "artifact.sheet.create",
@@ -5161,6 +5365,11 @@ CATALOG: dict[str, AuditEvent] = {
     "telemetry.identity.unassign": AuditEvent(
         "telemetry.identity.unassign", "mutation", "An admin removed a client identity's assignment."
     ),
+    "telemetry.identity.claims_read": AuditEvent(
+        "telemetry.identity.claims_read",
+        "read",
+        "An admin read what a client identity's stored telemetry batches said about who sent them.",
+    ),
     "product_events.flush": AuditEvent(
         "product_events.flush",
         "system",
@@ -5250,6 +5459,11 @@ CATALOG: dict[str, AuditEvent] = {
         "ops_export.provisioned",
         "mutation",
         "The operator's provisioning call configured the ops export destination and Storage token.",
+    ),
+    "llm.provisioned": AuditEvent(
+        "llm.provisioned",
+        "mutation",
+        "The operator's provisioning call pointed chat and the main AI provider at a Vertex project.",
     ),
     "ops_export.status.read": AuditEvent(
         "ops_export.status.read",
@@ -5351,6 +5565,16 @@ CATALOG: dict[str, AuditEvent] = {
         "An admin read one service account's detail: its owner group, groups, rights and tokens.",
     ),
     "computer.create": AuditEvent("computer.create", "mutation", "A computer was created for a person."),
+    "render.request": AuditEvent(
+        "render.request",
+        "mutation",
+        "A person or agent queued a headless-browser render of a URL or an artifact version.",
+    ),
+    "render.evidence.read": AuditEvent(
+        "render.evidence.read",
+        "read",
+        "The caller downloaded a screenshot from one of their own render jobs.",
+    ),
     "computer.start": AuditEvent("computer.start", "mutation", "A computer was started."),
     "computer.hibernate": AuditEvent("computer.hibernate", "mutation", "A computer was hibernated."),
     "computer.reset": AuditEvent(
@@ -5427,6 +5651,12 @@ CATALOG: dict[str, AuditEvent] = {
         "user.lookup",
         "read",
         "A service account with the Find users right looked up user ids by id, email or linked identity.",
+    ),
+    "chat.tool_denied": AuditEvent(
+        "chat.tool_denied",
+        "system",
+        "A Copilot conversation's pre-tool policy refused a tool call before it ran; the tool name and a "
+        "reason class, never the arguments.",
     ),
 }
 

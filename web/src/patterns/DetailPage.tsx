@@ -209,7 +209,8 @@ export function DetailPage<T>({
     return () => window.removeEventListener('hashchange', onHash)
   }, [])
   useScrollToHash(query.data !== undefined)
-  if (query.isPending) return withSideNav(nav, <PageSkeleton kind="detail" label={loading} />)
+  if (query.isPending)
+    return withSideNav(nav, <PageSkeleton kind="detail" single={wide} label={loading} />)
   if (query.isError) {
     if (isNotFound(query.error)) return withSideNav(nav, <>{notFound}</>)
     return withSideNav(

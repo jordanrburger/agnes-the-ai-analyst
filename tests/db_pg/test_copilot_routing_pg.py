@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import httpx
@@ -369,7 +369,7 @@ def fixed_app(routing_app):
         "default",
         "main",
         "disabled",
-        "pinned",
+        "routed",
         "deleted_queued",
         "deleted_active",
         "deleted_account",
@@ -410,15 +410,22 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(fi
                     conn.execute(sa.text("UPDATE agents SET is_default=TRUE WHERE id='route-agent'"))
         if boundary in ("ordinary", "default"):
             assert copilot_background_runs_repo().unseen_results(parent.id) == []
-        await _ready(parent, version=4, expected=4)
+        if boundary in ("current", "routed"):
+            settings["chat"]["copilot"].update(
+                background_run_model="claude-haiku-5-5" if boundary == "routed" else "claude-sonnet-5-5",
+                background_run_time_limit_seconds=120,
+            )
+        if boundary == "routed":
+            with engine.begin() as conn:
+                conn.execute(sa.text("UPDATE agents SET model='claude-sonnet-5-5' WHERE id='route-agent'"))
+            await _ready(parent)
+        else:
+            await _ready(parent, version=4, expected=4)
         parent_scope = "main"
         background_path = "/api/broker/copilot-background"
         parent_headers = {}
         if boundary == "disabled":
             _select_harness(settings, "claude-code")
-        elif boundary == "pinned":
-            with engine.begin() as conn:
-                conn.execute(sa.text("UPDATE agents SET model='claude-sonnet-5-5' WHERE id='route-agent'"))
         parent_ticket = ticket_repo().mint(parent.id, parent_scope)
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
 
@@ -588,6 +595,14 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(fi
                     "_limits",
                     lambda *args, **kwargs: unlocked_external_call(original_limits, *args, **kwargs),
                 )
+                admitted_at = datetime.now(UTC).replace(microsecond=0)
+
+                class AdmissionClock(datetime):
+                    @classmethod
+                    def now(cls, tz=None):
+                        return admitted_at
+
+                admission.setattr(copilot_background_runs, "datetime", AdmissionClock)
                 receipt = await client.post(
                     background_path,
                     json={
@@ -598,13 +613,16 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(fi
                     },
                     headers={"authorization": "Bearer " + parent_ticket, **parent_headers},
                 )
-            if boundary in ("disabled", "pinned"):
+            if boundary == "disabled":
                 assert receipt.status_code == 409
                 assert receipt.json()["detail"]["code"] in {"background_unavailable", "background_parent_inactive"}
                 return
             assert receipt.status_code == 200, receipt.text
             admitted = receipt.json()
             assert (admitted["status"], admitted["budget_usd"], admitted["replayed"]) == ("admitted", 0.09, False)
+            assert datetime.fromisoformat(admitted["deadline_at"]) == admitted_at + timedelta(
+                seconds=120 if boundary in ("current", "routed") else 600
+            )
             if boundary == "default":
                 owner_job = await client.get(
                     "/api/v1/jobs/" + admitted["job_id"],
@@ -711,8 +729,13 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(fi
                 ),
             )
             await _ready(child)
+            if boundary == "current":
+                settings["chat"]["copilot"]["background_run_model"] = "claude-haiku-5-5"
             selected = await asyncio.to_thread(copilot_runner_policy, "route-agent", surface="api", session_id=child.id)
-            assert selected == {"model": "claude-opus-5-5", "reasoning_effort": "high"}
+            assert selected == {
+                "model": "claude-sonnet-5-5" if boundary in ("current", "routed") else "claude-opus-5-5",
+                "reasoning_effort": "high",
+            }
 
             async def provider(request):
                 payload = json.loads(request.content)
@@ -761,14 +784,16 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(fi
                     assert deliver_result({"job_id": admitted["job_id"], "destination_id": parent.id}) == "permanent"
                     assert copilot_background_runs_repo().get_for_session(child.id)["run_id"] == admitted["run_id"]
                     return
+                worker_body = {**_body(), "model": "claude-sonnet-5-5"} if boundary == "routed" else _body()
                 response = await client.post(
                     "/api/broker/anthropic/v1/messages",
-                    json=_body(),
+                    json=worker_body,
                     headers={"authorization": "Bearer " + child_ticket},
                 )
                 assert response.status_code == 200, response.text
+                worker_model = "claude-sonnet-5-5" if boundary in ("current", "routed") else "claude-opus-5-5"
                 assert (observed[0]["model"], observed[0]["output_config"], observed[0]["thinking"]) == (
-                    "claude-opus-5-5",
+                    worker_model,
                     {"effort": "high"},
                     {"type": "adaptive"},
                 )
@@ -784,11 +809,11 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(fi
                         .one()
                     )
                 assert row["job_id"] == admitted["job_id"]
-                assert row["model_response"] == "claude-opus-5-5" and row["cost_usd"] > 0
+                assert row["model_response"] == worker_model and row["cost_usd"] > 0
                 settings["chat"]["copilot"]["background_run_budget_usd"] = float(row["cost_usd"]) / 2
                 exhausted = await client.post(
                     "/api/broker/anthropic/v1/messages",
-                    json=_body(),
+                    json=worker_body,
                     headers={"authorization": "Bearer " + child_ticket},
                 )
                 assert exhausted.status_code == 429, exhausted.text
@@ -797,7 +822,7 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(fi
                 settings["chat"]["copilot"]["background_run_budget_usd"] = "invalid"
                 invalid = await client.post(
                     "/api/broker/anthropic/v1/messages",
-                    json=_body(),
+                    json=worker_body,
                     headers={"authorization": "Bearer " + child_ticket},
                 )
                 assert invalid.status_code == 403 and invalid.json()["detail"]["code"] == "background_config_invalid"
@@ -809,7 +834,7 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(fi
                     )
                 retired = await client.post(
                     "/api/broker/anthropic/v1/messages",
-                    json=_body(),
+                    json=worker_body,
                     headers={"authorization": "Bearer " + child_ticket},
                 )
                 assert retired.status_code == 403 and len(observed) == 1
@@ -870,8 +895,6 @@ def test_background_admission_uses_fixed_worker_authority_and_actual_job_cost(fi
                         "reason": None,
                     }
                     if boundary == "default":
-                        from datetime import timedelta
-
                         from app.chat import copilot_background_runs
                         from src.repositories import chat_message_repo
 
@@ -2970,11 +2993,17 @@ def test_fresh_default_preparation_is_owned_deduplicated_and_has_no_paid_turn(fi
 
     async def run():
         handle = FakeHandle()
+        handles = {}
         entered, release = asyncio.Event(), asyncio.Event()
         spawned = []
 
         async def spawn(**kwargs):
             spawned.append(kwargs)
+            if len(spawned) > 1:
+                extra = FakeHandle()
+                extra.sandbox_id = f"routed-sbx-{len(spawned)}"
+                handles[extra.sandbox_id] = extra
+                return extra
             entered.set()
             await release.wait()
             handle.emit({"type": "runner_ready", "relay_protocol_version": 4, "harness": "copilot"})
@@ -2984,10 +3013,10 @@ def test_fresh_default_preparation_is_owned_deduplicated_and_has_no_paid_turn(fi
             raise AssertionError("Native preparation used the remote provider path")
 
         async def destroy(**kwargs):
-            await handle.kill()
+            await handles.get(kwargs.get("sandbox_id"), handle).kill()
 
         async def verify(**kwargs):
-            return handle.killed
+            return handles.get(kwargs.get("sandbox_id"), handle).killed
 
         repo = ChatRepository(None)
         manager = ChatManager(
@@ -3033,6 +3062,20 @@ def test_fresh_default_preparation_is_owned_deduplicated_and_has_no_paid_turn(fi
             stored = repo.get_session(fresh.id)
             assert stored.sandbox_id is None and stored.runner_pid is None
             assert stored.message_count == 0
+
+            with engine.begin() as conn:
+                conn.execute(sa.text("UPDATE agents SET model = 'claude-haiku-5-5' WHERE id = 'route-agent'"))
+            routed = chat_session_repo().create_session(
+                user_email="route@example.test", surface=Surface.WEB, agent_id="route-agent", origin="session"
+            )
+            manager._config = dataclasses.replace(manager.config, on_detach="kill")
+            assert not await manager.prepare_session(routed.id, "other@example.test")
+            assert await manager.prepare_session(routed.id, routed.user_email)
+            assert not await manager.prepare_session(routed.id, routed.user_email)
+            assert await _wait_until(lambda: len(handles) == 1)
+            assert routed.id not in manager._prewarm_fast_ids
+            assert await _wait_until(lambda: routed.id not in manager._live and handles["routed-sbx-2"].killed)
+            assert repo.list_messages(routed.id) == []
         finally:
             release.set()
             await manager.shutdown()

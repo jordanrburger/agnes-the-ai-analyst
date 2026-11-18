@@ -950,3 +950,15 @@ def test_the_guest_chrome_points_comments_at_the_page_or_version_being_read(stat
 
     _review, frame = _followed_review(client, client.get(f"/p/{share}/v/1", headers=NAVIGATE))
     assert "The plan for next year." in frame.text and "second home version" not in frame.text
+
+
+def test_a_guest_choosing_the_reader_keeps_that_choice_for_the_page(client, doc):
+    _signed_in_guest(client, doc, "ada@example.org", level="read")
+    share = str(doc["doc"]["share_id"])
+    chose = client.get(f"/p/{share}?reader=1&utm_source=mail", headers=NAVIGATE, follow_redirects=False)
+    assert chose.status_code == 302, chose.text[:300]
+    assert chose.headers["location"] == f"/p/{share}?utm_source=mail"
+    cookie = chose.headers.get("set-cookie", "")
+    assert f"pub_stay_{share}=" in cookie
+    assert "max-age=1800" in cookie.lower()
+    assert chose.headers.get("cache-control") == "no-store"

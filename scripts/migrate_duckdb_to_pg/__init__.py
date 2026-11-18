@@ -72,6 +72,7 @@ MigrationTask = GenericCopyTask
 # (the inspector would need a live connection), so we maintain an explicit
 # map for tables whose PK is NOT a single column named "id".
 _PK_COLUMNS: dict[str, list[str]] = {
+    "access_policy_writers": ["table_id"],
     "data_app_jobs": ["app_id", "name"],
     "agent_channels": ["channel_id"],
     "agent_exchange_policies": ["owner_user_id"],
@@ -84,6 +85,9 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "workflow_run_event_sequences": ["root_run_id"],
     "product_events": ["event_id"],
     "mcp_client_names": ["credential_key"],
+    "monitoring_delivery_receipts": ["user_id", "client_id", "finding_id", "attention_revision"],
+    "monitoring_evaluation_requests": ["set_id", "request_key"],
+    "monitoring_finding_states": ["user_id", "finding_id"],
     "admin_queue_notification_state": ["queue_key"],
     "personal_agents": ["user_id"],
     "knowledge_repositories": ["user_id"],
@@ -111,6 +115,11 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "artifact_asset_leases": ["artifact_id", "sha256", "holder"],
     "artifact_revision_outlines": ["page_id", "revision"],
     "artifact_media_conversions": ["page_id", "publish_token"],
+    "artifact_text_edits": ["artifact_id", "publish_token"],
+    "artifact_parts": ["artifact_id", "sha256"],
+    "artifact_version_parts": ["artifact_id", "number", "role", "name"],
+    "artifact_look_locks": ["artifact_id"],
+    "render_evidence": ["job_id", "idx"],
     "chat_turns": ["chat_id", "turn_id"],
     "llm_call_intents": ["call_id"],
     "client_session_events": ["part", "session_id", "event_key"],
@@ -178,7 +187,10 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "issue_released_keys": ["issue_id", "external_key"],
     "issue_relinks": ["issue_id", "from_key"],
     "issue_participants": ["issue_id", "user_id"],
+    "issue_connector_people": ["connector_id", "external_user_id"],
+    "issue_connector_messages": ["connector_id", "external_message_id"],
     "issue_duplicates": ["issue_id"],
+    "issue_answer_holds": ["issue_id"],
     "agent_trigger_deliveries": ["trigger_id", "delivery_id"],
     "facts_llm_cache": ["cache_key"],  # 0097: content-hash LLM response cache (PG-only, but keep the map honest)
     "user_group_members": ["user_id", "group_id"],
@@ -249,6 +261,9 @@ _PK_COLUMNS: dict[str, list[str]] = {
     # node_aliases, likewise PG-only with no DuckDB source.
     "node_alias_sources": ["type", "natural_key", "corpus_id"],
     "node_alias_file_sources": ["type", "natural_key", "corpus_file_id"],
+    "node_match_keys": ["type", "key_kind", "key_value", "natural_key"],
+    "node_match_key_sources": ["type", "natural_key", "corpus_file_id"],
+    "graph_keep_apart": ["apart_id", "side", "natural_key"],
     # external SSO login (0079) — PG-only with no DuckDB source; the
     # identity table's PK IS the bound user (one external identity per
     # user), and sso_config keeps its default "id" PK.

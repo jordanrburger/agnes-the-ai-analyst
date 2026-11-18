@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.api.semantic_annotations import SemanticAnnotationAdminOut
 from app.auth.access import is_user_admin, require_admin
+from app.auth.group_sources import group_labels
 from app.auth.dependencies import get_current_user, require_person_credential
 from app.auth.elevation import elevation_paused
 from app.auth.super_admin import can_read_transcripts
@@ -422,7 +423,14 @@ class MemoryProposalSummaryOut(BaseModel):
     evaluation: MemoryEvaluationSummaryOut | None = None
     check_wait: MemoryCheckWaitOut | None = None
     needs_person: (
-        Literal["budget_too_small", "checks_never_ran", "revise_statement", "recheck_failed", "checks_out_of_tries"]
+        Literal[
+            "budget_too_small",
+            "checks_never_ran",
+            "revise_statement",
+            "recheck_failed",
+            "checks_out_of_tries",
+            "group_unavailable",
+        ]
         | None
     ) = Field(
         None,
@@ -431,7 +439,7 @@ class MemoryProposalSummaryOut(BaseModel):
         "after its checks had already run three times, checks_never_ran when it was queued again and still got no "
         "checks, revise_statement when it proposes the item's current statement unchanged, "
         "recheck_failed when an applied item's own check stopped passing and this proposal asks a person to "
-        "revise or retire it. Null while the memory_check_recovery switch is off.",
+        "revise or retire it, group_unavailable when it is shared with a group that was deleted or has no active members, so it cannot be checked as that group. Null while the memory_check_recovery switch is off.",
     )
     failing_check: MemoryFailingCheckOut | None = Field(
         None, description="For recheck_failed: the item's check that stopped passing and its last result."
@@ -1097,7 +1105,7 @@ def _gap_route(
 def _team_group(raw: Any) -> dict[str, str] | None:
     if not isinstance(raw, Mapping) or not raw.get("id") or not raw.get("name"):
         return None
-    return {"id": str(raw["id"]), "name": str(raw["name"])}
+    return {"id": str(raw["id"]), "name": group_labels.group_label(str(raw["name"]))}
 
 
 def _reaches_everyone(shared_with: Mapping[str, Any]) -> bool:

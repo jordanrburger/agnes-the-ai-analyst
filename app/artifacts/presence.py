@@ -115,14 +115,18 @@ def display_name(user: dict) -> str:
     return (name or "Reader")[:MAX_NAME_CHARS]
 
 
-def script_tag(ctx: Any, version_number: int | None, page_id: str | None = None) -> str:
+def script_tag(ctx: Any, version_number: int | None, page_id: str | None = None, *, allow_code: bool = False) -> str:
     from app.artifacts import pages
+    from app.artifacts.reader_auth import interactive_origin
     from src.artifacts.secrets import mint_presence_token
 
     if version_number is None or ctx.actor is None or ctx.read_only:
         return ""
     binding = ctx.binding
-    if not isinstance(binding, dict) or binding.get("sb") != "cookie":
+    if not isinstance(binding, dict):
+        return ""
+    kind = binding.get("sb")
+    if kind != "cookie" and not (allow_code and kind == "code" and interactive_origin(binding.get("org"))):
         return ""
     user_id = str(ctx.actor.get("id") or "")
     if not user_id or not artifact_open(ctx.artifact) or not switch_on():

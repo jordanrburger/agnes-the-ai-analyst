@@ -1399,6 +1399,12 @@ def get_simple_agents_list_enabled() -> bool:
     return bool(switch_value("simple_agents_list"))
 
 
+def get_new_version_notice_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("new_version_notice"))
+
+
 def get_inline_agent_output_enabled() -> bool:
     from app.switches import switch_value
 
@@ -1429,12 +1435,22 @@ def get_agents_inbox_next_enabled() -> bool:
     return bool(switch_value("agents_inbox_next"))
 
 
+def graph_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("graph"))
+
+
+def graph_guidance_enabled() -> bool:
+    return feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False)
+
+
 def get_library_knowledge_map_enabled() -> bool:
     from app.switches import switch_value
 
     if not switch_value("library_knowledge_map"):
         return False
-    return feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False)
+    return graph_enabled()
 
 
 def get_knowledge_digests_ui_enabled() -> bool:
@@ -3723,6 +3739,8 @@ _ARTIFACTS_LIMIT_DEFAULTS: dict[str, int] = {
     "max_sections_per_revision": 2000,
     "max_media_conversions_per_call": 200,
     "max_concurrent_media_conversions": 2,
+    "max_composed_part_bytes": 5242880,
+    "max_composed_total_bytes": 31457280,
     "max_sheet_cells": 100000,
     "max_sheet_tabs": 50,
     "max_sheet_import_bytes": 10485760,
@@ -3742,6 +3760,7 @@ _ARTIFACTS_LIMIT_DEFAULTS: dict[str, int] = {
     "max_filtered_runs_per_hour": 60,
     "max_filtered_runs_per_identity_per_hour": 300,
     "max_filtered_cache_bytes_per_artifact": 33554432,
+    "max_viewer_cache_bytes_per_reader": 33554432,
     "viewer_results_per_query": 5,
     "viewer_query_concurrency_per_reader": 4,
     "viewer_query_concurrency_total": 8,
@@ -3781,8 +3800,6 @@ _ARTIFACTS_DS_LIMIT_DEFAULTS: dict = {
     "max_guidance_bytes": 262144,
     "max_palette": 12,
     "max_description_chars": 500,
-    "max_font_links": 4,
-    "font_hosts": ["fonts.googleapis.com"],
 }
 
 
@@ -4170,10 +4187,7 @@ def artifacts_limits() -> dict:
     raw = dict(_artifacts_section("limits", default={}) or {})
     out: dict = {k: int(_set_or_default(raw, k, d)) for k, d in _ARTIFACTS_LIMIT_DEFAULTS.items()}
     ds_raw = dict(_artifacts_section("design_systems", default={}) or {})
-    out["design_systems"] = {
-        k: (list if isinstance(d, list) else int)(_set_or_default(ds_raw, k, d))
-        for k, d in _ARTIFACTS_DS_LIMIT_DEFAULTS.items()
-    }
+    out["design_systems"] = {k: int(_set_or_default(ds_raw, k, d)) for k, d in _ARTIFACTS_DS_LIMIT_DEFAULTS.items()}
     return out
 
 
@@ -4518,6 +4532,7 @@ MEMORY_CHECK_MARGIN_BOUNDS = (0.5, 0.1, 1.0)
 MEMORY_CHECK_PARALLEL_BOUNDS = (4, 1, 16)
 MEMORY_RECHECK_INTERVAL_BOUNDS = (14, 0, 365)
 MEMORY_STALE_AFTER_BOUNDS = (90, 0, 3650)
+MEMORY_KEEP_QUOTED_MIN_CHARS_BOUNDS = (20, 1, 500)
 MEMORY_AUTO_AUDIENCE_HINTS = ("org-wide", "team")
 MEMORY_AUTO_AUDIENCE_HINTS_DEFAULT = ("org-wide",)
 
@@ -4585,6 +4600,13 @@ def _memory_auto_audience_hints() -> tuple[str, ...]:
     return hints or MEMORY_AUTO_AUDIENCE_HINTS_DEFAULT
 
 
+def memory_keep_quoted_min_chars() -> int:
+    default, lo, hi = MEMORY_KEEP_QUOTED_MIN_CHARS_BOUNDS
+    return clamped_int(
+        get_value("corporate_memory_v2", "keep_quoted_min_chars", default=default), default=default, lo=lo, hi=hi
+    )
+
+
 def get_memory_config() -> dict | None:
     from app.switches import switch_value
 
@@ -4607,6 +4629,7 @@ def get_memory_config() -> dict | None:
         "trust_upstream_approval": bool(switch_value("memory_trust_upstream_approval")),
         "settle_unproven": bool(switch_value("memory_settle_unproven")),
         "check_fair_scoring": bool(switch_value("memory_check_fair_scoring")),
+        "keep_unchanged_capture": bool(switch_value("memory_keep_unchanged_capture")),
     }
 
 

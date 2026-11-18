@@ -353,7 +353,7 @@ def _guard_exit_detail(status: int) -> str:
 
 
 def _remove_stale_guards(client, guard_name: str) -> None:
-    for container in client.containers.list(all=True, filters={"label": f"{GUARD_LABEL}=1"}):
+    for container in client.containers.list(all=True, filters={"label": f"{GUARD_LABEL}=1"}, ignore_removed=True):
         with contextlib.suppress(Exception):
             container.reload()
             stale = container.status in _STALE_GUARD_STATES and _age_seconds(container) > 2 * _GUARD_WAIT_SECONDS
@@ -406,6 +406,8 @@ def sandbox_up(name: str, payload: dict = Body(...), x_runner_token: str | None 
     Replaces any container of the same name — the gateway's names are
     deterministic per chat, so this doubles as leftover cleanup.
     """
+    import docker.errors
+
     client = _guard(name, x_runner_token)
     spec = payload["spec"]
     if str(spec.get("name") or "") != name:
@@ -437,8 +439,13 @@ def sandbox_up(name: str, payload: dict = Body(...), x_runner_token: str | None 
     with admission(client, requested, replace_name=name, serialize=True) as old:
         if limit > 0:
             residents = 0
-            for container in client.containers.list(all=True, filters={"label": f"{OWNER_LABEL}=1"}):
-                container.reload()
+            for container in client.containers.list(
+                all=True, filters={"label": f"{OWNER_LABEL}=1"}, ignore_removed=True
+            ):
+                try:
+                    container.reload()
+                except docker.errors.NotFound:
+                    continue
                 networks = ((container.attrs or {}).get("NetworkSettings") or {}).get("Networks") or {}
                 if container.name != name and owned_networks.intersection(networks) and _state(container) != "stopped":
                     residents += 1
@@ -579,7 +586,7 @@ def list_sandboxes(x_runner_token: str | None = Header(default=None)):
     gateway's orphan reconciliation sweep."""
     _api()._check_token(x_runner_token)
     rows = []
-    for c in _api()._docker().containers.list(all=True, filters={"label": f"{OWNER_LABEL}=1"}):
+    for c in _api()._docker().containers.list(all=True, filters={"label": f"{OWNER_LABEL}=1"}, ignore_removed=True):
         labels = c.labels or {}
         rows.append(
             {

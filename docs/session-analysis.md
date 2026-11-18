@@ -186,6 +186,19 @@ before anything else happens:
     the schedule does not keep up: shorten `interval`, or raise
     `max_conversations_per_run` (the store pass gets half of it, and of the
     time budget).
+  - **Unchanged skips.** `llm_calls` holds only calls that were made, so the
+    same status also carries `skipped_unchanged_7d` and `last_skip_at`. The
+    first is the number of store revisions recorded in the last 7 days with
+    no call because they render the same prompt as the analysed one (see
+    *Ledger* above); the second is when the newest of them was
+    recorded, or `null` when there was none in those 7 days. Each run counts
+    its skips into the `store` block of its `run_session_processor:facets`
+    audit row (`skipped_unchanged`, `last_skip_at`), and the status adds up
+    those rows, so the figures need no table of their own and follow the
+    audit log's retention. Calls plus skips is roughly the number of
+    revisions offered. Both are `null` while the analyst corpus is off, and
+    always `0` and `null` on a DuckDB app-state instance, which has no store
+    pass.
   - **Postgres only.** The store does not exist on a DuckDB app-state
     instance, so the store pass and the file skip are both off there.
   - **Purge.** Purging or retracting an uploaded transcript deletes the
@@ -564,6 +577,35 @@ to the rule that produced it rather than being a black box:
    field. A **missing** verdict (the model omitted the field, or the
    response failed to parse) is treated as failure, never as success by
    default.
+
+## Checking facet quality against a check set
+
+A check set is a few dozen conversations whose correct facets a person has
+confirmed. The labels live on the instance, as tags on each session's
+annotation (`agnes admin sessions annotate`), never in git or in a file
+shared elsewhere, because they describe real people's conversations:
+
+| Tag | Values |
+|---|---|
+| `checkset:facets-v1` | marks the conversation as part of the set |
+| `expect-verdict:<value>` | `succeeded`, `failed` or `correct_refusal` |
+| `expect-failure:<value>` | a failure type, or `none` |
+| `expect-signal:<value>` | an organisation signal kind, or `none`; one tag per kind |
+| `expect-topic:<value>` | the first 8 characters of the Topic id, or `none` |
+
+`scripts/dev/session_facets_checkset_score.py --profile <profile>` scores the
+facets the instance has stored against those labels and prints agreement per
+facet: the verdict, the Correct Refusal mark once it has been checked, the
+failure type (counted over the conversations expected to fail), whether any
+signal was found, the exact set of signal kinds, and the Topic. `--run
+<file.jsonl>` scores a facet run made elsewhere instead, such as the same
+conversations extracted on a candidate model, and reports its cost per
+conversation when the lines carry `cost_usd`. The script only reads, and it
+prints session ids and facet values, never conversation text. A run made
+outside the instance cannot be placed in a Topic, so it is scored on the
+other facets only. The sessions listing looks back at most a year, so a
+labelled conversation drops out of the set once it both arrived and started
+more than a year ago.
 
 ## Cost and the backfill estimate
 
@@ -1086,7 +1128,20 @@ version's: a signal already consumed stays consumed, with its proposal and
 is offered again only when there is one; proposal evidence of a signal not found
 again is withdrawn and the rest is re-pointed. Other paths that store at the same
 end and version, such as an uploaded session whose file gained earlier turns, keep
-their behaviour. Personal notes already written are not written twice. It answers
+their behaviour. The walk's own capture is one of them: a facet prompt bump that
+leaves `SIGNALS_PROMPT_VERSION` alone, such as a `PERSONAL_SIGNALS_PROMPT_VERSION`
+bump or turning personal capture on or off, re-extracts every conversation and
+captures it again at the same end and version, which replaces the stored signals
+without settling the evidence they backed, so proposals keep evidence whose
+wording no stored signal holds and used lessons come back unused. With
+`memory_keep_unchanged_capture` (`corporate_memory_v2.keep_unchanged_capture`)
+on, a capture of a chat conversation that is not an explicit recapture keeps the
+stored signals of a
+completed capture at the same end and version: nothing is replaced, and the
+signal pass is not called unless personal capture applies to the conversation,
+whose notes are still proposed. An analyst session is captured again as before,
+because late telemetry turns or a richer upload change its content without moving
+its end. Personal notes already written are not written twice. It answers
 with the capture status and how many memory signals the stored row held, never
 content: `stored`; `unchanged` when nothing was written, because the capture failed
 or ran out of time and the stored set was kept (a finished capture is never marked

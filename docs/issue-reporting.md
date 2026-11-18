@@ -3,19 +3,34 @@
 Lets any signed-in user report a problem — a bug, a wrong answer, something
 missing, or a question — from wherever they are in Agnes, with the context a
 tracker needs (page, session, version, recent client errors, an optional
-screenshot) attached automatically instead of re-typed into a Slack thread.
-
-This is step 1 of a three-step effort — file, store, look up your own
-reports, and mirror a summary to an operator's chat channel — plus the
-`/me/issues` and `/admin/issues` web pages pulled forward from step 3. Later
-steps add a support agent that tries to help first, and status/comments
-flowing back from an external tracker. See "What comes next" below.
+screenshot) attached automatically instead of re-typed into a chat thread.
+Each capability on top of filing has its own switch, listed under
+[Switches](#switches).
 
 **Requires the Postgres app-state backend.** Issue reports are stored in a
 Postgres-only table pair (`issue_reports`, `issue_comments` — the A3
 PG-first ratchet described in [`migrations.md`](migrations.md)). On a
 DuckDB-backed instance the "Report a problem" button and menu item do not
 render at all — there is no button that would answer a 501.
+
+## Switches
+
+Each is off by default.
+
+| Switch | Needs first | Section |
+| --- | --- | --- |
+| `issue_reports_enabled` | Postgres app-state | [What it does](#what-it-does) |
+| `issue_triage` | A rubric, turned on | [Triage](#triage-who-answers-a-report) |
+| `issue_responders` | `issue_triage` | [Responder queues](#responder-queues-who-works-a-report) |
+| `issue_withdraw`, `issue_relink`, `issue_responder_reply_items` | `issue_responders` | [Responder queues](#responder-queues-who-works-a-report) |
+| `issue_awaiting_reporter` | Nothing for admins; `issue_responders` for responders | [Waiting on the reporter](#waiting-on-the-reporter) |
+| `issue_participants` | Nothing | [Participants](#participants-people-besides-the-reporter) |
+| `issue_duplicates` | `issue_responders`, `issue_participants` | [Duplicates](#duplicates-the-same-problem-reported-twice) |
+| `issue_connectors` | Nothing | [Issue connectors](#issue-connectors) |
+| `issue_answer_first` | `issue_connectors`, `issue_triage` | [Automated answers](#automated-answers) |
+| `admin_queue_skips_linked_reports`, `issue_reply_follow_up` | A support tracker | [Looking up your own reports](#looking-up-your-own-reports) |
+| `support_pull_inbound` | A support tracker | [Pull](#when-the-support-tracker-cannot-reach-the-instance-pull) |
+| `session_analysis.failure_issues.enabled` | Session analysis | [Recurring failures](session-analysis.md#recurring-failures-become-issues) |
 
 ## What it does
 
@@ -634,6 +649,10 @@ responds to the reports assigned to that responder. The coordinators also take
 reports whose responder left the rubric or whose group is gone, the same
 fallback triage uses. Membership is read on every request, so adding a person
 to the group is enough. Admins respond to every report.
+When the reporter is the only member of the group triage picks who may see
+the report, it goes to the default responder instead, with the reason in its
+history; a reporter gets no Needs you item for their own report unless a
+person assigns it to a group they alone are in.
 
 **The queue.** `/me/issues` gets a second scope, **Assigned to my teams**, for
 anyone who responds to at least one responder (`GET /api/issues/assigned`;
@@ -843,11 +862,12 @@ and `support_follow_up` (a reply on a closed ticket moved a resolved report to
 a follow-up ticket and reopened it; the reason names the new ticket). Admins
 see the same history in the `/admin/issues` drawer.
 These rows name the report's current responder and do not bump the version.
-A move whose actor is not an Agnes user (a decline carries the name of the
-person who declined in the support tracker) shows that name with
-`actor_source: support_tracker`; moves that came from the support tracker
-carry `from_support: true`. A report still waiting for triage has no responder
-to record a resolve against, so it gets no entry.
+A move whose actor is not an Agnes user shows that name with
+`actor_source: support_tracker` for a decline (the person who declined in the
+support tracker) or `issue_connector` for an Issue Connector's answer or
+escalation; moves that came from the support tracker carry
+`from_support: true`. A report still waiting for triage has no responder to
+record a resolve against, so it gets no entry.
 
 **Triage health.** `/admin/issues/triage` (admin; linked from the Issue reports
 page's menu while `issue_triage` is on) and `GET /api/admin/issue-triage/health`
@@ -1129,6 +1149,139 @@ success), and warns while that error stands; the support bundle and
 `agnes doctor` carry the same. Saving `support.inbound: pull` is refused while
 the switch is off.
 
+## Issue connectors
+
+An Issue Connector files reports and comments from a chat or ticketing tool's
+threads, behind the `issue_connectors` switch; its routes are in the
+[API reference](api-reference.md#issue-connector-api). A report it files is
+linked to the thread in `issue_connector_links`, beside the support tracker's
+own link on the report, so the tracker sees an ordinary report and ordinary
+comments. Filing runs the same path as `POST /api/issues`: triage, the tracker
+send and the operator webhook.
+
+A poster is known by the connector's own user id (`issue_connector_people`).
+They are matched to a user here only when they sent an email whose domain is on
+the connector's `match_email_domains` and an active person has that email. The
+match is made again on every call. A matched admin acts through a connector as
+a non-admin: no admin right applies, and the Admin group does not make them a
+responder.
+
+| Poster | Report filed as | Comment written as |
+|---|---|---|
+| Matched, filed the report | that user | `reporter`, that user |
+| Matched, responds to the report | | `admin`, that user |
+| Any other matched user | | `participant`, that user, added as a participant while participants are on and the report has room |
+| Matches no user, filed the report (the external reporter) | the connector's service account, no email | `reporter`, the name the connector sent |
+| Any other poster who matches no user | | `participant`, the name the connector sent |
+
+An external reporter's report reaches the support tracker with
+`reporter.email: null`, so the tracker creates no customer account for an
+address only the connector vouches for. Staff see the poster's name on the
+report, and every report and comment a connector made shows "via" and its name.
+
+Each message a connector sends is recorded once per connector by its
+`message_id` (`issue_connector_messages`). A repeat is a replay and answers the
+first result. A `message_id` the connector was given for a post it made from
+this instance is an echo: it is answered and stored nothing.
+
+The connector reads what happens to its reports from a feed
+(`issue_connector_events`). Postgres triggers write an event when a comment is
+added, the status changes or the responder changes, but only for a report that
+has a connector link, so every write path is covered, the tracker's push
+included, and an instance with no connector writes nothing. A report filed here
+gets a `thread.requested` event for each enabled connector with
+`opens_threads`, written in the filing transaction. A report filed from a page
+that needs a right, and a session-analysis report, never get one, and the feed
+leaves them out. Events hold ids only; bodies and names are read when the feed
+is served.
+
+An event gets its feed position after it commits: each feed read first numbers
+the waiting events in insert order, under a lock, so a row that commits late
+gets a later position and a reader that has already passed its place still
+sees it. A connector acks the events it posted, with the id of the message it
+posted, which makes that id an echo. The hourly `issue-connector-maintenance`
+job numbers what is waiting and deletes events older than seven days, except a
+thread request not acked yet while its report is open; a cursor
+behind the deleted ones, or one taken before an admin's resync, is refused,
+and the connector catches up from its links.
+
+## Automated answers
+
+Behind the `issue_answer_first` switch, one Issue Connector per instance can
+answer each report before a person sees it: its `answers_first` setting (see the
+[API reference](api-reference.md#issue-connector-api)). With `issue_connectors`
+and triage (its rubric on) also on, the triage job that picks a responder starts
+an answer hold in the same transaction, instead of routing the report
+(`issue_answer_holds`, one row per report). A report is held only when the
+answer-first connector is enabled, triage decided or failed (a restricted report
+is skipped, so never held), the report is not withheld from connectors, it has
+no tracker key, and the chosen responder is not marked `sensitive` in the rubric.
+Any other report routes at once, as before.
+
+While a hold is active the report has its responder but nothing acts on it: no
+Needs you or reply item, no admin queue item, no send to the support tracker
+(`held_from_tracker` and the send queue's predicate both see the hold), and no
+`responder.changed` on the connector feed (the feed trigger skips it). The
+responder queue leaves the report out; it can still be opened by link.
+
+The hold asks the connector with an `answer.requested` event on its feed, which
+carries the report, so a connector can answer a report that has no thread of
+its own. The connector answers once, with a verdict (`POST /answer`, see the
+[API reference](api-reference.md#issue-connector-api)); a late answer is refused
+and nothing is stored. The answer is stored as a staff comment named after the
+connector and marked automated. It reaches the report's other connector threads
+as any comment does and, once the report has been routed and filed, the support
+tracker as an ordinary staff comment. With `solved`, the report moves to
+waiting on its reporter, the hold stays active (state `solved`, with an
+`answer_solved` history move), and the reporter and participants get **Waiting
+for your reply**. With `escalate`, the hold ends and routes the report, and a
+body reaches them as **New reply**. While held, a connector sees `responder`
+null and the held responder under `answer`.
+
+While a hold is `solved`, the reporter's or a participant's reply decides, in
+the comment's own transaction. A reply through a connector with a `verdict`
+follows it: `resolved` resolves the report, `escalate` routes it, `none` leaves
+the hold as it is. Any other reply, on any surface, follows the instance's rule:
+a reply with no files whose text, lowercased with whitespace collapsed and
+leading and trailing `.,!` and emoji trimmed, is on `issue_answer_first.thanks_phrases`
+resolves the report, and anything else returns it to open and routes it. This is
+Agnes reading the reporter's own reply; no route, button or tool lets a reporter
+resolve a report. A resolve by a hold names the connector as the resolver, writes
+a `resolve` move with no actor and notifies everyone but the reply's author.
+
+With no reply, `issue-triage-sweep` resolves a `solved` hold at its
+`resolve_after`: seven working days (Monday to Friday, UTC, no holidays) after
+the answer, at the same time of day. Any later reply to a report a hold resolved
+reopens it and routes it, unless a connector's verdict on it is `resolved` or
+`none`. A report staff resolved never reopens this way.
+
+The hold ends in one of these ways, each in the transaction that causes it:
+
+- **An `escalate` answer**, which routes the report.
+- **The reporter asking for a person** (`POST /api/issues/{id}/escalate`, the
+  web **Ask for a person** button), which routes the report; while the
+  connector answers, a reply alone does not end the hold.
+- **A reply or the auto-resolve after a `solved` answer**, as above.
+
+- **The timeout.** `issue-answer-timeout` runs at the hold's `answer_by`, which
+  is stamped when the hold starts from the connector's `answer_timeout_minutes`
+  (default 15). If the hold is still answering, it routes the report.
+  `issue-triage-sweep` also routes holds more than five minutes past
+  `answer_by`, in case that job was lost. A disabled or deleted connector
+  answers nothing, so its holds time out.
+- **A staff action.** A staff reply or marking the report as waiting on its
+  reporter ends the hold and routes the report. A reassign, a resolve or
+  marking it a duplicate ends the hold without routing: the reassign routes the
+  report as usual, and the other two close it.
+- **Routing.** It writes one `responder.changed` naming the current responder,
+  for a linked report, and queues `issue-answer-route`, which gives a group
+  responder its Needs you items or sends a support tracker pick to the tracker.
+
+Each end writes an `answer_routed` history move with why it ended. While a
+report is held, a triaged support tracker responder does not make the tracker
+own it: nothing has been sent, so staff can resolve it here. Once routed, the
+tracker owns its status as for any other report it holds.
+
 ## MCP tools
 
 Available on both the HTTP foundation server and the stdio server the
@@ -1141,7 +1294,8 @@ are on; `shared_issues_list`, `issue_participant_add` and
 `issue_participant_remove`, listed only while `issue_participants` is on; and
 `issue_await_reporter` (admin) and `assigned_issue_awaiting_reporter`
 (responders, also needing responder queues), listed only while
-`issue_awaiting_reporter` is on.
+`issue_awaiting_reporter` is on; and `issue_escalate`, listed only while
+`issue_answer_first` is on.
 
 In a chat, `report_issue(screenshot_file=...)` and
 `issue_comment(attachment_file=...)` attach a file from the conversation's
@@ -1210,16 +1364,10 @@ report is filed so a down channel never blocks or loses a report. Leave
 
 ## What comes next
 
-Named here so nobody accidentally re-designs them as part of step 1:
-
-- **Step 2** — a `support` agent profile, opened from the dialog with the
-  captured context already loaded, that tries to help before a human has
-  to; the dialog grows an "Ask the support agent first" path.
-- **Step 3** — the `/me/issues` and `/admin/issues` web pages shipped early
-  (above); still open: an unread badge, comments and status flowing back
-  from an external tracker (e.g. Linear or Jira) via webhook, and the
-  existing `semantic_feedback` ("that answer looked wrong") mechanism
-  folded in as `kind='wrong_answer'` with its old routes kept as aliases.
+- An "Ask the support agent first" path in the dialog.
+- An unread badge on `/me/issues`.
+- Metric feedback (`semantic_feedback`) folded into issue reports, with its
+  routes kept as aliases.
 
 ## See also
 

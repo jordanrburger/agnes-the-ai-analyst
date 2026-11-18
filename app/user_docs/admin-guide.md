@@ -61,8 +61,7 @@ Each source card on [Data sources](/admin/data-sources) shows the source's
 sync status. The **Sync** cell links to the run log. Credentials for data
 sources are kept encrypted in [Instance secrets](/admin/datasource-credentials).
 
-With the `Choose a table's connection` setting on [Instance settings](/admin/server-config)
-turned on, the **Source connection** field in the Edit panel of a Keboola table on
+The **Source connection** field in the Edit panel of a Keboola table on
 [Tables](/admin/tables) says which Keboola project the table is read from. It opens on the
 table's own connection; a table registered without one shows **Default Keboola
 connection**, the project its sync reads. Pick another connection and save to
@@ -73,9 +72,9 @@ only the default choice checks the instance-wide token.
 
 The connection of a registered table can be changed outside the page too:
 `agnes admin update-table <table> --connection-id <id>` (`--connection-id=`
-with no value returns it to the default) and, with the same setting on, the
-`admin_update_table` MCP tool. `agnes admin register-table --connection-id` and,
-with the setting on, the `connection_id` argument of the `admin_register_table`
+with no value returns it to the default) and the
+`admin_update_table` MCP tool. `agnes admin register-table --connection-id` and
+the `connection_id` argument of the `admin_register_table`
 MCP tool register a table from a named connection; leave it out for the default.
 
 A failed rebuild of a remote table is shown as an error on [Tables](/admin/tables) and included in the sync run errors and operator alert. This applies to both storage modes. A later successful rebuild clears the table error.
@@ -375,6 +374,23 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   <folder>` once the `marketplace_manifest_dir` switch is on; plugin sources
   in it resolve from that folder, as Claude Code resolves them. Pin such a
   marketplace to a release tag.
+  A chat copies the plugin files of the person's stack into its session when
+  it starts. It does not start if one file is over 16 MiB, the files total
+  over 128 MiB, or there are over 10,000 files and folders. A plugin that
+  ships a large data file needs higher limits: raise **Largest plugin file in
+  a chat** and **Largest plugin content in a chat** (`chat.marketplace_delivery`
+  in [Instance settings](/admin/server-config)). Both size limits must fit the
+  plugin. A stack with more files and folders needs a higher **Most plugin
+  files in a chat**. A save applies to the next chat that starts, without a
+  restart.
+  When chat runs on the Copilot engine (`chat.harness: copilot`), a plugin
+  contributes its skills, its slash commands, its agents, its MCP servers and
+  its `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `UserPromptSubmit`
+  and `SessionStart` hooks. {{ brand }} runs those hooks itself, before its
+  approval check, so a hook can block a tool call or add context but never
+  approve a call that needs the approval card. Its hooks for other events
+  (such as `Stop` or `Notification`) are not loaded, and the server log names
+  each plugin that ships them when its files are copied into a chat.
 - [MCP sources](/admin/mcp-sources): offer external MCP servers and their
   tools to people. **+ Connect an MCP server** opens a builder: describe the
   server in the conversation on the left and it fills in the configuration on
@@ -567,6 +583,12 @@ now**. Secret values are masked; re-enter a secret to change it.
 A setting you have never changed follows the instance default; to go back
 to it through the API, send `null` for the key; that removes your saved value
 instead of storing an empty one.
+
+Use **Search settings** on the overview or inside an area to find settings by
+label, key prefix or related words. Search keeps letters and numbers from any
+script; a query with no matching setting shows **Nothing found**. Clear the
+search to return to the normal overview or area controls. Searching does not
+save configuration changes.
 
 For API patches, unknown top-level keys in `features`, `mcp`, `voice`,
 `access_policies`, `memory` and `acl_sync` are refused with HTTP 422 rather than silently saved.
@@ -785,6 +807,15 @@ needs a region that serves it; the built-in Haiku default is Haiku 5.5, which
 `eu` serves. A key matches every snapshot of the model, and the change applies to the next
 call. To remove a mapping, send `null` for it through the API.
 
+With the **vertex_request_labels** switch on, Vertex calls carry billing
+labels: `agnes_instance` (the instance's name) and, when the call has one,
+`agnes_workload` (chat, extraction, OCR and so on), which Google copies into
+the billing export. Chat models reached through Vertex's OpenAI-compatible
+endpoint are not labelled. **AI → vertex → request_labels** adds your own fixed labels, such as
+a cost centre, or replaces `agnes_instance`. Keys and values use lowercase
+letters, digits, `_` and `-`; anything else is cleaned up. Keep the values few
+and fixed: Google allows 1,000 different values per label key.
+
 If you host data apps, the files those apps let people upload (pictures,
 PDFs) go to a store of their own, chosen by **Backend** under the **Data apps**
 section here. The apps never hold a storage credential: they ask {{ brand }},
@@ -822,8 +853,10 @@ On Vertex AI the chat command line does its background work, such as reading a
 web page it fetched, on `claude-sonnet-4-5@20250929` unless told otherwise, and
 a project that has not enabled that model answers 404 to it. **Chat → Advanced
 settings → Model for chat background work on Vertex AI** names a model your
-project has enabled, for example `claude-haiku-4-5@20251001`, and applies to the
-next chat session. It is separate from the model the chat answers with. An agent
+project has enabled, for example `claude-haiku-5-5`, and applies to the
+next chat session. Turn on **Latest Haiku for chat background work on Vertex AI**
+in the same place to use the latest Haiku whenever that model is blank. It is
+separate from the model the chat answers with. An agent
 pinned to another model also needs this model listed in
 `chat.agent_api_utility_models`, or the call is refused.
 
@@ -1133,10 +1166,13 @@ document removed, replaced or extracted again since the merge cannot come back;
 undo tells you how many. So undo works best before those documents are next
 extracted.
 
-Merge after your last planned re-extraction. A later extraction with another
-model or prompt can name an entity differently, which creates a new entity to
-review, or stop naming it, which removes the entity and the merge with it. After
-any such change, build and review a new list.
+Without **Join new names to the Node they belong to** (below), merge after your
+last planned re-extraction. A later extraction with another model or prompt can
+name an entity differently, which creates a new entity to review, or stop naming
+it, which removes the entity and the merge with it. After any such change, build
+and review a new list. With that setting on, a merge is remembered by name: an
+entity that is dropped and named again comes back as one, and an undone merge or
+a separation keeps its names apart from then on.
 
 To pull apart an entity that fused two things, use `agnes admin graph separate
 <node> --alias <name> --file-glob '<pattern>'` (or `--claim-id`). Quotes on its
@@ -1148,6 +1184,87 @@ merge would change what the correction covers. If the same quote gives the two
 entities different values for one attribute, the merge is also refused until you
 set `keep_canonical_attr_values` to `true` on it; the other value comes back on
 undo.
+
+### Keep one entity on one Node as documents are extracted
+
+Two settings in **Server configuration**, both off by default, stop duplicates
+from forming in the first place:
+
+- **Join new names to the Node they belong to.** When extraction writes a name
+  the graph has not seen, it joins the existing entity whose name is the same
+  once case, punctuation, legal forms ("Ltd", "GmbH", "Incorporated") and a
+  trailing type word ("Store") are dropped. It also joins on an **Identifying
+  Attribute** the ontology marks (below). A name that matches two entities
+  becomes a review item, and so does a name match where the two entities give
+  different values for the same Identifying Attribute.
+- **Merge Nodes that turn out to be one entity.** After each extraction batch,
+  it merges entities that the same rules now match, for example when a product's
+  SKU arrives after both of its names were written. At most 50 merges a batch;
+  each appears in `agnes admin graph merges` and can be undone like yours. It
+  works without the first setting too: names are recorded but not joined as
+  they arrive. The entity kept is the one with the most names, then the first
+  by name, so the same documents give the same merges every time. When the
+  match is on the name, a different spelling of the name itself does not block
+  the merge: the kept entity keeps its name and the other stays one of its
+  names. A different value for any other attribute still turns the merge into a
+  review item. When matching entities cannot all be merged together, because
+  of their collections or a keep-apart, each one joins the first group, in
+  that same order, it can join with every member; the groups that result
+  become review items against each other.
+
+Whether a match may join entities from different collections follows **Who can
+see a graph node**:
+
+- **If any of its supporting documents is readable** (the default): a match
+  joins or merges across collections. Each reader still sees only the names,
+  values, relationships and quotes from collections they can read, and nothing
+  shows them that the entity was joined with one they cannot read.
+- **Only if all of them are**: a match joins only an entity whose documents are
+  in the same collections, and a match across collections becomes a review item.
+  In this mode an entity with evidence from several collections is hidden from
+  anyone who cannot read all of them, so joining across collections would hide
+  entities people could see before.
+
+Switching to the second mode later does not split entities already joined.
+
+A name is remembered only while a document that names it still exists. Deleting
+a document or a collection removes its names from what these settings match,
+while extracting a document again keeps them. That is what lets a merge survive
+re-extraction, and it means editing a name out of a document and extracting it
+again does not forget the name: while the file stays, so does what it once
+named. To erase a name, delete the file or the collection that held it; once
+its entity has no other documents, a keep-apart that named it goes too.
+
+Mark Identifying Attributes in the ontology with `identity`:
+`identity: true` for an identifier unique to one entity (a SKU, a project code),
+`identity: alias` for another stated name such as a former name, and
+`identity: person_name` for a person's name, so "Nakamura, Quinn" matches
+"Quinn Nakamura" and "Q. Nakamura" joins only while exactly one person has that
+initial and surname. A value matches only the same attribute: a SKU of 42 never
+matches a serial number of 42. Never mark an attribute that points at another
+entity, such as a customer id. The ontology-building guide has the details.
+
+Before you turn either on for a graph that already exists, build a list to
+review (technical): `scripts/facts_resolution_plan.py --out plan.json --csv
+plan.csv`. It reads only, uses the same rules and leaves out anything kept
+apart. It also suggests Identifying Attributes, each with its role and how many
+entities it would join on this graph: an identifier such as a SKU, even when
+some entities are named only by it; an alias, such as a former name, when its
+values match other entities' names; and a person name, when a type's names look
+like people's and are written in more than one order or with initials. A type's
+suggestions are listed in the order they build on each other: each counts only
+what the ones above it leave apart, and an attribute that joins nothing new is
+left out. A person name also says how many of its joins rest on initials alone.
+Each comes with
+a few example pairs it would join and how many of its joins would put together
+entities with different values of another identifier, such as two SKUs: a
+suggestion with any of those is probably wrong. Read the examples before you
+mark one. Try a
+suggestion with the `--identity type.attribute=role` it prints, and mark it in
+the ontology once the plan looks right. Apply the plan as above, with
+`agnes admin graph merge --plan`. Add `--write-keys` once to record the names
+already in the graph, so the settings recognise them, and to keep together the
+names of every entity merged before; it merges nothing.
 
 ## SharePoint
 
@@ -1302,7 +1419,14 @@ days. It says what it cannot see and never claims that nothing was lost. See
   telemetry inbox (see below): batches waiting, how long the oldest has
   waited, and failed batches by reason.
 - `agnes admin telemetry identities [--unassigned]`: the client
-  identities seen through shared tokens.
+  identities seen through shared tokens. With the
+  `telemetry_identity_hints` switch on, each also shows a `hint`: the
+  e-mails its sessions sent that matched no account.
+- `agnes admin telemetry claims <identity-id>`: what the identity's
+  telemetry from the last 7 days says about who sent it (needs the same
+  switch).
+- `agnes admin sessions list --identity <identity-id>`: that identity's
+  sessions.
 - `agnes admin telemetry assign <identity-id> <e-mail or user id>` and
   `agnes admin telemetry unassign <identity-id>`.
 - `agnes admin telemetry required [--stale-after-days N]`: the members of
@@ -1333,6 +1457,13 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   person's session could reach at that moment. A session someone starts with
   their own default agent writes no entry while that agent is not limited in
   any way.
+  On the Copilot chat engine, a tool call chat refuses before it runs
+  writes a `chat.tool_denied` entry with the conversation, the tool and why
+  it was refused (for example not authorized for the session, or blocked by
+  a plugin hook), never the call's arguments. One turn writes at most 100
+  such entries; the run's `tool_denials` count keeps the full number. Filter
+  the action `chat.tool_denied` to count refusals per day, or run
+  `agnes admin activity --action chat.tool_denied --since 24h`.
 - [Telemetry](/admin/telemetry): tool, skill and agent use, query activity
   and AI cost. Pick a time window, search the events, or narrow them by
   user, tool, source and event type; each filter shows how many events it
@@ -1516,6 +1647,9 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   has waited. A session waits once it has had no new event for 30 minutes. If
   the number grows from one day to the next, the schedule does not keep up:
   run it more often, or raise the number of conversations per run.
+  It also shows how many changed sessions were skipped as unchanged in the
+  last 7 days: a session that got new events but would send the model the
+  same text as before is recorded without a new AI call, so it costs nothing.
   Corporate Memory takes a chat conversation's Memory Signals once, and again
   only when the conversation continues. After you re-analyse a conversation
   that has not changed, its new Memory Signals stay out of Corporate Memory.

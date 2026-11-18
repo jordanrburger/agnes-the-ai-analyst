@@ -10,6 +10,7 @@ export { askInChat }
 import { type HomeSummary, type homeDashboardApi } from './api'
 import { useLivePins } from './livePins'
 import { agentResults, isResumableChat, type DaySignals } from './model'
+import { usePreparedChat, type ChatPreparation } from '../chat/preparedChat'
 import { pickStarters, PROMPTS_SHOWN } from './starters'
 
 export { PROMPTS_SHOWN }
@@ -57,14 +58,17 @@ export function Composer({
   summary,
   day,
   draft,
+  preparation = null,
 }: {
   brand: string
   client: ReturnType<typeof homeDashboardApi>
   summary: HomeSummary
   day?: DaySignals
   draft?: { text: string; caret: number; at: number } | null
+  preparation?: ChatPreparation | null
 }) {
   const [value, setValue] = useState('')
+  const prepared = usePreparedChat(preparation)
   const box = useRef<HTMLDivElement | null>(null)
   useEffect(() => {
     if (!draft) return
@@ -118,13 +122,20 @@ export function Composer({
   }
   const send = (text: string) => {
     setAsking(true)
-    void askInChat(
-      text,
-      files.map((item) => item.file),
-      shown?.find((starter) => starter.label === text)?.about,
-    ).then((sent) => {
-      if (!sent) setAsking(false)
-    })
+    void prepared
+      .claim()
+      .then((session) =>
+        askInChat(
+          text,
+          files.map((item) => item.file),
+          shown?.find((starter) => starter.label === text)?.about,
+          false,
+          session,
+        ),
+      )
+      .then((sent) => {
+        if (!sent) setAsking(false)
+      })
   }
   const generic = useQuery({
     queryKey: ['home-dashboard', 'suggestions'],
@@ -153,7 +164,10 @@ export function Composer({
         label={`Ask ${brand}`}
         placeholder={`Ask ${brand} anything…`}
         value={value}
-        onChange={setValue}
+        onChange={(next) => {
+          setValue(next)
+          if (next.trim()) prepared.warm()
+        }}
         onSend={send}
         asking={asking}
         suggestions={shown ?? []}

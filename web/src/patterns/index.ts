@@ -103,6 +103,8 @@ export {
 } from './DetailPage'
 export {
   EditableRows,
+  multiPicker,
+  multiValues,
   type EditableChoice,
   type EditableColumn,
   type EditableRowEntry,
@@ -311,7 +313,14 @@ export {
 export { IndexCardLink, type IndexCardLinkProps } from './IndexCardLink'
 export { IndexSection, type IndexSectionProps } from './IndexSection'
 export { KindGlyph, type KindGlyphProps } from './KindGlyph'
-export { stepKind, StepKindIcon, type StepKind } from './stepKind'
+export {
+  knownStepKind,
+  STEP_KINDS,
+  STEP_KIND_LABEL,
+  stepKind,
+  StepKindIcon,
+  type StepKind,
+} from './stepKind'
 export { GlassIcon, type GlassIconProps } from './GlassIcon'
 export { KindTile, type KindTileProps } from './KindTile'
 export {
@@ -542,3 +551,5 @@ export {
 } from './ChatThread'
 export { PageSheet, sheetLines, type PageSheetProps } from './PageSheet'
 export { SpaceStack, type SpaceStackCover, type SpaceStackProps } from './SpaceStack'
+export { SpaceFolderCard, type SpaceFolderCardProps } from './SpaceFolderCard'
+export { KindSketch, type KindSketchProps, type SketchKind } from './KindSketch'

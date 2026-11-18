@@ -101,8 +101,10 @@ groups are granted.
   email or linked identity.
 - `write:service-problems` lets a job tell every admin about a problem it
   cannot fix itself, such as a failed run.
+- `write:access-policies` lets a job replace the access policy of the tables
+  you allowed it to write.
 
-You cannot mint the last three yourself. They are [job rights](#job-rights):
+You cannot mint the last four yourself. They are [job rights](#job-rights):
 {{ brand }} puts them only on the token of one job run.
 
 In the **Mint token** dialog, **Only read data** is ticked, so a new token
@@ -110,6 +112,11 @@ gets `read:data`; untick it only when the automation needs more. A token
 without token scopes reaches everything its account may. A request
 the scopes do not cover is refused with "Token scope does not allow this
 request".
+
+With `features.sharepoint_site_registration` on, the dialog also has the kind
+**SharePoint site registration**: pick a SharePoint connection that names the
+account as a site registrar, and the token can only add, remove and list that
+connection's sites. See [SharePoint](/documentation/admin-sharepoint).
 
 ## Running an app as a service account
 
@@ -142,7 +149,16 @@ Tick **Job rights** when you create the account or with **Edit** on its page:
   id, email or linked identity, and nothing else about them. Someone who has
   never signed in is not found until their first SSO sign-in.
 - **Report service problems** (`write:service-problems`): tell every admin
-  in their inbox about a problem the job cannot fix itself.
+  in their inbox about a problem the job cannot fix itself. New problems in
+  one report share one post to the instance alert webhook, even when earlier
+  problems remain open. Repeating or closing a problem sends no further post.
+- **Write access policies** (`write:access-policies`): replace the access
+  policy of the tables you allowed the account to write, with the same checks
+  as your own edit: the table must not be distributed, the policy needs a note,
+  and every change keeps a revision. The account then decides which rows
+  people see on those tables, including all of them, so give it only to an app
+  you trust with that. One job should write a table; two jobs writing the same
+  table overwrite each other.
 
 An integration that runs outside {{ brand }} cannot use job rights: you cannot
 mint them on a token, so it has to run as a hosted app job.
@@ -158,6 +174,29 @@ another app. It stops working as soon as the run ends.
 Job rights belong to the account, not to one app. Two apps bound to the same
 account get the same job rights, so bind an app that should not have them to
 another account.
+
+## Access policy tables
+
+On a service account's page, **Access policy tables** lists the tables whose
+rules its jobs may write. Add a remote or server-only table there, and give the
+account the **Write access policies** job right. Allowing a table does not let
+the account read its data: data-package grants remain separate.
+
+A table has one allowed writer account. Remove that account's allowance before
+assigning another. New allowances apply from the next job run, even if the
+current run has not yet received its token. Removing an allowance takes effect
+as soon as the removal finishes; a write already holding the table lock finishes
+first. Adding it back does not let an old run resume writing.
+
+Configure only one writing job per table. Two apps bound to the same allowed
+account can otherwise overwrite each other's rule. You can prepare or remove
+allowances while **Synced row rules** is off; jobs write only while it is on.
+
+```bash
+agnes admin service-account policy-tables list sync-dw
+agnes admin service-account policy-tables add sync-dw orders
+agnes admin service-account policy-tables remove sync-dw orders
+```
 
 ## Tips
 

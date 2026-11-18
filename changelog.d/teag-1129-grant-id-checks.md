@@ -1,2 +1,0 @@
-### Fixed
-- **A grant on a marketplace that is not registered, a data app that does not exist, or a Slack channel given by name is now refused with `404 resource_not_found`** instead of being stored and never matching anything. A plugin grant takes `<marketplace>/<plugin>` and only the marketplace has to be registered; a data app grant takes the app's slug; a Slack channel grant takes the channel id (`C0123ABCD`), not `#sales`. The same check applies to every item of a grant batch.

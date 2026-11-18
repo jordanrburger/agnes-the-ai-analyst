@@ -1,0 +1,198 @@
+#!/usr/bin/env python3
+"""Plan the Knowledge Graph merges that entity resolution would make, without making them.
+
+Read-only unless `--write-keys` is given. It computes each name's matching keys with the
+same rules as `features.graph_write_time_resolution`: the strict name, legal forms and a
+trailing type word dropped, and the attributes the ontology marks with `identity`. Names
+whose keys meet become one cluster. A cluster whose names were kept apart by an undo or a
+separation is left out. The output has the same shape as `scripts/facts_merge_plan.py`, so
+a person reviews it and applies it with `agnes admin graph merge --plan <file> --dry-run`.
+
+It also suggests Identifying Attributes to mark, each with its role and how many Nodes it
+would join on this graph beyond the rules already on. An identifier or alias is an attribute
+on many Nodes of a type whose values are almost never repeated across name clusters: a Node
+named by the value, or by a name ending in it ("Range Refresh P-0391" beside "Range
+Refresh"), is not a repeat. It is proposed as an alias when its values join more Nodes
+through their names than as exact values. A type's `name` is proposed as a person name when
+nine in ten of its names are two to four words of letters and the person rules join more
+Nodes than the names alone. A type's suggestions are listed in the order they build on each
+other, each counted on top of the ones before it, so an attribute that joins nothing new is
+left out; every attribute is tried again after each one is taken. Each lists a few pairs it would join and how
+many of its joins put together Nodes holding different values of another identifier, the
+sign of a wrong one; a person name also says how many of its joins would not happen without
+initials, which no identifier can check. They are not used: try one with `--identity`, then mark it in the
+ontology.
+
+`--write-keys` stores every name's keys, with the documents that name each one, so turning
+`graph_write_time_resolution` on later finds existing names. It also records every Node that
+already holds several names as one group, so names merged before the upgrade stay together
+when their documents are extracted again. A key lasts only while one of those documents does.
+It merges nothing.
+
+Usage::
+
+    scripts/facts_resolution_plan.py --dsn postgresql://... --out plan.json --csv plan.csv --redact
+    scripts/facts_resolution_plan.py --identity product.sku=true --identity person.name=person_name --out plan.json
+
+Exit codes: 0 the plan was written, 2 it could not be built.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import secrets
+import sys
+from pathlib import Path
+
+import sqlalchemy as sa
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from scripts.facts_fragmentation_report import _redactor, read_only_engine
+from src.facts.match_keys import (
+    ALIAS,
+    IDENTIFIER,
+    PERSON_NAME,
+    TypeIdentity,
+    identity_from_models,
+    identity_role,
+)
+from src.facts.merge_plan import build_resolution_plan, plan_to_csv, redact_plan
+
+
+def _effective_ontology_rows(conn) -> list[dict]:
+    from src.semantic.effective import annotations_enabled, effective_rows_with
+
+    rows = [dict(r) for r in conn.execute(sa.text("SELECT * FROM semantic_models")).mappings()]
+    by_model: dict[str, list[dict]] = {}
+    if rows and annotations_enabled():
+        for annotation in conn.execute(
+            sa.text(
+                "SELECT * FROM semantic_annotations WHERE model_id = ANY(:ids) AND status = 'active' "
+                "ORDER BY created_at, id"
+            ),
+            {"ids": [str(r["id"]) for r in rows]},
+        ).mappings():
+            by_model.setdefault(str(annotation["model_id"]), []).append(dict(annotation))
+    return effective_rows_with(rows, by_model)
+
+
+def _identity(engine, overrides: list[str]) -> tuple[dict[str, TypeIdentity], bool]:
+    from src.repositories.graph_resolution_pg import ontology_models_from_rows
+
+    try:
+        with engine.connect() as conn:
+            found = identity_from_models(ontology_models_from_rows(_effective_ontology_rows(conn)))
+    except Exception as exc:  # noqa: BLE001
+        print(f"warning: could not read the ontology's identity flags, using --identity only: {exc}", file=sys.stderr)
+        return merge_overrides({}, overrides), False
+    return merge_overrides(found, overrides), True
+
+
+def merge_overrides(found: dict[str, TypeIdentity], overrides: list[str]) -> dict[str, TypeIdentity]:
+    roles: dict[str, dict[str, set[str]]] = {
+        type_: {
+            IDENTIFIER: set(ident.identifiers),
+            ALIAS: set(ident.aliases),
+            PERSON_NAME: set(ident.person_names),
+        }
+        for type_, ident in found.items()
+    }
+    for item in overrides:
+        target, _, raw_role = item.partition("=")
+        type_, _, attr = target.partition(".")
+        role = identity_role(True if raw_role.strip().lower() == "true" else raw_role)
+        if not type_ or not attr or role is None:
+            raise ValueError(f"--identity expects type.attr=role (true, alias or person_name), got {item!r}")
+        by_role = roles.setdefault(type_, {IDENTIFIER: set(), ALIAS: set(), PERSON_NAME: set()})
+        for attrs in by_role.values():
+            attrs.discard(attr)
+        by_role[role].add(attr)
+    return {
+        type_: TypeIdentity(
+            identifiers=frozenset(r[IDENTIFIER]), aliases=frozenset(r[ALIAS]), person_names=frozenset(r[PERSON_NAME])
+        )
+        for type_, r in roles.items()
+    }
+
+
+def _write_keys(dsn: str, keys: dict) -> tuple[int, int]:
+    from src.repositories.graph_resolution_pg import backfill_merge_groups, copy_alias_sources, write_keys
+
+    written = 0
+    engine = sa.create_engine(dsn)
+    with engine.begin() as conn:
+        for (type_, natural_key), alias_keys in keys.items():
+            copy_alias_sources(conn, type_, [natural_key])
+            written += len(write_keys(conn, type_, natural_key, alias_keys))
+        groups = backfill_merge_groups(conn)
+    return written, groups
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--dsn", default=os.environ.get("DATABASE_URL"), help="Postgres DSN (default: $DATABASE_URL)")
+    ap.add_argument("--identity", action="append", default=[], help="type.attr=role on top of the ontology's flags")
+    ap.add_argument("--out", required=True, help="write the JSON plan to this path")
+    ap.add_argument("--csv", dest="csv_out", help="also write a CSV for review to this path")
+    ap.add_argument("--redact", action="store_true", help="hash entity names in the output")
+    ap.add_argument("--write-keys", action="store_true", help="store every name's keys; merges nothing")
+    args = ap.parse_args(argv)
+
+    if not args.dsn:
+        print("error: no DSN — pass --dsn or set DATABASE_URL", file=sys.stderr)
+        return 2
+    try:
+        engine = read_only_engine(args.dsn)
+        identity, ontology_read = _identity(engine, args.identity)
+        with engine.connect() as conn:
+            plan = build_resolution_plan(conn, identity=identity)
+    except Exception as exc:  # noqa: BLE001
+        print(f"error: could not build the plan: {exc}", file=sys.stderr)
+        return 2
+
+    keys = plan.pop("keys")
+    if args.write_keys and not ontology_read:
+        print("error: --write-keys needs the ontology's identity flags; no plan or key was written", file=sys.stderr)
+        return 2
+    if args.redact:
+        plan = redact_plan(plan, _redactor(True, secrets.token_bytes(16)))
+    try:
+        Path(args.out).write_text(json.dumps(plan, indent=2, sort_keys=True), encoding="utf-8")
+        if args.csv_out:
+            Path(args.csv_out).write_text(plan_to_csv(plan), encoding="utf-8")
+    except OSError as exc:
+        print(f"error: could not write the plan: {exc}", file=sys.stderr)
+        return 2
+
+    totals = plan["totals"]
+    print(
+        f"{totals['merges']} cluster(s), {totals['nodes_to_remove']} node(s) to merge away, "
+        f"{plan['excluded']['different_collections']} across collections (review only), "
+        f"{plan['excluded']['kept_apart']} kept apart, {plan['ambiguous_initials']} ambiguous initial(s)"
+    )
+    for suggestion in plan["identity_suggestions"]:
+        target = f"{suggestion['type']}.{suggestion['attr']}"
+        flag = "true" if suggestion["role"] == IDENTIFIER else suggestion["role"]
+        print(
+            f"suggest identity: {target} as {suggestion['role']}, joins {suggestion['joins']} node(s), "
+            f"{suggestion['conflicts']} with a conflicting identifier (--identity {target}={flag})"
+        )
+        if "initial_only_joins" in suggestion:
+            print(f"  {suggestion['initial_only_joins']} of its joins rest on an initial alone")
+        for left, right in suggestion["examples"]:
+            print(f"  e.g. {left} + {right}")
+    if args.write_keys:
+        try:
+            written, groups = _write_keys(args.dsn, keys)
+            print(f"{written} key(s) written, {groups} existing merged Node(s) kept together")
+        except Exception as exc:  # noqa: BLE001
+            print(f"error: could not write keys: {exc}", file=sys.stderr)
+            return 2
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

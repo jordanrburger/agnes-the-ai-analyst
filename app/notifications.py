@@ -108,9 +108,12 @@ _REASONS: dict[str, str] = {
     "knowledge_report_resolved": "You reported a problem with a Knowledge item",
     "semantic_sync_prune_skipped": "You are an admin on this instance",
     "memory_curator": "You curate this memory area",
+    "memory_question_ask": "You may know the answer to a question people asked",
     "memory_curator_role": "Your group was given curation of this memory area",
     "issue_responder": "Your group responds to this report",
     "issue_responder_reply": "Your group responds to this report",
+    "issue_connector_paused": "You are an admin on this instance",
+    "monitoring_finding": "You follow this indicator",
 }
 NEEDS_YOU_KINDS: frozenset[str] = frozenset(
     {
@@ -139,10 +142,13 @@ NEEDS_YOU_KINDS: frozenset[str] = frozenset(
         "metric_owner",
         "knowledge_report",
         "memory_curator",
+        "memory_question_ask",
         "issue_responder",
         "issue_responder_reply",
+        "issue_connector_paused",
         "issue_awaiting_reply",
         "semantic_sync_prune_skipped",
+        "monitoring_finding",
     }
 )
 NOTIFICATION_SECTIONS: tuple[str, ...] = ("needs_you", "updates")

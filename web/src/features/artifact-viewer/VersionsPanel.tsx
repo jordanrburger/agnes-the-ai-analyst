@@ -2,7 +2,7 @@ import { humanError } from '../../api/errorMessages'
 import { Button, Label, Select } from '@keboola/design'
 import { ChevronDown, ChevronUp } from '@keboola/design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import type { components } from '../../api/schema'
 import {
@@ -21,7 +21,10 @@ import { embedSrc } from './embed'
 import { VIEWER_KEYS, type VersionRow } from './api'
 import { versionWhen } from './bar'
 import { pluralize } from '../../patterns/pluralize'
-import { stayOnReader } from './arrival'
+import { artifactEmbedsOn } from '../artifact-embeds/artifactEmbedsOn'
+import { EmbedPlayerDialog } from '../artifact-embeds/EmbedPlayerDialog'
+import { useEmbedPlayer } from '../artifact-embeds/useEmbedPlayer'
+import { readerOrigin } from './frames'
 
 type Diff = components['schemas']['ArtifactDiffJson']
 
@@ -32,6 +35,7 @@ export interface VersionsContext {
   manage: boolean
   trashed: boolean
   head: number | null
+  readerVersion?: number | null
   showing: number | null
   versions: VersionRow[]
   onView: (n: number) => void
@@ -111,6 +115,9 @@ export function VersionsBody({ ctx }: { ctx: VersionsContext }) {
               title={`Version ${v.number}${v.note?.trim() ? ` · ${v.note.trim()}` : ''}`}
               sub={[
                 isHead ? 'Current version' : null,
+                ctx.manage && !isHead && v.number === ctx.readerVersion
+                  ? 'Readers see this version'
+                  : null,
                 v.author_name,
                 versionWhen(v),
                 v.base_version ? `based on v${v.base_version}` : null,
@@ -253,6 +260,21 @@ export function CompareView({
     left: null,
     right: null,
   })
+  const [embedsOn] = useState(() => artifactEmbedsOn())
+  const player = useEmbedPlayer({ enabled: embedsOn, readerOrigin: readerOrigin(ctx.url) })
+  const { frameRef: playerFrame } = player
+  const playing = useRef(false)
+  playing.current = player.state !== null
+  const frameRefs = useMemo(() => {
+    const side = (key: 'left' | 'right') => {
+      const register = playerFrame(key)
+      return (node: HTMLIFrameElement | null) => {
+        frames.current[key] = node
+        register(node)
+      }
+    }
+    return { left: side('left'), right: side('right') }
+  }, [playerFrame])
   useEffect(() => {
     setCounts({ left: null, right: null })
   }, [a, b])
@@ -261,7 +283,7 @@ export function CompareView({
   }, [])
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !event.defaultPrevented) onClose()
+      if (event.key === 'Escape' && !event.defaultPrevented && !playing.current) onClose()
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
@@ -428,7 +450,7 @@ export function CompareView({
                   bare
                   title={`Version ${n}`}
                   seed={`${ctx.id}-${n}`}
-                  openHref={ctx.url ? stayOnReader(`${ctx.url}/v/${n}`) : null}
+                  openHref={ctx.url ? `${ctx.url}/v/${n}` : null}
                   loadKey={`${n}:${i === 0 ? b : a}`}
                   load={async () => {
                     const src = await embedSrc(
@@ -439,9 +461,7 @@ export function CompareView({
                     )
                     return src ? `${src}&pill=0` : src
                   }}
-                  onFrame={(node) => {
-                    frames.current[i === 0 ? 'left' : 'right'] = node
-                  }}
+                  onFrame={frameRefs[i === 0 ? 'left' : 'right']}
                 />
               </div>
             </div>
@@ -504,6 +524,7 @@ export function CompareView({
           )}
         </div>
       )}
+      <EmbedPlayerDialog player={player} />
     </section>
   )
 }

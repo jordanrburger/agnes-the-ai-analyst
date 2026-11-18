@@ -130,6 +130,10 @@
       "kind": "reversible",
       "reason": "Removes the owner assignment of a certified query; the owner can be assigned again in the same panel."
     },
+    "features/chat/CreatedAgentLink.tsx": {
+      "kind": "undo",
+      "reason": "Undo of a creation made moments ago in the same chat; the server refuses once anyone has written to the agent or it has run, so nothing a person made is lost, and a confirm on an Undo would double the step the principle exists to spare."
+    },
     "features/chat/UserNoteLine.tsx": {
       "kind": "undo",
       "reason": "Delete is deferred (scheduleDelete) and Undo cancels it before the request is sent."
@@ -200,6 +204,10 @@
     }
   },
   "unsaved-changes": {
+    "features/artifact-detail/GuestsSection.tsx": {
+      "kind": "not-a-draft",
+      "reason": "Two short fields (email, name) that invite a guest; the hosting dialogs already ask before dismissing an unsent invite, and retyping costs seconds."
+    },
     "features/channels/MembersSection.tsx": {
       "kind": "not-a-draft",
       "reason": "One email field that adds a member; nothing is lost that cannot be retyped in a second."
@@ -1643,14 +1651,13 @@
       "kind": "not-a-page",
       "reason": "The people filter is inside the Share dialog, which is not a route: the dialog has no URL of its own to hold the term, and closing it discards the term."
     },
-    "features/artifact-detail/PeopleGrants.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
-    },
     "features/artifact-detail/SharingEditor.tsx": {
       "kind": "not-a-page",
       "reason": "The people filter sits inside the Share dialog: closing it discards the term, so there is no route state to return to."
+    },
+    "features/artifact-detail/ShareRequests.tsx": {
+      "kind": "not-a-page",
+      "reason": "The access-request filter sits inside the Share dialog: closing it discards the term, so there is no route state to return to."
     },
     "features/artifact-detail/SpaceCuration.tsx": {
       "kind": "debt",
@@ -1694,6 +1701,10 @@
     "features/artifacts-filters/TagsField.tsx": {
       "kind": "not-a-page",
       "reason": "A search inside the tag picker popover; it ends when the choice is made."
+    },
+    "features/chat-connections/ConnectionPickerDialog.tsx": {
+      "kind": "not-a-page",
+      "reason": "A search inside the Add a connection dialog; it ends when a service is picked or the dialog closes."
     },
     "features/chat/AgentPicker.tsx": {
       "kind": "not-a-page",
@@ -1960,11 +1971,6 @@
   },
   "field-errors-at-the-field": {
     "features/admin-agents/decisions.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: server errors show in one form-level message, not at the field."
-    },
-    "features/admin-tables/PolicyPreview.tsx": {
       "kind": "debt",
       "count": 1,
       "reason": "Written before the principle: server errors show in one form-level message, not at the field."

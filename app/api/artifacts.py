@@ -307,6 +307,15 @@ class ArtifactCreate(BaseModel):
             "Omitted, the cover is extracted from the document or generated."
         ),
     )
+    parts: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "Publish a composed version instead of html or markdown: {design: {system?: 'ds_<id>@<n>', bundle?: "
+            "{...}, css?}, behaviour?: script, content: tagged HTML, data?: {name: JSON}}. Agnes assigns block "
+            "ids, compiles one page and derives the Markdown reading representation. Needs the "
+            "artifact_content_and_design_separation switch."
+        ),
+    )
 
     def content(self) -> dict:
         return _content_of(self.html, self.markdown, self.markdown_source)
@@ -378,6 +387,15 @@ class VersionSubmit(BaseModel):
             "Refuse with 409 base_not_head (naming head_version) when base_version is no "
             "longer the latest live version, so a publish that landed meanwhile is never "
             "overwritten. On by default; send false to publish on purpose from an older base."
+        ),
+    )
+    parts: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "Publish a composed version instead of html or markdown: {design: {system?: 'ds_<id>@<n>', bundle?: "
+            "{...}, css?}, behaviour?: script, content: tagged HTML, data?: {name: JSON}}. Agnes assigns block "
+            "ids, compiles one page and derives the Markdown reading representation. Needs the "
+            "artifact_content_and_design_separation switch."
         ),
     )
 
@@ -1079,6 +1097,8 @@ def create_artifact(
     design_system = RefChange.from_request(body.model_fields_set, "design_system", body.design_system)
     content_system = body.content_system
     try:
+        if body.parts is not None:
+            return _create_composed(body, actor, user, cfg, data_settings, svc)
         if body.starter:
             from src.artifacts.report_starter import resolve_artifact_starter
 
@@ -1124,6 +1144,64 @@ def create_artifact(
     return {**pub, "notices": publish_notices(pub, pub)}
 
 
+def _refuse_mixed_parts(body: Any) -> None:
+    sent = [
+        name
+        for name in ("html", "markdown", "markdown_source", "design_system", "starter")
+        if name in body.model_fields_set
+    ]
+    if sent:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error": "invalid_content",
+                "message": f"send parts alone, without {', '.join(sent)}",
+                "hint": "a composed version names its design system in parts.design.system",
+            },
+        )
+
+
+def _create_composed(body: ArtifactCreate, actor: dict, user: Any, cfg: dict, data_settings: dict, svc: Any) -> dict:
+    from src.artifacts.composed_publish import ComposedArtifacts, require_enabled
+
+    require_enabled()
+    _refuse_mixed_parts(body)
+    pub = ComposedArtifacts(svc).create(
+        actor=actor,
+        raw_parts=body.parts,
+        title=body.title,
+        visibility=body.visibility or cfg["default_visibility"],
+        instance_audience=body.instance_audience or "shared",
+        comments_open=True if body.comments_open is None else body.comments_open,
+        comments_visible=True if body.comments_visible is None else body.comments_visible,
+        reader_menu=cfg["reader_menu_default"] if body.reader_menu is None else body.reader_menu,
+        reader_menu_hidden=body.reader_menu_hidden,
+        password=body.password,
+        content_system_ref=body.content_system,
+        writing_style_ref=body.writing_style,
+        queries=body.queries,
+        actions=body.actions,
+        summary=body.summary,
+        keywords=body.keywords,
+        properties=body.properties,
+        cover=body.cover,
+        data_settings=data_settings,
+    )
+    log_safe(
+        user_id=human_id(user),
+        action="artifact.create",
+        resource=pub["id"],
+        params={
+            "visibility": pub["visibility"],
+            "source_type": pub.get("source_type"),
+            "composed": True,
+            "datasets": len((pub.get("composed") or {}).get("data") or {}),
+            **data_settings,
+        },
+    )
+    return {**pub, "notices": publish_notices(pub, pub)}
+
+
 # ---------------------------------------------------------------------------
 # one artifact
 # ---------------------------------------------------------------------------
@@ -1140,14 +1218,17 @@ def get_artifact(
     ctx: Any = Depends(_require_read),
     svc: Any = Depends(_service),
 ) -> dict:
+    from src.artifacts.code_review import as_seen_at
+
     user, pub, level = ctx
-    out = {**svc._decorated(pub), **svc.head_summary(pub)}
+    seen = as_seen_at(pub, level)
+    out = {**svc._decorated(seen), **svc.head_summary(seen)}
     out.update(svc.cover_view(out))
     if not pub_access.at_least(level, "manage"):
         _drop_manager_only(out)
     _add_ownership_transfer(out, pub, user)
     if include in ("viewer", "settings"):
-        out["viewer"] = _viewer_context(request, user, pub, level, svc)
+        out["viewer"] = _viewer_context(request, user, pub, seen, level, svc)
     if include == "settings":
         from app.web.artifact_page_state import artifact_settings_context
 
@@ -1206,23 +1287,29 @@ def _ai_available() -> bool:
     return bool(model_info()["configured"])
 
 
-def _viewer_context(request: Request, user: Any, pub: dict, level: str, svc: Any) -> dict:
+def _viewer_context(request: Request, user: Any, pub: dict, seen: dict, level: str, svc: Any) -> dict:
     from app.api.chat import user_may_start_chat
     from app.artifacts import pages as artifact_pages
     from app.auth.elevation import admin_reach
     from app.instance_config import artifact_chat_enabled
     from src.repositories import users_repo
+    from src.source_access.principal import is_view_as
 
-    me = human_id(user)
+    person = pub_access.real_person(user)
     owner = users_repo().get_by_id(pub["owner_user_id"]) or {}
-    may_chat = user_may_start_chat(request.app, user)
+    may_chat = (
+        user_may_start_chat(request.app, user)
+        and not is_view_as(user)
+        and bool(pub.get("share_id"))
+        and pub_access.at_least(level, "read")
+    )
     ask_url = None
     if artifact_chat_enabled() and pub.get("chat_enabled") and may_chat and pub.get("share_id"):
         ask_url = artifact_pages.ask_page_path(str(pub["share_id"]))
     last_read = None
-    if pub.get("readership_enabled"):
+    if person is not None and pub.get("readership_enabled"):
         try:
-            mine = next((r for r in svc.reads.readers(pub["id"]) if r.get("user_id") == me), None)
+            mine = next((r for r in svc.reads.readers(pub["id"]) if r.get("user_id") == person), None)
             if mine and mine.get("last_read_at") and mine.get("version_number") is not None:
                 last_read = {"version": int(mine["version_number"]), "at": mine["last_read_at"]}
         except RequiresPostgresBackend:
@@ -1230,34 +1317,45 @@ def _viewer_context(request: Request, user: Any, pub: dict, level: str, svc: Any
         except Exception:
             log.exception("viewer last-read lookup failed for artifact=%s", pub.get("id"))
             last_read = None
-    head = next((v for v in svc.repo.list_versions(pub["id"]) if v["number"] == pub.get("head_version")), None)
+    head = next((v for v in svc.repo.list_versions(pub["id"]) if v["number"] == seen.get("head_version")), None)
     my_tags = None
-    if pub.get("status") != "trashed":
+    if person is not None and pub.get("status") != "trashed":
         try:
-            from app.artifacts.access import require_person
             from src.repositories import artifact_user_tags_repo
 
-            my_tags = artifact_user_tags_repo().tags_on(require_person(user), pub["id"])
-        except (HTTPException, RequiresPostgresBackend):
+            my_tags = artifact_user_tags_repo().tags_on(person, pub["id"])
+        except RequiresPostgresBackend:
             my_tags = None
         except Exception:
             log.exception("viewer tag lookup failed for artifact=%s", pub.get("id"))
             my_tags = None
     return {
         "can_edit_summary": bool(head)
-        and (pub_access.at_least(level, "manage") or (head or {}).get("author_user_id") == me),
+        and (
+            pub_access.at_least(level, "manage")
+            or (person is not None and (head or {}).get("author_user_id") == person)
+        ),
         "my_tags": my_tags,
         "ai_available": _ai_available(),
         "level": level,
-        "is_admin": admin_reach(me),
-        "owner_name": owner.get("name") or owner.get("email") or None,
+        "is_admin": admin_reach(user, rolling_out=True),
+        "owner_name": pub_access.person_label(owner, signed_in=True, fallback=None),
         "ask_url": ask_url,
         "may_start_chat": may_chat,
         "last_read": last_read,
         "edit": _viewer_edit_entry(request, user, pub, level),
-        "numbers": _viewer_numbers(pub),
+        "numbers": _viewer_numbers(seen),
         **_viewer_systems(pub, head, user),
         "sharing": _viewer_sharing(pub, svc, pub_access.at_least(level, "manage")),
+        "status_bars": _viewer_status_bars(),
+    }
+
+
+def _viewer_status_bars() -> dict:
+    config = artifacts_config()
+    return {
+        "draft_mode": config.get("status_bars_draft_mode", "badge"),
+        "expiry_warning_days": config.get("status_bars_expiry_warning_days", 14),
     }
 
 
@@ -1265,14 +1363,14 @@ def _viewer_sharing(pub: dict, svc: Any, manage: bool) -> dict | None:
     from app.web.artifact_page_state import artifact_shared_with
     from src.repositories import artifacts_repo
 
-    if pub.get("visibility") == "public" and artifacts_config().get("external_access") != "deny":
+    if pub_access.public_link_active(pub) and artifacts_config().get("external_access") != "deny":
         return {"level": "public"}
-    if pub.get("instance_audience") == "everyone":
+    if pub_access.everyone_column_active(pub):
         return {"level": "everyone"}
     try:
-        shared = artifact_shared_with(svc.repo, pub["id"])
+        shared = [g for g in artifact_shared_with(svc.repo, pub["id"]) if not g.get("ended")]
         groups = [g for g in shared if not g.get("is_everyone")]
-        people = len(artifacts_repo().user_grants_for(pub["id"]))
+        people = sum(1 for g in artifacts_repo().user_grants_for(pub["id"]) if not g.get("ended"))
     except RequiresPostgresBackend:
         return None
     except Exception:
@@ -1520,6 +1618,8 @@ def submit_version(body: VersionSubmit, ctx: Any = Depends(_require_read), svc: 
     anyone else with a hint to send a document comment instead."""
     user, pub, level = ctx
     try:
+        if body.parts is not None:
+            return _submit_composed(body, user, pub, level, svc)
         v = svc.submit_version(
             actor=_actor(user, level=level),
             artifact_id=pub["id"],
@@ -1544,6 +1644,43 @@ def submit_version(body: VersionSubmit, ctx: Any = Depends(_require_read), svc: 
         action="artifact.version.submit",
         resource=pub["id"],
         params={"number": v["number"], "state": v["state"]},
+    )
+    fresh = svc.repo.get(pub["id"]) or pub
+    return {
+        **v,
+        **svc.reader_urls(pub),
+        "head_version": fresh.get("head_version"),
+        "head_pinned": fresh.get("head_mode") == "pinned",
+        "notices": publish_notices(v, fresh),
+    }
+
+
+def _submit_composed(body: VersionSubmit, user: Any, pub: dict, level: str, svc: Any) -> dict:
+    from src.artifacts.composed_publish import ComposedArtifacts, require_enabled
+
+    require_enabled()
+    _refuse_mixed_parts(body)
+    v = ComposedArtifacts(svc).update(
+        actor=_actor(user, level=level),
+        artifact_id=pub["id"],
+        raw_parts=body.parts,
+        note=body.note,
+        base_version=body.base_version,
+        title=body.title,
+        content_system_ref=RefChange.from_request(body.model_fields_set, "content_system", body.content_system),
+        writing_style_ref=RefChange.from_request(body.model_fields_set, "writing_style", body.writing_style),
+        queries=body.queries,
+        actions=body.actions,
+        summary=body.summary,
+        keywords=body.keywords,
+        properties=body.properties,
+        require_head=body.require_head,
+    )
+    log_safe(
+        user_id=human_id(user),
+        action="artifact.version.submit",
+        resource=pub["id"],
+        params={"number": v["number"], "state": v["state"], "composed": True},
     )
     fresh = svc.repo.get(pub["id"]) or pub
     return {
@@ -1594,8 +1731,7 @@ def _author_names(versions: list[dict]) -> dict[str, str]:
         if not key or key in names:
             continue
         if uid:
-            found = users_repo().get_by_id(uid) or {}
-            names[key] = found.get("name") or found.get("email") or uid
+            names[key] = pub_access.person_label(users_repo().get_by_id(uid), signed_in=True, fallback=uid) or uid
         else:
             found = agents_repo().get_by_id(aid) or {}
             names[key] = found.get("name") or "An agent"
@@ -1781,6 +1917,7 @@ def get_knowledge(
     switch is off.
     """
     from app.artifacts import knowledge
+    from src.artifacts.code_review import as_seen_at
 
     user, pub, level = ctx
     try:
@@ -1788,7 +1925,7 @@ def get_knowledge(
         return knowledge.build(
             svc,
             user,
-            pub,
+            as_seen_at(pub, level),
             level,
             actor,
             max_chars=max_chars,
@@ -2122,12 +2259,18 @@ def mint_embed_codes(artifact_id: str, request: Request, body: EmbedCodesBody, u
     ``artifact_id`` is the internal id for ``embed``; for ``ask`` it may also
     be the current share id (``_embed_read_ctx``).
 
-    ``page_id`` mints for one Page instead (the viewer's compare on a Page):
-    each number must be a live version of that live Page, the code is bound
-    to the Page as well, and only ``purpose="embed"`` is allowed
-    (``422 page_embed_plain_only``). The home Page is the artifact itself, so
+    ``page_id`` mints for one Page instead (the viewer's compare on a Page,
+    or its canvas reading a Page): each number must be a live version of
+    that live Page, the code is bound to the Page as well, and ``purpose``
+    is ``embed`` or ``view`` (a ``view`` code needs the same switch as a
+    home one; ``ask`` is ``422 page_embed_plain_only``). The home Page is the artifact itself, so
     it is minted without ``page_id``; an unknown, moved or trashed Page, or
     Pages switched off, is ``404 page_not_found``.
+
+    A ``view`` code also comes with a frame ticket per version (``frames``):
+    signed, bound to the caller, the version and the same credential binding
+    as the code, it lets ``GET /api/artifacts/{id}/data-status`` tell whether
+    the frame opened with that code still has live data.
     """
     import json as _json
 
@@ -2137,7 +2280,8 @@ def mint_embed_codes(artifact_id: str, request: Request, body: EmbedCodesBody, u
     from app.artifacts.reader_auth import EMBED_CODE_TTL_SECONDS, origin_binding
     from app.auth.session_principal import PRINCIPAL_TYPES
     from app.coordination.factory import coordination
-    from src.artifacts.secrets import embed_code_key, new_handoff_code
+    from src.artifacts.reader_data_status import frame_ticket_claims
+    from src.artifacts.secrets import embed_code_key, mint_frame_ticket, new_handoff_code
     from src.repositories import artifacts_repo
 
     user, pub, _level = _embed_read_ctx(request, user, artifact_id, body.purpose)
@@ -2158,7 +2302,7 @@ def mint_embed_codes(artifact_id: str, request: Request, body: EmbedCodesBody, u
         raise HTTPException(status_code=403, detail={"error": "embed_codes_interactive_only"})
     repo = artifacts_repo()
     numbers = list(dict.fromkeys(int(n) for n in body.versions))
-    if body.page_id is not None and body.purpose != "embed":
+    if body.page_id is not None and body.purpose == "ask":
         raise HTTPException(status_code=422, detail={"error": "page_embed_plain_only"})
     if body.purpose == "ask":
         if len(numbers) != 1:
@@ -2179,6 +2323,7 @@ def mint_embed_codes(artifact_id: str, request: Request, body: EmbedCodesBody, u
                 raise HTTPException(status_code=404, detail={"error": "version_not_found", "number": number})
 
     codes: dict[str, str] = {}
+    frames: dict[str, str] = {}
     backend = coordination()
     for number in numbers:
         code = new_handoff_code()
@@ -2196,7 +2341,14 @@ def mint_embed_codes(artifact_id: str, request: Request, body: EmbedCodesBody, u
             payload["page_id"] = body.page_id
         backend.kv_set(embed_code_key(code), _json.dumps(payload), ttl_s=EMBED_CODE_TTL_SECONDS)
         codes[str(number)] = code
-    return JSONResponse({"codes": codes, "expires_in": EMBED_CODE_TTL_SECONDS}, headers={"cache-control": "no-store"})
+        if body.purpose == "view":
+            frames[str(number)] = mint_frame_ticket(
+                frame_ticket_claims(pub, user_id=uid, number=number, page_id=body.page_id, binding=binding)
+            )
+    out: dict[str, Any] = {"codes": codes, "expires_in": EMBED_CODE_TTL_SECONDS}
+    if frames:
+        out["frames"] = frames
+    return JSONResponse(out, headers={"cache-control": "no-store"})
 
 
 # ---------------------------------------------------------------------------
@@ -2393,6 +2545,10 @@ def get_data(
     request: Request = None,  # type: ignore[assignment]
     ctx: Any = Depends(_require_read),
     svc: Any = Depends(_service),
+    rows: bool = Query(
+        default=True,
+        description="false: each snapshot without its rows (refresh time, row count, verification only).",
+    ),
 ) -> dict:
     """Manifest + current snapshots for scripts (CLI/MCP), main-origin —
     the reader-host counterpart lives under ``/_pub/p/{share_id}/data``.
@@ -2434,7 +2590,7 @@ def get_data(
         for entry in manifest["queries"]:
             entry["sql"] = sql_by_name.get(entry["name"])
     snapshots = {
-        entry["name"]: live.snapshot(pub, entry["name"])
+        entry["name"]: live.snapshot(pub, entry["name"], include_rows=rows)
         for entry in manifest["queries"]
         if pub.get("data_mode") == "shared"
     }

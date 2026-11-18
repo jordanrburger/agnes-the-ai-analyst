@@ -19,7 +19,7 @@ import {
   type Facet,
   type FacetSelection,
 } from '../../patterns'
-import { MOVE_KIND_LABELS, moveText } from '../issues/IssueResponderPanel'
+import { MOVE_KIND_LABELS, MoveSentence, moveReason } from '../issues/IssueResponderPanel'
 import type {
   HistoryFilters,
   ResponderHistory,
@@ -56,6 +56,8 @@ const MOVE_KINDS: readonly MoveKind[] = [
   'await_reporter',
   'await_undone',
   'reporter_replied',
+  'answer_routed',
+  'answer_solved',
 ]
 
 const PERIOD_PRESETS = [
@@ -125,8 +127,12 @@ const MOVE_COLUMNS: Column<ResponderHistoryMove>[] = [
     header: 'Report',
     cell: (row) => reportCell(row.report_id, row.number, row.title),
   },
-  { id: 'move', header: 'What happened', cell: (row) => moveText(row) },
-  { id: 'reason', header: 'Reason', cell: (row) => row.reason ?? '—', compact: 'hide' },
+  {
+    id: 'move',
+    header: 'What happened',
+    cell: (row) => <MoveSentence move={row} />,
+  },
+  { id: 'reason', header: 'Reason', cell: (row) => moveReason(row) ?? '—', compact: 'hide' },
 ]
 
 function facetsFor(responders: ResponderHistorySummary[]): Facet<never>[] {

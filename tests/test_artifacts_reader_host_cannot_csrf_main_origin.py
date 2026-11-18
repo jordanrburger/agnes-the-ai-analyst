@@ -75,6 +75,7 @@ def admin_cookie_client(seeded_app) -> TestClient:
         # ... and a form-encoded POST, the shape a navigation-borne form has.
         ("post", "/auth/logout", {"data": {"csrf_token": "forged"}}),
         ("delete", "/api/artifacts/any", {}),
+        ("put", "/api/me/artifact-live-cursors", {"json": {"visibility": "visible"}}),
     ],
 )
 def test_a_state_change_riding_the_admin_cookie_from_the_reader_host_is_refused(

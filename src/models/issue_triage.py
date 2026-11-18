@@ -64,6 +64,37 @@ class IssueResponderMove(Base):
     __table_args__ = (Index("idx_issue_responder_moves_issue", "issue_id", "created_at"),)
 
 
+class IssueAnswerHold(Base):
+    __tablename__ = "issue_answer_holds"
+
+    issue_id: Mapped[str] = mapped_column(String, ForeignKey("issue_reports.id", ondelete="CASCADE"), primary_key=True)
+    connector_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("issue_connectors.id", ondelete="SET NULL"), nullable=True
+    )
+    state: Mapped[str] = mapped_column(String, nullable=False)
+    answer_by: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    verdict: Mapped[str | None] = mapped_column(String, nullable=True)
+    answer_comment_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("issue_comments.id", ondelete="SET NULL"), nullable=True
+    )
+    answered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    resolve_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    outcome: Mapped[str | None] = mapped_column(String, nullable=True)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "state IN ('answering', 'solved', 'routed', 'resolved', 'closed')", name="ck_issue_answer_holds_state"
+        ),
+        CheckConstraint("verdict IS NULL OR verdict IN ('solved', 'escalate')", name="ck_issue_answer_holds_verdict"),
+        Index("idx_issue_answer_holds_answering", "answer_by", postgresql_where=text("state = 'answering'")),
+        Index("idx_issue_answer_holds_solved", "resolve_after", postgresql_where=text("state = 'solved'")),
+    )
+
+
 class IssueDuplicate(Base):
     __tablename__ = "issue_duplicates"
 

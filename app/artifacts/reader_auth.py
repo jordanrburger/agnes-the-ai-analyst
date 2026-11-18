@@ -177,6 +177,27 @@ def decode_return_cookie(value: str, share_id: str) -> str | None:
         return None
 
 
+PASSAGE_RETURN_COOKIE = "pub_hs_passage"
+PASSAGE_COOKIE_MAX_LENGTH = 3900
+PASSAGE_FRAGMENT_MAX_LENGTH = 4200
+_PASSAGE_FRAGMENT_RE = re.compile(
+    r"(?:[A-Za-z0-9!$&'()*+,\-./:;=?@_~%]{0,512}&)?agnes-passage=[A-Za-z0-9!'()*\-._~%]{1,4100}"
+)
+
+
+def passage_fragment(value: str | None, share_id: str) -> str | None:
+    if not value or not share_id or len(value) > PASSAGE_COOKIE_MAX_LENGTH:
+        return None
+    try:
+        decoded = unquote(value, errors="strict")
+    except UnicodeError:
+        return None
+    share, sep, fragment = decoded.partition("|")
+    if not sep or share != share_id or len(fragment) > PASSAGE_FRAGMENT_MAX_LENGTH:
+        return None
+    return fragment if _PASSAGE_FRAGMENT_RE.fullmatch(fragment) else None
+
+
 #: Unlock-proof cookie prefix; the share id is part of the NAME so several
 #: unlocked artifacts coexist in one browser, and part of the signed
 #: payload so the name is routing rather than authorization.
@@ -596,6 +617,28 @@ def origin_credential(request: Request) -> dict | None:
         except (TypeError, ValueError):
             return None
     return None
+
+
+def interactive_origin(origin: Any) -> bool:
+    from app.auth.dependencies import is_local_dev_mode
+
+    if not isinstance(origin, dict):
+        return False
+    kind = origin.get("k")
+    return kind == "session" or (kind == "dev" and is_local_dev_mode())
+
+
+def interactive_self(request: Request, user: Any) -> str | None:
+    from app.artifacts.access import real_person
+    from app.auth.dependencies import non_interactive_credential_kind
+    from src.source_access.principal import is_view_as
+
+    person = real_person(user)
+    if person is None or not isinstance(user, dict) or is_view_as(user):
+        return None
+    if non_interactive_credential_kind(request) is not None:
+        return None
+    return person if interactive_origin(origin_credential(request)) else None
 
 
 def origin_binding(request: Request, user_id: str) -> dict | None:
@@ -1542,6 +1585,10 @@ def _binding_holds(claims: dict, subject: str) -> bool:
             return False
         admin = str(binding.get("cadm") or "") or None
         return live_session_user(subject, admin, issued_ms, origin=origin) is not None
+    if kind == "render":
+        from app.render.grants import binding_holds
+
+        return binding_holds(str(binding.get("job") or ""), subject)
     return False
 
 

@@ -102,6 +102,7 @@ from cli.commands.admin import admin_app
 from cli.commands.agent import agent_app
 from cli.commands.agent import ask as ask_command
 from cli.commands.artifact import artifact_app
+from cli.commands.render import render_command
 from cli.commands.workflow import workflow_app
 from cli.commands import workflow_runs as _workflow_runs  # noqa: F401
 from cli.commands import workflow_authority as _workflow_authority  # noqa: F401
@@ -125,6 +126,7 @@ from cli.commands.data_apps import data_apps_app
 from cli.commands.decision import decision_app
 from cli.commands.decision_request import decision_request_app
 from cli.commands.metrics import metrics_app
+from cli.commands.monitoring import monitoring_app
 from cli.commands.describe import describe
 from cli.commands.content_system import content_system_app
 from cli.commands.design_system import design_system_app
@@ -648,6 +650,7 @@ app.add_typer(cos_app, name="cos", rich_help_panel=_PANEL_AGENTS_TOOLS)
 app.add_typer(channel_app, name="channel", rich_help_panel=_PANEL_AGENTS_TOOLS)
 app.add_typer(collab_app, name="collab", rich_help_panel=_PANEL_AGENTS_TOOLS)
 app.add_typer(agent_app, name="agent", rich_help_panel=_PANEL_AGENTS_TOOLS)
+app.add_typer(monitoring_app, name="monitoring", rich_help_panel=_PANEL_AGENTS_TOOLS)
 app.add_typer(wallet_app, name="wallet", rich_help_panel=_PANEL_AGENTS_TOOLS)
 app.add_typer(computer_app, name="computer", rich_help_panel=_PANEL_AGENTS_TOOLS)
 # Visible: `connect` / `disconnect` / `my-secret` are supported user commands
@@ -677,6 +680,7 @@ app.add_typer(telemetry_app, name="telemetry", rich_help_panel=_PANEL_LIBRARY_ST
 
 # --- Publishing & Apps ---
 app.add_typer(artifact_app, name="artifact", rich_help_panel=_PANEL_PUBLISHING_APPS)
+app.command("render", rich_help_panel=_PANEL_PUBLISHING_APPS)(render_command)
 app.add_typer(workflow_app, name="workflow", rich_help_panel=_PANEL_AGENTS_TOOLS)
 app.add_typer(personal_agent_app, name="personal-agent", rich_help_panel=_PANEL_PUBLISHING_APPS)
 app.add_typer(design_system_app, name="design-system", rich_help_panel=_PANEL_PUBLISHING_APPS)

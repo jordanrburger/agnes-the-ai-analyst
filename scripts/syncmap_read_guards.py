@@ -73,10 +73,13 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
             "src/sharepoint_access/scope.py",
             "src/sharepoint_access/acl_facets.py",
             "src/repositories/sp_origin_pg.py",
+            "src/repositories/ops_export_pg.py",
             "src/repositories/graph_alias_provenance_pg.py",
             "src/repositories/graph_merge_pg.py",
             "src/facts/merge_plan.py",
             "scripts/facts_merge_plan.py",
+            "src/repositories/graph_resolution_pg.py",
+            "scripts/facts_resolution_plan.py",
             "src/repositories/source_anchors_pg.py",
             "src/source_anchors.py",
             "src/models/",
@@ -90,6 +93,7 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
             "tests/",
             "scripts/syncmap_read_guards.py",
             "scripts/facts_quality_report.py",
+            "scripts/eval/graph_reader.py",
         ),
         "functions": (
             *_pairs(

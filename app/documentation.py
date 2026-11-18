@@ -89,6 +89,12 @@ def _gate_claude_enterprise_analytics() -> bool:
     return bool(switch_value("claude_enterprise_analytics"))
 
 
+def _gate_monitored_indicators() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("monitored_indicators"))
+
+
 def _gate_issue_reports() -> bool:
     from app.web.nav_availability import issue_reporting_available
 
@@ -167,6 +173,12 @@ def _gate_agent_chat_setup() -> bool:
 
 def _gate_plain_approval_cards() -> bool:
     from app.chat.approval_plain import enabled
+
+    return enabled()
+
+
+def _gate_approval_ask_again() -> bool:
+    from app.chat.approval_timeout import enabled
 
     return enabled()
 
@@ -495,6 +507,7 @@ def _gate_teams_bot() -> bool:
 
 
 FEATURE_GATES: dict[str, Callable[[], bool]] = {
+    "monitored_indicators": _gate_monitored_indicators,
     "teams_bot": _gate_teams_bot,
     "google_chat_notifications": _gate_google_chat_notifications,
     "graph_source_anchors": _gate_graph_source_anchors,
@@ -547,6 +560,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "approval_levels": _gate_approval_levels,
     "chat_artifact_sharing": _gate_chat_artifact_sharing,
     "plain_approval_cards": _gate_plain_approval_cards,
+    "approval_ask_again": _gate_approval_ask_again,
     "quick_choices": _gate_quick_choices,
     "push_notifications": _gate_push_notifications,
     "semantic_annotations": _gate_semantic_annotations,

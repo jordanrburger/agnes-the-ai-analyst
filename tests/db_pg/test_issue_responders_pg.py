@@ -142,6 +142,8 @@ def test_a_group_member_works_the_reports_assigned_to_its_group(env):
     row = _triaged(env)
 
     assert _queue_ids(env, env["member"]) == {row["id"]}
+    queued = _get(env, ASSIGNED, env["member"]).json()["data"][0]
+    assert (queued["created_by_name"], queued["created_by_email"]) == ("Analyst", "analyst@test.com")
     assert _get(env, "/api/issues/mine", env["member"]).json()["responder_queue"] is True
     assert _queue_ids(env, env["coordinator"]) == set()
     assert _get(env, ASSIGNED, env["analyst_token"]).json()["detail"]["error"] == "not_a_responder"
@@ -165,12 +167,18 @@ def test_a_group_member_works_the_reports_assigned_to_its_group(env):
     assert done.status_code == 200, done.text
     assert repo().get(row["id"])["status"] == "resolved"
     last = _get(env, f"/api/issues/{row['id']}", env["member"]).json()["triage"]["moves"][-1]
-    assert (last["move"], last["actor"], last["actor_source"], last["from_support"]) == (
+    assert (last["move"], last["actor"], last["actor_email"], last["actor_source"], last["from_support"]) == (
         "resolve",
+        "Member",
         "member@test.com",
         "agnes",
         False,
     )
+    from src.repositories import users_repo
+
+    users_repo().update("member1", name="")
+    unnamed = _get(env, f"/api/issues/{row['id']}", env["member"]).json()["triage"]["moves"][-1]
+    assert unnamed["actor"] == "member@test.com"
     assert _open_items("member1") == []
     assert env["filed"] == []
 
@@ -201,10 +209,37 @@ def test_a_reassign_carries_the_version_and_moves_the_report(env):
         "Data team",
         "Coordinators",
         "not numbers",
-        "member@test.com",
+        "Member",
     )
     assert _open_items("member1") == []
     assert [i["target_id"] for i in _open_items("coord1")] == [row["id"]]
+
+
+def test_lists_name_the_team_and_a_responder_whose_kind_changed_can_take_it_again(env):
+    row = _triaged(env)
+    data = {"id": "data", "name": "Data team", "kind": "group"}
+    admin_rows = _get(env, "/api/admin/issues", env["admin_token"]).json()["data"]
+    assert [r["responder"] for r in admin_rows if r["id"] == row["id"]] == [data]
+    assert [r["responder"] for r in _get(env, ASSIGNED, env["member"]).json()["data"]] == [data]
+    assert _get(env, f"/api/issues/{row['id']}", env["member"]).json()["responder"] == data
+    assert _get(env, f"/api/issues/{row['id']}", env["analyst_token"]).json()["responder"] is None
+
+    rubric = _get(env, RUBRIC, env["admin_token"]).json()
+    tracker = {"id": "data", "name": "Data team", "description": "Numbers.", "kind": "support_tracker"}
+    changed = {
+        "responders": [tracker],
+        "coordinators_group_id": rubric["coordinators_group_id"],
+        "enabled": True,
+    }
+    assert env["client"].put(RUBRIC, json=changed, headers=auth(env["admin_token"])).status_code == 200
+    triage = _get(env, f"/api/issues/{row['id']}", env["admin_token"]).json()["triage"]
+    assert {r["id"]: r["kind"] for r in triage["reassign_to"]}["data"] == "support_tracker"
+
+    moved = _reassign(env, row["id"], env["admin_token"], to="data", reason="now support", version=triage["version"])
+    assert moved.status_code == 200, moved.text
+    assert env["filed"] == [row["id"]]
+    again = _reassign(env, row["id"], env["admin_token"], to="data", reason="x", version=moved.json()["version"])
+    assert again.json()["detail"]["error"] == "same_responder"
 
 
 def test_a_report_reassigned_to_the_tracker_is_sent_and_then_cannot_leave_it(env):
@@ -455,8 +490,8 @@ def test_a_resolve_is_refused_once_the_report_moved_and_every_resolve_and_reopen
         for r in (row, linked)
     }
     assert [(m["move"], m["actor"]) for m in moves[row["id"]][-2:]] == [
-        ("reassign", "member@test.com"),
-        ("resolve", "coord@test.com"),
+        ("reassign", "Member"),
+        ("resolve", "Coordinator"),
     ]
     assert [(m["move"], m["reason"], m["from_support"]) for m in moves[linked["id"]][-4:]] == [
         ("support_resolve", None, True),
@@ -526,8 +561,8 @@ def test_admins_read_which_reports_went_to_whom_and_how_they_moved(env):
     assert [(m["move"], m["number"], m["actor"]) for m in body["moves"]] == [
         ("decline", declined["number"], "L1"),
         ("triage", declined["number"], None),
-        ("resolve", moved["number"], "coord@test.com"),
-        ("reassign", moved["number"], "member@test.com"),
+        ("resolve", moved["number"], "Coordinator"),
+        ("reassign", moved["number"], "Member"),
         ("triage", moved["number"], None),
     ]
     assert body["total"] == 5 and body["next_cursor"] is None
@@ -1342,10 +1377,10 @@ def test_a_responder_marks_a_report_waiting_on_its_reporter_and_a_reply_reopens_
 
     moves = _get(env, f"/api/issues/{row['id']}", member).json()["triage"]["moves"]
     assert [(m["move"], m["actor"]) for m in moves[-4:]] == [
-        ("await_reporter", "member@test.com"),
-        ("await_undone", "member@test.com"),
-        ("await_reporter", "admin@test.com"),
-        ("reporter_replied", "analyst@test.com"),
+        ("await_reporter", "Member"),
+        ("await_undone", "Member"),
+        ("await_reporter", "Admin"),
+        ("reporter_replied", "Analyst"),
     ]
 
 
@@ -1461,7 +1496,7 @@ def test_a_reporter_reply_gives_the_group_one_needs_you_item_until_the_group_ans
     assert _reply_items("member1") == [(row["id"], "Answered")]
     add_comment(env["client"], row["id"], reporter, "still broken")
     assert _reply_items("member1") == [(row["id"], None)]
-    close_reply_items(row["id"], "member1", after_reply=True)
+    close_reply_items(row["id"], "member1")
     assert _reply_items("member1") == [(row["id"], None)]
     version = _version(env, row["id"], member)
     done = env["client"].post(f"/api/issues/{row['id']}/resolve", json={"version": version}, headers=auth(member))
@@ -1480,6 +1515,233 @@ def test_a_reporter_reply_gives_the_group_one_needs_you_item_until_the_group_ans
     assert dict(_reply_items("member1"))[moved["id"]] is None
     assert _reassign(env, moved["id"], member, to="default", reason="theirs", version=version).status_code == 200
     assert dict(_reply_items("member1"))[moved["id"]] == "Assigned to another responder"
+
+
+class _Held:
+    def __init__(self, monkeypatch, name: str) -> None:
+        import app.services.issue_responders as responders
+
+        self._monkeypatch, self._module, self._name = monkeypatch, responders, name
+        self._real = getattr(responders, name)
+        self.calls: list[tuple] = []
+        monkeypatch.setattr(responders, name, lambda *args, **_kw: self.calls.append(args))
+
+    def stop(self) -> None:
+        self._monkeypatch.setattr(self._module, self._name, self._real)
+
+    def release(self) -> None:
+        self.stop()
+        assert len(self.calls) == 1
+        self._real(*self.calls[0])
+
+
+def _settle(env, issue_id: str, move: str) -> None:
+    member = env["member"]
+    if move == "answer":
+        add_comment(env["client"], issue_id, member, "fixed now")
+        return
+    version = _version(env, issue_id, member)
+    if move == "resolve":
+        done = env["client"].post(f"/api/issues/{issue_id}/resolve", json={"version": version}, headers=auth(member))
+    else:
+        done = _await(env, issue_id, member, version=version)
+    assert done.status_code == 200, done.text
+
+
+@pytest.mark.parametrize("move", ["answer", "resolve", "await"])
+def test_an_announcement_delayed_past_the_group_settling_the_report_writes_no_item(env, monkeypatch, move):
+    env["flags"]["issue_responder_reply_items"] = True
+    env["flags"]["issue_awaiting_reporter"] = True
+    row = _triaged(env)
+    held = _Held(monkeypatch, "announce_reply")
+    add_comment(env["client"], row["id"], env["analyst_token"], "still broken")
+    held.stop()
+    _settle(env, row["id"], move)
+    held.release()
+    assert _reply_items("member1") == []
+
+
+@pytest.mark.parametrize("delayed", ["announce_reply", "close_reply_items"])
+def test_a_delayed_step_after_the_group_answers_keeps_the_newer_reply_item_open(env, monkeypatch, delayed):
+    env["flags"]["issue_responder_reply_items"] = True
+    row = _triaged(env)
+    reporter = env["analyst_token"]
+    held = _Held(monkeypatch, delayed) if delayed == "announce_reply" else None
+    add_comment(env["client"], row["id"], reporter, "still broken")
+    if held is None:
+        held = _Held(monkeypatch, delayed)
+    else:
+        held.stop()
+    add_comment(env["client"], row["id"], env["member"], "fixed now")
+    held.stop()
+    add_comment(env["client"], row["id"], reporter, "no, still broken")
+    assert _reply_items("member1") == [(row["id"], None)]
+    held.release()
+    assert _reply_items("member1") == [(row["id"], None)]
+
+
+def test_a_reply_item_is_written_while_the_report_row_is_locked(env, monkeypatch):
+    from src.repositories import notifications_inbox_repo
+
+    env["flags"]["issue_responder_reply_items"] = True
+    row = _triaged(env)
+    inbox = notifications_inbox_repo()
+    original = type(inbox).upsert_rolling_many_on
+    probed: list[bool] = []
+
+    def _probe(self, conn, **kw):
+        with inbox.engine.connect() as other, pytest.raises(sa.exc.OperationalError):
+            other.execute(sa.text("SELECT 1 FROM issue_reports WHERE id = :id FOR UPDATE NOWAIT"), {"id": row["id"]})
+        probed.append(True)
+        return original(self, conn, **kw)
+
+    monkeypatch.setattr(type(inbox), "upsert_rolling_many_on", _probe)
+    add_comment(env["client"], row["id"], env["analyst_token"], "still broken")
+    assert probed == [True]
+    assert _reply_items("member1") == [(row["id"], None)]
+
+
+def _wait_for_a_lock_waiter(engine) -> None:
+    import time
+
+    deadline = time.monotonic() + 30
+    with engine.connect() as probe:
+        while time.monotonic() < deadline:
+            waiting = probe.execute(
+                sa.text(
+                    "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
+                    "AND wait_event_type = 'Lock' AND query ILIKE '%issue_reports%'"
+                )
+            ).scalar()
+            probe.rollback()
+            if waiting:
+                return
+            time.sleep(0.01)
+    raise AssertionError("nothing waited on the report lock")
+
+
+def test_a_closer_that_waited_on_the_report_lock_keeps_the_reply_committed_meanwhile(env):
+    import threading
+
+    from app.services.issue_responders import REPLY_KIND, _payload, close_reply_items
+    from src.repositories import notifications_inbox_repo
+
+    env["flags"]["issue_responder_reply_items"] = True
+    row = _triaged(env)
+    add_comment(env["client"], row["id"], env["analyst_token"], "still broken")
+    add_comment(env["client"], row["id"], env["member"], "fixed now")
+    assert _reply_items("member1") == [(row["id"], "Answered")]
+    inbox = notifications_inbox_repo()
+    payload = _payload(row, REPLY_KIND, f"{REPLY_KIND}:{row['id']}", "Report has a new reply")
+    closer = threading.Thread(target=close_reply_items, args=(row["id"], "member1"))
+    with inbox.engine.connect() as holder:
+        with holder.begin():
+            holder.execute(sa.text("SELECT 1 FROM issue_reports WHERE id = :id FOR UPDATE"), {"id": row["id"]})
+            closer.start()
+            _wait_for_a_lock_waiter(inbox.engine)
+            holder.execute(
+                sa.text(
+                    "INSERT INTO issue_comments (id, issue_id, issue_owner_id, author_id, author_kind, body) "
+                    "SELECT 'isc_meanwhile', r.id, r.created_by, r.created_by, 'reporter', 'no, still broken' "
+                    "FROM issue_reports r WHERE r.id = :id"
+                ),
+                {"id": row["id"]},
+            )
+            assert inbox.upsert_rolling_many_on(holder, user_ids=["member1"], **payload) == ["member1"]
+        closer.join(timeout=30)
+    assert not closer.is_alive()
+    assert _reply_items("member1") == [(row["id"], None)]
+
+
+def test_an_await_that_takes_the_report_lock_after_a_reply_counts_as_settling_it(env):
+    import threading
+
+    from app.services.issue_responders import REPLY_KIND, _payload, close_reply_items
+    from src.repositories import notifications_inbox_repo
+
+    env["flags"]["issue_responder_reply_items"] = True
+    env["flags"]["issue_awaiting_reporter"] = True
+    row = _triaged(env)
+    inbox = notifications_inbox_repo()
+    payload = _payload(row, REPLY_KIND, f"{REPLY_KIND}:{row['id']}", "Report has a new reply")
+
+    def _await_then_close() -> None:
+        repo().set_awaiting(row["id"], waiting=True, actor_id="member1")
+        close_reply_items(row["id"], "member1")
+
+    waiter = threading.Thread(target=_await_then_close)
+    with inbox.engine.connect() as holder:
+        with holder.begin():
+            holder.execute(sa.text("SELECT 1 FROM issue_reports WHERE id = :id FOR UPDATE"), {"id": row["id"]})
+            waiter.start()
+            _wait_for_a_lock_waiter(inbox.engine)
+            holder.execute(
+                sa.text(
+                    "INSERT INTO issue_comments (id, issue_id, issue_owner_id, author_id, author_kind, body, created_at) "
+                    "SELECT 'isc_before_await', r.id, r.created_by, r.created_by, 'reporter', 'still broken', "
+                    "clock_timestamp() FROM issue_reports r WHERE r.id = :id"
+                ),
+                {"id": row["id"]},
+            )
+            assert inbox.upsert_rolling_many_on(holder, user_ids=["member1"], **payload) == ["member1"]
+        waiter.join(timeout=30)
+    assert not waiter.is_alive()
+    assert repo().get(row["id"])["status"] == "awaiting_customer"
+    assert _reply_items("member1") == [(row["id"], "Answered")]
+
+
+def _move_to(env, issue_id: str, to: str) -> None:
+    admin = env["admin_token"]
+    version = _version(env, issue_id, admin)
+    moved = _reassign(env, issue_id, admin, to=to, reason="theirs", version=version)
+    assert moved.status_code == 200, moved.text
+
+
+def test_an_announcement_delayed_past_a_reassignment_writes_no_item_for_the_old_group(env, monkeypatch):
+    env["flags"]["issue_responder_reply_items"] = True
+    row = _triaged(env)
+    held = _Held(monkeypatch, "announce_reply")
+    add_comment(env["client"], row["id"], env["analyst_token"], "still broken")
+    held.stop()
+    _move_to(env, row["id"], "default")
+    held.release()
+    assert _reply_items("member1") == []
+
+
+def test_a_delayed_reassignment_cleanup_keeps_the_items_of_the_group_now_assigned(env, monkeypatch):
+    env["flags"]["issue_responder_reply_items"] = True
+    row = _triaged(env)
+    held = _Held(monkeypatch, "announce_assignment")
+    _move_to(env, row["id"], "default")
+    held.stop()
+    _move_to(env, row["id"], "data")
+    add_comment(env["client"], row["id"], env["analyst_token"], "still broken")
+    assert _reply_items("member1") == [(row["id"], None)]
+    assert [i["target_id"] for i in _open_items("member1")] == [row["id"]]
+    held.release()
+    assert _reply_items("member1") == [(row["id"], None)]
+    assert [i["target_id"] for i in _open_items("member1")] == [row["id"]]
+    assert _open_items("coord1") == []
+
+
+def test_an_assignment_announced_after_the_report_was_resolved_writes_no_item(env, monkeypatch):
+    held = _Held(monkeypatch, "announce_assignment")
+    row = _triaged(env)
+    held.stop()
+    _settle(env, row["id"], "resolve")
+    held.release()
+    assert _open_items("member1") == []
+
+
+def test_a_decline_announced_after_a_reassignment_writes_no_item_for_the_group_it_declined_to(env, monkeypatch):
+    held = _Held(monkeypatch, "announce_assignment")
+    row = _declined(env)
+    held.stop()
+    _move_to(env, row["id"], "data")
+    assert [i["target_id"] for i in _open_items("member1")] == [row["id"]]
+    held.release()
+    assert _open_items("coord1") == []
+    assert [i["target_id"] for i in _open_items("member1")] == [row["id"]]
 
 
 def test_reply_items_skip_the_support_tracker_and_wait_for_the_switch_and_participants(env):
@@ -1505,3 +1767,41 @@ def test_reply_items_skip_the_support_tracker_and_wait_for_the_switch_and_partic
     env["flags"]["issue_responder_reply_items"] = False
     reconcile_items()
     assert _reply_items("member1") == [(off["id"], "Responder queues are off")]
+
+
+def test_a_reporter_is_never_handed_their_own_report(env):
+    from src.issue_triage import REASON_REPORTER_ALONE, load_rubric
+    from src.repositories import admin_queue_items_repo, issue_triage_repo, user_group_members_repo
+
+    env["flags"]["issue_responder_reply_items"] = True
+    env["flags"]["issue_participants"] = True
+    triage = issue_triage_repo()
+
+    alone = _filed_by(env, env["member"])
+    assert triage.get(alone["id"])["responder_id"] == "default"
+    [move] = triage.list_moves(alone["id"])
+    assert move["reason"].startswith(f"{REASON_REPORTER_ALONE}: picked `data`")
+    assert [i["target_id"] for i in _open_items("coord1")] == [alone["id"]]
+    assert _open_items("member1") == []
+    version = _version(env, alone["id"], env["coordinator"])
+    moved = _reassign(env, alone["id"], env["coordinator"], to="data", reason="theirs", version=version)
+    assert moved.status_code == 200, moved.text
+    assert triage.get(alone["id"])["responder_id"] == "data"
+    assert [i["target_id"] for i in _open_items("member1")] == [alone["id"]]
+
+    _people(1)
+    group_id = load_rubric().responder("data").group_id
+    user_group_members_repo().add_member("dup0", group_id, source="admin", added_by="test")
+    shared = _filed_by(env, env["member"])
+    assert triage.get(shared["id"])["responder_id"] == "data"
+    assert [i["target_id"] for i in _open_items("dup0")] == [shared["id"]]
+    _invite(env, shared["id"], env["member"], "coord@test.com")
+    add_comment(env["client"], shared["id"], env["coordinator"], "seen it too")
+    assert _reply_items("dup0") == [(shared["id"], None)]
+    assert [i["target_id"] for i in _open_items("member1")] == [alone["id"]] and _reply_items("member1") == []
+
+    env["picks"].responder_id = "default"
+    coordinated = _filed_by(env, env["coordinator"])
+    assert triage.get(coordinated["id"])["responder_id"] == "default"
+    assert _open_items("coord1") == []
+    assert coordinated["id"] in admin_queue_items_repo().waiting_ids("issue_reports")

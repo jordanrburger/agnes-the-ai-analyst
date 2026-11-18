@@ -1469,6 +1469,9 @@ narrow: RBAC still runs on the account's own grants.
 | `write:own-groups` | `/api/own-groups` and below: a job creates owned groups and changes the ones its account owns (see `docs/api-reference.md`). A job right, server-minted only (`SERVER_MINTED_SCOPES`): the hand-mint path refuses it, and the route also requires the caller to be a service account carrying it |
 | `read:user-lookup` | `POST /api/users/lookup` only: a job finds the user ids of active people by exact id, email or linked identity. A job right, server-minted only, like `write:own-groups` |
 | `write:service-problems` | `PUT /api/service-problems` only: a service app job tells every admin about its current problems (see `docs/api-reference.md`). A job right, server-minted only (`SERVER_MINTED_SCOPES`), like `write:own-groups` |
+| `write:access-policies` | `PUT /api/access-policies/{table_id}` only: a service app job replaces a table's access policy through the same checks as an admin's `PUT /api/admin/registry/{table_id}` (see `docs/api-reference.md`), on the tables an admin allowed the account to write. A job right, server-minted only, like `write:own-groups` |
+| `write:issue-connector` | `/api/issue-connector/v1/` and below: an Issue Connector's token, minted only by `POST /api/admin/issue-connectors` and its token rotation (see `docs/api-reference.md`). Not a job right; the routes also require the caller to be the service account of an enabled connector |
+| `write:sharepoint-sites:<connection-id>` | `GET`, `POST` and `DELETE` on `/api/sharepoint/connections/<connection-id>/sites` only, never another connection's: a Site registrar's token, minted only by `POST /api/admin/sharepoint/connections/{id}/site-registration/tokens` (see `docs/api-reference.md`). Not a job right; the routes also require the caller to be a service account the connection names in `config.site_registration` |
 | `data-app:<slug>` | the hosted-app data surface (`/api/query`, the catalog, semantic models, metrics, glossary, v2 catalog, schema and sample, data downloads) and the tables and files routes of app `<slug>` only, never another app's. Only on a job run token; never minted by hand |
 
 Only `read:data` can be minted by hand; anything else, the server-minted scopes and `data-app:<slug>` included, is `422 token_scope_invalid`,
@@ -1485,7 +1488,7 @@ records it; revoking the token resolves the item).
 
 A service account's job rights are the list `users.job_scopes` (JSONB,
 default empty), only values of `SERVER_MINTED_SCOPES`: `write:own-groups`,
-`read:user-lookup` and `write:service-problems`. An admin sets them with `job_scopes` on `POST
+`read:user-lookup`, `write:service-problems` and `write:access-policies`. An admin sets them with `job_scopes` on `POST
 /api/admin/service-accounts` and `PATCH /api/admin/service-accounts/{id}`
 (CLI `--job-right`, `--no-job-rights`; the **Job rights** checkboxes of the
 create and edit dialogs). They need the `data_app_jobs` switch (`409
@@ -1613,3 +1616,15 @@ The v13→v14 migration adds DuckDB foreign-key constraints to `user_group_membe
 This prevents orphaned member/grant rows pointing at a deleted group. The migration uses RENAME → CREATE-with-FK → INSERT → DROP, wrapped in `BEGIN TRANSACTION` so a partial failure rolls back without leaving the DB at a half-applied schema.
 
 No semantic changes — v14 is backward compatible with v13 application code.
+
+
+### Access-policy writer allowances
+
+A service account's **Access policy tables** are a separate, Postgres-only
+administrative authority, not data-package or group grants. Each table has one
+allowed writer account; its jobs additionally need `write:access-policies`.
+The allowance must exist when the run is created. Revocation and policy writing
+share a per-table lock; removing and re-adding authority cannot revive an older
+run. Admins assign one writing job per table. The same job right admits only the
+narrow `/api/access-policies/context` metadata read in addition to policy writes;
+it adds no table data, schema or group-membership read authority.

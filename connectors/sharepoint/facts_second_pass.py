@@ -579,7 +579,8 @@ def wrap(
 
     def extract(extractor: Any, work: _Work, **kwargs: Any) -> _DocResult:
         result = extract_one(extractor, work, **kwargs)
-        second.run(extractor, result, deadline=deadline)
+        if result.empty_reply != "still_empty":
+            second.run(extractor, result, deadline=deadline)
         return result
 
     return extract
@@ -597,7 +598,7 @@ def before_batch_fold(
     from connectors.sharepoint.facts_extraction import _Extractor
 
     second = resolve(report, setup=lambda: (model, system_prompt))
-    if second is None:
+    if second is None or result.empty_reply == "still_empty":
         return
     totals = counters(report)
     if totals.batch_extractor is None:

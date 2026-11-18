@@ -1175,6 +1175,12 @@ class UsagePgRepository:
                 signed_off = f"EXISTS ({ann} AND a.review_state = 'reviewed')"
                 asked_for = f"EXISTS ({ann} AND a.review_state = 'needs_review')"
                 where.append(f"({asked_for} OR ({flagged} AND NOT {signed_off}))")
+        if filters.get("identity_id"):
+            where.append(
+                "EXISTS (SELECT 1 FROM client_sessions c WHERE c.legacy_key = usage_session_summary.session_file "
+                "AND c.identity_id = :identity_id)"
+            )
+            params["identity_id"] = filters["identity_id"]
         source = filters.get("source")
         if source == "chat":
             where.append(f"({_CHAT_FILE_PREDICATE})")

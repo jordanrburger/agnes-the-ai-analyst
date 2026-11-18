@@ -44,6 +44,7 @@ import asyncio
 import contextlib
 import functools
 import gc
+import json
 import logging
 import math
 import os
@@ -826,6 +827,9 @@ from app.api.admin_route_compare import router as admin_route_compare_router
 from app.api.admin_service_accounts import router as admin_service_accounts_router
 from app.api.own_groups import router as own_groups_router
 from app.api.service_problems import router as service_problems_router
+from app.api.access_policies import router as access_policies_router
+from app.api.issue_connectors import admin_router as issue_connectors_admin_router
+from app.api.issue_connectors import connector_router as issue_connector_router
 from app.api.admin_session_analysis import router as admin_session_analysis_router
 from app.api.admin_session_sensitivity import router as admin_session_sensitivity_router
 from app.api.admin_session_taxonomy import router as admin_session_taxonomy_router
@@ -834,6 +838,8 @@ from app.api.admin_session_taxonomy_health import router as admin_session_taxono
 from app.api.admin_sessions import router as admin_sessions_router
 from app.api.admin_sharepoint import router as admin_sharepoint_router
 from app.api.admin_sharepoint_access import router as admin_sharepoint_access_router
+from app.api.sharepoint_sites import admin_router as sharepoint_sites_admin_router
+from app.api.sharepoint_sites import router as sharepoint_sites_router
 from app.api.admin_slack_secrets import router as admin_slack_secrets_router
 from app.api.admin_source_connections import router as source_connections_admin_router
 from app.api.admin_source_discovery import router as source_discovery_admin_router
@@ -897,10 +903,14 @@ from app.api.artifact_decisions import router as artifact_decisions_router
 from app.api.artifact_editor_assistant import router as artifact_editor_assistant_router
 from app.api.artifact_follows import router as artifact_follows_router
 from app.api.artifact_recent_opens import router as artifact_recent_opens_router
+from app.api.artifact_viewer_state import router as artifact_viewer_state_router
 from app.api.artifact_assets import router as artifact_assets_router
 from app.api.artifact_pages import router as artifact_pages_router
 from app.api.artifact_sheets import router as artifact_sheets_router
+from app.api.artifact_edits import router as artifact_edits_router
+from app.api.render import router as render_router
 from app.api.artifact_starters import router as artifact_starters_router
+from app.api.artifact_guests import router as artifact_guests_router
 from app.api.artifact_watches import router as artifact_watches_router
 from app.api.artifact_working_copies import router as artifact_working_copies_router
 from app.api.artifacts import router as artifacts_router
@@ -994,6 +1004,7 @@ from app.api.home_brief import router as home_brief_router
 from app.api.home_day import router as home_day_router
 from app.api.home_layout import router as home_layout_router
 from app.api.home_pins import router as home_pins_router
+from app.api.monitoring import router as monitoring_router
 from app.api.initial_workspace import router as initial_workspace_router
 from app.api.issues import router as issues_router
 from app.api.jira_webhooks import router as jira_webhooks_router
@@ -1007,6 +1018,7 @@ from app.api.knowledge_reports import router as knowledge_reports_router
 from app.api.knowledge_repository import admin_router as knowledge_repository_admin_router
 from app.api.knowledge_repository import router as knowledge_repository_router
 from app.api.knowledge_repository_git import router as knowledge_repository_git_router
+from app.api.knowledge_repository_shares import router as knowledge_repository_shares_router
 from app.api.shared_knowledge import router as shared_knowledge_router
 from app.api.knowledge_search import router as knowledge_search_router
 from app.api.library import router as library_router
@@ -1043,6 +1055,8 @@ from app.api.memory_domain_suggestions import (
 from app.api.memory_domains import router as memory_domains_router
 from app.api.memory_open_questions import curated_router as memory_curated_questions_router
 from app.api.memory_open_questions import router as memory_open_questions_router
+from app.api.memory_question_offers import router as memory_question_offers_router
+from app.api.memory_question_asks import router as memory_question_asks_router
 from app.api.memory_source_gaps import router as memory_source_gaps_router
 from app.api.memory_received import router as memory_received_router
 from app.api.memory_review import admin_router as memory_review_admin_router
@@ -1147,7 +1161,7 @@ from app.auth.rate_limit import (
     limiter as _auth_rate_limiter,
 )
 from app.auth.router import router as auth_router
-from app.instance_config import get_slack_transport
+from app.instance_config import get_new_version_notice_enabled, get_slack_transport
 from app.marketplace_server.git_router import router as marketplace_git_router
 from app.marketplace_server.router import router as marketplace_server_router
 from app.web.server_routes import router as web_router
@@ -2777,8 +2791,8 @@ async def lifespan(app):
                 def _export_marketplace(identity: object, dest: Path) -> "list[str]":
                     import shutil
 
-                    from app.chat.marketplace_payload import export_marketplace_tree
-                    from app.chat.skills_catalog import DELIVERY_NONE, marketplace_delivery
+                    from app.chat.marketplace_payload import export_marketplace_tree, skills_only_unloaded_components
+                    from app.chat.skills_catalog import DELIVERY_NONE, DELIVERY_SKILLS, marketplace_delivery
                     from src.db import get_system_db
                     from src.repositories import use_pg, users_repo
 
@@ -2792,12 +2806,21 @@ async def lifespan(app):
                     if user is None:
                         shutil.rmtree(dest, ignore_errors=True)
                         return []
+                    skills_only = marketplace_delivery(app.state.chat_config) == DELIVERY_SKILLS
                     conn = None if use_pg() else get_system_db()
                     try:
-                        return export_marketplace_tree(conn, user, dest)
+                        names = export_marketplace_tree(conn, user, dest, skills_only=skills_only)
                     finally:
                         if conn is not None:
                             conn.close()
+                    if skills_only:
+                        for plugin, kinds in skills_only_unloaded_components(dest).items():
+                            logger.warning(
+                                "marketplace plugin %s ships %s, which chat.harness copilot does not load",
+                                plugin,
+                                ", ".join(kinds),
+                            )
+                    return names
 
                 def _marketplace_fingerprint(identity: object) -> str:
                     from app.chat.skills_catalog import DELIVERY_NONE, marketplace_delivery
@@ -3435,6 +3458,8 @@ def create_app() -> FastAPI:
             response.headers["X-Agnes-Latest-Version"] = APP_VERSION
             response.headers["X-Agnes-Min-Version"] = MIN_COMPAT_CLI_VERSION
             response.headers["X-Agnes-Accepts"] = server_capabilities()
+            if get_new_version_notice_enabled():
+                response.headers["X-Agnes-New-Version-Notice"] = "on"
         # Server-rendered HTML must not be heuristically cached by the browser.
         # The setup hero (/home, /setup, /install) bakes render-time values
         # into the markup — RBAC-filtered plugin grants, the live connector
@@ -4030,6 +4055,8 @@ def create_app() -> FastAPI:
     app.include_router(users_router)
     app.include_router(memory_signals_router)
     app.include_router(memory_open_questions_router)
+    app.include_router(memory_question_offers_router)
+    app.include_router(memory_question_asks_router)
     app.include_router(memory_source_gaps_router)
     app.include_router(memory_curated_questions_router)
     app.include_router(company_decisions_router)
@@ -4088,6 +4115,9 @@ def create_app() -> FastAPI:
     app.include_router(admin_service_accounts_router)
     app.include_router(own_groups_router)
     app.include_router(service_problems_router)
+    app.include_router(access_policies_router)
+    app.include_router(issue_connectors_admin_router)
+    app.include_router(issue_connector_router)
     app.include_router(agents_admin_router)
     app.include_router(conversational_agents_router)
     app.include_router(agent_settings_changes_router)
@@ -4181,6 +4211,8 @@ def create_app() -> FastAPI:
     app.include_router(source_connections_admin_router)
     app.include_router(admin_sharepoint_router)
     app.include_router(admin_sharepoint_access_router)
+    app.include_router(sharepoint_sites_router)
+    app.include_router(sharepoint_sites_admin_router)
     app.include_router(sharepoint_webhooks_router)
     app.include_router(admin_extraction_router)
     app.include_router(admin_processes_router)
@@ -4322,6 +4354,8 @@ def create_app() -> FastAPI:
     app.include_router(artifacts_access_requests_router)
     app.include_router(artifacts_ownership_router)
     app.include_router(artifact_sheets_router)
+    app.include_router(artifact_edits_router)
+    app.include_router(render_router)
     app.include_router(artifact_working_copies_router)
     app.include_router(artifact_editor_assistant_router)
     app.include_router(artifacts_router)
@@ -4339,9 +4373,11 @@ def create_app() -> FastAPI:
     app.include_router(workflows_safety_router)
     app.include_router(workflows_bpmn_router)
     app.include_router(artifact_actions_router)
+    app.include_router(artifact_guests_router)
     app.include_router(artifact_watches_router)
     app.include_router(artifact_follows_router)
     app.include_router(artifact_recent_opens_router)
+    app.include_router(artifact_viewer_state_router)
     app.include_router(artifact_starters_router)
     app.include_router(design_systems_router)
     app.include_router(design_systems_admin_router)
@@ -4410,6 +4446,7 @@ def create_app() -> FastAPI:
     app.include_router(agent_computer_router)
     app.include_router(computers_view_router)
     app.include_router(home_pins_router)
+    app.include_router(monitoring_router)
     app.include_router(home_layout_router)
     app.include_router(home_day_router)
     app.include_router(home_brief_router)
@@ -4431,6 +4468,7 @@ def create_app() -> FastAPI:
     app.include_router(knowledge_repository_router)
     app.include_router(knowledge_repository_admin_router)
     app.include_router(shared_knowledge_router)
+    app.include_router(knowledge_repository_shares_router)
 
     # Control-plane REST for hosted data apps: CRUD, deploy, stop, delete,
     # secrets, logs, readiness, admin reap-idle. See app/api/data_apps.py.
@@ -4879,6 +4917,19 @@ def create_app() -> FastAPI:
           contract.
         """
         path_is_api = _is_api_path(request) or (request.url.path == "/admin/chat" and _asks_for_json(request))
+        if request.url.path.startswith("/api/broker/") and 400 <= exc.status_code < 500 and exc.status_code != 404:
+            logger.warning(
+                "broker_refused %s",
+                json.dumps(
+                    {
+                        "method": request.method,
+                        "path": request.url.path[:200],
+                        "status": exc.status_code,
+                        "detail": exc.detail,
+                    },
+                    default=str,
+                )[:1000],
+            )
 
         if request.scope.get("agnes_artifacts_host") and _wants_html(request):
             # The artifacts reader host serves none of the main origin's
