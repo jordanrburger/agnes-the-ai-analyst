@@ -6,7 +6,6 @@ export interface SpaceFolderCardProps {
   seed: string
   titles: string[]
   cover?: string | null
-  label?: ReactNode
   badges?: ReactNode
   select?: ReactNode
   actions?: ReactNode
@@ -19,7 +18,6 @@ export function SpaceFolderCard({
   seed,
   titles,
   cover,
-  label,
   badges,
   select,
   actions,
@@ -75,10 +73,7 @@ export function SpaceFolderCard({
       <div className="space-folder-card__pocket">
         <span aria-hidden="true">{pocket ? pocket(drawn) : drawn}</span>
       </div>
-      <div className="space-folder-card__front">
-        {badges}
-        {label && <div className="space-folder-card__label">{label}</div>}
-      </div>
+      <div className="space-folder-card__front">{badges}</div>
       {actions && (
         <span className="space-folder-card__actions card-control" data-row-actions>
           {actions}

@@ -1297,12 +1297,7 @@ export function ArtifactsFiltersPage({
         return next
       }),
     detailsHref,
-    spaceHref: (id) => searchHref({ ...search, space: id, kind: undefined, sel: undefined }),
     currentSpace: search.space,
-    onOpenSpace: (id) => {
-      patch({ space: id, kind: undefined, sel: undefined })
-      window.scrollTo({ top: 0 })
-    },
     watchPendingId: watch.isPending ? (watch.variables?.id ?? null) : null,
     onWatch: (row) => {
       if (!watch.isPending) watch.mutate(row)
@@ -1625,7 +1620,6 @@ export function ArtifactsFiltersPage({
         }}
         onRowActivate={(row) => {
           if (checked.size > 0) return toggleCheck(row, ctx)
-          if (row.is_space && ctx.onOpenSpace) return ctx.onOpenSpace(row.id)
           const url =
             viewer && !row.app
               ? null
@@ -1710,6 +1704,12 @@ export function ArtifactsFiltersPage({
     clearDraft(activeView.id)
     onSearch({ ...activeView.search, v: activeView.id, q: search.q, sel: search.sel })
   }
+  const openPlace = (target: Place) =>
+    leaveDraft(() => {
+      setEditor(null)
+      leaveView()
+      onSearch(placeSearch(target))
+    })
   const viewTabs = (
     <ArtifactViewTabs
       places={tabPlaces}
@@ -1726,13 +1726,7 @@ export function ArtifactsFiltersPage({
       views={savedViews.views}
       hrefFor={(target) => searchHref(placeSearch(target))}
       viewHref={(view) => searchHref({ ...view.search, v: view.id })}
-      onPlace={(target) =>
-        leaveDraft(() => {
-          setEditor(null)
-          leaveView()
-          onSearch(placeSearch(target))
-        })
-      }
+      onPlace={openPlace}
       onView={(view) => leaveDraft(() => openView(view))}
       onNew={
         isLibrary || isRecent || place === 'trash' || nothingAtAll
@@ -1773,30 +1767,46 @@ export function ArtifactsFiltersPage({
     />
   )
   const ShownViewBar = lookNext ? ViewBar : ClassicViewBar
-  const headerSearch =
-    lookNext && !isLibrary && !isRecent && !nothingAtAll && !editor ? (
-      <AskSearchField ready={askState.ready} onKeyDownCapture={askState.onKeyDownCapture}>
-        <div className="fbar__search page-search" role="search">
-          <SearchBox
-            q={search.q}
-            label="Search artifacts"
-            placeholder={narrow ? 'Search' : 'Ask or search'}
-            inputRef={searchRef}
-            onCommit={commitSearch}
-          />
-        </div>
-      </AskSearchField>
-    ) : null
+  const headerSearchBox = !lookNext ? null : isLibrary ? (
+    <SearchBox
+      key="systems"
+      q={search.q}
+      label="Search systems"
+      placeholder={narrow ? 'Search' : 'Search systems'}
+      inputRef={searchRef}
+      onCommit={commitQuery}
+    />
+  ) : isRecent ? (
+    recent.search
+  ) : !nothingAtAll ? (
+    <SearchBox
+      key="artifacts"
+      q={search.q}
+      label="Search artifacts"
+      placeholder={narrow ? 'Search' : 'Ask or search'}
+      inputRef={searchRef}
+      onCommit={editor ? commitQuery : commitSearch}
+    />
+  ) : null
+  const asks = !isLibrary && !isRecent && !editor
+  const headerSearch = headerSearchBox ? (
+    <AskSearchField
+      ready={asks && askState.ready}
+      onKeyDownCapture={asks ? askState.onKeyDownCapture : () => undefined}
+    >
+      <div className="fbar__search page-search" role="search">
+        {headerSearchBox}
+      </div>
+    </AskSearchField>
+  ) : null
   const headerMenu: OverflowMenuItem[] = [
-    { label: 'My watches', onSelect: () => router?.history.push(WATCHES_PATH) },
-    {
-      label: PLACE_TITLES.systems,
-      onSelect: () => leaveDraft(() => onSearch(placeSearch('systems'))),
-    },
-    {
-      label: PLACE_TITLES.trash,
-      onSelect: () => leaveDraft(() => onSearch(placeSearch('trash'))),
-    },
+    ...(headerSearch
+      ? [{ label: 'My watches', onSelect: () => router?.history.push(WATCHES_PATH) }]
+      : []),
+    ...(['systems', 'trash'] as const).map((target) => ({
+      label: PLACE_TITLES[target],
+      onSelect: () => openPlace(target),
+    })),
   ]
   const viewActions = {
     open: !isLibrary && !isRecent && place !== 'trash' && viewChanged && !editor,
@@ -2201,7 +2211,7 @@ export function ArtifactsFiltersPage({
     />
   ) : (
     !nothingAtAll &&
-    !editor && (
+    (lookNext || !editor) && (
       <PrimaryActionButton
         action={{
           label: 'New',
@@ -2319,80 +2329,53 @@ export function ArtifactsFiltersPage({
               }
               secondaryAction={headerSearch ?? headerSecondary}
               primaryAction={headerPrimary}
-              menu={headerSearch ? headerMenu : undefined}
+              menu={lookNext ? headerMenu : undefined}
               menuLabel="More artifact places"
             />
             {lookNext ? (
               <>
-                {!editor ? null : viewTabs}
-                {!editor && (
-                  <div
-                    ref={toolbarRef}
-                    className="fbar fbar--ranked"
-                    role="group"
-                    aria-label={
-                      isLibrary ? 'Find systems' : isRecent ? 'Find in history' : 'Find artifacts'
-                    }
-                    style={docked ? { flexWrap: 'wrap' } : undefined}
-                  >
-                    {lookNext && viewTabs}
-                    {isLibrary ? (
-                      <>
-                        <AskSearchField ready={false} onKeyDownCapture={() => undefined}>
-                          <div className="fbar__search" role="search">
-                            <SearchBox
-                              q={search.q}
-                              label="Search systems"
-                              placeholder="Search"
-                              inputRef={searchRef}
-                              onCommit={commitSearch}
-                            />
-                          </div>
-                        </AskSearchField>
-                        <FacetFilter
-                          label="Filter artifacts"
-                          facets={[]}
-                          rows={[]}
-                          selection={{}}
-                          onChange={() => undefined}
-                          trigger={narrow ? 'icon' : 'filter'}
-                          disabled
-                        />
-                        <DisplayMenu compact={docked || narrow} disabled />
-                      </>
-                    ) : isRecent ? (
-                      recent.toolbar
-                    ) : nothingAtAll ? null : headerSearch ? (
-                      <>
-                        <span className="fbar__grow" aria-hidden />
-                        {instanceSettings?.web_editor && (
-                          <WorkingCopiesSection client={client} compact />
-                        )}
-                        {filterButton()}
-                        {displayMenu(true)}
-                      </>
-                    ) : (
-                      <>
-                        <AskSearchField
-                          ready={askState.ready}
-                          onKeyDownCapture={askState.onKeyDownCapture}
-                        >
-                          <div className="fbar__search" role="search">
-                            <SearchBox
-                              q={search.q}
-                              label="Search artifacts"
-                              placeholder={narrow ? 'Search' : 'Ask or search'}
-                              inputRef={searchRef}
-                              onCommit={commitSearch}
-                            />
-                          </div>
-                        </AskSearchField>
-                        {filterButton()}
-                        {displayMenu(docked || narrow)}
-                      </>
-                    )}
-                  </div>
-                )}
+                <div
+                  ref={toolbarRef}
+                  className="fbar fbar--ranked"
+                  role="group"
+                  aria-label={
+                    isLibrary ? 'Find systems' : isRecent ? 'Find in history' : 'Find artifacts'
+                  }
+                  style={docked ? { flexWrap: 'wrap' } : undefined}
+                >
+                  {viewTabs}
+                  {editor ? (
+                    <span className="fbar__grow" aria-hidden />
+                  ) : isLibrary ? (
+                    <>
+                      <span className="fbar__grow" aria-hidden />
+                      <FacetFilter
+                        label="Filter artifacts"
+                        facets={[]}
+                        rows={[]}
+                        selection={{}}
+                        onChange={() => undefined}
+                        trigger={narrow ? 'icon' : 'filter'}
+                        disabled
+                      />
+                      <DisplayMenu compact disabled />
+                    </>
+                  ) : isRecent ? (
+                    <>
+                      <span className="fbar__grow" aria-hidden />
+                      {recent.actions}
+                    </>
+                  ) : nothingAtAll ? null : (
+                    <>
+                      <span className="fbar__grow" aria-hidden />
+                      {instanceSettings?.web_editor && (
+                        <WorkingCopiesSection client={client} compact />
+                      )}
+                      {filterButton()}
+                      {displayMenu(true)}
+                    </>
+                  )}
+                </div>
               </>
             ) : (
               <>
@@ -2463,7 +2446,7 @@ export function ArtifactsFiltersPage({
             )}
             {!isLibrary && !isRecent && !nothingAtAll && (
               <>
-                {lookNext && askState.ready && askState.intent && (
+                {lookNext && !editor && askState.ready && askState.intent && (
                   <AskSearchHint
                     intent={askState.intent}
                     vocabulary={ask.vocabulary}
