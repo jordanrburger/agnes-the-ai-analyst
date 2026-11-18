@@ -413,6 +413,16 @@ FIELDS: dict[str, _Field] = {
         "address. Off by default.",
         "control": "toggle",
     },
+    "chat.vertex_background_default": {
+        "label": "Latest Haiku for chat background work on Vertex AI",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "control": "toggle",
+        "help": "When the model for chat background work is blank, the chat CLI's background work on Vertex AI "
+        "runs on the latest Haiku instead of its own default, which answers 404 in a project that has not "
+        "enabled it. Haiku must be enabled in the project. Applies to the next chat session.",
+    },
     "chat.vertex_background_model": {
         "label": "Model for chat background work on Vertex AI",
         "area": "chat",

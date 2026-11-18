@@ -3578,6 +3578,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="chat_vertex_background_default",
+        purpose="rollout",
+        introduced="2026-11-18",
+        issue=2146,
+        config_keys=("chat", "vertex_background_default"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Chat on Vertex AI uses the latest Haiku for the command line's background work, such as "
+            "reading a web page it fetched, when chat.vertex_background_model is blank. The command "
+            "line's own default is an older Sonnet, which answers 404 in a project that has "
+            "not enabled it. A model saved in chat.vertex_background_model still wins. Off: a blank "
+            "setting keeps the command line's default."
+        ),
+    ),
+    Switch(
         name="extraction_facts_batch_default",
         purpose="rollout",
         introduced="2026-11-16",
