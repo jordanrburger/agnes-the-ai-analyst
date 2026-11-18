@@ -21,8 +21,6 @@ body:has(.view-as-banner) .viewer-page {
 }
 
 .viewer-page__body {
-  --viewer-panel-width: 400px;
-  position: relative;
   display: flex;
   flex: 1 1 auto;
   min-height: 0;
@@ -79,7 +77,7 @@ body:has(.view-as-banner) .viewer-page {
 .viewer-page__panel {
   position: relative;
   display: flex;
-  flex: 0 0 var(--viewer-panel-width);
+  flex: 0 1 var(--viewer-panel-width, 400px);
   flex-direction: column;
   min-width: 0;
   min-height: 0;
@@ -200,23 +198,6 @@ body:has(.view-as-banner) .viewer-page {
   box-shadow: var(--ds-shadow-float, var(--ds-shadow-lg));
   font-size: var(--fs-13, 13px);
   color: var(--ds-text-secondary);
-}
-
-@media (min-width: 768px) {
-  .viewer-page__panel {
-    position: absolute;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    z-index: 10;
-    width: var(--viewer-panel-width);
-    max-width: 100%;
-    box-shadow: var(--ds-shadow-md);
-  }
-
-  .viewer-page__body:has(> .viewer-page__panel) .viewer-page__banners {
-    padding-right: calc(var(--viewer-panel-width) + var(--space-4));
-  }
 }
 
 @media (max-width: 767px) {

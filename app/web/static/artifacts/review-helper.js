@@ -438,9 +438,6 @@
   var mayComment = false;
   var mayLink = false;
   var chip = null;
-  var chipRight = 0;
-  var chipWidth = 110;
-  var inset = 0;
 
   function hideChip() {
     if (chip && chip.parentNode) { chip.parentNode.removeChild(chip); }
@@ -475,13 +472,6 @@
   }
 
   var lastQuote = null;
-
-  function placeChip() {
-    if (!chip) { return; }
-    var left = Math.max(8, Math.min(chipRight - 40,
-      window.scrollX + document.documentElement.clientWidth - chipWidth - inset));
-    chip.style.left = left + "px";
-  }
 
   function showChip(quote) {
     hideChip();
@@ -520,12 +510,12 @@
     var width = fragment && mayComment ? 200 : 110;
     var above = rect.top - 40;
     var top = (above > 4 ? above : rect.bottom + 8) + window.scrollY;
+    var left = Math.max(8, Math.min(rect.right + window.scrollX - 40,
+      window.scrollX + document.documentElement.clientWidth - width));
     bar.style.top = top + "px";
+    bar.style.left = left + "px";
     document.documentElement.appendChild(bar);
     chip = bar;
-    chipRight = rect.right + window.scrollX;
-    chipWidth = width;
-    placeChip();
   }
 
   document.addEventListener("mouseup", function (event) {
@@ -686,11 +676,6 @@
       if (!mayComment && !mayLink) { hideChip(); } else if (chip && lastQuote) { showChip(lastQuote); }
     }
     if (data.type === "pub-active") { markActive(typeof data.tid === "string" ? data.tid : ""); }
-    if (data.type === "pub-inset" && event.source === window.parent && event.origin === ORIGIN &&
-        typeof data.right === "number" && isFinite(data.right)) {
-      inset = Math.max(0, Math.min(data.right, window.innerWidth || 0));
-      placeChip();
-    }
   });
 
   var activeTid = "";
@@ -878,7 +863,6 @@
     }, 1600);
   }
 
-  window.addEventListener("resize", placeChip);
   post({ type: "pub-ready" });
   reportScroll();
 })();

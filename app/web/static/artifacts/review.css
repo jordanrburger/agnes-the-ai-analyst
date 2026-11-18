@@ -42,23 +42,6 @@ html { background-image: none; }
   background: var(--panel);
   padding: .85rem .9rem 2rem;
 }
-@media not all and (max-width: 55rem) {
-  .rv-body { position: relative; }
-  .rv-side {
-    position: absolute;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    z-index: 15;
-    box-shadow: 0 4px 16px color-mix(in srgb, var(--ink) 8%, transparent);
-  }
-  .rv-live { z-index: 16; }
-  .rv-body:has(> .rv-side:not([hidden])) ~ .rv-live {
-    left: calc((100vw - min(25rem, 45vw)) / 2);
-    max-width: calc(100vw - min(25rem, 45vw) - 2rem);
-  }
-}
-
 .rv-side h2 {
   font-family: var(--font-mono);
   font-size: .72rem;
