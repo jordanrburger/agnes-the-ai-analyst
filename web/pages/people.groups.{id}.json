@@ -11,6 +11,5 @@
     "guard": "people",
     "sheet": true,
     "entity": "people_group"
-  },
-  "gate": {}
+  }
 }
