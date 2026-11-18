@@ -594,6 +594,32 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="settings_follow_approval_level",
+        purpose="rollout",
+        issue=7614,
+        introduced="2026-11-16",
+        config_keys=("features", "settings_follow_approval_level"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "An agent's changes to its own settings and schedules from the person's live chat follow the "
+            "person's approval level for that agent: always ask makes every change a card; everything except "
+            "critical applies it at once with Undo and puts critical ones on a card; everything applies it at "
+            "once with Undo, schedules too. Adding or changing a schedule and changing an existing check-before "
+            "line are critical. Deleting the agent, raising its own autonomy (a looser approval level, more "
+            "unattended tools), sharing it with everyone and removing every allowed-action limit always ask. A "
+            "settings change that touches schedules is confirmed or undone only in the browser. Sharing an "
+            "artifact from chat skips the card only in a chat with the person's own agent or the default chat. "
+            "Without approval levels on, everyone counts as everything except critical. Needs agent_chat_setup, "
+            "whose cards carry the proposals. Off: settings changes "
+            "in the owner's live chat apply at once unless they widen the agent's reach, as before."
+        ),
+    ),
+    Switch(
         name="quick_choices",
         purpose="rollout",
         issue=6795,

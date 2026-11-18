@@ -5045,6 +5045,16 @@ FIELDS: dict[str, _Field] = {
         "is shared at once with an Undo. Sharing with everyone still asks. Off by default.",
         "control": "toggle",
     },
+    "features.settings_follow_approval_level": {
+        "label": "Agent settings changes follow the approval level",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "Changes an agent makes to its own settings and schedules from a person's chat follow how much that "
+        "person lets the agent do without asking. Deleting an agent, raising its autonomy, sharing with everyone "
+        "and removing every limit always ask. Off by default.",
+        "control": "toggle",
+    },
     "features.approval_levels": {
         "label": "Choose how much agents may do without asking",
         "area": "ai",
