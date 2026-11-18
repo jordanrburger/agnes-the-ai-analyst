@@ -451,7 +451,8 @@ class World:
             ),
         )
         monkeypatch.setattr(
-            "src.repositories.agents_repo", lambda: types.SimpleNamespace(get_by_id=lambda i, include_managed=False: self.agent)
+            "src.repositories.agents_repo",
+            lambda: types.SimpleNamespace(get_by_id=lambda i, include_managed=False: self.agent),
         )
         monkeypatch.setattr(
             "src.repositories.users_repo", lambda: types.SimpleNamespace(get_by_id=lambda i: {"id": i, "email": "o@x"})
@@ -589,6 +590,20 @@ def test_a_failed_agent_run_is_retryable_and_an_uncertain_charge_is_kept(world):
     outcome = world.executor().run(_ctx(budget))
     assert isinstance(outcome, StepFailed) and outcome.retryable and outcome.error == "boom"
     assert budget.unknown == ["res1"] and budget.settled == []
+
+
+@pytest.mark.parametrize(("state", "expected"), [("unreachable", "step_network_unavailable"), ("ok", None)])
+def test_a_run_that_could_not_reach_the_sidecar_fails_with_the_readiness_reason(world, monkeypatch, state, expected):
+    from src.workflows import step_network
+
+    monkeypatch.setattr(step_network, "sidecar_state", lambda: state)
+    world.executor().run(_ctx())
+    raw = "[Errno -3] Temporary failure in name resolution"
+    world.jobs[0].update(status="failed", error=raw, payload_json={})
+    outcome = world.executor().run(_ctx())
+    assert isinstance(outcome, StepFailed) and outcome.error_code == expected
+    assert (outcome.error == raw) is (expected is None)
+    assert expected is None or "the sidecar did not answer" in outcome.error
 
 
 def test_the_next_attempt_is_a_new_job_with_its_own_reservation(world):
@@ -902,7 +917,10 @@ def test_dispatch_intersects_the_stored_claim_with_the_current_restrictions(monk
             allowed_templates=(), max_turns_ceiling=50, tool_timeout_s_ceiling=600, run_budget_usd_ceiling=50
         ),
     )
-    monkeypatch.setattr("src.repositories.agents_repo", lambda: types.SimpleNamespace(get_by_id=lambda i, include_managed=False: {"id": i}))
+    monkeypatch.setattr(
+        "src.repositories.agents_repo",
+        lambda: types.SimpleNamespace(get_by_id=lambda i, include_managed=False: {"id": i}),
+    )
     monkeypatch.setattr(agent_steps, "current_agent_digest", lambda agent: "sha256:pinned")
     kwargs = agent_steps.step_launch_kwargs(claim.to_context())
     narrowed = StepClaim.from_context(kwargs["profile_context_json"])
@@ -1025,7 +1043,10 @@ def test_a_missing_digest_function_blocks_the_step_and_the_dispatch(world, monke
             allowed_templates=(), max_turns_ceiling=50, tool_timeout_s_ceiling=600, run_budget_usd_ceiling=50
         ),
     )
-    monkeypatch.setattr("src.repositories.agents_repo", lambda: types.SimpleNamespace(get_by_id=lambda i, include_managed=False: {"id": i}))
+    monkeypatch.setattr(
+        "src.repositories.agents_repo",
+        lambda: types.SimpleNamespace(get_by_id=lambda i, include_managed=False: {"id": i}),
+    )
     with pytest.raises(RuntimeError, match="agent_unchecked"):
         agent_steps.step_launch_kwargs(_claim(agent_digest="sha256:pinned").to_context())
 
@@ -1214,15 +1235,15 @@ def test_a_refused_tool_fails_the_attempt_even_when_the_answer_is_valid_json(wor
 
 def test_a_tool_error_that_the_agent_recovered_from_does_not_fail_the_attempt(world):
     world.executor().run(_ctx())
-    world.jobs[0].update(
-        status="done", payload_json={"result": {"parsed": {"problem": True}, "session_id": "sess1"}}
-    )
+    world.jobs[0].update(status="done", payload_json={"result": {"parsed": {"problem": True}, "session_id": "sess1"}})
     world.run_row = {"status": "succeeded", "session_id": "sess1", "outcome_json": {"summary": "ok"}}
     world.reservation = {"id": "res1", "state": "reserved", "reserved_usd": Decimal(5)}
     assert isinstance(world.executor().run(_ctx()), StepDone)
 
 
-def test_a_connected_tool_refusal_is_recorded_for_a_step_session_at_every_policy_gate(sessions, state, monkeypatch, noted):
+def test_a_connected_tool_refusal_is_recorded_for_a_step_session_at_every_policy_gate(
+    sessions, state, monkeypatch, noted
+):
     sessions["chat1"] = _session(
         claim=_claim(tool_forbidden={"linear_issues": ["issueId"]}, tool_constraints={"linear_issues": {}})
     )
@@ -1296,7 +1317,9 @@ def test_the_broker_records_a_step_refusal_on_a_forbidden_path_and_a_dead_step(s
     row = {"session_id": "chat1", "scope": "main"}
     with pytest.raises(HTTPException):
         asyncio.run(
-            broker._replay(types.SimpleNamespace(app=None), row, {"method": "POST", "path": "/api/sharing/grant", "body": {}})
+            broker._replay(
+                types.SimpleNamespace(app=None), row, {"method": "POST", "path": "/api/sharing/grant", "body": {}}
+            )
         )
     assert noted == [("chat1", "action_mode_path_forbidden", None)]
 
@@ -1429,7 +1452,9 @@ def test_a_tool_or_source_gone_mid_step_is_recorded_as_a_refusal(monkeypatch):
     monkeypatch.setattr("src.repositories.tool_registry_repo", lambda: types.SimpleNamespace(get=tools.get))
     monkeypatch.setattr("app.api.mcp_policy.agent_call_authority", lambda caller, agent_id: ("authority", agent_id))
     monkeypatch.setattr("app.api.mcp_policy.credential_agent_id", lambda caller: "ag1")
-    monkeypatch.setattr("app.api.mcp_policy.note_denial", lambda authority, tool, code: noted.append((authority, tool, code)))
+    monkeypatch.setattr(
+        "app.api.mcp_policy.note_denial", lambda authority, tool, code: noted.append((authority, tool, code))
+    )
     with pytest.raises(tools_generator.PassthroughRefusal):
         tools_generator._authorize_call(
             source={},

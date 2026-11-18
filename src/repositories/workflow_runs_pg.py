@@ -15,6 +15,7 @@ from src.repositories.workflow_event_webhooks_pg import EVENT_FINISHED, EVENT_ST
 from src.workflows import form as form_rules
 from src.workflows.dsl import MAX_NESTING_DEPTH
 from src.workflows.errors import (
+    NEEDS_REACTIVATION,
     ActivationInactive,
     FormChanged,
     FormIdempotencyConflict,
@@ -26,6 +27,7 @@ from src.workflows.errors import (
     SeedNotAllowed,
     WorkflowPaused,
     new_id,
+    paused_message,
 )
 from src.workflows.fence import Fence, assert_fence
 from src.workflows.grants import ReplayGrant, SeedGrant
@@ -110,7 +112,7 @@ class WorkflowRunsPgRepository:
             conn.execute(
                 sa.text(
                     "SELECT a.id, a.artifact_id, a.owner_user_id, a.authority_epoch, a.state AS activation_state, "
-                    "a.activated_at, w.authority_epoch AS current_epoch, w.paused_at, "
+                    "a.activated_at, w.authority_epoch AS current_epoch, w.paused_at, w.paused_reason, "
                     "v.definition->'trigger'->>'schedule' AS schedule FROM workflow_activations a "
                     "JOIN workflows w ON w.artifact_id = a.artifact_id "
                     "LEFT JOIN workflow_versions v ON v.artifact_id = a.artifact_id "
@@ -121,14 +123,12 @@ class WorkflowRunsPgRepository:
             .mappings()
             .first()
         )
-        if (
-            row is None
-            or not activation_runs(row["activation_state"], mode)
-            or row["current_epoch"] != row["authority_epoch"]
-        ):
+        if row is not None and row["paused_at"] is not None:
+            raise WorkflowPaused(paused_message(row["paused_reason"]))
+        if row is not None and row["current_epoch"] != row["authority_epoch"]:
+            raise ActivationInactive(NEEDS_REACTIVATION)
+        if row is None or not activation_runs(row["activation_state"], mode):
             raise ActivationInactive("the activation is not active at the current authority epoch")
-        if row["paused_at"] is not None:
-            raise WorkflowPaused("the workflow is paused")
         return dict(row)
 
     def create_root_run(

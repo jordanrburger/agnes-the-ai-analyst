@@ -199,6 +199,32 @@ class WorkflowConsentListOut(BaseModel):
     data: list[WorkflowConsentOut]
 
 
+class WorkflowConsentAskOut(BaseModel):
+    kind: Literal["agent", "connection"] = Field(description="agent: one of your agents; connection: one of yours.")
+    connection: str = Field(description="Send this as connection when you lend it, e.g. agent:reviewer or linear.")
+    name: str = Field(description="The agent's slug or the connection's name.")
+    operations: list[str] = Field(description="What the workflow asks for; send these as operations to lend it.")
+    steps: list[WorkflowStepRefOut] = Field(description="The steps of the workflow that would use it.")
+    expires_at: datetime | None = Field(default=None, description="The latest end the workflow allows, if any.")
+    disclosure: str = Field(description="What lending it means, to be shown before you lend it.")
+    consent: WorkflowConsentOut | None = Field(
+        default=None, description="Your consent that lends it now; withdraw it with its id."
+    )
+
+
+class WorkflowConsentRequestOut(BaseModel):
+    artifact_id: str
+    workflow_title: str | None = None
+    owner_user_id: str | None = None
+    owner_name: str | None = None
+    owner_email: str | None = None
+    asks: list[WorkflowConsentAskOut] = Field(description="What this workflow asks you to lend.")
+    other_consents: list[WorkflowConsentOut] = Field(
+        default_factory=list,
+        description="Your live consents on this workflow that its current definition no longer asks for.",
+    )
+
+
 class WorkflowDeputyBody(BaseModel):
     ends_at: datetime = Field(description="When the deputy grant ends. Required; at most 366 days ahead.")
 
@@ -422,12 +448,14 @@ def get_readiness(
     A deputy who cannot open the workflow as an Artifact gets only the verdict and the check codes."""
     operator = _operator(user, artifact_id, "view")
     reduced = operator.acting_as_deputy and not _can_read(user, artifact_id)
-    report = activation_rules.check_readiness(
+    checked = activation_rules.check_readiness(
         artifact_id=artifact_id,
         version_number=version,
         acknowledged=acknowledged or (),
         probe=probe and not reduced and _is_person_credential(request, user),
-    ).public(**_viewer(user, artifact_id))
+    )
+    consent_rules.ask_lenders(checked)
+    report = checked.public(**_viewer(user, artifact_id))
     return _reduced_readiness(report) if reduced else _with_artifact_titles(report, user)
 
 
@@ -598,6 +626,28 @@ def revoke_consent(artifact_id: str, consent_id: str, user: Any = Depends(requir
         params={"consent_id": consent_id},
     )
     return Response(status_code=204)
+
+
+@router.get("/{artifact_id}/consent-request", response_model=WorkflowConsentRequestOut)
+def consent_request(artifact_id: str, user: Any = Depends(get_current_user)) -> dict:
+    """What this workflow asks you to lend (your agent or your connection), for which steps, and your consents on it. It needs no access to the workflow itself; anyone it asks nothing of gets 404."""
+    from app.artifacts.access import require_person
+
+    shown = consent_rules.consent_request(artifact_id, require_person(user))
+    if shown is None:
+        raise HTTPException(status_code=404, detail={"error": "not_found"})
+    rows = [ask["consent"] for ask in shown["asks"] if ask["consent"]] + shown["other_consents"]
+    people = people_info([shown["owner_user_id"], *[row["person_user_id"] for row in rows]])
+
+    def named(row: dict) -> dict:
+        info = people.get(row["person_user_id"]) or {}
+        return {**row, "person_name": info.get("name"), "person_email": info.get("email")}
+
+    return {
+        **shown,
+        "asks": [{**ask, "consent": named(ask["consent"]) if ask["consent"] else None} for ask in shown["asks"]],
+        "other_consents": [named(row) for row in shown["other_consents"]],
+    }
 
 
 @router.get("/{artifact_id}/deputies", response_model=WorkflowDeputiesOut)

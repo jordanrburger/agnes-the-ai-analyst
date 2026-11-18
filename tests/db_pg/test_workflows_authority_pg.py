@@ -453,6 +453,8 @@ def test_a_consent_revoked_after_authorization_still_stops_the_claim(world):
     with pytest.raises(E.WorkflowError):
         workflow_dispatch_repo().claim_attempt(invocation["id"], worker="w1")
     assert authorize_operation(Operation(run["id"], **SLACK_OP)).allowed is False
+    with pytest.raises(E.WorkflowPaused, match="withdrew a consent"):
+        _run({"id": run["activation_id"]})
 
 
 def test_consent_rules_and_a_retry_after_a_lost_response(world):

@@ -136,3 +136,29 @@ class FormLimited(WorkflowError):
         super().__init__(message)
         self.code = code
         self.retry_after = retry_after
+
+
+PAUSED_BECAUSE: dict[str, str] = {
+    "consent_revoked": (
+        "This workflow is paused because someone withdrew a consent it relies on. Ask them to lend it again, or "
+        "change the workflow so it no longer needs it, then resume the workflow and activate it again"
+    ),
+    "ownership_transfer": (
+        "This workflow is paused because it was handed to a new owner. The new owner checks it, then resumes it "
+        "and activates it again"
+    ),
+    "owner_left": (
+        "This workflow is paused because its owner left. An admin hands it to someone else, who resumes it and "
+        "activates it again"
+    ),
+    "trashed": "This workflow is paused because it was moved to the bin. Restore it, then resume it",
+    "failure_threshold": "This workflow is paused because it failed too many times in a row. Fix the cause, then resume it",
+    "owner_request": "This workflow is paused. Resume it to start runs again",
+}
+NEEDS_REACTIVATION = (
+    "A consent, a deputy or the owner of this workflow changed since it was activated. Activate it again before it runs"
+)
+
+
+def paused_message(reason: str | None) -> str:
+    return PAUSED_BECAUSE.get(str(reason or ""), PAUSED_BECAUSE["owner_request"])

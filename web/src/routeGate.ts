@@ -271,6 +271,14 @@ export const ENTITY_CHECKS: Record<string, EntityCheck> = {
       api.GET('/api/workflow-approvals/{approval_id}', path({ approval_id: p.approval_id ?? '' })),
     forbiddenIsNotFound: true,
   },
+  workflow_consent_request: {
+    get: (api, p) =>
+      api.GET(
+        '/api/workflows/{artifact_id}/consent-request',
+        path({ artifact_id: p.artifact_id ?? '' }),
+      ),
+    forbiddenIsNotFound: true,
+  },
   workflow_run: {
     get: (api, p) => api.GET('/api/workflow-runs/{run_id}', path({ run_id: p.run_id ?? '' })),
     forbiddenIsNotFound: true,

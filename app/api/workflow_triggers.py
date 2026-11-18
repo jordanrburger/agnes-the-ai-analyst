@@ -116,7 +116,14 @@ class WebhookTriggerOut(BaseModel):
     accepted_24h: int = 0
     ignored_24h: int = 0
     rate_limited_24h: int = 0
-    rejected_24h: int = 0
+    rejected_24h: int = Field(
+        default=0,
+        description=(
+            "Signed calls turned away because too many runs were open, or because the call used an old address "
+            "(the start was turned on again or its secret replaced since). Calls with a wrong signature or an old "
+            "timestamp are not counted here; the audit log records them as workflow_trigger.rejected."
+        ),
+    )
     last_delivery_at: datetime | None = None
 
 

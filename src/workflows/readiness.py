@@ -375,7 +375,9 @@ def _evaluate(
     report.changes = _changes_against(run.artifact_id, active, version)
 
     if workflow["paused_at"] is not None:
-        run.red("workflow_paused", f"the workflow is paused ({workflow['paused_reason']})")
+        from src.workflows.errors import paused_message
+
+        run.red("workflow_paused", paused_message(workflow["paused_reason"]))
     else:
         run.ok("workflow_running", "the workflow is not paused")
     if owner is None or not rights.user_is_active(owner):
@@ -966,6 +968,9 @@ def _approver_checks(
             if not slug or binding in pins:
                 continue
             path = f"do.{name}.approval"
+            lender = shared_agents.binding_owner(definition, binding) if binding else None
+            if binding not in loans and lender is not None and lender[1] != owner:
+                continue
             if binding in loans:
                 loan = loans[binding]
                 lent = next(v for v in loaned_agents.values() if v["agent_id"] == loan["agent_id"])
@@ -1031,15 +1036,11 @@ def _sandbox_checks(run: _Run, definition: dict[str, Any]) -> None:
     if provider == "docker":
         state = _step_network_state()
         if state != "ok":
-            reason = (
-                "did not answer"
-                if state == "unreachable"
-                else "is from an older release that cannot create a step's own network"
-            )
+            from src.workflows import step_network
+
             run.red(
                 "step_network_unavailable",
-                "each agent step runs in a network of its own that the apps-runner sidecar creates, and the "
-                f"sidecar {reason}, so the step cannot start",
+                step_network.unavailable_message(state),
                 path=f"do.{steps[0].name}.agent",
             )
     for step in steps:
