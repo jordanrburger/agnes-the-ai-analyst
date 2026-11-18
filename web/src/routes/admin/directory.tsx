@@ -20,19 +20,15 @@ import {
   orphansKey,
   sourcesKey,
 } from '../../features/admin-directory/api'
-import { AddHrSourcePanel } from '../../features/admin-directory/AddHrSourcePanel'
+import { AddScimSourcePanel } from '../../features/admin-directory/AddScimSourcePanel'
 import { CorrectionsPanel } from '../../features/admin-directory/CorrectionsPanel'
-import { HrSourcePanel } from '../../features/admin-directory/HrSourcePanel'
+import { ScimSourcePanel } from '../../features/admin-directory/ScimSourcePanel'
 import {
-  PERSONIO,
-  SCIM,
-  WORKDAY,
-  hrApi,
-  hrSourceKey,
-  isHrKind,
-  type HrKind,
-  type HrSourceConfig,
-} from '../../features/admin-directory/hrSources'
+  isScimKind,
+  scimApi,
+  scimSourceKey,
+  type ScimSourceConfig,
+} from '../../features/admin-directory/scimSources'
 import { useUrlParam } from '../../features/admin-directory/useUrlParam'
 import { ImportHistoryPanel } from '../../features/admin-directory/ImportHistoryPanel'
 import { ImportWizard } from '../../features/admin-directory/ImportWizard'
@@ -105,7 +101,7 @@ function AdminDirectoryRoute() {
   const [removing, setRemoving] = useState<SourceRow | null>(null)
   const [historyOf, setHistoryOf] = useState<string | null>(null)
   const [revertOf, setRevertOf] = useState<RevertTarget | null>(null)
-  const [adding, setAdding] = useState<HrKind | null>(null)
+  const [adding, setAdding] = useState(false)
   const [openedSource, setOpenedSource] = useUrlParam('source')
 
   const sourceList = useQuery({ queryKey: sourcesKey, queryFn: client.sources })
@@ -131,40 +127,40 @@ function AdminDirectoryRoute() {
   const graceSetting = settings.data?.get('directory.sync.departure_grace_days')
   const graceDays = typeof graceSetting === 'number' ? graceSetting : null
   const { available: canSync, sync } = useSyncNow(syncStatus)
-  const hrNames = useMemo(
+  const scimNames = useMemo(
     () =>
       (sourceList.data?.sources ?? [])
-        .filter((source) => isHrKind(source.kind))
+        .filter((source) => isScimKind(source.kind))
         .map((s) => s.source),
     [sourceList.data],
   )
-  const hrQueries = useQueries({
-    queries: hrNames.map((name) => ({
-      queryKey: hrSourceKey(name),
-      queryFn: () => hrApi.get(name),
+  const scimQueries = useQueries({
+    queries: scimNames.map((name) => ({
+      queryKey: scimSourceKey(name),
+      queryFn: () => scimApi.get(name),
       retry: false,
     })),
   })
-  const hrConfigs = useMemo(
+  const scimConfigs = useMemo(
     () =>
       new Map(
-        hrQueries.flatMap((query) =>
-          query.data ? [[query.data.name, query.data] as [string, HrSourceConfig]] : [],
+        scimQueries.flatMap((query) =>
+          query.data ? [[query.data.name, query.data] as [string, ScimSourceConfig]] : [],
         ),
       ),
-    [hrQueries],
+    [scimQueries],
   )
   const rows = useMemo(
     () =>
-      sources.data ? directorySourceRows(sources.data, syncStatus, peopleOn, hrConfigs) : undefined,
-    [sources.data, syncStatus, peopleOn, hrConfigs],
+      sources.data ? directorySourceRows(sources.data, syncStatus, peopleOn, scimConfigs) : undefined,
+    [sources.data, syncStatus, peopleOn, scimConfigs],
   )
   useEffect(() => {
-    if (openedSource && sourceList.isSuccess && !hrNames.includes(openedSource))
+    if (openedSource && sourceList.isSuccess && !scimNames.includes(openedSource))
       setOpenedSource(null)
-  }, [openedSource, sourceList.isSuccess, hrNames, setOpenedSource])
+  }, [openedSource, sourceList.isSuccess, scimNames, setOpenedSource])
   const syncOff = syncState?.off === true
-  const identityLists = !syncOff || hrNames.length > 0
+  const identityLists = !syncOff || scimNames.length > 0
   const sourceRows = { ...sources, data: rows }
 
   const openReports = corrections.data?.pages[0]?.open_count ?? 0
@@ -226,19 +222,9 @@ function AdminDirectoryRoute() {
           ...(peopleOn
             ? [
                 {
-                  label: 'Workday',
-                  hint: 'Read through an Integration System User',
-                  onClick: () => setAdding(WORKDAY),
-                },
-                {
-                  label: 'Personio',
-                  hint: 'Webhooks plus a daily check',
-                  onClick: () => setAdding(PERSONIO),
-                },
-                {
-                  label: 'SCIM',
+                  label: 'SCIM source',
                   hint: 'Your identity provider pushes people',
-                  onClick: () => setAdding(SCIM),
+                  onClick: () => setAdding(true),
                 },
               ]
             : []),
@@ -304,7 +290,7 @@ function AdminDirectoryRoute() {
                       <SyncTab
                         state={syncState}
                         graceDays={graceDays}
-                        hrSources={[...hrConfigs.values()]}
+                        scimSources={[...scimConfigs.values()]}
                       />
                     ),
                   },
@@ -341,26 +327,22 @@ function AdminDirectoryRoute() {
         <RemoveSourceDialog
           source={removing.key}
           people={removing.people ?? 0}
-          kind={removing.hr}
+          scim={removing.scim}
           onClose={() => setRemoving(null)}
         />
       )}
       {adding && (
-        <AddHrSourcePanel
-          key={adding}
-          kind={adding}
+        <AddScimSourcePanel
           open
           onOpenChange={(open) => {
-            if (!open) setAdding(null)
+            if (!open) setAdding(false)
           }}
         />
       )}
-      {openedSource && hrNames.includes(openedSource) && (
-        <HrSourcePanel
+      {openedSource && scimNames.includes(openedSource) && (
+        <ScimSourcePanel
           key={openedSource}
           name={openedSource}
-          syncOff={syncOff}
-          graceDays={graceDays}
           onClose={() => setOpenedSource(null)}
           onRemove={(name, people) => {
             const row = rows?.find((candidate) => candidate.key === name)
@@ -369,6 +351,7 @@ function AdminDirectoryRoute() {
                 key: name,
                 name,
                 people,
+                scim: true,
                 precedence: null,
                 what: '',
                 knows: '',

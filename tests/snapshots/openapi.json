@@ -45579,6 +45579,29 @@
           "about": {
             "$ref": "#/components/schemas/app__api__people_models__PersonRefOut"
           },
+          "confirmed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmed At"
+          },
+          "confirmed_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/app__api__people_models__PersonRefOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The manager of the person the report is about, once they confirmed it."
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -239661,6 +239684,72 @@
           }
         },
         "summary": "Report Directory Correction",
+        "tags": [
+          "directory"
+        ]
+      }
+    },
+    "/api/directory/corrections/{correction_id}/confirm": {
+      "post": {
+        "description": "Confirm a correction report about someone on your team: the report was offered to you first as their manager, and your confirmation shows on it as \"Confirmed by\" when the admins decide. Only the manager the directory has for the person the report is about can confirm (`403 correction_confirm_not_manager`), never the person who reported it (`403 correction_confirm_own_report`), and only a report still open (`409 directory_correction_decided`); confirming twice answers `200` with the same report. Confirming changes nothing in the directory: an admin still applies or declines the report. `404 directory_correction_not_found`. Only a person can confirm, not an agent run (`403 person_credential_required`). While the People section is switched off it answers `409 people_disabled`.",
+        "operationId": "confirm_directory_correction_api_directory_corrections__correction_id__confirm_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "correction_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "title": "Correction Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorrectionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm Directory Correction",
         "tags": [
           "directory"
         ]

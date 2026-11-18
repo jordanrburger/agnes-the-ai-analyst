@@ -453,7 +453,7 @@ and when it was imported, so an admin can tell how old the directory is.
 When your instance already reads people's groups from Microsoft Entra, Okta or
 Google Workspace, it can also read the people themselves from the same place,
 without an import. Turn on **Directory sync** (`directory.sync.enabled`, under
-Admin > Settings, next to the People section). While it is off no identity provider, Workday or Personio source is read,
+Admin > Settings, next to the People section). While it is off no identity provider is read,
 SCIM pushes are still accepted, and the sync routes, commands and tools answer `409 directory_sync_off`.
 
 A scheduled sweep lists **everyone** the provider has, not only people who
@@ -573,7 +573,7 @@ merges nothing. Only the source highest in the source order that knows a person
 sets their primary email; a lower source adds its address as an alias instead, so
 two sources that disagree never rename the person back and forth. The record
 waits in **Unmatched** (Review shows **Unmatched** and **Left** only while
-Directory sync is on or an HR or SCIM source exists):
+Directory sync is on or a SCIM source exists):
 
 - `duplicate_email`: another person already holds this email under a different
   id of the same provider, for example two accounts that share a mailbox.
