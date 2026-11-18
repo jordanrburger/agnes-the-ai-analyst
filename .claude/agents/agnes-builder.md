@@ -112,7 +112,10 @@ PR descriptions and CHANGELOG stay English.
     Reuse a suitable switch across every entry point, including background jobs.
     If a new control is needed, follow the registry, documentation and lifecycle
     requirements in [When a feature needs a rollout switch](../../CONTRIBUTING.md#when-a-feature-needs-a-rollout-switch).
-    Implement and verify all parts of the requested outcome on the same PR.
+    Implement all parts of the requested outcome on the same PR. Under
+    `/agnes-build` you return commits and the coordinator verifies the
+    integrated candidate. On a standalone run you verify the requested
+    scenario yourself (`verify-agnes-change`).
 
 ## Routing — load the matching playbook
 
