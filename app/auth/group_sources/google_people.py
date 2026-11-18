@@ -208,22 +208,7 @@ def list_users(
     return Listing(users=users, full=True, cursor=json.dumps({"at": datetime.now(UTC).isoformat()}))
 
 
-def read_person(email: str) -> ListedUser | ProfileGone:
-    client = _client()
-    try:
-        raw = client.get_user(email)
-    except GoogleNotFound:
-        return ProfileGone()
-    except GoogleUnavailable as exc:
-        raise _listing_error(exc) from exc
-    return listed_from(raw)
-
-
-def read_for_group_sync(email: str) -> ListedUser | None:
-    from app.auth.group_sources.google_config import MOCK_ENV
-
-    if os.environ.get(MOCK_ENV) is not None:
-        return None
+def _read_one(email: str) -> ListedUser | None:
     client = _client()
     try:
         raw = client.get_user(email)
@@ -235,6 +220,19 @@ def read_for_group_sync(email: str) -> ListedUser | None:
         return listed_from(raw)
     except (KeyError, TypeError) as exc:
         raise ListingError("bad_response") from exc
+
+
+def read_person(email: str) -> ListedUser | ProfileGone:
+    found = _read_one(email)
+    return ProfileGone() if found is None else found
+
+
+def read_for_group_sync(email: str) -> ListedUser | None:
+    from app.auth.group_sources.google_config import MOCK_ENV
+
+    if os.environ.get(MOCK_ENV) is not None:
+        return None
+    return _read_one(email)
 
 
 def read_photo(external_id: str, email: str):

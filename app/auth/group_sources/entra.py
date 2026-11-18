@@ -204,8 +204,8 @@ def _read_user(
         return client.get_user(object_id), None, ListingError(exc.code, None, exc.detail)
     try:
         entra_user = GraphClient.user_from(record)
-    except (KeyError, TypeError) as exc:
-        raise GraphUnavailable("bad_response") from exc
+    except (KeyError, TypeError):
+        return client.get_user(object_id), None, ListingError("bad_response")
     return (entra_user, *_person_from(record))
 
 

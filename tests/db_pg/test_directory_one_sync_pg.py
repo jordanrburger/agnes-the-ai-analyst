@@ -527,6 +527,23 @@ def test_entra_groups_apply_when_the_wider_read_is_refused(one_sync):
     assert (header["person_error"], header["missing_scope"]) == ("permission_missing", None)
 
 
+def test_a_malformed_wide_entra_record_still_applies_the_groups(one_sync, monkeypatch):
+    from app.auth.directory_sync import person
+    from app.auth.group_sources.entra_client import GraphClient
+    from src.entra_identity import entra_group_name
+    from src.repositories import directory_repo
+
+    _settings(one_sync.tmp_path, sync=False)
+    assert _refresh(alice, "microsoft_sync") == "applied"
+    _settings(one_sync.tmp_path, sync=True)
+    monkeypatch.setattr(GraphClient, "get_listing_record", lambda self, object_id: {"displayName": "Alice"})
+    one_sync.graph.set_groups("oid-alice", [("g-sales", "sales@example.com", "Sales")])
+    assert _refresh(alice, "microsoft_sync") == "applied"
+    assert _groups(alice["id"], "microsoft_sync") == {entra_group_name("g-sales")}
+    assert person.flush()
+    assert directory_repo().sync_header("sync:entra")["person_error"] == "bad_response"
+
+
 def test_google_reads_the_profile_with_one_users_get_and_never_with_sync_off(one_sync):
     from app.auth.directory_sync import person
 
