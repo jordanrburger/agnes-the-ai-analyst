@@ -2018,7 +2018,8 @@ content the editor can't keep, and on a Final artifact it opens Settings so
 you can reopen it as a draft first. One notice under the bar tells you what changed
 since you last looked, that you are on an older version, that someone asked
 for access, or that the artifact is in the trash. The panel button opens the
-panel on the right, over the edge of the artifact so its layout never moves, with four tabs: **Comments** (narrow them with the filter
+panel on the right, next to the artifact (on a smaller screen the left menu
+folds while it is open), with four tabs: **Comments** (narrow them with the filter
 button), **Versions** (with **Compare**), **Decisions** and **Details**
 (summary, related artifacts, facts and your tags). **Settings…** opens one
 sheet for who sees it, comment rules, lifecycle, readers, Ask {{ brand }},

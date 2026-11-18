@@ -1,8 +1,8 @@
 ### Fixed
-- **Opening the comments panel or picking a comment no longer moves or
-  rewraps the artifact.** On a desktop the panel now lies over the right edge
-  of the artifact instead of making it narrower, in the artifact viewer and on
-  the review page, and picking a comment scrolls only when its passage is not
-  already on screen (instantly when the reader prefers reduced motion). The
-  Comment button that appears on a selection stays clear of the panel. Phones
-  are unchanged.
+- **Opening the comments panel no longer makes the passage you were reading
+  jump away.** The panel opens beside the artifact and the text keeps its
+  width; on screens narrower than about 1600px the left menu folds while a
+  panel is open and comes back when you close it. Full-width artifacts such as
+  dashboards still rewrap. Picking a comment scrolls only when its passage is
+  not already on screen (instantly when you prefer reduced motion), and the
+  comment you picked is now clearly marked while the others fade.
