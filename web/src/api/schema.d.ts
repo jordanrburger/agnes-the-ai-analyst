@@ -45429,6 +45429,7 @@ export interface components {
             tool_errors: number;
         };
         SessionsWithoutAccount: {
+            assign?: ("allowed" | "needs_transcript_access") | null;
             identities: components["schemas"]["UnassignedIdentity"][];
             sessions_in_period: number;
             sessions_in_period_without_identity: number;
@@ -47020,6 +47021,13 @@ export interface components {
             name: string;
             rationale?: string | null;
         };
+        SuggestedAccount: {
+            confidence: "high" | "low";
+            email: string;
+            name?: string | null;
+            reason: "email" | "contractor" | "name";
+            user_id: string;
+        };
         SuggestedCertifiedQuery: {
             id: string;
             question: string;
@@ -48246,6 +48254,7 @@ export interface components {
             kind: string;
             last_seen_at: string;
             sessions: number;
+            suggestion?: components["schemas"]["SuggestedAccount"] | null;
             value: string;
         };
         UnbackedEvidenceOut: {

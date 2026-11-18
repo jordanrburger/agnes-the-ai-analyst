@@ -1930,6 +1930,62 @@ class ClientSessionsPgRepository:
             "identities": [dict(row) for row in identities],
         }
 
+    def hint_accounts(self, emails: list[str], *, named: bool) -> list[dict]:
+        if not emails and not named:
+            return []
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "select id, email, name from users where active and kind = 'human' "
+                        "and (lower(email) = any(cast(:emails as varchar[])) or (:named and name is not null))"
+                    ),
+                    {"emails": emails, "named": named},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(row) for row in rows]
+
+    def identities_to_announce(self, since: datetime, threshold: int, *, hints: bool) -> list[str]:
+        with self._engine.connect() as conn:
+            return list(
+                conn.execute(
+                    sa.text(
+                        "select i.id from client_identities i join (select identity_id, count(*) as sessions "
+                        "from client_sessions where owner_user_id is null and last_received_at >= :since "
+                        "and identity_id is not null group by identity_id) s on s.identity_id = i.id "
+                        "where i.user_id is null and i.admin_notified_at is null and (s.sessions >= :threshold "
+                        "or (:hints and (i.hint_user_email is not null or i.hint_agnes_user is not null))) "
+                        "order by i.id"
+                    ),
+                    {"since": since, "threshold": threshold, "hints": hints},
+                ).scalars()
+            )
+
+    def announced_identities_waiting(self, since: datetime) -> int:
+        with self._engine.connect() as conn:
+            return int(
+                conn.execute(
+                    sa.text(
+                        "select count(*) from client_identities i where i.user_id is null "
+                        "and i.admin_notified_at is not null and exists (select 1 from client_sessions s "
+                        "where s.identity_id = i.id and s.owner_user_id is null and s.last_received_at >= :since)"
+                    ),
+                    {"since": since},
+                ).scalar_one()
+            )
+
+    def mark_identities_announced(self, identity_ids: list[str]) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "update client_identities set admin_notified_at = now() "
+                    "where id = any(cast(:ids as varchar[])) and admin_notified_at is null"
+                ),
+                {"ids": identity_ids},
+            )
+
     def list_identities(
         self,
         *,
@@ -2064,8 +2120,8 @@ class ClientSessionsPgRepository:
             _lock_identities(conn, [identity_id])
             found = conn.execute(
                 sa.text(
-                    "update client_identities set user_id = null, assigned_by = null, assigned_at = null "
-                    "where id = :id returning id"
+                    "update client_identities set user_id = null, assigned_by = null, assigned_at = null, "
+                    "admin_notified_at = null where id = :id returning id"
                 ),
                 {"id": identity_id},
             ).first()

@@ -461,3 +461,89 @@ def test_identities_page_as_before_while_paging_is_off(admin_client):
     for params in ({"cursor": "junk"}, {"with_unassigned_sessions": True}):
         r = admin_client.get("/api/admin/telemetry/identities", params=params)
         assert r.status_code == 404 and r.json()["detail"]["code"] == "identity_paging_disabled"
+
+
+@pytest.fixture
+def assign_on(monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    on = {"telemetry_identity_hints", "telemetry_identity_assign", "telemetry_health"}
+    monkeypatch.setattr(switches, "switch_value", lambda name: name in on or real(name))
+    return on
+
+
+def _without_account(client):
+    body = client.get("/api/admin/telemetry/health").json()["coverage"]["sessions_without_account"]
+    return body["assign"], {row["value"]: row["suggestion"] for row in body["identities"]}
+
+
+def test_health_suggests_one_account_per_identity_from_its_hint(admin_client, assign_on):
+    hints = {
+        "exact": "late@test.com",
+        "contractor": "c_jdoe@test.com",
+        "name": "jane.roe77@personal.example",
+        "two-names": "sam.lee@personal.example",
+        "folded-twins": "mai.tran@personal.example",
+        "inactive": "gone@test.com",
+        "nobody": "nobody@personal.example",
+    }
+    for account, email in hints.items():
+        _shared_prompt(f"s-{account}", account=account, email=email)
+    users = users_repo()
+    for user_id, email, name in (
+        ("u-late", "late@test.com", "Late Comer"),
+        ("u-jdoe", "jdoe@test.com", "John Doe"),
+        ("u-jane", "jr@test.com", "Jane Roé"),
+        ("u-sam1", "sam1@test.com", "Sam Lee"),
+        ("u-sam2", "sam2@test.com", "Lee Sam"),
+        ("u-mai1", "mai1@test.com", "Mai Tran"),
+        ("u-mai2", "mai2@test.com", "Mai Trần"),
+        ("u-gone", "gone@test.com", "Gone Person"),
+    ):
+        users.create(id=user_id, email=email, name=name)
+    users.update("u-gone", active=False)
+    assign, suggestions = _without_account(admin_client)
+    assert assign == "allowed"
+    picked = {k: (v["user_id"], v["reason"], v["confidence"]) if v else None for k, v in suggestions.items()}
+    assert picked == {
+        "exact": ("u-late", "email", "high"),
+        "contractor": ("u-jdoe", "contractor", "high"),
+        "name": ("u-jane", "name", "low"),
+        "two-names": None,
+        "folded-twins": None,
+        "inactive": None,
+        "nobody": None,
+    }
+    assign_on.discard("telemetry_identity_hints")
+    assert set(_without_account(admin_client)[1].values()) == {None}
+    assign_on.add("telemetry_identity_hints")
+    assign_on.discard("telemetry_identity_assign")
+    assert _without_account(admin_client) == (None, dict.fromkeys(hints))
+
+
+def test_admins_hear_once_about_identities_that_need_an_account(admin_client, assign_on):
+    from app.services.telemetry_identity_watch import OWNERLESS_SESSIONS, run_telemetry_identity_watch
+
+    _shared_prompt("s-hint", account="acct-hint", email="someone@personal.example")
+    for n in range(OWNERLESS_SESSIONS - 1):
+        _shared_prompt(f"s-busy-{n}", account="acct-busy")
+    assert run_telemetry_identity_watch() == {"status": "ok", "announced": 1}
+    assert run_telemetry_identity_watch() == {"status": "ok", "announced": 0}
+    _shared_prompt("s-busy-last", account="acct-busy")
+    assert run_telemetry_identity_watch() == {"status": "ok", "announced": 1}
+    assert run_telemetry_identity_watch() == {"status": "ok", "announced": 0}
+
+    def inbox():
+        with client_sessions_repo().engine.connect() as conn:
+            return conn.execute(
+                sa.text(
+                    "select url, resolved_at is not null from notifications where kind = 'telemetry_identities_unowned'"
+                )
+            ).all()
+
+    assert inbox() == [("/admin/telemetry/health", False)]
+    assign_on.discard("telemetry_identity_assign")
+    _shared_prompt("s-new", account="acct-new", email="new@personal.example")
+    assert run_telemetry_identity_watch() == {"status": "skipped", "reason": "switch_off"}
+    assert [resolved for _, resolved in inbox()] == [True]
