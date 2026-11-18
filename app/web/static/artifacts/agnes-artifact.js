@@ -1063,6 +1063,26 @@
     fire(target, "change");
   }
 
+  function hasOption(el, value) {
+    for (var i = 0; i < el.options.length; i++) {
+      if (String(el.options[i].value) === value) { return true; }
+    }
+    return false;
+  }
+
+  function canHold(el, value) {
+    if (el.tagName === "SELECT" && el.multiple) {
+      var list = null;
+      try { list = JSON.parse(value); } catch (bad) { list = null; }
+      return Array.isArray(list) && list.every(function (item) { return hasOption(el, String(item)); });
+    }
+    if (el.tagName === "SELECT") { return value === "" || hasOption(el, value); }
+    if (isRadio(el) && el.getAttribute("name")) {
+      return value === "" || radioGroup(el).some(function (radio) { return String(radio.value) === value; });
+    }
+    return true;
+  }
+
   function draftControls() {
     var found = [];
     var nodes = document.querySelectorAll("input, textarea, select, [contenteditable]");
@@ -1084,14 +1104,17 @@
       if (el.isConnected === false) { continue; }
       var done = drafts.written[key] || (drafts.written[key] = []);
       if (done.indexOf(el) !== -1) { continue; }
-      done.push(el);
       var value = drafts.pending[key];
+      if (draftRead(el) !== value) {
+        if (!canHold(el, value)) { continue; }
+        drafts.writes[key] = (drafts.writes[key] || 0) + 1;
+        if (drafts.writes[key] > DRAFT_RESTORE_WRITES) { delete drafts.pending[key]; continue; }
+        drafts.restoring = true;
+        try { draftWrite(el, value); } finally { drafts.restoring = false; }
+        if (draftRead(el) !== value) { continue; }
+      }
+      done.push(el);
       drafts.latest[key] = value;
-      if (draftRead(el) === value) { continue; }
-      drafts.writes[key] = (drafts.writes[key] || 0) + 1;
-      if (drafts.writes[key] > DRAFT_RESTORE_WRITES) { delete drafts.pending[key]; continue; }
-      drafts.restoring = true;
-      try { draftWrite(el, value); } finally { drafts.restoring = false; }
     }
   }
 

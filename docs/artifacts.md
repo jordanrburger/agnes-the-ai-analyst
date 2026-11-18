@@ -4093,7 +4093,9 @@ Anonymous readers keep nothing. The store is `guest-drafts.js`
   multi-select a JSON array of values, contenteditable its `textContent`,
   restored as text and never as HTML.
 - *Restore.* Once per document load, into fields the reader has not touched
-  since the load. The helper sets the value and dispatches `input` and
+  since the load. A select, radio group or checkbox counts as restored
+  only once it holds the wanted value, so options added later are waited
+  for. The helper sets the value and dispatches `input` and
   `change` (contenteditable too) so the document's own code sees it, and
   does not send the restored value back as an edit. A value counts as
   restored only once it was written into a connected element: for five
@@ -4119,12 +4121,13 @@ Anonymous readers keep nothing. The store is `guest-drafts.js`
   `acked` revisions only for fields that exist. Writes are debounced 300 ms
   and flushed on `pagehide`. Each write re-reads the stored record and
   merges it per field (higher `rev`, then later `at`, wins; tombstones
-  count), and every tab merges the record again on a `storage` event, so two
-  tabs of the same page keep both readers' answers. Limits, in UTF-8 bytes
+  count), and every tab merges the record again on a `storage` event and
+  writes again when it holds a field storage lacks, so two tabs of the same
+  page converge on both sets of answers. Limits, in UTF-8 bytes
   in both the helper and the chrome: 200 fields, 32 KB per value, 256 KB per
   page, keys up to 256 characters, and the serialized record at most 384 KB
-  (oldest tombstones go first). A refused value, a storage quota error or an
-  oversized record shows "Answers not kept on this device: …" in the chrome
+  (oldest tombstones go first). A refused value, a storage quota error,
+  storage the browser does not allow at all, or an oversized record shows "Answers not kept on this device: …" in the chrome
   instead of "Answers kept on this device", and `draft-state` tells the
   document. An explicit guest **Sign out**, from the chrome or the review
   page, removes every key of that reader on the device and writes a

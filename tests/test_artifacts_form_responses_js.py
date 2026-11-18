@@ -380,13 +380,13 @@ const scenarios = {
     return sets(N1);
   },
   async a_field_the_document_re_renders_is_restored_into_its_new_element() {
-    const country = add('select', {}, {name: 'country'});
-    let city = add('select', {}, {name: 'city'});
+    const country = add('select', {options: [{value: 'cz'}]}, {name: 'country'});
+    let city = add('select', {options: [{value: 'prague'}]}, {name: 'city'});
     const oldCity = city;
     document.addEventListener('change', e => {
       if (e.target !== country) { return; }
       remove(city);
-      city = add('select', {}, {name: 'city'});
+      city = add('select', {options: [{value: 'prague'}]}, {name: 'city'});
       mutate();
     });
     fromParent({type: 'guest-config', nonce: N1});
@@ -396,6 +396,16 @@ const scenarios = {
     runZero();
     return {country: country.value, city: city.value, oldValue, replaced: city !== oldCity,
       echoed: posted.slice(before).filter(m => m.type === 'draft-set').length};
+  },
+  async a_select_whose_options_arrive_later_is_restored() {
+    const city = add('select', {options: []}, {name: 'city'});
+    fromParent({type: 'guest-config', nonce: N1});
+    fromParent({type: 'draft-restore', nonce: N1, fields: {'f:n:city#0': 'prague'}});
+    const early = city.value;
+    city.options.push({value: 'brno'}, {value: 'prague'});
+    mutate();
+    runZero();
+    return {early, city: city.value, echoed: posted.filter(m => m.type === 'draft-set').length};
   },
   async only_a_bridged_submit_marks_its_form_fields_sent() {
     const box = add('form');
@@ -422,11 +432,19 @@ const SCENARIO = __SCENARIO__;
 const rootAttrs = {'data-share': 's1', 'data-draft-reader': 'g:me', 'data-draft-version': '2', 'data-draft-page': ''};
 const store = new Map([['agnes.draft.v1:s1:2::g:other', '{"fields":{}}'], ['agnes.draft.v1:s9:1::g:me', '{"fields":{}}']]);
 let full = false;
+let broken = false;
+let staleKey = null;
+const prompts = [];
+const quotaError = () => { const error = new Error('full'); error.name = 'QuotaExceededError'; return error; };
 const localStorage = {
   get length() { return store.size; },
   key: i => Array.from(store.keys())[i] ?? null,
-  getItem: k => (store.has(k) ? store.get(k) : null),
-  setItem: (k, v) => { if (full) { throw new Error('QuotaExceededError'); } store.set(k, String(v)); },
+  getItem: k => (k === staleKey ? null : store.has(k) ? store.get(k) : null),
+  setItem: (k, v) => {
+    if (full) { throw quotaError(); }
+    if (broken) { throw new Error('nope'); }
+    store.set(k, String(v));
+  },
   removeItem: k => { store.delete(k); },
 };
 const toFrame = [];
@@ -452,7 +470,7 @@ const window = {
   localStorage, crypto: {getRandomValues: bytes => { seed += 1; bytes.fill(seed); return bytes; }},
   location: {hash: '', href: 'https://reader.example/p/s1', origin: 'https://reader.example', assign: u => assigned.push(u)},
   setTimeout: fn => { timers.push(fn); return timers.length; }, clearTimeout: () => {},
-  confirm: () => confirmAnswer,
+  confirm: message => { prompts.push(message); return confirmAnswer; },
   addEventListener: (t, fn) => { (winListeners[t] = winListeners[t] || []).push(fn); },
   removeEventListener: (t, fn) => { winListeners[t] = (winListeners[t] || []).filter(f => f !== fn); },
 };
@@ -558,6 +576,56 @@ const scenarios = {
     tabB.set('f2', 'b2');
     tabB.flush();
     return {afterB, seenByA, refreshed: refreshed > 0, final: tabB.values(), stored: saved(key).fields.f1.deleted};
+  },
+  async concurrent_tabs_converge_after_their_storage_events() {
+    const key = 'agnes.draft.v1:s1:10::g:me';
+    const tabA = D.store(key, 'g:me');
+    const tabB = D.store(key, 'g:me');
+    tabA.set('a', '1');
+    tabB.set('b', '2');
+    staleKey = key;
+    tabB.flush();
+    const writtenByB = store.get(key);
+    tabA.flush();
+    const lost = Object.keys(saved(key).fields);
+    staleKey = null;
+    winListeners.storage[1]({key, newValue: writtenByB});
+    winListeners.storage[2]({key, newValue: store.get(key)});
+    runTimers();
+    return {lost, final: Object.keys(saved(key).fields).sort()};
+  },
+  async unavailable_storage_never_reads_as_kept() {
+    const real = window.localStorage;
+    Object.defineProperty(window, 'localStorage', {configurable: true, get() {
+      const error = new Error('denied'); error.name = 'SecurityError'; throw error;
+    }});
+    const s = D.store('agnes.draft.v1:s1:11::g:me', 'g:me');
+    const idle = s.status();
+    s.set('a', 'v');
+    const typed = s.status();
+    s.flush();
+    const flushed = s.status();
+    Object.defineProperty(window, 'localStorage', {configurable: true, writable: true, value: real});
+    broken = true;
+    const t = D.store('agnes.draft.v1:s1:12::g:me', 'g:me');
+    t.set('a', 'v');
+    t.flush();
+    const thrown = t.status();
+    broken = false;
+    return {idle, typed, flushed, thrown};
+  },
+  async the_leave_prompt_does_not_claim_unkept_answers_stay() {
+    fromFrame({type: 'guest-ready'});
+    const n = nonce();
+    hello(n);
+    broken = true;
+    fromFrame({type: 'draft-set', nonce: n, key: 'f:i:notes', value: 'typed'});
+    runTimers();
+    const shown = status.textContent;
+    confirmAnswer = false;
+    fromFrame({type: 'guest-open', path: '/p/s1/v/1'});
+    broken = false;
+    return {shown, prompt: prompts.slice(-1)[0], stayed: assigned.length};
   },
   async a_stale_tab_stops_after_sign_out_elsewhere() {
     const key = 'agnes.draft.v1:s1:4::g:me';
@@ -683,6 +751,13 @@ def test_a_restored_field_the_document_re_renders_is_filled_in_its_new_element()
     assert result["echoed"] == 0
 
 
+def test_a_select_whose_options_arrive_later_is_restored_once_they_do():
+    result = _draft_helper("a_select_whose_options_arrive_later_is_restored")
+    assert result["early"] == ""
+    assert result["city"] == "prague"
+    assert result["echoed"] == 0
+
+
 def test_only_a_bridged_form_submit_marks_that_forms_fields_as_sent():
     result = _draft_helper("only_a_bridged_submit_marks_its_form_fields_sent")
     assert result["direct"] == 0
@@ -732,6 +807,25 @@ def test_two_tabs_merge_per_field_and_respect_tombstones():
     assert result["refreshed"] is True
     assert result["final"] == {"f2": "b2"}
     assert result["stored"] is True
+
+
+def test_tabs_that_read_before_either_wrote_converge_on_both_answers():
+    result = _chrome("concurrent_tabs_converge_after_their_storage_events")
+    assert result["lost"] == ["a"]
+    assert result["final"] == ["a", "b"]
+
+
+def test_storage_the_browser_refuses_never_reads_as_kept():
+    result = _chrome("unavailable_storage_never_reads_as_kept")
+    assert result == {"idle": "", "typed": "blocked", "flushed": "blocked", "thrown": "blocked"}
+
+
+def test_the_leave_prompt_does_not_claim_answers_stay_when_they_were_not_kept():
+    result = _chrome("the_leave_prompt_does_not_claim_unkept_answers_stay")
+    assert result["shown"] == "Answers not kept on this device: this browser does not allow it"
+    assert "could not keep them" in result["prompt"]
+    assert "stay on this device" not in result["prompt"]
+    assert result["stayed"] == 0
 
 
 def test_a_stale_tab_drops_its_answers_after_a_sign_out_in_another_tab():

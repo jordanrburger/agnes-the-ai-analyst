@@ -38,7 +38,8 @@
     kept: "Answers kept on this device",
     full: "Answers not kept on this device: too much text",
     refused: "Answers not kept on this device: a field cannot be kept",
-    quota: "Answers not kept on this device: the browser has no room left"
+    quota: "Answers not kept on this device: the browser has no room left",
+    blocked: "Answers not kept on this device: this browser does not allow it"
   };
   var draftApi = window.AgnesDrafts || null;
   var draftReader = root.getAttribute("data-draft-reader") || "";
@@ -112,8 +113,9 @@
 
   function mayLeave() {
     if (leaving) { return true; }
-    if (drafts && !drafts.gone() && drafts.unsent() &&
-        !window.confirm("You have answers you have not sent. They stay on this device, and nobody else sees them. Leave this page?")) {
+    if (drafts && !drafts.gone() && drafts.unsent() && !window.confirm(drafts.status() === "kept" ?
+        "You have answers you have not sent. They stay on this device, and nobody else sees them. Leave this page?" :
+        "You have answers you have not sent, and this browser could not keep them. Leave this page?")) {
       return false;
     }
     if (drafts) { drafts.flush(); }

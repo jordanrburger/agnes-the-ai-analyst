@@ -102,6 +102,7 @@
     var timer = 0;
     var gone = false;
     var quota = false;
+    var blocked = !storage();
     var overflow = false;
 
     function read() {
@@ -129,14 +130,24 @@
       sizes = {};
       failed = {};
       quota = false;
+      blocked = false;
       overflow = false;
       changed();
+    }
+
+    function ahead(stored) {
+      return Object.keys(record.fields).some(function (key) {
+        var mine = record.fields[key];
+        var theirs = stored.fields[key];
+        return !theirs || mine.rev > theirs.rev || (mine.rev === theirs.rev && mine.at > theirs.at);
+      });
     }
 
     function save() {
       timer = 0;
       var place = storage();
-      if (gone || !place) { return; }
+      if (gone) { return; }
+      if (!place) { blocked = true; changed(); return; }
       if (signedOut()) { drop(); return; }
       var merged = merge(record, parse(read()));
       var text = JSON.stringify(merged);
@@ -153,8 +164,11 @@
         try {
           if (Object.keys(merged.fields).length) { place.setItem(storageKey, text); } else { place.removeItem(storageKey); }
           quota = false;
+          blocked = false;
         } catch (e) {
-          quota = true;
+          var full = !!e && (e.name === "QuotaExceededError" || e.name === "NS_ERROR_DOM_QUOTA_REACHED" || e.code === 22);
+          quota = full;
+          blocked = !full;
         }
       }
       changed();
@@ -200,6 +214,7 @@
       if (event.key !== storageKey) { return; }
       record = merge(record, parse(event.newValue));
       sizes = {};
+      if (ahead(parse(read()))) { schedule(); }
       changed();
     });
 
@@ -277,6 +292,7 @@
         });
       },
       status: function () {
+        if (blocked) { return this.kept() ? "blocked" : ""; }
         if (quota) { return "quota"; }
         var reasons = Object.keys(failed).map(function (key) { return failed[key]; });
         if (overflow || reasons.indexOf("full") !== -1) { return "full"; }
