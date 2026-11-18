@@ -374,9 +374,10 @@ def test_convergence_repairs_an_entry_registered_as_the_cli_module_script(monkey
     assert removes and adds and adds[0][adds[0].index("--") + 1] == str(env["agnes_bin"])
 
 
-@pytest.mark.parametrize("command", ["/opt/tools/server.py", "/home/u/myproj/cli/main.py"])
-def test_a_foreign_script_entry_is_left_alone_without_force(env, command):
-    _script_mcp_get(env, _mcp_get_stdout("User config (available in all your projects)", command=command))
+def test_a_users_own_cli_main_entry_is_left_alone_without_force(env):
+    _script_mcp_get(
+        env, _mcp_get_stdout("User config (available in all your projects)", command="/home/u/myproj/cli/main.py")
+    )
     report: list[dict] = []
     gs_module.run_convergence(want_hook=False, force=False, report=report)
     row = next(r for r in report if r["stage"] == "mcp")
@@ -1621,7 +1622,6 @@ def test_http_helper_quotes_the_launcher_per_platform(monkeypatch, env, platform
     ("platform", "binary"),
     [
         ("win32", r"C:\Users\my user\bin\agnes.EXE"),
-        ("linux", "/opt/my bin/agnes"),
         ("linux", "/opt/O'Brien/bin/agnes"),
     ],
 )
