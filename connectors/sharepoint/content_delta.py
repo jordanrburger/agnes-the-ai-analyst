@@ -531,9 +531,13 @@ async def _remove_absent(run: _Run, listed: set[str]) -> bool:
     return complete and run.parents.lookup_errors == errors_before
 
 
+def first_listing_cursor(drive_id: str) -> str:
+    return f"{DriveTarget(drive_id=drive_id, drive_name=None).delta_url}?$top={_DELTA_PAGE_SIZE}"
+
+
 async def _read_feed(run: _Run, cursor: str | None) -> bool:
     repo = sharepoint_drive_sync_repo()
-    base = f"{DriveTarget(drive_id=run.drive_id, drive_name=None).delta_url}?$top={_DELTA_PAGE_SIZE}"
+    base = first_listing_cursor(run.drive_id)
     listing = cursor is None
     url: str | None = cursor or base
     listed: set[str] = set()
