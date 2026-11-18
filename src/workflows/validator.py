@@ -210,6 +210,15 @@ def _children(body: dict[str, Any]):
         yield from iter_steps(block["do"])
 
 
+CONNECTION_SOURCE = "connection"
+UNCHECKED_SOURCES = {web_sources.SOURCE_KIND: "web pages", CONNECTION_SOURCE: "a connection's tools"}
+
+
+def source_kind(name: str) -> str | None:
+    contract = contract_registry.get_contract(name)
+    return contract.source_label if contract is not None and contract.effect == "read" else None
+
+
 def has_person_stage(approval: Any) -> bool:
     items = approval if isinstance(approval, list) else [approval]
     for item in items:
@@ -1071,27 +1080,28 @@ class _Walk:
                 self.error("url_domain_not_bound", spot, f"{host} is not one of the domains bound for this step")
 
     def check_web_writes(self) -> None:
-        web = (
-            web_sources.FETCH in self.read_contracts
-            or bool(self.web_steps)
-            or any(source.get("kind") == web_sources.SOURCE_KIND for source in self.nested_sources)
-        )
-        if not web:
+        kinds = {source_kind(tool) for tool, _input in self.read_sources}
+        if self.web_steps:
+            kinds.add(web_sources.SOURCE_KIND)
+        kinds |= {source.get("kind") or CONNECTION_SOURCE for source in self.nested_sources}
+        read = ", ".join(sorted(UNCHECKED_SOURCES[kind] for kind in kinds if kind in UNCHECKED_SOURCES))
+        if not read:
             return
+        code = "web_write_needs_person" if web_sources.SOURCE_KIND in kinds else "outside_write_needs_person"
         for where, tool, approval in self.write_approvals:
             if not has_person_stage(approval):
                 self.error(
-                    "web_write_needs_person",
+                    code,
                     where,
-                    f"{tool} writes outside in a workflow that reads web pages: it needs approval: person "
-                    "(a person's approval, not an agent's or 'agent or person')",
+                    f"{tool} writes outside in a workflow that reads outside content ({read}): it needs approval: "
+                    "person (a person's approval, not an agent's or 'agent or person')",
                 )
         if self.nested_unguarded:
             self.error(
-                "web_write_needs_person",
+                code,
                 "do",
-                "a nested workflow writes outside without a person's approval, and web pages are read here: "
-                f"{', '.join(sorted(set(self.nested_unguarded)))}",
+                f"a nested workflow writes outside without a person's approval, and outside content ({read}) is "
+                f"read here: {', '.join(sorted(set(self.nested_unguarded)))}",
             )
 
     def check_destinations(self, contract, input_value: dict[str, Any], path: str) -> None:

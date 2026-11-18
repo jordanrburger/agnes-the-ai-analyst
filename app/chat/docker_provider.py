@@ -38,6 +38,7 @@ import hashlib
 import logging
 import os
 import re
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -335,6 +336,8 @@ def _step_network_spec(
     host = (server.hostname or "").lower()
     if server.scheme not in ("http", "https") or not host:
         raise RuntimeError("AGNES_SERVER missing from sandbox env — refusing to spawn a confined workflow step")
+    if float(step_network["expires_at"]) <= time.time():
+        raise RuntimeError("the workflow step's network lease has ended — refusing to start its sandbox again")
     port = server.port or (443 if server.scheme == "https" else 80)
     proxy = f"http://{step_proxy_name(name)}:{STEP_PROXY_PORT}"
     sandbox_env = {key: value for key, value in env.items() if key.upper() not in _PROXY_ENV_KEYS}

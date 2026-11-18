@@ -1,14 +1,21 @@
 from __future__ import annotations
 
+import asyncio
 import socket
+import ssl
+import time
+from datetime import UTC, datetime
+from types import SimpleNamespace
 
 import httpx
 import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 
 from app.agent_execution_policy import ExecutionPolicy
+from app.chat.docker_provider import _step_network_spec
 from cli.mcp import step_web
 from services.apps_runner import step_network
+from services.egress_proxy import step as step_proxy
 from services.egress_proxy.step import StepEgressProxy
 from src.workflows import step_network as workflow_step_network
 from src.workflows.validator import ValidationContext, validate_definition
@@ -144,3 +151,119 @@ def test_a_sites_own_plain_text_403_is_the_page_and_a_proxy_denial_is_refused():
             "http://example.com/x", ["example.com"], client=_site(403, "text/plain", b"egress denied: not listed\n")
         )
     assert str(refused.value).startswith(step_web.REFUSAL_MARK)
+
+
+def _client_hello(server_name):
+    tls = ssl.create_default_context().wrap_bio(
+        ssl.MemoryBIO(), outgoing := ssl.MemoryBIO(), server_hostname=server_name
+    )
+    with pytest.raises(ssl.SSLWantReadError):
+        tls.do_handshake()
+    return outgoing.read()
+
+
+def _opening(proxy, host, port, data):
+    async def run():
+        reader = asyncio.StreamReader()
+        reader.feed_data(data)
+        reader.feed_eof()
+        return await proxy._tunnel_opening(host, port, reader)
+
+    return asyncio.run(run())
+
+
+def test_a_step_reaches_only_the_name_it_asked_the_proxy_for():
+    proxy = _proxy()
+    hello = _client_hello("example.com")
+    assert step_proxy.server_name(hello[5:]) == "example.com"
+    assert _opening(proxy, "example.com", 443, hello) == hello
+    assert _opening(proxy, "example.com", 443, _client_hello("fronted.example.net")) is None
+    assert _opening(proxy, "example.com", 80, b"GET / HTTP/1.1\r\nHost: example.com\r\n\r\n") is None
+    to_agnes = b"GET /api/x HTTP/1.1\r\nHost: app:8000\r\n\r\n"
+    assert _opening(proxy, "app", 8000, to_agnes) == to_agnes
+    assert _opening(proxy, "app", 8000, b"GET / HTTP/1.1\r\nHost: grafana.example.com\r\n\r\n") is None
+    assert _opening(proxy, "app", 8000, _client_hello("other.example.com")) is None
+    request = b"GET http://example.com/x HTTP/1.1\r\nHost: %s\r\n\r\n"
+    assert proxy._request_refusal("example.com", 80, request % b"example.com") is None
+    assert proxy._request_refusal("example.com", 80, request % b"Example.COM:80") is None
+    for host in (b"fronted.example.net", b"example.com:8080", b"evil@example.com"):
+        assert proxy._request_refusal("example.com", 80, request % host), host
+    assert proxy._request_refusal("example.com", 80, b"GET http://example.com/ HTTP/1.1\r\n\r\n")
+
+
+def test_the_step_proxy_answers_only_its_own_network():
+    proxy = StepEgressProxy([], expires_at=10_000.0, client_networks=["172.30.0.0/16"], clock=lambda: 1_000.0)
+
+    def peer(address):
+        return SimpleNamespace(get_extra_info=lambda key: address)
+
+    assert proxy.client_allowed(peer(("172.30.0.5", 40000)))
+    assert not proxy.client_allowed(peer(("172.18.0.5", 40000)))
+    assert not proxy.client_allowed(peer(None))
+    env = {"STEP_EGRESS_HOSTS": "[]", "STEP_EGRESS_EXPIRES_AT": "2000"}
+    with pytest.raises(ValueError):
+        step_proxy.config_from_env(env)
+    assert step_proxy.config_from_env({**env, "STEP_EGRESS_CLIENT_NETWORKS": '["172.30.0.0/16"]'})["client_networks"]
+
+
+class _Docker:
+    def __init__(self, subnet):
+        self.listed = []
+        self.env = None
+        self.subnet = subnet
+        self.containers = SimpleNamespace(list=self._list, get=self._missing, create=self._create, run=None)
+        self.networks = SimpleNamespace(list=self._networks, create=self._network)
+
+    def _list(self, **kwargs):
+        self.listed.append(("containers", kwargs.get("filters")))
+        return []
+
+    def _missing(self, name):
+        import docker.errors
+
+        raise docker.errors.NotFound(name)
+
+    def _networks(self, **kwargs):
+        if "filters" in kwargs:
+            self.listed.append(("networks", kwargs["filters"]))
+        return []
+
+    def _network(self, name, **kwargs):
+        config = [{"Subnet": self.subnet}] if self.subnet else []
+        return SimpleNamespace(
+            name=name, attrs={"IPAM": {"Config": config}}, connect=lambda c: None, reload=lambda: None
+        )
+
+    def _create(self, image, **kwargs):
+        self.env = kwargs["environment"]
+        return SimpleNamespace(
+            start=lambda: None, reload=lambda: None, status="running", logs=lambda **k: step_network.READY_LINE
+        )
+
+
+def test_the_sidecar_sweeps_only_its_own_instance_and_tells_the_proxy_its_network():
+    spec = {"hosts": ["example.com"], "expires_at": time.time() + 600, "agnes": {"host": "app", "port": 8000}}
+    docker = _Docker("172.30.0.0/16")
+    step_network.create(
+        docker, sandbox="sbx", image="img", owner_network="chat", spec=spec, marks={}, scope="agnes.instance=a"
+    )
+    assert docker.env["STEP_EGRESS_CLIENT_NETWORKS"] == '["172.30.0.0/16"]'
+    scopes = [filters["label"] for _kind, filters in docker.listed]
+    assert scopes == [[step_network.PROXY_LABEL, "agnes.instance=a"], [step_network.NETWORK_LABEL, "agnes.instance=a"]]
+    unscoped = _Docker("172.30.0.0/16")
+    step_network.sweep(unscoped, "")
+    assert unscoped.listed == []
+    with pytest.raises(RuntimeError):
+        step_network.create(
+            _Docker(None), sandbox="sbx", image="img", owner_network="chat", spec=spec, marks={}, scope=""
+        )
+
+
+def test_a_respawned_step_keeps_the_lease_of_its_first_start():
+    started = datetime.fromtimestamp(1_000.0, UTC)
+    lease = workflow_step_network.lease(["example.com"], {"max_run_minutes": 30}, started_at=started, now=2_000.0)
+    assert lease["expires_at"] == 1_000.0 + 30 * 60
+    naive = workflow_step_network.lease([], None, started_at=started.replace(tzinfo=None), now=2_000.0)
+    assert naive["expires_at"] == 1_000.0 + workflow_step_network.DEFAULT_LEASE_MINUTES * 60
+    with pytest.raises(RuntimeError):
+        _step_network_spec("sbx", {"AGNES_SERVER": "http://app:8000"}, {"hosts": [], "expires_at": time.time() - 1})

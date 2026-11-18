@@ -479,9 +479,16 @@ def sandbox_up(name: str, payload: dict = Body(...), x_runner_token: str | None 
             old.remove(force=True)
         if step is not None:
             marks = {k: v for k, v in (spec.get("labels") or {}).items() if k != OWNER_LABEL}
+            instance = str(marks.get(INSTANCE_LABEL) or "")
             try:
                 step_network.create(
-                    client, sandbox=name, image=image, owner_network=owner_network, spec=step, marks=marks
+                    client,
+                    sandbox=name,
+                    image=image,
+                    owner_network=owner_network,
+                    spec=step,
+                    marks=marks,
+                    scope=f"{INSTANCE_LABEL}={instance}" if instance else "",
                 )
             except Exception as exc:  # noqa: BLE001
                 with contextlib.suppress(Exception):

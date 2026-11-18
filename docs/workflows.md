@@ -360,7 +360,10 @@ email, with the owner's acknowledgement like any other source; they may not reac
 channel, a Linear issue or a Jira project. Because page text can try to steer an agent, a workflow that contains a
 `web.fetch` (or a nested workflow that does) must give every outside write an unconditional `person` approval: `agent` and
 `agent ... or person ...` do not count, including inside nested workflows, switches, forks and loops
-(`web_write_needs_person`). `agent.start` is not an outside write.
+(`web_write_needs_person`). `agent.start` is not an outside write. The same rule covers a connection's tools, whose
+answers are just as unchecked: a `tool.read` step, an agent step listing `$bindings.<connection>.<tool>`, or a nested
+workflow with either, makes every outside write need a person (`outside_write_needs_person` when no web page is read).
+Reviewed read contracts (`linear.read_*`, `email.find_replies`, the `agnes.*` reads) do not trigger it.
 
 ## Contracts of the data model
 
@@ -613,7 +616,17 @@ only process holding the Docker socket, then creates for that one sandbox:
   attached to that network and to `chat.docker_network`. It allows the listed hosts on ports 80 and 443 with the
   post-resolution address check (private, loopback and metadata ranges refused), plus exactly the `host:port` of
   `AGNES_SERVER`, the only private address it lets through, so the in-sandbox relay still reaches Agnes. It runs as
-  `nobody`, read-only, with no capabilities, 64 MB and a quarter of a CPU;
+  `nobody`, read-only, with no capabilities, 64 MB and a quarter of a CPU. It answers only clients from
+  `<sandbox>-net`: the sidecar passes that network's subnet in `STEP_EGRESS_CLIENT_NETWORKS`, and a connection from
+  any other address, such as one from `chat.docker_network` (which the proxy joins as its route out), is closed
+  before a byte is read. It still listens on every interface, because its address on `<sandbox>-net` is assigned only
+  when it starts, and pinning one would need a subnet the sidecar picks itself.
+  It also binds each request to the name it was opened for, so an allowed name cannot front another site behind the
+  same CDN or ingress: a `CONNECT` tunnel must open with a TLS ClientHello whose server name (SNI) is the `CONNECT`
+  host (no SNI for an address), plain bytes are tunnelled only to the Agnes address, and then the first request's
+  `Host` must name it; a plain `http://` request needs exactly one `Host` header naming the requested host. Later
+  requests on a kept-alive plain tunnel to the Agnes address are not parsed; plain HTTP there reaches the app itself,
+  not a shared ingress;
 - the sandbox itself on `<sandbox>-net` only, with `HTTP(S)_PROXY` pointing at that proxy and `NO_PROXY` loopback only.
   A program that ignores the proxy settings has no route at all.
 
@@ -621,9 +634,12 @@ only process holding the Docker socket, then creates for that one sandbox:
 answered, failed or was cancelled), the chat manager kills it as soon as the bound turn is settled instead of pausing
 it, and removing the sandbox removes its proxy and its network in the same sidecar call (measured locally: gone
 within a second of the run ending, 1.8 s after a cancel). The proxy also carries a lease end (`max_run_minutes` of the
-step's limits, 120 minutes when there is none, never more than the sidecar's 24 hours): at that time it refuses new connections, closes the open ones and
-exits, so a sandbox that outlives its removal has no network either. Leftover proxies and empty step networks are
-swept on the next confined spawn.
+step's limits, 120 minutes when there is none, never more than the sidecar's 24 hours), counted from when the step's
+session started, so a sandbox started again for the same attempt keeps the first end and one started after it is
+refused: at that time it refuses new connections, closes the open ones and
+exits, so a sandbox that outlives its removal has no network either. Leftover proxies and empty step networks of the
+same instance (label `agnes.instance`) are swept on the next confined spawn; another instance on the same Docker
+daemon keeps its own.
 
 **Failure is closed.** Readiness probes the sidecar (`GET /sandboxes/<probe>/status`, 3 seconds) and is red
 `step_network_unavailable` (an operator fix) when it does not answer or does not report the `step_network`

@@ -63,7 +63,9 @@ other tool, always with `approval: agent(...)` or `person(...)`): `input:
 {...}}`, plus `output_schema` on a read when later steps use fields of its
 answer. An agent step may also list such a read tool in `tools:` as
 `$bindings.<connection binding>.<tool>` when the agent should choose the
-arguments itself. Ask the person which tool does the job; never guess a tool's
+arguments itself. A workflow that reads with a connection's tool (either way)
+needs `approval: person` on every outside write, as one that reads web pages
+does. Ask the person which tool does the job; never guess a tool's
 name.
 `web.fetch` (when listed) reads
 up to five public https pages from domains bound with `web_domain` bindings; the
