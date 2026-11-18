@@ -50,9 +50,9 @@ export const storeSavedCopy = ({ share, stack }: StoreOutcomeInput, label: strin
   const head = share
     ? `Submitted to the Store for review. It's in your ${home.name} now.`
     : `Saved to your ${home.name}, private to you.`
-  if (stack === 'added') return `${head} Added to your stack.`
-  if (stack === 'pending') return `${head} Add it to your stack once the review approves it.`
-  if (stack === 'failed') return `${head} Could not add it to your stack — do it from ${home.the}.`
+  if (stack === 'added') return `${head} Turned on for you.`
+  if (stack === 'pending') return `${head} Turn it on once the review approves it.`
+  if (stack === 'failed') return `${head} Could not turn it on — do it from ${home.the}.`
   return head
 }
 
