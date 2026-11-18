@@ -1,0 +1,184 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+
+STORE_CLIENTS = ("claude_code", "codex")
+SUMMARY_PREFIX = "This session is being continued"
+SECRET_PLACEHOLDER = "<secret>"
+_SECRET = re.compile(
+    r"sk-[A-Za-z0-9_\-]{12,}"
+    r"|eyJ[A-Za-z0-9_\-]{5,}\.eyJ[A-Za-z0-9_\-]{5,}\.[A-Za-z0-9_\-]+"
+    r"|ghp_[A-Za-z0-9]{20,}"
+    r"|xox[abprs]-[A-Za-z0-9\-]{10,}"
+)
+_INJECTED = re.compile(
+    r"<(system-reminder|user-prompt-submit-hook|local-command-caveat)>.*?</\1>",
+    re.DOTALL,
+)
+_KIND_ROLE = {"prompt": "user", "response": "assistant", "tool_call": "tool_call", "tool_result": "tool_result"}
+
+
+@dataclass(frozen=True)
+class SessionEvent:
+    key: str
+    role: str
+    text: str
+    at: datetime | None
+    sha256: str
+
+
+def mask_secrets(text: str) -> str:
+    return _SECRET.sub(SECRET_PLACEHOLDER, text)
+
+
+def _event(key: str, role: str, text: str, at: datetime | None) -> SessionEvent | None:
+    if role in ("user", "assistant", "summary"):
+        text = _INJECTED.sub("", text).strip()
+    if not text.strip():
+        return None
+    if role == "user" and text.startswith(SUMMARY_PREFIX):
+        role = "summary"
+    text = mask_secrets(text)
+    return SessionEvent(key, role, text, at, hashlib.sha256(f"{role}\n{text}".encode()).hexdigest())
+
+
+def _tool_call_text(tool_name: str | None, content: str | None, attrs: dict) -> str:
+    raw = content
+    if not raw and attrs.get("command") is not None:
+        raw = json.dumps({"command": attrs["command"]})
+    name = tool_name or "tool"
+    return f"{name} {raw}" if raw else name
+
+
+def _store_session(thread_id: str, user_id: str | None) -> dict | None:
+    from src.repositories import RequiresPostgresBackend, client_sessions_repo
+
+    try:
+        repo = client_sessions_repo()
+        for client in STORE_CLIENTS:
+            row = repo.find(client, thread_id)
+            if row is not None and (user_id is None or str(row.get("owner_user_id") or "") == str(user_id)):
+                return row
+    except RequiresPostgresBackend:
+        return None
+    return None
+
+
+def _store_events(session: dict) -> list[SessionEvent]:
+    from src.repositories import client_sessions_repo
+
+    out: list[SessionEvent] = []
+    for row in client_sessions_repo().events(session["id"]):
+        role = _KIND_ROLE.get(row["kind"])
+        if role is None:
+            continue
+        if role == "tool_call":
+            text = _tool_call_text(row.get("tool_name"), row.get("content"), row.get("attrs") or {})
+        else:
+            text = row.get("content") or ""
+        event = _event(row["event_key"], role, text, row.get("occurred_at"))
+        if event is not None:
+            out.append(event)
+    return out
+
+
+def _uploaded_files(thread_id: str, user_id: str | None) -> list[Path]:
+    if user_id is None:
+        return []
+    from src.repositories import usage_repo
+    from src.session_purge import session_roots
+
+    paths: list[Path] = []
+    for key in usage_repo().session_files_for_owner(thread_id, user_id):
+        parts = key.split("/")
+        if len(parts) != 2 or any(part in ("", ".", "..") for part in parts):
+            continue
+        for root in session_roots():
+            candidate = root.joinpath(*parts).resolve()
+            if root in candidate.parents and candidate.is_file():
+                paths.append(candidate)
+                break
+    return paths
+
+
+def _raw_lines(paths: list[Path]) -> list[str]:
+    lines: list[str] = []
+    for path in paths:
+        with path.open(encoding="utf-8", errors="replace") as handle:
+            lines.extend(line.rstrip("\n") for line in handle if line.strip())
+    return lines
+
+
+def _parse_time(value: object) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+def _result_text(content: object) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "\n".join(
+            block["text"] for block in content if isinstance(block, dict) and isinstance(block.get("text"), str)
+        )
+    return ""
+
+
+def _file_events(paths: list[Path]) -> list[SessionEvent]:
+    from services.session_pipeline.lib import parse_jsonl
+
+    out: list[SessionEvent] = []
+    for path in paths:
+        for index, record in enumerate(parse_jsonl(path)):
+            if not isinstance(record, dict) or record.get("isSidechain"):
+                continue
+            kind = record.get("type")
+            if kind not in ("user", "assistant"):
+                continue
+            message = record.get("message")
+            content = message.get("content") if isinstance(message, dict) else record.get("content")
+            blocks = [{"type": "text", "text": content}] if isinstance(content, str) else content
+            if not isinstance(blocks, list):
+                continue
+            at = _parse_time(record.get("timestamp"))
+            uuid = str(record.get("uuid") or f"{path.name}-{index}")
+            for position, block in enumerate(blocks):
+                if isinstance(block, str):
+                    block = {"type": "text", "text": block}
+                if not isinstance(block, dict):
+                    continue
+                block_type = block.get("type")
+                if block_type == "text" and isinstance(block.get("text"), str):
+                    event = _event(f"f:{uuid}:{position}", kind, block["text"], at)
+                elif block_type == "tool_use":
+                    raw = json.dumps(block.get("input"), ensure_ascii=False) if block.get("input") is not None else ""
+                    event = _event(
+                        f"f:{uuid}:{position}", "tool_call", f"{block.get('name') or 'tool'} {raw}".strip(), at
+                    )
+                elif block_type == "tool_result":
+                    event = _event(f"f:{uuid}:{position}", "tool_result", _result_text(block.get("content")), at)
+                else:
+                    continue
+                if event is not None:
+                    out.append(event)
+    return out
+
+
+def session_events(thread_id: str, user_id: str | None) -> tuple[list[SessionEvent], list[str]]:
+    paths = _uploaded_files(thread_id, user_id)
+    session = _store_session(thread_id, user_id)
+    if session is not None:
+        return _store_events(session), _raw_lines(paths)
+    if not paths:
+        return [], []
+    return _file_events(paths), _raw_lines(paths)

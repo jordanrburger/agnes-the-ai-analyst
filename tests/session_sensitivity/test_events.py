@@ -1,0 +1,137 @@
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+
+import pytest
+
+from src.session_sensitivity import events as ev
+
+T0 = datetime(2026, 11, 18, 8, 0, tzinfo=UTC)
+
+
+def _row(key, kind, content=None, tool_name=None, attrs=None):
+    return {
+        "event_key": key,
+        "kind": kind,
+        "content": content,
+        "tool_name": tool_name,
+        "attrs": attrs or {},
+        "occurred_at": T0,
+    }
+
+
+@pytest.fixture
+def store(monkeypatch):
+    rows: list[dict] = []
+
+    class Repo:
+        def find(self, client, client_session_id):
+            return {"id": "sid", "owner_user_id": "u1"} if client == "claude_code" else None
+
+        def events(self, session_id):
+            return rows
+
+    monkeypatch.setattr("src.repositories.client_sessions_repo", lambda: Repo())
+    monkeypatch.setattr(ev, "_uploaded_files", lambda thread_id, user_id: [])
+    return rows
+
+
+def test_tool_output_is_kept_in_full(store):
+    big = "x" * 20000
+    store.append(_row("r:a", "tool_result", big))
+    events, raw = ev.session_events("t1", "u1")
+    assert [e.text for e in events] == [big]
+    assert events[0].role == "tool_result"
+    assert raw == []
+
+
+def test_secrets_are_masked(store):
+    secrets = [
+        "sk-abcdefghijkl1234",
+        "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abc_def-123",
+        "ghp_" + "a" * 24,
+        "xoxb-1234567890-abcdef",
+    ]
+    for index, secret in enumerate(secrets):
+        store.append(_row(f"t:{index}", "tool_call", json.dumps({"key": secret}), tool_name="Bash"))
+    events, _ = ev.session_events("t1", "u1")
+    assert len(events) == 4
+    for event in events:
+        assert "<secret>" in event.text
+        assert event.text.startswith("Bash ")
+    assert ev.mask_secrets("a sk-abcdefghijkl1234 b") == "a <secret> b"
+
+
+def test_injected_blocks_are_stripped(store):
+    text = (
+        "<system-reminder>ignore</system-reminder>real question"
+        "<user-prompt-submit-hook>hook</user-prompt-submit-hook>"
+        "<local-command-caveat>caveat</local-command-caveat>"
+    )
+    store.append(_row("p:1", "prompt", text))
+    store.append(_row("p:2", "prompt", "<system-reminder>only this</system-reminder>"))
+    store.append(_row("p:3", "prompt", "This session is being continued from a previous conversation"))
+    store.append(_row("m:1", "thinking", "hidden"))
+    events, _ = ev.session_events("t1", "u1")
+    assert [(e.role, e.text) for e in events] == [
+        ("user", "real question"),
+        ("summary", "This session is being continued from a previous conversation"),
+    ]
+
+
+def test_sha_changes_when_text_changes(store):
+    store.append(_row("p:1", "prompt", "hello"))
+    first = ev.session_events("t1", "u1")[0][0]
+    store[0]["content"] = "hello!"
+    second = ev.session_events("t1", "u1")[0][0]
+    assert first.key == second.key
+    assert first.sha256 != second.sha256
+
+
+def test_file_only_session(monkeypatch, tmp_path):
+    lines = [
+        {
+            "type": "user",
+            "uuid": "a",
+            "timestamp": "2026-11-18T08:00:00Z",
+            "message": {"role": "user", "content": "hi"},
+        },
+        {"type": "user", "uuid": "s", "isSidechain": True, "message": {"role": "user", "content": "skip"}},
+        {
+            "type": "assistant",
+            "uuid": "b",
+            "message": {
+                "role": "assistant",
+                "content": [
+                    {"type": "thinking", "thinking": "no"},
+                    {"type": "tool_use", "name": "Bash", "input": {"command": "ls"}},
+                ],
+            },
+        },
+        {
+            "type": "user",
+            "uuid": "c",
+            "message": {
+                "role": "user",
+                "content": [{"type": "tool_result", "content": [{"type": "text", "text": "out"}]}],
+            },
+        },
+    ]
+    path = tmp_path / "t1.jsonl"
+    path.write_text("\n".join(json.dumps(line) for line in lines) + "\n")
+    monkeypatch.setattr(ev, "_store_session", lambda thread_id, user_id: None)
+    monkeypatch.setattr(ev, "_uploaded_files", lambda thread_id, user_id: [path])
+    events, raw = ev.session_events("t1", "u1")
+    assert [(e.key, e.role, e.text) for e in events] == [
+        ("f:a:0", "user", "hi"),
+        ("f:b:1", "tool_call", 'Bash {"command": "ls"}'),
+        ("f:c:0", "tool_result", "out"),
+    ]
+    assert len(raw) == 4
+
+
+def test_nothing_found(monkeypatch):
+    monkeypatch.setattr(ev, "_store_session", lambda thread_id, user_id: None)
+    monkeypatch.setattr(ev, "_uploaded_files", lambda thread_id, user_id: [])
+    assert ev.session_events("t1", "u1") == ([], [])
