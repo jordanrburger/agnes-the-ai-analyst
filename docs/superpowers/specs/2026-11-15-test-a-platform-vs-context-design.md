@@ -13,7 +13,7 @@ Company Brain Blueprint §05, first question.
 | Harness for the pilot | Built in the same PR: the plain-Claude arm (`wide_company plain`), right values in the scorer, planted judge controls, the Test A report. Proved end to end on a stub `claude` with zero model calls |
 | Stage 1, pilot | Done 16 Nov, about $1.69 in all. The first run failed in the harness ($0.08); the second ran clean. Plain Claude got 5 of 10 right values for $1.09, against 6 of 10 for Test B's arm A ($23.10) and 4 of 10 for arm C ($9.00) on the same cases. Decides nothing |
 | Stage 0b, the held-out companies and their data layer | Built 16 Nov, free, in the PR stacked on this one. Two held-out worlds (seeds 20261123 and 20261135), each with three tables, three metrics, six memory items and ten layer cases, pinned by `tests/fixtures/eval/test_a/test_a.lock`. Proved on the stub stack with zero model calls |
-| Stage 2, the comparison | Not run. 80 cases on Jordan's word of 16 Nov; the exact commands and caps below wait for his OK |
+| Stage 2, the comparison | Done 18 Nov, $122.14 of the $285 caps. **Level, not cheaper**: Agnes +2 points, likely −8 to +13, at $0.83 a right value against plain Claude's $0.14. See "Stage 2's result" below |
 
 ## The question
 
@@ -474,6 +474,45 @@ BENCH_PREFIX=agnes-test-a-$S BENCH_AGNES_PORT=8767 BENCH_PG_PORT=5437 BENCH_GATE
 .venv/bin/python -m scripts.eval.wide_company test-a-report --test-a-lock tests/fixtures/eval/test_a/test_a.lock --lock tests/fixtures/eval/test_a/worlds/20261123/protocol.lock --graded ~/agnes-reports/test-a/stage2/20261123/scored/graded.jsonl --lock tests/fixtures/eval/test_a/worlds/20261135/protocol.lock --graded ~/agnes-reports/test-a/stage2/20261135/scored/graded.jsonl --controls ~/agnes-reports/test-a/stage2/20261123/controls.jsonl --controls ~/agnes-reports/test-a/stage2/20261135/controls.jsonl --build-usd <both builds> --out ~/agnes-reports/test-a/stage2/report
 ```
 
+### Stage 2's result, 18 November
+
+**Level, not cheaper: what we sell is the context Agnes prepares.** Agnes was ahead by 2 points on the 80 headline
+cases, likely between −8 and +13, ahead on 18 cases, behind on 16, with 46 tied. Its cost per right value was $0.83
+with the $7.29 build, against plain Claude's $0.14. Both guards held, the second judge agreed on 67 of 78 (86%), and
+all 48 planted controls read as planted.
+
+| Part | Agnes right | Claude right | Agnes cost | Claude cost |
+|---|---|---|---|---|
+| Medium (60 answers) | 60% | 52% | $13.41 | $3.21 |
+| Wide (60 answers) | 22% | 33% | $50.23 | $8.30 |
+| Data layer (40 answers) | 95% | 82% | $6.50 | $1.26 |
+| Narrow guard (10 answers) | 90% | 90% | $2.06 | $0.44 |
+
+Agnes did best where the platform holds something the files only hint at, the metrics and the approved memory, and
+worst on the wide questions, where it spent six times Claude's money for two thirds of its right answers. The next test
+is the preparation run in §4.
+
+**What went wrong on the way, and what changed in the harness.** Spend: $13.21 plain, $7.29 builds, $95.11 Agnes's
+answers, $6.53 scoring.
+
+1. The Anthropic workspace hit its usage limit about 57 answers into each world's Agnes run. Every later answer came
+   back as an opaque `engine_error` at $0, and the run kept going. Jordan raised the limit; the harness already re-asks
+   `ask_failed` answers on resume, so the same commands re-asked them. The run still doesn't stop on that refusal.
+2. The guard runs then stopped at their $7 cap before asking anything: a resumed run counts all spend on its stack
+   since its first start, so it counted the headline retry as its own. They ran again into `arm-c-guard-2`. A resumed
+   run on a shared stack still counts other runs' spend.
+3. Agnes first answered the layer cases blind: 12% against 82%, which read as "Claude better". The answering agents run
+   with `tables_mode` and `memory_mode` set to `selected`, and their scope held only the document collections; the
+   metrics also stored the table id where the metrics gate looks up the registry name, so no asker saw any metric.
+   `load-layer` now scopes the data package and the memory domain to the eval agent, syncs its clones with
+   `configure_clone`, stores each metric under its registry name, and checks each asker's metrics and each answering
+   agent's reach through `/api/v1/agents/{id}/reach`. The 40 layer answers were re-asked into `arm-c-layer`; the blind
+   ones cost $22.03 and are not counted. `score` now lets a later `--answers` file replace the same answer from an
+   earlier one.
+
+Results: `~/agnes-reports/test-a/stage2/report/test_a.md`; the blind-layer reading is kept beside it in
+`report-blind-layer/`.
+
 ## What this still won't show
 
 - How Agnes does on a customer's own documents. A synthetic result decides what to test on a real instance next.
@@ -495,5 +534,7 @@ BENCH_PREFIX=agnes-test-a-$S BENCH_AGNES_PORT=8767 BENCH_PG_PORT=5437 BENCH_GATE
    $283 and $377. **Decided, 16 Nov: 80 cases**, once the pilot re-priced them at $155 to $220 with a $285 cap.
 4. **Accepted, 16 Nov: the pilot's second run**, the same command with `--out ~/agnes-reports/test-a/pilot-2/plain`, 10
    answers, caps $45 and $2.
-5. **Needed: OK stage 2**, the commands under "Stage 2: the comparison, 80 cases", each run once against
-   `test_a.lock`: 340 answers, $140 to $220 expected, hard caps adding to $285.
+5. **Accepted, 16 Nov: stage 2**, the commands under "Stage 2: the comparison, 80 cases", each run once against
+   `test_a.lock`: 340 answers, $140 to $220 expected, hard caps adding to $285. On 18 Nov Jordan also OKed rerunning the
+   answers the workspace limit refused, the guard runs into a fresh folder, and re-asking Agnes's layer answers after the
+   scope fix, all inside the same caps.

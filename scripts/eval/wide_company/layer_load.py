@@ -9,7 +9,7 @@ from typing import Any
 import yaml
 
 from scripts.bench_memory.cbb_agnes import Driver
-from scripts.eval.checks import CheckRefused, connect
+from scripts.eval.checks import CheckRefused, agent_by_slug, connect
 from scripts.eval.company_build import provision_company
 from scripts.eval.lock import Lock, load_lock, verify_lock
 from scripts.eval.wide_company.cases import readable_by
@@ -27,6 +27,7 @@ from src.repositories.memory_items_pg import new_item_id
 COLLECTION = "Test A data"
 PACKAGE_SLUG = "test-a-layer"
 DOMAIN_SLUG = "test-a-company"
+DOMAIN_DESCRIPTION = "Example Outfitters company knowledge for Test A"
 PROVENANCE = "test_a_layer"
 EVERYONE_GROUP = "Everyone"
 
@@ -125,8 +126,8 @@ def load_metrics(
     ids = []
     for metric in metrics:
         source = str(metric["table_name"])
-        name = str(tables[source]["name"])
-        body = {**metric, "table_name": name, "sql": str(metric["sql"]).replace(f"FROM {source}", f"FROM {name}")}
+        table_id = str(tables[source]["id"])
+        body = {**metric, "table_name": source, "sql": str(metric["sql"]).replace(f"FROM {source}", f"FROM {table_id}")}
         driver.call("POST", "/api/admin/metrics", json=body)
         ids.append(str(metric["id"]))
     return ids
@@ -144,7 +145,7 @@ def _database_env(instance_dir: Path) -> dict[str, str]:
 
 def load_memory(driver: Driver, items: Sequence[Mapping[str, Any]], instance_dir: Path) -> tuple[dict[str, str], int]:
     driver.configure({"corporate_memory_v2": {"enabled": True, "check_daily_budget_usd": 0}})
-    domain_id = driver.ensure_domain(DOMAIN_SLUG, "Example Outfitters company knowledge for Test A")
+    domain_id = driver.ensure_domain(DOMAIN_SLUG, DOMAIN_DESCRIPTION)
     driver.grant(driver.groups()[EVERYONE_GROUP], "memory_domain", domain_id)
     os.environ.update(_database_env(instance_dir))
     from src.repositories import memory_items_repo
@@ -188,6 +189,7 @@ def verify_layer(
     lock: Lock,
     tables: Mapping[str, Mapping[str, Any]],
     items: Mapping[str, str],
+    metric_ids: Sequence[str] = (),
 ) -> dict[str, Any]:
     people = driver.people()
     users = {u["email"]: u for u in load_company()["users"]}
@@ -210,9 +212,65 @@ def verify_layer(
         absent = [title for title, item_id in items.items() if item_id not in delivered]
         if absent:
             wrong.append(f"{asker}'s memory lacks {len(absent)} items, such as {absent[0]!r}")
+        listed = driver.admin.request("GET", "/api/metrics", token=people[asker].pat).json().get("metrics") or []
+        hidden = sorted(set(metric_ids) - {str(m.get("id")) for m in listed})
+        if hidden:
+            wrong.append(f"{asker} can't see metrics {', '.join(hidden)}")
     if wrong:
         raise CheckRefused("the layer on the stack doesn't match the lock:\n" + "\n".join(wrong[:20]))
     return {"askers_checked": len(askers)}
+
+
+def scope_layer(driver: Driver, lock: Lock, items: Sequence[tuple[str, str]]) -> list[str]:
+    from scripts.eval.kinds import (
+        GraphKind,
+        configure_clone,
+        differences,
+        require_eval_agent,
+        scope_body,
+        session_token,
+    )
+
+    eval_agent = str(lock.raw["eval_agent"])
+    answer_model = str(lock.raw["answer_model"])
+    source = require_eval_agent(driver, eval_agent, model=answer_model)
+    token = session_token(driver)
+    changed = []
+    scope = scope_body(source)
+    held = {(r["item_type"], r["item_id"]) for r in scope["items"]}
+    if not set(items) <= held:
+        scope["items"] = [{"item_type": t, "item_id": i} for t, i in sorted(held | set(items))]
+        driver.admin.request("PUT", f"/api/v1/agents/{source['id']}/scope", token=token, json=scope)
+        source = agent_by_slug(driver, eval_agent) or source
+        changed.append(eval_agent)
+    for slug, mode in GraphKind.arms:
+        clone = agent_by_slug(driver, slug)
+        if clone is not None and differences(clone, source):
+            configure_clone(driver, token, str(clone["id"]), source, {"graph_mode": mode})
+            changed.append(slug)
+    GraphKind().prepare(driver, eval_agent=eval_agent, answer_model=answer_model)
+    return changed
+
+
+def verify_agent_reach(driver: Driver, lock: Lock, items: Sequence[tuple[str, str]]) -> dict[str, Any]:
+    from scripts.eval.kinds import GraphKind
+
+    people = driver.people()
+    askers = sorted({str(c["asker"]) for c in lock_cases(lock)})
+    wrong = []
+    for slug in (arm for arm, _ in GraphKind.arms):
+        agent = agent_by_slug(driver, slug)
+        if agent is None:
+            continue
+        for asker in askers:
+            reach = driver.admin.request("GET", f"/api/v1/agents/{agent['id']}/reach", token=people[asker].pat).json()
+            named = {(i.get("type"), i.get("id")) for area in reach.get("areas") or [] for i in area.get("items") or []}
+            absent = [f"{t} {i}" for t, i in items if (t, i) not in named]
+            if absent:
+                wrong.append(f"{slug} as {asker} doesn't reach {', '.join(absent)}")
+    if wrong:
+        raise CheckRefused("the answering agents can't reach the layer:\n" + "\n".join(wrong[:20]))
+    return {"agent_reach_checked": len(askers)}
 
 
 def load_layer(lock_path: Path, base_url: str, instance_dir: Path) -> dict[str, Any]:
@@ -229,7 +287,13 @@ def load_layer(lock_path: Path, base_url: str, instance_dir: Path) -> dict[str, 
     items = yaml.safe_load(lock.file("memory").read_text(encoding="utf-8"))
     metric_ids = load_metrics(driver, metrics, tables)
     item_ids, created = load_memory(driver, items, instance_dir)
-    checked = verify_layer(driver, lock, tables, item_ids)
+    checked = verify_layer(driver, lock, tables, item_ids, metric_ids)
+    reach = [
+        ("data_package", package),
+        ("memory_domain", driver.ensure_domain(DOMAIN_SLUG, DOMAIN_DESCRIPTION)),
+    ]
+    scoped = scope_layer(driver, lock, reach)
+    reached = verify_agent_reach(driver, lock, reach)
     return {
         "tables": {name: {**entry, "rows": len(source[name])} for name, entry in tables.items()},
         "package": package,
@@ -237,4 +301,6 @@ def load_layer(lock_path: Path, base_url: str, instance_dir: Path) -> dict[str, 
         "memory_items": len(item_ids),
         "memory_items_created": created,
         **checked,
+        "agents_changed": scoped,
+        **reached,
     }
