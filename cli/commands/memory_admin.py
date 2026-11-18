@@ -1020,6 +1020,9 @@ def memory_use_report(
     Per active item: conversations it was loaded into, searched for and cited in, the context it cost, and
     candidate misses, conversations where it may have applied but was neither loaded nor cited. Candidates are
     not confirmed. Searched and cited are told apart only in chat.
+
+    Server-only: memory usage, conversation analysis and chat answers are app-state on the server, never pulled
+    locally, so there is nothing to scope.
     """
     resp = api_get("/api/memory/use-report", params={"days": days})
     if resp.status_code != 200:
@@ -1059,3 +1062,4 @@ def memory_use_report(
             f"analyst retrieved {item['retrieved_unsplit']}  tokens {item['context_tokens']}  "
             f"succeeded when loaded {_percent(item['success_rate_when_loaded'])}  candidate misses {missed}"
         )
+    typer.echo("source: server")
