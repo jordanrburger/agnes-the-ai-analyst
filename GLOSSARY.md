@@ -953,7 +953,7 @@ The card the web chat shows under an answer the agent could not give: one senten
 _Avoid_: Can't-Answer Report (that is the filed report), refusal card
 
 **Data Request**:
-A request, gathered from Can't-Answer Reports, for data that is not in Agnes at all. There is one open request per missing thing, and reporting it again adds the reporter to it without telling them that anyone else asked. An admin resolves it as added, a duplicate of another request or declined, and the people who reported it are told when it is added or declined.
+A request, gathered from Can't-Answer Reports, for data that is not in Agnes at all. There is one open request per missing thing, and reporting it again adds the reporter to it without telling them that anyone else asked. A report may carry a **source hint**: where the person said the data lives (a system, a schema or table, a report or dashboard that already uses it) together with their own words saying so. An admin may mark an open request **in progress**, which its reporters see on their own reports, and resolves it as added, a duplicate of another request or declined; the people who reported it are told when it is added or declined.
 _Avoid_: Source Gap (the data is there), data ticket
 
 **Open Knowledge Question**:
@@ -967,6 +967,14 @@ _Avoid_: Test, eval (alone), validation, data probe (a different instrument that
 **Memory Reach Comparison**:
 The success rate of conversations a Memory Item reached (delivered to them, returned by a search or cited) beside conversations in the same Conversation Topics that none reached. It is observational, not a measure of effect: who an item reaches isn't random, and reaching a conversation doesn't mean it was used. A Memory Check is what tests whether an item changes the answer.
 _Avoid_: Impact (for this comparison), lift, effect
+
+**Memory Use Report**:
+For each approved Memory Item, how many conversations it was loaded into, how many found it through a search, how many answers cited it, the context it cost, and its Candidate Misses. A citation can only be told apart from a search in web chat. It counts what is recorded; an answer that followed an item without citing it reads as not used.
+_Avoid_: Usage report (alone), memory analytics, Memory Reach Comparison (the success-rate comparison)
+
+**Candidate Miss**:
+A conversation where an approved Memory Item may have applied but was neither loaded into it nor cited: the conversation is in a Conversation Topic where the item was cited elsewhere, or its summary names what the item is about, and the item could have reached its person. It is unconfirmed until someone, or a model, judges it.
+_Avoid_: Miss (alone), missed memory, false negative
 
 **Memory Re-check**:
 A memory item's own memory checks run again, on a schedule or when asked, against what agents receive today, to show the item is still true and still changes the answer. Only the item as delivered is tested, never a version without it. A check that stops passing opens an improvement proposal to update the item; a re-check never changes the item by itself, and one that errored is no verdict at all. An item addressed to one group is not re-checked, because the check runner cannot act as the group.

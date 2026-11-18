@@ -40,6 +40,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app import support_config
+from app.worker.registry import Deferred
 from src.repository_errors import RequiresPostgresBackend
 
 logger = logging.getLogger(__name__)
@@ -88,7 +89,7 @@ def _tick_budget_seconds() -> float:
     return max(1.0, support_config.retry_interval_seconds() * _BUDGET_FRACTION)
 
 
-def run_support_sync(_payload: dict) -> dict[str, Any]:
+def run_support_sync(payload: dict) -> dict[str, Any] | Deferred:
     """Drain what the immediate sends did not complete.
 
     Returns a summary for the job row: how many of each kind went, and
@@ -115,7 +116,6 @@ def run_support_sync(_payload: dict) -> dict[str, Any]:
         # re-check.
         return {"skipped": "not_configured"}
 
-    from app.services.support_sender import deliver_comment, deliver_report
     from src.repositories import issue_reports_repo
 
     try:
@@ -130,6 +130,26 @@ def run_support_sync(_payload: dict) -> dict[str, Any]:
         # gates its scheduler row on `use_pg()` AND catches this here.
         logger.info("support-sync needs the Postgres app-state backend; skipping on this instance")
         return {"skipped": "requires_postgres_backend"}
+    from app.services.support_sender import RETRY_SOON_DEFER_SECONDS, collecting_retries, enqueue_retry
+
+    retry = payload.get("retry")
+    with repo.exclusive_sync_run() as acquired:
+        if not acquired:
+            if retry:
+                return Deferred(run_after=datetime.now(UTC) + timedelta(seconds=RETRY_SOON_DEFER_SECONDS))
+            return {"skipped": "another_run"}
+        with collecting_retries() as wanted:
+            summary = _drain(repo)
+        if wanted and retry:
+            return Deferred(run_after=min(wanted))
+        if wanted:
+            enqueue_retry(min(wanted))
+        return summary
+
+
+def _drain(repo: Any) -> dict[str, Any]:
+    from app.services.support_sender import deliver_comment, deliver_report
+
     budget = _tick_budget_seconds()
     started = time.monotonic()
     # **Each phase gets its own slice, rather than comments inheriting

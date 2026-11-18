@@ -11,8 +11,8 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "0590_directory_names"
-down_revision: str | None = "0589_capability_evidence_asks"
+revision: str = "0591_directory_names"
+down_revision: str | None = "0590_capability_evidence_asks"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

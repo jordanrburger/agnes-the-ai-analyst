@@ -1623,6 +1623,11 @@ is off nothing is measured. It needs a Postgres-backed instance.
   started that ran at least one turn. Scheduled, delegated and API runs and notification feeds are left
   out, because they reach different items, or none, and succeed at different rates for reasons unrelated
   to memory. The note under "Is it helping" says so.
+  With **Memory use report** on, `agnes admin memory use-report` shows, for each approved item, how many
+  conversations it was loaded into, how many searched for it and how many answers cited it, the context it
+  cost, and candidate misses: conversations where it may have applied but was neither loaded nor cited.
+  Candidates are a starting point to look at, not a confirmed count. Searched and cited are told apart only
+  in chat, and the searched, cited and candidate numbers need transcript access.
   The reviewer table and the Approved number count what a person decided apart from what was approved or
   closed automatically. Memory domains are shared with groups on
   [Access](/admin/access) and created, renamed, deleted and restored with

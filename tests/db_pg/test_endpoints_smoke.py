@@ -1278,6 +1278,19 @@ class TestMemoryLoopReadsSmoke:
         assert responses[1].json()["comparison"]["basis"] == "all_conversations"
         assert c.get("/api/memory/pipeline", headers=_analyst_headers(seeded_app_both)).status_code == 403
 
+    def test_use_report_is_admin_only_and_404_while_its_switch_is_off(self, seeded_app_both, monkeypatch):
+        from app import switches
+
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        assert c.get("/api/memory/use-report", headers=_analyst_headers(seeded_app_both)).status_code == 403
+        off = c.get("/api/memory/use-report", headers=h)
+        assert off.status_code == 404 and off.json()["detail"]["error"] == "not_found", off.text
+        real = switches.switch_value
+        monkeypatch.setattr(switches, "switch_value", lambda name: name == "memory_use_report" or real(name))
+        on = c.get("/api/memory/use-report", headers=h)
+        expected = 501 if seeded_app_both["backend"] == "duckdb" else 200
+        assert on.status_code == expected, on.text
+
 
 class TestMemoryOpenQuestionsSmoke:
     def test_every_route_answers_on_both_backends(self, seeded_app_both):
@@ -6578,7 +6591,11 @@ class TestCantAnswerReportsSmoke:
         s = seeded_app_both
         c = s["client"]
         real = switches.switch_value
-        monkeypatch.setattr(switches, "switch_value", lambda name: name == "cant_answer_reports" or real(name))
+        monkeypatch.setattr(
+            switches,
+            "switch_value",
+            lambda name: name in ("cant_answer_reports", "data_request_source_hints") or real(name),
+        )
         filed = c.post(
             "/api/cant-answer-reports",
             json={"question": "Refunds per country last week?", "missing": "data", "what": "daily refunds by country"},
@@ -6597,6 +6614,8 @@ class TestCantAnswerReportsSmoke:
         assert item["what"] == "daily refunds by country" and item["people"] == 1
         shown = c.get(f"/api/admin/data-requests/{item['id']}", headers=_admin_headers(s))
         assert shown.status_code == 200 and len(shown.json()["request_reports"]) == 1, shown.text
+        started = c.post(f"/api/admin/data-requests/{item['id']}/start", headers=_admin_headers(s))
+        assert started.status_code == 200 and started.json()["state"] == "in_progress", started.text
         resolved = c.post(
             f"/api/admin/data-requests/{item['id']}/resolve",
             json={"resolution": "declined", "note": "Not a source we connect."},

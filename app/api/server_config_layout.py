@@ -4176,6 +4176,16 @@ FIELDS: dict[str, _Field] = {
         "the Improvement page.",
         "control": "toggle",
     },
+    "features.data_request_source_hints": {
+        "label": "Where the missing data lives, on Data Requests",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Keeps what the person said about where missing data lives (the system, the table, a report that "
+        "already uses it) on the Data Request with their own words, so the admin knows where to look, and lets "
+        "an admin mark a request in progress for the people who reported it. Needs Can't-Answer Reports.",
+        "control": "toggle",
+    },
     "features.quiet_telemetry": {
         "label": "Flag people whose telemetry went quiet",
         "area": "privacy",
@@ -8179,6 +8189,16 @@ FIELDS: dict[str, _Field] = {
         "help": "On Health & impact and the Conversation Taxonomy, count only conversations a person started that "
         "ran at least one turn, so scheduled, delegated and API runs and notification feeds don't skew the "
         "comparison of conversations an item reached with those it didn't.",
+        "control": "toggle",
+    },
+    "corporate_memory_v2.use_report": {
+        "label": "Memory use report",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Turn on GET /api/memory/use-report and agnes admin memory use-report: per approved item, the "
+        "conversations it was loaded into, searched for and cited in, the context it cost, and conversations where "
+        "it may have applied but was neither loaded nor cited.",
         "control": "toggle",
     },
     "features.memory_decision_effects": {
