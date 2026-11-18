@@ -41,6 +41,7 @@ from app.auth.access import require_admin, require_admin_all_surface
 from app.auth.dependencies import _get_db
 from app.auth.group_sources import group_labels
 from app.auth.super_admin import require_super_admin
+from app.chat.copilot_background_policy import BACKGROUND_RUN_BUDGET_USD
 from app.config_env_refs import SECRET_KEY_PATTERNS, refused_env_refs
 from app.coordination import CoordinationUnavailable
 from app.cursor import MAX_INT4, MAX_OFFSET
@@ -4380,15 +4381,16 @@ def _validate_copilot_activation(before: dict, prospective: dict) -> None:
                     + RUNTIME_SWITCH
                     + " is on; turn it on in the same save or set another model.",
                 )
-        budget = settings.get("background_run_budget_usd", 0.25)
-        if isinstance(budget, bool) or not isinstance(budget, (int, float)) or not math.isfinite(budget) or budget <= 0:
-            raise ValueError("Background run budget must be a finite positive number")
         from app.chat.copilot_background_policy import (
             BACKGROUND_RUN_MODEL,
             BACKGROUND_RUN_TIME_LIMIT_SECONDS,
             validate_background_run_model,
             validate_background_run_time_limit,
         )
+
+        budget = settings.get("background_run_budget_usd", BACKGROUND_RUN_BUDGET_USD)
+        if isinstance(budget, bool) or not isinstance(budget, (int, float)) or not math.isfinite(budget) or budget <= 0:
+            raise ValueError("Background run budget must be a finite positive number")
 
         validate_background_run_model(settings.get("background_run_model", BACKGROUND_RUN_MODEL))
         validate_background_run_time_limit(
@@ -5826,7 +5828,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "fields": {
                 "background_run_budget_usd": {
                     "kind": "float",
-                    "default": 0.25,
+                    "default": BACKGROUND_RUN_BUDGET_USD,
                     "hint": (
                         "Finite positive observed-spend limit for a conversation's background run, in USD. "
                         "Read at admission and dispatch, clamped to smaller agent and conversation limits. "
@@ -11536,6 +11538,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "`agnes admin sync-cancel`. The next scheduled sync starts as usual; the Admin guide says what data a "
                 "cancelled run keeps. "
                 "OFF by default. Takes effect immediately."
+            ),
+        },
+        "sharepoint_scope_load": {
+            "kind": "bool",
+            "default": _flag_default("features", "sharepoint_scope_load", False),
+            "hint": (
+                "Lets an admin load one SharePoint scope on a library the connection has never walked with "
+                "`agnes admin sharepoint scope load`, without a crawl of the whole connection. OFF by default. "
+                "Takes effect immediately."
             ),
         },
         "sharepoint_site_registration": {

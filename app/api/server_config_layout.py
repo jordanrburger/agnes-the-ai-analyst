@@ -4867,6 +4867,15 @@ FIELDS: dict[str, _Field] = {
         "The next scheduled sync starts as usual; the Admin guide says what data a cancelled run keeps.",
         "control": "toggle",
     },
+    "features.sharepoint_scope_load": {
+        "label": "Load one SharePoint scope",
+        "area": "server",
+        "group": "Data sources",
+        "tier": "advanced",
+        "help": "Lets admins load a scope on a SharePoint library the connection has never walked, without a "
+        "crawl of the whole connection.",
+        "control": "toggle",
+    },
     "features.sharepoint_site_registration": {
         "label": "Register SharePoint sites by API",
         "area": "server",
