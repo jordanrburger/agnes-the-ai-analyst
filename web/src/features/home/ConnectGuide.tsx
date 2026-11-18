@@ -1,14 +1,16 @@
+import { Button, ButtonInline, Collapsible } from '@keboola/design'
 import type { ReactNode } from 'react'
 import { CodeBlock, CopyValue } from '../../patterns'
 import { AppLink } from '../../patterns/AppLink'
 import { Callout, Code } from './parts'
+import { codexServerKey, serverKey, verifyQuestion } from './serverKey'
 
 interface GuideStep {
   title: string
   body: ReactNode
 }
 
-function adminRequest(brand: string, url: string) {
+export function adminRequest(brand: string, url: string) {
   return `Hi — could you add our internal data tool ${brand} as a custom connector in our Claude workspace? On Team/Enterprise plans only an admin can do this.
 
 Steps (admin console → Connectors → Add custom connector):
@@ -34,11 +36,55 @@ function TeamPlanNote({ brand, url }: { brand: string; url: string }) {
   )
 }
 
+const CLAUDE_CONNECTORS_URL = 'https://claude.ai/customize/connectors'
+
+export function claudeAddUrl(brand: string, url: string) {
+  return `${CLAUDE_CONNECTORS_URL}?modal=add-custom-connector&connectorName=${encodeURIComponent(brand)}&connectorUrl=${encodeURIComponent(url)}`
+}
+
+function ExternalButton({
+  href,
+  variant,
+  children,
+}: {
+  href: string
+  variant: 'primary' | 'secondary'
+  children: ReactNode
+}) {
+  return (
+    <Button asChild variant={variant}>
+      <AppLink href={href} external>
+        {children}
+      </AppLink>
+    </Button>
+  )
+}
+
+export function AdminRequestFold({ brand, url }: { brand: string; url: string }) {
+  return (
+    <Collapsible>
+      <Collapsible.Trigger asChild>
+        <ButtonInline>On a Team or Enterprise plan?</ButtonInline>
+      </Collapsible.Trigger>
+      <Collapsible.Content>
+        <div className="tw:mt-2 tw:flex tw:flex-col tw:gap-2">
+          <p className="tw:m-0">
+            Only a workspace owner can add a custom connector, so <strong>Add to Claude</strong> may
+            be greyed out for you. Check the Connectors list first, since one owner adding it once
+            covers the whole workspace. Still not there? Send your Claude admin this request.
+          </p>
+          <CopyValue label="Copy request for your admin" value={adminRequest(brand, url)} />
+        </div>
+      </Collapsible.Content>
+    </Collapsible>
+  )
+}
+
 function Verify({ brand, where }: { brand: string; where: string }) {
   return (
     <>
       <p className="tw:m-0">{where}</p>
-      <CopyValue label="Question" value={`What tables are available in ${brand}?`} />
+      <CopyValue label="Question" value={verifyQuestion(brand)} />
       <p className="tw:m-0 tw:text-muted-foreground">
         If you receive data back from {brand}, your connection is working.
       </p>
@@ -48,7 +94,64 @@ function Verify({ brand, where }: { brand: string; where: string }) {
 
 function guideSteps(id: string, brand: string, url: string): GuideStep[] {
   const verifyTitle = 'Verify the connection'
+  const key = serverKey(brand)
+  const codexKey = codexServerKey(brand)
   switch (id) {
+    case 'claude':
+      return [
+        {
+          title: `Connect ${brand} in Claude`,
+          body: (
+            <>
+              <p className="tw:m-0">
+                If your Claude admin already added {brand} for everyone, open{' '}
+                <strong>Claude › Customize › Connectors</strong> and click <strong>Connect</strong>{' '}
+                next to it.
+              </p>
+              <div>
+                <ExternalButton href={CLAUDE_CONNECTORS_URL} variant="primary">
+                  Open Claude connectors
+                </ExternalButton>
+              </div>
+              <p className="tw:m-0">Not listed? Add it yourself:</p>
+              <div>
+                <ExternalButton href={claudeAddUrl(brand, url)} variant="secondary">
+                  Add to Claude
+                </ExternalButton>
+              </div>
+              <CopyValue label="Connector URL" value={url} />
+              <AdminRequestFold brand={brand} url={url} />
+            </>
+          ),
+        },
+        {
+          title: 'Sign in, then choose Always allow',
+          body: (
+            <>
+              <p className="tw:m-0">
+                Claude opens the {brand} sign-in. Use your usual account and click{' '}
+                <strong>Allow</strong>.
+              </p>
+              <p className="tw:m-0">
+                The first time Claude uses {brand} in a chat, choose <strong>Always allow</strong>{' '}
+                so it stops asking.
+              </p>
+            </>
+          ),
+        },
+        {
+          title: 'Check it works',
+          body: (
+            <>
+              <p className="tw:m-0">In a new chat with {brand} turned on, ask:</p>
+              <CopyValue label="Question" value={verifyQuestion(brand)} />
+              <p className="tw:m-0 tw:text-muted-foreground">
+                If {brand} answers with the data and documents you can reach, you're set.
+              </p>
+            </>
+          ),
+        },
+      ]
     case 'claude-code':
       return [
         {
@@ -61,11 +164,12 @@ function guideSteps(id: string, brand: string, url: string): GuideStep[] {
               </p>
               <CopyValue
                 label="Command"
-                value={`claude mcp add --scope user --transport http agnes ${url}`}
+                value={`claude mcp add --scope user --transport http ${key} ${url}`}
               />
               <p className="tw:m-0 tw:text-muted-foreground">
-                The server appears only after restarting Claude Code, not in the session you run the
-                command in.
+                The server appears in a new Claude Code session, not in the one you run the command
+                in. Already connected Claude on the web with the same account? Then {brand} is
+                already available in Claude Code.
               </p>
             </>
           ),
@@ -74,12 +178,12 @@ function guideSteps(id: string, brand: string, url: string): GuideStep[] {
           title: 'Authenticate',
           body: (
             <ol className="tw:m-0 tw:pl-5">
-              <li>Fully quit and relaunch Claude Code.</li>
+              <li>Start a new Claude Code session.</li>
               <li>
                 Run <Code>/mcp</Code> in Claude Code.
               </li>
               <li>
-                Choose <strong>agnes</strong> and select <strong>Authenticate</strong>.
+                Choose <strong>{key}</strong> and select <strong>Authenticate</strong>.
               </li>
               <li>Approve access in your browser after signing in to {brand}.</li>
             </ol>
@@ -101,7 +205,7 @@ function guideSteps(id: string, brand: string, url: string): GuideStep[] {
                 terminal; Codex opens your browser to sign in to {brand}. One setup covers the Codex
                 CLI, the Codex app and the IDE extension.
               </p>
-              <CopyValue label="Command" value={`codex mcp add agnes_server --url ${url}`} />
+              <CopyValue label="Command" value={`codex mcp add ${codexKey} --url ${url}`} />
             </>
           ),
         },
@@ -112,10 +216,10 @@ function guideSteps(id: string, brand: string, url: string): GuideStep[] {
               <p className="tw:m-0">
                 If the browser did not open, or you need to sign in again later, run:
               </p>
-              <CopyValue label="Command" value="codex mcp login agnes_server" />
+              <CopyValue label="Command" value={`codex mcp login ${codexKey}`} />
               <p className="tw:m-0">
                 Start a new Codex session to pick the server up. <Code>codex mcp list</Code> shows
-                that <strong>agnes_server</strong> is configured.
+                that <strong>{codexKey}</strong> is configured.
               </p>
             </>
           ),
@@ -138,7 +242,7 @@ function guideSteps(id: string, brand: string, url: string): GuideStep[] {
         },
       ]
     case 'cursor': {
-      const json = JSON.stringify({ mcpServers: { agnes: { url } } }, null, 2)
+      const json = JSON.stringify({ mcpServers: { [key]: { url } } }, null, 2)
       return [
         {
           title: 'Add the server',
@@ -159,7 +263,7 @@ function guideSteps(id: string, brand: string, url: string): GuideStep[] {
           body: (
             <ol className="tw:m-0 tw:pl-5">
               <li>
-                Open <strong>Settings → MCP</strong>; the <strong>agnes</strong> server appears in
+                Open <strong>Settings → MCP</strong>; the <strong>{key}</strong> server appears in
                 the list.
               </li>
               <li>Click the sign-in action next to it — a browser opens for the {brand} login.</li>
@@ -174,7 +278,7 @@ function guideSteps(id: string, brand: string, url: string): GuideStep[] {
       ]
     }
     case 'vscode-copilot': {
-      const json = JSON.stringify({ servers: { agnes: { type: 'http', url } } }, null, 2)
+      const json = JSON.stringify({ servers: { [key]: { type: 'http', url } } }, null, 2)
       return [
         {
           title: 'Add the server',
@@ -183,7 +287,7 @@ function guideSteps(id: string, brand: string, url: string): GuideStep[] {
               <p className="tw:m-0">
                 Requires VS Code 1.101+ with the GitHub Copilot Chat extension. Either run{' '}
                 <strong>MCP: Add Server</strong> from the Command Palette, choose{' '}
-                <strong>HTTP</strong>, paste the connector URL and name it <strong>agnes</strong>;
+                <strong>HTTP</strong>, paste the connector URL and name it <strong>{key}</strong>;
                 or commit this to the workspace:
               </p>
               <CodeBlock label=".vscode/mcp.json" code={json} />
@@ -203,7 +307,7 @@ function guideSteps(id: string, brand: string, url: string): GuideStep[] {
                 <strong>Agent</strong>.
               </li>
               <li>
-                Click the tools icon and enable <strong>agnes</strong>.
+                Click the tools icon and enable <strong>{key}</strong>.
               </li>
             </ol>
           ),
