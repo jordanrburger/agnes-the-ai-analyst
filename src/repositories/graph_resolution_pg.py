@@ -670,20 +670,10 @@ def _first_name(aliases: dict[str, list[str]], item: tuple[str, Sequence[str]]) 
     return min(n for f in item[1] for n in aliases.get(f) or [f])
 
 
-def _component_identifiers(
-    component: Sequence[str], identifiers: Mapping[str, Mapping[str, frozenset[str]]]
-) -> dict[str, frozenset[str]]:
-    held: dict[str, frozenset[str]] = {}
-    for member in component:
-        for name, values in identifiers.get(member, {}).items():
-            held[name] = held.get(name, frozenset()) | values
-    return held
-
-
 def _components_clash(
     left: Sequence[str], right: Sequence[str], identifiers: Mapping[str, Mapping[str, frozenset[str]]]
 ) -> bool:
-    return identifiers_clash(_component_identifiers(left, identifiers), _component_identifiers(right, identifiers))
+    return any(identifiers_clash(identifiers.get(a, {}), identifiers.get(b, {})) for a in left for b in right)
 
 
 def _merge_components(

@@ -22,7 +22,6 @@ from src.facts.match_keys import (
     TypeIdentity,
     clashing_identifier,
     held_identifier_values,
-    identifiers_clash,
     match_keys,
     slug,
     tokens,
@@ -379,22 +378,34 @@ def _clusters(
         return x
 
     held_apart: set[tuple[str, str, str]] = set()
+    holders: dict[str, list[str]] = {fact_id: [fact_id] for fact_id in held}
+
+    def clash_between(ra: str, rb: str) -> str | None:
+        return next(
+            (
+                found
+                for x in holders.get(ra, ())
+                for y in holders.get(rb, ())
+                if (found := clashing_identifier(held[x], held[y]))
+            ),
+            None,
+        )
+
+    def refused(ra: str, rb: str) -> bool:
+        clash = clash_between(ra, rb)
+        if clash:
+            held_apart.add((clash, min(ra, rb), max(ra, rb)))
+        return clash is not None
 
     def union(a: str, b: str) -> None:
         ra, rb = find(a), find(b)
-        if ra == rb:
-            return
-        clash = clashing_identifier(held.get(ra, {}), held.get(rb, {}))
-        if clash:
-            held_apart.add((clash, min(ra, rb), max(ra, rb)))
+        if ra == rb or refused(ra, rb):
             return
         keep, gone = min(ra, rb), max(ra, rb)
         parent[gone] = keep
-        merged = dict(held.get(keep, {}))
-        for name, values in held.pop(gone, {}).items():
-            merged[name] = merged.get(name, frozenset()) | values
-        if merged:
-            held[keep] = merged
+        moved = holders.pop(gone, [])
+        if moved:
+            holders.setdefault(keep, []).extend(moved)
 
     rules: dict[str, set[str]] = defaultdict(set)
     links: dict[str, set[str]] = defaultdict(set)
@@ -403,10 +414,15 @@ def _clusters(
         ordered = sorted(facts)
         named = [f for f in ordered if f in held]
         bare = [f for f in ordered if f not in held]
-        for group in (named, bare):
-            for i, other in enumerate(group[1:], 1):
-                for earlier in group[:i]:
-                    union(earlier, other)
+        for i, other in enumerate(named[1:], 1):
+            fits = sorted({find(e) for e in named[:i]} - {find(other)})
+            fits = [r for r in fits if not refused(find(other), r)]
+            if any(clash_between(a, b) for j, a in enumerate(fits) for b in fits[j + 1 :]):
+                continue
+            for root in fits:
+                union(root, other)
+        for other in bare[1:]:
+            union(bare[0], other)
         if named and bare:
             links[bare[0]].update(named)
         rules[ordered[0]].add(rule)
@@ -418,7 +434,7 @@ def _clusters(
         links.clear()
         for root, targets in sorted(found.items()):
             ordered = sorted(targets)
-            if any(identifiers_clash(held.get(a, {}), held.get(b, {})) for a in ordered for b in ordered):
+            if any(clash_between(a, b) for a in ordered for b in ordered):
                 continue
             for target in ordered:
                 union(root, target)
