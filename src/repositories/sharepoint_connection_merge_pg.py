@@ -77,6 +77,8 @@ from typing import Any, Dict, List, Tuple
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
+from src.repositories.sharepoint_facts_docs_pg import read_docs, upsert_docs
+
 #: The four ``kind='crawl'`` dict-shaped keys this repo unions. Every other
 #: key on a crawl payload (there are none today beyond these four — see
 #: ``connectors.sharepoint.crawler.load_state``) is carried through from the
@@ -248,6 +250,9 @@ class SharePointConnectionMergePgRepository:
             payload = dict(payload)
             for field in ("ctags", "failed_items", "empty_items"):
                 payload[field] = {**(payload.get(field) or {}), **items[field]}
+        if kind == "facts":
+            payload = dict(payload)
+            payload["docs"] = {**(payload.get("docs") or {}), **read_docs(conn, connection_id)}
         return payload
 
     def _read_items(self, conn: Connection, connection_id: str, kind: str) -> Dict[str, Dict[str, Any]]:
@@ -327,6 +332,8 @@ class SharePointConnectionMergePgRepository:
                 failed_items=payload.pop("failed_items", {}) or {},
                 empty_items=payload.pop("empty_items", {}) or {},
             )
+        if kind == "facts" and payload.get("docs_in_rows"):
+            upsert_docs(conn, connection_id, payload.pop("docs", {}) or {})
         conn.execute(
             sa.text(
                 "INSERT INTO sharepoint_connection_state (connection_id, kind, payload, updated_at) "

@@ -3580,10 +3580,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         introduced="2026-11-04",
         issue=6500,
+        default_on_since="2026-11-18",
         config_keys=("extraction", "facts", "spend_cap_enabled"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -3591,8 +3592,8 @@ SWITCHES: tuple[Switch, ...] = (
             "A daily spend cap on fact extraction, across every SharePoint connection, set in "
             "extraction.facts.daily_spend_cap_usd. Today's spend comes from the llm_calls ledger, from "
             "00:00 UTC. At the cap, passes stop between documents and no new pass starts until the "
-            "next day or until an admin raises the number. On with no number set caps nothing, and "
-            "status says so."
+            "next day or until an admin raises the number. With no number set the cap is 50 US dollars "
+            "a day; 0 caps nothing, and status says so. Off: extraction spending is not capped."
         ),
     ),
     Switch(
@@ -3656,6 +3657,28 @@ SWITCHES: tuple[Switch, ...] = (
             "that resolves to batch runs as one pass instead of being split into partitions. A "
             "transport saved on the instance or on a connection still wins, and an instance whose "
             "provider is Vertex AI still runs sync. Off: extraction uses the synchronous API."
+        ),
+    ),
+    Switch(
+        name="extraction_facts_ledger_rows",
+        purpose="rollout",
+        introduced="2026-11-18",
+        issue=2049,
+        config_keys=("extraction", "facts", "ledger_rows_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Fact extraction keeps its per-document ledger in one database row per document instead of "
+            "one JSON value of tens of megabytes per connection, so a checkpoint writes only the "
+            "documents that changed and stops leaving a dead copy of the whole ledger behind each time. "
+            "A connection moves to rows the first time it is read or written while this is on, in one "
+            "step inside the database, and stays on rows afterwards even if this is turned off. "
+            "Postgres only; an instance on the file backend is unchanged. Off: connections that have not "
+            "moved keep the single JSON value."
         ),
     ),
     Switch(
