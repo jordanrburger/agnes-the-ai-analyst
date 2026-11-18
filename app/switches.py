@@ -7013,7 +7013,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="telemetry_identity_paging",
         purpose="rollout",
-        issue=1,
+        issue=7746,
         introduced="2026-11-18",
         config_keys=("features", "telemetry_identity_paging"),
         env_var="",
