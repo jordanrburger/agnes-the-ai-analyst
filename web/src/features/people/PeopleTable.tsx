@@ -7,6 +7,7 @@ import {
   AppLink,
   FactList,
   ResourceName,
+  SkeletonBlock,
   StateView,
   StatusMark,
   TagChip,
@@ -87,33 +88,13 @@ function AnswersFor({ row }: { row: PeopleSearchRow }) {
   )
 }
 
-function CardGroups({ email }: { email: string }) {
-  const query = useQuery({ queryKey: personKey(email), queryFn: () => peopleApi.person(email) })
-  if (query.isPending) return <StateView state="loading" message="Loading groups" />
-  if (query.isError)
-    return (
-      <StateView
-        state="failed"
-        message={`Groups could not be loaded. ${humanError(query.error)}`}
-        action={<Button onClick={() => void query.refetch()}>Try again</Button>}
-      />
-    )
-  const groups = query.data.groups ?? []
-  if (groups.length === 0) return null
-  return (
-    <FactList
-      facts={[
-        {
-          label: 'Groups',
-          value: <GroupChips groups={groups} max={3} moreHref={personHref(email)} />,
-        },
-      ]}
-      label={`Groups of ${personName(query.data)}`}
-    />
-  )
-}
-
 export function PersonCardPreview({ row }: { row: PeopleSearchRow }) {
+  const email = row.kind === 'person' && row.email ? row.email : null
+  const card = useQuery({
+    queryKey: personKey(email ?? ''),
+    queryFn: () => peopleApi.person(email ?? ''),
+    enabled: email !== null,
+  })
   const facts: Fact[] = []
   if (row.title) facts.push({ label: 'Title', value: row.title })
   const unit = unitLabel(row.unit_path) || row.unit
@@ -124,10 +105,23 @@ export function PersonCardPreview({ row }: { row: PeopleSearchRow }) {
     facts.push({ label: answersLabel(chips), value: chips.map((chip) => chip.text).join(', ') })
   if (row.agent_count > 0)
     facts.push({ label: 'Agents', value: pluralize(row.agent_count, 'agent') })
+  const groups = card.data?.groups ?? []
+  if (email && groups.length > 0)
+    facts.push({
+      label: 'Groups',
+      value: <GroupChips groups={groups} max={3} moreHref={personHref(email)} />,
+    })
   return (
     <>
       <FactList facts={facts} label={`About ${rowName(row)}`} />
-      {row.kind === 'person' && row.email && <CardGroups email={row.email} />}
+      {email && card.isPending && <SkeletonBlock label="Loading groups" lines={1} />}
+      {email && card.isError && (
+        <StateView
+          state="failed"
+          message={`Groups could not be loaded. ${humanError(card.error)}`}
+          action={<Button onClick={() => void card.refetch()}>Try again</Button>}
+        />
+      )}
     </>
   )
 }
