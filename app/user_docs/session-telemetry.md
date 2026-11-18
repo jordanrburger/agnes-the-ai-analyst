@@ -105,7 +105,9 @@ Limits:
   every folder: opt-in is not available, `AGNES_TELEMETRY` is ignored, and
   `agnes telemetry on` / `off` refuse. When the server cannot tell whether your
   group must send, opt-in and `agnes telemetry off` refuse too; try again when
-  it answers.
+  it answers. If your group is made to send after you chose opt-in or turned a
+  folder off, your next `agnes update` (or `agnes telemetry on` / `off`) moves
+  you over, and from then every session is sent.
 - **If your administrator turns the choice off,** your next `agnes update`
   sends every session from every folder again and tells you so; run
   `agnes telemetry disable` to stop it.
