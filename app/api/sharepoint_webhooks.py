@@ -393,9 +393,15 @@ async def _handle_verified_notifications(connection_id: str, verified: List[Dict
     if not usable:
         return
 
-    if await run_in_threadpool(content_managed_drives, connection_id):
-        await _record_unmanaged_drives(row, connection_id, verified)
-        return
+    managed = await run_in_threadpool(content_managed_drives, connection_id)
+    if managed:
+        drive_of = [change_scope.notification_drive_id(row, n) for n in verified]
+        unmanaged = [(n, d) for n, d in zip(verified, drive_of) if d is not None and d not in managed]
+        if unmanaged:
+            await _record_unmanaged_drives(connection_id, unmanaged)
+        verified = [n for n, d in zip(verified, drive_of) if d is None or d in managed]
+        if not verified:
+            return
 
     assessments = await _assess_notifications(row, verified)
     decision = change_scope.combine(assessments)
@@ -431,18 +437,19 @@ async def _handle_verified_notifications(connection_id: str, verified: List[Dict
     )
 
 
-async def _record_unmanaged_drives(row: Dict[str, Any], connection_id: str, verified: List[Dict[str, Any]]) -> None:
-    drive_ids = list(dict.fromkeys(d for d in (change_scope.notification_drive_id(row, n) for n in verified) if d))
+async def _record_unmanaged_drives(connection_id: str, unmanaged: List[tuple[Dict[str, Any], str]]) -> None:
+    notifications = [n for n, _drive in unmanaged]
+    drive_ids = list(dict.fromkeys(drive for _n, drive in unmanaged))
     await run_in_threadpool(
         log_safe,
         user_id=None,
         action="webhook.sharepoint_received",
         resource=f"source_connection:{connection_id}",
         params={
-            "notification_count": len(verified),
-            "subscription_ids": _bounded_strings(verified, "subscriptionId"),
-            "resources": _bounded_strings(verified, "resource"),
-            "change_types": _bounded_strings(verified, "changeType"),
+            "notification_count": len(notifications),
+            "subscription_ids": _bounded_strings(notifications, "subscriptionId"),
+            "resources": _bounded_strings(notifications, "resource"),
+            "change_types": _bounded_strings(notifications, "changeType"),
             "decision": "unmanaged_drive",
             "drive_ids": [d[:_AUDIT_FIELD_MAX_CHARS] for d in drive_ids[:_AUDIT_LIST_MAX_ITEMS]],
         },

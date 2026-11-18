@@ -158,7 +158,7 @@ def test_a_burst_of_notifications_queues_one_site_group_refresh_until_it_runs(wo
     assert [j["idempotency_key"] for j in queued_now] == [f"{site_key}:again"]
 
 
-def test_notification_for_a_legacy_drive_takes_the_old_path(world, monkeypatch):
+def test_notification_for_an_unwalked_drive_bumps_no_generation(world, monkeypatch):
     handled = []
 
     async def record(connection_id, verified):
