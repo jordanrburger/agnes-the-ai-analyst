@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { DirectorySource } from './api'
-import { directorySourceRows } from './sources'
+import { directorySourceRows, sourceGroups } from './sources'
+import type { DirectorySyncStatus } from './syncModel'
 
 const source = (patch: Partial<DirectorySource>): DirectorySource => ({
   source: 'hr',
@@ -11,12 +12,53 @@ const source = (patch: Partial<DirectorySource>): DirectorySource => ({
   matched_count: 4,
   unmatched_count: 0,
   kind: 'import',
+  main: false,
   version: 1,
   stale: false,
   ...patch,
 })
 
+const syncStatus = (configured: Record<string, boolean>): DirectorySyncStatus =>
+  ({
+    providers: Object.entries(configured).map(([provider, on]) => ({
+      provider,
+      source: `sync:${provider}`,
+      label: provider,
+      configured: on,
+      counts: { people: 1 },
+    })),
+  }) as unknown as DirectorySyncStatus
+
 describe('directorySourceRows', () => {
+  it('pins the main source after admin edits, never moves it, and groups providers last by their rank', () => {
+    const rows = directorySourceRows(
+      [
+        source({ source: 'admin', kind: 'admin' }),
+        source({ source: 'hr', rank: 2, main: true }),
+        source({ source: 'lms', rank: 1 }),
+        source({ source: 'sync:okta', kind: 'sync', rank: 1 }),
+        source({ source: 'sync:entra', kind: 'sync', rank: 2 }),
+      ],
+      syncStatus({ entra: true, okta: true, google: false }),
+    )
+    expect(rows.map((r) => r.key)).toEqual([
+      'admin',
+      'hr',
+      'lms',
+      'sync:okta',
+      'sync:entra',
+      'sync:google',
+    ])
+    const hr = rows.find((r) => r.key === 'hr')
+    expect(hr).toMatchObject({ main: true })
+    expect(hr).not.toHaveProperty('movable')
+    expect(rows.find((r) => r.key === 'lms')?.movable).toMatchObject({ up: false })
+    expect(sourceGroups(rows).map((g) => [g.key, g.rows.map((r) => r.key)])).toEqual([
+      ['sources', ['admin', 'hr', 'lms']],
+      ['providers', ['sync:okta', 'sync:entra', 'sync:google']],
+    ])
+  })
+
   it('lets an import be removed and remembers a rename', () => {
     const rows = directorySourceRows(
       [

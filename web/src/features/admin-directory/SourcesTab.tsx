@@ -1,6 +1,8 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { IndexSection, StateView, type QueryLike } from '../../patterns'
+import { SectionCard } from '../../patterns/SectionCard'
 import { useUrlSearchTerm } from '../../patterns/listState'
 import { toast } from '../../patterns/toast'
 import { PEOPLE_KEY } from '../people/api'
@@ -8,7 +10,11 @@ import { ADMIN_DIRECTORY_KEY, directoryFailure } from './api'
 import { DirectorySettings } from './DirectorySettings'
 import { REMOVED_META, removedColumns, type RemovedRow } from './removedSources'
 import { moveSource } from './reviewApi'
-import { sourceColumns, sourcesMeta, type SourceRow } from './sources'
+import { HeldEmptyDialog } from './HeldEmptyDialog'
+import { MainSourceDialog } from './MainSourceDialog'
+import { MainSourcePicker } from './MainSourcePicker'
+import { mainSourceKey, readMainSource } from './mainSource'
+import { sourceColumns, sourceGroups, sourcesMeta, type SourceRow } from './sources'
 
 export function SourcesTab({
   api,
@@ -32,6 +38,14 @@ export function SourcesTab({
   const { term, setTerm } = useUrlSearchTerm()
   const removedSearch = useUrlSearchTerm('removed')
   const queryClient = useQueryClient()
+  const [switching, setSwitching] = useState<{ source: string | null } | null>(null)
+  const [holding, setHolding] = useState<SourceRow | null>(null)
+  const main = useQuery({
+    queryKey: mainSourceKey,
+    queryFn: readMainSource,
+    enabled: peopleOn,
+    retry: false,
+  })
   const move = useMutation({
     mutationFn: ({ row, position }: { row: SourceRow; position: number }) =>
       moveSource(row.key, position),
@@ -42,8 +56,18 @@ export function SourcesTab({
     },
     onError: (error) => toast.error(directoryFailure(error)),
   })
+  const current = main.data?.source ?? null
   return (
     <>
+      {peopleOn && main.data && (
+        <SectionCard id="main-source" title="Main source">
+          <MainSourcePicker
+            eligible={main.data.eligible}
+            current={current}
+            onPick={(source) => setSwitching({ source })}
+          />
+        </SectionCard>
+      )}
       <IndexSection
         anchorId="sources"
         title="Sources"
@@ -79,6 +103,7 @@ export function SourcesTab({
             (row, position) => move.mutate({ row, position }),
             move.isPending,
           ),
+          groups: sourceGroups,
           rowKey: (row) => row.key,
           selectedKey: opened,
           onRowActivate: (row: SourceRow) => {
@@ -89,6 +114,24 @@ export function SourcesTab({
             menu: (row: SourceRow) => [
               ...(row.scim ? [{ label: 'Open', onSelect: () => onOpen(row.key) }] : []),
               ...(row.history ? [{ label: 'History', onSelect: () => onHistory(row.key) }] : []),
+              ...(peopleOn && (row.kind === 'import' || row.kind === 'scim')
+                ? [
+                    row.main
+                      ? {
+                          label: 'Stop using as main source…',
+                          onSelect: () => setSwitching({ source: null }),
+                        }
+                      : {
+                          label: 'Make main source…',
+                          onSelect: () => setSwitching({ source: row.key }),
+                        },
+                  ]
+                : []),
+              ...(peopleOn &&
+              (row.kind === 'import' || row.kind === 'scim' || row.kind === 'sync') &&
+              !row.connect
+                ? [{ label: 'Fields held even when empty…', onSelect: () => setHolding(row) }]
+                : []),
               ...(row.removable
                 ? [{ label: 'Remove source', danger: true, onSelect: () => onRemove(row) }]
                 : []),
@@ -133,6 +176,21 @@ export function SourcesTab({
         />
       )}
       <DirectorySettings api={api} />
+      {switching && (
+        <MainSourceDialog
+          source={switching.source}
+          current={current}
+          onClose={() => setSwitching(null)}
+        />
+      )}
+      {holding && (
+        <HeldEmptyDialog
+          source={holding.key}
+          label={holding.name}
+          held={holding.heldEmpty ?? []}
+          onClose={() => setHolding(null)}
+        />
+      )}
     </>
   )
 }
