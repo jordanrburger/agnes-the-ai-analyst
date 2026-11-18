@@ -24,9 +24,7 @@ def _burn(rounds: int) -> int:
     return sum(i * i for i in range(rounds))
 
 
-def test_measured_requests_reach_the_report_by_route_template(env, monkeypatch):
-    from app import switches
-
+def test_measured_requests_reach_the_report_by_route_template(env):
     client, admin = env
     to_thread, run_sync = asyncio.to_thread, anyio.to_thread.run_sync
     raw_path = f"/api/no-such-route-{uuid.uuid4().hex}"
@@ -42,8 +40,8 @@ def test_measured_requests_reach_the_report_by_route_template(env, monkeypatch):
     assert (asyncio.to_thread, anyio.to_thread.run_sync) == (to_thread, run_sync)
     assert worker_load.flush()
 
-    real = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name: name == worker_load.SWITCH or real(name))
+    features = {"sections": {"features": {worker_load.SWITCH: True}}}
+    assert client.post("/api/admin/server-config", json=features, headers=admin).status_code == 200
     report = client.get(f"{ENDPOINT}?window=15m", headers=admin).json()
     routes = {(r["method"], r["route"]): r for r in report["routes"]}
     profile = routes[("GET", "/api/me/profile")]

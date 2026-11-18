@@ -21,13 +21,15 @@ RETENTION_DAYS = 7
 MAX_ROUTE_CELLS = 4000
 OVERFLOW_ROUTE = "__overflow__"
 POOL_WAIT_THRESHOLD_SECONDS = 0.001
+WRITE_TIMEOUT_MS = 5000
 
 
 class Request:
-    __slots__ = ("done", "loop_cpu", "started", "thread_cpu", "token")
+    __slots__ = ("done", "generation", "loop_cpu", "started", "thread_cpu", "token")
 
     def __init__(self) -> None:
         self.done = False
+        self.generation = _generation
         self.loop_cpu = 0.0
         self.thread_cpu = 0.0
         self.started = time.monotonic()
@@ -104,6 +106,8 @@ def finish(request: Request, method: str, route: str) -> None:
         except ValueError:
             _request.set(None)
     with _lock:
+        if request.generation != _generation:
+            return
         minute = _minute(time.time())
         cpu = request.loop_cpu + request.thread_cpu
         key = (minute, method, route)
@@ -153,6 +157,8 @@ class RouteSteps:
         return self.send(None)
 
     def send(self, value: Any) -> Any:
+        if not _active or self._request.generation != _generation:
+            return self._steps.send(value)
         started = time.thread_time()
         try:
             return self._steps.send(value)
@@ -160,6 +166,8 @@ class RouteSteps:
             self._request.loop_cpu += time.thread_time() - started
 
     def throw(self, *args: Any) -> Any:
+        if not _active or self._request.generation != _generation:
+            return self._steps.throw(*args)
         started = time.thread_time()
         try:
             return self._steps.throw(*args)
@@ -343,8 +351,11 @@ def flush() -> bool:
     if not routes and not workers:
         return True
     try:
+        from src.db_pg import bounded_statements
+
         route_rows, worker_rows = _rows(routes, workers)
-        repositories.worker_load_repo().add(route_rows, worker_rows)
+        with bounded_statements(WRITE_TIMEOUT_MS):
+            repositories.worker_load_repo().add(route_rows, worker_rows)
     except repositories.RequiresPostgresBackend:
         _unsupported = True
         reset()
@@ -362,7 +373,10 @@ def prune(now: datetime | None = None) -> int:
 
     try:
         cutoff = (now or datetime.now(UTC)).replace(second=0, microsecond=0) - timedelta(days=RETENTION_DAYS)
-        return repositories.worker_load_repo().prune_before(cutoff)
+        from src.db_pg import bounded_statements
+
+        with bounded_statements(WRITE_TIMEOUT_MS):
+            return repositories.worker_load_repo().prune_before(cutoff)
     except repositories.RequiresPostgresBackend:
         return 0
     except Exception:
@@ -471,7 +485,6 @@ async def _control(interval: float) -> None:
 
         if not any(not task.done() for task in running) and _has_pending() and drain_budget_s() > 0:
             await _drain([asyncio.ensure_future(_flush_now())])
-        reset()
         raise
 
 

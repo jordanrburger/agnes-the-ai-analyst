@@ -96,6 +96,9 @@ class WorkerLoadPgRepository:
                 by_replica = {
                     row["replica"]: dict(row) for row in conn.execute(_ROUTE_CPU_BY_REPLICA, window).mappings()
                 }
+        sampled = {worker["replica"] for worker in workers}
+        for replica in sorted(set(by_replica) - sampled):
+            workers.append({**dict.fromkeys(_WORKER_VALUES, 0), "replica": replica, "minutes": 0})
         for worker in workers:
             attributed = by_replica.get(worker["replica"], {})
             worker["requests"] = int(attributed.get("requests") or 0)
