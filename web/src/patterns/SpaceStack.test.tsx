@@ -5,10 +5,10 @@ import { SpaceStack } from './SpaceStack'
 const cover = (id: string) => ({ id, title: `Doc ${id}` })
 
 describe('SpaceStack', () => {
-  it('draws the first covers of a space and leaves the rest out', () => {
+  it('draws up to three unnamed sheets for the first covers of a space', () => {
     const { container } = render(<SpaceStack covers={['a', 'b', 'c', 'd'].map(cover)} />)
-    expect(container.textContent).toContain('Doc a')
-    expect(container.textContent).not.toContain('Doc d')
+    expect(container.querySelectorAll('.space-folder__paper')).toHaveLength(3)
+    expect(container.textContent).not.toContain('Doc')
   })
 
   it('draws no covers for a space with no artifacts', () => {

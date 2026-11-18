@@ -17,6 +17,10 @@ h3.contents-tree__group-label {
 
 .contents-tree__link {
   align-self: flex-start;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  font-family: inherit;
   padding-inline-start: 6px;
   font-size: var(--fs-13, 13px);
   color: var(--ds-text-secondary);

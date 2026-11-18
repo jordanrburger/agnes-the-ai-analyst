@@ -1,5 +1,5 @@
 import { ApiError } from '../../api/errors'
-import { formatExact } from '../../patterns/timeFormat'
+import { formatAbsolute, formatExact } from '../../patterns/timeFormat'
 
 const pad = (value: number, width = 2) => String(value).padStart(width, '0')
 
@@ -49,6 +49,28 @@ export function endText(instant: string): string {
 }
 
 export const endedText = (instant: string): string => `Ended on ${endText(instant)}`
+
+export const END_REMINDER_HOURS = 72
+
+export function hasEnded(instant: string | null | undefined, now = Date.now()): boolean {
+  if (!instant) return false
+  const at = Date.parse(instant)
+  return Number.isFinite(at) && at <= now
+}
+
+export function endsSoon(instant: string | null | undefined, now = Date.now()): boolean {
+  if (!instant) return false
+  const at = Date.parse(instant)
+  return Number.isFinite(at) && at > now && at - now <= END_REMINDER_HOURS * 3_600_000
+}
+
+export function lastDayText(instant: string): string {
+  return formatAbsolute(dayOfEnd(instant), { dateOnly: true })
+}
+
+export const untilText = (instant: string): string => `Until ${lastDayText(instant)}`
+
+export const accessEndedText = (instant: string): string => `Access ended ${lastDayText(instant)}`
 
 export function extendsEnd(
   held: string | null | undefined,

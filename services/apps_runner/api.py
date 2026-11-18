@@ -30,15 +30,18 @@ async def _lifespan(_app: FastAPI):
     Imported lazily: the gateway module is mounted at the bottom of this file
     and reaches back into it for the Docker seam."""
     from services.apps_runner import kai_sandbox_gateway as _gw
+    from services.apps_runner import render_api as _render
 
     task = asyncio.create_task(_gw.background_loop()) if _gw.enabled() else None
+    render_task = asyncio.create_task(_render.reconcile_loop())
     try:
         yield
     finally:
-        if task is not None:
-            task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
+        for running in (task, render_task):
+            if running is not None:
+                running.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await running
 
 
 app = FastAPI(title="agnes-apps-runner", docs_url=None, redoc_url=None, lifespan=_lifespan)
@@ -831,6 +834,10 @@ def job_rm(
 from services.apps_runner.sandbox_api import router as _sandbox_router
 
 app.include_router(_sandbox_router)
+
+from services.apps_runner.render_api import router as _render_router
+
+app.include_router(_render_router)
 
 # The E2B-wire-compatible gateway the kai-agent turn engine's `keboola` sandbox
 # backend talks to (`/e2b/*`): the engine's e2b SDK creates, connects to and

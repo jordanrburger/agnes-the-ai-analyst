@@ -117,6 +117,29 @@ describe('artifact review helper highlights', () => {
     expect(document.querySelector('mark[data-pub-tid="t1"]')!.parentElement!.id).toBe('p')
   })
 
+  it('keeps table rows and list items intact when a quote crosses them', () => {
+    const table =
+      '<table><tbody><tr><td>Jiri</td><td>Owns the CDC test environment.</td></tr>' +
+      '<tr><td>Roman</td><td>Worked on the key fixes.</td></tr></tbody></table>' +
+      '<ul><li>First point</li><li>Second point</li></ul>'
+    const anchors = [
+      { tid: 't1', exact: 'environment.Roman' },
+      { tid: 't2', exact: 'pointSecond' },
+    ]
+    const send = loadWithAnchors(table, anchors)
+    send(anchors)
+    send(anchors)
+    expect(document.querySelectorAll('tr')).toHaveLength(2)
+    expect(document.querySelectorAll('td')).toHaveLength(4)
+    expect(document.querySelectorAll('li')).toHaveLength(2)
+    expect(document.querySelectorAll('mark tr, mark td, mark li')).toHaveLength(0)
+    const highlighted = [...document.querySelectorAll('mark[data-pub-tid="t1"]')]
+    expect(highlighted.map((mark) => mark.textContent).join('')).toBe('environment.Roman')
+
+    send([])
+    expect(document.body.innerHTML).toBe(table)
+  })
+
   it('leaves author elements in place when highlights are cleared', () => {
     const authored = '<pub-run class="callout">Important</pub-run> note'
     const send = loadWithAnchors(`<div id="d" style="display:flex">${authored}</div>`, [

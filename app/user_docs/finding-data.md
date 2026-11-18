@@ -191,6 +191,15 @@ It takes one value per thing per period. A value stated in two documents counts 
 - **unparsed**: the value isn't a plain number, such as `$90,000`.
 - **no value**: there's no value for that attribute in that period.
 
+An exact answer can also follow one more relationship. For example, the median price of projects for clients in a revenue range, or how many clients in an industry use each tool:
+
+```bash
+agnes graph aggregate median --edge-type delivers --dst <offering-id> --of src --attribute price_usd --via for_client:src --filter "far.revenue_usd_estimate>=50000000"
+agnes graph aggregate count --edge-type in_industry --dst <industry-id> --of src --via uses_technology:src --group-by far
+```
+
+`--via` names the second relationship and the end of the first one it starts from, and `far.` in a filter or group-by reads the thing at the other end. A thing counts once if any of its second relationships passes. **No second hop** counts things with no second relationship you can read. When you group by the far end, one thing can sit in several groups, so the groups can add up to more than the number. `--row-attribute` shows a value on each row, such as a reason, without changing the number.
+
 If an admin has also turned on **Mark facts from drafts as provisional**, every fact keeps the status of the document it came from, such as draft or final. A value that only a draft, proposal or superseded document gives is **provisional**:
 
 - In search results and a thing's details, a value that also appears in a final document shows the final one. A value that only drafts give is marked `provisional`, and each piece of evidence you can read carries its document's status.
@@ -210,7 +219,7 @@ The map opens in **2D**, where nothing moves while you pick. Scroll to zoom in a
 
 ### Spreadsheets and CSV files as tables
 
-A spreadsheet or CSV file uploaded to a collection becomes a table you can query. The person who uploaded the file, anyone the collection is shared with, and anyone who gets a data package holding the table can query it under the name the catalog shows for it, in the chat, over MCP or with `agnes query`. Access policies apply to it like to any other table. Whole numbers in a CSV file that are too large for a 64-bit integer, such as long identifiers, keep their exact value: they are stored as an exact decimal, or as text beyond 38 digits, instead of being rounded. Upload it in the [Library](/library): **Add**, then **Upload files** (on the Files tab it is a button of its own). It starts private to you: share the collection, or ask an admin to add the table to a data package. On an instance that shares admin uploads automatically, an admin's upload starts shared with Everyone.
+A spreadsheet or CSV file uploaded to a collection becomes a table you can query. The person who uploaded the file, anyone the collection is shared with, and anyone who gets a data package holding the table can query it under the name the catalog shows for it, in the chat, over MCP or with `agnes query`. `agnes pull` downloads it only as part of a data package you pull; otherwise `agnes query` runs it on the server. Access policies apply to it like to any other table. Whole numbers in a CSV file that are too large for a 64-bit integer, such as long identifiers, keep their exact value: they are stored as an exact decimal, or as text beyond 38 digits, instead of being rounded. Upload it in the [Library](/library): **Add**, then **Upload files** (on the Files tab it is a button of its own). It starts private to you: share the collection, or ask an admin to add the table to a data package. On an instance that shares admin uploads automatically, an admin's upload starts shared with Everyone.
 
 The Library also takes macro-enabled workbooks (`.xlsm`) and Visio diagrams (`.vsdx`). An `.xlsm` becomes one table per sheet, like an `.xlsx`; its macros never run. A `.vsdx` is read as text, page by page: the text in each shape and the connections between shapes, so search and the agent can find and cite a diagram.
 
@@ -249,6 +258,7 @@ agnes schema <table>                        # columns and types
 agnes describe <table> -n 5                 # a few real rows
 agnes stack browse                          # packages and memory domains granted to you
 agnes stack add data_package <id>           # keep a local copy of an optional package (its slug works too)
+agnes stack list                            # what's in your stack, including collections you added
 agnes pull                                  # download or refresh your local copies
 ```
 

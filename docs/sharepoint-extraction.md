@@ -459,7 +459,11 @@ spot-check shows pseudonyms, not names.
   dropped. A webhook dispatch does not touch `config.extraction.last_run_at`, so
   it never pushes the scheduled sweep back. The `webhook.sharepoint_received`
   audit row records `subscription_ids`, `resources`, `change_types`, the
-  `decision` (`in_scope`, `out_of_scope` or `unknown`), its `reasons` and `cursor_held`.
+  `decision` (`in_scope`, `out_of_scope`, `unknown` or `unmanaged_drive`), its `reasons` and `cursor_held`;
+  an `unmanaged_drive` row carries `drive_ids` instead of `reasons` and `cursor_held`.
+  On a connection in document mode that already has a managed drive, a notification for a drive that has no first
+  load yet queues no crawl at all: it is recorded as `unmanaged_drive` with the drive ids, because a crawl of the
+  whole connection to load one library is what stalls the drives that are already in sync.
 
 ### Keeping a site current
 
@@ -567,6 +571,88 @@ target owns that the listing did not return. The run report counts them as
   earlier disappear at the next resync of each connection, once every
   connection that feeds the same Collection has crawled at least once (that
   crawl stores its Scopes' `rel_root`).
+
+### Registering sites by API
+
+A tenant that grants the app one site at a time (`Sites.Selected`) cannot let
+Agnes find the sites it was granted: Graph's site search and `getAllSites`
+need `Sites.Read.All`, and reading a site's grants needs
+`Sites.FullControl.All`. The client's own onboarding script tells Agnes
+instead, with a token that can only manage one connection's sites. Behind
+`features.sharepoint_site_registration`, off by default.
+
+**Setting it up (admin).**
+
+1. Create a service account (`agnes admin service-account create`).
+2. Name it as a Site registrar on the connection, with the groups each new
+   site's collection is granted:
+   `agnes admin sharepoint site registration <connection-id> --service-account <id> --group <group-id>`
+   (`PUT /api/admin/sharepoint/connections/{id}/site-registration`). The call
+   replaces both lists; the groups apply to sites registered from then on.
+3. Mint its token on **Admin → Users**: the service account's **Mint token**
+   dialog has the kind **SharePoint site registration** while the switch is
+   on, listing the connections that name the account. It calls
+   `POST /api/admin/sharepoint/connections/{id}/site-registration/tokens`
+   (`{"service_account_id": "...", "expires_in_days": 90}`), which needs an
+   interactive admin session like every route that mints a durable token, so
+   `agnes admin sharepoint site token` works only from a session, not a PAT.
+   The token carries only `write:sharepoint-sites:<connection-id>`, works on
+   that one connection's sites routes, and is refused everywhere
+   else.
+
+**What the token does.** All three routes also accept an admin.
+
+- `POST /api/sharepoint/connections/{id}/sites` with `{"site_url": "..."}`
+  resolves the site with Graph. A refusal (403 or 404) answers
+  `409 site_not_granted`, so the token can never reach a site the app is not
+  granted. A connection with no existing preset group answers
+  `409 no_preset_groups`: a site only admins could see is never created. A
+  new site becomes a site Scope (every library on the site) with its own
+  collection, named after the site and granted to the preset groups, and
+  answers `201`; a site
+  that is already a Scope on the connection answers `200` and changes
+  nothing. No crawl starts: the next scheduled run (`POST /extraction/run-due`)
+  crawls it.
+- `DELETE /api/sharepoint/connections/{id}/sites?site_url=...` (or
+  `?site_id=...`) removes a site registered through this API and purges it.
+  It makes no Graph call, so it works after the grant is gone.
+- `GET /api/sharepoint/connections/{id}/sites` lists the sites registered
+  through this API.
+
+**The purge.** Removing a site deletes its Scope, revokes every grant on its
+collection and soft-deletes it, then deletes each of its files through the
+same path a single-file delete uses: the text, chunks, blobs, derived tables,
+and the claims on it, followed by the fact-graph sweep of subjects left with
+no claims. It also drops the crawl's delta links and retry queues for the
+site's libraries, so the site crawls in full if it is registered again. A
+site whose collection another Scope also feeds is refused
+(`409 site_collection_shared`) rather than purged in part. A purged site that
+is registered again gets a fresh collection; only a collection that was never
+purged (a site unticked in the wizard) is re-adopted.
+
+Each site gets its own collection rather than sharing one: the crawler stores
+documents by their path inside a library, and a collection holds one document
+per path, so two sites' `Proposal.docx` at their library roots would replace
+each other in a shared collection.
+
+A crawl that is running when a site is removed can still write a few of the
+site's documents afterwards. Each purged collection is therefore listed in
+the connection's crawl state for seven days, and every crawl of the
+connection purges whatever reached it since.
+
+**Revoked grants.** When a crawl cannot reach a registered site, it looks the
+site up again by its URL with a fresh token. Only a 403 or 404 from that
+lookup purges the site, the same way as removing it. A timeout, a 5xx, a
+throttled call, a token failure or a lookup that succeeds keeps the site and
+its documents, and the next crawl tries again. If every registered site on
+the connection is refused in the same run (and there is more than one), the
+crawl purges none of them and records `sharepoint_site.revoked_purge_held`:
+that pattern points at the app's consent or credentials, not at single
+grants. The run report lists what it purged, held and kept under
+`site_purges`.
+
+Sites an admin confirmed in the wizard are not affected: a revoked grant on
+them is still only recorded in `scope_errors`.
 
 ### Folder Reindex (any reader, one folder)
 

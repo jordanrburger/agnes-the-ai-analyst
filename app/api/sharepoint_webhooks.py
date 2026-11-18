@@ -55,6 +55,7 @@ from starlette.background import BackgroundTask
 
 from app.auth.access import require_sharepoint_enabled
 from connectors.sharepoint import change_scope
+from connectors.sharepoint.access.gates import content_managed_drives
 from connectors.sharepoint.access.webhook_route import dispatch_generation, partition_by_management, route_directory
 from connectors.sharepoint.webhook_secret import webhook_secret
 from src.audit_helpers import log_safe
@@ -392,6 +393,16 @@ async def _handle_verified_notifications(connection_id: str, verified: List[Dict
     if not usable:
         return
 
+    managed = await run_in_threadpool(content_managed_drives, connection_id)
+    if managed:
+        drive_of = [change_scope.notification_drive_id(row, n) for n in verified]
+        unmanaged = [(n, d) for n, d in zip(verified, drive_of) if d is not None and d not in managed]
+        if unmanaged:
+            await _record_unmanaged_drives(connection_id, unmanaged)
+        verified = [n for n, d in zip(verified, drive_of) if d is None or d in managed]
+        if not verified:
+            return
+
     assessments = await _assess_notifications(row, verified)
     decision = change_scope.combine(assessments)
     params: Dict[str, Any] = {
@@ -423,6 +434,30 @@ async def _handle_verified_notifications(connection_id: str, verified: List[Dict
         connection_id,
         decision,
         params["job_id"],
+    )
+
+
+async def _record_unmanaged_drives(connection_id: str, unmanaged: List[tuple[Dict[str, Any], str]]) -> None:
+    notifications = [n for n, _drive in unmanaged]
+    drive_ids = list(dict.fromkeys(drive for _n, drive in unmanaged))
+    await run_in_threadpool(
+        log_safe,
+        user_id=None,
+        action="webhook.sharepoint_received",
+        resource=f"source_connection:{connection_id}",
+        params={
+            "notification_count": len(notifications),
+            "subscription_ids": _bounded_strings(notifications, "subscriptionId"),
+            "resources": _bounded_strings(notifications, "resource"),
+            "change_types": _bounded_strings(notifications, "changeType"),
+            "decision": "unmanaged_drive",
+            "drive_ids": [d[:_AUDIT_FIELD_MAX_CHARS] for d in drive_ids[:_AUDIT_LIST_MAX_ITEMS]],
+        },
+    )
+    logger.info(
+        "sharepoint webhook: connection %s notification for %d drive(s) without a first load, no crawl queued",
+        connection_id,
+        len(drive_ids),
     )
 
 

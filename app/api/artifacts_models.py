@@ -110,6 +110,7 @@ class ArtifactOut(ArtifactReaderUrls):
     everyone_ends_at: Stamp | None = None
     everyone_ended: bool | None = None
     presentation: str | None = None
+    open_as: str | None = None
     # Expiry-reminder settings (migration 0168, spec §1 Settings).
     # `expiry_reminder_days` NULL = the instance default, 0 = off, 1-365 an
     # explicit lead time; `effective_expiry_reminder_days`/
@@ -671,8 +672,15 @@ class ArtifactNotice(_Out):
     message: str
 
 
+_COMPOSED_DESCRIPTION = (
+    "Only when the version was published from parts: the hash of each part (design, behaviour, content, each "
+    "dataset) and of the compiled page."
+)
+
+
 class ArtifactCreated(ArtifactOut):
     notices: list[ArtifactNotice] = Field(default_factory=list)
+    composed: dict[str, Any] | None = Field(default=None, description=_COMPOSED_DESCRIPTION)
 
 
 class ArtifactVersionPublished(ArtifactVersion, ArtifactReaderUrls):
@@ -685,6 +693,7 @@ class ArtifactVersionPublished(ArtifactVersion, ArtifactReaderUrls):
     head_version: int | None = None
     head_pinned: bool = False
     notices: list[ArtifactNotice] = Field(default_factory=list)
+    composed: dict[str, Any] | None = Field(default=None, description=_COMPOSED_DESCRIPTION)
 
 
 class ArtifactVersionListed(ArtifactVersion):
@@ -825,6 +834,9 @@ class ArtifactPresenceRoster(_Out):
     visibility: Literal["unset", "visible", "hidden"]
     count: int = 0
     people: list[ArtifactPresencePerson] = []
+    head_version: int | None = Field(
+        default=None, description="The newest version the caller may read now, so the viewer can say one was published."
+    )
 
 
 class ArtifactLiveCursorsChoice(_Out):

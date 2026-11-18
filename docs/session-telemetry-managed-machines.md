@@ -57,6 +57,12 @@ each person run `agnes telemetry enable`.
   ```
 
   Assigning moves the identity's existing sessions to that account.
+  With the `telemetry_identity_hints` switch on, `identities` prints a
+  `hint` under an identity whose sessions sent a `user.email` or
+  `agnes.user` that matched no account, and
+  `agnes admin telemetry claims <identity-id>` shows what its batches from
+  the last 7 days sent. `agnes admin sessions list --identity <identity-id>`
+  lists its sessions. A hint never attributes a session.
 - Only `agnes.user` and `user.email` are read for attribution. The one other
   resource attribute read is `os.type`, kept on the session as `os_type`
   (`darwin`, `linux`, `windows`) so a rollout that misbehaves on one platform

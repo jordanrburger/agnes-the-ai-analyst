@@ -50,7 +50,10 @@
   var SELECTION_DEBOUNCE_MS = 350;
 
   var style = document.createElement("style");
-  style.textContent = ":root{--pub-hl:250,204,21;--pub-ink:18,20,42;--pub-paper:255,255,255;--pub-shade:0,0,0}" + (VIEWER ?
+  style.textContent = ":root{--pub-hl:250,204,21;--pub-ink:18,20,42;--pub-paper:255,255,255;--pub-shade:0,0,0;" +
+    "--pub-radius:999px}" +
+    "[data-pub-chip] button:focus-visible{outline:2px solid rgb(var(--pub-ink))!important;" +
+    "outline-offset:2px!important}" + (VIEWER ?
     "mark[" + ATTR + "]{background:rgba(var(--pub-hl),.28);color:inherit;" +
     "border-radius:2px;cursor:pointer;transition:background .2s}" +
     "mark[" + ATTR + "]:hover,mark[" + ATTR + "]:focus-visible{background:rgba(var(--pub-hl),.5);outline:none}" +
@@ -319,29 +322,46 @@
     }
   }
 
-  function wrap(range, tid) {
+  function newMark(tid, first) {
     var mark = document.createElement("mark");
     mark.setAttribute(ATTR, tid);
-    if (VIEWER) {
+    if (VIEWER && first) {
       mark.setAttribute("tabindex", "0");
       mark.setAttribute("role", "button");
       mark.setAttribute("aria-label", "Commented passage, open its comment");
     }
-    try {
-      range.surroundContents(mark);
-      keepInFlow(mark);
-      return true;
-    } catch (err) {
-      /* The quote crosses element boundaries; rebuild it instead. */
+    return mark;
+  }
+
+  function wrap(flat, start, end, tid) {
+    var pieces = [];
+    for (var i = 0; i < flat.parts.length; i++) {
+      var part = flat.parts[i];
+      if (part.end <= start || part.start >= end) { continue; }
+      pieces.push({
+        node: part.node,
+        from: Math.max(start, part.start) - part.start,
+        to: Math.min(end, part.end) - part.start
+      });
     }
-    try {
-      mark.appendChild(range.extractContents());
-      range.insertNode(mark);
-      keepInFlow(mark);
-      return true;
-    } catch (err2) {
-      return false;
+    var made = 0;
+    for (var j = 0; j < pieces.length; j++) {
+      var piece = pieces[j];
+      if (!String(piece.node.nodeValue || "").slice(piece.from, piece.to).replace(/\s+/g, "")) { continue; }
+      try {
+        var target = piece.node;
+        if (piece.from > 0) { target = target.splitText(piece.from); }
+        if (piece.to - piece.from < target.nodeValue.length) { target.splitText(piece.to - piece.from); }
+        var mark = newMark(tid, made === 0);
+        target.parentNode.insertBefore(mark, target);
+        mark.appendChild(target);
+        keepInFlow(mark);
+        made += 1;
+      } catch (err) {
+        continue;
+      }
     }
+    return made > 0;
   }
 
   /* Highlight every quote we can still find. A quote that no longer matches
@@ -357,9 +377,7 @@
       var flat = flatten();
       var span = locate(flat.text, spec);
       if (!span || span.end <= span.start) { continue; }
-      var range = rangeFor(flat, span.start, span.end);
-      if (!range) { continue; }
-      if (wrap(range, String(spec.tid))) { done.push(String(spec.tid)); }
+      if (wrap(flat, span.start, span.end, String(spec.tid))) { done.push(String(spec.tid)); }
     }
     if (activeTid) { markActive(activeTid); }
     post({ type: "pub-anchored", tids: done });
@@ -418,6 +436,7 @@
 
   var reported = false;
   var mayComment = false;
+  var mayLink = false;
   var chip = null;
 
   function hideChip() {
@@ -425,51 +444,92 @@
     chip = null;
   }
 
+  function chipButton(label, aria) {
+    var button = document.createElement("button");
+    button.type = "button";
+    button.textContent = label;
+    button.setAttribute("aria-label", aria);
+    button.style.cssText =
+      "all:initial;box-sizing:border-box;padding:6px 12px;border-radius:var(--pub-radius);" +
+      "background:rgb(var(--pub-ink));color:rgb(var(--pub-paper));" +
+      "font:600 13px/1.2 system-ui,-apple-system,'Segoe UI',sans-serif;cursor:pointer;" +
+      "box-shadow:0 4px 14px rgba(var(--pub-shade),.18);";
+    button.addEventListener("mousedown", function (event) { event.preventDefault(); });
+    return button;
+  }
+
+  function passageFragment() {
+    var api = window.AgnesPassage;
+    if (!api || typeof api.capture !== "function" || typeof api.withPassage !== "function") { return ""; }
+    var captured = api.capture(window.getSelection());
+    if (!captured) { return ""; }
+    var spec = api.selector(captured.text, captured.start, captured.end, api.LINK_EXACT);
+    return spec ? api.withPassage(window.location.hash, spec) || "" : "";
+  }
+
+  function presenting() {
+    return document.documentElement.classList.contains("agnes-presenting");
+  }
+
+  var lastQuote = null;
+
   function showChip(quote) {
     hideChip();
+    lastQuote = quote;
+    if (presenting()) { return; }
     var selection = window.getSelection();
     if (!selection || selection.rangeCount === 0) { return; }
     var rect = selection.getRangeAt(0).getBoundingClientRect();
     if (!rect || (!rect.width && !rect.height)) { return; }
-    var button = document.createElement("button");
-    button.type = "button";
-    button.textContent = "Comment";
-    button.setAttribute("data-pub-chip", "");
-    button.setAttribute("aria-label", "Comment on the selected text");
-    button.style.cssText =
-      "all:initial;position:absolute;z-index:2147483647;box-sizing:border-box;" +
-      "padding:6px 12px;border-radius:999px;background:rgb(var(--pub-ink));color:rgb(var(--pub-paper));" +
-      "font:600 13px/1.2 system-ui,-apple-system,'Segoe UI',sans-serif;cursor:pointer;" +
-      "box-shadow:0 4px 14px rgba(var(--pub-shade),.18);";
+    var fragment = mayLink ? passageFragment() : "";
+    if (!mayComment && !fragment) { return; }
+    var bar = document.createElement("span");
+    bar.setAttribute("data-pub-chip", "");
+    bar.setAttribute("data-agnes-chrome", "");
+    bar.style.cssText = "all:initial;position:absolute;z-index:2147483647;display:flex;gap:6px;";
+    if (mayComment) {
+      var comment = chipButton("Comment", "Comment on the selected text");
+      comment.addEventListener("click", function (event) {
+        event.preventDefault();
+        event.stopPropagation();
+        hideChip();
+        post(onPage({ type: "pub-comment", exact: quote.exact, prefix: quote.prefix, suffix: quote.suffix }));
+      });
+      bar.appendChild(comment);
+    }
+    if (fragment) {
+      var link = chipButton("Copy link", "Copy a link to the selected text");
+      link.addEventListener("click", function (event) {
+        event.preventDefault();
+        event.stopPropagation();
+        hideChip();
+        post(onPage({ type: "pub-passage-link", fragment: fragment }));
+      });
+      bar.appendChild(link);
+    }
+    var width = fragment && mayComment ? 200 : 110;
     var above = rect.top - 40;
     var top = (above > 4 ? above : rect.bottom + 8) + window.scrollY;
     var left = Math.max(8, Math.min(rect.right + window.scrollX - 40,
-      window.scrollX + document.documentElement.clientWidth - 110));
-    button.style.top = top + "px";
-    button.style.left = left + "px";
-    button.addEventListener("mousedown", function (event) { event.preventDefault(); });
-    button.addEventListener("click", function (event) {
-      event.preventDefault();
-      event.stopPropagation();
-      hideChip();
-      post(onPage({ type: "pub-comment", exact: quote.exact, prefix: quote.prefix, suffix: quote.suffix }));
-    });
-    document.documentElement.appendChild(button);
-    chip = button;
+      window.scrollX + document.documentElement.clientWidth - width));
+    bar.style.top = top + "px";
+    bar.style.left = left + "px";
+    document.documentElement.appendChild(bar);
+    chip = bar;
   }
 
   document.addEventListener("mouseup", function (event) {
-    if (event.target && event.target.hasAttribute && event.target.hasAttribute("data-pub-chip")) { return; }
+    if (event.target && event.target.closest && event.target.closest("[data-pub-chip]")) { return; }
     window.setTimeout(function () {
       var quote = readQuote();
       if (!quote) { return; }
       reported = true;
       post(quote);
-      if (VIEWER && mayComment) { showChip(quote); }
+      if (VIEWER && (mayComment || mayLink)) { showChip(quote); }
     }, 0);
   });
   document.addEventListener("keyup", function (event) {
-    if (!VIEWER || !mayComment || !event.shiftKey) { return; }
+    if (!VIEWER || !(mayComment || mayLink) || !event.shiftKey) { return; }
     var quote = readQuote();
     if (quote) { showChip(quote); }
   });
@@ -610,7 +670,11 @@
       preselectPassage(data);
     }
     if (data.type === "pub-reveal" && typeof data.tid === "string") { reveal(data.tid); }
-    if (data.type === "pub-config") { mayComment = data.comment === true; if (!mayComment) { hideChip(); } }
+    if (data.type === "pub-config" && event.source === window.parent && event.origin === ORIGIN) {
+      mayComment = data.comment === true;
+      mayLink = data.link === true;
+      if (!mayComment && !mayLink) { hideChip(); } else if (chip && lastQuote) { showChip(lastQuote); }
+    }
     if (data.type === "pub-active") { markActive(typeof data.tid === "string" ? data.tid : ""); }
   });
 

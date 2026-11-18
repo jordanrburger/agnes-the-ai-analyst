@@ -12,7 +12,7 @@ from collections.abc import Callable, Coroutine
 from concurrent.futures import Future
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal, NamedTuple
 
 import duckdb
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
@@ -47,7 +47,7 @@ from app.api.chat_models import (
 )
 from app.api.chat_uploads import attach_uploads_to_new_chat, uploads_for_new_chat
 from app.auth.access import require_chat_access
-from app.auth.critical_actions import is_person_credential
+from app.auth.critical_actions import is_agent_credential, is_person_credential
 from app.auth.dependencies import _get_db, refuse_driving_another_session
 from app.chat import agent_run_cancel, early_admission, inbound
 from app.chat.agent_conversations import (
@@ -87,6 +87,7 @@ from app.chat.frame_seq import stamp_frame
 from app.chat.history_list import answered, curate_history, default_agent_ids, read_heads
 from app.chat.manager import (
     APPROVAL_DECISIONS,
+    DELIVERY_FAILED_AFTER_PERSIST_MESSAGE,
     SENDER_LIMIT_REASONS,
     ChatManager,
     ChatShuttingDown,
@@ -178,7 +179,6 @@ router = APIRouter(prefix="/api/chat", tags=["chat"])
 # the exception text, per the security playbook's "no internals to the
 # client" rule; the traceback goes to the server log instead.
 _DELIVERY_FAILED_MESSAGE = "Your message could not be delivered. Please try again."
-_DELIVERY_FAILED_AFTER_PERSIST_MESSAGE = "Your message was saved, but the agent did not receive it. Send it again."
 
 
 def chat_is_available(app: Any) -> bool:
@@ -268,20 +268,39 @@ _TICKET_TTL_SEC = 60
 _TICKET_KEY_PREFIX = "ws-ticket:"
 
 
-def _issue_ticket(chat_id: str, user_email: str, *, by_person: bool = False) -> str:
+class SessionTicket(NamedTuple):
+    chat_id: str
+    user_email: str
+    by_person: bool
+    by_agent: bool
+
+
+def _issue_ticket(chat_id: str, user_email: str, *, by_person: bool = False, by_agent: bool = False) -> str:
     ticket = secrets.token_urlsafe(32)
-    payload = json.dumps({"chat_id": chat_id, "user_email": user_email, "by_person": by_person})
+    payload = json.dumps({"chat_id": chat_id, "user_email": user_email, "by_person": by_person, "by_agent": by_agent})
     coordination().kv_set(f"{_TICKET_KEY_PREFIX}{ticket}", payload, ttl_s=_TICKET_TTL_SEC)
     return ticket
 
 
-def _consume_session_ticket(ticket: str) -> tuple[str, str, bool] | None:
+def _issue_ticket_for(request: Request, chat_id: str, user: Any) -> str:
+    return _issue_ticket(
+        chat_id,
+        user["email"],
+        by_person=is_person_credential(request, user),
+        by_agent=is_agent_credential(request, user),
+    )
+
+
+def _consume_session_ticket(ticket: str) -> SessionTicket | None:
     raw = coordination().kv_delete(f"{_TICKET_KEY_PREFIX}{ticket}")
     if raw is None:
         return None
     try:
         rec = json.loads(raw)
-        return rec["chat_id"], rec["user_email"], rec.get("by_person") is True
+        by_person = rec.get("by_person") is True
+        return SessionTicket(
+            rec["chat_id"], rec["user_email"], by_person, rec.get("by_agent", not by_person) is not False
+        )
     except (ValueError, KeyError, TypeError):
         return None
 
@@ -663,7 +682,7 @@ async def create_session(
     if chosen is not None:
         await asyncio.to_thread(_get_repo(request).set_model, s.id, chosen)
     attached = attach_uploads_to_new_chat(user["email"], carried, s.id) if carried else []
-    ticket = _issue_ticket(s.id, user["email"], by_person=is_person_credential(request, user))
+    ticket = _issue_ticket_for(request, s.id, user)
     audit_params: dict[str, Any] = {"surface": body.surface}
     if chosen is not None:
         audit_params["model"] = chosen
@@ -893,6 +912,7 @@ class RunCard(BaseModel):
     status: str
     live: bool
     report_kind: str | None = None
+    end_reason: str | None = None
     headline: str | None = None
     summary: str | None = None
     body: str | None = None
@@ -1013,6 +1033,21 @@ def _run_task_links(run_ids: list[str]) -> dict[str, dict]:
         return {}
 
 
+def _with_task_waits(rows: list[dict]) -> list[dict]:
+    from src.agent_runs import TASK_STILL_WAITING, yielded_to_wait
+    from src.repositories import agent_tasks_repo
+
+    waited = [str(row["id"]) for row in rows if yielded_to_wait(row)]
+    if not waited:
+        return rows
+    try:
+        waiting = agent_tasks_repo().still_waiting_runs(waited)
+    except Exception:
+        logger.warning("run cards: could not read which waiting tasks still wait", exc_info=True)
+        return rows
+    return [{**row, TASK_STILL_WAITING: str(row["id"]) in waiting} if str(row["id"]) in waited else row for row in rows]
+
+
 def _agent_run_cards(
     agent: dict, rows: list[dict], user: dict, *, detail_limit: int = RUN_CARD_DETAIL_LIMIT
 ) -> list[dict]:
@@ -1054,7 +1089,7 @@ def _agent_run_cards(
     background_updates = update_receipts_for_runs([row["id"] for row in rows], agent["id"], user["email"])
     task_links = _run_task_links([row["id"] for row in rows])
     items: list[dict] = []
-    for row in rows:
+    for row in _with_task_waits(rows):
         ref = row.get("trigger_ref")
         if ref and ref not in names:
             schedule = schedules.get(ref)
@@ -3087,8 +3122,9 @@ async def list_skills(
     ``commands`` carries the slash commands the caller's stack plugins ship
     (``commands/*.md``). Their token, unlike a skill's, depends on how the
     plugin was delivered — ``/<plugin>:<command>`` where Agnes installed a real
-    plugin (docker), ``/<command>`` where it could only flatten the plugin
-    into project files (kai-agent). ``list_marketplace_commands`` documents the
+    plugin (docker, and the Copilot engine, where Agnes expands the command
+    itself), ``/<command>`` where it could only flatten the plugin into project
+    files (kai-agent). ``list_marketplace_commands`` documents the
     CLI handshake that table was verified against. Plugin AGENTS are delivered
     but deliberately not listed: they are dispatched by the Task tool, not by a
     slash command.
@@ -3196,8 +3232,8 @@ def _ticket_role(request: Request, chat_id: str, user: dict) -> Literal["owner",
     return "participant" if is_participant else "owner"
 
 
-def _issue_session_ticket(chat_id: str, user_email: str, user_id: str, by_person: bool) -> str:
-    ticket = _issue_ticket(chat_id, user_email, by_person=by_person)
+def _issue_session_ticket(chat_id: str, user_email: str, user_id: str, by_person: bool, by_agent: bool) -> str:
+    ticket = _issue_ticket(chat_id, user_email, by_person=by_person, by_agent=by_agent)
     log_safe(user_id=user_id, action="chat.session.ticket", resource=f"session:{chat_id}")
     return ticket
 
@@ -3251,7 +3287,12 @@ async def reissue_ticket(
             await revoked_mgr.evict_main_conversation_sinks(chat_id)
         raise HTTPException(404)
     ticket = await asyncio.to_thread(
-        _issue_session_ticket, chat_id, user["email"], user["id"], is_person_credential(request, user)
+        _issue_session_ticket,
+        chat_id,
+        user["email"],
+        user["id"],
+        is_person_credential(request, user),
+        is_agent_credential(request, user),
     )
     status, turns = await asyncio.to_thread(_ticket_turn_state, request, chat_id, turn_ids)
     ws_path = "join" if role == "participant" else "stream"
@@ -4433,7 +4474,7 @@ async def _answer_delivery_failed(
         # submit that never got that far goes back into the composer for a
         # retry (a retry of a persisted one would land a second row).
         "persisted": persisted,
-        "message": _DELIVERY_FAILED_AFTER_PERSIST_MESSAGE if persisted else _DELIVERY_FAILED_MESSAGE,
+        "message": DELIVERY_FAILED_AFTER_PERSIST_MESSAGE if persisted else _DELIVERY_FAILED_MESSAGE,
     }
     if client_msg_id:
         frame["client_msg_id"] = client_msg_id
@@ -5090,6 +5131,7 @@ def _approval_change(frame: dict) -> str:
 
 
 async def _steer_on_socket(ws: WebSocket, mgr: ChatManager, chat_id: str, email: str, frame: dict) -> None:
+    from app.chat.agent_use import AgentUnavailable
     from app.chat.frames import SteerFrame
     from app.chat.steering import SteeringRefused
 
@@ -5108,6 +5150,8 @@ async def _steer_on_socket(ws: WebSocket, mgr: ChatManager, chat_id: str, email:
         await mgr.steer(chat_id, update.turn_id, update.text, sender_email=email, client_msg_id=update.client_msg_id)
     except SteeringRefused as exc:
         await _send_answer_frame(ws, chat_id, {**result, "status": "rejected", "reason": exc.reason})
+    except AgentUnavailable as exc:
+        await _send_answer_frame(ws, chat_id, {**result, "status": "rejected", "reason": exc.code, "message": str(exc)})
     except Exception:
         logger.exception("steering delivery failed for chat %s", chat_id)
         await _send_answer_frame(ws, chat_id, {**result, "status": "unconfirmed", "reason": "delivery_unconfirmed"})
@@ -5378,7 +5422,7 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
     if consumed is None or consumed[0] != chat_id:
         await ws.close(code=4401, reason="invalid_or_expired_ticket")
         return
-    chat_id_v, user_email, by_person = consumed
+    chat_id_v, user_email, by_person, by_agent = consumed
 
     await ws.accept()
     mgr: ChatManager = ws.app.state.chat_manager
@@ -5488,6 +5532,7 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                                 dec,
                                 sender_email=user_email,
                                 by_person=by_person,
+                                by_agent=by_agent,
                                 change=_approval_change(frame),
                             )
                         except SessionNotFound:
@@ -5618,7 +5663,7 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
     if consumed is None or consumed[0] != session_id:
         await ws.close(code=4401, reason="invalid_or_expired_ticket")
         return
-    _session_id_v, participant_email, participant_is_person = consumed
+    _session_id_v, participant_email, participant_is_person, participant_is_agent = consumed
 
     mgr: ChatManager = ws.app.state.chat_manager
     repo = ws.app.state.chat_repo
@@ -5745,7 +5790,12 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
                     if isinstance(rid, str) and rid and dec in APPROVAL_DECISIONS:
                         try:
                             await mgr.deliver_approval_decision(
-                                session_id, rid, dec, sender_email=participant_email, by_person=participant_is_person
+                                session_id,
+                                rid,
+                                dec,
+                                sender_email=participant_email,
+                                by_person=participant_is_person,
+                                by_agent=participant_is_agent,
                             )
                         except SessionNotFound:
                             pass

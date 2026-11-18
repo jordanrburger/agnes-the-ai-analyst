@@ -51,6 +51,9 @@ router = APIRouter(prefix="/api/v2", tags=["v2"])
 _table_rows_cache = TTLCache(maxsize=1, ttl_seconds=300)
 _TABLE_ROWS_KEY = "all"
 
+_SERVER_SIDE_HINT = "server-side only — query via `agnes query` (auto-routes to the server)"
+_SERVER_SIDE_HINT_TOOLS = "server-side only — run it with the `query` tool (auto-routes to the server)"
+
 
 def _flavor_for(source_type: str, query_mode: str = "") -> str:
     """Which SQL dialect a caller should write for this row.
@@ -101,9 +104,10 @@ def _fetch_hint(
     server_only: bool = False,
     query_mode: str = "",
     surface: str = "cli",
+    distributed: bool = True,
 ) -> str:
     if surface == "mcp":
-        return _fetch_hint_tools(table_id, source_type, server_only, query_mode)
+        return _fetch_hint_tools(table_id, source_type, server_only, query_mode, distributed)
     if server_only:
         # Materialized/local on the server but NOT synced to the analyst laptop
         # (`agnes pull` skips server_only rows), so it has no local view — the
@@ -119,6 +123,8 @@ def _fetch_hint(
         # failing local query — the same misroute #898 fixed for internal
         # tables. Snapshot-create is BigQuery-only, hence the separate hint.
         return "remote — no local copy; query via `agnes query --remote`"
+    if not distributed:
+        return _SERVER_SIDE_HINT
     if source_type == "internal":
         # Internal tables live in the server state backend and are never
         # distributed to analyst laptops: `agnes pull` skips them and the
@@ -126,19 +132,21 @@ def _fetch_hint(
         # local view — "already local" would misroute a client straight
         # into a failing local query (#898). `agnes query` auto-routes
         # server-side.
-        return "server-side only — query via `agnes query` (auto-routes to the server)"
+        return _SERVER_SIDE_HINT
     return "already local — query directly via `agnes query`"
 
 
-def _fetch_hint_tools(table_id: str, source_type: str, server_only: bool, query_mode: str) -> str:
+def _fetch_hint_tools(
+    table_id: str, source_type: str, server_only: bool, query_mode: str, distributed: bool = True
+) -> str:
     if server_only:
         return "server-only — not synced locally; run it with the `query` tool (scope auto or server)"
     if source_type == "bigquery":
         return f"snapshot_create(table_id='{table_id}', select=[<cols>], where='<BQ predicate>', limit=<N>)"
     if query_mode == "remote":
         return "remote — no local copy; run it with the `query` tool (scope server)"
-    if source_type == "internal":
-        return "server-side only — run it with the `query` tool (auto-routes to the server)"
+    if source_type == "internal" or not distributed:
+        return _SERVER_SIDE_HINT_TOOLS
     return "already local — query directly with the `query` tool"
 
 
@@ -153,6 +161,24 @@ _SIZE_BUCKETS = (
     (1 * 2**30, "medium"),  # ≤1 GiB
     (10 * 2**30, "large"),  # ≤10 GiB
 )
+
+
+def _stack_package_table_ids(user: Any, conn: duckdb.DuckDBPyConnection) -> frozenset[str]:
+    from app.auth.session_principal import PRINCIPAL_TYPES
+    from app.resource_types import ResourceType
+    from app.services.stack_resolver import StackResolver
+    from src.repositories import data_packages_repo
+
+    subject = user if isinstance(user, PRINCIPAL_TYPES) else user["id"]
+    try:
+        entries = StackResolver(conn).stack(subject, ResourceType.DATA_PACKAGE)
+        pulled = {e.id for e in entries if e.materialized}
+        if not pulled:
+            return frozenset()
+        return frozenset(data_packages_repo().list_member_table_ids(pulled))
+    except Exception:
+        logger.exception("Failed to resolve stack data packages for v2 catalog")
+        return frozenset()
 
 
 def _bucket_size(byte_count: int) -> str:
@@ -444,6 +470,10 @@ def build_catalog(conn: duckdb.DuckDBPyConnection, user: dict, surface: str = "c
     allowed = None if _accessible_ids is None else set(_accessible_ids)
     retirement_fields = catalog_retirement_fields()
 
+    stack_package_tables = (
+        _stack_package_table_ids(user, conn) if any(r.get("source_type") == "collection" for r in rows) else frozenset()
+    )
+
     parquet_index = LocalParquetIndex()
     visible = []
     for r in rows:
@@ -475,30 +505,31 @@ def build_catalog(conn: duckdb.DuckDBPyConnection, user: dict, surface: str = "c
         fresh = keboola_freshness_fields(
             r, sync_state_row_for_registry_row(r, state_by_key), kb_sidecar, kb_downloaded_at
         )
+        source_type = r.get("source_type") or ""
+        distributed = source_type != "collection" or r["id"] in stack_package_tables
         visible.append(
             {
                 "id": r["id"],
                 "name": r.get("name") or r["id"],
                 "display_name": display_name_for_registry_row(r),
                 "description": r.get("description") or "",
-                "source_type": r.get("source_type") or "",
+                "source_type": source_type,
                 "query_mode": r.get("query_mode") or "local",
                 # Distribution flag, decoupled from query_mode (#607): a
                 # server_only row is materialized/local on the server but excluded
                 # from `agnes pull`, so it must be queried via --remote. Surfaced
                 # as structured metadata so tooling doesn't have to parse the
                 # free-text description.
-                "server_only": bool(r.get("server_only")),
-                "sql_flavor": _flavor_for(r.get("source_type") or "", r.get("query_mode") or ""),
-                "where_examples": (
-                    [] if policy_restricted else _examples_for(r.get("source_type") or "", hint.get("known_columns"))
-                ),
+                "server_only": bool(r.get("server_only")) or not distributed,
+                "sql_flavor": _flavor_for(source_type, r.get("query_mode") or ""),
+                "where_examples": ([] if policy_restricted else _examples_for(source_type, hint.get("known_columns"))),
                 "fetch_via": _fetch_hint(
                     r["id"],
-                    r.get("source_type") or "",
+                    source_type,
                     bool(r.get("server_only")),
                     r.get("query_mode") or "",
                     surface,
+                    distributed,
                 ),
                 "rough_size_hint": hint.get("rough_size_hint"),
                 "rows": hint.get("rows"),

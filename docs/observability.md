@@ -1043,6 +1043,89 @@ intents; pruning physical call records leaves their intents available to identif
 incomplete accounting. Exports preserve known transcript usage and mark missing
 cost evidence as partial or unavailable instead of replacing it with zero.
 
+### Vertex billing labels
+
+The ledger prices calls from token counts; Google's own bill is the other half.
+With the `vertex_request_labels` switch on, every Claude call an instance
+sends to Vertex AI carries the `X-Vertex-AI-Labels` header (base64 of a JSON
+object, the only form Vertex accepts for Anthropic models on `rawPredict` and
+`streamRawPredict`; a `labels` field in the body is rejected), and every
+Gemini call through `genai.Client(vertexai=True)` carries the same labels in
+the request body, resolved per request inside the call's workload context. Vertex copies them into the `labels` column of the Cloud
+Billing export, so one Vertex project shared by several instances can still be
+split per instance:
+
+| Label | Value |
+|---|---|
+| `agnes_instance` | `ai.vertex.request_labels.agnes_instance` when set (set to an empty value it removes the label), else a valid `instance.slug`, else `product_events.instance_slug`, else the host of `server.public_url` (`get_public_url()`) unless it is a loopback host; left out when none of them gives a name |
+| `agnes_workload` | the workload of the bound `LlmCallContext` (`chat`, `extraction`, `ocr`, ...); left out when none is bound |
+| `agnes_hostname` | the host of `server.public_url` unless it is a loopback host; left out otherwise |
+| `gcp_project_id` | the project id from the GCE metadata server (`project/project-id`); left out off Google Cloud |
+| `gcp_project_number` | the numeric project id from the GCE metadata server (`project/numeric-project-id`); left out off Google Cloud |
+| anything in `ai.vertex.request_labels` | the static value set there; `agnes_workload`, `agnes_hostname`, `gcp_project_id` and `gcp_project_number` cannot be set there |
+
+The five labels above the last row come first and are never cut by the
+32-label limit; the static labels fill what is left, in key order. The
+metadata server is asked once per process, in the background at startup when
+the switch is on or on the first labelled call otherwise, with a one-second
+timeout and no proxy. An answer without the `Metadata-Flavor: Google` header,
+longer than 256 bytes, or not shaped like a project id or a project number is
+treated as no answer. The result is kept for the life of the process,
+including "no metadata server": an on-prem or local instance sends no `gcp_*`
+labels and logs no warning about it, and every other label is unchanged. Calls
+made before that first answer arrives carry no `gcp_*` labels.
+
+`src/llm_vertex_labels.py` builds the labels and holds every key and value to
+Vertex's rules (lowercase ASCII letters, digits, `_` and `-`, at most 63
+characters, a key starting with a letter, at most 32 labels): a character
+outside them becomes `-` (`_` in a key), and a label left with no valid key or
+value is dropped, because Vertex answers an invalid header with a 400 that
+would fail the call. The switch and the map are read on every call, so turning
+labels on or changing a value in Instance settings or through the
+server-config API (the writable overlay) needs no restart; an edit to the
+static `instance.yaml` base takes effect on the next reload or restart. The broker drops a header of
+that name sent by a sandbox whether or not the switch is on, so a label always
+comes from the instance.
+
+Before several instances share one Vertex project, give each an explicit
+`instance.slug` (or `ai.vertex.request_labels.agnes_instance`):
+the host fallback is sanitised, so two hosts that differ only in `.` versus
+`-` would share one label.
+
+The same labels also go out as one
+`x-goog-agent-platform-observability-label-<key>: <value>` header each, on
+the same Claude calls (broker and server-side clients), under the same switch
+and the same sanitising. Billing labels never reach the inference request
+metadata log and observability headers never reach billing; with that log
+turned on for the Vertex project (`inferenceEventLoggingConfig`), each
+Claude request's token usage appears per `agnes_instance` and
+`agnes_workload` in Cloud Logging (`aiplatform.googleapis.com/inference_request`,
+under `jsonPayload.httpHeaders`) within about a minute, a near-real-time
+cross-check of the billing export, which lags up to a day. The log keeps at
+most 32 headers per request in alphabetical order, which these few labels do
+not approach. The broker drops any inbound header with that prefix too.
+
+Google allows each label key at most 1,000 distinct values over the billing
+account's lifetime, which is why no label carries a user, session, agent or
+turn id; those stay in `llm_calls`. Provisioned Throughput and batch
+predictions ignore labels.
+
+Calls that stay unlabelled: Gemini token counting (`count_tokens`, which
+Google does not bill and whose config pydantic-ai builds without labels), the
+OpenAI-compatible Vertex endpoint
+(`.../endpoints/openapi`, used for non-Claude chat models on a named Vertex
+provider through `app/api/broker_openai.py`), for which Google documents no
+label support, and anything not on Vertex.
+
+`tests/test_llm_vertex_labels.py` is a tripwire for ordinary new call sites: it
+fails when a file outside the shared factory (`connectors/llm/vertex_provider.py`)
+and the Gemini runtime (`connectors/llm/runtime.py`) constructs
+`AnthropicVertex(` / `AsyncAnthropicVertex(` or a `google.genai` `Client`
+(`genai.Client(`, `genai.client.Client(`, a direct `Client` import), passes
+`vertexai=True` or `enterprise=True`, or holds a Vertex API URL. A new Claude client is built with
+`create_vertex_client` or `create_async_vertex_client`, whose HTTP client sets
+the label headers on every request. Aliases and other indirection are left to review.
+
 ## Web journey metrics — client-measured, no content, no user id
 
 Phase 1 of #2951: the browser measures four web-chat journeys and posts
@@ -1351,7 +1434,11 @@ sample identically — see the table below.
 | `agnes_coordination_up` | Gauge | — | **Per-replica.** 1 if that replica's `coordination().ping()` succeeded at scrape time, else 0. | Don't sum — a fleet-wide health view wants `min()` (any replica down flags the fleet) or per-`replica` alerting, not a total. |
 | `agnes_coordination_backend_info` | Info | `backend` (`memory`\|`redis`) | Per-replica (identical across a healthy fleet) | Informational only — join against other series by label, don't aggregate. |
 | `agnes_readiness` | Gauge | — | **Per-replica.** Same value that replica's own `/readyz` reports. | `min()` for fleet-wide readiness (any not-ready replica should surface), or alert per-`replica`. |
-| `agnes_metrics_collector_errors_total` | Counter | `collector` | Per-replica | `sum() by (collector)` — additive; nonzero means a scrape-time collector (`jobs_queued`, `coordination`, `coordination_backend`, `readiness`) swallowed an exception instead of reporting — investigate, don't ignore. |
+| `agnes_sharepoint_content_stale_seconds` | Gauge | `connection_id` only, no `role`/`replica`; bounded to the 20 connections with the highest value, the rest as `other` carrying their maximum, so a stuck connection always keeps its own label (same bound on every `agnes_sharepoint_*` series) | **Global.** Sampled at scrape time from `sp_drives` (`_SharePointSyncCollector` in `app/observability/metrics.py`): seconds since the least recently synced managed drive of the connection committed a content round (`content_synced_at`; a drive with no round yet is left out and counted by `agnes_sharepoint_content_unsynced`). Present only while `sharepoint.enabled` is on and the read model is `document`. The 5-minute `sp-freshness-dispatch` polls every managed drive, so a healthy drive stays under about 10 minutes even when nothing changes; hours mean the content delta is not finishing. Shipped to Datadog as `agnes.sharepoint.content_stale_seconds`. | `max() by (connection_id)` |
+| `agnes_sharepoint_content_unsynced` | Gauge | `connection_id` only | **Global.** 1 when a content-managed drive of the connection has not committed its first content round yet, else 0. Normal for minutes after a drive becomes managed; held for hours, the first round is stuck (a drive that is blocked from the start has no `content_synced_at` to age). Shipped as `agnes.sharepoint.content_unsynced`. | `max() by (connection_id)` |
+| `agnes_sharepoint_acl_stale_seconds` | Gauge | `connection_id` only | **Global.** Same, for the permission stream (`acl_read_at`, else `delta_synced_at`, which only a successful walk or a permission round moves): how long revoked access may not be applied. Present while `sharepoint.enabled` is on. Shipped as `agnes.sharepoint.acl_stale_seconds`. | `max() by (connection_id)` |
+| `agnes_sharepoint_crawl_stalled` | Gauge | `connection_id` only | **Global.** 1 when a running crawl of the connection, or one of its shards, is `stalled` by the same rule the admin UI uses (no checkpoint for `extraction.stall_after_s`, default 900 s), else 0. Absent while no crawl runs. A crawl that keeps its job lease but makes no progress shows here, because only progress writes `checkpoint_at`. Shipped as `agnes.sharepoint.crawl_stalled`. | `max() by (connection_id)` |
+| `agnes_metrics_collector_errors_total` | Counter | `collector` | Per-replica | `sum() by (collector)` — additive; nonzero means a scrape-time collector (`jobs_queued`, `coordination`, `coordination_backend`, `readiness`, `sharepoint_sync`) swallowed an exception instead of reporting — investigate, don't ignore. |
 | `agnes_chat_first_token_seconds` | Histogram | `engine` (`kai`\|`runner`), `surface` (`web`, `slack_dm`, `slack_thread`, `teams_dm`, `api`, else `other`), `turn` (`first`\|`subsequent`) | Per-replica, observed by the process that owns the chat session. Carries `role` but no `replica` label, like the other histograms, to keep the series count bounded. | `sum() by (...)` — additive. Seconds from the turn being opened (`ChatManager._open_turn`) to the first `token` frame of the answer, once per turn, measured at the frame's arrival from the engine, before it is broadcast. `turn="first"` is the first turn opened on a live session (the sandbox is already spawned by then, so its creation is not included; on the kai-agent engine the engine's own cold start is); a turn queued behind another starts its clock when it starts executing, not when it was sent. Buckets 0.5 s to 120 s, 1–5 s apart up to 30 s. Every turn that produces a token also logs its value once, at that token, rounded to the millisecond, as a JSON line with `event: chat_turn_start_latency` carrying `first_token_seconds`, `model_start_seconds` (null when the engine emits no thinking frame), `engine`, `surface`, `turn`, `session_id` and `turn_id`. |
 | `agnes_chat_model_start_seconds` | Histogram | same as above | Per-replica; `role` only, no `replica` label. | `sum() by (...)` — additive. Seconds from the turn being opened to the arrival of the first `activity` frame of kind `thinking`, once per turn. Only the kai-agent engine emits activity frames, so the series is absent for `engine="runner"`; the gap between this and `agnes_chat_first_token_seconds` is the model's own time to first token. |
 
@@ -1388,13 +1475,18 @@ Terraform change or VM recreate; without an agent the label is inert. The
 agent reaches the container over the compose `default` network
 (`%%host_agnes_default%%`, i.e. a compose project named `agnes`, as on every
 module VM under `/opt/agnes`), so no host port is needed behind Caddy. It keeps
-two groups of series, each its own check instance in the label:
+these series, in two check instances in the label:
 
 - the chat start-latency histograms, as `agnes.chat.first_token_seconds` and
   `agnes.chat.model_start_seconds` distributions plus their `.sum` and `.count`:
   `sum / count` is the exact mean, while percentiles are only as accurate as
   the bucket a value falls in, because the agent places each bucket's samples
   at about the bucket's lower bound;
+- the SharePoint sync gauges `agnes.sharepoint.content_stale_seconds`,
+  `agnes.sharepoint.content_unsynced`, `agnes.sharepoint.acl_stale_seconds` and `agnes.sharepoint.crawl_stalled`,
+  tagged `connection_id`, in the same check instance as the chat histograms:
+  a few series per SharePoint connection, at most 21 per gauge (the 20 highest
+  values and `other`), none on an instance without one;
 - the HTTP request series, as `agnes.http.request.duration.sum` and
   `agnes.http.request.duration.count` (tags `method`, `path_template`,
   `process_role`) and `agnes.http.requests.count` (the same plus `status`, 5xx

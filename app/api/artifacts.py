@@ -307,6 +307,15 @@ class ArtifactCreate(BaseModel):
             "Omitted, the cover is extracted from the document or generated."
         ),
     )
+    parts: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "Publish a composed version instead of html or markdown: {design: {system?: 'ds_<id>@<n>', bundle?: "
+            "{...}, css?}, behaviour?: script, content: tagged HTML, data?: {name: JSON}}. Agnes assigns block "
+            "ids, compiles one page and derives the Markdown reading representation. Needs the "
+            "artifact_content_and_design_separation switch."
+        ),
+    )
 
     def content(self) -> dict:
         return _content_of(self.html, self.markdown, self.markdown_source)
@@ -380,6 +389,15 @@ class VersionSubmit(BaseModel):
             "overwritten. On by default; send false to publish on purpose from an older base."
         ),
     )
+    parts: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "Publish a composed version instead of html or markdown: {design: {system?: 'ds_<id>@<n>', bundle?: "
+            "{...}, css?}, behaviour?: script, content: tagged HTML, data?: {name: JSON}}. Agnes assigns block "
+            "ids, compiles one page and derives the Markdown reading representation. Needs the "
+            "artifact_content_and_design_separation switch."
+        ),
+    )
 
     def content(self) -> dict:
         return _content_of(self.html, self.markdown, self.markdown_source)
@@ -423,6 +441,7 @@ class SettingsUpdate(BaseModel):
     # value must reach the service so it comes back as the cataloged
     # ``422 invalid_presentation``, not FastAPI's generic validation error.
     presentation: str | None = None
+    open_as: str | None = None
     # Only settable field where ``null`` and "omitted" differ (spec §2): an
     # explicit ``expires_at: null`` clears the status-bar expiry, an omitted
     # key leaves it untouched. Every other field already treats ``null`` as
@@ -1079,6 +1098,8 @@ def create_artifact(
     design_system = RefChange.from_request(body.model_fields_set, "design_system", body.design_system)
     content_system = body.content_system
     try:
+        if body.parts is not None:
+            return _create_composed(body, actor, user, cfg, data_settings, svc)
         if body.starter:
             from src.artifacts.report_starter import resolve_artifact_starter
 
@@ -1120,6 +1141,64 @@ def create_artifact(
         action="artifact.create",
         resource=pub["id"],
         params={"visibility": pub["visibility"], "source_type": pub.get("source_type"), **data_settings},
+    )
+    return {**pub, "notices": publish_notices(pub, pub)}
+
+
+def _refuse_mixed_parts(body: Any) -> None:
+    sent = [
+        name
+        for name in ("html", "markdown", "markdown_source", "design_system", "starter")
+        if name in body.model_fields_set
+    ]
+    if sent:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error": "invalid_content",
+                "message": f"send parts alone, without {', '.join(sent)}",
+                "hint": "a composed version names its design system in parts.design.system",
+            },
+        )
+
+
+def _create_composed(body: ArtifactCreate, actor: dict, user: Any, cfg: dict, data_settings: dict, svc: Any) -> dict:
+    from src.artifacts.composed_publish import ComposedArtifacts, require_enabled
+
+    require_enabled()
+    _refuse_mixed_parts(body)
+    pub = ComposedArtifacts(svc).create(
+        actor=actor,
+        raw_parts=body.parts,
+        title=body.title,
+        visibility=body.visibility or cfg["default_visibility"],
+        instance_audience=body.instance_audience or "shared",
+        comments_open=True if body.comments_open is None else body.comments_open,
+        comments_visible=True if body.comments_visible is None else body.comments_visible,
+        reader_menu=cfg["reader_menu_default"] if body.reader_menu is None else body.reader_menu,
+        reader_menu_hidden=body.reader_menu_hidden,
+        password=body.password,
+        content_system_ref=body.content_system,
+        writing_style_ref=body.writing_style,
+        queries=body.queries,
+        actions=body.actions,
+        summary=body.summary,
+        keywords=body.keywords,
+        properties=body.properties,
+        cover=body.cover,
+        data_settings=data_settings,
+    )
+    log_safe(
+        user_id=human_id(user),
+        action="artifact.create",
+        resource=pub["id"],
+        params={
+            "visibility": pub["visibility"],
+            "source_type": pub.get("source_type"),
+            "composed": True,
+            "datasets": len((pub.get("composed") or {}).get("data") or {}),
+            **data_settings,
+        },
     )
     return {**pub, "notices": publish_notices(pub, pub)}
 
@@ -1540,6 +1619,8 @@ def submit_version(body: VersionSubmit, ctx: Any = Depends(_require_read), svc: 
     anyone else with a hint to send a document comment instead."""
     user, pub, level = ctx
     try:
+        if body.parts is not None:
+            return _submit_composed(body, user, pub, level, svc)
         v = svc.submit_version(
             actor=_actor(user, level=level),
             artifact_id=pub["id"],
@@ -1564,6 +1645,43 @@ def submit_version(body: VersionSubmit, ctx: Any = Depends(_require_read), svc: 
         action="artifact.version.submit",
         resource=pub["id"],
         params={"number": v["number"], "state": v["state"]},
+    )
+    fresh = svc.repo.get(pub["id"]) or pub
+    return {
+        **v,
+        **svc.reader_urls(pub),
+        "head_version": fresh.get("head_version"),
+        "head_pinned": fresh.get("head_mode") == "pinned",
+        "notices": publish_notices(v, fresh),
+    }
+
+
+def _submit_composed(body: VersionSubmit, user: Any, pub: dict, level: str, svc: Any) -> dict:
+    from src.artifacts.composed_publish import ComposedArtifacts, require_enabled
+
+    require_enabled()
+    _refuse_mixed_parts(body)
+    v = ComposedArtifacts(svc).update(
+        actor=_actor(user, level=level),
+        artifact_id=pub["id"],
+        raw_parts=body.parts,
+        note=body.note,
+        base_version=body.base_version,
+        title=body.title,
+        content_system_ref=RefChange.from_request(body.model_fields_set, "content_system", body.content_system),
+        writing_style_ref=RefChange.from_request(body.model_fields_set, "writing_style", body.writing_style),
+        queries=body.queries,
+        actions=body.actions,
+        summary=body.summary,
+        keywords=body.keywords,
+        properties=body.properties,
+        require_head=body.require_head,
+    )
+    log_safe(
+        user_id=human_id(user),
+        action="artifact.version.submit",
+        resource=pub["id"],
+        params={"number": v["number"], "state": v["state"], "composed": True},
     )
     fresh = svc.repo.get(pub["id"]) or pub
     return {

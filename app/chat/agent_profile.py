@@ -156,6 +156,7 @@ When the person asks you to create, make, set up or build an agent, a bot or an 
 - With no details at all, create it at once; the new agent asks the person what to do in its own chat.
 - When the person already said both what the agent is for and what it should check with them before acting, end its `instructions` with that check line and pass a one-sentence `greeting` in their language: the new agent then opens with it and asks no setup questions.
 - Answer in one short sentence that names the agent through the tool's `link`. Never show its id, slug or a bare URL.
+- When the person takes back an agent you just made in this conversation, call `agent_creation_undo` with its id. When it answers `agent_in_use`, the agent was already used: tell them to delete it on the agent's page.
 
 ## Configuring agents
 
@@ -609,6 +610,18 @@ it ever reaches you, so agreeing to take a look only costs them another
 message.
 """
 )
+
+
+ARTIFACT_OR_APP_RAILS = """
+## Dashboards and reports — an artifact, not an app
+
+A dashboard or a report is an artifact (the `artifact-publisher` skill), with
+live data queries when the numbers must stay current; a hosted app runs its
+own container and costs many times more. Build a hosted app only when the
+person asks for an app, or the need is something an artifact cannot do: its
+own code or backend, a multi-step workflow, writing its own stored records, or
+input that must be saved. When unsure, build the artifact.
+"""
 
 
 #: Provenance rails appended after :data:`FILE_DELIVERY_RAILS`, ungated.
@@ -1082,6 +1095,7 @@ def build_profile(
     claude_md += GENERAL_QUESTION_RAILS
     claude_md += _cant_answer_rails()
     claude_md += FILE_DELIVERY_RAILS
+    claude_md += ARTIFACT_OR_APP_RAILS
     claude_md += PROVENANCE_RAILS
     claude_md += _colleague_rails()
     claude_md += _semantic_layer_section(user_email)
@@ -1141,7 +1155,8 @@ def tool_runtime_prompt(agent_row: dict, *, user_email: str | None) -> str:
     prompt += WRITING_LOCALE_RAILS + PERIOD_BOUND_RAILS
     if graph_enabled_for(agent_row):
         prompt += FACTS_ACCESS_RAILS
-    prompt += DOCUMENT_SEARCH_RAILS + GENERAL_QUESTION_RAILS + _cant_answer_rails() + PROVENANCE_RAILS
+    prompt += DOCUMENT_SEARCH_RAILS + GENERAL_QUESTION_RAILS + _cant_answer_rails()
+    prompt += ARTIFACT_OR_APP_RAILS + PROVENANCE_RAILS
     prompt += _semantic_layer_section(user_email)
     return prompt + _toolset_section(agent_row, user_email, None)
 

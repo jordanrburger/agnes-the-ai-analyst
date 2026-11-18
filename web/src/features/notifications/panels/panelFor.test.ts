@@ -46,6 +46,17 @@ describe('panelFor kinds', () => {
     expect(panelFor({ ...base, target_type: 'store_submissions' })).toBeNull()
   })
 
+  it('gives a question ask its panel by ask id', () => {
+    expect(
+      panelFor({
+        kind: 'memory_question_ask',
+        url: '/inbox',
+        target_type: 'memory_question_ask',
+        target_id: 'ask_1',
+      }),
+    ).toEqual({ name: 'question_ask', askId: 'ask_1' })
+  })
+
   it('gives an agent sharing change its panel', () => {
     expect(panelFor({ kind: 'agent_share_changed', url: '/x', target_id: 'a1' })).toEqual({
       name: 'sharing',

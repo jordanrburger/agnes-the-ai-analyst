@@ -20,6 +20,7 @@ import {
   writeMode,
 } from '../../features/user-memory/format'
 import { PromoteNoteDialog } from '../../features/user-memory/PromoteNoteDialog'
+import { QuestionOffersSetting } from '../../features/user-memory/QuestionOffersSetting'
 import {
   AddNoteForm,
   MemoryModeChoice,
@@ -206,6 +207,7 @@ function UserMemoriesRoute() {
           onModeChange={(mode) => setMode.mutate(mode)}
         />
       </SectionCard>
+      <QuestionOffersSetting client={client} />
       {pending.length > 0 && (
         <SectionCard id="waiting" title="Waiting for you" meta={String(pending.length)}>
           <IndexSection
