@@ -252,13 +252,16 @@ def test_scope_routes_are_resolved_once_and_again_after_the_scope_changes(env, p
                     "source_scope_id": "folder-a",
                     "drive_id": DRIVE,
                     "collection_id": "col_a",
-                    "min_modified": "2024-01-01",
+                    "excluded_subtrees": [{"kind": "folder", "item_id": "folder-x"}],
                 }
             ]
         },
     )
     content_delta.run_content_delta("conn1", DRIVE)
-    assert env.rel_path_lookups == ["folder-a", "folder-a"]
+    assert env.rel_path_lookups == ["folder-a", "folder-a", "folder-x"]
+    source_connections_repo().update("conn1", config={"scopes": []})
+    content_delta.run_content_delta("conn1", DRIVE)
+    assert content_delta._ROUTE_CACHE == {}
 
 
 def test_file_moved_out_of_every_scope_is_deleted(env, pg_env):  # noqa: F811

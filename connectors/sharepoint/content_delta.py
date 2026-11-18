@@ -288,9 +288,8 @@ def _scope_fingerprint(scope: dict[str, Any]) -> str:
 
 
 async def _resolve_scope(
-    connection_id: str, drive_id: str, scope: dict[str, Any], transport: LimitedGraphTransport
+    key: tuple[str, str, str], drive_id: str, scope: dict[str, Any], transport: LimitedGraphTransport
 ) -> tuple[list[DriveTarget], _ExclusionIndex]:
-    key = (connection_id, drive_id, _scope_fingerprint(scope))
     cached = _ROUTE_CACHE.get(key)
     if cached is not None and time.monotonic() - cached[0] < ROUTE_CACHE_TTL_S:
         return cached[1], cached[2]
@@ -318,8 +317,9 @@ async def _build_routes(
             continue
         if kind == "folder" and str(scope.get("drive_id") or "") != drive_id:
             continue
-        used.add((connection_id, drive_id, _scope_fingerprint(scope)))
-        targets, exclusions = await _resolve_scope(connection_id, drive_id, scope, transport)
+        key = (connection_id, drive_id, _scope_fingerprint(scope))
+        used.add(key)
+        targets, exclusions = await _resolve_scope(key, drive_id, scope, transport)
         if not targets:
             continue
         min_modified, _source = resolve_min_modified(connection, scope=scope)
@@ -343,8 +343,8 @@ async def _build_routes(
                     excluded_folder_ids=_excluded_folder_ids(scope),
                 )
             )
-    for key in [k for k in _ROUTE_CACHE if k[:2] == (connection_id, drive_id) and k not in used]:
-        del _ROUTE_CACHE[key]
+    for stale in [k for k in list(_ROUTE_CACHE) if k[:2] == (connection_id, drive_id) and k not in used]:
+        _ROUTE_CACHE.pop(stale, None)
     return routes
 
 
