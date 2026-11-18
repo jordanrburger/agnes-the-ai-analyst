@@ -382,14 +382,27 @@ def _lent_thing(connection_ref: str) -> str:
     return f"connection {connection_ref}"
 
 
-def _notify_owner(owner: str | None, actor: str, artifact_id: str, kind: str, detail: str, connection_ref: str) -> None:
+def _what_changed(connection_ref: str, granted: bool) -> str:
+    from src.workflows import sender_identity
+
+    if rights.norm_connection(connection_ref) == sender_identity.SENDER_CONNECTION:
+        return (
+            "agreed to let it send email in their name"
+            if granted
+            else "withdrew their agreement to send email in their name"
+        )
+    return f"{'lent' if granted else 'withdrew'} their {_lent_thing(connection_ref)}"
+
+
+def _notify_owner(
+    owner: str | None, actor: str, artifact_id: str, kind: str, detail: str, connection_ref: str = ""
+) -> None:
     from src.workflows.notify import workflow_title
     from src.workflows.readiness import person_name
 
     if not owner or owner == actor:
         return
     title = workflow_title(artifact_id)
-    verb = "withdrew" if kind == "consent_revoked" else "lent"
     after = (
         "The workflow is paused; it runs again once it is resumed and activated again."
         if kind == "consent_revoked"
@@ -399,7 +412,7 @@ def _notify_owner(owner: str | None, actor: str, artifact_id: str, kind: str, de
         owner,
         artifact_id,
         f"A consent on {title} changed" if title else "A consent on your workflow changed",
-        f"{person_name(actor)} {verb} their {_lent_thing(connection_ref)}. {after}",
+        f"{person_name(actor)} {_what_changed(connection_ref, kind != 'consent_revoked')}. {after}",
         f"workflow-consent:{artifact_id}:{detail}",
     )
 
