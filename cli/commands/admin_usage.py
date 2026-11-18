@@ -1468,6 +1468,8 @@ def _worker_load_lines(data: dict) -> list[str]:
         )
     if not data["workers"]:
         lines.append("  no server process reported in this period")
+    lines.append("")
+    lines.append("source: server")
     return lines
 
 
@@ -1480,6 +1482,7 @@ def worker_load(
     """Show which routes use the server's CPU and how loaded each process is.
 
     Per route: requests, wall time and CPU time. Per server process: event-loop lag, CPU not attributed to a route, and waits for a database connection.
+    Server-only: the server's own processes record these numbers and they are never pulled locally.
     """
     if window not in _WORKER_LOAD_WINDOWS:
         typer.echo(f"[err] --window must be one of {', '.join(_WORKER_LOAD_WINDOWS)}", err=True)
@@ -1491,7 +1494,7 @@ def worker_load(
         )
         raise typer.Exit(1)
     _handle_llm_error(resp, "worker load")
-    data = resp.json()
+    data = {**resp.json(), "origin": "server"}
     if as_json:
         typer.echo(json.dumps(data, indent=2, default=str))
         return

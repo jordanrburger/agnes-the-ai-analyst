@@ -239,8 +239,10 @@ def _combined_capacity(held: int, seen: int) -> int:
 
 
 def _record_pool(asked_at: float, in_use: int, capacity: int, timed_out: bool) -> None:
-    waited = time.monotonic() - max(asked_at, _active_since)
     with _lock:
+        if not _active:
+            return
+        waited = max(0.0, time.monotonic() - max(asked_at, _active_since))
         cell = _worker_cell(_minute(time.time()))
         if timed_out:
             cell.pool_timeouts += 1
@@ -411,13 +413,15 @@ def _wanted() -> bool:
 def _activate() -> None:
     global _active, _active_since
     _install()
-    _active_since = time.monotonic()
-    _active = True
+    with _lock:
+        _active_since = time.monotonic()
+        _active = True
 
 
 def _deactivate() -> None:
     global _active
-    _active = False
+    with _lock:
+        _active = False
     _uninstall()
 
 
