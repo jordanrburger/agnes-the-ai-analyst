@@ -1160,11 +1160,6 @@
       "count": 1,
       "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
     },
-    "routes/admin/telemetry.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
-    },
     "routes/admin/users_.$user_id.tsx": {
       "kind": "debt",
       "count": 1,
