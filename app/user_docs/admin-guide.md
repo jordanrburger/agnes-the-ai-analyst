@@ -850,12 +850,13 @@ extraction, the store's security review and the AI key check, so enable Haiku
 enabled memory runs on the session analysis model and the server log says so.
 
 On Vertex AI the chat command line does its background work, such as reading a
-web page it fetched, on `claude-sonnet-4-5@20250929` unless told otherwise, and
-a project that has not enabled that model answers 404 to it. **Chat → Advanced
-settings → Model for chat background work on Vertex AI** names a model your
-project has enabled, for example `claude-haiku-5-5`, and applies to the
-next chat session. Turn on **Latest Haiku for chat background work on Vertex AI**
-in the same place to use the latest Haiku whenever that model is blank. It is
+web page it fetched, on the latest Haiku unless told otherwise, so enable Haiku
+in the project. **Chat → Advanced settings → Model for chat background work on
+Vertex AI** names another model your project has enabled, and applies to the
+next chat session. **Latest Haiku for chat background work on Vertex AI** in the
+same place is on by default; turned off, a blank model falls back to the command
+line's own default, an older Sonnet that answers 404 in a project that has not
+enabled it. It is
 separate from the model the chat answers with. An agent
 pinned to another model also needs this model listed in
 `chat.agent_api_utility_models`, or the call is refused.

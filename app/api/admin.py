@@ -5772,7 +5772,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "vertex_background_default": {
             "kind": "bool",
-            "default": _flag_default("chat", "vertex_background_default", False),
+            "default": _flag_default("chat", "vertex_background_default", True),
             "hint": (
                 "Chat on Vertex AI only: when chat.vertex_background_model is blank, the chat CLI's "
                 "background work runs on the latest Haiku instead of its own default, "
@@ -5786,9 +5786,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": "",
             "hint": (
                 "Chat on Vertex AI only: the Vertex model id the chat CLI uses for its background work "
-                "(reading a web page it fetched and the like), for example claude-haiku-5-5. Blank keeps the "
-                "CLI's own default, which is claude-sonnet-4-5@20250929 and answers 404 in a project "
-                "that has not enabled it. The model must be enabled in the project; an agent with a "
+                "(reading a web page it fetched and the like), for example claude-haiku-5-5. Blank uses the "
+                "latest Haiku while chat.vertex_background_default is on; with it off, the CLI's own default, "
+                "an older Sonnet, answers 404 in a project that has not enabled it. The model must be enabled in the project; an agent with a "
                 "pinned model must also list it in chat.agent_api_utility_models. Read when a chat "
                 "session starts, so a save applies to the next session without a restart."
             ),
