@@ -57,7 +57,7 @@ function selectAndCapture(html: string, select: (range: Range) => void, rendered
 }
 
 describe('artifact review helper passage selection', () => {
-  it('reports a keyboard selection in the viewer as a finished one', () => {
+  it('reports a keyboard selection in the viewer as finished once Shift is released', () => {
     document.body.innerHTML = '<p id="a">EMEA grew</p>'
     const range = document.createRange()
     range.selectNodeContents(document.querySelector('#a')!)
@@ -85,9 +85,12 @@ describe('artifact review helper passage selection', () => {
         source: window.parent,
       }),
     )
+    const finished = () =>
+      sent.filter((m) => m.type === 'pub-select' && !m.pending).map((m) => m.exact)
     document.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowRight', shiftKey: true }))
-    const finished = sent.filter((m) => m.type === 'pub-select' && !m.pending)
-    expect(finished.map((m) => m.exact)).toEqual(['EMEA grew'])
+    expect(finished()).toEqual([])
+    document.dispatchEvent(new KeyboardEvent('keyup', { key: 'Shift' }))
+    expect(finished()).toEqual(['EMEA grew'])
   })
 
   it('quotes the source text when the selection boundary is an element', () => {
