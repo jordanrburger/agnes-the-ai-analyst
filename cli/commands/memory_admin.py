@@ -1005,6 +1005,43 @@ def _succeeded(body: dict, total: int, rate: float | None) -> str:
     return f"{round((rate or 0) * total)} of {total}"
 
 
+@memory_admin_app.command("improvements")
+def memory_improvements(
+    since: Optional[str] = typer.Option(None, "--since", help="Start, ISO date or time; default a week before --until"),
+    until: Optional[str] = typer.Option(None, "--until", help="End, exclusive, ISO date or time; default now"),
+    markdown: bool = typer.Option(False, "--markdown", help="Print the summary as Markdown for release notes"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Show the decisions made, items approved and questions closed in a period.
+
+    Show the company decisions, approved company-wide memory and semantic proposals, and the open questions
+    answered or decided in a period, a week by default. Needs deciding in place (memory_question_decide) on.
+    """
+    params = {key: value for key, value in (("since", since), ("until", until)) if value}
+    resp = api_get("/api/memory/improvements", params=params)
+    if resp.status_code != 200:
+        _fail(resp, "read what was improved")
+    body = resp.json()
+    if as_json:
+        _echo_json(body)
+        return
+    if markdown:
+        typer.echo(body["markdown"])
+        return
+    typer.echo(f"from {body['since']} to {body['until']}")
+    typer.echo(
+        f"decisions: {len(body['decisions'])}  items approved: {len(body['items'])}  "
+        f"questions closed: {len(body['questions']) + body['questions_not_listed']}"
+    )
+    for q in body["questions"]:
+        typer.echo(f"  question  people={q['people']}  {q['status']}  {_plain_excerpt(q['subject'])}")
+    for row in body["decisions"]:
+        typer.echo(f"  decision  {row['decision_id']}  {_plain_excerpt(row['title'])}")
+    for row in body["items"]:
+        typer.echo(f"  {row['target_kind']}  {_plain_excerpt(row['statement'] or row['subject'])}")
+    typer.echo("source: server")
+
+
 @memory_admin_app.command("impact")
 def memory_impact(
     days: int = typer.Option(14, "--days", min=1, max=90),

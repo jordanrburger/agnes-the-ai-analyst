@@ -536,6 +536,10 @@ def open_groups() -> list[OpenQuestion]:
     return [g for g in _all_groups() if g.status == QUESTION_OPEN]
 
 
+def closed_groups() -> list[OpenQuestion]:
+    return [g for g in _all_groups() if g.status in (QUESTION_ANSWERED, QUESTION_DECIDED)]
+
+
 def count_open_questions() -> int:
     return sum(1 for g in _all_groups() if g.status == QUESTION_OPEN and g.is_question)
 

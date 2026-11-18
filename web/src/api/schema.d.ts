@@ -16335,6 +16335,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/memory/improvements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_memory_improvements_api_memory_improvements_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/memory/items": {
         parameters: {
             query?: never;
@@ -36988,6 +37004,39 @@ export interface components {
             imported: string[];
             skipped: string[];
             upgraded?: string[];
+        };
+        ImprovedDecisionOut: {
+            confirmed_at: string | null;
+            decided_by_name: string | null;
+            decision_id: string;
+            domain_name: string | null;
+            statement: string;
+            title: string;
+        };
+        ImprovedItemOut: {
+            decided_at: string | null;
+            proposal_id: string;
+            statement: string | null;
+            subject: string;
+            target_kind: string;
+        };
+        ImprovedQuestionOut: {
+            closed_at: string;
+            conversations: number;
+            decision_title: string | null;
+            people: number;
+            question_id: string;
+            status: string;
+            subject: string;
+        };
+        ImprovementsOut: {
+            decisions: components["schemas"]["ImprovedDecisionOut"][];
+            items: components["schemas"]["ImprovedItemOut"][];
+            markdown: string;
+            questions: components["schemas"]["ImprovedQuestionOut"][];
+            questions_not_listed: number;
+            since: string;
+            until: string;
         };
         InboxStatus: {
             failed: {
@@ -105046,6 +105095,50 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ImpactOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_memory_improvements_api_memory_improvements_get: {
+        parameters: {
+            query?: {
+                since?: string | null;
+                until?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImprovementsOut"];
                 };
             };
             401: {

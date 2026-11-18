@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import secrets
 from collections.abc import Callable, Iterable, Sequence
-from datetime import date
+from datetime import date, datetime
 from typing import Any
 
 import sqlalchemy as sa
@@ -155,6 +155,21 @@ class CompanyDecisionsPgRepository:
             if then is not None:
                 then(conn, created)
             return created
+
+    def confirmed_between(self, *, since: datetime, until: datetime, limit: int) -> list[dict[str, Any]]:
+        t = self._t
+        stmt = (
+            sa.select(t)
+            .where(
+                t.c.status.in_([ACTIVE, SUPERSEDED]),
+                t.c.confirmed_at >= since,
+                t.c.confirmed_at < until,
+            )
+            .order_by(t.c.confirmed_at.desc(), t.c.id)
+            .limit(limit)
+        )
+        with self._engine.connect() as conn:
+            return [dict(r) for r in conn.execute(stmt).mappings()]
 
     def insert_pending_successor(self, row: dict[str, Any]) -> dict[str, Any]:
         with self._engine.begin() as conn:

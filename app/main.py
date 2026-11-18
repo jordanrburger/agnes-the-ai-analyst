@@ -1054,6 +1054,7 @@ from app.api.memory_domain_suggestions import (
 )
 from app.api.memory_domains import router as memory_domains_router
 from app.api.memory_open_questions import curated_router as memory_curated_questions_router
+from app.api.memory_open_questions import improvements_router as memory_improvements_router
 from app.api.memory_open_questions import router as memory_open_questions_router
 from app.api.memory_question_offers import router as memory_question_offers_router
 from app.api.memory_question_asks import router as memory_question_asks_router
@@ -4078,6 +4079,7 @@ def create_app() -> FastAPI:
     app.include_router(users_router)
     app.include_router(memory_signals_router)
     app.include_router(memory_open_questions_router)
+    app.include_router(memory_improvements_router)
     app.include_router(memory_question_offers_router)
     app.include_router(memory_question_asks_router)
     app.include_router(memory_source_gaps_router)

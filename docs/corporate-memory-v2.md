@@ -1564,7 +1564,8 @@ audited as `memory.signals_browse`.
 Behind the rollout switch `memory_question_decide` (off by default, needs
 `corporate_memory_v2`; Postgres-only), an admin decides an open question from
 its panel and the people who asked are told. Code:
-`src/corporate_memory/question_decide.py`.
+`src/corporate_memory/question_decide.py` and
+`src/corporate_memory/improvements.py`.
 
 - **Who asked.** `askers(question, viewer_id)` names an asker only when every
   signal of theirs in the group reaches the viewer under
@@ -1604,13 +1605,20 @@ its panel and the people who asked are told. Code:
   `announce_request_decision` when a decision request with a question key is
   decided, leaving out the requester and voters that `request_notify.resolved`
   already told.
+- **Improvement Summary.** `improvements(since, until)` lists decisions confirmed
+  in the period (`company_decisions_pg.confirmed_between`), applied
+  `memory`/`semantic_model` proposals whose scope is `all` and not admin-only
+  (`improvement_proposals_pg.applied_between`), and groups answered or decided
+  in it; a group whose wording trips `question_screen.blocked_by` is counted in
+  `questions_not_listed`. `to_markdown` renders the release-notes text.
 
 Routes (admin only, person credential and transcript access, like the rest of
 open questions; `404 not_found` while off): `POST /api/memory/open-questions/{id}/draft`,
-`POST /api/memory/open-questions/{id}/resolution`;
+`POST /api/memory/open-questions/{id}/resolution`, `GET /api/memory/improvements`;
 `GET /api/memory/open-questions/{id}` adds `askers`. CLI: `agnes admin memory
-questions draft|decide`. Audit actions: `memory.open_question_draft`,
-`memory.open_question_resolved`.
+questions draft|decide`, `agnes admin memory improvements`. Audit actions:
+`memory.open_question_draft`, `memory.open_question_resolved`,
+`memory.improvements_read`.
 
 #### Offered in chat (`memory_question_offers`)
 
