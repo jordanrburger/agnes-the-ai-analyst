@@ -275,7 +275,8 @@ def test_an_id_prefix_spelled_with_other_separators_is_kept_with_its_edges():
     result = SimpleNamespace(
         nodes=[
             {"id": "product:eskmere-shell", "type": "product"},
-            {"id": "product-category:rain-shell", "type": "product_category"},
+            {"id": "product_category:rain-shell", "type": "product_category", "evidence": [{"quote": "a"}]},
+            {"id": "product-category:rain-shell", "type": "product_category", "evidence": [{"quote": "b"}]},
             {"id": "Product Category:fleece", "type": "product_category"},
         ],
         edges=[
@@ -291,6 +292,7 @@ def test_an_id_prefix_spelled_with_other_separators_is_kept_with_its_edges():
         "product_category:rain-shell",
         "product_category:fleece",
     ]
+    assert [q["quote"] for q in result.nodes[1]["evidence"]] == ["a", "b"]
     assert [e["dst"] for e in result.edges] == ["product_category:rain-shell", "product_category:fleece"]
 
 

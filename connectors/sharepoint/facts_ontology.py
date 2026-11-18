@@ -101,11 +101,34 @@ def canonicalise_id_prefixes(result: Any, node_types: Set[str]) -> int:
             continue
         node["id"] = f"{declared}:{rest}"
         renamed[node_id] = node["id"]
+    if not renamed:
+        return 0
     for edge in result.edges:
         for end in ("src", "dst"):
             if edge.get(end) in renamed:
                 edge[end] = renamed[edge[end]]
+    canonical = set(renamed.values())
+    result.nodes[:] = _merge_touching(result.nodes, canonical)
+    result.edges[:] = _merge_touching(result.edges, canonical)
     return len(renamed)
+
+
+def _merge_touching(facts: List[Dict[str, Any]], ids: Set[str]) -> List[Dict[str, Any]]:
+    from connectors.sharepoint.facts_quotes import fact_identity, merged_fact
+
+    merged: List[Dict[str, Any]] = []
+    position: Dict[str, int] = {}
+    for fact in facts:
+        if not ids & {fact.get("id"), fact.get("src"), fact.get("dst")}:
+            merged.append(fact)
+            continue
+        key = fact_identity(fact)
+        if key in position:
+            merged[position[key]] = merged_fact(merged[position[key]], fact)
+        else:
+            position[key] = len(merged)
+            merged.append(fact)
+    return merged
 
 
 def drop_off_ontology(result: Any, vocabulary: Tuple[Set[str], Set[str]]) -> int:
