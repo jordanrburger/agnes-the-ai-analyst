@@ -262,3 +262,56 @@ def test_the_preview_counts_only_people_listed_now_and_treats_an_expired_removal
     assert (repo.get("eve@x.com"), status("eve@x.com")) == (None, "active")
     off = repo.main_source_plan(None)
     assert ([p["email"] for p in off["returning"]["sample"]], off["departures"]["count"]) == (["eve@x.com"], 0)
+
+
+def test_a_provider_only_person_is_listed_added_by_an_admin_and_marked_as_left(repo):
+    _import(repo, "hr", [{"email": "ada@x.com"}])
+    _listed(repo, "sync:okta", ListedUser(external_id="o2", email="bob@x.com", title="Okta Bob"))
+    assert repo.only_in_provider(10) == ([], False)
+    _set_main(repo, "hr")
+    items, more = repo.only_in_provider(10)
+    assert [(i["email"], i["providers"]) for i in items] == [
+        ("bob@x.com", [{"source": "sync:okta", "account_status": "active"}])
+    ]
+    bob = _person(repo, "bob@x.com")
+    assert repo.include_person(bob, set_by="adm1") is True
+    assert repo.get("bob@x.com")["source"] == "admin" and repo.only_in_provider(10)[0] == []
+    assert repo.mark_left(_person(repo, "ada@x.com"), left=True, set_by="adm1") == "not_admin_held"
+    _listed(repo, "sync:okta", ListedUser(external_id="o2", email="bob@x.com", account_status="disabled"))
+    notices, _ = repo.provider_notices(10)
+    assert [(n["email"], n["held_by"], n["admin_held"]) for n in notices] == [("bob@x.com", "admin", True)]
+    assert repo.mark_left(bob, left=True, set_by="adm1") == "marked"
+    assert status("bob@x.com") == "departed" and repo.provider_notices(10)[0] == []
+    _import(repo, "hr", [{"email": "ada@x.com"}, {"email": "bob@x.com"}])
+    assert status("bob@x.com") == "active"
+
+
+def test_an_ignored_person_returns_only_when_a_provider_reports_a_change(repo):
+    _import(repo, "hr", [{"email": "ada@x.com"}])
+    _listed(repo, "sync:okta", ListedUser(external_id="o2", email="bob@x.com", title="Okta Bob"))
+    _set_main(repo, "hr")
+    bob = _person(repo, "bob@x.com")
+    assert repo.ignore_person(bob, set_by="adm1") is True
+    assert repo.only_in_provider(10)[0] == []
+    _listed(repo, "sync:okta", ListedUser(external_id="o2", email="bob@x.com", title="Okta Bob"))
+    assert repo.only_in_provider(10)[0] == []
+    _listed(repo, "sync:okta", ListedUser(external_id="o2", email="bob@x.com", title="Staff"))
+    assert [i["email"] for i in repo.only_in_provider(10)[0]] == ["bob@x.com"]
+    assert repo.ignore_person(_person(repo, "ada@x.com"), set_by="adm1") is False
+
+
+def test_a_plain_field_edit_does_not_keep_a_provider_only_person_listed_and_the_preview_counts_them_apart(repo):
+    _import(repo, "hr", [{"email": "ada@x.com"}])
+    _listed(
+        repo,
+        "sync:okta",
+        ListedUser(external_id="o2", email="bob@x.com"),
+        ListedUser(external_id="o3", email="cy@x.com"),
+    )
+    repo.set_admin_edits(_person(repo, "bob@x.com"), {"title": "Fixed"}, set_by="adm1")
+    plan = repo.main_source_plan("hr")
+    assert (plan["leaving"]["count"], plan["edited_leaving"]["count"]) == (1, 1)
+    assert plan["edited_leaving"]["sample"][0]["email"] == "bob@x.com"
+    repo.set_main_source("hr", plan_id=plan["plan_id"])
+    assert repo.get("bob@x.com") is None
+    assert sorted(i["email"] for i in repo.only_in_provider(10)[0]) == ["bob@x.com", "cy@x.com"]

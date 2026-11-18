@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import Callable, Iterable, Sequence
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 import sqlalchemy as sa
@@ -13,6 +13,10 @@ from src.directory.derive import (
     ADMIN_SOURCE,
     EDIT_FIELDS,
     HIDDEN_FIELD,
+    HOLDING_EDIT_SQL,
+    IGNORED_FIELD,
+    RELEASABLE_FIELDS,
+    HELD_FIELD,
     derive,
     edit_value_of,
     ensure_admin_source,
@@ -42,6 +46,7 @@ from src.directory.pairing import (
     provider_of,
     recompute_departure,
 )
+from src.directory import review as _review
 from src.directory.main_source import MainSourceError, apply_main_renames, plan_main_source
 from src.directory.unmatched import provider_for
 from src.directory.hr_pairing import (
@@ -148,7 +153,7 @@ def _write_import_counts(conn: sa.Connection, source: str) -> None:
 def _has_visible_edit(conn: sa.Connection, person_id: str) -> bool:
     return (
         conn.execute(
-            sa.text("SELECT 1 FROM directory_admin_edits WHERE person_id = :person AND field <> 'hidden' LIMIT 1"),
+            sa.text(f"SELECT 1 FROM directory_admin_edits WHERE person_id = :person AND {HOLDING_EDIT_SQL} LIMIT 1"),
             {"person": person_id},
         ).first()
         is not None
@@ -610,7 +615,7 @@ class DirectoryPgRepository:
                                   UNION ALL
                                   SELECT 'admin', lower(p.primary_email) FROM directory_people p
                                   WHERE EXISTS (SELECT 1 FROM directory_admin_edits e
-                                                WHERE e.person_id = p.id AND e.field <> 'hidden')
+                                                WHERE e.person_id = p.id AND e.{HOLDING_EDIT_SQL})
                                   UNION ALL
                                   SELECT a.source, a.email FROM user_org_attributes a WHERE a.source LIKE 'sync:%'
                                 ) held GROUP BY source"""
@@ -880,9 +885,14 @@ class DirectoryPgRepository:
             return run(own)
 
     def release_admin_edit(self, person_id: str, field: str) -> bool:
+        if field not in RELEASABLE_FIELDS:
+            raise ValueError(f"not a releasable directory field: {field}")
         with self._engine.begin() as conn:
             email = _person_email(conn, person_id)
-            _lock_emails(conn, [email])
+            if field in (HELD_FIELD, IGNORED_FIELD):
+                _lock_all(conn)
+            else:
+                _lock_emails(conn, [email])
             had = _has_visible_edit(conn, person_id)
             released = (
                 conn.execute(
@@ -892,9 +902,80 @@ class DirectoryPgRepository:
                 > 0
             )
             if released:
+                if field == HELD_FIELD:
+                    recompute_departure(conn, {person_id})
                 derive(conn, [person_id], locked=True)
                 _write_admin_header(conn, None, person_id, had=had)
         return released
+
+    def _write_review_edit(
+        self, conn: sa.Connection, person_id: str, field: str, value: dict[str, Any], *, set_by: str | None
+    ) -> None:
+        ensure_admin_source(conn, set_by)
+        had = _has_visible_edit(conn, person_id)
+        conn.execute(
+            sa.text(
+                """INSERT INTO directory_admin_edits (person_id, field, value, set_by, set_at)
+                   VALUES (:person, :field, CAST(:value AS jsonb), :set_by, now())
+                   ON CONFLICT (person_id, field) DO UPDATE SET
+                     value = EXCLUDED.value, set_by = EXCLUDED.set_by, set_at = EXCLUDED.set_at"""
+            ),
+            {"person": person_id, "field": field, "value": json.dumps(value), "set_by": set_by},
+        )
+        recompute_departure(conn, {person_id})
+        derive(conn, [person_id], locked=True)
+        _write_admin_header(conn, set_by, person_id, had=had)
+
+    def include_person(self, person_id: str, *, set_by: str | None) -> bool:
+        with self._engine.begin() as conn:
+            _lock_all(conn)
+            held = conn.execute(
+                sa.text("SELECT 1 FROM directory_admin_edits WHERE person_id = :person AND field = :field"),
+                {"person": person_id, "field": HELD_FIELD},
+            ).first()
+            if held is not None:
+                return False
+            conn.execute(
+                sa.text("DELETE FROM directory_admin_edits WHERE person_id = :person AND field = :field"),
+                {"person": person_id, "field": IGNORED_FIELD},
+            )
+            self._write_review_edit(conn, person_id, HELD_FIELD, {"left_at": None}, set_by=set_by)
+        return True
+
+    def ignore_person(self, person_id: str, *, set_by: str | None) -> bool:
+        with self._engine.begin() as conn:
+            _lock_all(conn)
+            listed, _ = _review.only_in_provider(conn, 10**9, None)
+            if person_id not in {i["person_id"] for i in listed}:
+                return False
+            fingerprint = _review.fingerprint_of(conn, person_id)
+            self._write_review_edit(conn, person_id, IGNORED_FIELD, {"fingerprint": fingerprint}, set_by=set_by)
+        return True
+
+    def mark_left(self, person_id: str, *, left: bool, set_by: str | None) -> str:
+        with self._engine.begin() as conn:
+            _lock_all(conn)
+            held = conn.execute(
+                sa.text("SELECT 1 FROM directory_admin_edits WHERE person_id = :person AND field = :field"),
+                {"person": person_id, "field": HELD_FIELD},
+            ).first()
+            if held is None:
+                return "not_admin_held"
+            stamp = datetime.now(UTC).isoformat() if left else None
+            self._write_review_edit(conn, person_id, HELD_FIELD, {"left_at": stamp}, set_by=set_by)
+        return "marked"
+
+    def only_in_provider(self, limit: int, after: tuple[str, str] | None = None) -> tuple[list[dict[str, Any]], bool]:
+        with self._engine.connect() as conn:
+            conn.execution_options(isolation_level="REPEATABLE READ")
+            with conn.begin():
+                return _review.only_in_provider(conn, limit, after)
+
+    def provider_notices(self, limit: int, after: tuple[str, str] | None = None) -> tuple[list[dict[str, Any]], bool]:
+        with self._engine.connect() as conn:
+            conn.execution_options(isolation_level="REPEATABLE READ")
+            with conn.begin():
+                return _review.provider_notices(conn, limit, after)
 
     def derived_for_person(self, person_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
@@ -927,7 +1008,7 @@ class DirectoryPgRepository:
                         sa.text(
                             "SELECT e.person_id, lower(p.primary_email) AS email, e.field, e.value "
                             "FROM directory_admin_edits e JOIN directory_people p ON p.id = e.person_id "
-                            "WHERE e.field <> 'hidden' "
+                            "WHERE e.field IN ('unit', 'manager_email', 'title', 'name') "
                             "AND (CAST(:email AS text) IS NULL OR (lower(p.primary_email), e.field) > (:email, :field)) "
                             "ORDER BY lower(p.primary_email), e.field LIMIT :batch"
                         ),

@@ -14,7 +14,12 @@ from src.directory.units import unit_path_of
 
 ADMIN_SOURCE = "admin"
 HIDDEN_FIELD = "hidden"
+HELD_FIELD = INCLUDED_FIELD
+IGNORED_FIELD = "ignored"
 EDIT_FIELDS = (*SYNC_FIELDS, HIDDEN_FIELD)
+REVIEW_FIELDS = (HELD_FIELD, IGNORED_FIELD)
+RELEASABLE_FIELDS = (*EDIT_FIELDS, *REVIEW_FIELDS)
+HOLDING_EDIT_SQL = "field NOT IN ('hidden', 'ignored')"
 COLUMNS = ("unit", "unit_path", "manager_email", "title", "name")
 ATTRIBUTE_COLUMNS = "email, source, unit, unit_path, manager_email, title, name, updated_at"
 _MERGE_LOCK = "directory_merge"
@@ -121,10 +126,10 @@ def resolve(contribution: Contribution, *, with_edits: bool = True) -> dict[str,
         and INCLUDED_FIELD not in contribution.edits
     ):
         return None
-    edited = {name for name in edits if name != HIDDEN_FIELD}
+    edited = {name for name in edits if name in SYNC_FIELDS}
     if contribution.imports:
         source: str | None = contribution.imports[0]["source"]
-    elif edited:
+    elif edited or INCLUDED_FIELD in contribution.edits:
         source = ADMIN_SOURCE
     elif contribution.syncs:
         source = contribution.syncs[0]["source"]

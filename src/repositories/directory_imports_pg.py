@@ -10,7 +10,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-from src.directory.derive import derive
+from src.directory.derive import HOLDING_EDIT_SQL, derive
 from src.directory.main_source import apply_main_renames
 from src.directory.import_plan import Plan, SourceState, matches_terms, state_fingerprint, stored_row, unaccepted
 from src.repositories.directory_pg import (
@@ -238,12 +238,12 @@ class DirectoryImportsPgRepository:
         with self._engine.connect() as conn:
             found = conn.execute(
                 sa.text(
-                    """SELECT DISTINCT lower(p.primary_email) FROM directory_people p
+                    f"""SELECT DISTINCT lower(p.primary_email) FROM directory_people p
                        WHERE lower(p.primary_email) = ANY(CAST(:emails AS text[]))
                          AND (EXISTS (SELECT 1 FROM directory_source_rows r
                                       WHERE r.person_id = p.id AND r.source <> :source AND r.removed_at IS NULL)
                               OR EXISTS (SELECT 1 FROM directory_admin_edits e
-                                         WHERE e.person_id = p.id AND e.field <> 'hidden')
+                                         WHERE e.person_id = p.id AND e.{HOLDING_EDIT_SQL})
                               OR (NOT EXISTS (SELECT 1 FROM org_sources o WHERE o.main)
                                   AND EXISTS (SELECT 1 FROM directory_sync_rows s WHERE s.person_id = p.id)))"""
                 ),
