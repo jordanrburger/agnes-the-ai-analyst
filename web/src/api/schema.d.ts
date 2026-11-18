@@ -13375,6 +13375,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/directory/groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_people_groups_api_directory_groups_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/directory/groups/{group_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_people_group_api_directory_groups__group_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/directory/me/capabilities": {
         parameters: {
             query?: never;
@@ -42638,6 +42670,50 @@ export interface components {
             role?: string | null;
             status: "draft" | "ready";
             trust?: string | null;
+        };
+        PeopleGroupDetail: {
+            description?: string | null;
+            id: string;
+            label: string;
+            member_count: number;
+            members: components["schemas"]["PeopleGroupMembers"];
+            name: string;
+            origin: "google" | "okta" | "microsoft" | "keboola" | "agnes";
+            unlisted: boolean;
+        };
+        PeopleGroupList: {
+            data: components["schemas"]["PeopleGroupRow"][];
+            has_more: boolean;
+            next_cursor?: string | null;
+            total: number;
+        };
+        PeopleGroupMember: {
+            email: string;
+            has_photo: boolean;
+            in_directory: boolean;
+            name?: string | null;
+            not_reported_by?: string | null;
+            not_reported_since?: string | null;
+            status: "active" | "deactivated" | "not_reported";
+            title?: string | null;
+            unit?: string | null;
+            unit_path?: string[] | null;
+            user_id?: string | null;
+        };
+        PeopleGroupMembers: {
+            data: components["schemas"]["PeopleGroupMember"][];
+            has_more: boolean;
+            next_cursor?: string | null;
+            total: number;
+        };
+        PeopleGroupRow: {
+            description?: string | null;
+            id: string;
+            label: string;
+            member_count: number;
+            name: string;
+            origin: "google" | "okta" | "microsoft" | "keboola" | "agnes";
+            unlisted: boolean;
         };
         PeopleSearchResponse: {
             data: components["schemas"]["PeopleSearchRow"][];
@@ -96877,6 +96953,98 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CorrectionOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_people_groups_api_directory_groups_get: {
+        parameters: {
+            query?: {
+                q?: string;
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PeopleGroupList"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_people_group_api_directory_groups__group_id__get: {
+        parameters: {
+            query?: {
+                q?: string;
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                group_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PeopleGroupDetail"];
                 };
             };
             401: {

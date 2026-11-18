@@ -4,8 +4,9 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from src.people.text import fold
-from src.repositories import user_group_members_repo, user_groups_repo, users_repo
+from src.people.text import fold, matches_all, terms
+from src.repositories import directory_repo, user_group_members_repo, user_groups_repo, users_repo
+from src.user_identity import normalize_email
 
 MEMBERS_PAGE = 100
 
@@ -136,3 +137,121 @@ def person_groups(card: Mapping[str, Any], viewer: GroupViewer) -> list[dict[str
             }
         )
     return sorted(out, key=lambda g: (fold(g["label"]), g["id"]))
+
+
+def _row(group: Mapping[str, Any], rules: GroupRules, member_count: int) -> dict[str, Any]:
+    gid = str(group["id"])
+    return {
+        "id": gid,
+        "name": str(group.get("name") or ""),
+        "label": group_label(group),
+        "origin": group_origin(group),
+        "description": group_description(group),
+        "member_count": member_count,
+        "unlisted": gid in rules.unlisted and rules.viewer.admin,
+    }
+
+
+def _eligible_members(group_ids: list[str], rules: GroupRules) -> dict[str, list[dict[str, Any]]]:
+    from app.auth.super_admin import listed_super_admin_accounts
+    from src.db import SYSTEM_SUPER_ADMIN_GROUP
+    from src.people.hidden import hidden_people
+    from src.people.search import active_people
+
+    raw = {g: set(ids) for g, ids in user_group_members_repo().list_active_member_ids_by_group(group_ids).items()}
+    for gid in group_ids:
+        group = rules.groups[gid]
+        if group.get("is_system") and group.get("name") == SYSTEM_SUPER_ADMIN_GROUP:
+            raw[gid] = raw.get(gid, set()) | {str(a["id"]) for a in listed_super_admin_accounts()}
+    hidden = hidden_people()
+    hidden_ids = set(hidden.values())
+    accounts = {
+        str(u["id"]): u
+        for u in active_people()
+        if normalize_email(u.get("email")) not in hidden and str(u["id"]) not in hidden_ids
+    }
+    return {gid: [accounts[uid] for uid in sorted(raw.get(gid, ())) if uid in accounts] for gid in group_ids}
+
+
+def list_groups(viewer: GroupViewer, *, q: str, limit: int, offset: int) -> tuple[list[dict[str, Any]], int]:
+    rules = group_rules(viewer)
+    wanted = terms(q)
+    matched = []
+    for gid, group in rules.groups.items():
+        if not rules.shown(gid):
+            continue
+        label = group_label(group)
+        description = group_description(group)
+        if matches_all(f"{label} {group.get('name') or ''} {description or ''}", wanted):
+            matched.append((fold(label), gid))
+    matched.sort()
+    page = [gid for _, gid in matched[offset : offset + limit]]
+    members = _eligible_members(page, rules)
+    return [_row(rules.groups[gid], rules, len(members[gid])) for gid in page], len(matched)
+
+
+def _member_rows(accounts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    from src.directory.names import display_name
+
+    emails = sorted({e for e in (normalize_email(a.get("email")) for a in accounts) if e})
+    attributes = directory_repo().attributes_by_email(emails)
+    rows = []
+    for account in accounts:
+        email = normalize_email(account.get("email"))
+        if not email:
+            continue
+        attrs = attributes.get(email)
+        rows.append(
+            {
+                "email": email,
+                "user_id": account["id"],
+                "name": display_name(account.get("name"), (attrs or {}).get("name")),
+                "in_directory": attrs is not None,
+                "title": (attrs or {}).get("title"),
+                "unit": (attrs or {}).get("unit"),
+                "unit_path": (attrs or {}).get("unit_path"),
+                "_account": account,
+            }
+        )
+    return sorted(rows, key=lambda r: (fold(r["name"] or r["email"]), r["email"]))
+
+
+def group_page(
+    group_id: str, viewer: GroupViewer, *, q: str, limit: int, offset: int
+) -> tuple[dict[str, Any], list[dict[str, Any]], int]:
+    from src.people.status import not_reported_by_email, status_fields
+    from src.people.tree import photo_possible
+
+    rules = group_rules(viewer)
+    if not rules.shown(group_id):
+        raise PeopleGroupNotFound(group_id)
+    accounts = _eligible_members([group_id], rules)[group_id]
+    row = _row(rules.groups[group_id], rules, len(accounts))
+    wanted = terms(q)
+    members = [
+        m
+        for m in _member_rows(accounts)
+        if matches_all(
+            " ".join(
+                [m["name"] or "", m["email"].split("@", 1)[0], m["title"] or "", " / ".join(m["unit_path"] or [])]
+            ),
+            wanted,
+        )
+    ]
+    page = members[offset : offset + limit]
+    emails = [m["email"] for m in page]
+    stale = not_reported_by_email(emails)
+    photos = photo_possible(emails)
+    out = []
+    for m in page:
+        account = m.pop("_account")
+        out.append({**m, **status_fields(account, stale.get(m["email"])), "has_photo": m["email"] in photos})
+    return row, out, len(members)
+
+
+def group_member_emails(group_id: str, viewer: GroupViewer) -> frozenset[str]:
+    rules = group_rules(viewer)
+    if not rules.shown(group_id):
+        raise PeopleGroupNotFound(group_id)
+    accounts = _eligible_members([group_id], rules)[group_id]
+    return frozenset(e for e in (normalize_email(a.get("email")) for a in accounts) if e)

@@ -80,7 +80,7 @@ class _Graph:
         rows = [u for u in users_repo().list_by_emails_ci(emails) if is_person(u)]
         known = accounts_preferring_active(rows)
         stale = not_reported_by_email(emails)
-        photo_possible = _photo_possible(emails)
+        photo_set = photo_possible(emails)
         for nid, email in zip(missing, emails, strict=True):
             directory_name = self.edges[email][1]
             account = known.get(email)
@@ -91,7 +91,7 @@ class _Graph:
                 "email": email,
                 "user_id": account.get("id") if account else None,
                 **status_fields(account, stale.get(email)),
-                "has_photo": email in photo_possible,
+                "has_photo": email in photo_set,
                 "title": None,
                 "unit": None,
                 "unit_path": None,
@@ -100,7 +100,7 @@ class _Graph:
             }
 
 
-def _photo_possible(emails: list[str]) -> set[str]:
+def photo_possible(emails: list[str]) -> set[str]:
     from src.directory.sync import PHOTO_MISSING_SECONDS, directory_sync_enabled
 
     if not directory_sync_enabled():

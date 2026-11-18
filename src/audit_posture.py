@@ -1999,6 +1999,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/directory/people": "directory.people_read",
     "GET /api/directory/units": "directory.units_read",
     "GET /api/directory/reporting-lines": "directory.reporting_lines_read",
+    "GET /api/directory/groups": "directory.groups_read",
+    "GET /api/directory/groups/{group_id}": "directory.group_read",
     "GET /api/directory/route": "directory.route_read",
     "GET /api/directory/resolve": "directory.resolve_read",
     "GET /api/directory/changes": "directory.changes_read",

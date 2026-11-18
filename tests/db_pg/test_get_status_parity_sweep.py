@@ -166,6 +166,16 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "on DuckDB, and 409 people_disabled on Postgres while the `people` switch is at its default (off); "
         "see app/api/people.py"
     ),
+    "GET /api/directory/groups": (
+        "the directory is PG-only (0573_people_section, A3 ratchet); the gate dependency answers the typed 501 "
+        "on DuckDB, and 409 people_disabled on Postgres while the `people` switch is at its default (off); "
+        "see app/api/people.py"
+    ),
+    "GET /api/directory/groups/{group_id}": (
+        "the directory is PG-only (0573_people_section, A3 ratchet); the gate dependency answers the typed 501 "
+        "on DuckDB, and 409 people_disabled on Postgres while the `people` switch is at its default (off); "
+        "see app/api/people.py"
+    ),
     "GET /api/directory/route": (
         "the directory is PG-only (0573_people_section, A3 ratchet); the gate dependency answers the typed 501 "
         "on DuckDB, and 409 people_disabled on Postgres while the `people` switch is at its default (off); "

@@ -3,10 +3,12 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query
 
 from app.api.people_gate import acting_user_id, require_people, sees_private_agents
 from app.api.people_models import (
+    PeopleGroupDetail,
+    PeopleGroupList,
     JobDescriptionIn,
     DirectoryChanges,
     DirectoryRoute,
@@ -22,6 +24,7 @@ from app.auth.dependencies import get_current_user
 from app.cursor import decode_offset, offset_envelope
 from src.audit_helpers import log_safe
 from src.people import changes as people_changes
+from src.people import groups as people_groups
 from src.people import roles as people_roles
 from src.people import route as people_route
 from src.people import search as people_search
@@ -146,6 +149,50 @@ def get_changes(
         start = start.replace(tzinfo=UTC)
     rows = people_changes.changes(start, limit, admin=is_admin_session(user))
     return {"since": start, "changes": rows}
+
+
+def _group_not_found() -> HTTPException:
+    return HTTPException(
+        status_code=404,
+        detail={
+            "error": "people_group_not_found",
+            "message": "No group with that id is shown in People. List the groups you can see with GET /api/directory/groups or agnes directory groups.",
+        },
+    )
+
+
+@router.get("/groups", response_model=PeopleGroupList)
+def list_people_groups(
+    q: str = Query("", max_length=200, description="Words to find in a group's label, Group Key or description."),
+    limit: int = Query(50, ge=1, le=200),
+    cursor: str | None = Query(default=None, description="`next_cursor` of the previous page."),
+    user: Any = Depends(get_current_user),
+    _gate: None = Depends(require_people),
+) -> dict:
+    """List the groups the People section shows, by label, each with its origin, description and `member_count`. Everyone signed in may read it. Never shown: the Everyone group, service-account groups, and the Super Admin and other protected groups to anyone but a super admin. Groups named in `people.unlisted_groups` are shown only to an admin with admin rights active, with `unlisted: true`. Members of `people.hidden_groups` and deactivated accounts are left out of the counts. It describes the organization and grants nothing. While the People section is switched off it answers `409 people_disabled`."""
+    offset = decode_offset(cursor)
+    rows, total = people_groups.list_groups(people_groups.viewer_of(user), q=q, limit=limit, offset=offset)
+    return offset_envelope(rows, total=total, offset=offset)
+
+
+@router.get("/groups/{group_id}", response_model=PeopleGroupDetail)
+def get_people_group(
+    group_id: str = Path(min_length=1, max_length=200),
+    q: str = Query("", max_length=200, description="Words to find in a member's name, email, title or unit path."),
+    limit: int = Query(people_groups.MEMBERS_PAGE, ge=1, le=people_groups.MEMBERS_PAGE),
+    cursor: str | None = Query(default=None, description="`members.next_cursor` of the previous page."),
+    user: Any = Depends(get_current_user),
+    _gate: None = Depends(require_people),
+) -> dict:
+    """Read one group and a page of its members, sorted by name, each with title, unit, `status` and `has_photo`. Everyone signed in may read it. Members of `people.hidden_groups` and deactivated accounts are left out of the members and of `member_count`. A group in `people.unlisted_groups` answers only to an admin with admin rights active (`unlisted: true`); an unlisted group for anyone else, a group that is never shown (Everyone, service accounts, protected groups for non-super-admins) and an unknown id all answer `404 people_group_not_found`, so a hidden group cannot be probed. It describes the organization and grants nothing. While the People section is switched off it answers `409 people_disabled`."""
+    offset = decode_offset(cursor)
+    try:
+        row, members, total = people_groups.group_page(
+            group_id, people_groups.viewer_of(user), q=q, limit=limit, offset=offset
+        )
+    except people_groups.PeopleGroupNotFound as exc:
+        raise _group_not_found() from exc
+    return {**row, "members": offset_envelope(members, total=total, offset=offset)}
 
 
 @router.get("/reporting-lines", response_model=ReportingLines)

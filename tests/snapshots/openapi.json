@@ -108933,6 +108933,321 @@
         "title": "PeopleAgentFacts",
         "type": "object"
       },
+      "PeopleGroupDetail": {
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "member_count": {
+            "description": "Active people in the group, without members of `people.hidden_groups` and deactivated accounts.",
+            "title": "Member Count",
+            "type": "integer"
+          },
+          "members": {
+            "$ref": "#/components/schemas/PeopleGroupMembers"
+          },
+          "name": {
+            "description": "The Group Key.",
+            "title": "Name",
+            "type": "string"
+          },
+          "origin": {
+            "description": "Where the group comes from: `google` (Google Workspace), `okta`, `microsoft` (Microsoft Entra ID), `keboola` or `agnes`.",
+            "enum": [
+              "google",
+              "okta",
+              "microsoft",
+              "keboola",
+              "agnes"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
+          "unlisted": {
+            "default": false,
+            "description": "Set only for an admin with admin rights active: the group is in `people.unlisted_groups`.",
+            "title": "Unlisted",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "origin",
+          "name",
+          "member_count",
+          "members"
+        ],
+        "title": "PeopleGroupDetail",
+        "type": "object"
+      },
+      "PeopleGroupList": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/PeopleGroupRow"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "data",
+          "has_more",
+          "total"
+        ],
+        "title": "PeopleGroupList",
+        "type": "object"
+      },
+      "PeopleGroupMember": {
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "has_photo": {
+            "title": "Has Photo",
+            "type": "boolean"
+          },
+          "in_directory": {
+            "title": "In Directory",
+            "type": "boolean"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "not_reported_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `status: not_reported`, the display name of the identity provider that stopped reporting them (Okta, Microsoft Entra ID or Google Workspace).",
+            "title": "Not Reported By"
+          },
+          "not_reported_since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `status: not_reported`, when the provider stopped reporting them.",
+            "title": "Not Reported Since"
+          },
+          "status": {
+            "description": "`active`; `deactivated` (the person has an account and it is deactivated: shown as No longer active, with no Responsibilities or Capabilities); `not_reported` (their directory sync provider stopped reporting them and no import or admin edit supplies them: Not reported by \u2039provider\u203a since \u2039date\u203a). Nobody is hidden or deleted for either.",
+            "enum": [
+              "active",
+              "deactivated",
+              "not_reported"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          },
+          "unit_path": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Path"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          }
+        },
+        "required": [
+          "email",
+          "in_directory",
+          "status",
+          "has_photo"
+        ],
+        "title": "PeopleGroupMember",
+        "type": "object"
+      },
+      "PeopleGroupMembers": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/PeopleGroupMember"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "data",
+          "has_more",
+          "total"
+        ],
+        "title": "PeopleGroupMembers",
+        "type": "object"
+      },
+      "PeopleGroupRow": {
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "member_count": {
+            "description": "Active people in the group, without members of `people.hidden_groups` and deactivated accounts.",
+            "title": "Member Count",
+            "type": "integer"
+          },
+          "name": {
+            "description": "The Group Key.",
+            "title": "Name",
+            "type": "string"
+          },
+          "origin": {
+            "description": "Where the group comes from: `google` (Google Workspace), `okta`, `microsoft` (Microsoft Entra ID), `keboola` or `agnes`.",
+            "enum": [
+              "google",
+              "okta",
+              "microsoft",
+              "keboola",
+              "agnes"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
+          "unlisted": {
+            "default": false,
+            "description": "Set only for an admin with admin rights active: the group is in `people.unlisted_groups`.",
+            "title": "Unlisted",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "origin",
+          "name",
+          "member_count"
+        ],
+        "title": "PeopleGroupRow",
+        "type": "object"
+      },
       "PeopleSearchResponse": {
         "properties": {
           "data": {
@@ -240948,6 +241263,215 @@
           }
         },
         "summary": "Confirm Directory Correction",
+        "tags": [
+          "directory"
+        ]
+      }
+    },
+    "/api/directory/groups": {
+      "get": {
+        "description": "List the groups the People section shows, by label, each with its origin, description and `member_count`. Everyone signed in may read it. Never shown: the Everyone group, service-account groups, and the Super Admin and other protected groups to anyone but a super admin. Groups named in `people.unlisted_groups` are shown only to an admin with admin rights active, with `unlisted: true`. Members of `people.hidden_groups` and deactivated accounts are left out of the counts. It describes the organization and grants nothing. While the People section is switched off it answers `409 people_disabled`.",
+        "operationId": "list_people_groups_api_directory_groups_get",
+        "parameters": [
+          {
+            "description": "Words to find in a group's label, Group Key or description.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "Words to find in a group's label, Group Key or description.",
+              "maxLength": 200,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "`next_cursor` of the previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`next_cursor` of the previous page.",
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PeopleGroupList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List People Groups",
+        "tags": [
+          "directory"
+        ]
+      }
+    },
+    "/api/directory/groups/{group_id}": {
+      "get": {
+        "description": "Read one group and a page of its members, sorted by name, each with title, unit, `status` and `has_photo`. Everyone signed in may read it. Members of `people.hidden_groups` and deactivated accounts are left out of the members and of `member_count`. A group in `people.unlisted_groups` answers only to an admin with admin rights active (`unlisted: true`); an unlisted group for anyone else, a group that is never shown (Everyone, service accounts, protected groups for non-super-admins) and an unknown id all answer `404 people_group_not_found`, so a hidden group cannot be probed. It describes the organization and grants nothing. While the People section is switched off it answers `409 people_disabled`.",
+        "operationId": "get_people_group_api_directory_groups__group_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "title": "Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Words to find in a member's name, email, title or unit path.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "Words to find in a member's name, email, title or unit path.",
+              "maxLength": 200,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "`members.next_cursor` of the previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`members.next_cursor` of the previous page.",
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PeopleGroupDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get People Group",
         "tags": [
           "directory"
         ]

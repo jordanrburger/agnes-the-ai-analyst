@@ -1834,3 +1834,91 @@ class TestPeopleGroups:
         groups = card.json()["groups"]
         assert [g["label"] for g in groups] == ["Finance", "Sales EMEA"]
         assert not any(g["unlisted"] for g in groups)
+
+    GROUPS = "/api/directory/groups"
+
+    def _by_label(self, world, headers, label):
+        rows = world.client.get(self.GROUPS, params={"limit": 200}, headers=headers).json()["data"]
+        return next(r for r in rows if r["label"] == label)
+
+    def test_groups_list_counts_people_without_hidden_or_deactivated_accounts(self, tmp_path, monkeypatch, pg_engine):
+        world = _groups_world(tmp_path, monkeypatch, pg_engine)
+        response = world.client.get(self.GROUPS, params={"limit": 200}, headers=world.analyst)
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert set(body) == {"data", "has_more", "next_cursor", "total"}
+        labels = [r["label"] for r in body["data"]]
+        assert {"Admin", "Finance", "Guests", "Sales EMEA"} <= set(labels)
+        assert not {"Everyone", "svc:bot", "Secret"} & set(labels)
+        counts = {r["label"]: r["member_count"] for r in body["data"]}
+        assert (counts["Admin"], counts["Finance"], counts["Guests"], counts["Sales EMEA"]) == (1, 3, 0, 1)
+        only = world.client.get(self.GROUPS, params={"q": "finance team"}, headers=world.analyst).json()
+        assert [r["label"] for r in only["data"]] == ["Finance"]
+        first = world.client.get(self.GROUPS, params={"limit": 1}, headers=world.analyst).json()
+        assert len(first["data"]) == 1 and first["has_more"] is True
+        second = world.client.get(
+            self.GROUPS, params={"limit": 1, "cursor": first["next_cursor"]}, headers=world.analyst
+        ).json()
+        assert [r["label"] for r in second["data"]] == [sorted(labels, key=str.casefold)[1]]
+
+    def test_a_group_page_lists_its_members_a_page_at_a_time(self, tmp_path, monkeypatch, pg_engine):
+        world = _groups_world(tmp_path, monkeypatch, pg_engine)
+        url = f"{self.GROUPS}/{world.ids.finance}"
+        body = world.client.get(url, headers=world.analyst).json()
+        assert (body["label"], body["origin"], body["member_count"]) == ("Finance", "agnes", 3)
+        members = {m["email"]: m for m in body["members"]["data"]}
+        assert list(members) == ["admin@test.com", "analyst@test.com", "loner@test.com"]
+        analyst = members["analyst@test.com"]
+        assert (analyst["title"], analyst["unit_path"], analyst["status"]) == (
+            "Controller",
+            ["Finance", "Controlling"],
+            "active",
+        )
+        assert analyst["in_directory"] is True and analyst["has_photo"] is False
+        assert members["loner@test.com"]["in_directory"] is False
+        paged = world.client.get(url, params={"limit": 2}, headers=world.analyst).json()["members"]
+        assert paged["has_more"] is True
+        rest = world.client.get(url, params={"limit": 2, "cursor": paged["next_cursor"]}, headers=world.analyst).json()
+        assert [m["email"] for m in rest["members"]["data"]] == ["loner@test.com"]
+        found = world.client.get(url, params={"q": "controller"}, headers=world.analyst).json()["members"]
+        assert [m["email"] for m in found["data"]] == ["analyst@test.com"]
+        guests = world.client.get(f"{self.GROUPS}/{world.ids.guests}", headers=world.analyst)
+        assert guests.status_code == 200
+        assert guests.json()["member_count"] == 0 and guests.json()["members"]["data"] == []
+
+    def test_unlisted_excluded_and_unknown_groups_answer_the_same_404(self, tmp_path, monkeypatch, pg_engine):
+        world = _groups_world(tmp_path, monkeypatch, pg_engine)
+        ids = world.ids
+        answers = [
+            world.client.get(f"{self.GROUPS}/{gid}", headers=world.analyst)
+            for gid in (ids.secret, ids.everyone, ids.svc, "nope")
+        ]
+        assert {r.status_code for r in answers} == {404}
+        assert len({r.text for r in answers}) == 1
+        assert answers[0].json()["detail"]["error"] == "people_group_not_found"
+        assert "Secret" not in [r["label"] for r in world.client.get(self.GROUPS, headers=world.analyst).json()["data"]]
+        seen = world.client.get(f"{self.GROUPS}/{ids.secret}", headers=world.admin)
+        assert seen.status_code == 200 and seen.json()["unlisted"] is True
+        assert self._by_label(world, world.admin, "Secret")["unlisted"] is True
+        assert world.client.get(f"{self.GROUPS}/{ids.everyone}", headers=world.admin).status_code == 404
+
+    def test_the_super_admin_group_is_shown_only_to_a_super_admin(self, tmp_path, monkeypatch, pg_engine):
+        from app.auth.super_admin import add_super_admin_member
+
+        world = _groups_world(
+            tmp_path,
+            monkeypatch,
+            pg_engine,
+            sections={
+                "people": {"hidden_groups": [], "unlisted_groups": []},
+                "access": {"super_admin_enabled": True, "super_admins": ["admin@test.com"]},
+            },
+        )
+        add_super_admin_member("petra1", "super_admin", "test")
+        listed = world.client.get(self.GROUPS, params={"limit": 200}, headers=world.analyst).json()["data"]
+        assert not {"Super admin", "Content admin"} & {r["label"] for r in listed}
+        seen = self._by_label(world, world.admin, "Super admin")
+        assert seen["member_count"] == 2
+        assert world.client.get(f"{self.GROUPS}/{seen['id']}", headers=world.analyst).status_code == 404
+        page = world.client.get(f"{self.GROUPS}/{seen['id']}", headers=world.admin).json()
+        assert [m["email"] for m in page["members"]["data"]] == ["admin@test.com", "petra@test.com"]
