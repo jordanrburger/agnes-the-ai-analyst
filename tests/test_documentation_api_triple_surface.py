@@ -462,6 +462,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/v1/agent-handoff-chains": ("agent handoff chains", "agent_handoff_chains_list"),
     "/api/v1/agent-handoff-chains/{chain_id}": ("agent handoff show", "agent_handoff_chain_get"),
     "/api/v1/agent-handoff-chains/{chain_id}/stop": ("agent handoff stop", "agent_handoff_chain_stop"),
+    "/api/v1/agent-handoff-permissions": ("agent handoff-permission list", "agent_handoff_permissions_list"),
     "/api/me/preferences/approval-level": ("agent approval-level show", "approval_level_get"),
     "/api/me/preferences/approval-level/agents/{agent_id}": ("agent approval-level set", "approval_level_get"),
     # Hosted data apps control-plane (data-apps platform plan, Task 7/10/11) —
@@ -1654,6 +1655,11 @@ _EXEMPT: dict[str, str] = {
         "the person's one-time permission for one agent to hand work to another: the chat card or `agnes agent "
         "handoff allow` with a full-surface personal token. No MCP analogue by design: an agent, or a model behind "
         "a connector, must never grant a handoff permission"
+    ),
+    "/api/v1/agent-handoff-permissions/{from_agent_id}/{to_agent_id}": (
+        "the person takes back a handoff permission on the agent's page or with `agnes agent handoff-permission "
+        "revoke`. MCP gets the read tool `agent_handoff_permissions_list` only, by decision (TEAG-2105): which "
+        "agents may hand work to which stays the person's own choice on the page or in the terminal"
     ),
     "/api/admin/semantic-coverage/drafter-access": (
         "grants the semantic-drafter system group Data Packages; the CLI is `agnes admin semantic coverage "
@@ -4719,6 +4725,10 @@ _EXEMPT: dict[str, str] = {
     "/api/memory/impact": (
         "admin reads corporate memory's impact on chat and analyst conversations; CLI only (agnes admin memory impact), "
         "never MCP: an agent never curates (spec §7)"
+    ),
+    "/api/memory/use-report": (
+        "admin reads whether approved memory items are loaded, searched and cited; CLI only "
+        "(agnes admin memory use-report), never MCP: an agent never curates (spec §7)"
     ),
     "/api/memory/proposals/{proposal_id}/promotion": (
         "an admin promotes a source gap into a memory or semantic-layer proposal; CLI only "

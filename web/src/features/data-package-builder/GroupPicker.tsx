@@ -5,15 +5,18 @@ import { ListSearch, StateView, TIER_LABEL, matchesAllTerms } from '../../patter
 import type { Group } from './api'
 import type { Requirement } from './draft'
 import { Segmented } from '../../patterns/Segmented'
+import { OriginBadge } from '../admin-access/OriginBadge'
+import type { GroupOrigin } from '../admin-access/groups'
 import { pluralize } from '../../patterns/pluralize'
 
 const NOUN = { one: 'group', other: 'groups' }
 
 export interface GroupPickerProps {
-  groups: (Pick<Group, 'id' | 'name' | 'member_count'> & {
-    display_name?: string | null
-    directory_name?: string | null
-  })[]
+  groups: (Pick<Group, 'id' | 'name' | 'member_count'> &
+    GroupOrigin & {
+      display_name?: string | null
+      directory_name?: string | null
+    })[]
   chosen: Record<string, Requirement>
   disabled: boolean
   onChange: (chosen: Record<string, Requirement>) => void
@@ -84,6 +87,7 @@ export function GroupPicker({
                       {pluralize(group.member_count, 'member')}
                     </span>
                   </Label>
+                  <OriginBadge group={group} />
                 </span>
                 {tiered && (
                   <Segmented

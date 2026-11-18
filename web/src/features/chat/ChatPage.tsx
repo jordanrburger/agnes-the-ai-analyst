@@ -1964,7 +1964,18 @@ export const ChatPage = ({
         )}
         {visibleLine && (
           <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
-            <ChatNotice tone={visibleLine.tone}>{visibleLine.text}</ChatNotice>
+            <ChatNotice
+              tone={visibleLine.tone}
+              action={
+                visibleLine.action && !readOnly ? (
+                  <Button variant="secondary" size="small" onClick={visibleLine.action.run}>
+                    {visibleLine.action.label}
+                  </Button>
+                ) : undefined
+              }
+            >
+              {visibleLine.text}
+            </ChatNotice>
           </div>
         )}
         {earlier && (
