@@ -22,6 +22,7 @@ import {
   type Facet,
   type FacetSelection,
   type KpiTile,
+  type QueryLike,
   type TimeRangeOption,
 } from '../../patterns'
 import { formatCount, formatUsd } from '../admin-adoption/sections'
@@ -512,20 +513,20 @@ function QuietTable({ quiet }: { quiet: QuietTelemetry }) {
   )
 }
 
-function QuietBody({ query }: { query: QuietQuery }) {
+function QuietBody({ query }: { query: QueryLike<QuietTelemetry> }) {
   if (query.data) return <QuietTable quiet={query.data} />
   return query.isError ? (
     <StateView
       state="failed"
       message="Failed to load who went quiet."
-      action={stateAction('failed', undefined, undefined, () => void query.refetch())}
+      action={stateAction('failed', undefined, undefined, () => void query.refetch?.())}
     />
   ) : (
     <StateView state="loading" message="Loading who went quiet…" />
   )
 }
 
-function quietSection(query: QuietQuery): DetailSection {
+function quietSection(query: QueryLike<QuietTelemetry>): DetailSection {
   const quiet = query.data
   return {
     id: 'quiet',
@@ -647,12 +648,6 @@ function EventsActions({
   )
 }
 
-export interface QuietQuery {
-  data?: QuietTelemetry
-  isError: boolean
-  refetch: () => unknown
-}
-
 export interface TelemetryContext {
   api: ApiClient
   filters: TelemetryFilters
@@ -665,7 +660,7 @@ export interface TelemetryContext {
   setTerm: (term: string) => void
   llmWindow: LlmWindow
   onLlmWindowChange: (window: LlmWindow) => void
-  quiet?: QuietQuery
+  quiet?: QueryLike<QuietTelemetry>
 }
 
 export function telemetrySections(context: TelemetryContext): DetailSection[] {

@@ -66,10 +66,11 @@ function AdminTelemetryRoute() {
     event_type: search.event_type,
     only_errors: search.only_errors === '1',
   }
+  const quietOn = bootstrap.quiet_telemetry === true
   const quiet = useQuery({
     queryKey: ['admin-telemetry', 'quiet'],
     queryFn: () => telemetryApi(api).quiet(),
-    enabled: bootstrap.quiet_telemetry === true,
+    enabled: quietOn,
     retry: false,
   })
 
@@ -113,12 +114,11 @@ function AdminTelemetryRoute() {
             }),
           llmWindow,
           onLlmWindowChange: setLlmWindow,
-          quiet: bootstrap.quiet_telemetry === true ? quiet : undefined,
+          quiet: quietOn ? quiet : undefined,
         })
       }
       wide
       loading="Loading telemetry…"
-      failed={<StateView state="failed" message="Failed to load telemetry." />}
       notFound={<StateView state="not_found" message="Telemetry is not available." />}
     />
   )

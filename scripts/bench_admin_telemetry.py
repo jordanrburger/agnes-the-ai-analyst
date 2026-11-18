@@ -205,7 +205,7 @@ def _explain(engine: sa.Engine) -> None:
     from src.repositories import usage_repo
     from src.repositories.client_sessions_pg import _DUPLICATE_SUMMARIES_SQL, _RECEPTION_OF_HOLDERS
     from src.repositories.usage import _TOKEN_GROUPS
-    from src.repositories.usage_pg import TELEMETRY_KPIS_SQL
+    from src.repositories.usage_pg import _TELEMETRY_KPIS_SQL
 
     now = datetime.now(UTC)
     since = now - timedelta(days=7)
@@ -213,7 +213,7 @@ def _explain(engine: sa.Engine) -> None:
     ctes, cost_params = usage_repo()._active_session_days(since.replace(hour=0, minute=0, second=0, microsecond=0))
     statements = {
         "kpis counts 7d": (
-            TELEMETRY_KPIS_SQL.format(where=where_sql),
+            _TELEMETRY_KPIS_SQL.format(where=where_sql),
             params,
         ),
         "kpis cost 7d": (f"WITH {ctes} {_TOKEN_GROUPS}", cost_params),
@@ -236,14 +236,11 @@ def measure(pgdata: Path, explain: bool) -> None:
         seconds, result = _timed(fn)
         print(f"{name:<16} alone {seconds:8.2f}s  {str(result)[:120]}")
 
-    def page() -> tuple[float, float]:
-        with ThreadPoolExecutor(max_workers=3) as pool:
-            counts = pool.submit(_timed, reads["kpis counts 7d"])
-            cost = pool.submit(_timed, reads["kpis cost 7d"])
-            quiet = pool.submit(_timed, reads["quiet"])
-            return max(counts.result()[0], cost.result()[0]), quiet.result()[0]
-
-    kpis_s, quiet_s = page()
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        counts = pool.submit(_timed, reads["kpis counts 7d"])
+        cost = pool.submit(_timed, reads["kpis cost 7d"])
+        quiet = pool.submit(_timed, reads["quiet"])
+        kpis_s, quiet_s = max(counts.result()[0], cost.result()[0]), quiet.result()[0]
     print(f"together: kpis 7d {kpis_s:.2f}s, quiet {quiet_s:.2f}s")
     if explain:
         _explain(engine)
