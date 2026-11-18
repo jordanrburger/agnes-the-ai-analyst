@@ -7,6 +7,8 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.sql_ident import quote_ident
+
 _ROUTE_KEYS = ("minute", "replica", "method", "route")
 _ROUTE_VALUES = ("requests", "wall_ms_sum", "wall_ms_max", "loop_cpu_ms_sum", "thread_cpu_ms_sum", "cpu_ms_max")
 _WORKER_KEYS = ("minute", "replica")
@@ -28,10 +30,13 @@ _WORKER_VALUES = (
 
 
 def _upsert(table: str, keys: tuple[str, ...], values: tuple[str, ...]) -> sa.TextClause:
-    columns = (*keys, *values)
+    columns = ", ".join(quote_ident(c) for c in (*keys, *values))
+    params = ", ".join(f":{c}" for c in (*keys, *values))
+    conflict = ", ".join(quote_ident(c) for c in keys)
+    updates = ", ".join(f"{quote_ident(c)} = excluded.{quote_ident(c)}" for c in values)
     return sa.text(
-        f"insert into {table} ({', '.join(columns)}) values ({', '.join(':' + c for c in columns)}) "
-        f"on conflict ({', '.join(keys)}) do update set {', '.join(f'{c} = excluded.{c}' for c in values)}"
+        f"insert into {quote_ident(table)} ({columns}) values ({params}) "
+        f"on conflict ({conflict}) do update set {updates}"
     )
 
 
@@ -51,7 +56,8 @@ _WORKER_TOTALS = sa.text(
     "sum(background_thread_cpu_ms) as background_thread_cpu_ms, sum(pool_acquires)::bigint as pool_acquires, "
     "sum(pool_waits)::bigint as pool_waits, sum(pool_wait_ms_sum) as pool_wait_ms_sum, "
     "max(pool_wait_ms_max) as pool_wait_ms_max, sum(pool_timeouts)::bigint as pool_timeouts, "
-    "max(pool_in_use_max) as pool_in_use_max, max(pool_capacity) as pool_capacity "
+    "max(pool_in_use_max) as pool_in_use_max, "
+    "case when min(pool_capacity) < 0 then -1 else max(pool_capacity) end as pool_capacity "
     "from worker_load_minutes where minute >= :since and minute < :until group by replica order by replica"
 )
 _ROUTE_CPU_BY_REPLICA = sa.text(
@@ -80,19 +86,19 @@ class WorkerLoadPgRepository:
             workers = conn.execute(sa.text("delete from worker_load_minutes where minute < :c"), {"c": cutoff})
         return int(routes.rowcount or 0) + int(workers.rowcount or 0)
 
-    def route_totals(self, since: datetime, until: datetime, limit: int) -> list[dict[str, Any]]:
-        with self._engine.connect() as conn:
-            rows = conn.execute(_ROUTE_TOTALS, {"since": since, "until": until, "limit": limit}).mappings()
-            return [dict(row) for row in rows]
-
-    def worker_totals(self, since: datetime, until: datetime) -> list[dict[str, Any]]:
+    def report(self, since: datetime, until: datetime, limit: int) -> dict[str, list[dict[str, Any]]]:
         window = {"since": since, "until": until}
         with self._engine.connect() as conn:
-            workers = [dict(row) for row in conn.execute(_WORKER_TOTALS, window).mappings()]
-            routes = {row["replica"]: dict(row) for row in conn.execute(_ROUTE_CPU_BY_REPLICA, window).mappings()}
+            conn = conn.execution_options(isolation_level="REPEATABLE READ")
+            with conn.begin():
+                routes = [dict(row) for row in conn.execute(_ROUTE_TOTALS, {**window, "limit": limit}).mappings()]
+                workers = [dict(row) for row in conn.execute(_WORKER_TOTALS, window).mappings()]
+                by_replica = {
+                    row["replica"]: dict(row) for row in conn.execute(_ROUTE_CPU_BY_REPLICA, window).mappings()
+                }
         for worker in workers:
-            attributed = routes.get(worker["replica"], {})
+            attributed = by_replica.get(worker["replica"], {})
             worker["requests"] = int(attributed.get("requests") or 0)
             worker["route_loop_cpu_ms"] = float(attributed.get("route_loop_cpu_ms") or 0)
             worker["route_thread_cpu_ms"] = float(attributed.get("route_thread_cpu_ms") or 0)
-        return workers
+        return {"routes": routes, "workers": workers}

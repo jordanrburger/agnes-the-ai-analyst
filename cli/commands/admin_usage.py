@@ -1460,9 +1460,11 @@ def _worker_load_lines(data: dict) -> list[str]:
         lines.append(
             f"  {worker['replica']}: loop lag mean {worker['lag_ms_mean']:.1f} ms, max {worker['lag_ms_max']:.0f} ms; "
             f"CPU {worker['process_cpu_ms']:.0f} ms, not attributed {worker['unattributed_cpu_ms']:.0f} ms; "
-            f"database pool {worker['pool_waits']} of {worker['pool_acquires']} acquisitions waited, "
-            f"longest {worker['pool_wait_ms_max']:.0f} ms, {worker['pool_timeouts']} timeouts, "
-            f"up to {worker['pool_in_use_max']} of {worker['pool_capacity']} connections in use"
+            f"database pool {worker['pool_waits']} of "
+            f"{worker['pool_acquires'] + worker['pool_timeouts']} attempts waited, "
+            f"longest {worker['pool_wait_ms_max']:.0f} ms, {worker['pool_timeouts']} timed out, "
+            f"up to {worker['pool_in_use_max']} of "
+            f"{'unlimited' if worker['pool_capacity'] < 0 else worker['pool_capacity']} connections in use"
         )
     if not data["workers"]:
         lines.append("  no server process reported in this period")

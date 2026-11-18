@@ -5,7 +5,6 @@ import contextvars
 import logging
 import threading
 import time
-import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -14,11 +13,13 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 SWITCH = "worker_load_metrics"
+OTHER_METHOD = "OTHER"
 FLUSH_INTERVAL_SECONDS = 10.0
 LAG_SAMPLE_SECONDS = 0.25
 PRUNE_INTERVAL_SECONDS = 3600.0
 RETENTION_DAYS = 7
 MAX_ROUTE_CELLS = 4000
+OVERFLOW_ROUTE = "__overflow__"
 POOL_WAIT_THRESHOLD_SECONDS = 0.001
 
 
@@ -68,7 +69,7 @@ _routes: dict[tuple[int, str, str], _RouteCell] = {}
 _workers: dict[int, _WorkerCell] = {}
 _last_warning = 0.0
 _installed: tuple[Any, Any, Any, Any] | None = None
-_LIFETIME = uuid.uuid4().hex[:8]
+_controller: asyncio.Task[None] | None = None
 
 
 def active() -> bool:
@@ -100,14 +101,17 @@ def finish(request: Request, method: str, route: str) -> None:
             _request.reset(request.token)
         except ValueError:
             _request.set(None)
-    key = (_minute(time.time()), method, route)
     with _lock:
+        minute = _minute(time.time())
         cpu = request.loop_cpu + request.thread_cpu
+        key = (minute, method, route)
         cell = _routes.get(key)
         if cell is None:
             if len(_routes) >= MAX_ROUTE_CELLS:
-                return
-            cell = _routes[key] = _RouteCell()
+                key = (minute, OTHER_METHOD, OVERFLOW_ROUTE)
+                cell = _routes.get(key)
+            if cell is None:
+                cell = _routes[key] = _RouteCell()
         cell.requests += 1
         cell.wall_s_sum += wall
         cell.wall_s_max = max(cell.wall_s_max, wall)
@@ -132,7 +136,7 @@ class RouteSteps:
     __slots__ = ("_request", "_steps")
 
     def __init__(self, handling: Any, request: Request) -> None:
-        self._steps = handling.__await__()
+        self._steps = handling.__await__() if hasattr(handling, "__await__") else handling
         self._request = request
 
     def __await__(self) -> RouteSteps:
@@ -166,6 +170,8 @@ def _metered_in_thread(func: Callable[..., Any]) -> Callable[..., Any]:
     request = _request.get()
 
     def run(*args: Any, **kwargs: Any) -> Any:
+        if not _active:
+            return func(*args, **kwargs)
         started = time.thread_time()
         try:
             return func(*args, **kwargs)
@@ -220,7 +226,7 @@ def pool_acquired(waited_seconds: float, in_use: int, capacity: int) -> None:
         if waited_seconds >= POOL_WAIT_THRESHOLD_SECONDS:
             cell.pool_waits += 1
         cell.pool_in_use_max = max(cell.pool_in_use_max, in_use)
-        cell.pool_capacity = max(cell.pool_capacity, capacity)
+        cell.pool_capacity = capacity
 
 
 def pool_timed_out(waited_seconds: float, in_use: int, capacity: int) -> None:
@@ -233,7 +239,7 @@ def pool_timed_out(waited_seconds: float, in_use: int, capacity: int) -> None:
         cell.pool_wait_s_sum += waited_seconds
         cell.pool_wait_s_max = max(cell.pool_wait_s_max, waited_seconds)
         cell.pool_in_use_max = max(cell.pool_in_use_max, in_use)
-        cell.pool_capacity = max(cell.pool_capacity, capacity)
+        cell.pool_capacity = capacity
 
 
 def _sample(lag: float, process_cpu: float, loop_thread_cpu: float) -> None:
@@ -247,9 +253,9 @@ def _sample(lag: float, process_cpu: float, loop_thread_cpu: float) -> None:
 
 
 def _replica() -> str:
-    from app.observability.metrics import replica_id
+    from src.session_telemetry.ledger import _replica as ledger_replica
 
-    return f"{replica_id()}:{_LIFETIME}"
+    return ledger_replica()
 
 
 def _ms(seconds: float) -> float:
@@ -392,18 +398,23 @@ async def _sample_forever(loop: asyncio.AbstractEventLoop) -> None:
         process_cpu, loop_thread_cpu = now_process, now_thread
 
 
-async def _stop(sampler: asyncio.Task[None] | None) -> None:
-    _deactivate()
-    if sampler is not None:
-        sampler.cancel()
-        await asyncio.gather(sampler, return_exceptions=True)
+async def _flush_now() -> None:
     await asyncio.to_thread(flush)
-    reset()
 
 
-async def run_loop(interval: float = FLUSH_INTERVAL_SECONDS) -> None:
+async def _prune_now() -> None:
+    await asyncio.to_thread(prune)
+
+
+def _idle(task: asyncio.Task[None] | None) -> bool:
+    return task is None or task.done()
+
+
+async def _control(interval: float) -> None:
     loop = asyncio.get_running_loop()
     sampler: asyncio.Task[None] | None = None
+    flushing: asyncio.Task[None] | None = None
+    pruning: asyncio.Task[None] | None = None
     last_prune: float | None = None
     try:
         while True:
@@ -412,19 +423,43 @@ async def run_loop(interval: float = FLUSH_INTERVAL_SECONDS) -> None:
                 _activate()
                 sampler = asyncio.create_task(_sample_forever(loop), name="worker-load-sampler")
             elif not wanted and _active:
-                await _stop(sampler)
-                sampler = None
-            await asyncio.sleep(interval)
-            if not _active:
-                continue
-            await asyncio.to_thread(flush)
-            if last_prune is None or time.monotonic() - last_prune > PRUNE_INTERVAL_SECONDS:
+                _deactivate()
+                if sampler is not None:
+                    sampler.cancel()
+                    sampler = None
+                if _idle(flushing):
+                    flushing = asyncio.create_task(_flush_now(), name="worker-load-flush")
+            elif _active and _idle(flushing):
+                flushing = asyncio.create_task(_flush_now(), name="worker-load-flush")
+            due = last_prune is None or time.monotonic() - last_prune > PRUNE_INTERVAL_SECONDS
+            if due and not _unsupported and _idle(pruning):
                 last_prune = time.monotonic()
-                await asyncio.to_thread(prune)
+                pruning = asyncio.create_task(_prune_now(), name="worker-load-prune")
+            await asyncio.sleep(interval)
     except asyncio.CancelledError:
-        if _active:
-            await _stop(sampler)
+        was_active = _active
+        _deactivate()
+        pending = [task for task in (sampler, pruning) if task is not None]
+        for task in pending:
+            task.cancel()
+        if flushing is not None:
+            pending.append(flushing)
+        await asyncio.gather(*pending, return_exceptions=True)
+        if was_active:
+            await _flush_now()
+        reset()
         raise
+
+
+async def run_loop(interval: float = FLUSH_INTERVAL_SECONDS) -> None:
+    global _controller
+    if _controller is not None and not _controller.done():
+        return
+    _controller = asyncio.current_task()
+    try:
+        await _control(interval)
+    finally:
+        _controller = None
 
 
 def reset() -> None:

@@ -6,7 +6,6 @@ from app.observability.metrics import path_template_of
 from src.observability import worker_load
 
 _METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"})
-OTHER_METHOD = "OTHER"
 
 
 class WorkerLoadMiddleware:
@@ -21,8 +20,10 @@ class WorkerLoadMiddleware:
         try:
             await self.app(scope, receive, send)
         finally:
-            method = scope.get("method", OTHER_METHOD)
-            worker_load.finish(request, method if method in _METHODS else OTHER_METHOD, path_template_of(scope))
+            method = scope.get("method", worker_load.OTHER_METHOD)
+            worker_load.finish(
+                request, method if method in _METHODS else worker_load.OTHER_METHOD, path_template_of(scope)
+            )
 
 
 class RouteCpuMiddleware:

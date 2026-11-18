@@ -99,13 +99,13 @@ def build_report(window: str, limit: int, now: datetime | None = None) -> dict:
     at = (now or datetime.now(UTC)).astimezone(UTC)
     until = at.replace(second=0, microsecond=0) + timedelta(minutes=1)
     since = until - WINDOWS[window]
-    repo = worker_load_repo()
+    found = worker_load_repo().report(since, until, limit)
     return {
         "window": window,
         "generated_at": at,
         "period": {"since": since, "until": until, "minutes": int(WINDOWS[window].total_seconds() // 60)},
-        "routes": [_route(row) for row in repo.route_totals(since, until, limit)],
-        "workers": [_worker(row) for row in repo.worker_totals(since, until)],
+        "routes": [_route(row) for row in found["routes"]],
+        "workers": [_worker(row) for row in found["workers"]],
     }
 
 
@@ -120,7 +120,7 @@ def worker_load_report(
     limit: Annotated[int, Query(ge=1, le=MAX_ROUTES)] = DEFAULT_ROUTES,
     admin: dict = Depends(require_admin),
 ) -> dict:
-    """API worker load for one period. `routes` lists the route templates that used the most CPU, each with its request count, wall time and the CPU time measured while handling it, split into time on the event loop (`loop_cpu_ms_sum`) and time in worker threads (`thread_cpu_ms_sum`). `workers` has one entry per server process: event-loop lag, CPU of the whole process against the CPU attributed to routes and to background work (`unattributed_cpu_ms` is the rest), and the database connection pool (acquisitions, how many waited, wait time, timeouts, connections in use against capacity). A request is counted in the minute it ends. Answers 404 while the worker load metrics switch is off."""
+    """API worker load for one period. `routes` lists the route templates that used the most CPU, each with its request count, wall time and the CPU time measured while handling it, split into time on the event loop (`loop_cpu_ms_sum`) and time in worker threads (`thread_cpu_ms_sum`). `workers` has one entry per server process: event-loop lag, CPU of the whole process against the CPU attributed to routes and to background work (`unattributed_cpu_ms` is the rest), and the database connection pool (acquisitions, attempts that waited 1 ms or longer including timed-out ones, wait time, timeouts, connections in use against capacity, `-1` when the pool has no limit). Routes beyond the per-process limit of distinct routes in a minute are counted under `__overflow__`. A request is counted in the minute it ends. Answers 404 while the worker load metrics switch is off."""
     report = build_report(window, limit)
     log_safe(
         user_id=admin["id"],

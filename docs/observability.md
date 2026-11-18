@@ -1628,9 +1628,12 @@ With the `worker_load_metrics` switch on (off by default,
 [`feature-flags.md`](feature-flags.md)), every server process measures what its
 own work costs and writes it to Postgres once every 10 seconds, the same way the
 OTLP receiver keeps its outcome ledger: counters in memory, one upsert per open
-minute, 7 days kept, pruned hourly. Off, nothing is measured: a request pays one
+minute, 7 days kept. Off, nothing is measured: a request pays one
 flag check in each of the two middlewares and nothing else runs. Each process rereads the
-switch every 10 seconds, so a change needs no restart. Postgres only.
+switch every 10 seconds, so a change needs no restart; the write runs beside that
+check, so a slow database never delays turning the measuring off. Pruning runs
+hourly in every process whether the switch is on or off, so rows from an earlier
+incident still go after 7 days. Postgres only.
 
 Read it with `GET /api/admin/telemetry/worker-load` (`agnes admin telemetry
 worker-load`, MCP `admin_telemetry_worker_load`), which sums a period, or from
@@ -1640,7 +1643,9 @@ per process lifetime, as in `otlp_outcome_minutes`, so the two join on
 
 `worker_route_minutes`, one row per minute, process, method and route template
 (never the raw path; an unmatched request is `__unmatched__`, an unusual method
-`OTHER`):
+`OTHER`; once a process holds 4,000 distinct minute and route cells that it has
+not written yet, for example while the database is unreachable, further routes
+are counted under `OTHER __overflow__` so no request is lost from the totals):
 
 | Column | Meaning |
 |---|---|
@@ -1661,7 +1666,7 @@ per process lifetime, as in `otlp_outcome_minutes`, so the two join on
 | `pool_acquires` | connections taken from the app-state pool |
 | `pool_waits`, `pool_wait_ms_sum`, `pool_wait_ms_max` | acquisitions that took 1 ms or longer (timed-out attempts included), and the time from asking to holding a connection, which includes opening a new one when the pool grows |
 | `pool_timeouts` | acquisitions that gave up |
-| `pool_in_use_max`, `pool_capacity` | most connections checked out at once, against pool size plus overflow |
+| `pool_in_use_max`, `pool_capacity` | most connections checked out at once, against pool size plus overflow (`-1` when the overflow is unlimited) |
 
 ### What CPU per route means
 
