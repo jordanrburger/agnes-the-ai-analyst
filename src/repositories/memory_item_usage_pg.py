@@ -140,22 +140,20 @@ class MemoryItemUsagePgRepository:
         self, thread_ids: Sequence[str], *, reader: MemoryReader, timeout_ms: int = SOURCES_TIMEOUT_MS
     ) -> dict[str, set[str]]:
         reader.require_organisation()
-        from app.chat.sources import parse_claims
+        from app.chat.sources import extract_block, parse_claims
         from src.memory_rules import SAFE_ITEM_ID_RE
 
         wanted = list(dict.fromkeys(t for t in thread_ids if t))
         named: dict[str, set[str]] = {}
         stmt = sa.text(
-            "SELECT session_id, block FROM (SELECT session_id, "
-            "substring(content FROM '(?i)```sources[ \\t]*\\r?\\n(.*?)```') AS block FROM chat_messages "
-            "WHERE session_id = ANY(:ids) AND role = 'assistant' AND content ILIKE '%```sources%') b "
-            "WHERE block ILIKE '%memory%'"
+            "SELECT session_id, content FROM chat_messages "
+            "WHERE session_id = ANY(:ids) AND role = 'assistant' AND content ILIKE '%```sources%'"
         )
         for start in range(0, len(wanted), _CHUNK):
             with self._engine.begin() as conn:
                 conn.execute(sa.text("SELECT set_config('statement_timeout', :ms, true)"), {"ms": str(timeout_ms)})
-                for session_id, block in conn.execute(stmt, {"ids": wanted[start : start + _CHUNK]}):
-                    for claim in parse_claims(block or ""):
+                for session_id, content in conn.execute(stmt, {"ids": wanted[start : start + _CHUNK]}):
+                    for claim in parse_claims(extract_block(content or "") or ""):
                         words = claim.ref.split()
                         ref = words[0].strip("`") if words else ""
                         if claim.kind == "memory" and SAFE_ITEM_ID_RE.match(ref):

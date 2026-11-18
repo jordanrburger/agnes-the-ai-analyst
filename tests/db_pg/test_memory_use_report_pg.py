@@ -9,6 +9,7 @@ pytestmark = pytest.mark.pg
 
 NOW = datetime(2026, 11, 18, 12, tzinfo=UTC)
 CITED = "Revenue is 10.\n\n```sources\nmemory: m_vat Revenue excludes VAT\ntable: orders\n```\n"
+LATER_BLOCK = "Headcount is 4.\n\n```sources\ntable: people\n```\n\n```text\nmemory: m_vat\n```\n"
 
 
 @pytest.fixture
@@ -58,7 +59,7 @@ def _seed(engine):
     conversations = {
         "c_cited": ("finance", True, ["delivered", "retrieved"], CITED, "revenue by month"),
         "c_loaded": ("finance", False, ["delivered"], "No sources.", "pipeline review"),
-        "c_searched": (None, True, ["retrieved"], "No sources.", "headcount"),
+        "c_searched": (None, True, ["retrieved"], LATER_BLOCK, "headcount"),
         "c_topic": ("finance", True, [], "No sources.", "margin by project"),
         "c_terms": (None, False, [], "No sources.", "invoice totals with VAT"),
         "c_none": (None, True, [], "No sources.", "office move"),

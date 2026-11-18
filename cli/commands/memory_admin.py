@@ -1020,6 +1020,9 @@ def memory_use_report(
     Per active item: conversations it was loaded into, searched for and cited in, the context it cost, and
     candidate misses, conversations where it may have applied but was neither loaded nor cited. Candidates are
     not confirmed. Searched and cited are told apart only in chat.
+
+    Server-only: memory usage, conversation analysis and chat answers are app-state on the server, never pulled
+    locally, so there is nothing to scope.
     """
     resp = api_get("/api/memory/use-report", params={"days": days})
     if resp.status_code != 200:
@@ -1059,6 +1062,7 @@ def memory_use_report(
             f"analyst retrieved {item['retrieved_unsplit']}  tokens {item['context_tokens']}  "
             f"succeeded when loaded {_percent(item['success_rate_when_loaded'])}  candidate misses {missed}"
         )
+    typer.echo("source: server")
 
 
 @memory_admin_app.command("use-judge")
@@ -1072,6 +1076,9 @@ def memory_use_judge(
 
     Without --confirm it is a dry run: it counts the model calls and their cost ceiling and calls nothing. With
     --confirm it queues one run that stops before passing --max-usd; read it with use-judge-result.
+
+    Server-only: the run is a server job over memory usage, conversation analysis and chat answers, which are
+    app-state on the server and never pulled locally, so there is nothing to scope.
     """
     resp = api_post("/api/memory/use-report/judge", json={"days": days, "max_usd": max_usd, "confirm": confirm})
     if resp.status_code not in (200, 202):
@@ -1091,8 +1098,9 @@ def memory_use_judge(
     )
     if not body["started"]:
         typer.echo("dry run: nothing was called. Add --confirm to start the run.")
-        return
-    typer.echo(f"started: job {body['job_id']}" + ("  (already queued today)" if body["deduped"] else ""))
+    else:
+        typer.echo(f"started: job {body['job_id']}" + ("  (already queued today)" if body["deduped"] else ""))
+    typer.echo("source: server")
 
 
 @memory_admin_app.command("use-judge-result")
@@ -1100,7 +1108,10 @@ def memory_use_judge_result(
     job_id: str = typer.Argument(..., help="The job id use-judge printed"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Show the per-item counts of one memory use judge run."""
+    """Show the per-item counts of one memory use judge run.
+
+    Server-only: a judge run and its result are a server job's app-state, never pulled locally.
+    """
     resp = api_get(f"/api/memory/use-report/judge/{job_id}")
     if resp.status_code != 200:
         _fail_not_found(resp, "read the memory use judge run", "Check the job id use-judge printed.")
@@ -1111,6 +1122,7 @@ def memory_use_judge_result(
     typer.echo(f"status: {body['status']}" + (f"  error: {body['error']}" if body.get("error") else ""))
     result = body.get("result")
     if not result:
+        typer.echo("source: server")
         return
     typer.echo(
         f"model: {result['model'] or 'unresolved'}  calls: {result['calls_made']} of {result['calls_planned']}  "
@@ -1123,3 +1135,4 @@ def memory_use_judge_result(
             f"applied {item['applied_when_loaded']}, used {item['used_when_loaded']}; candidates judged "
             f"{item['judged_candidates']}, confirmed misses {item['confirmed_misses']}; unanswered {item['unanswered']}"
         )
+    typer.echo("source: server")
