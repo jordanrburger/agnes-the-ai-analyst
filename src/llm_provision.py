@@ -197,7 +197,7 @@ def _fill_if_unset(
 
 
 def _check_labels(body: LlmProvisionBody, snapshot: dict[str, Any]) -> None:
-    if body.request_labels is None:
+    if not body.request_labels:
         return
     node: Any = snapshot
     for key in ("ai", "vertex", "request_labels"):

@@ -30,7 +30,7 @@ MAX_LENGTH = 63
 _KEY = re.compile(r"[a-z][a-z0-9_-]{0,62}")
 _INVALID_CHARS = re.compile(r"[^a-z0-9_-]+")
 _METADATA_MAX_BYTES = 256
-_GCP_PROJECT_ID = re.compile(r"(?:[a-z][a-z0-9.-]{0,62}:)?[a-z][a-z0-9-]{4,28}[a-z0-9]")
+_GCP_PROJECT_ID = re.compile(r"(?:[a-z0-9][a-z0-9.-]{0,252}:)?[a-z][a-z0-9-]{4,28}[a-z0-9]")
 _GCP_PROJECT_NUMBER = re.compile(r"[0-9]{1,20}")
 
 _gcp_project: tuple[str | None, str | None] | None = None
