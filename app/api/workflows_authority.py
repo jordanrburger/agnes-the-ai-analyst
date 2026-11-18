@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field, field_validator
 
 from app.api.workflows import people_info, require_workflows_surface
-from app.artifacts.access import effective_level, human_id
+from app.artifacts.access import effective_level, human_id, require_artifact_level
 from app.auth.access import is_admin_session, require_admin_all_surface
 from app.auth.dependencies import get_current_user, require_person_credential
 from src.audit_helpers import log_safe
@@ -20,6 +20,7 @@ from src.workflows import operators
 from src.workflows.operators import Operator
 
 router = APIRouter(prefix="/api/workflows", tags=["workflows"], dependencies=[Depends(require_workflows_surface)])
+_require_manage = require_artifact_level("manage")
 safety_router = APIRouter(prefix="/api/workflows", tags=["workflows"])
 
 
@@ -511,7 +512,9 @@ def activate(artifact_id: str, body: WorkflowActivateBody, user: Any = Depends(r
     return activation
 
 
-@router.post("/{artifact_id}/consent-asks", response_model=WorkflowAskLendersOut)
+@router.post(
+    "/{artifact_id}/consent-asks", response_model=WorkflowAskLendersOut, dependencies=[Depends(_require_manage)]
+)
 def ask_lenders(artifact_id: str, body: WorkflowAskLendersBody, user: Any = Depends(require_person_credential)) -> dict:
     """Ask each person whose consent or lent agent the version still misses to lend it (owner only, a person). Each gets one notification per missing consent and authority epoch; reading readiness asks nobody."""
     owner = human_id(user)
