@@ -98,11 +98,22 @@ function DataRequestsRoute() {
     onError: (error: Error) => toast(`Could not resolve it: ${failureMessage(error)}`, 'error'),
   })
 
+  const start = useMutation({
+    mutationFn: (id: string) => client.startDataRequest(id),
+    onSuccess: () => {
+      toast('Marked as in progress. The people who asked see it on their reports.', 'success')
+      void queryClient.invalidateQueries({ queryKey: ['improvement', 'data-requests'] })
+    },
+    onError: (error: Error) =>
+      toast(`Could not mark it in progress: ${failureMessage(error)}`, 'error'),
+  })
+
+  const anyInProgress = (open.data ?? []).some((row) => row.state === 'in_progress')
   const show = (id: string | undefined) =>
     void navigate({ resetScroll: false, search: (prev) => ({ ...prev, open: id }) })
   const openColumns = useMemo(
-    () => openDataRequestColumns((id) => openHref(DATA_REQUESTS_PATH, search, id)),
-    [search],
+    () => openDataRequestColumns((id) => openHref(DATA_REQUESTS_PATH, search, id), anyInProgress),
+    [search, anyInProgress],
   )
   const closedColumns = useMemo(
     () => resolvedDataRequestColumns((id) => openHref(DATA_REQUESTS_PATH, search, id)),
@@ -202,7 +213,11 @@ function DataRequestsRoute() {
             ? detail.data
             : 'loading',
         known,
-        { resolve: setResolving, close: () => show(undefined) },
+        {
+          resolve: setResolving,
+          markInProgress: (row) => start.mutate(row.id),
+          close: () => show(undefined),
+        },
       )}
     >
       <DataRequestResolveDialog

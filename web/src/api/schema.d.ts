@@ -1807,6 +1807,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/data-requests/{request_id}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["start_data_request_api_admin_data_requests__request_id__start_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/data-sources/overview": {
         parameters: {
             query?: never;
@@ -30540,6 +30556,7 @@ export interface components {
             detail: string;
             missing: "data" | "definition";
             question: string;
+            source_hint?: components["schemas"]["SourceHint"] | null;
             table_ids?: string[];
             what: string;
         };
@@ -30561,7 +30578,7 @@ export interface components {
             missing: "data" | "definition";
             question: string;
             resolved_at?: string | null;
-            state: "open" | "added" | "duplicate" | "declined" | "resolved";
+            state: "open" | "in_progress" | "added" | "duplicate" | "declined" | "resolved";
             table_ids: string[];
             what: string;
         };
@@ -33962,20 +33979,25 @@ export interface components {
             added_table_ids?: string[];
             created_at: string;
             id: string;
+            in_progress_at?: string | null;
+            in_progress_by?: string | null;
             merged_into?: string | null;
             people: number;
             reports: number;
             resolution_note?: string | null;
             resolved_at?: string | null;
             resolved_by?: string | null;
-            state: "open" | "added" | "duplicate" | "declined";
+            state: "open" | "in_progress" | "added" | "duplicate" | "declined";
             updated_at: string;
             what: string;
         };
         DataRequestDetail: {
             added_table_ids?: string[];
+            can_mark_in_progress: boolean;
             created_at: string;
             id: string;
+            in_progress_at?: string | null;
+            in_progress_by?: string | null;
             merged_into?: string | null;
             people: number;
             reports: number;
@@ -33983,7 +34005,8 @@ export interface components {
             resolution_note?: string | null;
             resolved_at?: string | null;
             resolved_by?: string | null;
-            state: "open" | "added" | "duplicate" | "declined";
+            source_hints?: components["schemas"]["SourceHint"][];
+            state: "open" | "in_progress" | "added" | "duplicate" | "declined";
             updated_at: string;
             what: string;
         };
@@ -33999,6 +34022,7 @@ export interface components {
             id: string;
             question: string;
             reporter?: string | null;
+            source_hint?: components["schemas"]["SourceHint"] | null;
             surface: string;
             table_ids: string[];
             user_id: string;
@@ -36453,6 +36477,7 @@ export interface components {
             conflicted: number;
             counted: number;
             group?: string | null;
+            mixed_units?: boolean | null;
             no_value: number;
             no_via?: number | null;
             provisional?: number | null;
@@ -36483,6 +36508,7 @@ export interface components {
             rows: components["schemas"]["GraphAggregateRow"][];
             rows_truncated: boolean;
             scope_note: string;
+            units?: components["schemas"]["GraphAggregateUnit"][] | null;
             unparsed: number;
             value?: number | string | null;
         };
@@ -36521,6 +36547,12 @@ export interface components {
             id: string;
             provisional?: boolean | null;
             src?: string | null;
+            unit?: string | null;
+            value?: number | string | null;
+        };
+        GraphAggregateUnit: {
+            counted: number;
+            unit?: string | null;
             value?: number | string | null;
         };
         GraphAggregateVia: {
@@ -46692,6 +46724,12 @@ export interface components {
             gap_id: string;
             title: string;
         };
+        SourceHint: {
+            location: string;
+            quote: string;
+            report: string;
+            system: string;
+        };
         SourceLastRun: {
             created_at?: string | null;
             deferred: components["schemas"]["RejectionRow"][];
@@ -55696,6 +55734,49 @@ export interface operations {
                 "application/json": components["schemas"]["DataRequestResolutionBody"];
             };
         };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataRequestDetail"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_data_request_api_admin_data_requests__request_id__start_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             200: {
                 headers: {

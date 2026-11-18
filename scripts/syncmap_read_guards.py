@@ -95,6 +95,8 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
             "scripts/syncmap_read_guards.py",
             "scripts/facts_quality_report.py",
             "scripts/eval/graph_reader.py",
+            "src/graph_typed_values.py",
+            "scripts/graph/rebuild_typed_values.py",
         ),
         "functions": (
             *_pairs(
@@ -130,6 +132,7 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
                 "StoredReader.chunks_for",
                 "StoredReader.batch",
             ),
+            *_pairs("src/sharepoint_access/typed_search.py", "candidate_ids"),
             *_pairs("src/repositories/file_corpora_pg.py", "FileCorporaPgRepository.retire_if_empty"),
             *_pairs("src/repositories/file_corpora.py", "FileCorporaRepository.retire_if_empty"),
             *_pairs(
