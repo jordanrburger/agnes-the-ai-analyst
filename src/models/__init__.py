@@ -196,6 +196,7 @@ from src.models.issue_connectors import (
 )
 from src.models.issue_reports import IssueComment, IssueCommentAttachment, IssueReport
 from src.models.support_pull_state import SupportPullState
+from src.models.service_problem_posts import ServiceProblemPost
 from src.models.issue_triage import (
     IssueAnswerHold,
     IssueReleasedKey,
@@ -635,6 +636,7 @@ __all__ = [
     "IssueConnectorMessage",
     "IssueConnectorPerson",
     "SupportPullState",
+    "ServiceProblemPost",
     "IssueReleasedKey",
     "IssueResponderMove",
     "IssueTriage",

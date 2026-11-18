@@ -901,8 +901,8 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "days",
         "help": "How long to keep the steps, sends and results of finished workflow runs. Empty keeps "
-        "instance workflow runs 30 days and people's workflow runs forever; a number applies to all, "
-        "0 keeps them forever. A short record of each run stays in the audit log for as long as the audit log keeps its entries.",
+        "instance workflow runs 30 days and people's workflow runs forever; a number applies to all and is at "
+        "least 7, 0 keeps them forever. A short record of each run stays in the audit log for as long as the audit log keeps its entries.",
     },
     "retention.artifact_visits_days": {
         "label": "Keep artifact visits for",
@@ -3242,29 +3242,14 @@ FIELDS: dict[str, _Field] = {
         "help": "Pages that explain what Agnes can do and what is new, reached from the Help menu. Off by default.",
         "control": "toggle",
     },
-    "features.workflow_rework_loops": {
-        "label": "Workflow rework loops",
-        "area": "server",
-        "group": "AI",
-        "tier": "advanced",
-        "help": "Lets a workflow return to the start of a declared block when an approval inside it is rejected, "
-        "and lets an approver agent hand an approval to a person. Needs Agentic workflows. Off by default.",
-    },
-    "features.workflow_email_send": {
-        "label": "Workflow email",
-        "area": "server",
-        "group": "AI",
-        "tier": "advanced",
-        "help": "Lets a workflow send an email from the instance's mail relay in a named person's name, after that "
-        "person approves the exact text. Needs agentic workflows and a configured mail relay. Off by default.",
-    },
     "features.agent_workflows": {
         "label": "Agentic workflows",
         "area": "server",
         "group": "AI",
         "tier": "advanced",
         "help": "Lets people write, validate and list workflows: processes in a declarative language stored as "
-        "Artifacts. Needs Artifacts. Off by default.",
+        "Artifacts, with email, Jira, data and web reads, rework loops, other people's agents and phone calls. "
+        "Needs Artifacts. Off by default.",
     },
     "features.agent_workflows_engine": {
         "label": "Workflows engine only",
@@ -3273,46 +3258,6 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Runs workflows (schedules, actions, signed triggers) while agentic workflows stay hidden: "
         "people get 404, admins see only instance workflows. Off by default.",
-    },
-    "features.workflow_shared_agents": {
-        "label": "Other people's agents in workflows",
-        "area": "server",
-        "group": "AI",
-        "tier": "advanced",
-        "help": "Lets a person lend an agent to run or approve steps of a workflow; the workflow's owner runs a copy "
-        "under their own account. Needs Agentic workflows. Off by default.",
-    },
-    "features.workflow_data_reads": {
-        "label": "Data for workflow agents",
-        "area": "server",
-        "group": "AI",
-        "tier": "advanced",
-        "help": "Lets workflows read a fixed query over catalog tables and search a collection, and hand the "
-        "result to an agent step. Needs agentic workflows. Off by default.",
-    },
-    "features.workflow_web_reads": {
-        "label": "Web pages for workflow agents",
-        "area": "server",
-        "group": "AI",
-        "tier": "advanced",
-        "help": "Lets workflows read public web pages from domains they bind, and hand the text to an agent "
-        "step. Needs agentic workflows. Off by default.",
-    },
-    "features.workflow_jira_actions": {
-        "label": "Workflow Jira action",
-        "area": "server",
-        "group": "AI",
-        "tier": "advanced",
-        "help": "Lets workflows create Jira issues through the Atlassian connection, in a project and issue type "
-        "fixed by the workflow. Needs agentic workflows. Off by default.",
-    },
-    "features.workflow_phone_calls": {
-        "label": "Workflow phone calls",
-        "area": "server",
-        "group": "AI",
-        "tier": "advanced",
-        "help": "Lets a workflow have an agent ring a number and ask fixed questions, after a person approves "
-        "the exact call. Needs agentic workflows and voice calls. Off by default.",
     },
     "features.desktop_app_download": {
         "label": "macOS app download",
@@ -4268,6 +4213,15 @@ FIELDS: dict[str, _Field] = {
         "its limit, how far the reports are behind and who is covered. The receiver counts either way.",
         "control": "toggle",
     },
+    "features.telemetry_identity_paging": {
+        "label": "Page client identities and count their unassigned sessions",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "The admin list of client identities shows how many of each identity's sessions are unassigned, can "
+        "list only the identities that have some, busiest first, and pages past the first page with a total.",
+        "control": "toggle",
+    },
     "features.telemetry_identity_hints": {
         "label": "Keep e-mail hints on shared-token identities",
         "area": "privacy",
@@ -4276,6 +4230,15 @@ FIELDS: dict[str, _Field] = {
         "help": "When a session sent with a shared telemetry token names an e-mail that matches no account, its "
         "identity keeps that e-mail as a hint for admins assigning it, and admins can read what the identity's "
         "recent telemetry says about who sent it. A hint never attributes a session.",
+        "control": "toggle",
+    },
+    "features.telemetry_identity_assign": {
+        "label": "Assign telemetry identities from Telemetry health",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "Admins can assign an identity without an account from the Telemetry health page, with a "
+        "suggested account from its hint, and get an Inbox notification when identities newly need one.",
         "control": "toggle",
     },
     "features.session_projection_incremental": {
@@ -5126,6 +5089,16 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A person asks the chat to share an artifact with people or groups, and in their own live chat it "
         "is shared at once with an Undo. Sharing with everyone still asks. Off by default.",
+        "control": "toggle",
+    },
+    "features.settings_follow_approval_level": {
+        "label": "Agent settings changes follow the approval level",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "Changes an agent makes to its own settings and schedules from a person's chat follow how much that "
+        "person lets the agent do without asking. Deleting an agent, raising its autonomy, sharing with everyone "
+        "and removing every limit always ask. Off by default.",
         "control": "toggle",
     },
     "features.approval_levels": {
@@ -8019,13 +7992,23 @@ FIELDS: dict[str, _Field] = {
         "unit": "minutes",
         "help": "Time since the last successful run of an instance workflow after which admins get a second alert.",
     },
+    "workflows.recipients_max_per_run": {
+        "label": "Most people one workflow step may contact per run",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "unit": "people",
+        "help": "The ceiling for a list of recipients taken from a query. A longer list fails the run before "
+        "anyone is contacted.",
+    },
     "workflows.approver_budget_usd": {
         "label": "Most one approver check may cost",
         "area": "ai",
         "group": "Agents",
         "tier": "advanced",
         "unit": "US dollars",
-        "help": "The ceiling for one approver-agent check of a workflow action. A longer action is denied unchecked.",
+        "help": "The ceiling for one model's answer to an approver-agent check of a workflow action. A longer action "
+        "is denied unchecked.",
     },
     "agent_runtime.file_link_ttl_s": {
         "label": "Agent file links work for",
@@ -8186,6 +8169,16 @@ FIELDS: dict[str, _Field] = {
         "help": "Make the item and conversation counts agree, show success rates only from 10 conversations on "
         "each side, flag where conversations an item reached do worse, and split automatic approvals from a "
         "reviewer's.",
+        "control": "toggle",
+    },
+    "corporate_memory_v2.impact_interactive_only": {
+        "label": "Compare only conversations people started",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "On Health & impact and the Conversation Taxonomy, count only conversations a person started that "
+        "ran at least one turn, so scheduled, delegated and API runs and notification feeds don't skew the "
+        "comparison of conversations an item reached with those it didn't.",
         "control": "toggle",
     },
     "features.memory_decision_effects": {

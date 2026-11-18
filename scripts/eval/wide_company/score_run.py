@@ -7,9 +7,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import yaml
 
 from scripts.eval.lock import load_lock, verify_lock
+from scripts.eval.wide_company.layer import lock_cases
 from scripts.eval.wide_company.report import ARMS, build_report, render_markdown
 from scripts.eval.wide_company.scoring import (
     GRADED_FILE,
@@ -22,6 +22,7 @@ from scripts.eval.wide_company.scoring import (
     grade,
     load_answers,
     planned_calls,
+    row_key,
     score_agreement,
 )
 from scripts.eval.wide_company.world import load_truth
@@ -56,7 +57,7 @@ def _parse_source(source: str) -> tuple[str, Path, str | None]:
 
 
 def _load_all(sources: Sequence[str], case_ids: set[str]) -> list[dict[str, Any]]:
-    answers: list[dict[str, Any]] = []
+    by_key: dict[str, dict[str, Any]] = {}
     for source in sources:
         arm, path, source_arm = _parse_source(source)
         if not path.exists():
@@ -67,7 +68,8 @@ def _load_all(sources: Sequence[str], case_ids: set[str]) -> list[dict[str, Any]
             raise ScoreRefused(str(exc)) from exc
         if not loaded:
             raise ScoreRefused(f"{path} holds no answers for arm {arm}")
-        answers += loaded
+        by_key |= {row_key(a): a for a in loaded}
+    answers = list(by_key.values())
     unknown = sorted({str(a["case_id"]) for a in answers} - case_ids)
     if unknown:
         raise ScoreRefused(f"these answers aren't for this lock's cases: {', '.join(unknown[:5])}")
@@ -78,7 +80,7 @@ def run_score(request: ScoreRequest) -> dict[str, Any]:
     lock = load_lock(request.lock)
     verify_lock(lock)
     settings = ScoreSettings.from_lock(lock.raw)
-    cases = yaml.safe_load(lock.file("cases").read_text(encoding="utf-8"))
+    cases = lock_cases(lock)
     by_id = {str(c["id"]): c for c in cases}
     names = NameIndex.from_world(load_truth(lock.file("truth"), int(lock.raw["seed"])))
     answers = _load_all(request.answers, set(by_id))

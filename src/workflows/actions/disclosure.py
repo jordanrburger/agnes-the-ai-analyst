@@ -7,6 +7,7 @@ from typing import Any
 from src.workflows import contracts as contract_registry
 from src.workflows import data_sources
 from src.workflows import definition_view as view
+from src.workflows import web_sources
 from src.workflows.actions.common import Destination
 from src.workflows.actions.errors import ActionBlocked
 from src.workflows.engine.executors import StepContext
@@ -115,6 +116,10 @@ def read_sources_of(definition: Mapping[str, Any]) -> list[dict[str, Any]]:
     step_bodies = dict(steps)
     out: list[dict[str, Any]] = []
     for _name, body in steps:
+        if "agent" in body:
+            hosts = (body.get("profile") or {}).get("egress_allow") if isinstance(body.get("profile"), dict) else None
+            for host in hosts if isinstance(hosts, list) else []:
+                out.append({"kind": web_sources.SOURCE_KIND, "value": host if isinstance(host, str) else None})
         names = [body.get("call") or body.get("action")] if ("call" in body or "action" in body) else []
         names += list(body.get("tools") or []) if isinstance(body.get("tools"), list) else []
         for tool in names:
@@ -124,7 +129,7 @@ def read_sources_of(definition: Mapping[str, Any]) -> list[dict[str, Any]]:
                 continue
             if contract.effect != "read" or contract.source_label is None:
                 continue
-            if contract.name == data_sources.QUERY:
+            if contract.name in data_sources.SQL_CONTRACTS:
                 sql = (body.get("input") or {}).get("sql")
                 out.extend({"kind": src["kind"], "value": src["value"]} for src in data_sources.query_sources(sql))
                 continue
@@ -163,7 +168,7 @@ def enforce(ctx: StepContext, contract: contract_registry.ActionContract, destin
             "a nested workflow reads a source that cannot be identified, so what this destination may see is unknown",
             code="disclosure_blocked",
         )
-    targets = {(contract.audience_kind, d.value) for d in destinations}
+    targets = {(contract.audience_kind, d.disclosed_as) for d in destinations}
     acknowledged = acknowledged_keys(acknowledgements)
     for pair in result.disclosure.get("blocked", []):
         if _resolved_side(definition, pair.get("destination")) in targets:

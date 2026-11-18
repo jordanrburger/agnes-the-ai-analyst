@@ -107,14 +107,8 @@ EXCLUDED_FROM_SWEEP = {
     "usage_visible_to_everyone": "decides whether agnes_sessions_everyone exists, which the RBAC tests assert",
     "admin_pause_covers_reads": "changes which rows a paused admin reads, which the RBAC tests assert",
     "access_policy_remote_surfaces": "its surfaces need a policied live BigQuery or Databricks table, and the shared instance has none",
-    "workflow_rework_loops": "its only surfaces are the validator and the engine of a workflow run, and the shared instance has no activated workflow with a rework block",
-    "workflow_email_send": "turning it on lets a workflow send real mail through the instance relay",
-    "workflow_data_reads": "gates workflow actions that only run inside an activated workflow, which the shared instance has none of",
-    "workflow_web_reads": "gates a workflow action that only runs inside an activated workflow and reads the public internet, which the shared instance has none of",
-    "workflow_jira_actions": "adds no route and needs a connected Atlassian source; its effects are covered by the workflow unit tests",
     "voice_say_voice_follow_agent": "changes the voice of the opening lines of real phone calls",
     "voice_transcription_language_hint": "changes the Gemini Live setup of every voice call, and an unverified field could break them",
-    "workflow_phone_calls": "turning it on lets a workflow ring real phone numbers through the Twilio account",
     "inprocess_llm_runtime": "changes the client every server-side LLM call runs through while the other tests make them",
     "connection_agent_tool_grants": "adds no route; it only adds a field to the connection tool listing an admin reads",
     "scout_runtime": "a run of a person's own agent while it is on takes their repository's writer lease",
@@ -363,7 +357,6 @@ SWEEP: dict[str, SweptFlag] = {
         ),
         surface_needs_on=("artifacts",),
     ),
-    "workflow_shared_agents": SweptFlag(("features", "workflow_shared_agents"), surface_needs_on=("agent_workflows",)),
     "agnes_features": SweptFlag(
         ("features", "agnes_features"),
         (StatusProbe("analyst_a", "/api/agnes-features", (404,), (200,)),),
@@ -457,6 +450,8 @@ SWEEP: dict[str, SweptFlag] = {
     "artifact_reader_version": SweptFlag(("features", "artifact_reader_version")),
     "jobs_retention": SweptFlag(("features", "jobs_retention")),
     "telemetry_identity_hints": SweptFlag(("features", "telemetry_identity_hints")),
+    "telemetry_identity_paging": SweptFlag(("features", "telemetry_identity_paging")),
+    "telemetry_identity_assign": SweptFlag(("features", "telemetry_identity_assign")),
     "vertex_request_labels": SweptFlag(("features", "vertex_request_labels")),
     "service_accounts_v2": SweptFlag(
         ("features", "service_accounts_v2"),
@@ -513,6 +508,7 @@ SWEEP: dict[str, SweptFlag] = {
     "native_table_definition_push": SweptFlag(("features", "native_table_definition_push")),
     "agent_chat_setup": SweptFlag(("features", "agent_chat_setup")),
     "chat_artifact_sharing": SweptFlag(("features", "chat_artifact_sharing")),
+    "settings_follow_approval_level": SweptFlag(("features", "settings_follow_approval_level")),
     "plain_approval_cards": SweptFlag(("features", "plain_approval_cards")),
     "approval_ask_again": SweptFlag(("features", "approval_ask_again")),
     "approval_levels": SweptFlag(
@@ -580,6 +576,9 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "memory_impact_honest_numbers": SweptFlag(
         ("corporate_memory_v2", "impact_honest_numbers"), inert_while_off=("corporate_memory_v2",)
+    ),
+    "memory_impact_interactive_only": SweptFlag(
+        ("corporate_memory_v2", "impact_interactive_only"), inert_while_off=("corporate_memory_v2",)
     ),
     "memory_question_routing": SweptFlag(
         ("corporate_memory_v2", "question_routing"), inert_while_off=("corporate_memory_v2",)

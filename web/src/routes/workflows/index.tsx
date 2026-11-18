@@ -1,10 +1,12 @@
 import { useQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { humanError } from '../../api/errorMessages'
 import { workflowsApi } from '../../features/workflows/api'
 import { ORDERINGS, ownerOf, searchText, workflowColumns } from '../../features/workflows/columns'
 import { LIST_KEY } from '../../features/workflows/keys'
+import { NewWorkflowDialog } from '../../features/workflows/NewWorkflowDialog'
+import { WriteWorkflowDialog } from '../../features/workflows/WriteWorkflowDialog'
 import { workflowState } from '../../features/workflows/present'
 import type { WorkflowListItem } from '../../features/workflows/types'
 import { IndexPage, Note, type FacetSelection } from '../../patterns'
@@ -61,6 +63,9 @@ function WorkflowsRoute() {
       search: (prev: WorkflowsSearch) => ({ ...prev, ...patch }),
     })
   const selection: FacetSelection = { state: split(search.state), owner: split(search.owner) }
+  const [creating, setCreating] = useState(false)
+  const [writing, setWriting] = useState<{ goal: string } | null>(null)
+  const canAuthor = bootstrap.flags?.guards.agent_workflows_authoring === true
 
   return (
     <IndexPage<WorkflowListItem>
@@ -70,6 +75,9 @@ function WorkflowsRoute() {
         subtitle:
           'Processes written down as steps, checked before they can run and run with one person’s rights.',
       }}
+      primaryAction={
+        canAuthor ? { label: 'New workflow', onClick: () => setCreating(true) } : undefined
+      }
       search={{
         label: 'Search workflows',
         placeholder: 'Search by name or owner',
@@ -129,12 +137,36 @@ function WorkflowsRoute() {
           empty: (
             <>
               <p>There are no workflows you can open yet.</p>
-              <p>Ask your agent to turn a repeating process into a workflow, then open it here.</p>
+              <p>
+                Start one with New workflow, from a template or your own words, or ask your agent to
+                turn a repeating process into a workflow.
+              </p>
             </>
           ),
           failed: workflows.error ? 'Failed to load: ' + humanError(workflows.error) : undefined,
         },
       }}
-    />
+    >
+      {canAuthor ? (
+        <>
+          <NewWorkflowDialog
+            open={creating}
+            client={client}
+            email={bootstrap.user.email ?? ''}
+            onClose={() => setCreating(false)}
+            onWrite={(goal) => {
+              setCreating(false)
+              setWriting({ goal })
+            }}
+          />
+          <WriteWorkflowDialog
+            open={writing !== null}
+            client={client}
+            goal={writing?.goal ?? ''}
+            onClose={() => setWriting(null)}
+          />
+        </>
+      ) : null}
+    </IndexPage>
   )
 }

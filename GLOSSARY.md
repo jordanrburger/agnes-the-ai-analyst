@@ -1230,6 +1230,10 @@ _Avoid_: user, device
 The latest e-mails a client identity's sessions sent (`user.email`, `agnes.user`) that matched no account, shown to admins to help them assign it. Never used to attribute a session.
 _Avoid_: claimed e-mail, suggested owner
 
+**Suggested Account**:
+The one active account an identity's Identity Hint points at, shown to admins beside a client identity without an account: the same e-mail, the hint without a contractor `c_` prefix, or, at lower confidence, a name in the hint that matches exactly one account. Never applied on its own; an admin assigns.
+_Avoid_: suggested owner, automatic assignment
+
 **Identity Claims**:
 What a client identity's stored telemetry batches from the last 7 days say about who sent them: per batch, the `agnes.user`, `user.email`, `service.name` and `os.type` values and whether no e-mail arrived. Admins read them to decide whom to assign the identity to. Not a Knowledge Graph Claim.
 _Avoid_: identity attributes, sender details
@@ -1875,8 +1879,12 @@ Work one agent hands to another agent of the same owner to do in the background,
 _Avoid_: Delegation (a synchronous sub-request answered within the same reply), Agent Exchange (between two people's agents)
 
 **Handoff Chain**:
-The agents one piece of handed-off work passed through, in order, shown as one line such as "Pipeline Watch → Deal Desk → Finance Desk". Each agent in it is one the person may use; the person allows each pair of agents once, a handoff back to an agent already in the chain is refused, and Stop stops every agent in it. Exists only where agent chains are turned on.
+The agents one piece of handed-off work passed through, in order, shown as one line such as "Pipeline Watch → Deal Desk → Finance Desk". An agent in it hands on only to agents of its own owner, except that the person's own agent may also hand to an agent shared with them, and the person may use each one; the person allows each pair of agents once, a handoff back to an agent already in the chain is refused, and Stop stops every agent in it. Exists only where agent chains are turned on.
 _Avoid_: Delegation chain, agent pipeline, workflow (a Workflow is a different thing)
+
+**Handoff Permission**:
+One person's standing yes for one agent to hand work to one other agent, in that direction only, such as "Pipeline Watch may hand off to Deal Desk". The receiving agent has the same owner as the handing one or, when the handing agent is the person's own, is an agent shared with them. An unattended run hands off only where a Handoff Permission exists, and otherwise waits for the person to allow it. The person sees, allows ahead of time and takes back each one under "Hands off to" on the agent's page. It belongs to that person alone and is dropped when either agent gets a new owner.
+_Avoid_: Handoff grant, trust (a grant is a group's access to a resource), allowlist
 
 **Thread Footprint**:
 The data a Channel Thread's answers may have been built from; a member reads the thread only while they can read all of it. In this version it is the whole Channel Scope.
@@ -2006,6 +2014,18 @@ _Avoid_: Interval (that counts from activation), cooldown
 The one service app job an Instance Workflow may start, set by an admin and bound to the app's service account at that moment. Revoking it, or a change of the app's service account, stops new runs.
 _Avoid_: Job permission, job binding
 
+**Connected Tool Step**:
+A Workflow step that calls one tool the author picked from a Connection's tools, written `tool.read` for a tool an admin marked read-only and `tool.write` for any other, which needs an approval. An agent step may name such a read-only tool in its tools as `$bindings.<connection>.<tool>` and call it itself. The tool's inputs and class are pinned when the Workflow is activated, and a change to either stops it until it is activated again. It is not a named action such as `slack.post_message`, whose contract is reviewed in code.
+_Avoid_: Generic action, custom action, raw tool call
+
+**Recipient List**:
+The people a Workflow contacts in one run, returned by the author's own query in an `agnes.recipients` step: each with a key, an email address or a phone number, and a name. A person approves the whole list once per run before anyone is contacted, and a send may address only someone on that approved list. It is not an Audience, which is who may read an Artifact.
+_Avoid_: Mailing list, contact list, distribution list
+
+**Workflow Template**:
+A curated example Workflow shipped with Agnes, one of a small gallery grouped by department, that a person picks under New workflow and the designer agent adapts to their case. It is never saved or run as it is: its bindings and tables are placeholders, and what the designer saves is the person's own Workflow. It is not an Agent template, which copies an agent's behaviour.
+_Avoid_: Blueprint, preset, recipe, workflow example (the designer's worked examples are something else)
+
 **Workflow Version**:
 One saved, immutable form of a Workflow's definition, identified by its digest. Saving a version never makes it run; only a Workflow Activation does.
 _Avoid_: Revision, draft, release
@@ -2067,6 +2087,10 @@ _Avoid_: Allowlist, whitelist, site
 **Web Page Read**:
 A call step (`web.fetch`) that reads up to five public pages from a Workflow's Web Domains, without sign-in or cookies, and hands their text and same-site links to an agent step as its input. Page text is untrusted, so every outside write in a Workflow that reads pages needs a person's approval. Distinct from a Workflow Data Read, which reads Agnes's own data, and from web search, which Agnes does not offer.
 _Avoid_: Web search, scraping, crawler
+
+**Step Network**:
+The network every agent step of a Workflow runs in: it reaches Agnes and only the hosts the step lists in `profile.egress_allow`, through a proxy that exists for that one step and ends with it. A step with hosts can read their pages with the `web_fetch` tool, and trying another host fails the step; a step without hosts reaches no website. Distinct from a Web Page Read, a call step that reads pages written in the Workflow, and from the instance-wide sandbox egress mode of chat.
+_Avoid_: Firewall, sandbox egress (alone), allowlist (alone)
 **Workflow Phone Call**:
 A call step in which an agent rings the number of a phone binding, after a person approved that exact call, asks one to five fixed questions and returns the outcome, a short summary and quotes from the written transcript. It opens by saying it is an AI assistant calling on behalf of the Workflow's owner, never rings a number twice for one step, and finishes the step only when its result is published. Distinct from a Voice Call, which a person places to an agent.
 _Avoid_: Outbound call (alone), robocall, dial step
@@ -2080,7 +2104,7 @@ The check, without a model, that everything an activated Workflow depends on exi
 _Avoid_: Health check, preflight
 
 **Test Run**:
-A Workflow Run of the active Workflow Version that reads for real and sends nothing: every write is simulated, and the run detail shows for each write step what it would have sent and where.
+A Workflow Run that reads for real and sends nothing: every write is simulated, and the run detail shows for each write step what it would have sent and where. It runs the active Workflow Version or any other saved Workflow Version; testing a version activates nothing and confirms none of its disclosures.
 _Avoid_: Dry run, simulation
 
 **Workflow Approval**:
@@ -2092,7 +2116,7 @@ A question a human step of a Workflow asks one named person. Only that person an
 _Avoid_: To-do, assignment, ticket. The web app calls it a question: "Questions for you".
 
 **Workflow Consent**:
-Permission a person gives one Workflow to use their own connection for named operations and outputs, or to lend one of their own agents to run or approve named steps; lending also agrees that the agent's instructions are copied into the Workflow's runs. It is visible on the Workflow, expires and can be revoked by the person who gave it, and it ends at a handover unless succession was allowed.
+Permission a person gives one Workflow to use their own connection for named operations and outputs, or to lend one of their own agents to run or approve named steps; lending also agrees that the agent's instructions are copied into the Workflow's runs. The person asked is told in their inbox and gives or withdraws it on a page that needs no access to the Workflow. It is visible on the Workflow, expires and can be revoked by the person who gave it, and it ends at a handover unless succession was allowed.
 _Avoid_: Delegation, grant, impersonation
 
 **Sender Consent**:

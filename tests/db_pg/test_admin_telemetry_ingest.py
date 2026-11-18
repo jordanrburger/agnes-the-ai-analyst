@@ -356,3 +356,194 @@ def test_claims_decode_the_identitys_latest_stored_batches(admin_client, hints_o
             sa.text("select resource from audit_log where action = 'telemetry.identity.claims_read'")
         ).scalars()
         assert set(audited) == {f"telemetry_identity:{identity['id']}"}
+
+
+@pytest.fixture
+def paging_on(monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: name == "telemetry_identity_paging" or real(name))
+
+
+def _seed_identities(seen: dict[str, datetime], sessions: dict[str, list[str | None]]) -> None:
+    with client_sessions_repo().engine.begin() as conn:
+        for identity_id, at in seen.items():
+            conn.execute(
+                sa.text(
+                    "insert into client_identities (id, kind, value, first_seen_at, last_seen_at) "
+                    "values (:id, 'install', :id, :at, :at)"
+                ),
+                {"id": identity_id, "at": at},
+            )
+        for identity_id, owners in sessions.items():
+            for n, owner in enumerate(owners):
+                conn.execute(
+                    sa.text(
+                        "insert into client_sessions (id, client, client_session_id, part, owner_user_id, "
+                        "identity_id, first_received_at, last_received_at) "
+                        "values (:id, 'codex', :id, current_date, :owner, :identity, now(), now())"
+                    ),
+                    {"id": f"{identity_id}-{n}", "owner": owner, "identity": identity_id},
+                )
+
+
+def _walk(client, **params):
+    pages, cursor = [], None
+    while True:
+        body = client.get("/api/admin/telemetry/identities", params={**params, "cursor": cursor} if cursor else params)
+        assert body.status_code == 200, body.text
+        pages.append(body.json())
+        cursor = pages[-1]["next_cursor"]
+        if not cursor:
+            return pages
+
+
+def test_identities_page_with_a_cursor_that_holds_on_equal_last_seen(admin_client, paging_on):
+    tie = datetime(2026, 11, 1, tzinfo=UTC)
+    _seed_identities(
+        {"e": tie - timedelta(days=1), "a": tie, "c": tie, "b": tie, "d": tie + timedelta(days=1)},
+        {"a": ["analyst1"]},
+    )
+    first = admin_client.get("/api/admin/telemetry/identities", params={"limit": 500}).json()
+    assert [r["id"] for r in first["identities"]] == ["d", "a", "b", "c", "e"] and first["next_cursor"] is None
+    pages = _walk(admin_client, limit=2)
+    assert [[r["id"] for r in p["identities"]] for p in pages] == [["d", "a"], ["b", "c"], ["e"]]
+    assert {p["total"] for p in pages} == {5}
+    admin_client.put("/api/admin/telemetry/identities/c", json={"user": "analyst1"})
+    unassigned = _walk(admin_client, limit=2, unassigned=True)
+    assert [r["id"] for p in unassigned for r in p["identities"]] == ["d", "a", "b", "e"]
+    assert {p["total"] for p in unassigned} == {4}
+
+
+def test_identities_count_unassigned_sessions_and_list_the_busiest(admin_client, paging_on):
+    at = datetime(2026, 11, 1, tzinfo=UTC)
+    _seed_identities(
+        {"few": at + timedelta(days=2), "many": at, "none": at + timedelta(days=3), "tied": at + timedelta(days=1)},
+        {"few": [None, "analyst1"], "many": [None, None, None, "analyst1"], "none": ["analyst1"], "tied": [None]},
+    )
+    rows = _identities(admin_client)
+    assert {i: (r["sessions"], r["unassigned_sessions"]) for i, r in rows.items()} == {
+        "few": (2, 1),
+        "many": (4, 3),
+        "none": (1, 0),
+        "tied": (1, 1),
+    }
+    pages = _walk(admin_client, with_unassigned_sessions=True, limit=1)
+    assert [(r["id"], r["unassigned_sessions"]) for p in pages for r in p["identities"]] == [
+        ("many", 3),
+        ("few", 1),
+        ("tied", 1),
+    ]
+    assert {p["total"] for p in pages} == {3}
+
+
+def test_a_cursor_from_another_listing_or_junk_is_refused(admin_client, paging_on):
+    at = datetime(2026, 11, 1, tzinfo=UTC)
+    _seed_identities({"a": at, "b": at}, {"a": [None], "b": [None]})
+    cursor = admin_client.get("/api/admin/telemetry/identities", params={"limit": 1}).json()["next_cursor"]
+    url = "/api/admin/telemetry/identities"
+    for params in (
+        {"cursor": cursor, "with_unassigned_sessions": True},
+        {"cursor": cursor, "unassigned": True},
+        {"cursor": "junk"},
+    ):
+        r = admin_client.get(url, params=params)
+        assert r.status_code == 400 and r.json()["detail"]["error"] == "invalid_cursor"
+
+
+def test_identities_page_as_before_while_paging_is_off(admin_client):
+    at = datetime(2026, 11, 1, tzinfo=UTC)
+    _seed_identities({"a": at, "b": at}, {"a": [None]})
+    body = admin_client.get("/api/admin/telemetry/identities", params={"limit": 1}).json()
+    assert [r["id"] for r in body["identities"]] == ["a"]
+    assert (body["total"], body["next_cursor"], body["identities"][0]["unassigned_sessions"]) == (None, None, None)
+    for params in ({"cursor": "junk"}, {"with_unassigned_sessions": True}):
+        r = admin_client.get("/api/admin/telemetry/identities", params=params)
+        assert r.status_code == 404 and r.json()["detail"]["code"] == "identity_paging_disabled"
+
+
+@pytest.fixture
+def assign_on(monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    on = {"telemetry_identity_hints", "telemetry_identity_assign", "telemetry_health"}
+    monkeypatch.setattr(switches, "switch_value", lambda name: name in on or real(name))
+    return on
+
+
+def _without_account(client):
+    body = client.get("/api/admin/telemetry/health").json()["coverage"]["sessions_without_account"]
+    return body["assign"], {row["value"]: row["suggestion"] for row in body["identities"]}
+
+
+def test_health_suggests_one_account_per_identity_from_its_hint(admin_client, assign_on):
+    hints = {
+        "exact": "late@test.com",
+        "contractor": "c_jdoe@test.com",
+        "name": "jane.roe77@personal.example",
+        "two-names": "sam.lee@personal.example",
+        "folded-twins": "mai.tran@personal.example",
+        "inactive": "gone@test.com",
+        "nobody": "nobody@personal.example",
+    }
+    for account, email in hints.items():
+        _shared_prompt(f"s-{account}", account=account, email=email)
+    users = users_repo()
+    for user_id, email, name in (
+        ("u-late", "late@test.com", "Late Comer"),
+        ("u-jdoe", "jdoe@test.com", "John Doe"),
+        ("u-jane", "jr@test.com", "Jane Roé"),
+        ("u-sam1", "sam1@test.com", "Sam Lee"),
+        ("u-sam2", "sam2@test.com", "Lee Sam"),
+        ("u-mai1", "mai1@test.com", "Mai Tran"),
+        ("u-mai2", "mai2@test.com", "Mai Trần"),
+        ("u-gone", "gone@test.com", "Gone Person"),
+    ):
+        users.create(id=user_id, email=email, name=name)
+    users.update("u-gone", active=False)
+    assign, suggestions = _without_account(admin_client)
+    assert assign == "allowed"
+    picked = {k: (v["user_id"], v["reason"], v["confidence"]) if v else None for k, v in suggestions.items()}
+    assert picked == {
+        "exact": ("u-late", "email", "high"),
+        "contractor": ("u-jdoe", "contractor", "high"),
+        "name": ("u-jane", "name", "low"),
+        "two-names": None,
+        "folded-twins": None,
+        "inactive": None,
+        "nobody": None,
+    }
+    assign_on.discard("telemetry_identity_hints")
+    assert set(_without_account(admin_client)[1].values()) == {None}
+    assign_on.add("telemetry_identity_hints")
+    assign_on.discard("telemetry_identity_assign")
+    assert _without_account(admin_client) == (None, dict.fromkeys(hints))
+
+
+def test_admins_hear_once_about_identities_that_need_an_account(admin_client, assign_on):
+    from app.services.telemetry_identity_watch import OWNERLESS_SESSIONS, run_telemetry_identity_watch
+
+    _shared_prompt("s-hint", account="acct-hint", email="someone@personal.example")
+    for n in range(OWNERLESS_SESSIONS - 1):
+        _shared_prompt(f"s-busy-{n}", account="acct-busy")
+    assert run_telemetry_identity_watch() == {"status": "ok", "announced": 1}
+    assert run_telemetry_identity_watch() == {"status": "ok", "announced": 0}
+    _shared_prompt("s-busy-last", account="acct-busy")
+    assert run_telemetry_identity_watch() == {"status": "ok", "announced": 1}
+    assert run_telemetry_identity_watch() == {"status": "ok", "announced": 0}
+
+    def inbox():
+        with client_sessions_repo().engine.connect() as conn:
+            return conn.execute(
+                sa.text(
+                    "select url, resolved_at is not null from notifications where kind = 'telemetry_identities_unowned'"
+                )
+            ).all()
+
+    assert inbox() == [("/admin/telemetry/health", False)]
+    assign_on.discard("telemetry_identity_assign")
+    _shared_prompt("s-new", account="acct-new", email="new@personal.example")
+    assert run_telemetry_identity_watch() == {"status": "skipped", "reason": "switch_off"}
+    assert [resolved for _, resolved in inbox()] == [True]
