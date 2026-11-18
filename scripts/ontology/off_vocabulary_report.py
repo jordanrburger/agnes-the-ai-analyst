@@ -26,7 +26,7 @@ _CLAIMS_SQL = """
            c.corpus_file_id,
            c.attrs
     FROM claims c
-    LEFT JOIN facts f ON f.id = c.fact_id
+    LEFT JOIN nodes f ON f.id = c.fact_id
     LEFT JOIN edges e ON e.id = c.edge_id
     WHERE (CAST(:corpus_id AS TEXT) IS NULL OR c.corpus_id = :corpus_id)
 """

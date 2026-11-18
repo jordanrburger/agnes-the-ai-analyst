@@ -194,6 +194,7 @@ def test_attribute_descriptions_and_vocabulary_refs_survive_the_round_trip():
                 "attrs": {
                     "priority": {"type": "string", "vocab": "ticket_priority", "description": " Set by the desk "},
                     "channel": {"type": "string", "vocab": "missing_list"},
+                    "status": {"type": "string", "vocab": "ticket_priority", "enum": ["open", "closed"]},
                 }
             }
         },
@@ -207,4 +208,6 @@ def test_attribute_descriptions_and_vocabulary_refs_survive_the_round_trip():
     assert priority["enum"] == ["low", "high"] and priority["vocab"] == "ticket_priority"
     assert "enum" not in json.loads(fields["channel"]["custom_extensions"][0]["data"])
     assert report.unresolved_vocabulary_refs == ["ticket.channel -> missing_list"]
+    status = json.loads(fields["status"]["custom_extensions"][0]["data"])
+    assert status["enum"] == ["open", "closed"] and "vocab" not in status
     assert "controlled_vocabularies" in report.ai_context_keys

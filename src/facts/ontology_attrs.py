@@ -44,8 +44,8 @@ def resolve_vocabulary_refs(ontology: Mapping[str, Any]) -> Tuple[Dict[str, Any]
                 ref = str(attr_spec[VOCAB_REF_KEY])
                 where = f"{type_name}.{attr_name} -> {ref}"
                 if "enum" in attr_spec:
-                    new_attrs[attr_name] = attr_spec
-                    resolved_notes.append(where + " (explicit enum kept)")
+                    new_attrs[attr_name] = {k: v for k, v in attr_spec.items() if k != VOCAB_REF_KEY}
+                    resolved_notes.append(where + " (explicit enum kept, reference dropped)")
                     continue
                 values = vocabulary_values(vocabularies.get(ref))
                 if values is None:
