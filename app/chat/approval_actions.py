@@ -620,6 +620,11 @@ _SETTINGS: list[tuple[str, str, Callable[[Any], str | None]]] = [
         "Presentation mode",
         lambda v: _pick({"off": "Off", "available": "Available", "start": "Opens straight into presentation"}, v),
     ),
+    (
+        "open_as",
+        "Opens in",
+        lambda v: _pick({"viewer": "Agnes", "full_page": "Full page"}, v),
+    ),
     ("expires_at", "Valid until", lambda v: "No date" if v == "none" else _str(v)),
     ("everyone_ends_at", "Access for Everyone ends", _access_end),
     ("public_link_ends_at", "Public link works until", _access_end),

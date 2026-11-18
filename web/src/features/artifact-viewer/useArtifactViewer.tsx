@@ -95,9 +95,12 @@ import {
 import type { DataProgress, DataStatus } from './liveData'
 import { DataMark, heldItems, liveItems, useLiveData } from './liveDataView'
 import { useOfferDecision } from '../ownership-transfer/useOfferDecision'
+import { useRailHold } from '../agents-list/useRailHold'
 import { offerItems } from './offer'
 import type { NoteItem } from '../../patterns'
 import { ReadingNow, cursorItems, usePresence } from './presence'
+
+const RAIL_HOLD_QUERY = '(max-width: 1599px)'
 
 function storage(): Storage | null {
   try {
@@ -217,6 +220,11 @@ export function useArtifactViewer(
   const data = artifact.data
   const viewer = data?.viewer ?? null
   const trashed = data?.status === 'trashed'
+  const [openedFullPage, setOpenedFullPage] = useState<boolean | null>(null)
+  const fullPage = openedFullPage ?? (data ? data.open_as === 'full_page' : null)
+  useEffect(() => {
+    if (openedFullPage === null && data) setOpenedFullPage(data.open_as === 'full_page')
+  }, [openedFullPage, data])
   const spaceContext = useQuery({
     queryKey: DETAIL_KEYS.context(id),
     queryFn: () => artifactDetailApi(api).context(id),
@@ -257,11 +265,20 @@ export function useArtifactViewer(
     }
   })
   const [phoneContents, setPhoneContents] = useState(false)
-  const contentsOpen = narrow ? phoneContents : (contentsChoice ?? hasContents)
+  const [fullPageContents, setFullPageContents] = useState(false)
+  const contentsOpen = narrow
+    ? phoneContents
+    : fullPage
+      ? fullPageContents
+      : (contentsChoice ?? hasContents)
   const setContentsOpen = (open: boolean) => {
     if (narrow) {
       setPhoneContents(open)
       if (open) setPanel(null)
+      return
+    }
+    if (fullPage) {
+      setFullPageContents(open)
       return
     }
     setContentsChoice(open)
@@ -374,6 +391,8 @@ export function useArtifactViewer(
   }, [panel])
   const [presenting, setPresenting] = useState(false)
   const [presentMode, setPresentMode] = useState<'full' | 'inline'>('inline')
+  const railTight = useNarrow(RAIL_HOLD_QUERY)
+  useRailHold(railTight && panel !== null && !presenting)
   const playing = player.state !== null
   useEffect(() => {
     if (playing) setPresenting(false)
@@ -791,8 +810,8 @@ export function useArtifactViewer(
     setPassage(null)
   }, [askedPage, setPassage])
   useEffect(() => {
-    postToFrame({ type: 'pub-active', tid: comments.active ?? '' })
-  }, [comments.active])
+    postToFrame({ type: 'pub-active', tid: panel === 'comments' ? (comments.active ?? '') : '' })
+  }, [comments.active, panel])
   useEffect(() => {
     setPassage(null)
   }, [showing, setPassage])
@@ -1160,6 +1179,11 @@ export function useArtifactViewer(
     params.set('standalone', '1')
     return `/artifacts/${encodeURIComponent(id)}?${params.toString()}`
   }
+  const opensFullPage = fullPage === true && !standalone() && !bootstrap.framed && !editAsked
+  const fullPageTarget = opensFullPage ? newTabHref() + window.location.hash : null
+  useEffect(() => {
+    if (fullPageTarget) window.location.replace(fullPageTarget)
+  }, [fullPageTarget])
   const offerDecision = useOfferDecision(api, id)
   const outage = data !== undefined ? unreachable(artifact.error) : null
   const restartItems: NoteItem[] = outage
@@ -1535,7 +1559,9 @@ export function useArtifactViewer(
       ),
     status: () => (restartItems.length ? <NoticeSlot items={restartItems} /> : null),
     canvas: (a) =>
-      navigating ? (
+      opensFullPage ? (
+        <StateView size="page" state="loading" message="Opening full page…" />
+      ) : navigating ? (
         <StateView size="page" state="loading" message="Opening the link…" />
       ) : onPage && !trashed ? (
         viewedPage && pageVersion && a.url ? (

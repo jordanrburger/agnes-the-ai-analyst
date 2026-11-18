@@ -2018,7 +2018,8 @@ content the editor can't keep, and on a Final artifact it opens Settings so
 you can reopen it as a draft first. One notice under the bar tells you what changed
 since you last looked, that you are on an older version, that someone asked
 for access, or that the artifact is in the trash. The panel button opens the
-panel on the right with four tabs: **Comments** (narrow them with the filter
+panel on the right, next to the artifact (on a smaller screen the left menu
+folds while it is open), with four tabs: **Comments** (narrow them with the filter
 button), **Versions** (with **Compare**), **Decisions** and **Details**
 (summary, related artifacts, facts and your tags). **Settings…** opens one
 sheet for who sees it, comment rules, lifecycle, readers, Ask {{ brand }},
@@ -2049,7 +2050,12 @@ is held for a check, a note says so with **Contact the author**, and it stays
 on screen while presenting. **Present** shows the same page full screen: the
 arrow keys move between slides and Escape leaves; an artifact the author set
 to open as a presentation starts presenting by itself, and a link ending in
-`#present=3` starts on slide 3. Pages can be presented too. When live cursors
+`#present=3` starts on slide 3. Pages can be presented too. **Opens in** in the
+artifact's settings picks how members open it: **Agnes** (the default) in the
+normal viewer, or **Full page**, the standalone viewer that gives the artifact
+the whole window. Use Full page for HTML app prototypes
+and mockups; a change applies the next time someone opens it. `agnes artifact settings <id> --open-as viewer|full-page` and the
+`artifact_settings` tool's `open_as` (`viewer` or `full_page`) set it. When live cursors
 are on, the bar shows who is reading now, and the first time you are asked
 whether to show your cursor and name to others; you can change it from the
 same menu at any time. A link inside the document to another page or version

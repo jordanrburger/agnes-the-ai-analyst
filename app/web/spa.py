@@ -304,6 +304,12 @@ def _collaborative_sessions_available() -> bool:
     return get_agent_profiles_enabled() and channels_enabled() and collaborative_sessions_enabled()
 
 
+def _agent_handoffs_available() -> bool:
+    from src.agent_handoffs.settings import enabled
+
+    return get_agent_profiles_enabled() and enabled()
+
+
 def _agent_handoff_chains_available() -> bool:
     from src.agent_handoffs.settings import chains_enabled
 
@@ -353,6 +359,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "sharepoint": _sharepoint_available,
     "chat_channels": _chat_channels_available,
     "collaborative_sessions": _collaborative_sessions_available,
+    "agent_handoffs": _agent_handoffs_available,
     "agent_handoff_chains": _agent_handoff_chains_available,
     "agent_workflows_authoring": workflow_authoring_available,
     "telemetry_health": _telemetry_health_enabled,
@@ -1222,6 +1229,16 @@ def _workflow_task_assigned(task_id: str, user: dict[str, Any]) -> bool:
     return task is not None and task["assignee_user_id"] == str(user["id"])
 
 
+def _workflow_consent_asked(artifact_id: str, user: dict[str, Any]) -> bool:
+    from src.repositories import RequiresPostgresBackend
+    from src.workflows import consents
+
+    try:
+        return consents.consent_request(artifact_id, str(user["id"])) is not None
+    except RequiresPostgresBackend:
+        return False
+
+
 def _workflow_approval_visible(approval_id: str, user: dict[str, Any]) -> bool:
     from datetime import UTC, datetime
 
@@ -1553,6 +1570,7 @@ ENTITIES: dict[str, EntityLookup] = {
     "workflow": EntityLookup(exists=_workflow_readable, not_found="workflow_not_found"),
     "workflow_form": EntityLookup(exists=_workflow_form_submittable, not_found="form_not_found"),
     "workflow_task": EntityLookup(exists=_workflow_task_assigned, not_found="task_not_found"),
+    "workflow_consent_request": EntityLookup(exists=_workflow_consent_asked, not_found="consent_request_not_found"),
     "workflow_approval": EntityLookup(exists=_workflow_approval_visible, not_found="approval_not_found"),
     "workflow_run": EntityLookup(exists=_workflow_run_settleable, not_found="workflow_run_not_found"),
     "data_app": EntityLookup(exists=_data_app_exists, not_found="data_app_not_found", denied=_data_app_denied),

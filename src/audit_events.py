@@ -1256,6 +1256,16 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A person stopped a whole chain of work agents had handed to one another.",
     ),
+    "agent.handoff.permission.allow": AuditEvent(
+        "agent.handoff.permission.allow",
+        "mutation",
+        "A person allowed, ahead of time, one agent to hand work to another of the same owner.",
+    ),
+    "agent.handoff.permission.revoke": AuditEvent(
+        "agent.handoff.permission.revoke",
+        "mutation",
+        "A person took back their permission for one agent to hand work to another.",
+    ),
     "broker_exchange_answer_write_rejected": AuditEvent(
         "broker_exchange_answer_write_rejected",
         "system",
@@ -2188,6 +2198,12 @@ CATALOG: dict[str, AuditEvent] = {
         "sharepoint.access_walk_requested",
         "mutation",
         "An admin started a permission walk of a SharePoint connection's drives.",
+    ),
+    "sharepoint.scope_load_requested": AuditEvent(
+        "sharepoint.scope_load_requested",
+        "mutation",
+        "An admin started the first load of one SharePoint scope: a permission walk of its drive alone, "
+        "followed by the content delta's first listing of that drive.",
     ),
     "sharepoint.membership_refresh_requested": AuditEvent(
         "sharepoint.membership_refresh_requested",
@@ -4918,6 +4934,12 @@ CATALOG: dict[str, AuditEvent] = {
         "A person agreed to lend their own connection to a workflow for named operations; the workflow's "
         "authority epoch moved and the owner was told.",
     ),
+    "workflow.consent.ask": AuditEvent(
+        "workflow.consent.ask",
+        "mutation",
+        "A workflow's owner asked the people whose consent or lent agent a version still misses to lend it; "
+        "each got one notification per missing consent and authority epoch.",
+    ),
     "workflow.consent.revoke": AuditEvent(
         "workflow.consent.revoke",
         "mutation",
@@ -4944,6 +4966,12 @@ CATALOG: dict[str, AuditEvent] = {
         "workflow.event_webhook.reenable",
         "mutation",
         "A workflow's owner turned run-event deliveries back on after repeated failures had stopped them.",
+    ),
+    "workflow.recipients.preview": AuditEvent(
+        "workflow.recipients.preview",
+        "read",
+        "A workflow's owner previewed who a recipients step would contact now; its query ran read-only with the "
+        "owner's data access and nothing was sent. Only the step and the count are recorded.",
     ),
     "workflow.event_webhook.read": AuditEvent(
         "workflow.event_webhook.read",
@@ -4992,8 +5020,9 @@ CATALOG: dict[str, AuditEvent] = {
     "workflow.handover": AuditEvent(
         "workflow.handover",
         "mutation",
-        "A workflow's owner handed it to another person: it was paused, the authority epoch moved, pending "
-        "approvals were voided and consents that do not allow succession lapsed.",
+        "A workflow changed owner, by its owner's handover or an admin's transfer: it was paused, the authority "
+        "epoch moved, pending approvals were voided and consents that do not allow succession lapsed; params "
+        "say who did it (by) and how many approvals, tasks, consents and deputies it ended.",
     ),
     "workflow.job_grant": AuditEvent(
         "workflow.job_grant",
@@ -5340,6 +5369,11 @@ CATALOG: dict[str, AuditEvent] = {
         "telemetry.health.read",
         "read",
         "An admin read the session telemetry health: refused requests, headroom, report freshness and coverage.",
+    ),
+    "telemetry.worker_load.read": AuditEvent(
+        "telemetry.worker_load.read",
+        "read",
+        "An admin read the API worker load: CPU and wall time per route, event-loop lag and database pool waits.",
     ),
     "telemetry.identity.assign": AuditEvent(
         "telemetry.identity.assign", "mutation", "An admin assigned a client identity to an account."

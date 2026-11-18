@@ -110,6 +110,7 @@ class ArtifactOut(ArtifactReaderUrls):
     everyone_ends_at: Stamp | None = None
     everyone_ended: bool | None = None
     presentation: str | None = None
+    open_as: str | None = None
     # Expiry-reminder settings (migration 0168, spec §1 Settings).
     # `expiry_reminder_days` NULL = the instance default, 0 = off, 1-365 an
     # explicit lead time; `effective_expiry_reminder_days`/

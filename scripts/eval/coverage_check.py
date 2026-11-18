@@ -792,7 +792,9 @@ class StoredReader:
             "SELECT e.key AS file_id, s.connection_id, e.value ->> 'status' AS status, "
             "e.value ->> 'extracted_sha' AS extracted_sha, e.value ->> 'at' AS at "
             "FROM sharepoint_connection_state s, jsonb_each(s.payload -> 'docs') e "
-            "WHERE s.kind LIKE 'facts%' AND jsonb_typeof(s.payload -> 'docs') = 'object'",
+            "WHERE s.kind LIKE 'facts%' AND jsonb_typeof(s.payload -> 'docs') = 'object' "
+            "UNION ALL SELECT d.doc_key, d.connection_id, d.entry ->> 'status', d.entry ->> 'extracted_sha', "
+            "d.entry ->> 'at' FROM sharepoint_facts_docs d",
             {},
         )
         return {

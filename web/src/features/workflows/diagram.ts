@@ -63,6 +63,9 @@ function serviceOf(call: string): string {
 
 const CALL_LABELS: Record<string, string> = {
   'agnes.query': 'Data query',
+  'tool.read': 'Connected tool read',
+  'tool.write': 'Connected tool',
+  'agnes.recipients': 'People to contact',
   'agnes.search_collection': 'Collection search',
   'web.fetch': 'Web page read',
 }

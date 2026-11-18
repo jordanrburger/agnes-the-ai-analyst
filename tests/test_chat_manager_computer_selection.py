@@ -11,6 +11,7 @@ import pytest
 from app.chat.manager import COMPUTER_FALLBACK_NOTICE, agnes_server_url
 from app.chat.types import Surface
 from app.chat.workspace_prompt import computer_rail
+from src.agent_action_policy import CONFINED_PROFILES
 from src.computers import service as computers_service
 from src.computers.errors import ComputerError
 from src.computers.runner_client import ComputersRunnerUnavailable
@@ -106,6 +107,20 @@ def test_channel_seat_session_uses_docker(wired):
         s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
         sess = mgr._repo.get_session(s.id)
         sess.channel_thread_id = "thread-1"
+        return await mgr._spawn_in_computer(sess, __import__("pathlib").Path("/tmp"), {}, [], None)
+
+    assert asyncio.run(run()) is None
+    mgr._computer_provider.spawn.assert_not_awaited()
+
+
+@pytest.mark.parametrize("profile", CONFINED_PROFILES)
+def test_confined_session_uses_docker(wired, profile):
+    mgr = wired[0]
+
+    async def run():
+        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        sess = mgr._repo.get_session(s.id)
+        sess.profile = profile
         return await mgr._spawn_in_computer(sess, __import__("pathlib").Path("/tmp"), {}, [], None)
 
     assert asyncio.run(run()) is None

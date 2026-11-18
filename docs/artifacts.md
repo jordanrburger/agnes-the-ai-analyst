@@ -2205,7 +2205,9 @@ and the audit write loses that row.
 What moves and what does not:
 
 - **Moves:** `owner_user_id`; the new owner's own direct share is dropped
-  (ownership supersedes it); the expiry reminder agent is cleared;
+  (ownership supersedes it) together with its access end date, and a previous
+  owner who keeps Editor access keeps it without an end date; the expiry
+  reminder agent is cleared;
   `share_generation` is bumped so data tokens minted under the old owner stop.
 - **Never changes (ART-1, ART-2):** the data mode, the data identity and the
   versions. A move neither widens what the page reads under another person's
@@ -2219,8 +2221,9 @@ What moves and what does not:
 - **Workflows** are paused, their authority epoch advances, open approvals and
   tasks are voided, consents lapse, deputies are removed, and the event webhook
   and trigger configuration is dropped; the result of each moved artifact
-  carries what the lifecycle did as `workflow_handover`. Ordinary artifact
-  webhooks are not touched.
+  carries what the lifecycle did as `workflow_handover`, and a
+  `workflow.handover` audit row records it (`by`: `admin` for a single move,
+  `admin_bulk` here). Ordinary artifact webhooks are not touched.
 - **Agent content grants** the old owner gave become ineffective (they only
   apply while granted by the current owner); the new owner grants them again.
 - **Watches** stay tied to the person who set them up. **Spaces:** a member is
@@ -4462,7 +4465,8 @@ switch).
   new artifact row and only cleared by its completion; an existing visible
   artifact never becomes hidden, so a hidden artifact has no workflows,
   approvals, watch items or chat pins. Workflow routes
-  need no barrier because a hidden artifact cannot own workflow rows.
+  need no barrier because a hidden artifact cannot own workflow rows: creating
+  the workflow row refuses an artifact whose `import_state` is set.
 
 ## The reader menu
 
@@ -4977,6 +4981,16 @@ bars — but the "Data held" bar does NOT collapse: a viewer-mode hold is a
 security condition, not merely informational, so it stays a full bar,
 placed above the collapsible draft/expiry area, for as long as presentation
 mode is open; see [Presenting](#presenting).
+
+## Opening full page
+
+Each artifact has an `open_as` setting (`agnes artifact settings <id>
+--open-as viewer|full-page`, `open_as` in `PATCH /api/artifacts/{id}` and the MCP
+`artifact_settings` tool): `viewer` (the default) opens in the in-app viewer for
+members, `full_page` forwards them to the standalone viewer
+(`/artifacts/<id>?standalone=1`) so the artifact gets the whole window. Other
+query parameters on the link are kept. Saving it needs the `artifact_viewer` switch on; while it is off the
+setting is refused with 409 `artifact_viewer_disabled`.
 
 ## Presenting
 

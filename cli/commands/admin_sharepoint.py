@@ -1972,7 +1972,9 @@ def _print_fleet_table(body: Dict[str, Any], *, show_all: bool) -> None:
     rows = body.get("connections") or []
     totals = body.get("totals") or {}
     scope = "all connections" if show_all else "active"
-    table = Table(title=terminal_text(f"SharePoint extraction fleet ({len(rows)} {scope}, as of {body.get('as_of', '')})"))
+    table = Table(
+        title=terminal_text(f"SharePoint extraction fleet ({len(rows)} {scope}, as of {body.get('as_of', '')})")
+    )
     table.add_column("CONNECTION", style="bold")
     table.add_column("PHASE")
     table.add_column("FILES DONE/SEEN", justify="right")
@@ -2457,6 +2459,31 @@ def crawl_config(
             f"schedule: {resolved_schedule.get('value')} (source: {resolved_schedule.get('source')}) "
             f"— next run: {next_run or 'not scheduled'}"
         )
+
+
+@scope_app.command("load")
+def scope_load(
+    connection_id: str = typer.Argument(..., help="SharePoint source_connections id"),
+    scope_id: str = typer.Argument(..., help="source_scope_id of a folder or drive scope"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Load a scope on a never-walked library without crawling the connection.
+
+    Starts a permission walk of the scope's drive alone. When it finishes, the content delta lists that drive
+    once and ingests what the connection's scopes on it cover; other drives keep syncing meanwhile. Watch it with
+    `agnes admin sharepoint access status` and `agnes admin sharepoint runs`. A drive that is already walked is
+    reported and left alone. Needs document mode.
+    """
+    resp = api_post(f"/api/admin/sharepoint/connections/{connection_id}/scopes/load", json={"scope_id": scope_id})
+    if resp.status_code not in (200, 202):
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body))
+    elif body["status"] == "drive_already_managed":
+        typer.echo(f"drive {body['drive_id']} is already walked; nothing started")
+    else:
+        typer.echo(f"drive {body['drive_id']}: job {body['job_id']}{' (already queued)' if body['deduped'] else ''}")
 
 
 @scope_app.command("set-mode")

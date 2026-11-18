@@ -1,0 +1,28 @@
+template:
+  title: Weekly cloud cost check
+  department: Finance
+  summary: Every Monday morning, compares last week's cloud spend per service with the week before and posts what moved and why to the finance channel.
+definition:
+  workflow: weekly-cloud-cost-check
+  goal: "Finance sees every Monday which cloud services cost noticeably more or less than the week before, with a likely reason"
+  trigger: {schedule: "cron 0 7 * * 1"}
+  bindings:
+    analyst: {agent: your-finance-analyst}
+    channel: {slack_channel: "#your-finance-channel"}
+    slack: {connection: "your-slack-connection"}
+  budget: {usd: 1}
+  do:
+    - costs:
+        call: agnes.query
+        input: {sql: "SELECT service, SUM(CASE WHEN day >= CURRENT_DATE - 7 THEN cost ELSE 0 END) AS last_week, SUM(CASE WHEN day < CURRENT_DATE - 7 THEN cost ELSE 0 END) AS week_before FROM your_cloud_costs_table WHERE day >= CURRENT_DATE - 14 GROUP BY service ORDER BY last_week DESC LIMIT 50"}
+        retry: {max_attempts: 3, backoff_seconds: 60}
+    - explain:
+        agent: $bindings.analyst
+        task: "Compare last week with the week before for each service. Name every service whose cost moved by more than 20 percent, with the two figures and the most likely reason. Say plainly when nothing moved."
+        input: {costs: $costs.output.rows}
+        output_schema: {summary: string}
+        budget: {usd: 0.5, tokens: 40000, minutes: 5}
+    - post:
+        call: slack.post_message
+        input: {channel: $bindings.channel, text: "Cloud costs, last week: $explain.output.summary"}
+        approval: none

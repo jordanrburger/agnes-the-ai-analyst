@@ -282,6 +282,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="sharepoint_scope_load",
+        purpose="rollout",
+        issue=7726,
+        introduced="2026-11-18",
+        config_keys=("features", "sharepoint_scope_load"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "First load of one SharePoint scope on a library the connection has never walked: "
+            "POST /api/admin/sharepoint/connections/{id}/scopes/load and `agnes admin sharepoint scope load` walk "
+            "only that library, after which the content delta lists it once and ingests what the connection's "
+            "scopes on it cover, without a crawl of the whole connection. Off: the route answers 404."
+        ),
+    ),
+    Switch(
         name="sharepoint_site_registration",
         purpose="rollout",
         issue=7693,
@@ -572,6 +591,32 @@ SWITCHES: tuple[Switch, ...] = (
             "changed with an Undo. A person can be named by full name when it fits exactly one person. Sharing "
             "with everyone or publicly, scheduled, triggered and delegated runs, and an artifact's own chat still "
             "ask. Off: every share asks as before, people are named by email and there is no Undo."
+        ),
+    ),
+    Switch(
+        name="settings_follow_approval_level",
+        purpose="rollout",
+        issue=7614,
+        introduced="2026-11-16",
+        config_keys=("features", "settings_follow_approval_level"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "An agent's changes to its own settings and schedules from the person's live chat follow the "
+            "person's approval level for that agent: always ask makes every change a card; everything except "
+            "critical applies it at once with Undo and puts critical ones on a card; everything applies it at "
+            "once with Undo, schedules too. Adding or changing a schedule and changing an existing check-before "
+            "line are critical. Deleting the agent, raising its own autonomy (a looser approval level, more "
+            "unattended tools), sharing it with everyone and removing every allowed-action limit always ask. A "
+            "settings change that touches schedules is confirmed or undone only in the browser. Sharing an "
+            "artifact from chat skips the card only in a chat with the person's own agent or the default chat. "
+            "Without approval levels on, everyone counts as everything except critical. Needs agent_chat_setup, "
+            "whose cards carry the proposals. Off: settings changes "
+            "in the owner's live chat apply at once unless they widen the agent's reach, as before."
         ),
     ),
     Switch(
@@ -2546,6 +2591,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="memory_impact_interactive_only",
+        purpose="rollout",
+        issue=3258,
+        introduced="2026-11-16",
+        config_keys=("corporate_memory_v2", "impact_interactive_only"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Health & impact and Conversation Taxonomy node impact count only conversations a person started that "
+            "ran at least one turn, on both sides of the comparison of conversations an item reached with those "
+            "it didn't. Scheduled, delegated, workflow and API runs and notification feeds are left out: they reach "
+            "different items, or none, and succeed at different rates for reasons that have nothing to do with "
+            "memory. Needs `corporate_memory_v2` on. Off: every conversation is counted, as before. Read on every "
+            "page load."
+        ),
+    ),
+    Switch(
         name="semantic_annotations",
         purpose="rollout",
         introduced="2026-10-09",
@@ -3407,9 +3473,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="voice_say_voice_follow_agent",
-        purpose="rollout",
-        issue=5670,
-        introduced="2026-10-29",
+        purpose="config",
         config_keys=("voice", "say_voice_follow_agent"),
         env_var="",
         kind="bool",
@@ -3420,15 +3484,13 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Workflow phone calls: speak the opening lines the phone line says before the agent connects in the "
             "agent's own voice (a Google Chirp 3 HD voice of the same name) instead of the fixed phone voice, for languages Twilio's "
-            "Chirp 3 HD voices support (not Czech). "
-            "Needs `workflow_phone_calls`. Off by default. Read on every call."
+            "Chirp 3 HD voices support (not Czech). A permanent tuning option of a phone call, not a feature rollout. "
+            "Off by default. Read on every call."
         ),
     ),
     Switch(
         name="voice_transcription_language_hint",
-        purpose="rollout",
-        issue=5670,
-        introduced="2026-10-29",
+        purpose="config",
         config_keys=("voice", "transcription_language_hint"),
         env_var="",
         kind="bool",
@@ -3438,8 +3500,8 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Voice calls: tell the speech recogniser which language the call is in (Czech or English) so a "
-            "Czech call is transcribed as Czech. Applies to every voice call, inbound and outbound. Off by "
-            "default. Read on every call."
+            "Czech call is transcribed as Czech. Applies to every voice call, inbound and outbound. A permanent "
+            "tuning option of a call, not a feature rollout. Off by default. Read on every call."
         ),
     ),
     Switch(
@@ -3541,10 +3603,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         introduced="2026-11-04",
         issue=6500,
+        default_on_since="2026-11-18",
         config_keys=("extraction", "facts", "spend_cap_enabled"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -3552,8 +3615,8 @@ SWITCHES: tuple[Switch, ...] = (
             "A daily spend cap on fact extraction, across every SharePoint connection, set in "
             "extraction.facts.daily_spend_cap_usd. Today's spend comes from the llm_calls ledger, from "
             "00:00 UTC. At the cap, passes stop between documents and no new pass starts until the "
-            "next day or until an admin raises the number. On with no number set caps nothing, and "
-            "status says so."
+            "next day or until an admin raises the number. With no number set the cap is 50 US dollars "
+            "a day; 0 caps nothing, and status says so. Off: extraction spending is not capped."
         ),
     ),
     Switch(
@@ -3582,10 +3645,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         introduced="2026-11-18",
         issue=2146,
+        default_on_since="2026-11-18",
         config_keys=("chat", "vertex_background_default"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -3616,6 +3680,28 @@ SWITCHES: tuple[Switch, ...] = (
             "that resolves to batch runs as one pass instead of being split into partitions. A "
             "transport saved on the instance or on a connection still wins, and an instance whose "
             "provider is Vertex AI still runs sync. Off: extraction uses the synchronous API."
+        ),
+    ),
+    Switch(
+        name="extraction_facts_ledger_rows",
+        purpose="rollout",
+        introduced="2026-11-18",
+        issue=2049,
+        config_keys=("extraction", "facts", "ledger_rows_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Fact extraction keeps its per-document ledger in one database row per document instead of "
+            "one JSON value of tens of megabytes per connection, so a checkpoint writes only the "
+            "documents that changed and stops leaving a dead copy of the whole ledger behind each time. "
+            "A connection moves to rows the first time it is read or written while this is on, in one "
+            "step inside the database, and stays on rows afterwards even if this is turned off. "
+            "Postgres only; an instance on the file backend is unchanged. Off: connections that have not "
+            "moved keep the single JSON value."
         ),
     ),
     Switch(
@@ -4350,7 +4436,10 @@ SWITCHES: tuple[Switch, ...] = (
             "Background handoffs between one person's own agents: an agent hands work to another agent of the same "
             "owner with `hand_off_to_agent` (`POST /api/v1/agent-handoffs`) and carries on. The other agent works on "
             "it as a task, as the owner, and its result is posted into the conversation where the work was handed "
-            "off; a handing run that holds a task waits and continues with the result. Only the owner can hand work off (`403 handoff_owner_only`); handed-off work cannot be handed on "
+            "off; a handing run that holds a task waits and continues with the result. An unattended run hands off only between two "
+            "agents the person allowed (`409 handoff_needs_permission`, and the run waits for the person's Allow/Deny); "
+            "the person lists, pre-allows and takes back those pairs on the agent's page, with `agnes agent "
+            "handoff-permission` or `GET|POST|DELETE /api/v1/agent-handoff-permissions`. Only the owner can hand work off (`403 handoff_owner_only`); handed-off work cannot be handed on "
             "(`409 handoff_depth_exceeded`); limits in `agent_handoffs.*` and the agents' token budgets. Needs "
             "`autonomous_agent`. Off (the default): the routes answer 404 `agent_handoffs_disabled` and the tools "
             "are hidden. Postgres only. Read on every request."
@@ -4369,8 +4458,9 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Agents pass work along in chains: an agent hands work to any agent the person may use, not only the "
-            "owner's own, and an agent that got work may hand part of it on. The first time one agent hands work to "
+            "Agents pass work along in chains: the person's own agent may also hand work to an agent shared with "
+            "them, an agent shared with the person hands work only to other agents of its own owner that the person "
+            "may use, and an agent that got work may hand part of it on. The first time one agent hands work to "
             "another, the person allows it once in a card in the conversation; after that it runs on its own. A "
             "handoff back to an agent already in the chain is refused (`409 handoff_loop`), a chain is at most "
             "`agent_handoffs.max_chain` agents long, and the chain shows as one line in the chat with a Stop that "
@@ -4567,9 +4657,11 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Agentic workflows: processes written in a declarative language, stored as a workflow "
             "Artifact, validated before they can run, with their API (/api/workflows*), `agnes workflow` "
-            "and the workflow_* MCP tools. Needs Artifacts and the Postgres app-state backend. Off by "
-            "default. Off: every workflow surface answers 404 and the MCP tools are hidden, unless "
-            "agent_workflows_engine is on. Read on every request."
+            "and the workflow_* MCP tools. Covers every workflow capability: email, Jira actions, data and "
+            "web reads, rework loops, other people's agents and phone calls, each of which still needs its own "
+            "configuration (a mail relay, a connection, voice calls with Twilio). Needs Artifacts and the "
+            "Postgres app-state backend. Off by default. Off: every workflow surface answers 404 and the MCP "
+            "tools are hidden, unless agent_workflows_engine is on. Read on every request."
         ),
     ),
     Switch(
@@ -4591,151 +4683,6 @@ SWITCHES: tuple[Switch, ...] = (
             "identity) and cannot create a workflow; the designer, its skill, the workflow docs and "
             "the workflow MCP tools stay hidden. Pause, deactivate, run cancel and run reads work by "
             "artifact access as with the switch off. Off by default. Read on every request."
-        ),
-    ),
-    Switch(
-        name="workflow_rework_loops",
-        purpose="rollout",
-        issue=5670,
-        introduced="2026-10-27",
-        config_keys=("features", "workflow_rework_loops"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Workflow rework loops: a `rework` block in a workflow returns the flow to the start of the block "
-            "when an approval inside it is rejected, with the rejection reason, up to a declared number of "
-            'repeats, and an approver agent may answer "not sure, ask a person" in an `agent(...) or '
-            "person(...)` approval. Needs `agent_workflows`. Off by default. Off: a definition with a "
-            "`rework` block or an `or person` approval is refused when saved, and a run that already holds one "
-            "waits until the switch is turned on. Read on every request."
-        ),
-    ),
-    Switch(
-        name="workflow_email_send",
-        purpose="rollout",
-        issue=5670,
-        introduced="2026-10-27",
-        config_keys=("features", "workflow_email_send"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Workflow email: a workflow sends an email from the instance's own mail relay in a named "
-            "person's name (shown as '<Person> via <instance>', replies go to that person), after that "
-            "person approves the exact text, and can read the direct replies from the instance's technical "
-            "reply mailbox. Needs agent_workflows and a configured mail relay. Off by "
-            "default. Off: the email.send and email.find_replies actions do not exist, a workflow using "
-            "them does not validate and a run never sends. Read on every call."
-        ),
-    ),
-    Switch(
-        name="workflow_shared_agents",
-        purpose="rollout",
-        issue=5670,
-        introduced="2026-10-27",
-        config_keys=("features", "workflow_shared_agents"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Other people's agents in workflows: a person can lend one of their agents, by their own consent, "
-            "to run or approve named steps of one workflow. Activation copies the agent into an agent of the "
-            "workflow's owner, which runs under the owner's account and budget. Needs agent_workflows. Off "
-            "by default. Off: a workflow that uses another person's agent is not ready and its steps and "
-            "approvals stop. Read on every call."
-        ),
-    ),
-    Switch(
-        name="workflow_data_reads",
-        purpose="rollout",
-        issue=5670,
-        introduced="2026-10-27",
-        config_keys=("features", "workflow_data_reads"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Data for workflow agents: the `agnes.query` action (a fixed SELECT over tables pinned at "
-            "activation, run as the workflow owner) and the `agnes.search_collection` action (a search over a "
-            "collection bound to the workflow), whose results reach an agent step as input. Needs "
-            "`features.agent_workflows`. Off by default. Off: both actions are unknown to workflows, a "
-            "`collection` binding is refused and a run that reaches one of these steps stops. Read on every "
-            "call."
-        ),
-    ),
-    Switch(
-        name="workflow_web_reads",
-        purpose="rollout",
-        issue=5670,
-        introduced="2026-10-28",
-        config_keys=("features", "workflow_web_reads"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Web pages for workflow agents: the `web.fetch` action reads up to five public https pages from "
-            "domains the workflow binds with `web_domain` bindings, and hands their text and links to an agent "
-            "step as input. No credentials, cookies or search provider are involved. Needs "
-            "`features.agent_workflows`. Off by default. Off: the action is unknown to workflows, a "
-            "`web_domain` binding is refused and a run that reaches such a step stops. Read on every call."
-        ),
-    ),
-    Switch(
-        name="workflow_jira_actions",
-        purpose="rollout",
-        issue=5670,
-        introduced="2026-10-27",
-        config_keys=("features", "workflow_jira_actions"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Workflow Jira action: the `jira.create_issue` action creates an issue in a Jira project "
-            "through the Atlassian connection, with the site, project and issue type fixed by a "
-            "`jira_project` binding. Needs `agent_workflows`. Off by default. Off: the action does "
-            "not exist, a definition that uses it does not validate, and an activated workflow that "
-            "uses it fails readiness. Read on every call."
-        ),
-    ),
-    Switch(
-        name="workflow_phone_calls",
-        purpose="rollout",
-        issue=5670,
-        introduced="2026-10-28",
-        config_keys=("features", "workflow_phone_calls"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Workflow phone calls: the `phone.call` action lets an agent ring a person and ask fixed questions, "
-            "after a person approves the exact number, questions and brief. The number comes from a `phone` binding. "
-            "A daily cap on dial attempts bounds dialling. The step's output is the outcome, a short "
-            "summary and quotes from the written transcript. Needs `agent_workflows` and `voice_calls`, the Twilio "
-            "and Gemini secrets, and an extraction model. Off by default. Off: the action does not exist and no "
-            "new call is placed; callbacks, cancellation, cost accounting and results of calls already placed keep "
-            "working. Read on every call."
         ),
     ),
     Switch(
@@ -5593,6 +5540,29 @@ SWITCHES: tuple[Switch, ...] = (
             "without an account, tokens the server refuses). The receiver counts every answer whatever this "
             "switch says, so the history exists when it is turned on. Off: the route answers 404 and the page, "
             "the command and the tool are hidden. Postgres only. Read on every request."
+        ),
+    ),
+    Switch(
+        name="worker_load_metrics",
+        purpose="rollout",
+        issue=7708,
+        introduced="2026-11-18",
+        config_keys=("features", "worker_load_metrics"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="operations",
+        editable=True,
+        description=(
+            "API worker load metrics: every server process records, per minute, the request count, wall time "
+            "and CPU time of each route, its event-loop lag and how long requests waited for a database "
+            "connection, and keeps seven days of it. `GET /api/admin/telemetry/worker-load`, `agnes admin "
+            "telemetry worker-load` and the MCP tool `admin_telemetry_worker_load` show the routes that use "
+            "the most CPU and the state of each process. Off: nothing new is measured (minutes collected before are still written), the route "
+            "answers 404, the command says the switch is off and the MCP tool is hidden. Each process rereads "
+            "the switch every ten seconds, also while it is still writing earlier minutes. Rows are pruned "
+            "after seven days whether the switch is on or off. Postgres only."
         ),
     ),
     Switch(
@@ -6924,6 +6894,50 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="telemetry_identity_paging",
+        purpose="rollout",
+        issue=7746,
+        introduced="2026-11-18",
+        config_keys=("features", "telemetry_identity_paging"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Identity paging: `agnes admin telemetry identities`, its API and MCP tool show how many of each "
+            "client identity's sessions are unassigned, list only the identities with unassigned sessions, most "
+            "first (`--with-unassigned-sessions`), and page past one page with a total (`--cursor`, `--all`). "
+            "Off: the list is one page of the most recently seen identities, as before. Postgres only. Read on "
+            "every request."
+        ),
+    ),
+    Switch(
+        name="telemetry_identity_assign",
+        purpose="rollout",
+        issue=7747,
+        introduced="2026-11-18",
+        config_keys=("features", "telemetry_identity_assign"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Assign from Telemetry health: each identity under Sessions without an account gets an Assign "
+            "action and, from its identity hint, a suggested account (an exact e-mail match, a contractor "
+            "`c_<user>@<domain>` address, or a personal address whose name matches exactly one account, the "
+            "last at lower confidence); a suggestion is never applied on its own. While telemetry_health is "
+            "also on, the hourly `telemetry-identity-watch` job sends admins one Inbox notification when "
+            "identities newly need an account (a first hint, or several owner-less sessions in a day), once "
+            "per identity. Off: the page "
+            "lists the identities without actions or suggestions and no notification is sent. Postgres only. "
+            "Read on every request and run."
+        ),
+    ),
+    Switch(
         name="vertex_request_labels",
         purpose="rollout",
         issue=7621,
@@ -6947,6 +6961,29 @@ SWITCHES: tuple[Switch, ...] = (
             "models on Vertex's OpenAI-compatible endpoint stay unlabelled. A label that breaks Vertex's rules is "
             "cleaned or dropped, never sent. Off: no label is added. The broker drops a sandbox's own "
             "X-Vertex-AI-Labels header either way. Read on every call."
+        ),
+    ),
+    Switch(
+        name="memory_check_backfill",
+        purpose="rollout",
+        issue=7705,
+        introduced="2026-11-17",
+        config_keys=("features", "memory_check_backfill"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Memory items applied without a memory check get one, so the scheduled re-check covers them too. "
+            "When a re-check tick has fewer than three items due and today's check budget has room, it drafts "
+            "checks for one active, shared item that has none, the one changed longest ago, and asks for that "
+            "item to be re-checked; the next tick runs the check like any other re-check, and a check that "
+            "fails files the usual update proposal for a person. An item the check runner cannot read as its "
+            "audience is skipped until it can; an item whose drafting returned no check is not tried again until "
+            "it is revised. Drafting counts toward check_daily_budget_usd. Off: as before, an item without a "
+            "check is never re-checked. Postgres only. Read on every re-check tick."
         ),
     ),
 )
