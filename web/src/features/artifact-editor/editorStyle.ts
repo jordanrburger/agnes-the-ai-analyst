@@ -13,7 +13,8 @@ export const SLIDE_BREAK_STYLE =
   'display:flex;align-items:center;gap:8px;margin:12px 0;user-select:none;color:var(--ds-text-muted);font-size:12px'
 export const SLIDE_BREAK_RULE_STYLE = 'flex:1;border-top:2px dashed var(--ds-accent)'
 export const EMBED_CHIP_STYLE =
-  'display:inline-block;margin-left:.25rem;padding:0 .375rem;border-radius:var(--ds-radius-pill);background:var(--ds-surface-sunken);color:var(--ds-text-muted);font-size:.6875rem;font-weight:600;line-height:1.4;vertical-align:middle;user-select:none'
+  'display:inline-block;margin-left:.25rem;padding:0 .375rem;border-radius:var(--ds-radius-pill);background:var(--ds-surface-sunken);color:var(--ds-text-muted);font-size:.6875rem;font-weight:600;letter-spacing:.02em;line-height:1.4;vertical-align:middle;user-select:none'
+export const EMBED_CHIP_SELECTED_STYLE = `${EMBED_CHIP_STYLE};background:var(--ds-action);color:var(--ds-text-inverse)`
 
 const TIGHT_PARENTS = new Set(['listItem', 'taskItem', 'tableCell', 'tableHeader'])
 

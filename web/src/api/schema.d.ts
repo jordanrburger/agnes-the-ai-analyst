@@ -6543,6 +6543,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/sharepoint/connections/{connection_id}/site-registration": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["set_site_registration_api_admin_sharepoint_connections__connection_id__site_registration_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/sharepoint/connections/{connection_id}/site-registration/tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["mint_site_registrar_token_api_admin_sharepoint_connections__connection_id__site_registration_tokens_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/sharepoint/connections/{connection_id}/split-plan": {
         parameters: {
             query?: never;
@@ -17903,6 +17935,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sharepoint/connections/{connection_id}/sites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_registered_sites_api_sharepoint_connections__connection_id__sites_get"];
+        put?: never;
+        post: operations["register_site_api_sharepoint_connections__connection_id__sites_post"];
+        delete: operations["remove_site_api_sharepoint_connections__connection_id__sites_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sharing/groups": {
         parameters: {
             query?: never;
@@ -25231,6 +25279,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/llm/provision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["llm_provision_auth_llm_provision_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/logout": {
         parameters: {
             query?: never;
@@ -28210,6 +28274,7 @@ export interface components {
             meta_url?: string | null;
             next_version?: number | null;
             notices?: components["schemas"]["ArtifactNotice"][];
+            open_as?: string | null;
             origin?: string | null;
             original_created_at?: string | null;
             original_updated_at?: string | null;
@@ -28431,6 +28496,7 @@ export interface components {
             live_cursors?: boolean | null;
             meta_url?: string | null;
             next_version?: number | null;
+            open_as?: string | null;
             origin?: string | null;
             original_created_at?: string | null;
             original_updated_at?: string | null;
@@ -28882,6 +28948,7 @@ export interface components {
             my_tags?: string[] | null;
             new_for_me?: boolean | null;
             next_version?: number | null;
+            open_as?: string | null;
             open_comments?: number | null;
             opens_total?: number | null;
             opens_unique?: number | null;
@@ -29000,6 +29067,7 @@ export interface components {
             live_cursors?: boolean | null;
             meta_url?: string | null;
             next_version?: number | null;
+            open_as?: string | null;
             origin?: string | null;
             original_created_at?: string | null;
             original_updated_at?: string | null;
@@ -29095,6 +29163,7 @@ export interface components {
         ArtifactPresenceRoster: {
             count: number;
             enabled: boolean;
+            head_version?: number | null;
             people: components["schemas"]["ArtifactPresencePerson"][];
             visibility: "unset" | "visible" | "hidden";
         };
@@ -37122,6 +37191,7 @@ export interface components {
             created_at: string;
             created_by: string;
             created_by_email?: string | null;
+            created_by_name?: string | null;
             duplicate_of?: components["schemas"]["IssueDuplicateOf"] | null;
             external_attempts: number;
             external_category?: string | null;
@@ -37320,6 +37390,7 @@ export interface components {
         };
         IssueResponderMoveView: {
             actor?: string | null;
+            actor_email?: string | null;
             actor_source?: ("agnes" | "support_tracker" | "issue_connector") | null;
             confidence?: number | null;
             created_at: string;
@@ -37354,6 +37425,7 @@ export interface components {
             created_at: string;
             created_by: string;
             created_by_email?: string | null;
+            created_by_name?: string | null;
             external_attempts: number;
             external_category?: string | null;
             external_error?: string | null;
@@ -37576,6 +37648,7 @@ export interface components {
         KnowledgeMemoryItemOut: {
             applies_to: string;
             can_retire: boolean;
+            check_blocked?: "group_unavailable" | null;
             checked_at: string | null;
             conflicts_with: components["schemas"]["KnowledgeMemoryConflictSide"][];
             dismissed: boolean;
@@ -38121,6 +38194,25 @@ export interface components {
             models: string[];
             provider: string;
             subprocessor: string;
+        };
+        LlmProvisionBody: {
+            background_model?: string;
+            chat_enabled?: true;
+            instance_slug?: string;
+            model?: string;
+            provider: "vertex";
+            request_labels?: {
+                [key: string]: string;
+            } | null;
+            vertex: components["schemas"]["LlmProvisionVertex"];
+        };
+        LlmProvisionResult: {
+            changed: boolean;
+            restart_required: boolean;
+        };
+        LlmProvisionVertex: {
+            project_id: string;
+            region: string;
         };
         LlmRoutePreviewResponse: {
             cached_input_share: number | null;
@@ -39256,7 +39348,7 @@ export interface components {
             id: string;
             merged_from?: string[];
             merged_into?: string | null;
-            needs_person?: ("budget_too_small" | "checks_never_ran" | "revise_statement" | "recheck_failed" | "checks_out_of_tries") | null;
+            needs_person?: ("budget_too_small" | "checks_never_ran" | "revise_statement" | "recheck_failed" | "checks_out_of_tries" | "group_unavailable") | null;
             original_statement?: string | null;
             policy_decision: string | null;
             promoted_from_source_gap: boolean;
@@ -39316,7 +39408,7 @@ export interface components {
             id: string;
             merged_from?: string[];
             merged_into?: string | null;
-            needs_person?: ("budget_too_small" | "checks_never_ran" | "revise_statement" | "recheck_failed" | "checks_out_of_tries") | null;
+            needs_person?: ("budget_too_small" | "checks_never_ran" | "revise_statement" | "recheck_failed" | "checks_out_of_tries" | "group_unavailable") | null;
             original_statement?: string | null;
             policy_decision: string | null;
             promoted_from_source_gap: boolean;
@@ -42659,6 +42751,17 @@ export interface components {
             token?: string | null;
             url: string;
         };
+        RegisterSiteBody: {
+            site_url: string;
+        };
+        RegisterSiteResult: {
+            collection_id?: string | null;
+            created: boolean;
+            name?: string | null;
+            registered_at?: string | null;
+            site_id: string;
+            site_url?: string | null;
+        };
         RegisterTableRequest: {
             bq_fqn?: string | null;
             bucket?: string | null;
@@ -42686,6 +42789,16 @@ export interface components {
             where_filters?: {
                 [key: string]: unknown;
             }[] | null;
+        };
+        RegisteredSite: {
+            collection_id?: string | null;
+            name?: string | null;
+            registered_at?: string | null;
+            site_id: string;
+            site_url?: string | null;
+        };
+        RegisteredSiteList: {
+            items: components["schemas"]["RegisteredSite"][];
         };
         RegisteredTable: {
             detail?: string | null;
@@ -42764,6 +42877,11 @@ export interface components {
         RememberBody: {
             content: string;
             scope?: string | null;
+        };
+        RemoveSiteResult: {
+            collection_id?: string | null;
+            files_purged: number;
+            site_id: string;
         };
         RemovedOut: {
             instruction_id: string;
@@ -43089,6 +43207,7 @@ export interface components {
         };
         ResponderHistoryMove: {
             actor?: string | null;
+            actor_email?: string | null;
             actor_source?: ("agnes" | "support_tracker" | "issue_connector") | null;
             confidence?: number | null;
             created_at: string;
@@ -45380,6 +45499,7 @@ export interface components {
             form_responses?: boolean | null;
             instance_audience?: ("everyone" | "shared") | null;
             live_cursors?: boolean | null;
+            open_as?: string | null;
             presentation?: string | null;
             reader_menu?: boolean | null;
             reader_menu_hidden?: string[] | null;
@@ -45884,6 +46004,24 @@ export interface components {
                 [key: string]: string;
             };
             origin: string;
+        };
+        SiteRegistrarTokenBody: {
+            expires_in_days?: number | null;
+            service_account_id: string;
+        };
+        SiteRegistrarTokenOut: {
+            expires_at?: string | null;
+            id: string;
+            prefix: string;
+            token: string;
+        };
+        SiteRegistrationBody: {
+            group_ids?: string[];
+            service_account_ids?: string[];
+        };
+        SiteRegistrationOut: {
+            group_ids: string[];
+            service_account_ids: string[];
         };
         SkillAppliedOut: {
             destination: "store" | "marketplace_manual";
@@ -71725,6 +71863,100 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_site_registration_api_admin_sharepoint_connections__connection_id__site_registration_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SiteRegistrationBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SiteRegistrationOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mint_site_registrar_token_api_admin_sharepoint_connections__connection_id__site_registration_tokens_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SiteRegistrarTokenBody"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SiteRegistrarTokenOut"];
                 };
             };
             401: {
@@ -109265,6 +109497,150 @@ export interface operations {
             };
         };
     };
+    list_registered_sites_api_sharepoint_connections__connection_id__sites_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegisteredSiteList"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    register_site_api_sharepoint_connections__connection_id__sites_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegisterSiteBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegisterSiteResult"];
+                };
+            };
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegisterSiteResult"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_site_api_sharepoint_connections__connection_id__sites_delete: {
+        parameters: {
+            query?: {
+                site_id?: string | null;
+                site_url?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemoveSiteResult"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_share_targets_api_sharing_groups_get: {
         parameters: {
             query?: never;
@@ -133654,6 +134030,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+        };
+    };
+    llm_provision_auth_llm_provision_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LlmProvisionBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LlmProvisionResult"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

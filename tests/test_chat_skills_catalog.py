@@ -9,7 +9,7 @@ RBAC-filtered marketplace/store plugin skills), the merge/shadowing rule
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -21,7 +21,6 @@ from app.chat.skills_catalog import (
     merged_commands,
     merged_skills,
 )
-
 
 # ---------------------------------------------------------------------------
 # DB fixture + marketplace/store seeding helpers (mirrors
@@ -42,12 +41,12 @@ def db_conn(tmp_path, monkeypatch):
 def _register_marketplace(conn, *, id: str, plugins: list[dict]) -> None:
     conn.execute(
         "INSERT INTO marketplace_registry (id, name, url, registered_at) VALUES (?, ?, ?, ?)",
-        [id, id.upper(), f"https://example.test/{id}.git", datetime.now(timezone.utc)],
+        [id, id.upper(), f"https://example.test/{id}.git", datetime.now(UTC)],
     )
     for p in plugins:
         conn.execute(
             "INSERT INTO marketplace_plugins (marketplace_id, name, version, raw, updated_at) VALUES (?, ?, ?, ?, ?)",
-            [id, p["name"], p.get("version"), json.dumps(p), datetime.now(timezone.utc)],
+            [id, p["name"], p.get("version"), json.dumps(p), datetime.now(UTC)],
         )
 
 
@@ -209,7 +208,9 @@ class TestListMarketplaceSkills:
         from app.utils import get_marketplaces_dir
 
         _register_marketplace(
-            db_conn, id="mkt", plugins=[{"name": "a-reports", "version": "1.0"}, {"name": "z-reports", "version": "1.0"}]
+            db_conn,
+            id="mkt",
+            plugins=[{"name": "a-reports", "version": "1.0"}, {"name": "z-reports", "version": "1.0"}],
         )
         _make_user(db_conn, user_id="u1", email="u1@x")
         for plugin in ("a-reports", "z-reports"):
@@ -317,9 +318,6 @@ class TestListMarketplaceSkills:
         assert frames[-1]["tool_use_id"] == "w-1"
         gate.resolve(frames[-1]["request_id"], "allow")
         assert (await pending)["permissionDecision"] == "allow"
-        if fast:
-            assert options["custom_agents"] == []
-            return
         assert options["custom_agents"][0]["tools"] == ["plugin_probe_probe-mcp-write"]
         bridge.native_session_id = "root"
         bridge.observe(

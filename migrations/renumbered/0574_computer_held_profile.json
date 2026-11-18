@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0574_resolve_stale_review_holds"
+    "0574_resolve_stale_review_holds",
+    "0575_artifact_open_as"
   ],
-  "stamp": "0575_computer_held_profile"
+  "stamp": "0576_computer_held_profile"
 }

@@ -1301,7 +1301,7 @@ html.agnes-presenting .pubmenu-notice { display: none; }
   var chipComment = script.getAttribute("data-selection-comment") === "1" && mayComment && !isHidden("comment");
   var chipCopy = !!copy && !!passageApi && typeof passageApi.linkFor === "function";
   if ((chipComment || chipCopy) && passageApi && typeof passageApi.capture === "function" &&
-      !spaceHome && !viewAs && /^[1-9][0-9]{0,8}$/.test(version)) {
+      !viewAs && /^[1-9][0-9]{0,8}$/.test(version)) {
     (function () {
       var MAX_EXACT = 2000;
       var DELAY_MS = 200;

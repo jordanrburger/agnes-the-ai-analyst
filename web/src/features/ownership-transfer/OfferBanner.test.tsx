@@ -39,4 +39,17 @@ describe('OfferBanner', () => {
       'This offer was already answered, cancelled or replaced.',
     )
   })
+
+  it('names the artifact and quotes the message on the viewer page', () => {
+    stubApi({})
+    render(
+      <Providers>
+        <OfferBanner api={currentApi()} artifactId="art_7" offer={OFFER} look="page" />
+      </Providers>,
+    )
+    expect(screen.getByText('Olga Petrova offers you ownership of Q3 revenue plan')).toBeVisible()
+    expect(screen.getByText(/“Yours now”/)).toBeVisible()
+    expect(screen.getByText(/Nothing changes until you accept\./)).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Accept' })).toBeVisible()
+  })
 })

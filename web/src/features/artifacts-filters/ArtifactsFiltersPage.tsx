@@ -1,3 +1,4 @@
+import { useRouter } from '@tanstack/react-router'
 import { AppLink } from '../../patterns/AppLink'
 import { Button, ButtonInline, DropdownMenu, TooltipProvider } from '@keboola/design'
 import { toast } from '../../patterns/toast'
@@ -32,6 +33,7 @@ import {
   LoadMore,
   LoadMoreOnScroll,
   ViewBar,
+  type OverflowMenuItem,
 } from '../../patterns'
 import { appliedCount, applyFacets, type FacetSelection } from '../../patterns/facets'
 import {
@@ -71,6 +73,7 @@ import {
   ArtifactDisplayMenu,
   GROUP_LABELS,
   groupRows,
+  spaceGroups,
   isDefaultDisplay,
   useLayout,
   shows,
@@ -370,7 +373,9 @@ export function ArtifactsFiltersPage({
   const place = placeOf(search)
   const isRecent = place === 'recent' && recentlyOpened
   const recentApi = useMemo(() => recentArtifactsApi(client), [client])
-  const recent = useRecentlyOpened(recentApi, isRecent)
+  const recent = useRecentlyOpened(recentApi, isRecent, search.q ?? '', (next) =>
+    patch({ q: next || undefined }, { replace: true }),
+  )
   const selectedTags = tagsOf(search)
   const [baseDisplay, setBaseDisplay] = useDisplay(place)
   const [layout, setLayout] = useLayout()
@@ -486,6 +491,7 @@ export function ArtifactsFiltersPage({
   const query = listQuery(effective)
   const originCounts = useFacets(api, originFacetQuery(query), originOn)
   const spaceCounts = useFacets(api, spaceFacetQuery(query), spacesOn)
+  const spaceTitles = useRef(new Map<string, string>())
   const docked = (width === null || width >= DOCK_MIN) && isLibrary && Boolean(search.sel)
   const legacySel = !isLibrary ? search.sel : undefined
   const legacyBack = encodeURIComponent(searchHref({ ...search, sel: undefined }))
@@ -573,6 +579,7 @@ export function ArtifactsFiltersPage({
     const appCount = (apps.data?.apps ?? []).filter((app) => appInPlace(target, app, me)).length
     placeCounts[target] = total + appCount
   })
+  if (isRecent && recent.count !== undefined) placeCounts.recent = recent.count
   const [creatingApp, setCreatingApp] = useState<NewAppKind | null>(null)
   const designSystems = useQuery({
     queryKey: KEYS.designSystems,
@@ -709,7 +716,12 @@ export function ArtifactsFiltersPage({
               counts: Object.fromEntries(
                 (spaceCounts.data?.spaces ?? []).map((s) => [s.space, s.count]),
               ),
-              display: (id: string) => spaceLabel(id, spaceCounts.data?.spaces, f.display),
+              display: (id: string) =>
+                spaceLabel(
+                  id,
+                  spaceCounts.data?.spaces,
+                  (key) => spaceTitles.current.get(key) ?? f.display?.(key) ?? key,
+                ),
             }
           : f,
     )
@@ -761,8 +773,27 @@ export function ArtifactsFiltersPage({
   }
   askReady.current = (text) =>
     lookNext && looksLikeAsk(text) && understood(parseAsk(text, ask.vocabulary))
+  const toolbarRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const onScroll = () => {
+      const bar = toolbarRef.current
+      if (!bar) return
+      bar.toggleAttribute('data-stuck', bar.getBoundingClientRect().top <= 0.5)
+    }
+    window.addEventListener('scroll', onScroll, { capture: true, passive: true })
+    return () => window.removeEventListener('scroll', onScroll, { capture: true })
+  }, [])
+  const router = useRouter({ warn: false }) as ReturnType<typeof useRouter> | undefined
   const askState = useAskSearch(askDraft ?? search.q, ask, () => setAskDraft(null))
   const rows = applyFacets(baseRows, facets, selection)
+  for (const row of baseRows) {
+    if (row.is_space && row.title) spaceTitles.current.set(row.id, row.title)
+    for (const space of row.spaces ?? []) spaceTitles.current.set(space.id, space.title)
+  }
+  for (const space of spaceCounts.data?.spaces ?? [])
+    if (space.title && space.title !== space.space)
+      spaceTitles.current.set(space.space, space.title)
+  const spaceTitle = search.space ? spaceTitles.current.get(search.space) : undefined
   const total = rows.length
   const trashAppsPlace = appTrash && place === 'trash'
   const trashAppsFailed = trashAppsPlace && trashedApps.isError && trashedApps.data === undefined
@@ -1266,6 +1297,12 @@ export function ArtifactsFiltersPage({
         return next
       }),
     detailsHref,
+    spaceHref: (id) => searchHref({ ...search, space: id, kind: undefined, sel: undefined }),
+    currentSpace: search.space,
+    onOpenSpace: (id) => {
+      patch({ space: id, kind: undefined, sel: undefined })
+      window.scrollTo({ top: 0 })
+    },
     watchPendingId: watch.isPending ? (watch.variables?.id ?? null) : null,
     onWatch: (row) => {
       if (!watch.isPending) watch.mutate(row)
@@ -1339,7 +1376,7 @@ export function ArtifactsFiltersPage({
         : {
             title: 'Nothing sent to you yet',
             message:
-              'When someone shares an artifact with you or your groups, it lands here. Artifacts everyone can open are in All I can see.',
+              'When someone shares an artifact with you or your groups, it lands here. Artifacts everyone can open are in All.',
             action: seeAll,
           }
     if (place === 'mine')
@@ -1430,8 +1467,12 @@ export function ArtifactsFiltersPage({
       />
     </>
   ) : null
-  const drawn = rows.slice(0, shownCount)
-  const lookable = viewer ? drawn.filter((row) => !row.app && canPreview(row)) : []
+  const spacesFirst = !search.sort && !search.q && display.group === 'none'
+  const ordered = spacesFirst
+    ? [...rows.filter((row) => row.is_space), ...rows.filter((row) => !row.is_space)]
+    : rows
+  const drawn = ordered.slice(0, shownCount)
+  const lookable = viewer ? drawn.filter((row) => !row.app && !row.is_space && canPreview(row)) : []
   lookableIds.current = new Set(lookable.map((row) => row.id))
   const lookIndex = quickLookId ? lookable.findIndex((row) => row.id === quickLookId) : -1
   const looking = lookIndex >= 0 ? lookable[lookIndex] : undefined
@@ -1483,6 +1524,17 @@ export function ArtifactsFiltersPage({
       )
     if (ready === 'ready' && total === 0) {
       const viewEmpty = activeView && !search.q && sameSearch(search, activeView.search)
+      if (search.space && !search.q && appliedCount(selection) <= 1)
+        return (
+          <div className="index-state">
+            <StateView
+              state="empty"
+              size="page"
+              title={spaceTitle ? `Nothing in ${spaceTitle} yet` : 'Nothing in this space yet'}
+              message="Artifacts added to this space show up here."
+            />
+          </div>
+        )
       if (filtered && !viewEmpty)
         return (
           <div className="index-state">
@@ -1490,7 +1542,9 @@ export function ArtifactsFiltersPage({
               term={search.q}
               filtered={appliedCount(selection) > 0}
               where={
-                truncated ? `among the first ${loaded.length} in ${placeTitle}` : `in ${placeTitle}`
+                truncated
+                  ? `among the first ${loaded.length} in ${spaceTitle ?? placeTitle}`
+                  : `in ${spaceTitle ?? placeTitle}`
               }
               tail={
                 truncated
@@ -1571,6 +1625,7 @@ export function ArtifactsFiltersPage({
         }}
         onRowActivate={(row) => {
           if (checked.size > 0) return toggleCheck(row, ctx)
+          if (row.is_space && ctx.onOpenSpace) return ctx.onOpenSpace(row.id)
           const url =
             viewer && !row.app
               ? null
@@ -1585,14 +1640,16 @@ export function ArtifactsFiltersPage({
           }
         }}
         footer={footer}
-        groups={groupRows(
-          drawn,
-          display.group,
-          me,
-          [...selectedTags, ...tags.map((t) => t.tag)],
-          undefined,
-          lookNext,
-        )}
+        groups={
+          groupRows(
+            drawn,
+            display.group,
+            me,
+            [...selectedTags, ...tags.map((t) => t.tag)],
+            undefined,
+            lookNext,
+          ) ?? (lookNext && spacesFirst ? spaceGroups(drawn) : undefined)
+        }
       />
     )
   }
@@ -1657,7 +1714,13 @@ export function ArtifactsFiltersPage({
     <ArtifactViewTabs
       places={tabPlaces}
       counts={placeCounts}
-      utilities={['systems', 'trash']}
+      utilities={
+        isRecent
+          ? []
+          : lookNext
+            ? (['systems', 'trash'] as const).filter((target) => target === place)
+            : ['systems', 'trash']
+      }
       activePlace={place}
       activeViewId={activeView?.id ?? null}
       views={savedViews.views}
@@ -1676,7 +1739,7 @@ export function ArtifactsFiltersPage({
           ? undefined
           : () => setEditor({ mode: 'create' })
       }
-      newDisabled={lookNext && (isLibrary || isRecent || place === 'trash')}
+      newDisabled={lookNext && (isLibrary || place === 'trash')}
       changedIds={changedIds}
       compact={docked || lookNext}
       narrow={narrow}
@@ -1710,6 +1773,31 @@ export function ArtifactsFiltersPage({
     />
   )
   const ShownViewBar = lookNext ? ViewBar : ClassicViewBar
+  const headerSearch =
+    lookNext && !isLibrary && !isRecent && !nothingAtAll && !editor ? (
+      <AskSearchField ready={askState.ready} onKeyDownCapture={askState.onKeyDownCapture}>
+        <div className="fbar__search page-search" role="search">
+          <SearchBox
+            q={search.q}
+            label="Search artifacts"
+            placeholder={narrow ? 'Search' : 'Ask or search'}
+            inputRef={searchRef}
+            onCommit={commitSearch}
+          />
+        </div>
+      </AskSearchField>
+    ) : null
+  const headerMenu: OverflowMenuItem[] = [
+    { label: 'My watches', onSelect: () => router?.history.push(WATCHES_PATH) },
+    {
+      label: PLACE_TITLES.systems,
+      onSelect: () => leaveDraft(() => onSearch(placeSearch('systems'))),
+    },
+    {
+      label: PLACE_TITLES.trash,
+      onSelect: () => leaveDraft(() => onSearch(placeSearch('trash'))),
+    },
+  ]
   const viewActions = {
     open: !isLibrary && !isRecent && place !== 'trash' && viewChanged && !editor,
     onSaveAs: () => setEditor({ mode: 'create' }),
@@ -2189,20 +2277,22 @@ export function ArtifactsFiltersPage({
             marginInline: 'auto',
             columnGap: 32,
             rowGap: 16,
-            marginBottom: 'calc(-1 * var(--space-10))',
+            marginBottom: docked ? 'calc(-1 * var(--space-10))' : undefined,
           }}
         >
           <div className="tw:min-w-0">
             <PageHeader
-              title="Artifacts"
+              title={spaceTitle ?? 'Artifacts'}
               count={
                 isLibrary
                   ? !lookNext || designSystems.isPending || contentSystems.isPending
                     ? undefined
                     : designSystemRows.length + contentSystemRows.length
-                  : settled && !failed && !isRecent
-                    ? headingCount
-                    : undefined
+                  : isRecent
+                    ? recent.count
+                    : settled && !failed
+                      ? headingCount
+                      : undefined
               }
               help={
                 isLibrary ? (
@@ -2217,26 +2307,32 @@ export function ArtifactsFiltersPage({
                 )
               }
               subtitle={
-                <span
-                  className="tw:line-clamp-2"
-                  title={activeView?.description}
-                  style={{ overflowWrap: 'anywhere' }}
-                >
-                  {placeLede}
-                </span>
+                headerSearch && !activeView?.description && !spaceTitle ? undefined : (
+                  <span
+                    className="tw:line-clamp-2"
+                    title={activeView?.description}
+                    style={{ overflowWrap: 'anywhere' }}
+                  >
+                    {spaceTitle ? 'Artifacts in this space you can open.' : placeLede}
+                  </span>
+                )
               }
-              secondaryAction={headerSecondary}
+              secondaryAction={headerSearch ?? headerSecondary}
               primaryAction={headerPrimary}
-              menu={isRecent ? recent.menu : undefined}
+              menu={headerSearch ? headerMenu : undefined}
+              menuLabel="More artifact places"
             />
             {lookNext ? (
               <>
                 {!editor ? null : viewTabs}
                 {!editor && (
                   <div
+                    ref={toolbarRef}
                     className="fbar fbar--ranked"
                     role="group"
-                    aria-label={isLibrary ? 'Find systems' : 'Find artifacts'}
+                    aria-label={
+                      isLibrary ? 'Find systems' : isRecent ? 'Find in history' : 'Find artifacts'
+                    }
                     style={docked ? { flexWrap: 'wrap' } : undefined}
                   >
                     {lookNext && viewTabs}
@@ -2264,7 +2360,18 @@ export function ArtifactsFiltersPage({
                         />
                         <DisplayMenu compact={docked || narrow} disabled />
                       </>
-                    ) : nothingAtAll || isRecent ? null : (
+                    ) : isRecent ? (
+                      recent.toolbar
+                    ) : nothingAtAll ? null : headerSearch ? (
+                      <>
+                        <span className="fbar__grow" aria-hidden />
+                        {instanceSettings?.web_editor && (
+                          <WorkingCopiesSection client={client} compact />
+                        )}
+                        {filterButton()}
+                        {displayMenu(true)}
+                      </>
+                    ) : (
                       <>
                         <AskSearchField
                           ready={askState.ready}
@@ -2302,9 +2409,14 @@ export function ArtifactsFiltersPage({
                       />
                     </div>
                   </div>
+                ) : isRecent ? (
+                  !editor && (
+                    <div className="fbar fbar--ranked" role="group" aria-label="Find in history">
+                      {recent.toolbar}
+                    </div>
+                  )
                 ) : (
                   !nothingAtAll &&
-                  !isRecent &&
                   !editor && (
                     <div
                       className="fbar fbar--ranked"
@@ -2328,7 +2440,7 @@ export function ArtifactsFiltersPage({
                 )}
               </>
             )}
-            {!isLibrary && !isRecent && instanceSettings?.web_editor && (
+            {!headerSearch && !isLibrary && !isRecent && instanceSettings?.web_editor && (
               <WorkingCopiesSection client={client} />
             )}
             {isLibrary && (
