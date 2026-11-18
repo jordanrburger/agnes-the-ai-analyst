@@ -95,7 +95,7 @@ class DataAppScalingDecisionsPgRepository:
             ).one()
             recent = conn.execute(
                 sa.text(
-                    "SELECT classification, action, reason, signals FROM data_app_scaling_decisions "
+                    "SELECT classification, action, reason, signals, from_size, to_size FROM data_app_scaling_decisions "
                     "WHERE app_id = :app_id ORDER BY created_at DESC LIMIT 10"
                 ),
                 {"app_id": app_id},
@@ -114,6 +114,8 @@ class DataAppScalingDecisionsPgRepository:
         return {
             "last_action": last[1] if last else None,
             "last_reason": last[2] if last else None,
+            "last_from_size": last[4] if last else None,
+            "last_to_size": last[5] if last else None,
             "last_signals": (last[3] or {}) if last else {},
             "consecutive_oversized_runs": oversized_streak,
             "resizes_today": int(applied.today or 0),

@@ -137,7 +137,9 @@ def test_one_failing_app_does_not_stop_the_pass(world, monkeypatch):
 def test_auto_applies_one_step_and_redeploys(world, monkeypatch):
     apps, decisions, _inbox, runner = world
     monkeypatch.setattr(run, "mode", lambda: run.MODE_AUTO)
-    monkeypatch.setattr(run, "_apply", lambda row, target, size, crit: (apps.set_size(row["slug"], target) or True, "applied"))
+    monkeypatch.setattr(
+        run, "_apply", lambda row, target, size, crit: (apps.set_size(row["slug"], target) or True, "applied")
+    )
     result = run.run_once(runner)
     assert result["applied"] == 1
     assert apps.sizes == {"crit": "small"}
@@ -255,7 +257,7 @@ def test_a_container_that_stopped_after_ready_is_reported_down(monkeypatch):
     assert run._serving_after_resize("x") is False
 
 
-def test_a_probe_that_cannot_reach_the_runner_does_not_trigger_a_rollback(monkeypatch):
+def test_a_probe_that_cannot_reach_the_runner_is_reported_unverified(monkeypatch):
     import app.api.data_apps as data_apps_api
 
     def broken():
@@ -263,7 +265,7 @@ def test_a_probe_that_cannot_reach_the_runner_does_not_trigger_a_rollback(monkey
 
     monkeypatch.setattr(data_apps_api, "_runner", broken)
     monkeypatch.setattr(run, "_SERVING_SETTLE_S", 0.0)
-    assert run._serving_after_resize("x") is True
+    assert run._serving_after_resize("x") is None
 
 
 def test_a_runner_that_fails_after_reporting_down_still_means_down(monkeypatch):
@@ -372,3 +374,73 @@ def test_a_failed_rollback_is_not_reported_as_put_back():
 def test_a_dry_run_decision_still_says_would_scale_up():
     text = run._wording(_item(attempted=False, reason="memory_pressure"), run.MODE_DRY_RUN)
     assert "would scale up" in text
+
+
+def test_a_process_killed_inside_a_running_container_is_memory_pressure():
+    tail = "supervisor: app terminated by SIGKILL\n"
+    runner = FakeRunner({"x": {"running": True, "started_at": "t", "oom_killed": False}})
+    runner.logs = lambda slug, tail_=0, **kw: tail
+    history = {"resizes_today": 0, "seconds_since_last_resize": None, "consecutive_pressure_runs": 0}
+    row = {"id": "x", "slug": "x", "state": "running", "size": "small"}
+    signals = run._collect(row, runner, history)
+    assert signals.oom_kills == 1
+    assert run.autoscaling.classify(signals) == run.autoscaling.CLASS_MEMORY_PRESSURE
+
+
+def test_an_unverified_resize_is_applied_and_named_in_the_notification(world, monkeypatch):
+    apps, decisions, inbox, runner = world
+    monkeypatch.setattr(run, "_apply", lambda *a, **k: (True, run._REASON_UNVERIFIED))
+    monkeypatch.setattr(run, "mode", lambda: run.MODE_AUTO)
+    run.run_once(runner)
+    assert any(d["reason"] == run._REASON_UNVERIFIED and d["applied"] for d in decisions.added)
+    assert any("could not be reached" in m["body"] for m in inbox.sent)
+
+
+def _unverified_history(**kw):
+    return {
+        "last_reason": run._REASON_UNVERIFIED,
+        "last_action": "scale_up",
+        "last_from_size": "xsmall",
+        "last_to_size": "small",
+        **kw,
+    }
+
+
+class StatusRunner:
+    def __init__(self, status=None, error=None):
+        self._status, self._error = status, error
+
+    def status(self, slug, serving=False):
+        if self._error:
+            raise self._error
+        return self._status
+
+
+def test_a_later_pass_puts_the_old_size_back_when_the_app_does_not_answer(monkeypatch):
+    decisions = FakeDecisions()
+    reverted = []
+    monkeypatch.setattr(run, "_rollback_unverified", lambda row, previous: reverted.append(previous) or True)
+    row = {"id": "a", "slug": "x", "name": "X", "size": "small", "state": "running"}
+    verified, item = run._verify_unverified_resize(
+        row, StatusRunner({"container": "stopped"}), decisions, "r", run.MODE_AUTO, _unverified_history()
+    )
+    assert verified and reverted == ["xsmall"]
+    assert item["reason"] == "app_not_serving" and item["to_size"] == "small"
+
+
+def test_a_later_pass_keeps_the_size_of_an_app_that_answers_and_waits_while_the_runner_is_down(monkeypatch):
+    decisions = FakeDecisions()
+    row = {"id": "a", "slug": "x", "name": "X", "size": "small", "state": "running"}
+    ok = run._verify_unverified_resize(
+        row,
+        StatusRunner({"container": "running", "serving": True}),
+        decisions,
+        "r",
+        run.MODE_AUTO,
+        _unverified_history(),
+    )
+    assert ok == (True, None) and decisions.added[-1]["reason"] == run._REASON_VERIFIED
+    down = run._verify_unverified_resize(
+        row, StatusRunner(error=run.RunnerUnavailable("down")), decisions, "r", run.MODE_AUTO, _unverified_history()
+    )
+    assert down == (False, None)
