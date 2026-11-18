@@ -97484,8 +97484,9 @@ export interface operations {
                 focus?: string;
                 include_agents?: boolean;
                 roots_offset?: number;
-                highlight?: ("my_unit" | "leads" | "agents" | "needs_fixing" | "operations" | "coverage") | null;
+                highlight?: ("my_unit" | "leads" | "agents" | "needs_fixing" | "operations" | "coverage" | "access_group") | null;
                 unit?: string;
+                access_group?: string;
                 reveal?: boolean;
                 reveal_offset?: number;
             };

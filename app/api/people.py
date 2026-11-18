@@ -219,14 +219,20 @@ def get_reporting_lines(
         ge=0,
         description="Without `root`, skip this many nodes at the top of the company; each answer holds at most 50 of them.",
     ),
-    highlight: Literal["my_unit", "leads", "agents", "needs_fixing", "operations", "coverage"] | None = Query(
+    highlight: Literal["my_unit", "leads", "agents", "needs_fixing", "operations", "coverage", "access_group"]
+    | None = Query(
         default=None,
-        description="Mark the nodes of one view and count them under every node: `my_unit` (people in your unit and below, as the people search counts them), `leads` (people someone reports to), `agents` (the agents you may see; places agents), `needs_fixing` (admins with admin rights active: directory problems an admin can fix), `operations` (people agents asked in the last 7 days; each node carries `operations_count`), `coverage` (agents without a backup, people whose Responsibilities have no backup or who are the only holder of a topic; each node carries `coverage_reason`; places the agents you may see).",
+        description="Mark the nodes of one view and count them under every node: `my_unit` (people in your unit and below, as the people search counts them), `leads` (people someone reports to), `agents` (the agents you may see; places agents), `needs_fixing` (admins with admin rights active: directory problems an admin can fix), `operations` (people agents asked in the last 7 days; each node carries `operations_count`), `coverage` (agents without a backup, people whose Responsibilities have no backup or who are the only holder of a topic; each node carries `coverage_reason`; places the agents you may see), `access_group` (the people in the group named by `access_group`).",
     ),
     unit: str = Query(
         default="",
         max_length=4000,
         description="A unit path with ` / ` between the levels: narrows `highlight` to that unit and below, or, without `highlight`, marks that unit's nodes.",
+    ),
+    access_group: str = Query(
+        default="",
+        max_length=200,
+        description="With `highlight=access_group`, the id of the group to light up; find it with `GET /api/directory/groups`.",
     ),
     reveal: bool = Query(
         default=False,
@@ -236,7 +242,30 @@ def get_reporting_lines(
     user: Any = Depends(get_current_user),
     _gate: None = Depends(require_people),
 ) -> dict:
-    """Reporting Lines as one tree, served a branch at a time. Each node is a person or an agent with a stable `id`, its display name, title, unit, `parent_id`, how many direct reports it has (`children_count`), how many people and agents sit below it at any depth (`descendants_count`) and whether this answer includes all of its direct reports (`children_included`). The tree holds the people in the directory; someone with an account but no directory row is not a node and is counted in `outside_directory_count`. Without `root` the answer starts at the top of the company: everyone without a manager, with a manager the directory does not list, or in a manager loop (their own manager included), each with `root_reason`; nobody in the directory is lost and nothing loops. The top comes 50 at a time, largest branch first, with `roots_total`; ask for the next ones with `roots_offset`. An empty directory answers `directory_empty: true` and no nodes. `viewer_outside_directory` says the caller is not in the tree; a `focus` on the caller is then ignored instead of answering 404. `depth` levels below the start are included. `focus` adds the chain from the start down to that person, their peers and their direct reports, so one call opens "where do I sit". Expand a branch with `root` set to its node and `depth=1`. `include_agents=true` places the agents you may run or own under the agent they sit under, else under the person accountable for them, with the same naming rules as search; an agent session gets no agent nodes. Members of the groups named in `people.hidden_groups` are left out. Each person node carries `status`, `not_reported_by` and `not_reported_since` as in search (`active`, `deactivated`, `not_reported`) and `has_photo`, true when a photo can exist for them, so the page asks for a photo only for those; an agent node has `status` null and `has_photo` false. `highlight` marks one view's nodes (`highlight_match`), counts them under every node (`highlight_below`, whether or not the branch is open) and in the tree (`highlight_total`); `unit` narrows it to a unit and below, or alone marks that unit's nodes; `needs_fixing` adds `fix_reason` and is refused with `403 reporting_lines_highlight_forbidden` without admin rights active, `agents` from an agent session answers `409 reporting_lines_agents_unavailable` and `my_unit` for someone the directory does not place answers `409 reporting_lines_view_unavailable`; `reveal=true` also opens the path to each match, 200 at a time (`highlight_revealed`, `reveal_offset`). An unknown `root` or `focus` answers `404 reporting_lines_node_not_found`; a `focus` outside `root` answers `422 reporting_lines_focus_outside_root`. It describes the organization and grants nothing. While the People section is switched off it answers `409 people_disabled`."""
+    """Reporting Lines as one tree, served a branch at a time. Each node is a person or an agent with a stable `id`, its display name, title, unit, `parent_id`, how many direct reports it has (`children_count`), how many people and agents sit below it at any depth (`descendants_count`) and whether this answer includes all of its direct reports (`children_included`). The tree holds the people in the directory; someone with an account but no directory row is not a node and is counted in `outside_directory_count`. Without `root` the answer starts at the top of the company: everyone without a manager, with a manager the directory does not list, or in a manager loop (their own manager included), each with `root_reason`; nobody in the directory is lost and nothing loops. The top comes 50 at a time, largest branch first, with `roots_total`; ask for the next ones with `roots_offset`. An empty directory answers `directory_empty: true` and no nodes. `viewer_outside_directory` says the caller is not in the tree; a `focus` on the caller is then ignored instead of answering 404. `depth` levels below the start are included. `focus` adds the chain from the start down to that person, their peers and their direct reports, so one call opens "where do I sit". Expand a branch with `root` set to its node and `depth=1`. `include_agents=true` places the agents you may run or own under the agent they sit under, else under the person accountable for them, with the same naming rules as search; an agent session gets no agent nodes. Members of the groups named in `people.hidden_groups` are left out. Each person node carries `status`, `not_reported_by` and `not_reported_since` as in search (`active`, `deactivated`, `not_reported`) and `has_photo`, true when a photo can exist for them, so the page asks for a photo only for those; an agent node has `status` null and `has_photo` false. `highlight` marks one view's nodes (`highlight_match`), counts them under every node (`highlight_below`, whether or not the branch is open) and in the tree (`highlight_total`); `unit` narrows it to a unit and below, or alone marks that unit's nodes; `access_group` lights up the members of one group (`access_group` is its id; members of `people.hidden_groups` and deactivated accounts are left out) and answers `422 reporting_lines_access_group_required` without the id, `422 reporting_lines_access_group_without_lens` with an id but another `highlight`, and the `404 people_group_not_found` of the group page for a group you may not see; `needs_fixing` adds `fix_reason` and is refused with `403 reporting_lines_highlight_forbidden` without admin rights active, `agents` from an agent session answers `409 reporting_lines_agents_unavailable` and `my_unit` for someone the directory does not place answers `409 reporting_lines_view_unavailable`; `reveal=true` also opens the path to each match, 200 at a time (`highlight_revealed`, `reveal_offset`). An unknown `root` or `focus` answers `404 reporting_lines_node_not_found`; a `focus` outside `root` answers `422 reporting_lines_focus_outside_root`. It describes the organization and grants nothing. While the People section is switched off it answers `409 people_disabled`."""
+    group_id = access_group.strip()
+    if highlight == "access_group" and not group_id:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "reporting_lines_access_group_required",
+                "message": "Pick the group to light up: pass its id as access_group; find it with GET /api/directory/groups.",
+            },
+        )
+    if group_id and highlight != "access_group":
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "reporting_lines_access_group_without_lens",
+                "message": "access_group only works with highlight=access_group; add it or leave access_group out.",
+            },
+        )
+    group_members = None
+    if group_id:
+        try:
+            group_members = people_groups.group_member_emails(group_id, people_groups.viewer_of(user))
+        except people_groups.PeopleGroupNotFound as exc:
+            raise _group_not_found() from exc
     try:
         return people_tree.reporting_lines(
             _caller(user),
@@ -252,6 +281,7 @@ def get_reporting_lines(
             reveal=reveal,
             reveal_offset=reveal_offset,
             fixer=is_admin_session(user),
+            group_members=group_members,
         )
     except people_tree.HighlightRefused as exc:
         raise HTTPException(status_code=exc.status, detail={"error": exc.code, "message": exc.message}) from exc

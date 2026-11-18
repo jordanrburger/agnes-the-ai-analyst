@@ -398,6 +398,7 @@ def _highlight(
     caller_id: str = "",
     admin: bool = False,
     agents_visible: bool = False,
+    group_members: frozenset[str] | None = None,
 ) -> tuple[set[str], dict[str, str]]:
     reasons: dict[str, str] = {}
     if highlight is None and not unit:
@@ -426,6 +427,8 @@ def _highlight(
         matches = _operations(graph)
     elif highlight == "coverage":
         matches = _coverage(graph, caller_id, admin, agents_visible, reasons)
+    elif highlight == "access_group":
+        matches = {nid for nid in (PERSON + email for email in group_members or ()) if nid in graph.ids}
     else:
         matches = {nid for nid in graph.ids if nid.startswith(PERSON)}
     if unit:
@@ -482,6 +485,7 @@ def reporting_lines(
     reveal: bool = False,
     reveal_offset: int = 0,
     fixer: bool = False,
+    group_members: frozenset[str] | None = None,
 ) -> dict[str, Any]:
     if highlight == "needs_fixing" and not fixer:
         raise HighlightRefused(
@@ -532,6 +536,7 @@ def reporting_lines(
         caller_id=str(user.get("id") or ""),
         admin=admin,
         agents_visible=agents_visible,
+        group_members=group_members,
     )
     included: set[str] = set()
     if root_id:

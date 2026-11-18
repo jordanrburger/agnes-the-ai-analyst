@@ -1922,3 +1922,37 @@ class TestPeopleGroups:
         assert world.client.get(f"{self.GROUPS}/{seen['id']}", headers=world.analyst).status_code == 404
         page = world.client.get(f"{self.GROUPS}/{seen['id']}", headers=world.admin).json()
         assert [m["email"] for m in page["members"]["data"]] == ["admin@test.com", "petra@test.com"]
+
+    LINES = "/api/directory/reporting-lines"
+
+    def _lens(self, world, headers, gid, **params):
+        return world.client.get(
+            self.LINES, params={"highlight": "access_group", "access_group": gid, **params}, headers=headers
+        )
+
+    def test_the_group_lens_marks_members_and_counts_them_below(self, tmp_path, monkeypatch, pg_engine):
+        world = _groups_world(tmp_path, monkeypatch, pg_engine)
+        body = self._lens(world, world.analyst, world.ids.finance, depth=1).json()
+        top = next(n for n in body["nodes"] if n["email"] == "admin@test.com")
+        assert top["highlight_match"] is True and top["highlight_below"] == 1
+        assert body["highlight_total"] == 2
+        narrowed = self._lens(world, world.analyst, world.ids.finance, depth=1, unit="Finance / Controlling").json()
+        assert narrowed["highlight_total"] == 1
+        revealed = self._lens(world, world.analyst, world.ids.finance, depth=0, reveal="true").json()
+        assert revealed["highlight_revealed"] == 2
+
+    def test_the_group_lens_refuses_unlisted_unknown_and_missing_groups(self, tmp_path, monkeypatch, pg_engine):
+        world = _groups_world(tmp_path, monkeypatch, pg_engine)
+        reference = world.client.get(f"{self.GROUPS}/nope", headers=world.analyst)
+        for gid in (world.ids.secret, "nope"):
+            refused = self._lens(world, world.analyst, gid)
+            assert refused.status_code == 404 and refused.json() == reference.json()
+        missing = world.client.get(self.LINES, params={"highlight": "access_group"}, headers=world.analyst)
+        assert missing.status_code == 422
+        assert missing.json()["detail"]["error"] == "reporting_lines_access_group_required"
+        stray = world.client.get(
+            self.LINES, params={"highlight": "leads", "access_group": world.ids.finance}, headers=world.analyst
+        )
+        assert stray.status_code == 422
+        assert stray.json()["detail"]["error"] == "reporting_lines_access_group_without_lens"
+        assert self._lens(world, world.admin, world.ids.secret).status_code == 200
