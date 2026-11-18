@@ -1,10 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
 import { createFileRoute, redirect } from '@tanstack/react-router'
 import { useEffect, useMemo } from 'react'
+import { ConnectFailed } from '../features/connect/ConnectFailed'
+import { ConnectBody, ConnectChoice, useToolSelection } from '../features/connect/ConnectTools'
 import { connectGate } from '../features/connect/redirect'
-import { ConnectTools } from '../features/connect/ConnectTools'
 import { homeApi } from '../features/home/api'
-import { DetailPage, StateView } from '../patterns'
+import { LandingPage, LandingSkeletonRows } from '../patterns/LandingPage'
 
 interface ConnectSearch {
   tool?: string
@@ -28,39 +29,45 @@ function ConnectRoute() {
   const query = useQuery({ queryKey: ['home', 'page'], queryFn: () => client.page() })
   const brand = bootstrap.instance.brand || 'Agnes'
   const brandShort = bootstrap.instance.brand_short || brand
+  const data = query.data
+  const selection = useToolSelection(data, search.tool ?? null)
 
   useEffect(() => {
     document.title = `Use ${brand} in your AI tool — ${bootstrap.instance.name || 'AI Harness'}`
   }, [brand, bootstrap.instance.name])
 
   return (
-    <DetailPage
-      query={query}
-      wide
-      header={() => ({
-        title: `Use ${brand} in your AI tool`,
-        subtitle:
-          'Ask about your company’s data and documents from the AI tool you already use. Every answer shows its source, and you only see what you already have access to.',
-      })}
-      sections={(data) => [
-        {
-          id: 'connect',
-          title: '',
-          frame: false,
-          body: (
-            <ConnectTools
-              client={client}
-              data={data}
-              brand={brand}
-              brandShort={brandShort}
-              tool={search.tool ?? null}
-            />
-          ),
-        },
-      ]}
-      loading="Loading setup…"
-      failed={<StateView state="failed" message="Couldn't load the setup. Reload to try again." />}
-      notFound={<StateView state="not_found" message="This page isn't available." />}
-    />
+    <LandingPage
+      title={`Use ${brand} in your AI tool`}
+      lead={
+        <p className="fact-line">
+          Ask about your company’s data and documents from the AI tool you already use. Every answer
+          shows its source, and you only see what you already have access to.
+        </p>
+      }
+      hero={
+        data && data.mcp_connector_ui ? (
+          <ConnectChoice
+            agents={data.agents}
+            choice={selection.choice}
+            onPick={selection.pickChoice}
+          />
+        ) : undefined
+      }
+    >
+      {query.isPending ? <LandingSkeletonRows rows={4} /> : null}
+      {query.isError ? <ConnectFailed onRetry={() => void query.refetch()} /> : null}
+      {data ? (
+        <ConnectBody
+          client={client}
+          data={data}
+          brand={brand}
+          brandShort={brandShort}
+          choice={selection.choice}
+          other={selection.other}
+          onPickOther={selection.pickOther}
+        />
+      ) : null}
+    </LandingPage>
   )
 }

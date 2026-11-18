@@ -1,13 +1,15 @@
 import { Button, ButtonInline, Collapsible } from '@keboola/design'
 import type { ReactNode } from 'react'
-import { CopyValue } from '../../patterns'
+import { CopyValue, SetupCopyChip, SetupHint } from '../../patterns'
 import { AppLink } from '../../patterns/AppLink'
 import { Callout, Code } from './parts'
 import { CODEX_SERVER_KEY, serverKey, verifyQuestion } from './serverKey'
 
-interface GuideStep {
+export interface GuideStep {
   title: string
   body: ReactNode
+  actions?: ReactNode
+  extra?: ReactNode
 }
 
 export function adminRequest(brand: string, url: string) {
@@ -45,14 +47,16 @@ export function claudeAddUrl(brand: string, url: string) {
 function ExternalButton({
   href,
   variant,
+  small = false,
   children,
 }: {
   href: string
   variant: 'primary' | 'secondary'
+  small?: boolean
   children: ReactNode
 }) {
   return (
-    <Button asChild variant={variant}>
+    <Button asChild variant={variant} size={small ? 'small' : undefined}>
       <AppLink href={href} external>
         {children}
       </AppLink>
@@ -80,19 +84,25 @@ export function AdminRequestFold({ brand, url }: { brand: string; url: string })
   )
 }
 
+const VERIFY_SUCCESS = (brand: string) =>
+  `If ${brand} answers with the data and documents you can reach, you're set.`
+
 function Verify({ brand, where }: { brand: string; where: string }) {
   return (
     <>
       <p className="tw:m-0">{where}</p>
-      <CopyValue label="Ask this" value={verifyQuestion(brand)} />
-      <p className="tw:m-0 tw:text-muted-foreground">
-        If {brand} answers with the data and documents you can reach, you're set.
-      </p>
+      <SetupCopyChip label="the question" value={verifyQuestion(brand)} />
+      <SetupHint>{VERIFY_SUCCESS(brand)}</SetupHint>
     </>
   )
 }
 
-function guideSteps(id: string, brand: string, url: string, brandShort?: string): GuideStep[] {
+export function guideSteps(
+  id: string,
+  brand: string,
+  url: string,
+  brandShort?: string,
+): GuideStep[] {
   const verifyTitle = 'Check it works'
   const key = serverKey(brandShort || brand)
   const codexKey = CODEX_SERVER_KEY
@@ -102,31 +112,27 @@ function guideSteps(id: string, brand: string, url: string, brandShort?: string)
         {
           title: `Connect ${brand} in Claude`,
           body: (
+            <p>
+              Open <strong>Claude › Customize › Connectors</strong> and click{' '}
+              <strong>Connect</strong> next to {brand}.
+            </p>
+          ),
+          actions: (
+            <ExternalButton href={CLAUDE_CONNECTORS_URL} variant="primary">
+              Open Claude connectors
+            </ExternalButton>
+          ),
+          extra: (
             <>
-              <p className="tw:m-0">
-                If your Claude admin already added {brand} for everyone, open{' '}
-                <strong>Claude › Customize › Connectors</strong> and click <strong>Connect</strong>{' '}
-                next to it.
-              </p>
-              <div>
-                <ExternalButton href={CLAUDE_CONNECTORS_URL} variant="primary">
-                  Open Claude connectors
+              <p className="tw:flex tw:flex-wrap tw:items-center tw:gap-x-2 tw:gap-y-2">
+                <span>Don't see it?</span>
+                <ExternalButton href={claudeAddUrl(brand, url)} variant="secondary" small>
+                  Add to Claude
                 </ExternalButton>
-              </div>
-              <div className="tw:flex tw:flex-col tw:gap-3 tw:rounded-lg tw:bg-muted tw:p-4">
-                <p className="tw:m-0">
-                  <strong>Don't see {brand} there?</strong> Add it yourself. Claude opens with{' '}
-                  {brand} already filled in, so you only click <strong>Add</strong> and then{' '}
-                  <strong>Connect</strong>.
-                </p>
-                <div>
-                  <ExternalButton href={claudeAddUrl(brand, url)} variant="secondary">
-                    Add to Claude
-                  </ExternalButton>
-                </div>
-                <CopyValue label="Or paste this connector URL" value={url} />
-                <AdminRequestFold brand={brand} url={url} />
-              </div>
+                <span>or copy the connector URL</span>
+                <SetupCopyChip label="connector URL" mono value={url} />
+              </p>
+              <AdminRequestFold brand={brand} url={url} />
             </>
           ),
         },
@@ -134,11 +140,11 @@ function guideSteps(id: string, brand: string, url: string, brandShort?: string)
           title: 'Sign in, then choose Always allow',
           body: (
             <>
-              <p className="tw:m-0">
+              <p>
                 Claude opens the {brand} sign-in. Use your usual account and click{' '}
                 <strong>Allow</strong>.
               </p>
-              <p className="tw:m-0">
+              <p>
                 The first time Claude uses {brand} in a chat, choose <strong>Always allow</strong>{' '}
                 so it stops asking.
               </p>
@@ -149,11 +155,9 @@ function guideSteps(id: string, brand: string, url: string, brandShort?: string)
           title: 'Check it works',
           body: (
             <>
-              <p className="tw:m-0">In a new chat with {brand} turned on, ask:</p>
-              <CopyValue label="Ask this" value={verifyQuestion(brand)} />
-              <p className="tw:m-0 tw:text-muted-foreground">
-                If {brand} answers with the data and documents you can reach, you're set.
-              </p>
+              <p>In a new chat with {brand} turned on, ask:</p>
+              <SetupCopyChip label="the question" value={verifyQuestion(brand)} />
+              <SetupHint>{VERIFY_SUCCESS(brand)}</SetupHint>
             </>
           ),
         },
@@ -458,6 +462,10 @@ export function ConnectGuide({
               {step.title}
             </h3>
             {step.body}
+            {step.actions ? (
+              <div className="tw:flex tw:flex-wrap tw:gap-2">{step.actions}</div>
+            ) : null}
+            {step.extra}
           </div>
         </li>
       ))}

@@ -1,28 +1,35 @@
-import { useRef, useState } from 'react'
-import { KindTile } from '../../patterns'
+import { PlugIcon, SparklesIcon, TerminalIcon } from '@keboola/design/icons'
+import { useRef, useState, type ReactNode } from 'react'
+import {
+  SetupLayout,
+  SetupMockRows,
+  SetupMockTerminal,
+  SetupPreview,
+  SetupPrompts,
+  SetupSteps,
+} from '../../patterns'
 import { AppLink } from '../../patterns/AppLink'
 import { Segmented } from '../../patterns/Segmented'
 import type { HomeAgent, HomeApi, HomePage } from '../home/api'
 import { CliSetup } from '../home/CliSetup'
-import { ConnectGuide } from '../home/ConnectGuide'
+import { guideSteps } from '../home/ConnectGuide'
 import { MacosApp } from '../home/MacosApp'
-import { selectionFor, otherTools, type ToolChoice } from './tools'
+import { serverKey } from '../home/serverKey'
+import { selectionFor, otherTools, type ToolChoice, type ToolSelection } from './tools'
 import { Troubleshooting } from './Troubleshooting'
 
-export interface ConnectToolsProps {
-  client: HomeApi
-  data: HomePage
-  brand: string
-  brandShort: string
-  tool: string | null
-}
+const PROMPTS = [
+  'What can you see for me?',
+  'Summarise the latest documents shared with me',
+  'Which of my numbers changed this week?',
+]
 
-function ToolIcon({ agent }: { agent: HomeAgent }) {
-  return agent.icon_url ? (
-    <img src={agent.icon_url} alt="" className="tw:size-5" />
-  ) : (
-    <KindTile kind="app" size={20} />
-  )
+const CHOICE_NOTE: Record<ToolChoice, string> = {
+  claude:
+    "Recommended · works in claude.ai and the Claude desktop app; connect once and it's in both",
+  'claude-code': 'For people who already work in Claude Code',
+  other: 'Codex, Cursor, VS Code and ChatGPT',
+  terminal: "Advanced · for people who work with data from a terminal; most people don't need this",
 }
 
 export function useMarkSeen(client: HomeApi) {
@@ -34,121 +41,229 @@ export function useMarkSeen(client: HomeApi) {
   }
 }
 
-export function ConnectTools({ client, data, brand, brandShort, tool }: ConnectToolsProps) {
-  const initial = selectionFor(tool, data.agents, data.mcp_connector_ui)
-  const [choice, setChoice] = useState<ToolChoice>(initial.choice)
-  const [other, setOther] = useState<string | null>(initial.other)
+export function useToolSelection(data: HomePage | undefined, tool: string | null) {
+  const [picked, setPicked] = useState<Partial<ToolSelection>>({})
+  const initial = data
+    ? selectionFor(tool, data.agents, data.mcp_connector_ui)
+    : ({ choice: 'claude', other: null } satisfies ToolSelection)
+  return {
+    choice: picked.choice ?? initial.choice,
+    other: picked.other ?? initial.other,
+    pickChoice: (choice: ToolChoice) => setPicked((prev) => ({ ...prev, choice })),
+    pickOther: (other: string) => setPicked((prev) => ({ ...prev, other })),
+  }
+}
+
+function logo(agents: HomeAgent[], ids: string[]) {
+  return ids.map((id) => agents.find((agent) => agent.id === id)?.icon_url).find(Boolean) ?? null
+}
+
+function Mark({ src, fallback }: { src: string | null; fallback: ReactNode }) {
+  return (
+    <span className="setup-tools__mark" aria-hidden="true">
+      {src ? <img src={src} alt="" /> : fallback}
+    </span>
+  )
+}
+
+export function ConnectChoice({
+  agents,
+  choice,
+  onPick,
+}: {
+  agents: HomeAgent[]
+  choice: ToolChoice
+  onPick: (choice: ToolChoice) => void
+}) {
+  const hasOthers = otherTools(agents).length > 0
+  return (
+    <div className="tw:flex tw:flex-col tw:items-center">
+      <Segmented
+        type="single"
+        className="setup-tools"
+        aria-label="Choose your AI tool"
+        value={choice}
+        onValueChange={(next: string) => next && onPick(next as ToolChoice)}
+      >
+        <Segmented.Item value="claude">
+          <Mark
+            src={logo(agents, ['claude-desktop', 'claude-ai'])}
+            fallback={<SparklesIcon size={18} />}
+          />
+          Claude
+        </Segmented.Item>
+        <Segmented.Item value="claude-code">
+          <Mark src={logo(agents, ['claude-code'])} fallback={<TerminalIcon size={18} />} />
+          Claude Code
+        </Segmented.Item>
+        {hasOthers ? (
+          <Segmented.Item value="other">
+            <Mark src={null} fallback={<PlugIcon size={18} />} />
+            Other tools
+          </Segmented.Item>
+        ) : null}
+        <Segmented.Item value="terminal">
+          <Mark src={null} fallback={<TerminalIcon size={18} />} />
+          Terminal
+        </Segmented.Item>
+      </Segmented>
+      <p className="setup-tools-note">{CHOICE_NOTE[choice]}</p>
+    </div>
+  )
+}
+
+function ConnectorsMock({ brand }: { brand: string }) {
+  return (
+    <SetupPreview title="Where to click" caption="In Claude: Customize › Connectors">
+      <SetupMockRows
+        rows={[
+          {
+            id: 'drive',
+            icon: <PlugIcon size={14} />,
+            label: 'Google Drive',
+            status: 'Connected',
+          },
+          {
+            id: 'brand',
+            icon: <SparklesIcon size={14} />,
+            label: brand,
+            status: 'Custom',
+            highlight: true,
+          },
+          { id: 'calendar', icon: <PlugIcon size={14} />, label: 'Calendar', status: 'Connected' },
+        ]}
+      />
+    </SetupPreview>
+  )
+}
+
+function TerminalMock({ serverName }: { serverName: string }) {
+  return (
+    <SetupPreview title="Where to look" caption="In Claude Code, in a new session">
+      <SetupMockTerminal
+        lines={[
+          { text: '/mcp', tone: 'prompt' },
+          { text: `${serverName} · needs authentication`, tone: 'warn' },
+          { text: 'Authenticate', tone: 'action' },
+        ]}
+      />
+    </SetupPreview>
+  )
+}
+
+export interface ConnectBodyProps {
+  client: HomeApi
+  data: HomePage
+  brand: string
+  brandShort: string
+  choice: ToolChoice
+  other: string | null
+  onPickOther: (id: string) => void
+}
+
+export function ConnectBody({
+  client,
+  data,
+  brand,
+  brandShort,
+  choice,
+  other,
+  onPickOther,
+}: ConnectBodyProps) {
   const markSeen = useMarkSeen(client)
   const url = `${window.location.origin}/api/mcp/http`
   const others = otherTools(data.agents)
   const pickedOther = others.find((agent) => agent.id === other) ?? others[0]
-
-  const pick = (next: string) => {
-    if (!next) return
-    setChoice(next as ToolChoice)
-  }
 
   const markOnboarded = async () => {
     await client.setOnboarded(true, 'self_acknowledged')
     window.location.reload()
   }
 
-  return (
-    <div
-      className="tw:flex tw:max-w-prose tw:flex-col tw:gap-6"
-      onClickCapture={(event) => {
-        if (event.target instanceof Element && event.target.closest('a, button')) markSeen()
-      }}
-    >
-      {data.mcp_connector_ui ? (
-        <div className="tw:w-fit tw:max-w-full tw:overflow-x-auto">
-          <Segmented
-            type="single"
-            aria-label="Choose your AI tool"
-            value={choice}
-            onValueChange={pick}
-          >
-            <Segmented.Item value="claude">Claude</Segmented.Item>
-            <Segmented.Item value="claude-code">Claude Code</Segmented.Item>
-            {others.length > 0 ? <Segmented.Item value="other">Other tools</Segmented.Item> : null}
-            <Segmented.Item value="terminal">Terminal</Segmented.Item>
-          </Segmented>
-        </div>
-      ) : null}
-      {choice === 'claude' ? (
-        <div className="tw:flex tw:flex-col tw:gap-6">
-          <p className="tw:m-0 tw:max-w-prose tw:text-sm tw:text-muted-foreground">
-            Recommended. Works in claude.ai and the Claude desktop app; connect once and it's in
-            both.
-          </p>
-          <ConnectGuide agentId="claude" brand={brand} url={url} brandShort={brandShort} />
-          <Troubleshooting brand={brand} topics={['permission', 'signin']} />
-        </div>
-      ) : null}
+  const guideId = choice === 'claude' || choice === 'claude-code' ? choice : pickedOther?.id
+  const steps = guideId
+    ? guideSteps(guideId, brand, url, brandShort).map((step) => ({
+        id: step.title,
+        title: step.title,
+        body: step.body,
+        actions: step.actions,
+        extra: step.extra,
+      }))
+    : []
+
+  const trouble = (
+    <>
+      {choice === 'terminal' ? null : (
+        <Troubleshooting
+          brand={brand}
+          topics={choice === 'claude' ? ['permission', 'signin'] : ['signin']}
+        />
+      )}
+      <p className="tw:m-0">
+        Prefer the browser? <AppLink href="/dashboard">Go to Home</AppLink>
+      </p>
+    </>
+  )
+
+  const aside = (
+    <>
+      {choice === 'claude' ? <ConnectorsMock brand={brand} /> : null}
       {choice === 'claude-code' ? (
-        <div className="tw:flex tw:flex-col tw:gap-6">
-          <ConnectGuide agentId="claude-code" brand={brand} url={url} brandShort={brandShort} />
-          <Troubleshooting brand={brand} topics={['signin']} />
-        </div>
+        <TerminalMock serverName={serverKey(brandShort || brand)} />
       ) : null}
-      {choice === 'other' && pickedOther ? (
-        <div className="tw:flex tw:flex-col tw:gap-6">
+      <SetupPrompts title="Once you're connected, ask" prompts={PROMPTS} />
+    </>
+  )
+
+  const main =
+    choice === 'terminal' ? (
+      <div className="setup-card tw:flex tw:flex-col tw:gap-8">
+        <CliSetup
+          client={client}
+          brandShort={brandShort}
+          workspaceDir={data.workspace_dir}
+          automode={data.automode}
+          setupScript={data.setup_script}
+          cliProfileName={data.cli_profile_name}
+          onboarded={data.onboarded}
+          onMarkOnboarded={markOnboarded}
+        />
+        {data.macos_app_download ? (
+          <MacosApp
+            client={client}
+            brandShort={brandShort}
+            connectUrl={data.macos_app_connect_url}
+          />
+        ) : null}
+      </div>
+    ) : (
+      <>
+        {choice === 'other' && pickedOther ? (
           <Segmented
             type="single"
             size="small"
             aria-label="Choose another tool"
             value={pickedOther.id}
-            onValueChange={(value: string) => {
-              if (!value) return
-              setOther(value)
-            }}
+            onValueChange={(value: string) => value && onPickOther(value)}
           >
             {others.map((agent) => (
               <Segmented.Item key={agent.id} value={agent.id}>
-                <span className="tw:flex tw:items-center tw:gap-2">
-                  <ToolIcon agent={agent} />
-                  {agent.label}
-                </span>
+                {agent.label}
               </Segmented.Item>
             ))}
           </Segmented>
-          <ConnectGuide
-            key={pickedOther.id}
-            agentId={pickedOther.id}
-            brand={brand}
-            url={url}
-            brandShort={brandShort}
-          />
-          <Troubleshooting brand={brand} topics={['signin']} />
-        </div>
-      ) : null}
-      {choice === 'terminal' ? (
-        <div className="tw:flex tw:flex-col tw:gap-8">
-          <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
-            Advanced. For people who work with data from a terminal; most people don't need this.
-          </p>
-          <CliSetup
-            client={client}
-            brandShort={brandShort}
-            workspaceDir={data.workspace_dir}
-            automode={data.automode}
-            setupScript={data.setup_script}
-            cliProfileName={data.cli_profile_name}
-            onboarded={data.onboarded}
-            onMarkOnboarded={markOnboarded}
-          />
-          {data.macos_app_download ? (
-            <MacosApp
-              client={client}
-              brandShort={brandShort}
-              connectUrl={data.macos_app_connect_url}
-            />
-          ) : null}
-        </div>
-      ) : null}
-      <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
-        Prefer the browser? <AppLink href="/dashboard">Go to Home</AppLink>
-      </p>
+        ) : null}
+        <SetupSteps key={guideId} steps={steps} label={`Set up ${brand}`} />
+      </>
+    )
+
+  return (
+    <div
+      onClickCapture={(event) => {
+        if (event.target instanceof Element && event.target.closest('a, button')) markSeen()
+      }}
+    >
+      <SetupLayout main={main} aside={aside} below={trouble} />
     </div>
   )
 }
