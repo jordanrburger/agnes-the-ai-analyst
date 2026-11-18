@@ -231,8 +231,9 @@ of a feature keeps working, identify that need before adding a switch.
 A new rollout `Switch` in `app/switches.py` has `purpose="rollout"`,
 `default=False`, the feature's GitHub `issue` and an `introduced` date.
 Read it with `switch_value(...)` so it gates the capability on every surface.
-Permanent emergency controls for shipped capabilities use `purpose="kill"`
-and default on. Permanent per-instance settings use `purpose="config"`.
+A permanent emergency control uses `purpose="kill"` and defaults on, whether
+it ships together with the capability or is kept from its rollout switch.
+Permanent per-instance settings use `purpose="config"`.
 
 **Lifecycle.** *New*: the switch exists with `default=False` and the feature
 is off on every instance until its admin turns it on in

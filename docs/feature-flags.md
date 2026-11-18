@@ -186,8 +186,9 @@ entry point while off. See [When a feature needs a rollout switch](../CONTRIBUTI
 
 - `rollout` — gates a new feature through the lifecycle below. Temporary by
   design.
-- `kill` — a permanent emergency off switch for a shipped capability, default
-  on.
+- `kill` — a permanent emergency off switch, default on. Added together with
+  a capability that needs a shutdown independent of a deployment, or kept from
+  a rollout switch when that is removed.
 - `config` — a permanent setting (mode, limit, integration toggle, security
   posture) that admins choose per instance. Not part of a feature rollout.
 
