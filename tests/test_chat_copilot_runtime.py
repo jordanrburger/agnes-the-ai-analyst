@@ -2351,6 +2351,61 @@ async def test_copilot_budget_refusal_preserves_native_response_and_classifies_o
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("case", "expected_kind"),
+    [
+        ("yielded", "task_yielded"),
+        ("plain_403", "copilot_error"),
+        ("other_refusal", "copilot_error"),
+        ("not_403", "copilot_error"),
+        ("wrong_session", "copilot_error"),
+    ],
+)
+async def test_copilot_reports_a_yielded_runs_refused_model_call_as_task_yielded(
+    tmp_path, monkeypatch, case, expected_kind
+):
+    import httpx
+    from copilot import CopilotRequestHandler
+
+    from app.chat.copilot_runtime import _model_request_handler
+
+    headers = {"content-type": "application/json", "x-agnes-run-refusal": "task_yielded"}
+    if case == "plain_403":
+        headers.pop("x-agnes-run-refusal")
+    elif case == "other_refusal":
+        headers["x-agnes-run-refusal"] = "agent_paused"
+    response = httpx.Response(401 if case == "not_403" else 403, headers=headers, content=b'{"detail":"x"}')
+
+    async def upstream(self, request, context):
+        return response
+
+    monkeypatch.setattr(CopilotRequestHandler, "send_request", upstream)
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:8765/anthropic")
+    frames = []
+    bridge = CopilotBridge(frames.append, tmp_path, None, None, TurnStopSignal(), 3)
+    bridge.native_session_id = "yield-native"
+    bridge.begin("yield-turn", "claude-haiku-5-5", "low")
+    context = SimpleNamespace(
+        parent_agent_id=None,
+        session_id="other-native" if case == "wrong_session" else "yield-native",
+        cancel_event=asyncio.Event(),
+    )
+    result = await _model_request_handler(bridge).send_request(
+        httpx.Request("POST", "http://127.0.0.1:8765/anthropic/v1/messages", json={"model": bridge.model}), context
+    )
+    assert result is response
+    message = "Authentication failed with provider (HTTP 403)"
+    bridge.observe({"type": "session.error", "data": {"message": message}})
+    bridge.observe({"type": "session.idle", "data": {}})
+    bridge.finish()
+    error = next(frame for frame in frames if frame["type"] == "error")
+    assert error["kind"] == expected_kind
+    assert (error["message"] == message) is (expected_kind == "copilot_error")
+    bridge.begin("next-turn", "claude-haiku-5-5", "low")
+    assert bridge.run_refusal is None
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("action", ["stop", "cancel_context", "turn_switch", "native_switch", "finish"])
 async def test_copilot_budget_refusal_does_not_cross_a_stopped_or_replaced_request(tmp_path, monkeypatch, action):
     import httpx
