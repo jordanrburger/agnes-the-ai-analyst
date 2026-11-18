@@ -282,6 +282,29 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="sharepoint_site_registration",
+        purpose="rollout",
+        issue=7693,
+        introduced="2026-11-17",
+        config_keys=("features", "sharepoint_site_registration"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "SharePoint site registration: a service account named on a SharePoint connection, with a token "
+            "carrying write:sharepoint-sites:<connection-id>, adds, removes and lists that connection's sites by URL "
+            "(GET/POST/DELETE /api/sharepoint/connections/{id}/sites, `agnes admin sharepoint site`). Each site "
+            "gets its own collection, named after the site and granted to the connection's preset groups (none "
+            "set: 409 no_preset_groups), and the next scheduled crawl picks it up. Removing a site, or Graph confirming the app's grant on a registered site is gone "
+            "(403/404 on a fresh lookup), purges the site's documents, chunks, extracted facts and collection. "
+            "Off: the routes answer 404 and a registered site whose grant is revoked is only reported in the "
+            "crawl's scope errors."
+        ),
+    ),
+    Switch(
         name="session_topic_name_fit_check",
         purpose="rollout",
         issue=4330,
@@ -1649,7 +1672,7 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Enables the Copilot conversation engine with automatic lightweight replies and bounded "
+            "Enables the Copilot conversation engine with automatic lightweight replies, plan mode and bounded "
             "background work. Requires Docker, the selected Copilot harness, Postgres, durable chat turns, "
             "durable agent jobs and run cancellation. Those switches remain independent; "
             "this rollout does not override them. Off: no new Copilot model dispatch or background work. "
@@ -2249,6 +2272,28 @@ SWITCHES: tuple[Switch, ...] = (
             "lists groups, only those count, and while `memory_group_scoped_knowledge` is on that switch decides. "
             "Off: proposals reach everyone their domains allow, as before. Needs `corporate_memory_v2` on. Read "
             "when a batch of signals starts and on each Review request."
+        ),
+    ),
+    Switch(
+        name="memory_group_checks",
+        purpose="rollout",
+        issue=7596,
+        introduced="2026-11-16",
+        config_keys=("features", "memory_group_checks"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Memory checks run for a proposal or an applied item shared with one group, whichever group switches "
+            "are on: the check reads what that group's members receive (items for everyone plus that group's), "
+            "and nothing from other groups or anyone's personal notes. A group that was deleted or has no active "
+            "members is never checked as everyone: the check ends with `audience_group_unavailable` and the "
+            "proposal waits for a person (`group_unavailable`). Off: a group item is checked only while "
+            "`memory_group_scoped_knowledge` or `memory_team_hint_scope` is on, as before. Read on every check "
+            "and recheck."
         ),
     ),
     Switch(
@@ -3530,6 +3575,27 @@ SWITCHES: tuple[Switch, ...] = (
             "row, and each table part is its own model call. The facts are merged under the one document, "
             "and the document counts as done only when every part succeeded. Off: one call per "
             "document, as before, so a long price list can lose most of its rows to the output limit."
+        ),
+    ),
+    Switch(
+        name="chat_vertex_background_default",
+        purpose="rollout",
+        introduced="2026-11-18",
+        issue=2146,
+        default_on_since="2026-11-18",
+        config_keys=("chat", "vertex_background_default"),
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Chat on Vertex AI uses the latest Haiku for the command line's background work, such as "
+            "reading a web page it fetched, when chat.vertex_background_model is blank. The command "
+            "line's own default is an older Sonnet, which answers 404 in a project that has "
+            "not enabled it. A model saved in chat.vertex_background_model still wins. Off: a blank "
+            "setting keeps the command line's default."
         ),
     ),
     Switch(
@@ -6899,9 +6965,11 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Vertex billing labels: every Claude call to Vertex AI, from the chat broker and from server-side "
-            "clients, carries the X-Vertex-AI-Labels header with agnes_instance (product_events.instance_slug, "
-            "else the host of server.public_url), agnes_workload when the call has a workload, and the static "
-            "labels in ai.vertex.request_labels, plus one x-goog-agent-platform-observability-label-<key> header "
+            "clients, carries the X-Vertex-AI-Labels header with agnes_instance (instance.slug, else "
+            "product_events.instance_slug, else the host of server.public_url), agnes_workload when the call has a "
+            "workload, agnes_hostname (the host of server.public_url), gcp_project_id and gcp_project_number (read "
+            "once from the GCE metadata server; left out where there is none), and the static labels in "
+            "ai.vertex.request_labels, plus one x-goog-agent-platform-observability-label-<key> header "
             "per label for Vertex's inference request log; Gemini calls through the Vertex SDK carry the labels in the "
             "request body, so the Cloud Billing export splits one Vertex project's spend per instance. Chat "
             "models on Vertex's OpenAI-compatible endpoint stay unlabelled. A label that breaks Vertex's rules is "

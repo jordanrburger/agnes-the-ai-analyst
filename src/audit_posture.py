@@ -346,6 +346,12 @@ POSTURE: dict[str, str] = {
     "DELETE /api/admin/sharepoint/connections/{connection_id}/manual-sites": (
         "sharepoint_connection.manual_site_remove"
     ),
+    "PUT /api/admin/sharepoint/connections/{connection_id}/site-registration": (
+        "sharepoint_connection.site_registration_set"
+    ),
+    "POST /api/admin/sharepoint/connections/{connection_id}/site-registration/tokens": "token.create",
+    "POST /api/sharepoint/connections/{connection_id}/sites": "sharepoint_site.register",
+    "DELETE /api/sharepoint/connections/{connection_id}/sites": "sharepoint_site.remove",
     # (Re)generates the Graph change-notification receiver's shared secret.
     # Handler writes its own row (log_safe), same as scope_confirm above.
     "POST /api/admin/sharepoint/connections/{connection_id}/webhook": "sharepoint_connection.webhook_secret_rotate",
@@ -1557,6 +1563,7 @@ POSTURE: dict[str, str] = {
     "PUT /api/admin/ops-export/token": "ops_export.token.set",
     "DELETE /api/admin/ops-export/token": "ops_export.token.clear",
     "POST /auth/ops-export/provision": "ops_export.provisioned",
+    "POST /auth/llm/provision": "llm.provisioned",
     # -- app.api.admin_otlp_headers (the OTLP trace collector's vault headers) --
     "PUT /api/admin/observability/otlp-headers": "observability.otlp_headers.set",
     "DELETE /api/admin/observability/otlp-headers": "observability.otlp_headers.clear",
@@ -1869,6 +1876,7 @@ READ_POSTURE: dict[str, str] = {
     # observability counters exempted above.
     "GET /api/admin/sharepoint/connections/{connection_id}/facts-graph-counts": "exempt:ui_support",
     "GET /api/admin/sharepoint/connections/{connection_id}/scopes": "sharepoint_connection.scopes_read",
+    "GET /api/sharepoint/connections/{connection_id}/sites": "sharepoint_site.list",
     "GET /api/admin/sharepoint/connections/{connection_id}/tree": "sharepoint_connection.tree_browse",
     "GET /api/admin/sharepoint/connections/{connection_id}/tree/search": "sharepoint_connection.tree_search",
     # Read-only preview of a site split — live Graph reads (root children +
@@ -2901,6 +2909,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /_pub/p/{share_id}/export/markdown": "artifact.read",
     "GET /_pub/p/{share_id}/meta": "exempt:noise",
     "GET /_pub/p/{share_id}/live": "exempt:noise",
+    "GET /_pub/p/{share_id}/head": "exempt:noise",
     "GET /_pub/p/{share_id}/versions": "exempt:noise",
     "GET /_pub/p/{share_id}/diff/{spec}": "exempt:noise",
     "GET /_pub/p/{share_id}/comments": "exempt:noise",

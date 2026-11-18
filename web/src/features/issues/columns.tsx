@@ -2,7 +2,8 @@ import type { MouseEvent } from 'react'
 import { AppLink, StatusMark, Timestamp, type Column } from '../../patterns'
 import type { StatusTone } from '../../patterns/statusWords'
 import type { IssueQueueRow } from './types'
-import { reporterName } from './via'
+import { PersonName } from './PersonName'
+import { reporterEmail, reporterName } from './via'
 
 export function issueRef(row: IssueQueueRow): string {
   return row.external_key || '#' + row.number
@@ -79,7 +80,7 @@ export function issueColumns(
       id: 'reporter',
       header: 'Reporter',
       className: 'iss-reporter-cell tw:text-sm tw:text-muted-foreground',
-      cell: reporterName,
+      cell: (r) => <PersonName name={reporterName(r)} email={reporterEmail(r)} />,
     })
   }
   if (showCategory) {

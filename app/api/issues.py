@@ -346,7 +346,10 @@ class IssueResponderMoveView(BaseModel):
     to_kind: str
     confidence: float | None = None
     reason: str | None = None
-    actor: str | None = None
+    actor: str | None = Field(
+        default=None, description="Who made the move: an Agnes user's name, or their email when they have none."
+    )
+    actor_email: str | None = Field(default=None, description="The email of the Agnes user in `actor`.")
     actor_source: Literal["agnes", "support_tracker", "issue_connector"] | None = Field(
         default=None,
         description="Where `actor` comes from: an Agnes user, a name the support tracker sent (who declined), "
@@ -463,6 +466,9 @@ class IssueExternalReporter(BaseModel):
 
 
 class IssueStaffQueueRow(IssueQueueRow):
+    created_by_name: str | None = Field(
+        default=None, description="The reporter's name on their account, when it has one; `created_by_email` otherwise."
+    )
     via: IssueVia | None = Field(
         default=None, description="The Issue Connector whose thread the report is linked to, while connectors are on."
     )
@@ -2215,7 +2221,7 @@ async def list_assigned_issues(
         lim,
     )
     return {
-        **_with_responders(_with_connector_names(envelope)),
+        **_staff_envelope(envelope),
         "categorizes": support_tracker_categorizes(),
         "responder_queue": True,
     }
@@ -2247,16 +2253,17 @@ async def get_issue(
 
     admin = _is_admin(user)
     triage = staff_view(row, user, is_admin=admin)
-    participants, history = _participants_view(repo, row, user, staff=admin or triage is not None)
+    staff = admin or triage is not None
+    participants, history = _participants_view(repo, row, user, staff=staff)
     duplicate_of = repo.duplicate_of(row["id"])
     if duplicate_of is not None and not _sees(repo, duplicate_of["id"], user):
         duplicate_of = {"id": None, "number": duplicate_of["number"], "can_open": False}
-    via, external_reporter, comment_via = _connector_view(
-        row, [comment["id"] for comment in comments], staff=admin or triage is not None
-    )
+    via, external_reporter, comment_via = _connector_view(row, [comment["id"] for comment in comments], staff=staff)
     for comment in comments:
         if comment["id"] in comment_via:
             comment["via"] = {"name": comment_via[comment["id"]]}
+    if staff:
+        _with_reporter_names([row])
     return {
         **row,
         "comments": comments,
@@ -2266,9 +2273,9 @@ async def get_issue(
         "participants": participants,
         "participant_history": history,
         "duplicate_of": duplicate_of,
-        "awaiting_reporter": _awaiting_action(repo, row) if admin or triage is not None else None,
+        "awaiting_reporter": _awaiting_action(repo, row) if staff else None,
         "session_analysis_conversations": _session_analysis_conversations(row, user),
-        "answer_hold": _answer_hold_view(repo, row, user, staff=admin or triage is not None),
+        "answer_hold": _answer_hold_view(repo, row, user, staff=staff),
         "via": via,
         "external_reporter": external_reporter,
         "responder": triage["responder"] if triage else None,
@@ -2322,6 +2329,20 @@ def _with_connector_names(envelope: dict[str, Any]) -> dict[str, Any]:
     for row in envelope["data"]:
         row["via"], row["external_reporter"] = _via_fields(row, links.get(row["id"]), staff=True)
     return envelope
+
+
+def _staff_envelope(envelope: dict[str, Any]) -> dict[str, Any]:
+    _with_reporter_names(envelope["data"])
+    return _with_responders(_with_connector_names(envelope))
+
+
+def _with_reporter_names(rows: list[dict[str, Any]]) -> None:
+    from app.services.issue_responders import accounts, usable_name
+
+    reported = [row for row in rows if row.get("created_by_email")]
+    known = accounts(row["created_by"] for row in reported)
+    for row in reported:
+        row["created_by_name"] = usable_name(known.get(str(row["created_by"]), {}).get("name"))
 
 
 def _with_responders(envelope: dict[str, Any]) -> dict[str, Any]:
@@ -2759,7 +2780,7 @@ async def list_issue_queue(
         lim,
     )
     return {
-        **_with_responders(_with_connector_names(envelope)),
+        **_staff_envelope(envelope),
         "categorizes": support_tracker_categorizes(),
         "mirror_gap": [{"name": name, "why": why} for name, why in support_mirror_gap()],
     }

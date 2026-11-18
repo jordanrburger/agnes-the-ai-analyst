@@ -1385,6 +1385,32 @@ def test_a_stale_not_checkable_verdict_is_checked_on_the_next_tick(world):
     assert _latest(group["id"])["reason"] == "audience_not_checkable"
 
 
+def test_a_group_refused_twice_is_checked_once_its_group_has_a_member(world, monkeypatch):
+    from app import switches
+    from src.repositories import user_group_members_repo
+
+    real = switches.switch_value
+    monkeypatch.setattr(
+        switches,
+        "switch_value",
+        lambda name: (
+            name == "memory_group_checks"
+            or (name not in ("memory_group_scoped_knowledge", "memory_team_hint_scope") and real(name))
+        ),
+    )
+    group_id = world.add_group("Finance", [], [])
+    proposal = _create_proposal("Group BENCH-NEW statement", scope=f"group:{group_id}")
+    _settled(proposal["id"], "audience_not_checkable")
+    _settled(proposal["id"], "audience_group_unavailable")
+    assert _run(_executor())["requeued"] == 0
+    assert _latest(proposal["id"])["reason"] == "audience_group_unavailable"
+    world.add_user("fin1")
+    user_group_members_repo().add_member("fin1", group_id, "admin", "admin1")
+    stats = _run(_executor())
+    assert stats["requeued"] == 1
+    assert _latest(proposal["id"])["reason"] != "audience_group_unavailable"
+
+
 def test_a_proposal_with_no_usable_draft_ends_no_checks(world):
     proposal, _ = _update_proposal(world)
     executor = _executor()

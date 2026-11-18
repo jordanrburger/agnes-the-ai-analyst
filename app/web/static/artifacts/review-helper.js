@@ -322,29 +322,46 @@
     }
   }
 
-  function wrap(range, tid) {
+  function newMark(tid, first) {
     var mark = document.createElement("mark");
     mark.setAttribute(ATTR, tid);
-    if (VIEWER) {
+    if (VIEWER && first) {
       mark.setAttribute("tabindex", "0");
       mark.setAttribute("role", "button");
       mark.setAttribute("aria-label", "Commented passage, open its comment");
     }
-    try {
-      range.surroundContents(mark);
-      keepInFlow(mark);
-      return true;
-    } catch (err) {
-      /* The quote crosses element boundaries; rebuild it instead. */
+    return mark;
+  }
+
+  function wrap(flat, start, end, tid) {
+    var pieces = [];
+    for (var i = 0; i < flat.parts.length; i++) {
+      var part = flat.parts[i];
+      if (part.end <= start || part.start >= end) { continue; }
+      pieces.push({
+        node: part.node,
+        from: Math.max(start, part.start) - part.start,
+        to: Math.min(end, part.end) - part.start
+      });
     }
-    try {
-      mark.appendChild(range.extractContents());
-      range.insertNode(mark);
-      keepInFlow(mark);
-      return true;
-    } catch (err2) {
-      return false;
+    var made = 0;
+    for (var j = 0; j < pieces.length; j++) {
+      var piece = pieces[j];
+      if (!String(piece.node.nodeValue || "").slice(piece.from, piece.to).replace(/\s+/g, "")) { continue; }
+      try {
+        var target = piece.node;
+        if (piece.from > 0) { target = target.splitText(piece.from); }
+        if (piece.to - piece.from < target.nodeValue.length) { target.splitText(piece.to - piece.from); }
+        var mark = newMark(tid, made === 0);
+        target.parentNode.insertBefore(mark, target);
+        mark.appendChild(target);
+        keepInFlow(mark);
+        made += 1;
+      } catch (err) {
+        continue;
+      }
     }
+    return made > 0;
   }
 
   /* Highlight every quote we can still find. A quote that no longer matches
@@ -360,9 +377,7 @@
       var flat = flatten();
       var span = locate(flat.text, spec);
       if (!span || span.end <= span.start) { continue; }
-      var range = rangeFor(flat, span.start, span.end);
-      if (!range) { continue; }
-      if (wrap(range, String(spec.tid))) { done.push(String(spec.tid)); }
+      if (wrap(flat, span.start, span.end, String(spec.tid))) { done.push(String(spec.tid)); }
     }
     if (activeTid) { markActive(activeTid); }
     post({ type: "pub-anchored", tids: done });

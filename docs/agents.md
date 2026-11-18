@@ -438,7 +438,11 @@ the `/agents` builder as clients, and run one-shot with
   delegate as a fresh child session under the original caller's identity, never either
   agent owner's. Row-level access policies therefore bind to the caller, so a delegation
   cannot widen what the caller sees. Delegation is depth-1 (a delegate cannot delegate) and
-  limited to one per turn.
+  limited to one per turn. The tool exists on both chat harnesses: on Copilot it is the custom
+  tool `agnes-delegation-delegate_to_agent`, which calls the same endpoint and asks for the
+  same approval (see `docs/cloud-chat.md`). In a Channel Thread the session's
+  `channel_session` ticket reaches only the read allowlist in
+  `src/chat_channels/capabilities.py`, so the delegate route is refused on both harnesses.
 - **Handoffs and handoff chains.** `hand_off_to_agent` (`POST /api/v1/agent-handoffs`) gives
   another agent a task to do in the background; the receiving agent runs as a task of the
   person the work is for, never as either agent's owner. With `agent_handoff_chains` on, the

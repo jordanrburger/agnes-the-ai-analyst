@@ -15,6 +15,7 @@ USER_LOOKUP_SCOPE = "read:user-lookup"
 SERVICE_PROBLEMS_SCOPE = "write:service-problems"
 ACCESS_POLICIES_SCOPE = "write:access-policies"
 ISSUE_CONNECTOR_SCOPE = "write:issue-connector"
+SHAREPOINT_SITES_SCOPE = "write:sharepoint-sites"
 MINTABLE_SCOPES = frozenset({READ_DATA_SCOPE})
 SERVER_MINTED_SCOPES = frozenset({OWN_GROUPS_SCOPE, USER_LOOKUP_SCOPE, SERVICE_PROBLEMS_SCOPE, ACCESS_POLICIES_SCOPE})
 DATA_APP_SCOPE_PREFIX = "data-app:"
@@ -23,6 +24,7 @@ USER_LOOKUP_PATH = "/api/users/lookup"
 SERVICE_PROBLEMS_PATH = "/api/service-problems"
 ACCESS_POLICIES_PATH = "/api/access-policies"
 ISSUE_CONNECTOR_PATH_PREFIX = "/api/issue-connector/v1/"
+SHAREPOINT_SITES_PATH_PREFIX = "/api/sharepoint/connections/"
 
 _READ_METHODS = frozenset({"GET", "HEAD"})
 _QUERY_METHODS = _READ_METHODS | {"POST"}
@@ -58,6 +60,14 @@ def _on_issue_connector_surface(method: str, path: str) -> bool:
     return path.startswith(ISSUE_CONNECTOR_PATH_PREFIX)
 
 
+def sharepoint_sites_scope(connection_id: str) -> str:
+    return f"{SHAREPOINT_SITES_SCOPE}:{connection_id}"
+
+
+def _on_sharepoint_sites_surface(connection_id: str, method: str, path: str) -> bool:
+    return path == f"{SHAREPOINT_SITES_PATH_PREFIX}{connection_id}/sites" and method in {"GET", "POST", "DELETE"}
+
+
 _SURFACES: dict[str, Callable[[str, str], bool]] = {
     READ_DATA_SCOPE: _on_read_surface,
     OWN_GROUPS_SCOPE: _on_own_groups_surface,
@@ -83,6 +93,11 @@ def _surface_of(scope_id: object) -> Callable[[str, str], bool] | None:
     if text.startswith(DATA_APP_SCOPE_PREFIX):
         slug = text[len(DATA_APP_SCOPE_PREFIX) :]
         return (lambda method, path: _on_data_app_surface(slug, method, path)) if slug else None
+    if text.startswith(SHAREPOINT_SITES_SCOPE + ":"):
+        connection_id = text[len(SHAREPOINT_SITES_SCOPE) + 1 :]
+        if not connection_id or "/" in connection_id:
+            return None
+        return lambda method, path: _on_sharepoint_sites_surface(connection_id, method, path)
     return _SURFACES.get(text)
 
 
@@ -98,6 +113,10 @@ class InvalidTokenScope(ValueError):
         elif scope_id == ISSUE_CONNECTOR_SCOPE:
             super().__init__(
                 f"{scope_id!r} is given only by Agnes to an Issue Connector's token: use {READ_DATA_SCOPE}"
+            )
+        elif str(scope_id).startswith(SHAREPOINT_SITES_SCOPE):
+            super().__init__(
+                f"{scope_id!r} is given only by Agnes to a SharePoint site registrar's token: use {READ_DATA_SCOPE}"
             )
         else:
             super().__init__(f"{scope_id!r} is not a token scope: use {READ_DATA_SCOPE}")
