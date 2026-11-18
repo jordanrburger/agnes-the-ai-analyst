@@ -2559,7 +2559,18 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Exact counts, sums, averages and medians, worked out only over what each person can read. Off, the "
         "REST route, the CLI command and the agent tool answer as if they don't exist. Refused while SharePoint "
-        "permissions are read per document, because that mode's timing hasn't been measured.",
+        "permissions are read per document, unless exact answers in document mode are on too.",
+        "control": "toggle",
+    },
+    "graph.exact_answers_document_mode": {
+        "label": "Exact answers when permissions are read per document",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": "Lets exact answers work while SharePoint permissions are read per document, each number worked out "
+        "over the files that person can open. Needs exact answers from the graph on. They're still refused while "
+        "the graph's visibility mode is all evidence, because that check doesn't finish in time. A first answer "
+        "about a large subject can take too long and work on a retry. Off, exact answers are refused in this mode.",
         "control": "toggle",
     },
     "graph.document_status": {

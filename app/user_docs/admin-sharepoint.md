@@ -393,6 +393,19 @@ from that type's own relationships instead. The answers are the same, and the
 list stays within the limit. For a person who can read most of a large type, it
 is a few seconds slower. It has no effect in `collection` mode.
 
+**Exact answers from the knowledge graph.** In `document` mode, exact counts,
+sums and averages (`graph.exact_answers`) are refused unless **Exact answers
+when permissions are read per document** (`graph.exact_answers_document_mode`,
+under Knowledge → Knowledge Graph in [Instance settings](/admin/server-config),
+off by default) is on too. With it on, each number is worked out over the facts
+whose documents the person can open. It answers only while the graph's
+visibility mode is `any_evidence`, the default. Under `all_evidence` exact
+answers stay refused, because checking every piece of evidence against each
+person's documents doesn't finish in time for someone who can open most of
+them. The first answer about a large subject, such as every client using a
+common tool, can run past the time limit before {{ brand }} has it cached; the
+person gets no number, never a partial one, and a retry answers.
+
 **Content built from SharePoint documents follows the documents.** In
 `document` mode {{ brand }} remembers which SharePoint documents each piece of
 derived content was built from, and shows it only to a person who can read

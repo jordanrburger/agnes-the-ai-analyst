@@ -9842,7 +9842,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Exact counts, sums, averages and medians over what each caller can read, through REST, the CLI and the "
                 "graph_aggregate tool. OFF: all three answer as if they don't exist. Refused while "
-                "sharepoint.read_model is document."
+                "sharepoint.read_model is document, unless graph.exact_answers_document_mode is on too."
+            ),
+        },
+        "exact_answers_document_mode": {
+            "kind": "bool",
+            "default": _flag_default("graph", "exact_answers_document_mode", False),
+            "hint": (
+                "Lets exact answers run while sharepoint.read_model is document, over what each caller's files allow. "
+                "Needs graph.exact_answers on. Answers only while graph.visibility_mode is any_evidence; refused "
+                "under all_evidence. OFF: refused in document mode."
             ),
         },
         "document_status": {
