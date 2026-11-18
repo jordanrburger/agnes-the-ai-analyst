@@ -10350,7 +10350,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
                 "batch_by_default": {
                     "kind": "bool",
-                    "default": True,
+                    "default": _flag_default_path(("extraction", "facts", "batch_by_default"), True),
                     "hint": (
                         "Use the Anthropic Batches API for extraction when no transport is saved: half the "
                         "price per document, with up to 24 hours of latency per batch. A saved transport on "
