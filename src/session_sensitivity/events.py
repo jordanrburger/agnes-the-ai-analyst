@@ -275,12 +275,19 @@ def _chat_message_events(message: Any) -> list[SessionEvent]:
     return [event for event in found if event is not None]
 
 
-def chat_events(chat_id: str) -> tuple[list[SessionEvent], list[str]]:
+def chat_messages(chat_id: str) -> list[Any]:
     from app.chat.session_export import _list_all_chat_messages
     from src.repositories import chat_message_repo
 
-    messages = _list_all_chat_messages(chat_id, chat_message_repo())
-    return [event for message in messages for event in _chat_message_events(message)], []
+    return _list_all_chat_messages(chat_id, chat_message_repo())
+
+
+def chat_message_events(messages: Sequence[Any]) -> list[SessionEvent]:
+    return [event for message in messages for event in _chat_message_events(message)]
+
+
+def chat_events(chat_id: str) -> tuple[list[SessionEvent], list[str]]:
+    return chat_message_events(chat_messages(chat_id)), []
 
 
 def session_events(thread_id: str, user_id: str | None) -> tuple[list[SessionEvent], list[str]]:

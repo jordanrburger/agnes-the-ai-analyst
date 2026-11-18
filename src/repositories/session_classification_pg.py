@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import json
 from collections.abc import Iterator, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -321,6 +322,38 @@ class SessionClassificationPgRepository:
             conn.execute(
                 sa.update(_TABLE).where(_TABLE.c.source == source, _TABLE.c.thread_id == thread_id).values(extras={})
             )
+
+    def chat_readers(self, chat_ids: Sequence[str], user_id: str | None, email: str | None) -> dict[str, str]:
+        ids = [chat_id for chat_id in dict.fromkeys(chat_ids) if chat_id]
+        if not ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT cs.id, CASE WHEN cs.channel_thread_id IS NOT NULL THEN 'channel' ELSE 'participant' END "
+                    "FROM chat_sessions cs WHERE cs.id = ANY(:ids) AND (cs.channel_thread_id IS NOT NULL "
+                    "OR (:email <> '' AND (lower(cs.user_email) = lower(:email) "
+                    "OR EXISTS (SELECT 1 FROM chat_session_participants p WHERE p.session_id = cs.id "
+                    "AND (p.user_id = :uid OR lower(p.user_email) = lower(:email))) "
+                    "OR EXISTS (SELECT 1 FROM chat_messages m WHERE m.session_id = cs.id "
+                    "AND lower(m.sender_email) = lower(:email)))) "
+                    "OR (:uid <> '' AND EXISTS (SELECT 1 FROM agent_runs r WHERE r.session_id = cs.id "
+                    "AND (r.triggered_by_user_id = :uid OR r.owner_user_id = :uid))))"
+                ),
+                {"ids": ids, "uid": user_id or "", "email": email or ""},
+            ).all()
+        return {row[0]: row[1] for row in rows}
+
+    def erase_chat_messages(self, chat_id: str, placeholder: str) -> int:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE chat_messages SET content = :text, tool_calls = NULL, "
+                    "parts = CAST(:parts AS jsonb) WHERE session_id = :id"
+                ),
+                {"id": chat_id, "text": placeholder, "parts": json.dumps([{"type": "text", "text": placeholder}])},
+            )
+        return result.rowcount or 0
 
     def enabled_since(self) -> datetime:
         now = datetime.now(UTC)

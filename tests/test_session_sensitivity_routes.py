@@ -398,12 +398,123 @@ def test_super_admin_overrides_a_chat_rating_and_unknown_sources_are_refused(mon
     monkeypatch.setattr(route, "session_classification_repo", lambda: repo)
     monkeypatch.setattr(route, "get_session_sensitivity_config", lambda: SensitivityConfig())
     monkeypatch.setattr(route, "actor_reaches_restricted", lambda actor, conn=None: True)
-    monkeypatch.setattr(session_purge, "withdraw_held_signals", lambda ids: withdrawn.extend(ids))
+    monkeypatch.setattr(
+        session_purge, "withdraw_held_signals", lambda ids, source="analyst": withdrawn.extend((source, i) for i in ids)
+    )
     body = route.OverrideBody(decision="normal")
     result = route.set_override("chat", "c1", body, user={"id": "a"})
     assert (result.source, result.override_decision, calls) == ("chat", "normal", [("chat", "c1", "normal")])
     route.set_override("chat", "c1", route.OverrideBody(decision="restrict"), user={"id": "a"})
-    assert withdrawn == []
+    assert withdrawn == [("chat", "c1")]
     with pytest.raises(HTTPException) as refused:
         route.set_override("telegram", "t1", body, user={"id": "a"})
     assert refused.value.status_code == 400
+
+
+def _chat_world(seeded_app, tmp_path, monkeypatch, *, reader):
+    import json
+    from datetime import UTC, datetime
+
+    from app.auth import session_sensitivity as gate
+    from app.chat.session_export import messages_to_turns
+    from app.chat.types import ChatMessage
+    from src.session_sensitivity.events import chat_message_events
+    from src.session_sensitivity.policy import SensitivityConfig
+
+    at = datetime(2026, 11, 18, 8, tzinfo=UTC)
+    tool = {"type": "tool", "tool": "query", "args": {"sql": "word3"}, "state": "output-available", "result": "rows"}
+    messages = [
+        ChatMessage("m1", "c1", "user", "question word1", None, None, None, None, at),
+        ChatMessage(
+            "m2",
+            "c1",
+            "assistant",
+            "answer word2",
+            None,
+            10,
+            5,
+            "m",
+            at,
+            parts=[{"type": "text", "text": "answer word2"}, tool],
+        ),
+        ChatMessage("m3", "c1", "user", "later word4", None, None, None, None, at),
+    ]
+    root = tmp_path / "user_sessions"
+    (root / "analyst1").mkdir(parents=True)
+    monkeypatch.setenv("SESSION_DATA_DIR", str(root))
+    path = root / "analyst1" / "chat-c1.jsonl"
+    path.write_text("".join(json.dumps(t) + "\n" for t in messages_to_turns("c1", messages)), encoding="utf-8")
+    events = chat_message_events(messages)
+    row = {
+        "source": "chat",
+        "thread_id": "c1",
+        "user_id": "analyst1",
+        "status": "ok",
+        "error_mark": False,
+        "rated_at": datetime(2026, 11, 18, 9, tzinfo=UTC),
+        "decision": "normal",
+        "override_decision": None,
+        "owner_restricted": False,
+        "checked": [[event.key, event.sha256] for event in events[:4]],
+    }
+
+    class Repo:
+        def get(self, source, thread_id):
+            return row if (source, thread_id) == ("chat", "c1") else None
+
+        def rows_for_threads(self, source, thread_ids):
+            return {"c1": row} if source == "chat" and "c1" in thread_ids else {}
+
+        def chat_readers(self, chat_ids, user_id, email):
+            return {"c1": "participant"} if user_id == reader else {}
+
+    monkeypatch.setattr(gate, "session_classification_repo", lambda: Repo())
+    monkeypatch.setattr(gate, "chat_messages", lambda chat_id: list(messages))
+    monkeypatch.setattr(gate, "actor_reaches_restricted", lambda actor, conn=None: False)
+    monkeypatch.setattr(instance_config, "get_session_sensitivity_config", lambda: SensitivityConfig())
+    return seeded_app["client"].get(
+        "/api/admin/sessions/analyst1/chat-c1.jsonl/transcript", headers=_auth(seeded_app["admin_token"])
+    )
+
+
+def test_a_plain_admin_reads_only_the_rated_text_of_someone_elses_chat(seeded_app, tmp_path, monkeypatch):
+    resp = _chat_world(seeded_app, tmp_path, monkeypatch, reader="analyst1")
+    assert resp.status_code == 200, resp.text
+    assert "word1" in resp.text and "word2" in resp.text and "word3" in resp.text
+    assert "word4" not in resp.text
+    assert resp.json()["content_hidden_after"] == "c:m2:1:result"
+
+
+def test_a_chat_participant_reads_the_whole_chat(seeded_app, tmp_path, monkeypatch):
+    resp = _chat_world(seeded_app, tmp_path, monkeypatch, reader="admin1")
+    assert resp.status_code == 200, resp.text
+    assert "word4" in resp.text
+    assert "content_hidden_after" not in resp.json()
+
+
+def test_the_admin_tail_of_someone_elses_chat_is_refused_while_the_switch_is_on(seeded_app, monkeypatch):
+    from types import SimpleNamespace
+
+    import pytest
+    from starlette.websockets import WebSocketDisconnect
+
+    from app.api import admin_chat
+    from app.auth import session_sensitivity as gate
+    from src.session_sensitivity.policy import SensitivityConfig
+
+    client = seeded_app["client"]
+    session = SimpleNamespace(knowledge_repository_touched_at=None, user_email="analyst@test.com")
+    monkeypatch.setattr(gate, "session_classification_repo", lambda: SimpleNamespace(chat_readers=lambda *a: {}))
+    monkeypatch.setattr(instance_config, "get_session_sensitivity_config", lambda: SensitivityConfig())
+    client.app.state.chat_repo = SimpleNamespace(get_session=lambda chat_id: session)
+    try:
+        resp = client.post("/admin/chat/c1/tail-ticket", headers=_auth(seeded_app["admin_token"]))
+        ticket = admin_chat._issue_admin_ticket("admin1")
+        with pytest.raises(WebSocketDisconnect) as closed:
+            with client.websocket_connect(f"/admin/chat/c1/tail?ticket={ticket}") as ws:
+                ws.receive_json()
+    finally:
+        del client.app.state.chat_repo
+    assert resp.status_code == 403
+    assert resp.json()["detail"]["code"] == "transcript_pending"
+    assert (closed.value.code, closed.value.reason) == (4403, "transcript_pending")

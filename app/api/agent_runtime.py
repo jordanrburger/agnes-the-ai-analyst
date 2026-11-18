@@ -67,6 +67,7 @@ from app.agent_run_access import (
     transcript_basis,
     transcript_history,
     transcript_scope,
+    transcript_visibility,
 )
 from app.api.chat_session_files import (
     SessionFilesResponse,
@@ -2162,6 +2163,7 @@ class AgentRunTranscriptOut(BaseModel):
     purchases: list[RunTranscriptPurchaseOut]
     purchases_truncated: bool = False
     unattributed_purchases: int = 0
+    content_hidden_after: str | None = None
 
 
 def _iso(value: Any) -> str | None:
@@ -2169,16 +2171,22 @@ def _iso(value: Any) -> str | None:
 
 
 def _transcript_messages(
-    run: dict[str, Any], scope: str, after_id: str | None, page_size: int
-) -> tuple[list[dict[str, Any]], bool, str | None]:
+    run: dict[str, Any], scope: str, after_id: str | None, page_size: int, vis: Any = None
+) -> tuple[list[dict[str, Any]], bool, str | None, bool]:
     session_id = run.get("session_id")
     if scope == "unavailable" or not session_id:
-        return [], False, None
+        return [], False, None, False
     repo = chat_message_repo()
     if after_id is not None and not repo.turn_has_message(session_id, run["turn_id"], after_id):
         raise_invalid_cursor()
     rows = repo.list_messages_for_turn(session_id, run["turn_id"], after_id=after_id, limit=page_size + 1)
     more = len(rows) > page_size
+    hidden = False
+    if vis is not None:
+        from src.session_sensitivity.projection import project_chat_messages
+
+        shown, _, hidden = project_chat_messages(rows[:page_size], vis.checked)
+        rows, more = (shown, False) if hidden else (shown + rows[page_size:], more)
     budget = transcript_parts.PAGE_CHAR_BUDGET
     out: list[dict[str, Any]] = []
     used = 0
@@ -2204,7 +2212,7 @@ def _transcript_messages(
         out.append(message)
         used += size
     next_cursor = encode_id_cursor(out[-1]["id"], scope=run["id"]) if out and (cut or more) else None
-    return out, cut, next_cursor
+    return out, cut, next_cursor, hidden
 
 
 def _transcript_purchases(run: dict[str, Any], scope: str) -> tuple[list[dict[str, Any]], bool, int]:
@@ -2279,13 +2287,30 @@ async def get_agent_run_transcript(
         raise HTTPException(
             status_code=403, detail={"code": RUN_TRANSCRIPT_FORBIDDEN, "message": _RUN_TRANSCRIPT_FORBIDDEN_MESSAGE}
         )
+    vis = transcript_visibility(run, user, basis)
+    if vis is not None and vis.kind == "none":
+        log_safe(
+            user_id=user["id"],
+            action="agent_run.transcript_denied",
+            resource=f"agent_run:{run_id}",
+            params={**audit_params, "reason": vis.reason},
+            result="denied",
+        )
+        pending = vis.reason in ("pending", "unchecked_tail")
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "transcript_pending" if pending else "transcript_restricted",
+                "message": _RUN_TRANSCRIPT_PENDING if pending else _RUN_TRANSCRIPT_RESTRICTED,
+            },
+        )
     try:
         after_id = decode_id_cursor(cursor, scope=run_id)
     except ValueError:
         raise_invalid_cursor()
     scope = transcript_scope(run)
-    messages, messages_truncated, next_cursor = _transcript_messages(
-        run, scope, after_id, limit or TRANSCRIPT_DEFAULT_PAGE_SIZE
+    messages, messages_truncated, next_cursor, hidden = _transcript_messages(
+        run, scope, after_id, limit or TRANSCRIPT_DEFAULT_PAGE_SIZE, vis
     )
     purchases, purchases_truncated, unattributed = (
         _transcript_purchases(run, scope) if after_id is None else ([], False, 0)
@@ -2311,7 +2336,16 @@ async def get_agent_run_transcript(
         "purchases": purchases,
         "purchases_truncated": purchases_truncated,
         "unattributed_purchases": unattributed,
+        **({"content_hidden_after": vis.through_key or ""} if hidden else {}),
     }
+
+
+_RUN_TRANSCRIPT_PENDING = (
+    "Session analysis has not checked this conversation for sensitive content yet, so its messages are not shown."
+)
+_RUN_TRANSCRIPT_RESTRICTED = (
+    "Session analysis marked this conversation as sensitive, so only a super admin can read its messages."
+)
 
 
 @router.post("/agents/{slug}/runs/{run_id}/acknowledge", response_model=AgentRunOut)

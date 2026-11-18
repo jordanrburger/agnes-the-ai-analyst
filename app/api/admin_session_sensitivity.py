@@ -150,10 +150,10 @@ def set_override(
         source, thread_id, body.decision, str(user["id"]), erase_after=erase_after
     ):
         raise HTTPException(status_code=404, detail="no classification stored for this session")
-    if body.decision in ("restrict", "erase") and source == "analyst":
+    if body.decision in ("restrict", "erase"):
         from src.session_purge import withdraw_held_signals
 
-        withdraw_held_signals([thread_id])
+        withdraw_held_signals([thread_id], source)
     log_safe(
         user_id=user.get("id"),
         action="session_analysis.sensitivity_override",

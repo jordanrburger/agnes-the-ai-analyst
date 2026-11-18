@@ -67,7 +67,14 @@ def not_held_sql(alias: str) -> str:
         f"SELECT 1 FROM session_classification sc WHERE sc.source = {alias}.source AND sc.thread_id = {alias}.thread_id"
     )
     if _sensitivity_gate_active():
-        return f"({alias}.source <> 'analyst' OR EXISTS ({cleared} AND {_EFFECTIVE_SQL} = 'normal' AND {_CHECKED_SQL}))"
+        channel = (
+            f"({alias}.source = 'chat' AND EXISTS (SELECT 1 FROM chat_sessions ch WHERE ch.id = {alias}.thread_id "
+            "AND ch.channel_thread_id IS NOT NULL))"
+        )
+        return (
+            f"({alias}.source NOT IN ('analyst', 'chat') OR {channel} "
+            f"OR EXISTS ({cleared} AND {_EFFECTIVE_SQL} = 'normal' AND {_CHECKED_SQL}))"
+        )
     return f"NOT EXISTS ({cleared} AND {_EFFECTIVE_SQL} <> 'normal')"
 
 

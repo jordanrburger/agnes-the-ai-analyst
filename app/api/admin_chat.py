@@ -433,6 +433,8 @@ async def tail_ticket(
         raise HTTPException(status_code=404, detail="session_not_found")
     if getattr(session, "knowledge_repository_touched_at", None) is not None:
         raise HTTPException(status_code=403, detail="transcript_withheld")
+    if _tail_unrated(admin, chat_id):
+        raise HTTPException(status_code=403, detail=_TAIL_PENDING)
     ticket = _issue_admin_ticket(admin["id"])
     return AdminChatTailTicket(ticket=ticket, ws_url=f"/admin/chat/{chat_id}/tail?ticket={ticket}")
 
@@ -480,6 +482,9 @@ async def admin_tail(ws: WebSocket, chat_id: str, ticket: str = ""):
         return
     if getattr(s, "knowledge_repository_touched_at", None) is not None:
         await ws.close(code=4403, reason="transcript_withheld")
+        return
+    if await asyncio.to_thread(_tail_unrated_for, user_id, chat_id):
+        await ws.close(code=4403, reason="transcript_pending")
         return
     await ws.accept()
     # The admin is now streaming ANOTHER user's live chat log. The ticket
@@ -529,6 +534,24 @@ async def admin_tail(ws: WebSocket, chat_id: str, ticket: str = ""):
 
 
 _TAIL_BATCH_LINES = 200
+
+_TAIL_PENDING = {
+    "code": "transcript_pending",
+    "message": "Session analysis has not checked a live conversation for sensitive content, so its log is not "
+    "shown while session sensitivity is on.",
+}
+
+
+def _tail_unrated(actor: dict, chat_id: str) -> bool:
+    from app.auth.session_sensitivity import chat_participant, sensitivity_on
+
+    return sensitivity_on() and not chat_participant(actor, chat_id)
+
+
+def _tail_unrated_for(user_id: str, chat_id: str) -> bool:
+    from src.repositories import users_repo
+
+    return _tail_unrated(users_repo().get_by_id(user_id) or {"id": user_id}, chat_id)
 
 
 def _repository_touched_now(repo, chat_id: str) -> bool:

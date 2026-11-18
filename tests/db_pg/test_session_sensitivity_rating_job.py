@@ -57,7 +57,9 @@ def job(pg_engine_at_head, monkeypatch):
     monkeypatch.setattr("src.repositories.usage_repo", lambda: UsagePgRepository(pg_engine_at_head))
     monkeypatch.setattr("src.repositories.chat_message_repo", lambda: ChatMessagePgRepository(pg_engine_at_head))
     monkeypatch.setattr(kinds_session_sensitivity, "provider_for", lambda config: provider)
-    monkeypatch.setattr(session_purge, "withdraw_held_signals", lambda ids: state["withdrawn"].extend(ids))
+    monkeypatch.setattr(
+        session_purge, "withdraw_held_signals", lambda ids, source="analyst": state["withdrawn"].extend(ids)
+    )
     _enabled_since(pg_engine_at_head, NOW - timedelta(days=1))
 
     class Job:

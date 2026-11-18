@@ -1908,18 +1908,24 @@ def _attach_sensitivity(rows: list[dict], user: dict) -> set[str]:
     from app.auth.session_sensitivity import listing_visibilities
 
     keys = {str(row["session_file"]): _facet_key(row) for row in rows if row.get("session_file")}
-    owners = {
-        key[1]: str(row.get("user_id") or "") or None
-        for row in rows
-        if (key := keys.get(str(row.get("session_file") or ""))) and key[0] == "analyst"
+    views = {
+        source: listing_visibilities(
+            user,
+            source,
+            {
+                key[1]: str(row.get("user_id") or "") or None
+                for row in rows
+                if (key := keys.get(str(row.get("session_file") or ""))) and key[0] == source
+            },
+        )
+        for source in ("analyst", "chat")
     }
-    views = listing_visibilities(user, "analyst", owners)
     partial: set[str] = set()
     for row in rows:
         key = keys.get(str(row.get("session_file") or ""))
-        if not key or key[0] != "analyst" or key[1] not in views:
+        if not key or key[1] not in views.get(key[0], {}):
             continue
-        label, vis = views[key[1]]
+        label, vis = views[key[0]][key[1]]
         row["sensitivity"] = label
         if vis.kind == "none":
             row["content_hidden"] = True

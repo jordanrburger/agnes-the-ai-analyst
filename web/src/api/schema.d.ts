@@ -27683,6 +27683,7 @@ export interface components {
         };
         AgentRunTranscriptOut: {
             complete: boolean;
+            content_hidden_after?: string | null;
             history: "exact" | "ambiguous" | "missing";
             messages: components["schemas"]["RunTranscriptMessageOut"][];
             messages_truncated: boolean;

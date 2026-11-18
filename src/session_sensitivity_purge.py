@@ -11,6 +11,8 @@ logger = logging.getLogger(__name__)
 
 PURGE_PAGE = 200
 ANALYST_SOURCE = "analyst"
+CHAT_SOURCE = "chat"
+ERASED = "[removed: session analysis erased this conversation's content]"
 
 
 def retention_days() -> int:
@@ -47,7 +49,7 @@ def redecide_stored(*, now: datetime | None = None) -> dict[str, int]:
     now = now or datetime.now(UTC)
     digest = thresholds_digest(config.builtin_categories)
     erase_after = erase_delay(config)
-    held: list[str] = []
+    held: list[tuple[str, str]] = []
     after = None
     while True:
         rows = repo.scored_page(PURGE_PAGE, after)
@@ -79,15 +81,16 @@ def redecide_stored(*, now: datetime | None = None) -> dict[str, int]:
                 versions={**versions, "thresholds": digest},
             ):
                 result["changed"] += int(decision != row["decision"])
-                if decision not in (NORMAL, row["decision"]) and row["source"] == ANALYST_SOURCE:
-                    held.append(row["thread_id"])
+                if decision not in (NORMAL, row["decision"]):
+                    held.append((row["source"], row["thread_id"]))
         if len(rows) < PURGE_PAGE:
             break
         after = (rows[-1]["source"], rows[-1]["thread_id"])
     if held:
         from src.session_purge import withdraw_held_signals
 
-        withdraw_held_signals(held)
+        for source in dict.fromkeys(key[0] for key in held):
+            withdraw_held_signals([key[1] for key in held if key[0] == source], source)
     return result
 
 
@@ -109,12 +112,13 @@ def purge_not_saved(hold_days: int, *, now: datetime | None = None) -> dict[str,
         rows = repo.due_for_purge(now, PURGE_PAGE, after)
         for row in rows:
             thread_id = row["thread_id"]
-            if row["source"] != ANALYST_SOURCE:
+            erase = {ANALYST_SOURCE: _purge_one, CHAT_SOURCE: _erase_chat}.get(row["source"])
+            if erase is None:
                 continue
             if _resumed(repo, row, delay, now):
                 result["deferred"] += 1
                 continue
-            if _purge_one(thread_id, row["user_id"], result["failed"]):
+            if erase(thread_id, row["user_id"], result["failed"]):
                 repo.drop_provider_details(row["source"], thread_id)
                 repo.mark_purged(row["source"], thread_id)
                 result["purged"] += 1
@@ -165,3 +169,48 @@ def _uploaded_files(thread_id: str, user_id: str) -> list[str]:
     from src.repositories import usage_repo
 
     return usage_repo().session_files_for_owner(thread_id, user_id)
+
+
+def _erase_chat(chat_id: str, user_id: str, failed: list[str]) -> bool:
+    from src.session_purge import CHAT_SOURCE as PURGE_CHAT
+    from src.session_purge import chat_transcript_name, purge_session_analysis, purge_transcript_files
+
+    report = purge_session_analysis([chat_id], PURGE_CHAT)
+    report.add(purge_transcript_files([f"{user_id}/{chat_transcript_name(chat_id)}"]))
+    try:
+        _erase_chat_content(chat_id)
+    except RequiresPostgresBackend:
+        failed.append(chat_id)
+        return False
+    except Exception:
+        logger.warning("chat erase %s: content could not be removed", chat_id, exc_info=True)
+        failed.append(chat_id)
+        return False
+    if report.failed:
+        failed.append(chat_id)
+        return False
+    return True
+
+
+def _erase_chat_content(chat_id: str) -> None:
+    from app.chat.workdir import UPLOAD_STORAGE_FLAT, remove_upload_storage
+    from src.repositories import (
+        chat_turn_outputs_repo,
+        chat_upload_conversions_repo,
+        chat_uploads_repo,
+        session_classification_repo,
+    )
+
+    session_classification_repo().erase_chat_messages(chat_id, ERASED)
+    chat_turn_outputs_repo().delete_for_session(chat_id)
+    uploads = chat_uploads_repo()
+    for upload in uploads.owned_by_chat(chat_id):
+        email = str(upload["owner_email"])
+        if upload.get("storage") == UPLOAD_STORAGE_FLAT:
+            uploads.delete(owner_email=email, upload_id=str(upload["id"]))
+            if uploads.get_by_filename(email, str(upload["filename"])) is None:
+                remove_upload_storage(email, upload)
+        else:
+            remove_upload_storage(email, upload)
+            uploads.delete(owner_email=email, upload_id=str(upload["id"]))
+        chat_upload_conversions_repo().delete(str(upload["id"]))

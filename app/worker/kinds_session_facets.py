@@ -548,6 +548,12 @@ def session_analysis_extractor(model: str | None, purpose: str) -> Any:
     )
 
 
+def _held_chat(thread_id: str) -> bool:
+    from app.auth.session_sensitivity import held_back_threads, sensitivity_on
+
+    return sensitivity_on() and thread_id in held_back_threads("chat", [thread_id])
+
+
 def run_session_facets(payload: dict) -> dict:
     """One tick: walk unprocessed chat conversations, extract, upsert, advance.
 
@@ -771,7 +777,7 @@ def run_session_facets(payload: dict) -> dict:
                 "session-facets: kept a newer stored row for chat/%s, discarding this one",
                 record.thread_id,
             )
-        else:
+        elif not _held_chat(record.thread_id):
             try:
                 capture_memory_signals(
                     result,

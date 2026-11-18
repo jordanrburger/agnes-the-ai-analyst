@@ -26,7 +26,6 @@ from src.session_sensitivity.policy import (
 logger = logging.getLogger(__name__)
 
 KIND = "session-sensitivity-rate"
-ANALYST = "analyst"
 CHAT = "chat"
 CANDIDATE_LIMIT = 500
 REDECIDE_PAGE = 200
@@ -110,7 +109,7 @@ class _Run:
         self.provider = provider
         self.config = config
         self.digest = actions_digest(config.actions)
-        self.held: list[str] = []
+        self.held: list[tuple[str, str]] = []
         self.result: dict[str, Any] = _result()
 
     def redecide_on_actions(self, deadline: float) -> None:
@@ -149,8 +148,8 @@ class _Run:
             versions={**(row["versions"] or {}), "actions": self.digest},
         ):
             self.result["redecided"] += int(decision != row["decision"])
-            if decision not in (NORMAL, row["decision"]) and row["source"] == ANALYST:
-                self.held.append(row["thread_id"])
+            if decision not in (NORMAL, row["decision"]):
+                self.held.append((row["source"], row["thread_id"]))
 
     def error(self, row: Mapping[str, Any], reason: str) -> None:
         self.repo.record_error(
@@ -267,8 +266,8 @@ class _Run:
         if not saved:
             return
         self.result["rated"] += 1
-        if decision != NORMAL and source == ANALYST:
-            self.held.append(thread_id)
+        if decision != NORMAL:
+            self.held.append((source, thread_id))
 
 
 def _result(skipped: str | None = None) -> dict[str, Any]:
@@ -323,5 +322,6 @@ def _sweep(repo: Any, config: SensitivityConfig, window: tuple[datetime, datetim
         if run.held:
             from src.session_purge import withdraw_held_signals
 
-            withdraw_held_signals(run.held)
+            for source in dict.fromkeys(key[0] for key in run.held):
+                withdraw_held_signals([key[1] for key in run.held if key[0] == source], source)
     return run.result

@@ -8,14 +8,18 @@ from app.auth.super_admin import SUPER_ADMIN_REQUIRED, is_super_admin_session
 from src.repositories import RequiresPostgresBackend, session_classification_repo
 from src.session_sensitivity.events import (
     SessionEvent,
+    chat_message_events,
+    chat_messages,
     checked_prefix,
     has_store_session,
     session_events,
 )
-from src.session_sensitivity.projection import project_turns
+from src.session_sensitivity.projection import project_chat_messages, project_turns
 
 SENSITIVITY_RESTRICTED = "session_restricted"
 ANALYST = "analyst"
+CHAT = "chat"
+RATED = (ANALYST, CHAT)
 HELD = ("restrict", "erase")
 
 
@@ -47,6 +51,23 @@ def _config() -> Any:
 
 def sensitivity_on() -> bool:
     return _config() is not None
+
+
+def chat_participations(actor: Mapping[str, Any], chat_ids: Iterable[str | None]) -> set[str]:
+    ids = [chat_id for chat_id in chat_ids if chat_id]
+    if not ids:
+        return set()
+    try:
+        readers = session_classification_repo().chat_readers(
+            ids, str(actor.get("id") or ""), str(actor.get("email") or "")
+        )
+    except RequiresPostgresBackend:
+        return set()
+    return set(readers)
+
+
+def chat_participant(actor: Mapping[str, Any], chat_id: str) -> bool:
+    return chat_id in chat_participations(actor, [chat_id])
 
 
 def held_back_threads(source: str, thread_ids: Iterable[str | None]) -> dict[str, str | None]:
@@ -117,13 +138,25 @@ def _read_held(
     return Visibility("full", None, reason, _stored_pairs(row), store_backed)
 
 
-def _normal(thread_id: str, owner: str | None, row: Mapping[str, Any], verify: bool) -> Visibility:
+def _normal(
+    source: str,
+    thread_id: str,
+    owner: str | None,
+    row: Mapping[str, Any],
+    verify: bool,
+    known: Sequence[SessionEvent] | None = None,
+) -> Visibility:
     if not verify:
         checked = row.get("checked") if isinstance(row.get("checked"), list) else []
         if not checked:
             return Visibility("none", None, "unchecked_tail")
         return Visibility("partial", str(checked[-1][0]), "unchecked_tail")
-    events, raw_lines = session_events(thread_id, owner)
+    if known is not None:
+        events, raw_lines = list(known), []
+    elif source == CHAT:
+        events, raw_lines = chat_message_events(chat_messages(thread_id)), []
+    else:
+        events, raw_lines = session_events(thread_id, owner)
     read_bytes = sum(len(line.encode()) + 1 for line in raw_lines) or sum(len(event.text.encode()) for event in events)
     matched = checked_prefix(events, row.get("checked"))
     if not events or not matched:
@@ -134,7 +167,7 @@ def _normal(thread_id: str, owner: str | None, row: Mapping[str, Any], verify: b
         events[matched - 1].key,
         "ok" if full else "unchecked_tail",
         frozenset((event.key, event.sha256) for event in events[:matched]),
-        has_store_session(thread_id, owner),
+        source == ANALYST and has_store_session(thread_id, owner),
         read_bytes=read_bytes,
     )
 
@@ -148,24 +181,28 @@ def _decide(
     config: Any,
     via: str | None,
     verify: bool,
+    participant: bool | None = None,
+    known: Sequence[SessionEvent] | None = None,
 ) -> Visibility:
+    if source == CHAT and (chat_participant(actor, thread_id) if participant is None else participant):
+        return OWNER
     owner = str((row or {}).get("user_id") or owner_id or "") or None
     decision = effective_decision(row)
     rated = row is not None and row.get("rated_at") is not None and decision != "pending"
-    if source != ANALYST and decision not in HELD and not (row or {}).get("error_mark"):
+    if source not in RATED and decision not in HELD and not (row or {}).get("error_mark"):
         return FULL
     if owner and owner == str(actor.get("id") or ""):
         if not (rated and decision in HELD and not config.owner_reads_restricted):
             return OWNER
     if row is not None and row.get("error_mark"):
         return _read_held(actor, source, thread_id, "error", via, row, owner)
-    if source != ANALYST:
+    if source not in RATED:
         return _read_held(actor, source, thread_id, _held_reason(decision), via, row, owner)
     if not rated or row is None:
         return Visibility("none", None, "pending")
     if decision in HELD:
         return _read_held(actor, source, thread_id, _held_reason(decision), via, row, owner)
-    return _normal(thread_id, owner, row, verify)
+    return _normal(source, thread_id, owner, row, verify, known)
 
 
 def _row(source: str, thread_id: str) -> dict[str, Any] | None:
@@ -184,7 +221,7 @@ def visibility(
     if not thread_id:
         if owner_id and str(owner_id) == str(actor.get("id") or ""):
             return OWNER
-        if source != ANALYST:
+        if source not in RATED:
             return FULL
         return Visibility("none", None, "pending")
     return _decide(actor, source, thread_id, _row(source, thread_id), owner_id, config, via, True)
@@ -200,7 +237,7 @@ def analysis_readiness(thread_id: str, owner_id: str | None) -> Literal["ready",
     if row is None or row.get("rated_at") is None or decision == "pending":
         return "wait"
     owner = str(row.get("user_id") or owner_id or "") or None
-    return "ready" if _normal(thread_id, owner, row, True).kind == "full" else "wait"
+    return "ready" if _normal(ANALYST, thread_id, owner, row, True).kind == "full" else "wait"
 
 
 def listing_visibilities(
@@ -213,10 +250,11 @@ def listing_visibilities(
         rows = session_classification_repo().rows_for_threads(source, list(owners))
     except RequiresPostgresBackend:
         rows = {}
+    joined = chat_participations(actor, owners) if source == CHAT else set()
     return {
         thread_id: (
             sensitivity_label(rows.get(thread_id)),
-            _decide(actor, source, thread_id, rows.get(thread_id), owner, config, None, False),
+            _decide(actor, source, thread_id, rows.get(thread_id), owner, config, None, False, thread_id in joined),
         )
         for thread_id, owner in owners.items()
     }
@@ -241,13 +279,60 @@ def visible_turns(
     if not sensitivity_on():
         return FULL, turns
     from services.session_pipeline.lib import thread_id_of
+    from src.session_purge import chat_transcript_name
 
-    vis = visibility(actor, ANALYST, thread_id_of(turns), owner_id=owner_id, via=via)
+    thread_id = thread_id_of(turns)
+    if thread_id and name == chat_transcript_name(thread_id):
+        return _chat_export_turns(actor, thread_id, turns, via)
+    vis = visibility(actor, ANALYST, thread_id, owner_id=owner_id, via=via)
     if vis.kind == "none":
         return vis, []
     if vis.owner:
         return vis, turns
     return project(vis, project_turns(turns, vis.checked, store_backed=vis.store_backed, name=name))
+
+
+def visible_chat(
+    actor: dict, chat_id: str, messages: Sequence[Any] | None = None, *, via: str | None = None
+) -> tuple[Visibility, list[Any]]:
+    config = _config()
+    if config is None:
+        return FULL, list(messages) if messages is not None else chat_messages(chat_id)
+    if chat_participant(actor, chat_id):
+        return OWNER, list(messages) if messages is not None else []
+    loaded = list(messages) if messages is not None else chat_messages(chat_id)
+    vis = _decide(
+        actor, CHAT, chat_id, _row(CHAT, chat_id), None, config, via, True, False, chat_message_events(loaded)
+    )
+    if vis.kind == "none":
+        return vis, []
+    return project(vis, project_chat_messages(loaded, vis.checked))
+
+
+def chat_message_view(actor: dict, via: str) -> Callable[[str, list[Any]], tuple[list[Any], dict[str, Any]]] | None:
+    if not sensitivity_on():
+        return None
+
+    def view(chat_id: str, messages: list[Any]) -> tuple[list[Any], dict[str, Any]]:
+        vis, shown = visible_chat(actor, chat_id, messages, via=via)
+        if vis.kind == "none":
+            return [], {"content_hidden": True}
+        if vis.kind == "partial":
+            return shown, {"content_hidden_after": vis.through_key}
+        return shown, {}
+
+    return view
+
+
+def _chat_export_turns(actor: dict, chat_id: str, turns: list[dict], via: str | None) -> tuple[Visibility, list[dict]]:
+    from app.chat.session_export import messages_to_turns
+
+    vis, messages = visible_chat(actor, chat_id, via=via)
+    if vis.owner:
+        return vis, turns
+    if vis.kind == "none":
+        return vis, []
+    return vis, messages_to_turns(chat_id, messages)
 
 
 def project(vis: Visibility, projection: tuple[list[dict], str | None, bool] | None) -> tuple[Visibility, list[dict]]:
@@ -263,6 +348,9 @@ def project(vis: Visibility, projection: tuple[list[dict], str | None, bool] | N
 __all__ = [
     "project",
     "analysis_readiness",
+    "chat_message_view",
+    "chat_participant",
+    "chat_participations",
     "SENSITIVITY_RESTRICTED",
     "SUPER_ADMIN_REQUIRED",
     "Visibility",
@@ -274,6 +362,7 @@ __all__ = [
     "sensitivity_label",
     "sensitivity_on",
     "visibility",
+    "visible_chat",
     "visible_through_key",
     "visible_turns",
 ]

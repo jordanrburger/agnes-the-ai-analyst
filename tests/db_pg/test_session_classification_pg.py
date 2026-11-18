@@ -1,5 +1,6 @@
 from datetime import UTC, datetime
 
+import pytest
 import sqlalchemy as sa
 
 from src.repositories import session_taxonomy_pg
@@ -257,7 +258,7 @@ def test_a_threshold_change_redecides_stored_scores_without_touching_erased_or_o
     monkeypatch.setattr(instance_config, "get_session_sensitivity_config", _stricter_mnpi)
     monkeypatch.setattr("src.repositories.session_classification_repo", lambda: repo)
     withdrawn: list[str] = []
-    monkeypatch.setattr(session_purge, "withdraw_held_signals", lambda ids: withdrawn.extend(ids))
+    monkeypatch.setattr(session_purge, "withdraw_held_signals", lambda ids, source="analyst": withdrawn.extend(ids))
 
     result = session_sensitivity_purge.redecide_stored()
 
@@ -340,7 +341,7 @@ def test_redecide_leaves_other_providers_rows_alone(pg_engine_at_head, monkeypat
     _rate(repo, "http-row", "normal", categories=SCORED, chunks=SCORED_CHUNKS, provider="http")
     monkeypatch.setattr(instance_config, "get_session_sensitivity_config", _stricter_mnpi)
     monkeypatch.setattr("src.repositories.session_classification_repo", lambda: repo)
-    monkeypatch.setattr(session_purge, "withdraw_held_signals", lambda ids: None)
+    monkeypatch.setattr(session_purge, "withdraw_held_signals", lambda ids, source="analyst": None)
     session_sensitivity_purge.redecide_stored()
     assert repo.get("analyst", "builtin-row")["decision"] == "restrict"
     assert repo.get("analyst", "http-row")["decision"] == "normal"
@@ -352,7 +353,7 @@ def _redecide(repo, monkeypatch, config):
 
     monkeypatch.setattr(instance_config, "get_session_sensitivity_config", lambda: config)
     monkeypatch.setattr("src.repositories.session_classification_repo", lambda: repo)
-    monkeypatch.setattr(session_purge, "withdraw_held_signals", lambda ids: None)
+    monkeypatch.setattr(session_purge, "withdraw_held_signals", lambda ids, source="analyst": None)
     return session_sensitivity_purge.redecide_stored()
 
 
@@ -561,3 +562,171 @@ def test_erase_drops_provider_details_keeps_scores(pg_engine_at_head, monkeypatc
     assert (row["decision"], row["versions"]) == ("erase", {"thresholds": "v"})
     chunks = repo.chunk_details("analyst", "gone")
     assert chunks and all(chunk["details"] == {} and chunk["sha256"] and chunk["chars"] for chunk in chunks)
+
+
+@pytest.fixture
+def chat_store(pg_engine_at_head, monkeypatch, tmp_path):
+    from src import db_pg
+
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("SESSION_DATA_DIR", str(tmp_path / "user_sessions"))
+    db_pg.dispose()
+    try:
+        yield pg_engine_at_head
+    finally:
+        db_pg.dispose()
+
+
+def _chat_with_signals(engine, chat_id, ended):
+    with engine.begin() as conn:
+        conn.execute(sa.text("insert into users (id, email) values ('owner', 'owner@example.com')"))
+        conn.execute(
+            sa.text(
+                "insert into chat_sessions (id, user_email, surface, started_at, last_message_at) "
+                "values (:id, 'owner@example.com', 'web', :at, :at)"
+            ),
+            {"id": chat_id, "at": ended},
+        )
+        for source in ("chat", "analyst"):
+            conn.execute(
+                sa.text(
+                    "insert into memory_signals (id, source, thread_id, signal_ordinal, prompt_version, signal_kind, "
+                    "subject) values (:id, :s, :t, 0, 1, 'fact', 'x')"
+                ),
+                {"id": f"{source}-signal", "s": source, "t": chat_id},
+            )
+
+
+def _signal_sources(engine):
+    with engine.connect() as conn:
+        return {row[0] for row in conn.execute(sa.text("select source from memory_signals"))}
+
+
+def test_a_held_chat_withdraws_its_signals(chat_store, monkeypatch):
+    from datetime import UTC, datetime
+
+    from app.api import admin_session_sensitivity as route
+    from src.session_sensitivity.policy import SensitivityConfig
+
+    pg_engine_at_head = chat_store
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    _chat_with_signals(pg_engine_at_head, "c1", datetime.now(UTC))
+    repo.save_rating(
+        "chat",
+        "c1",
+        user_id="owner",
+        provider="builtin",
+        status="ok",
+        error=None,
+        categories={},
+        extras={},
+        versions={},
+        checked=[],
+        checked_chars=0,
+        decision="normal",
+        last_event_at=None,
+        chunks=(),
+    )
+    monkeypatch.setattr(route, "get_session_sensitivity_config", lambda: SensitivityConfig())
+    monkeypatch.setattr(route, "actor_reaches_restricted", lambda actor, conn=None: True)
+    route.set_override("chat", "c1", route.OverrideBody(decision="restrict"), user={"id": "admin"})
+    assert _signal_sources(pg_engine_at_head) == {"analyst"}
+
+
+def test_chat_erase_keeps_usage_and_removes_text_and_export(chat_store, monkeypatch, tmp_path):
+    import json
+    from datetime import UTC, datetime, timedelta
+
+    from app import instance_config
+    from app.chat.workdir import upload_storage_path
+    from src import session_sensitivity_purge as purge
+    from src.session_sensitivity.policy import SensitivityConfig
+
+    pg_engine_at_head = chat_store
+    monkeypatch.setattr(instance_config, "get_session_sensitivity_config", lambda: SensitivityConfig())
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    ended = datetime.now(UTC) - timedelta(days=9)
+    _chat_with_signals(pg_engine_at_head, "c1", ended)
+    parts = [{"type": "text", "text": "the secret plan"}, {"type": "tool", "tool": "q", "args": {"sql": "x"}}]
+    with pg_engine_at_head.begin() as conn:
+        conn.execute(
+            sa.text(
+                "insert into chat_messages (id, session_id, role, content, parts, tokens_in, tokens_out, created_at) "
+                "values ('m1', 'c1', 'user', 'tell me the secret', null, null, null, :at), "
+                "('m2', 'c1', 'assistant', 'the secret plan', cast(:p as jsonb), 120, 30, :at)"
+            ),
+            {"at": ended, "p": json.dumps(parts)},
+        )
+        conn.execute(
+            sa.text(
+                "insert into llm_usage (id, session_id, model, input_tokens, output_tokens) "
+                "values ('u1', 'c1', 'm', 120, 30)"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "insert into chat_turn_outputs (session_id, turn_id, path, name, size_bytes, change_token) "
+                "values ('c1', 't1', 'outputs/plan.csv', 'plan.csv', 5, 'x')"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "insert into session_facets (source, thread_id, user_id, prompt_version, extracted_at, model) "
+                "values ('chat', 'c1', 'owner', 1, now(), 'm')"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "insert into chat_uploads (id, owner_email, owner_chat_id, filename, storage) "
+                "values ('cup_0123456789abcdef', 'owner@example.com', 'c1', 'plan.csv', 'by_id')"
+            )
+        )
+    upload = upload_storage_path("owner@example.com", "cup_0123456789abcdef", "plan.csv")
+    upload.parent.mkdir(parents=True)
+    upload.write_text("a,b\n")
+    export = tmp_path / "user_sessions" / "owner" / "chat-c1.jsonl"
+    export.parent.mkdir(parents=True)
+    export.write_text('{"type": "user"}\n')
+    sidecar = export.with_name(export.name + ".watermark")
+    sidecar.write_text("{}")
+    repo.save_rating(
+        "chat",
+        "c1",
+        user_id="owner",
+        provider="builtin",
+        status="ok",
+        error=None,
+        categories={},
+        extras={},
+        versions={},
+        checked=[],
+        checked_chars=0,
+        decision="erase",
+        last_event_at=ended,
+        chunks=(),
+        content_seen_at=ended,
+    )
+    repo.set_erase_due("chat", "c1", ended + timedelta(days=7, minutes=30))
+
+    result = purge.purge_not_saved(7, now=datetime.now(UTC))
+
+    assert (result["purged"], result["failed"]) == (1, [])
+    with pg_engine_at_head.connect() as conn:
+        messages = conn.execute(
+            sa.text("select role, content, parts, tokens_in, tokens_out from chat_messages order by id")
+        ).all()
+        usage = conn.execute(sa.text("select session_id, input_tokens from llm_usage")).all()
+        outputs = conn.execute(sa.text("select count(*) from chat_turn_outputs")).scalar()
+        facets = conn.execute(sa.text("select count(*) from session_facets")).scalar()
+        sessions = conn.execute(sa.text("select count(*) from chat_sessions")).scalar()
+        uploads = conn.execute(sa.text("select count(*) from chat_uploads")).scalar()
+    assert [(m.role, m.tokens_in, m.tokens_out) for m in messages] == [("user", None, None), ("assistant", 120, 30)]
+    assert all(m.content == purge.ERASED and m.parts == [{"type": "text", "text": purge.ERASED}] for m in messages)
+    assert "secret" not in json.dumps([list(m) for m in messages])
+    assert [tuple(row) for row in usage] == [("c1", 120)]
+    assert (outputs, facets, uploads, sessions) == (0, 0, 0, 1)
+    assert not upload.exists()
+    assert _signal_sources(pg_engine_at_head) == {"analyst"}
+    assert not export.exists() and not sidecar.exists()
+    assert repo.get("chat", "c1")["purged_at"] is not None

@@ -1,10 +1,20 @@
 from __future__ import annotations
 
+import dataclasses
 import json
 from collections.abc import Mapping, Sequence
+from datetime import UTC
 from typing import Any
 
-from src.session_sensitivity.events import SessionEvent, _block_event, _parse_time, _row_event
+from src.session_sensitivity.events import (
+    SessionEvent,
+    _block_event,
+    _chat_part_events,
+    _chat_tool_call,
+    _event,
+    _parse_time,
+    _row_event,
+)
 
 PLACEHOLDER = "[not shown: this part was not checked for sensitive content]"
 RATED_BLOCKS = ("text", "thinking", "tool_use", "tool_result")
@@ -185,4 +195,93 @@ def project_store_rows(rows: Sequence[Mapping[str, Any]], allowed: Allowed) -> t
             content = json.dumps(_tool_input(str(row.get("tool_name") or "tool"), event.text))
         out.append({**row, "content": content, "attrs": attrs})
         last = event.key
+    return out, last, False
+
+
+def _served_part(part: dict, events: list[SessionEvent]) -> dict:
+    part_type = part.get("type")
+    if part_type == "tool":
+        name = str(part.get("tool") or "tool")
+        served = {"type": "tool", "tool": name, "args": _tool_input(name, events[0].text), "state": part.get("state")}
+        for key in ("tool_use_id", "is_error"):
+            if key in part:
+                served[key] = part[key]
+        if len(events) > 1:
+            served["result"] = events[1].text
+        return served
+    if part_type in ("thinking", "reasoning"):
+        return {"type": part_type, "thinking" if part_type == "thinking" else "text": events[0].text}
+    return {"type": "text", "text": events[0].text}
+
+
+def _empty_text(part: object) -> bool:
+    return isinstance(part, dict) and part.get("type") == "text" and not str(part.get("text") or "").strip()
+
+
+def _chat_parts(message: Any, kind: str, at: Any, allowed: Allowed) -> tuple[list[dict], str | None, bool]:
+    served: list[dict] = []
+    last = None
+    for index, part in enumerate(message.parts):
+        found = (
+            [e for e in _chat_part_events(f"c:{message.id}:{index}", kind, part, at) if e is not None]
+            if isinstance(part, dict)
+            else []
+        )
+        if not found:
+            if not _empty_text(part):
+                served.append(placeholder())
+            continue
+        if any((event.key, event.sha256) not in allowed for event in found):
+            return served, last, True
+        served.append(_served_part(part, found))
+        last = found[-1].key
+    return served, last, False
+
+
+def _chat_legacy(message: Any, kind: str, at: Any, allowed: Allowed) -> tuple[str, list[dict], str | None, bool]:
+    content = message.content or ""
+    text = ""
+    last = None
+    event = _event(f"c:{message.id}:0", kind, content, at)
+    if event is not None:
+        if (event.key, event.sha256) not in allowed:
+            return "", [], None, True
+        text, last = event.text, event.key
+    elif content.strip():
+        text = PLACEHOLDER
+    calls: list[dict] = []
+    for index, call in enumerate(message.tool_calls or [], start=1):
+        if not isinstance(call, dict) or not call.get("tool"):
+            continue
+        found = _block_event(f"c:{message.id}:{index}", kind, _chat_tool_call(call["tool"], call.get("args")), at)
+        if found is None:
+            continue
+        if (found.key, found.sha256) not in allowed:
+            return text, calls, last, True
+        name = str(call["tool"])
+        calls.append({"tool": name, "args": _tool_input(name, found.text)})
+        last = found.key
+    return text, calls, last, False
+
+
+def project_chat_messages(messages: Sequence[Any], allowed: Allowed) -> Projection:
+    out: list[Any] = []
+    last: str | None = None
+    for message in messages:
+        kind = "assistant" if message.role == "assistant" else "user"
+        created = message.created_at
+        at = created if created is None or created.tzinfo else created.replace(tzinfo=UTC)
+        if isinstance(message.parts, list) and message.parts:
+            parts, message_last, cut = _chat_parts(message, kind, at, allowed)
+            if cut:
+                return out, last, True
+            texts = [str(part.get("text")) for part in parts if part.get("type") == "text"]
+            calls = [{"tool": part["tool"], "args": part["args"]} for part in parts if part.get("type") == "tool"]
+            out.append(dataclasses.replace(message, content="\n\n".join(texts), parts=parts, tool_calls=calls or None))
+        else:
+            text, calls, message_last, cut = _chat_legacy(message, kind, at, allowed)
+            if cut:
+                return out, last, True
+            out.append(dataclasses.replace(message, content=text, parts=None, tool_calls=calls or None))
+        last = message_last or last
     return out, last, False

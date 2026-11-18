@@ -464,6 +464,7 @@ class RefitResult(BaseModel):
     status: Literal["enqueued", "skipped", "busy"]
     reason: str | None
 
+
 #: Per-conversation token shape, used only for the backfill estimate: a
 #: bounded transcript plus the context block in, a 16-field JSON object out.
 #:
@@ -672,7 +673,8 @@ def _taxonomy(repo: Any) -> dict:
     _cfg, reason = _clustering_availability(needs_embedder=False)
     return {
         "available": False,
-        "reason": reason or "Conversation Topics are placed in Categories after each topic refit, and none has finished yet",
+        "reason": reason
+        or "Conversation Topics are placed in Categories after each topic refit, and none has finished yet",
     }
 
 
@@ -1269,6 +1271,8 @@ def _shown_record(source: str, thread_id: str, reader: dict) -> ConversationReco
 
     if source == "analyst" and sensitivity_on():
         return _locate_analyst_record(thread_id, reader)
+    if source == "chat" and sensitivity_on():
+        return _locate_chat_record(thread_id, reader)
     return _locate_record(source, thread_id)
 
 
@@ -1340,7 +1344,7 @@ def _locate_readable_analyst_record(thread_id: str, reader: dict | None = None) 
     return None
 
 
-def _locate_chat_record(thread_id: str) -> ConversationRecord | None:
+def _locate_chat_record(thread_id: str, reader: dict | None = None) -> ConversationRecord | None:
     """Reassemble the chat-corpus ``ConversationRecord`` for ``thread_id``,
     or ``None`` when the conversation is no longer reachable.
 
@@ -1358,6 +1362,7 @@ def _locate_chat_record(thread_id: str) -> ConversationRecord | None:
     the configured policy withholds everywhere else.
     """
     from app.api.conversations_export import _export_denial_reason
+    from app.auth.session_sensitivity import chat_message_view
     from app.worker.kinds_conversation_export import _repo_bundle
     from app.worker.kinds_session_facets import (
         record_from_conversation,
@@ -1375,9 +1380,10 @@ def _locate_chat_record(thread_id: str) -> ConversationRecord | None:
             detail={"error": "content_export_disabled", "reason": _export_denial_reason("chat")},
         )
     anonymizer = make_export_scrubber() if mode == "pseudonymized" else None
-    bundle = ConversationExportRepoBundle(content_mode=mode, anonymizer=anonymizer, **_repo_bundle())
+    view = chat_message_view(reader, "session_analysis") if reader is not None else None
+    bundle = ConversationExportRepoBundle(content_mode=mode, anonymizer=anonymizer, message_view=view, **_repo_bundle())
     records = records_for_session_ids(bundle, [thread_id])
-    if not records:
+    if not records or records[0].get("content_hidden"):
         return None
     return with_public_host(with_run_ends(with_unattended([record_from_conversation(records[0])])))[0]
 
@@ -1700,9 +1706,15 @@ def _clustering_availability(*, needs_embedder: bool = True) -> tuple[dict | Non
                 f"the embedding model degraded on a worker at {degraded['at']} — restart the worker to recover"
             )
         if not embedding_capability():
-            return None, "clustering requires the agnes[embeddings] extra's embedding model, which the standard image ships"
+            return (
+                None,
+                "clustering requires the agnes[embeddings] extra's embedding model, which the standard image ships",
+            )
     if not clustering_available():
-        return None, "clustering requires the agnes[embeddings] extra's scikit-learn dependency, which the standard image ships"
+        return (
+            None,
+            "clustering requires the agnes[embeddings] extra's scikit-learn dependency, which the standard image ships",
+        )
     # LAST, and unconditional on `needs_embedder`: resolving a PG-only repo on
     # a DuckDB instance raises, and both callers need that answer. `/topics`
     # already caught it at its own repo call, but `/topics/refit` touches only

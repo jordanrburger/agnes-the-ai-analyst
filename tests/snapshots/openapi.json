@@ -8916,6 +8916,17 @@
             "title": "Complete",
             "type": "boolean"
           },
+          "content_hidden_after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Hidden After"
+          },
           "history": {
             "enum": [
               "exact",
