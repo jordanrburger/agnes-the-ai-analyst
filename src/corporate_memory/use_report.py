@@ -7,13 +7,11 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from src.corporate_memory.usage import CHAT_SOURCE
-from src.memory_rules import SAFE_ITEM_ID_RE
 from src.session_analysis.record import SOURCES
 
 CANDIDATES_LABEL = "candidates, unconfirmed"
 MIN_RATE_CONVERSATIONS = 10
 MIN_TERM_LENGTH = 6
-STATEMENT_TIMEOUT_MS = 15_000
 DELIVERED = "delivered"
 RETRIEVED = "retrieved"
 _WORD_RE = re.compile(r"[^\W_]+")
@@ -33,19 +31,6 @@ class Conversation:
     @property
     def key(self) -> Key:
         return (self.source, self.thread_id)
-
-
-def cited_item_ids(blocks: Iterable[str]) -> set[str]:
-    from app.chat.sources import parse_claims
-
-    cited: set[str] = set()
-    for block in blocks:
-        for claim in parse_claims(block or ""):
-            words = claim.ref.split()
-            ref = words[0].strip("`") if words else ""
-            if claim.kind == "memory" and SAFE_ITEM_ID_RE.match(ref):
-                cited.add(ref)
-    return cited
 
 
 def item_terms(item: Mapping) -> frozenset[str]:
@@ -208,16 +193,12 @@ def _conversations(since: datetime, until: datetime) -> list[Conversation]:
     return conversations
 
 
-def _cited(kinds: Mapping[Key, Mapping[str, set[str]]]) -> dict[Key, set[str]]:
+def _cited(kinds: Mapping[Key, Mapping[str, set[str]]], reader: Any) -> dict[Key, set[str]]:
     from src.repositories import memory_item_usage_repo
 
     threads = [thread_id for source, thread_id in kinds if source == CHAT_SOURCE]
-    blocks = memory_item_usage_repo().memory_source_blocks(threads, timeout_ms=STATEMENT_TIMEOUT_MS)
-    cited: dict[Key, set[str]] = {}
-    for thread_id, found in blocks.items():
-        key = (CHAT_SOURCE, thread_id)
-        cited[key] = cited_item_ids(found) & set(kinds.get(key, {}))
-    return cited
+    named = memory_item_usage_repo().cited_in_threads(threads, reader=reader)
+    return {(CHAT_SOURCE, t): found & set(kinds.get((CHAT_SOURCE, t), {})) for t, found in named.items()}
 
 
 def _eligibility() -> Callable[[Mapping, Conversation], bool]:
@@ -277,7 +258,7 @@ def compute_use_report(days: int, now: datetime, *, transcripts: bool) -> dict[s
         items=items,
         conversations=conversations,
         kinds=kinds,
-        cited=_cited(kinds) if transcripts else {},
+        cited=_cited(kinds, reader) if transcripts else {},
         eligible=_eligibility() if transcripts else (lambda item, conversation: False),
         budget_tokens=quota(get_memory_rules_budget(), ORGANISATION),
     )

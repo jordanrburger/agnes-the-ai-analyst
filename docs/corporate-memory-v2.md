@@ -1839,7 +1839,10 @@ on a taxonomy path, the same set impact counts:
   that also has a usage row for it. **Searched** is a `retrieved` row in a chat that never cited
   it. Both write `retrieved`, so the split comes from `chat_messages`: the report reads only the
   `sources` block of assistant messages in chats that have a usage row, in chunks of 500 chats
-  under a 15 second statement timeout. The analyst corpus reports `retrieved_unsplit` and
+  under a 15 second statement timeout, and returns only the ids of organisation items the reader
+  may see. Only the first `sources` block of each message is read, so an answer that cites an item
+  in a second block undercounts **cited** (and counts that chat as **searched** instead); answers
+  carry one block, so this is rare. The analyst corpus reports `retrieved_unsplit` and
   `kind_separable: false`.
 - **Context cost** is `delivery.token_estimate` × the conversations an item was loaded into,
   beside the organisation share of the memory rules budget.
