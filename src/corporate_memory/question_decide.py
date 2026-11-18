@@ -436,6 +436,7 @@ def announce_applied_answer(proposal_id: str, item: Mapping[str, Any], actor_id:
     try:
         from src.corporate_memory.scope import MemoryReader
         from src.repositories import improvement_proposals_repo, memory_signals_repo
+        from src.repositories.improvement_proposals_pg import normalise_statement
         from src.repositories.memory_signals_pg import ORIGIN_OPEN_QUESTION
 
         if str(item.get("scope") or "all") != "all":
@@ -452,10 +453,8 @@ def announce_applied_answer(proposal_id: str, item: Mapping[str, Any], actor_id:
                 continue
             if question.status != QUESTION_ANSWERED or not question.answer_signal_id:
                 continue
-            current = memory_signals_repo().consumed_by_proposal(
-                question.answer_signal_id, reader=MemoryReader.organisation()
-            )
-            if current != proposal_id:
+            current = memory_signals_repo().statement_of(question.answer_signal_id, reader=MemoryReader.organisation())
+            if current is None or normalise_statement(current) != normalise_statement(row.get("statement")):
                 continue
             told += announce(
                 question,
