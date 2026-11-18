@@ -19,6 +19,7 @@ _ATTENTION = "content_seen_at IS NULL OR status = 'error'"
 _INDEXES = (
     ("ix_client_sessions_last_received", "client_sessions", "last_received_at"),
     ("ix_usage_session_summary_session_id", "usage_session_summary", "session_id"),
+    ("ix_chat_sessions_last_message", "chat_sessions", "last_message_at"),
 )
 
 

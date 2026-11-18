@@ -43,6 +43,7 @@ def job(pg_engine_at_head, monkeypatch):
     from app import instance_config
     from app.worker import kinds_session_sensitivity
     from src import session_purge
+    from src.repositories.chat_messages_pg import ChatMessagePgRepository
     from src.repositories.client_sessions_pg import ClientSessionsPgRepository
     from src.repositories.session_classification_pg import SessionClassificationPgRepository
     from src.repositories.usage_pg import UsagePgRepository
@@ -54,6 +55,7 @@ def job(pg_engine_at_head, monkeypatch):
     monkeypatch.setattr("src.repositories.session_classification_repo", lambda: repo)
     monkeypatch.setattr("src.repositories.client_sessions_repo", lambda: ClientSessionsPgRepository(pg_engine_at_head))
     monkeypatch.setattr("src.repositories.usage_repo", lambda: UsagePgRepository(pg_engine_at_head))
+    monkeypatch.setattr("src.repositories.chat_message_repo", lambda: ChatMessagePgRepository(pg_engine_at_head))
     monkeypatch.setattr(kinds_session_sensitivity, "provider_for", lambda config: provider)
     monkeypatch.setattr(session_purge, "withdraw_held_signals", lambda ids: state["withdrawn"].extend(ids))
     _enabled_since(pg_engine_at_head, NOW - timedelta(days=1))
@@ -420,3 +422,129 @@ def test_a_backfill_requeues_itself_until_its_window_is_rated(job, uploaded_even
     assert passes[0].payload == window
     assert passes[2]["rated"] == 0
     assert {job.row("f7")["status"], job.row("f8")["status"]} == {"ok"}
+
+
+def _chat(engine, chat_id, *, started, channel_thread_id=None, private_since=None):
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text("insert into users (id, email) values ('owner', 'owner@example.com') on conflict do nothing")
+        )
+        conn.execute(
+            sa.text(
+                "insert into chat_sessions (id, user_email, surface, started_at, channel_thread_id, private_since) "
+                "values (:id, 'owner@example.com', 'web', :s, :c, :p)"
+            ),
+            {"id": chat_id, "s": started, "c": channel_thread_id, "p": private_since},
+        )
+
+
+def _say(engine, chat_id, message_id, role, at, *, content="", parts=None):
+    import json
+
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "insert into chat_messages (id, session_id, role, content, parts, created_at) "
+                "values (:id, :c, :r, :t, cast(:p as jsonb), :at)"
+            ),
+            {
+                "id": message_id,
+                "c": chat_id,
+                "r": role,
+                "t": content,
+                "p": json.dumps(parts) if parts else None,
+                "at": at,
+            },
+        )
+        conn.execute(sa.text("update chat_sessions set last_message_at = :at where id = :c"), {"at": at, "c": chat_id})
+
+
+def _tool_turn(engine, chat_id, message_id, at):
+    _say(
+        engine,
+        chat_id,
+        message_id,
+        "assistant",
+        at,
+        content="Let me look.",
+        parts=[
+            {"type": "text", "text": "Let me look."},
+            {
+                "type": "tool",
+                "tool_use_id": "t1",
+                "tool": "query",
+                "args": {"sql": "select 1"},
+                "state": "output-available",
+                "result": "1 row",
+                "is_error": False,
+            },
+        ],
+    )
+
+
+def test_web_chat_with_a_tool_result_is_rated_and_checked_part_stored(job):
+    _chat(job.engine, "c1", started=ENDED)
+    _say(job.engine, "c1", "m1", "user", ENDED, content="what is in the table?")
+    _tool_turn(job.engine, "c1", "m2", ENDED + timedelta(seconds=1))
+    assert job.run()["rated"] == 1
+    row = job.repo.get("chat", "c1")
+    assert (row["status"], row["decision"], row["user_id"]) == ("ok", "normal", "owner")
+    assert _keys(row) == ["c:m1:0", "c:m2:0", "c:m2:1", "c:m2:1:result"]
+    assert row["content_seen_at"] is not None
+    assert job.run()["rated"] == 0
+    assert len(job.provider.calls) == 1
+
+
+def test_resumed_chat_is_due_again(job):
+    _chat(job.engine, "c2", started=ENDED)
+    _say(job.engine, "c2", "m1", "user", ENDED, content="first question")
+    job.run()
+    _say(job.engine, "c2", "m2", "assistant", NOW - timedelta(hours=1), parts=[{"type": "text", "text": "an answer"}])
+    assert job.run()["rated"] == 1
+    assert _keys(job.repo.get("chat", "c2")) == ["c:m1:0", "c:m2:0"]
+    assert len(job.provider.calls) == 2
+
+
+def test_channel_seat_is_never_a_candidate(job):
+    _chat(job.engine, "c3", started=ENDED, channel_thread_id="thread-1")
+    _say(job.engine, "c3", "m1", "user", ENDED, content="in a channel")
+    assert job.run()["rated"] == 0
+    assert job.repo.get("chat", "c3") is None
+    assert job.repo.due_candidates(10, since=NOW - timedelta(days=1)) == []
+
+
+def test_edited_chat_message_shrinks_checked_part(job):
+    _chat(job.engine, "c4", started=RUNNING)
+    _say(job.engine, "c4", "m1", "user", RUNNING, content="one")
+    _say(job.engine, "c4", "m2", "assistant", RUNNING, parts=[{"type": "text", "text": "two"}])
+    job.run(seal_chars=1)
+    assert _keys(job.repo.get("chat", "c4")) == ["c:m1:0", "c:m2:0"]
+    with job.engine.begin() as conn:
+        conn.execute(
+            sa.text("update chat_messages set parts = cast(:p as jsonb) where id = 'm2'"),
+            {"p": '[{"type": "text", "text": "TWO rewritten"}]'},
+        )
+    job.provider.fail = True
+    job.run()
+    assert len(job.provider.calls) == 2
+    assert _keys(job.repo.get("chat", "c4")) == ["c:m1:0"]
+
+
+def test_backfill_window_includes_chats(job):
+    _enabled_since(job.engine, NOW - timedelta(minutes=10))
+    _chat(job.engine, "c5", started=ENDED - timedelta(days=3))
+    _say(job.engine, "c5", "m1", "user", ENDED - timedelta(days=3), content="early")
+    _say(job.engine, "c5", "m2", "user", ENDED, content="late")
+    assert job.run()["rated"] == 0
+    window = {"from": (ENDED - timedelta(hours=1)).isoformat(), "to": (ENDED + timedelta(hours=1)).isoformat()}
+    bounds = (ENDED - timedelta(hours=1), ENDED + timedelta(hours=1))
+    assert job.repo.backfill_scope(bounds)["sessions"] == 1
+    assert job.run(window)["rated"] == 1
+    assert job.repo.get("chat", "c5")["status"] == "ok"
+
+
+def test_private_chat_is_still_rated(job):
+    _chat(job.engine, "c6", started=ENDED, private_since=ENDED)
+    _say(job.engine, "c6", "m1", "user", ENDED, content="private question")
+    assert job.run()["rated"] == 1
+    assert job.repo.get("chat", "c6")["status"] == "ok"

@@ -125,7 +125,7 @@ def purge_not_saved(hold_days: int, *, now: datetime | None = None) -> dict[str,
 
 def _resumed(repo: Any, row: dict[str, Any], delay: timedelta, now: datetime) -> bool:
     baseline = row["content_seen_at"] or row["rated_at"]
-    live = repo.latest_activity(row["thread_id"])
+    live = repo.latest_activity(row["source"], row["thread_id"])
     if live is None or baseline is None or live <= baseline:
         return False
     moved = live + delay

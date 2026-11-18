@@ -22,28 +22,36 @@ _HISTORY = SessionClassificationHistory.__table__
 _STATE = SessionSensitivityState.__table__
 ENABLED_SINCE_KEY = "enabled_since"
 ANALYST_SOURCE = "analyst"
+CHAT_SOURCE = "chat"
+SOURCES = (ANALYST_SOURCE, CHAT_SOURCE)
 STORE_CLIENTS = ("claude_code", "codex")
 _ATTENTION = "(content_seen_at is null or status = 'error')"
+_CHAT_OWNER = (
+    "coalesce((select u.id from users u where u.email = cs.user_email order by u.id limit 1), "
+    "(select u.id from users u where lower(u.email) = lower(cs.user_email) order by u.id limit 1))"
+)
 _DUE_CANDIDATES = sa.text(
-    "with tracked as (select thread_id from session_classification "
-    "where source = :source and purged_at is null and " + _ATTENTION + "), "
+    "with tracked as (select source, thread_id from session_classification "
+    "where source = any(:sources) and purged_at is null and " + _ATTENTION + "), "
     "store_keys as (select client_session_id as thread_id from client_sessions "
-    "where last_received_at >= :floor union select thread_id from tracked), "
+    "where last_received_at >= :floor union select thread_id from tracked where source = :analyst), "
     "file_keys as (select session_id as thread_id from usage_session_summary where started_at >= :floor "
     "union select session_id from usage_session_summary "
     "where started_at is null and coalesce(uploaded_at, extracted_at) >= :floor "
     "union select session_id from usage_session_summary where cast(:window_from as timestamptz) is not null "
     "and coalesce(ended_at, started_at, uploaded_at, extracted_at) "
     "between cast(:window_from as timestamptz) and cast(:window_to as timestamptz) "
-    "union select thread_id from tracked), "
-    "store as (select s.client_session_id as thread_id, min(s.owner_user_id) as user_id, "
+    "union select thread_id from tracked where source = :analyst), "
+    "chat_keys as (select id as thread_id from chat_sessions where last_message_at >= :floor "
+    "union select thread_id from tracked where source = :chat), "
+    "store as (select cast(:analyst as text) as source, s.client_session_id as thread_id, min(s.owner_user_id) as user_id, "
     "count(distinct s.owner_user_id) as owners, "
     "min(coalesce(s.first_event_at, s.first_received_at)) as first_at, "
     "max(coalesce(s.last_event_at, s.last_received_at)) as end_at, max(s.last_received_at) as changed_at "
     "from client_sessions s join store_keys k on k.thread_id = s.client_session_id "
     "where s.client = any(:clients) and s.owner_user_id is not null "
     "group by s.client_session_id), "
-    "files as (select u.session_id as thread_id, min(u.user_id) as user_id, "
+    "files as (select cast(:analyst as text) as source, u.session_id as thread_id, min(u.user_id) as user_id, "
     "count(distinct u.user_id) as owners, "
     "min(coalesce(u.started_at, u.uploaded_at, u.extracted_at)) as first_at, "
     "max(coalesce(u.ended_at, u.started_at, u.uploaded_at, u.extracted_at)) as end_at, "
@@ -53,13 +61,18 @@ _DUE_CANDIDATES = sa.text(
     "and not exists (select 1 from client_sessions s "
     "where s.client = any(:clients) and s.client_session_id = u.session_id) "
     "group by u.session_id), "
-    "sessions as (select * from store union all select * from files) "
-    "select c.thread_id, c.user_id, c.owners, c.first_at, c.end_at, c.changed_at, "
+    "chats as (select cast(:chat as text) as source, cs.id as thread_id, " + _CHAT_OWNER + " as user_id, 1 as owners, "
+    "cs.started_at as first_at, cs.last_message_at as end_at, cs.last_message_at as changed_at "
+    "from chat_sessions cs join chat_keys k on k.thread_id = cs.id "
+    "where cs.channel_thread_id is null and cs.last_message_at is not null), "
+    "sessions as (select * from store union all select * from files "
+    "union all select * from chats where user_id is not null) "
+    "select c.source, c.thread_id, c.user_id, c.owners, c.first_at, c.end_at, c.changed_at, "
     "sc.checked, sc.decision, sc.status, sc.rated_at, sc.categories "
-    "from sessions c left join session_classification sc on sc.source = :source and sc.thread_id = c.thread_id "
+    "from sessions c left join session_classification sc on sc.source = c.source and sc.thread_id = c.thread_id "
     "where sc.purged_at is null "
-    "and not exists (select 1 from private_client_sessions pc "
-    "where pc.client_session_id = c.thread_id and pc.user_id = c.user_id) "
+    "and (c.source <> :analyst or not exists (select 1 from private_client_sessions pc "
+    "where pc.client_session_id = c.thread_id and pc.user_id = c.user_id)) "
     "and (c.first_at >= :since or sc.rated_at is not null or sc.status = 'error' "
     "or c.end_at between cast(:window_from as timestamptz) and cast(:window_to as timestamptz)) "
     "and ((sc.status is distinct from 'error' and (sc.thread_id is null or sc.content_seen_at is null "
@@ -67,15 +80,15 @@ _DUE_CANDIDATES = sa.text(
     "or (sc.status = 'error' and (sc.attempted_at is null or sc.attempted_at <= now() - case when sc.error_mark "
     "then interval '24 hours' else least(interval '10 minutes' * power(2, least(greatest(sc.attempts, 1), 12) - 1), "
     "interval '6 hours') end))) "
-    "order by coalesce(sc.status = 'error', false), c.changed_at, c.thread_id limit :limit"
+    "order by coalesce(sc.status = 'error', false), c.changed_at, c.source, c.thread_id limit :limit"
 )
 _BACKFILL_SESSIONS = sa.text(
-    "with store as (select s.client_session_id as thread_id, min(s.owner_user_id) as user_id, "
+    "with store as (select cast(:analyst as text) as source, s.client_session_id as thread_id, min(s.owner_user_id) as user_id, "
     "max(coalesce(s.last_event_at, s.last_received_at)) as end_at, max(s.last_received_at) as changed_at "
     "from client_sessions s where s.client = any(:clients) and s.owner_user_id is not null "
     "and coalesce(s.last_event_at, s.last_received_at) >= :window_from "
     "group by s.client_session_id), "
-    "files as (select u.session_id as thread_id, min(u.user_id) as user_id, "
+    "files as (select cast(:analyst as text) as source, u.session_id as thread_id, min(u.user_id) as user_id, "
     "max(coalesce(u.ended_at, u.started_at, u.uploaded_at, u.extracted_at)) as end_at, "
     "max(greatest(u.ended_at, u.uploaded_at, u.extracted_at)) as changed_at "
     "from usage_session_summary u where u.user_id is not null "
@@ -83,22 +96,27 @@ _BACKFILL_SESSIONS = sa.text(
     "and not exists (select 1 from client_sessions s "
     "where s.client = any(:clients) and s.client_session_id = u.session_id) "
     "group by u.session_id), "
-    "sessions as (select * from store union all select * from files) "
+    "chats as (select cast(:chat as text) as source, cs.id as thread_id, " + _CHAT_OWNER + " as user_id, "
+    "cs.last_message_at as end_at, cs.last_message_at as changed_at "
+    "from chat_sessions cs where cs.channel_thread_id is null and cs.last_message_at >= :window_from), "
+    "sessions as (select * from store union all select * from files "
+    "union all select * from chats where user_id is not null) "
     "select count(*) from sessions c "
-    "left join session_classification sc on sc.source = :source and sc.thread_id = c.thread_id "
+    "left join session_classification sc on sc.source = c.source and sc.thread_id = c.thread_id "
     "where c.end_at between :window_from and :window_to and sc.purged_at is null "
-    "and not exists (select 1 from private_client_sessions pc "
-    "where pc.client_session_id = c.thread_id and pc.user_id = c.user_id) "
+    "and (c.source <> :analyst or not exists (select 1 from private_client_sessions pc "
+    "where pc.client_session_id = c.thread_id and pc.user_id = c.user_id)) "
     "and (sc.thread_id is null or sc.content_seen_at is null or sc.status = 'error' "
     "or c.changed_at > sc.content_seen_at)"
 )
 _CHUNKS_PER_SESSION = sa.text(
-    "select count(*)::float / nullif(count(distinct thread_id), 0) "
-    "from session_classification_chunks where source = :source"
+    "select count(*)::float / nullif(count(distinct (source, thread_id)), 0) "
+    "from session_classification_chunks where source = any(:sources)"
 )
 _CLIENT_SESSIONS = sa.table(
     "client_sessions", sa.column("client"), sa.column("client_session_id"), sa.column("last_received_at")
 )
+_CHAT_SESSIONS = sa.table("chat_sessions", sa.column("id"), sa.column("last_message_at"))
 _USAGE = sa.table(
     "usage_session_summary",
     sa.column("session_id"),
@@ -116,6 +134,10 @@ def _received_at(thread_id: Any) -> Any:
         .where(_CLIENT_SESSIONS.c.client.in_(STORE_CLIENTS), _CLIENT_SESSIONS.c.client_session_id == thread_id)
         .scalar_subquery()
     )
+
+
+def _chat_activity(thread_id: Any) -> Any:
+    return sa.select(_CHAT_SESSIONS.c.last_message_at).where(_CHAT_SESSIONS.c.id == thread_id).scalar_subquery()
 
 
 def _effective() -> Any:
@@ -272,7 +294,10 @@ class SessionClassificationPgRepository:
                 .values(erase_due_at=at)
             )
 
-    def latest_activity(self, thread_id: str) -> datetime | None:
+    def latest_activity(self, source: str, thread_id: str) -> datetime | None:
+        if source == CHAT_SOURCE:
+            with self._engine.connect() as conn:
+                return conn.execute(sa.select(_chat_activity(sa.literal(thread_id)))).scalar()
         files = (
             sa.select(sa.func.max(sa.func.greatest(_USAGE.c.ended_at, _USAGE.c.uploaded_at, _USAGE.c.extracted_at)))
             .where(
@@ -315,7 +340,9 @@ class SessionClassificationPgRepository:
             rows = conn.execute(
                 _DUE_CANDIDATES,
                 {
-                    "source": ANALYST_SOURCE,
+                    "sources": list(SOURCES),
+                    "analyst": ANALYST_SOURCE,
+                    "chat": CHAT_SOURCE,
                     "clients": list(STORE_CLIENTS),
                     "since": since,
                     "floor": min(since, window[0]) if window else since,
@@ -361,7 +388,10 @@ class SessionClassificationPgRepository:
         return result.rowcount > 0
 
     def actions_stale_page(self, digest: str, limit: int, after: tuple[str, str] | None = None) -> list[dict[str, Any]]:
-        received = _received_at(_TABLE.c.thread_id)
+        received = sa.case(
+            (_TABLE.c.source == CHAT_SOURCE, _chat_activity(_TABLE.c.thread_id)),
+            else_=_received_at(_TABLE.c.thread_id),
+        )
         conditions = [
             _TABLE.c.purged_at.is_(None),
             _TABLE.c.rated_at.is_not(None),
@@ -634,17 +664,23 @@ class SessionClassificationPgRepository:
                 .limit(limit)
             ).mappings()
             held_rows = [dict(row) for row in held]
-            unclassified = conn.execute(
-                sa.text(
-                    "select count(*) from session_facets f where f.source = 'analyst' and not exists ("
-                    "select 1 from session_classification c where c.source = f.source and c.thread_id = f.thread_id)"
-                )
-            ).scalar_one()
+            unclassified = dict.fromkeys(SOURCES, 0)
+            unclassified.update(
+                conn.execute(
+                    sa.text(
+                        "select f.source, count(*) from session_facets f where f.source = any(:sources) "
+                        "and not exists (select 1 from session_classification c "
+                        "where c.source = f.source and c.thread_id = f.thread_id) group by f.source"
+                    ),
+                    {"sources": list(SOURCES)},
+                ).all()
+            )
         return {
             "counts": counts,
             "overridden": overridden,
             "purged": purged,
-            "unclassified": unclassified,
+            "unclassified": sum(unclassified.values()),
+            "unclassified_by_source": unclassified,
             "held": held_rows,
         }
 
@@ -670,13 +706,14 @@ class SessionClassificationPgRepository:
             sessions = conn.execute(
                 _BACKFILL_SESSIONS,
                 {
-                    "source": ANALYST_SOURCE,
+                    "analyst": ANALYST_SOURCE,
+                    "chat": CHAT_SOURCE,
                     "clients": list(STORE_CLIENTS),
                     "window_from": window[0],
                     "window_to": window[1],
                 },
             ).scalar_one()
-            per_session = conn.execute(_CHUNKS_PER_SESSION, {"source": ANALYST_SOURCE}).scalar()
+            per_session = conn.execute(_CHUNKS_PER_SESSION, {"sources": list(SOURCES)}).scalar()
         return {"sessions": int(sessions), "chunks_per_session": float(per_session or 1.0)}
 
     def ratings_page(self, *, user_id: str | None, limit: int, offset: int) -> tuple[int, list[dict[str, Any]]]:

@@ -11,7 +11,7 @@ from typing import Any
 from app.worker.registry import Deferred
 from src.repository_errors import RequiresPostgresBackend
 from src.session_sensitivity.contract import CategoryResult, ChunkRecord, Provider
-from src.session_sensitivity.events import SessionEvent, checked_prefix, session_events
+from src.session_sensitivity.events import SessionEvent, chat_events, checked_prefix, session_events
 from src.session_sensitivity.policy import (
     ERASE,
     NORMAL,
@@ -26,7 +26,8 @@ from src.session_sensitivity.policy import (
 logger = logging.getLogger(__name__)
 
 KIND = "session-sensitivity-rate"
-SOURCE = "analyst"
+ANALYST = "analyst"
+CHAT = "chat"
 CANDIDATE_LIMIT = 500
 REDECIDE_PAGE = 200
 LEASE_SECONDS = 600
@@ -97,6 +98,12 @@ def _last_event_at(events: Sequence[SessionEvent], row: Mapping[str, Any]) -> da
     return row.get("end_at") or row.get("changed_at") or datetime.now(UTC)
 
 
+def _source_events(row: Mapping[str, Any]) -> tuple[list[SessionEvent], list[str]]:
+    if row["source"] == CHAT:
+        return chat_events(row["thread_id"])
+    return session_events(row["thread_id"], row["user_id"])
+
+
 class _Run:
     def __init__(self, repo: Any, provider: Provider, config: SensitivityConfig) -> None:
         self.repo = repo
@@ -142,12 +149,12 @@ class _Run:
             versions={**(row["versions"] or {}), "actions": self.digest},
         ):
             self.result["redecided"] += int(decision != row["decision"])
-            if decision not in (NORMAL, row["decision"]) and row["source"] == SOURCE:
+            if decision not in (NORMAL, row["decision"]) and row["source"] == ANALYST:
                 self.held.append(row["thread_id"])
 
     def error(self, row: Mapping[str, Any], reason: str) -> None:
         self.repo.record_error(
-            SOURCE,
+            row["source"],
             row["thread_id"],
             user_id=row["user_id"],
             provider=self.provider.name,
@@ -160,35 +167,35 @@ class _Run:
         final = decide(categories, self.config.actions)
         if final != row["decision"]:
             self.repo.redecide(
-                SOURCE,
+                row["source"],
                 row["thread_id"],
                 decision=final,
                 was_decision=row["decision"],
                 was_rated_at=row["rated_at"],
                 erase_after=erase_delay(self.config),
             )
-        self.repo.mark_seen(SOURCE, row["thread_id"], at=row["changed_at"], was_rated_at=row["rated_at"])
+        self.repo.mark_seen(row["source"], row["thread_id"], at=row["changed_at"], was_rated_at=row["rated_at"])
 
     def session(self, row: Mapping[str, Any]) -> None:
         if row["owners"] != 1:
             logger.warning("session sensitivity: %s has %d owners; skipped", row["thread_id"], row["owners"])
-            self.repo.mark_empty_seen(SOURCE, row["thread_id"], user_id=None, at=row["changed_at"])
+            self.repo.mark_empty_seen(row["source"], row["thread_id"], user_id=None, at=row["changed_at"])
             return
-        events, raw_lines = session_events(row["thread_id"], row["user_id"])
+        events, raw_lines = _source_events(row)
         now = datetime.now(UTC)
         stored = row["checked"] if isinstance(row["checked"], list) else []
         matched = checked_prefix(events, stored)
         rewritten = matched < len(stored)
         if rewritten:
             self.repo.shrink_checked(
-                SOURCE,
+                row["source"],
                 row["thread_id"],
                 checked=[[event.key, event.sha256] for event in events[:matched]],
                 checked_chars=sum(len(event.text) for event in events[:matched]),
                 was_rated_at=row["rated_at"],
             )
         if not events:
-            self.repo.mark_empty_seen(SOURCE, row["thread_id"], user_id=row["user_id"], at=row["changed_at"])
+            self.repo.mark_empty_seen(row["source"], row["thread_id"], user_id=row["user_id"], at=row["changed_at"])
             return
         last_event_at = _last_event_at(events, row)
         running = _running(last_event_at, self.config, now)
@@ -210,15 +217,15 @@ class _Run:
         last_event_at: datetime,
         running: bool,
     ) -> None:
-        thread_id = row["thread_id"]
+        source, thread_id = row["source"], row["thread_id"]
         previous = [
             ChunkRecord(
                 index=chunk["idx"], sha256=chunk["sha256"], chars=chunk["chars"], details=chunk["details"] or {}
             )
-            for chunk in self.repo.chunk_details(SOURCE, thread_id)
+            for chunk in self.repo.chunk_details(source, thread_id)
         ]
         rating = self.provider.rate(
-            content_id=thread_id, source=SOURCE, events=events, raw_lines=raw_lines, previous=previous
+            content_id=thread_id, source=source, events=events, raw_lines=raw_lines, previous=previous
         )
         if rating.status != "ok":
             self.error(row, rating.error or "provider reported an error")
@@ -234,7 +241,7 @@ class _Run:
         previous_decision = row["decision"] if row["rated_at"] is not None else None
         decision = never_looser(previous_decision, decide(rating.categories, self.config.actions), running=running)
         saved = self.repo.save_rating(
-            SOURCE,
+            source,
             thread_id,
             user_id=row["user_id"],
             provider=self.provider.name,
@@ -260,7 +267,7 @@ class _Run:
         if not saved:
             return
         self.result["rated"] += 1
-        if decision != NORMAL:
+        if decision != NORMAL and source == ANALYST:
             self.held.append(thread_id)
 
 

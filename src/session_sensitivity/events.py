@@ -218,6 +218,71 @@ def served_events(turns: Sequence[Any], *, store_backed: bool, name: str = "") -
     return out
 
 
+def _chat_result_text(result: object) -> str:
+    if result is None:
+        return ""
+    if isinstance(result, str):
+        return result
+    if not isinstance(result, list):
+        return json.dumps(result, ensure_ascii=False, default=str)
+    pieces = []
+    for item in result:
+        if isinstance(item, dict) and isinstance(item.get("text"), str):
+            pieces.append(item["text"])
+        elif isinstance(item, str):
+            pieces.append(item)
+        elif not (isinstance(item, dict) and item.get("type") == "image"):
+            pieces.append(json.dumps(item, ensure_ascii=False, default=str))
+    return "\n".join(pieces)
+
+
+def _chat_tool_call(name: object, args: object) -> dict:
+    return {"type": "tool_use", "name": name if isinstance(name, str) and name else "tool", "input": args or {}}
+
+
+def _chat_part_events(key: str, kind: str, part: dict, at: datetime | None) -> list[SessionEvent | None]:
+    part_type = part.get("type")
+    if part_type == "text" and isinstance(part.get("text"), str):
+        return [_block_event(key, kind, part, at)]
+    if part_type in ("thinking", "reasoning"):
+        text = part.get("thinking") if isinstance(part.get("thinking"), str) else part.get("text")
+        return [_event(key, "thinking", text, at)] if isinstance(text, str) else []
+    if part_type != "tool":
+        return []
+    call = _block_event(key, "tool_call", _chat_tool_call(part.get("tool"), part.get("args")), at)
+    if part.get("state") == "input-available":
+        return [call]
+    return [call, _event(f"{key}:result", "tool_result", _chat_result_text(part.get("result")), at)]
+
+
+def _chat_message_events(message: Any) -> list[SessionEvent]:
+    kind = "assistant" if message.role == "assistant" else "user"
+    created = message.created_at
+    at = created if created is None or created.tzinfo else created.replace(tzinfo=UTC)
+    prefix = f"c:{message.id}"
+    found: list[SessionEvent | None] = []
+    if isinstance(message.parts, list) and message.parts:
+        for index, part in enumerate(message.parts):
+            if isinstance(part, dict):
+                found.extend(_chat_part_events(f"{prefix}:{index}", kind, part, at))
+    else:
+        found.append(_event(f"{prefix}:0", kind, message.content or "", at))
+        for index, call in enumerate(message.tool_calls or [], start=1):
+            if isinstance(call, dict) and call.get("tool"):
+                found.append(
+                    _block_event(f"{prefix}:{index}", kind, _chat_tool_call(call["tool"], call.get("args")), at)
+                )
+    return [event for event in found if event is not None]
+
+
+def chat_events(chat_id: str) -> tuple[list[SessionEvent], list[str]]:
+    from app.chat.session_export import _list_all_chat_messages
+    from src.repositories import chat_message_repo
+
+    messages = _list_all_chat_messages(chat_id, chat_message_repo())
+    return [event for message in messages for event in _chat_message_events(message)], []
+
+
 def session_events(thread_id: str, user_id: str | None) -> tuple[list[SessionEvent], list[str]]:
     paths = _uploaded_files(thread_id, user_id)
     session = _store_session(thread_id, user_id)

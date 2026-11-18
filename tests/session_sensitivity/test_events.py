@@ -138,3 +138,48 @@ def test_nothing_found(monkeypatch):
     monkeypatch.setattr(ev, "_store_session", lambda thread_id, user_id: None)
     monkeypatch.setattr(ev, "_uploaded_files", lambda thread_id, user_id: [])
     assert ev.session_events("t1", "u1") == ([], [])
+
+
+def test_chat_parts_become_events(monkeypatch):
+    from types import SimpleNamespace
+
+    def message(message_id, role, content="", parts=None, tool_calls=None):
+        return SimpleNamespace(
+            id=message_id, role=role, content=content, parts=parts, tool_calls=tool_calls, created_at=T0
+        )
+
+    messages = [
+        message("m1", "user", "<system-reminder>x</system-reminder>question"),
+        message(
+            "m2",
+            "assistant",
+            parts=[
+                {"type": "thinking", "thinking": "plan"},
+                {"type": "text", "text": "looking"},
+                {"type": "tool", "tool": "query", "args": {"key": "sk-abcdefghijkl1234"}, "state": "input-available"},
+                {"type": "tool", "tool": "query", "args": {}, "state": "output-error", "result": [{"text": "boom"}]},
+                {"type": "chart", "spec": {}},
+            ],
+        ),
+        message("m3", "system", "/clear", parts=[{"type": "context_cleared"}]),
+        message("m4", "assistant", "old answer", tool_calls=[{"tool": "search", "args": {"q": "a"}}]),
+    ]
+
+    class Repo:
+        def list_messages(self, chat_id, *, after_id=None, limit=500):
+            return [] if after_id else messages
+
+    monkeypatch.setattr("src.repositories.chat_message_repo", lambda: Repo())
+    events, raw = ev.chat_events("c1")
+    assert raw == []
+    assert [(e.key, e.role, e.text) for e in events] == [
+        ("c:m1:0", "user", "question"),
+        ("c:m2:0", "thinking", "plan"),
+        ("c:m2:1", "assistant", "looking"),
+        ("c:m2:2", "tool_call", 'query {"key": "<secret>"}'),
+        ("c:m2:3", "tool_call", "query {}"),
+        ("c:m2:3:result", "tool_result", "boom"),
+        ("c:m4:0", "assistant", "old answer"),
+        ("c:m4:1", "tool_call", 'search {"q": "a"}'),
+    ]
+    assert all(e.at == T0 for e in events)
