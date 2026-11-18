@@ -7,6 +7,7 @@ import httpx
 import pytest
 import sqlalchemy as sa
 
+from app.api.v2_cache import TTLCache
 from connectors.sharepoint import content_delta, crawler, graph_client
 from connectors.sharepoint.access.http import AccessHttp
 from connectors.sharepoint.drive_paths import ITEM_REL_PATH_SELECT
@@ -171,7 +172,7 @@ def _rows(engine, sql: str) -> list[tuple]:
 def env(pg_env, monkeypatch):  # noqa: F811
     from src.repositories import sharepoint_acl_repo
 
-    monkeypatch.setattr(content_delta, "_ROUTE_CACHE", {})
+    monkeypatch.setattr(content_delta, "_ROUTE_CACHE", TTLCache(maxsize=16, ttl_seconds=3600))
     _seed_uploader("uploader1")
     _seed_collection(collection_id="col_a", created_by="uploader1")
     source_connections_repo().create(
@@ -259,9 +260,6 @@ def test_scope_routes_are_resolved_once_and_again_after_the_scope_changes(env, p
     )
     content_delta.run_content_delta("conn1", DRIVE)
     assert env.rel_path_lookups == ["folder-a", "folder-a", "folder-x"]
-    source_connections_repo().update("conn1", config={"scopes": []})
-    content_delta.run_content_delta("conn1", DRIVE)
-    assert content_delta._ROUTE_CACHE == {}
 
 
 def test_file_moved_out_of_every_scope_is_deleted(env, pg_env):  # noqa: F811

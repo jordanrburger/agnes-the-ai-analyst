@@ -9,7 +9,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from app.api.v2_cache import TTLCache
 from connectors.sharepoint import graph_client, state_store
+from connectors.sharepoint.acl_sync import active_zone_rows
 from connectors.sharepoint.access.ancestry import ParentSource
 from connectors.sharepoint.access.enumerate import latest_cursor
 from connectors.sharepoint.access.gates import content_managed
@@ -75,7 +77,7 @@ GRAPH_STABLE_ID_PREFIX = "graph:"
 PROGRESS_LOG_EVERY_PAGES = 10
 ROUTE_CACHE_TTL_S = 3600
 
-_ROUTE_CACHE: dict[tuple[str, str, str], tuple[float, list[DriveTarget], _ExclusionIndex]] = {}
+_ROUTE_CACHE = TTLCache(maxsize=4096, ttl_seconds=ROUTE_CACHE_TTL_S)
 
 
 class LimitedGraphTransport(GraphTransport):
@@ -283,20 +285,32 @@ def _parent_id(row: dict[str, Any]) -> str | None:
     return parent if isinstance(parent, str) and parent else None
 
 
-def _scope_fingerprint(scope: dict[str, Any]) -> str:
-    return hashlib.sha256(json.dumps(scope, sort_keys=True, default=str).encode()).hexdigest()
+def _scope_key(connection_id: str, drive_id: str, scope: dict[str, Any], zones: list[dict[str, Any]]) -> str:
+    digest = hashlib.sha256(json.dumps([scope, zones], sort_keys=True, default=str).encode()).hexdigest()
+    return f"{connection_id}|{drive_id}|{digest}"
 
 
 async def _resolve_scope(
-    key: tuple[str, str, str], drive_id: str, scope: dict[str, Any], transport: LimitedGraphTransport
-) -> tuple[list[DriveTarget], _ExclusionIndex]:
+    key: str,
+    connection: dict[str, Any],
+    drive_id: str,
+    scope: dict[str, Any],
+    transport: LimitedGraphTransport,
+) -> tuple[list[DriveTarget], _ExclusionIndex, dict[str, list[tuple[str, str]]]]:
     cached = _ROUTE_CACHE.get(key)
-    if cached is not None and time.monotonic() - cached[0] < ROUTE_CACHE_TTL_S:
-        return cached[1], cached[2]
+    if cached is not None:
+        return cached
     targets = [t for t in await _drive_targets(transport, scope) if t.drive_id == drive_id]
-    exclusions = await _excluded_path_prefixes(transport, scope) if targets else _ExclusionIndex()
-    _ROUTE_CACHE[key] = (time.monotonic(), targets, exclusions)
-    return targets, exclusions
+    if not targets:
+        resolved = ([], _ExclusionIndex(), {})
+    else:
+        resolved = (
+            targets,
+            await _excluded_path_prefixes(transport, scope),
+            await _zone_routes_for_scope(transport, connection, scope),
+        )
+    _ROUTE_CACHE.set(key, resolved)
+    return resolved
 
 
 async def _build_routes(
@@ -309,7 +323,6 @@ async def _build_routes(
         if isinstance(scope, dict) and scope.get("source_scope_id") and scope.get("collection_id")
     ]
     routes: list[_Route] = []
-    used: set[tuple[str, str, str]] = set()
     for scope in scopes:
         scope_id = str(scope["source_scope_id"])
         kind = scope_kind(scope_id)
@@ -317,9 +330,9 @@ async def _build_routes(
             continue
         if kind == "folder" and str(scope.get("drive_id") or "") != drive_id:
             continue
-        key = (connection_id, drive_id, _scope_fingerprint(scope))
-        used.add(key)
-        targets, exclusions = await _resolve_scope(key, drive_id, scope, transport)
+        zones = [z for z in active_zone_rows(connection) if z.get("parent_scope_id") == scope_id]
+        key = _scope_key(connection_id, drive_id, scope, zones)
+        targets, exclusions, zone_routes = await _resolve_scope(key, connection, drive_id, scope, transport)
         if not targets:
             continue
         min_modified, _source = resolve_min_modified(connection, scope=scope)
@@ -329,7 +342,7 @@ async def _build_routes(
             collection_id=str(scope["collection_id"]),
             anonymize=bool(scope.get("anonymize")),
             exclusions=exclusions,
-            zone_routes_by_drive=await _zone_routes_for_scope(transport, connection, scope),
+            zone_routes_by_drive=zone_routes,
             min_modified=min_modified,
             legacy_ctags={},
             stored_ctag_matches=stored_matches,
@@ -343,8 +356,6 @@ async def _build_routes(
                     excluded_folder_ids=_excluded_folder_ids(scope),
                 )
             )
-    for stale in [k for k in list(_ROUTE_CACHE) if k[:2] == (connection_id, drive_id) and k not in used]:
-        _ROUTE_CACHE.pop(stale, None)
     return routes
 
 
