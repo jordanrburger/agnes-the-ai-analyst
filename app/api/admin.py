@@ -5388,6 +5388,7 @@ _KEY_EFFECT: dict[tuple[str, ...], str] = {
     ("chat", "concurrency_per_user"): "live",
     ("chat", "max_message_chars"): "live",
     ("chat", "vertex_background_model"): "live",
+    ("chat", "vertex_background_default"): "live",
     ("chat", "copilot"): "live",
     ("chat", "slack_recheck_seconds"): "live",
     ("chat", "companion_copy_stale_after_seconds"): "live",
@@ -5768,6 +5769,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     },
                 },
             },
+        },
+        "vertex_background_default": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Chat on Vertex AI only: when chat.vertex_background_model is blank, the chat CLI's "
+                "background work runs on the latest Haiku instead of its own default, "
+                "an older Sonnet, which answers 404 in a project that has not enabled it. Haiku "
+                "must be enabled in the project. A saved chat.vertex_background_model still wins. Read when a "
+                "chat session starts."
+            ),
         },
         "vertex_background_model": {
             "kind": "string",

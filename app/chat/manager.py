@@ -713,8 +713,15 @@ def runner_model(agent_id: str | None) -> str:
 def vertex_background_env(llm_provider: str) -> dict[str, str]:
     from app.instance_config import get_value
 
-    value = get_value("chat", "vertex_background_model", default="") if llm_provider == "vertex" else ""
+    if llm_provider != "vertex":
+        return {}
+    from app.switches import switch_value
+    from connectors.llm.factory import resolve_model_tier
+
+    value = get_value("chat", "vertex_background_model", default="")
     model = value.strip() if isinstance(value, str) else ""
+    if not model and switch_value("chat_vertex_background_default"):
+        model = resolve_model_tier("haiku")
     return {"ANTHROPIC_DEFAULT_HAIKU_MODEL": model} if model else {}
 
 
