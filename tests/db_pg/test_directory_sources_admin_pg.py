@@ -66,7 +66,7 @@ def test_a_scim_source_is_moved_and_removed_for_good(world):
     assert _admin(world, "GET", f"{SOURCES}/idp-scim").status_code == 404
 
 
-def test_every_source_route_refuses_while_the_people_switch_is_off_even_with_the_directory_on(world):
+def test_every_source_route_and_review_field_refuses_while_the_people_switch_is_off_even_with_the_directory_on(world):
     import yaml
 
     from app import instance_config
@@ -83,6 +83,9 @@ def test_every_source_route_refuses_while_the_people_switch_is_off_even_with_the
         ("POST", f"{named}/scim-token", {}),
         ("PATCH", named, {"rank": 1}),
         ("DELETE", named, None),
+        ("PATCH", "/api/admin/directory/people/ada@lumen-labs.example", {"included": True}),
+        ("PATCH", "/api/admin/directory/people/ada@lumen-labs.example", {"left": True}),
+        ("DELETE", "/api/admin/directory/people/ada@lumen-labs.example/edits/ignored", None),
     )
     seen = [
         (method, path, r.status_code, r.json()["detail"]["error"])
@@ -126,6 +129,8 @@ def test_the_main_source_is_previewed_then_set_and_review_actions_work_over_rest
 
     only = _admin(world, "GET", "/api/admin/directory/only-in-provider").json()
     assert (only["main_source"], [i["email"] for i in only["data"]]) == ("hr", [BOB])
+    not_only = _admin(world, "PATCH", f"/api/admin/directory/people/{ADA}", json={"included": True})
+    assert (not_only.status_code, not_only.json()["detail"]["error"]) == (409, "directory_person_not_only_in_provider")
     included = _admin(world, "PATCH", f"/api/admin/directory/people/{BOB}", json={"included": True}).json()
     assert included["included"] is True and included["edits"] == []
     refused = _admin(world, "PATCH", f"/api/admin/directory/people/{ADA}", json={"left": True})
@@ -145,3 +150,6 @@ def test_the_main_source_is_previewed_then_set_and_review_actions_work_over_rest
     assert _admin(world, "PATCH", f"{SOURCES}/sync:other", json={"rank": 1}).status_code == 422
     rows = world.rows("SELECT params FROM audit_log WHERE action = 'directory.main_source_set' ORDER BY timestamp")
     assert [r["params"].get("status") or r["params"]["to"] for r in rows] == [409, "hr"]
+    assert _admin(world, "DELETE", f"{SOURCES}/hr").status_code == 200
+    removed = world.rows("SELECT params FROM audit_log WHERE action = 'directory.source_remove'")
+    assert [r["params"]["was_main"] for r in removed] == [True]

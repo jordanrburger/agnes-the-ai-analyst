@@ -43478,6 +43478,7 @@ export interface components {
         };
         ProviderState: {
             account_status: "active" | "suspended" | "disabled" | "deleted";
+            departure: boolean;
             source: string;
         };
         PublishFileBody: {

@@ -20,6 +20,10 @@ RESOURCE = "directory"
 class ProviderState(BaseModel):
     source: str
     account_status: Literal["active", "suspended", "disabled", "deleted"]
+    departure: bool = Field(
+        default=False,
+        description="Whether this status counts as the person having left: `disabled` or `deleted`, and `suspended` for Google Workspace.",
+    )
 
 
 class OnlyInProviderPerson(BaseModel):
@@ -93,7 +97,7 @@ def list_provider_notices(
     _gate: None = Depends(require_directory),
     _people: None = Depends(require_people),
 ) -> DirectoryProviderNotices:
-    """The people an identity provider reports as having left whom a source still keeps in the directory, by email, a page of `limit` (at most 200) paged by `cursor` from `next_cursor`. `held_by` names the source that keeps the person, `admin_held` is true when an admin does; only then can an admin mark the person as having left with `PATCH /api/admin/directory/people/{person}` and `left: true`. While the directory is switched off on the instance it answers `409 directory_disabled`. While the People section is off it answers `409 people_disabled`."""
+    """The people an identity provider reports as having left whom a source still keeps in the directory, by email, a page of `limit` (at most 200) paged by `cursor` from `next_cursor`. `held_by` names the source that keeps the person, `admin_held` is true when an admin does; only then can an admin mark the person as having left with `PATCH /api/admin/directory/people/{person}` and `left: true`. `providers` lists every provider's account status, and `departure` marks the ones that report the person as having left. The list is the same with or without a main source: without one, an import or SCIM source that still lists the person keeps them too. While the directory is switched off on the instance it answers `409 directory_disabled`. While the People section is off it answers `409 people_disabled`."""
     after = _cursor(cursor)
     items, has_more = directory_repo().provider_notices(limit, after)
     log_safe(user_id=user.get("id"), action="directory.provider_notices_read", resource=RESOURCE)

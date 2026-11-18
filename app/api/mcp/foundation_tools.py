@@ -9952,13 +9952,13 @@ def register_foundation_tools(
 
     @tool(read_only=False)
     async def admin_directory_source_rank(source: str, rank: int) -> dict:
-        """Move an imported directory source to a position in the source order (admin only): per field the source in front wins before the ones behind it, after an admin edit. This changes what the directory shows for people several sources name, gated and audited like ``PATCH /api/admin/directory/sources/{source}``, so do it only when the admin you work for says so.
+        """Move a directory source to a position in the source order (admin only): an import, a job or SCIM source among those, or an identity provider (``sync:entra``, ``sync:okta``, ``sync:google``) among the providers, which always fill in after them. Per field the source in front wins before the ones behind it, after an admin edit. This changes what the directory shows for people several sources name, gated and audited like ``PATCH /api/admin/directory/sources/{source}``, so do it only when the admin you work for says so.
 
         Args:
-            source: The imported source's name, as ``GET /api/admin/directory/sources`` lists it.
-            rank: The new position, 1 for first; the other sources close up around it.
+            source: The source's name, as ``GET /api/admin/directory/sources`` lists it.
+            rank: The new position, 1 for first; the other sources close up around it. A provider's position counts every provider row, as its ``rank`` there shows.
 
-        Answers every source in its new order. Mirrors ``PATCH /api/admin/directory/sources/{source}`` and ``agnes admin directory sources --order``. 404 ``directory_source_not_found``; 422 ``directory_source_reserved``.
+        Answers every source in its new order. Mirrors ``PATCH /api/admin/directory/sources/{source}`` and ``agnes admin directory sources --order``. 404 ``directory_source_not_found``; 409 ``directory_source_main_pinned`` for the main source, which stays first; 422 ``directory_source_reserved``.
         """
         async with _self_call_client() as c:
             r = await c.patch(

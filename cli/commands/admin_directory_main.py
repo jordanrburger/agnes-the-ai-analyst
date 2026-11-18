@@ -52,6 +52,14 @@ def _print_plan(plan: dict) -> None:
     typer.echo(f"Plan id: {plan['plan_id']}")
 
 
+def _error_code(resp) -> str | None:
+    try:
+        detail = resp.json().get("detail")
+    except (ValueError, AttributeError):
+        return None
+    return detail.get("error") if isinstance(detail, dict) else None
+
+
 def _target(source: str | None, none: bool) -> str | None:
     if none == (source is not None):
         typer.echo("Error: give exactly one of SOURCE or --none.", err=True)
@@ -114,16 +122,19 @@ def set_main_source(
 ) -> None:
     """Make a source the main source, after showing what it changes.
 
-    The main source decides who is listed, who has left and which email is primary.
+    The main source decides who is listed, who has left and which email is primary. With --json the plan is
+    printed as JSON before the question; --yes skips the question.
     """
     target = _target(source, none)
     plan = _preview(target)
     if not as_json:
         _print_plan(plan)
+    elif not yes:
+        typer.echo(json.dumps(plan, indent=2))
     if not yes and not typer.confirm("Apply this?"):
         raise typer.Exit(1)
     resp = api_put(BASE, json={"source": target, "plan_id": plan["plan_id"]})
-    if resp.status_code == 409 and "main_source_plan_stale" in resp.text:
+    if resp.status_code == 409 and _error_code(resp) == "main_source_plan_stale":
         typer.echo("Something changed since the preview; run the command again.", err=True)
         raise typer.Exit(1)
     if resp.status_code != 200:
