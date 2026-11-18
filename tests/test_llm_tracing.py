@@ -49,6 +49,23 @@ def test_a_failing_generation_is_marked_and_the_error_still_propagates(caplog):
     assert record.error_type == "RuntimeError"
 
 
+@pytest.mark.parametrize(
+    ("content_export", "expected"),
+    [(False, None), (True, "upstream rejected " + "x" * 282)],
+)
+def test_a_failing_generation_logs_a_bounded_provider_message_only_under_content_export(
+    caplog, monkeypatch, content_export, expected
+):
+    monkeypatch.setattr("src.observability.otel.capture_content_enabled", lambda workload=None: content_export)
+    with caplog.at_level(logging.INFO):
+        with pytest.raises(RuntimeError):
+            with trace_generation(provider="anthropic", model="claude-x"):
+                raise RuntimeError("upstream rejected\n" + "x" * 400)
+
+    (record,) = _records(caplog)
+    assert getattr(record, "error_message", None) == expected
+
+
 def test_the_prompt_is_measured_never_recorded(caplog):
     """A char count explains a cost; the text is customer data."""
     secret = "patient Nováková, birth number 815623/1234"

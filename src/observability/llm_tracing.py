@@ -201,12 +201,15 @@ def trace_generation(
     error_type: str | None = None
     http_status: int | None = None
     error_reason: str | None = None
+    error_message: str | None = None
     span = _otel.start_generation_span(provider=provider, model=model, context=context)
     try:
         yield capture
     except BaseException as exc:
         error_type = getattr(exc, "recorded_type", None) or type(exc).__name__
         http_status, error_reason = exception_reason(exc, error_type)
+        message = getattr(exc, "message", None)
+        error_message = _otel.bounded_error_message(message if isinstance(message, str) else str(exc))
         raise
     finally:
         latency_ms = int((time.monotonic() - started) * 1000)
@@ -255,6 +258,8 @@ def trace_generation(
         }
         if error_type is not None:
             fields["error_type"] = error_type
+            if error_message and _otel.capture_content_enabled(context.workload):
+                fields["error_message"] = error_message
         if context.user_id:
             fields["user_id"] = context.user_id
         try:
