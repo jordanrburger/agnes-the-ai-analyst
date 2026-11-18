@@ -95,20 +95,24 @@ and on its comments page, ends the guest session at once. If
 the same browser is also signed in to {{ brand }}, the {{ brand }} account is
 used and the guest sign-in is ignored.
 
-## Text typed into a form is kept
+## Answers typed into a form are kept
 
 When the artifact has a form a guest Commenter can answer, what they type is
 kept in their browser, on this device only, for the version and page they are
 reading. If they reload the page or come back to it on the same device, the
-text is back in the form, and the bar above the document says **Draft kept on
-this device**. Nobody else sees it: not the artifact's Editors, not your
-admins.
+answers are back in the form, and the bar above the document says **Answers
+kept on this device**. Nobody else sees them: not the artifact's Editors, not
+your admins. When the browser cannot keep them, for example because the text
+is too long, the bar says **Answers not kept on this device** and why.
 
-Until they send the form, leaving the page asks first. Sending works as
-before: the form opens a confirmation window and nothing is saved until the
-guest presses **Save** there. **Sign out** removes the kept text from the
-device, and asks first when some of it was not sent yet. A guest who opens
-the artifact on another device or another browser starts with an empty form.
+Leaving the page asks first while some answers were not sent. A form sent
+with its own submit button counts as sent once the confirmation window
+opens; with some forms the question keeps coming until the guest leaves
+anyway. Sending works as before: the form opens a confirmation window and
+nothing is saved until the guest presses **Save** there. **Sign out** removes
+the kept answers from the device, also in the guest's other open tabs, and
+asks first when some of them were not sent yet. A guest who opens the
+artifact on another device or another browser starts with an empty form.
 
 ## What a guest cannot do
 

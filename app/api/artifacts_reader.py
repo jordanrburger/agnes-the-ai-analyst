@@ -186,6 +186,7 @@ _STATIC_FILES: dict[str, tuple[str, str]] = {
     "look-next.css": ("css/look-next.css", "text/css; charset=utf-8"),
     "color-roles.css": ("css/color-roles.css", "text/css; charset=utf-8"),
     "guest-frame.js": ("artifacts/guest-frame.js", "application/javascript; charset=utf-8"),
+    "guest-drafts.js": ("artifacts/guest-drafts.js", "application/javascript; charset=utf-8"),
     "ask-helper.js": ("artifacts/ask-helper.js", "application/javascript; charset=utf-8"),
     "embeds.js": ("artifacts/embeds.js", "application/javascript; charset=utf-8"),
     "review-embed.js": ("artifacts/review-embed.js", "application/javascript; charset=utf-8"),

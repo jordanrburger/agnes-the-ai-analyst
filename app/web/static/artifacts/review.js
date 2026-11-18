@@ -43,15 +43,7 @@
   document.addEventListener("submit", function (event) {
     var form = event.target;
     var reader = form && form.getAttribute ? String(form.getAttribute("data-draft-reader") || "") : "";
-    if (!reader || !form.hasAttribute("data-guest-signout")) { return; }
-    try {
-      for (var i = window.localStorage.length - 1; i >= 0; i--) {
-        var key = window.localStorage.key(i);
-        if (key && key.indexOf("agnes.draft.v1:") === 0 && key.slice(-(reader.length + 1)) === ":" + reader) {
-          window.localStorage.removeItem(key);
-        }
-      }
-    } catch (err) { return; }
+    if (reader && form.hasAttribute("data-guest-signout") && window.AgnesDrafts) { window.AgnesDrafts.wipe(reader); }
   });
 
   var FLOW = script ? script.getAttribute("data-comment-flow") === "1" : false;

@@ -83,6 +83,10 @@ body {
 
 .gr-status { font-size: 13px; font-weight: 500; white-space: nowrap; }
 
+.gr-draft { color: var(--gr-muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+
+.gr-draft:empty { display: none; }
+
 .gr-status--final { color: var(--gr-good); }
 
 .gr-status--draft { color: var(--gr-warn); }

@@ -4070,14 +4070,16 @@ hourly comment counter, no writes on a trashed artifact; `final` still accepts t
 that person's *latest non-withdrawn* `form` comment is their current answer
 and earlier ones are history. The form does not prefill a previous answer.
 
-**Drafts in the guest chrome.** On the reader host's guest chrome
-(`/p/{share_id}` framing `/p/{share_id}/guest/frame`), what a reader types
-into the document's form is kept in the chrome's own `localStorage`, never in
-the sandboxed document, and restored after a reload. It needs the guest
-switches on, `form_responses` on and a reader who may answer (a guest
-Commenter, or a member with commenting rights in that chrome); otherwise the
-chrome carries no `data-draft-reader` and nothing is stored. Anonymous
-readers get no drafts.
+**Answers kept in the guest chrome.** On the reader host's guest chrome
+(`/p/{share_id}` framing `/p/{share_id}/guest/frame?v=<shown>`, always with
+the version the chrome rendered), what a reader types into the document's
+form is kept in the chrome's own `localStorage`, never in the sandboxed
+document, and restored after a reload. It needs the guest switches on,
+`form_responses` on and a reader who may answer (a guest Commenter, or a
+member with commenting rights in that chrome); otherwise the chrome carries
+no `data-draft-reader`, loads no `guest-drafts.js` and stores nothing.
+Anonymous readers keep nothing. The store is `guest-drafts.js`
+(`window.AgnesDrafts`), shared by the chrome and the review page.
 
 - *Capture.* The helper (only with `data-form-responses`) listens to `input`
   and `change` in the capture phase on `input`, `textarea`, `select` and
@@ -4085,41 +4087,62 @@ readers get no drafts.
   `file`, `hidden` and button types and anything with `data-agnes-no-draft`
   on itself or an ancestor. The field key is `data-agnes-field`, else `name`
   with `#<index>` among the same-name controls that are not radios (a radio
-  group is one key), else `id`, else the element's structural path. Values
-  are strings: text as typed, a checkbox `"true"`/`"false"`, a radio group
-  the checked value, a multi-select a JSON array of values, contenteditable
-  its `textContent`, restored as text and never as HTML.
+  group is one key per form and name, as browsers group them), else `id`,
+  else the element's structural path. Values are strings: text as typed, a
+  checkbox `"true"`/`"false"`, a radio group the checked value, a
+  multi-select a JSON array of values, contenteditable its `textContent`,
+  restored as text and never as HTML.
 - *Restore.* Once per document load, into fields the reader has not touched
-  since the load (a field that appears later is filled when it appears).
-  The helper sets the value and dispatches `input` and `change` so the
-  document's own code sees it, and does not send the restored value back as
-  an edit. `Agnes.draft.set(key, value)` (a string, or `null` to clear) and
-  `Agnes.draft.get(key)` keep the document's own state in the same draft;
+  since the load. The helper sets the value and dispatches `input` and
+  `change` (contenteditable too) so the document's own code sees it, and
+  does not send the restored value back as an edit. A value counts as
+  restored only once it was written into a connected element: for five
+  seconds after the restore the helper retries on DOM changes, so a field
+  the document re-renders after another restored field (a city list after
+  the country) is filled too, at most five times per field.
+  `Agnes.draft.set(key, value)` (a string, or `null` to clear) and
+  `Agnes.draft.get(key)` keep the document's own state with the answers;
   `agnes:draft` fires on `document` once the restore has been applied.
 - *Protocol.* The chrome makes a random load nonce for every frame load and
-  sends it in `guest-config`; the document sends `draft-hello`, `draft-set`,
-  `draft-clear` and `respond-opened`, the chrome answers `draft-restore` and
-  `draft-state`, each with the nonce. The chrome accepts a message only from
-  `frame.contentWindow` with the current nonce and ignores all of them once
-  it navigates away. The reader, version and page come from what the chrome
-  loaded, never from a message.
+  sends it in `guest-config`; the document sends `draft-hello` (with the
+  share id, version and page from its own script tag), `draft-set`,
+  `draft-clear`, `draft-skip` and `respond-opened`, the chrome answers
+  `draft-restore` and `draft-state`, each with the nonce. The chrome accepts
+  a message only from `frame.contentWindow` with the current nonce, binds a
+  load only when its `draft-hello` names the share, version and page the
+  chrome itself loaded (no restore and no saves otherwise), and ignores all
+  messages once it navigates away. The reader, version and page in the key
+  come from what the chrome loaded, never from a message.
 - *Storage.* One key per reader, artifact, version and page:
   `agnes.draft.v1:{share}:{version}:{page}:{reader}` (`g:<guest_id>` or
-  `u:<user_id>`), each field `{v, rev, at, deleted}`. Writes are debounced
-  300 ms and flushed on `pagehide`. Limits: 200 fields, 32 KB per value,
-  256 KB per draft; past them the chrome keeps what it has and sends
-  `draft-state` `full`. An explicit guest **Sign out**, from the chrome or
-  the review page, removes every key of that reader on the device.
-- *Leaving.* While a field changed after the last `respond()` the chrome
-  holds a `beforeunload` warning, and its own navigation (a document link to
-  another version or page) asks first. `respond()` opening the confirmation
-  window counts as handing the text over; the draft itself stays until the
-  reader edits or clears it, since the document never learns whether Save
-  was pressed.
+  `u:<user_id>`), each field `{v, rev, at, deleted}`, plus `opened` and
+  `acked` revisions only for fields that exist. Writes are debounced 300 ms
+  and flushed on `pagehide`. Each write re-reads the stored record and
+  merges it per field (higher `rev`, then later `at`, wins; tombstones
+  count), and every tab merges the record again on a `storage` event, so two
+  tabs of the same page keep both readers' answers. Limits, in UTF-8 bytes
+  in both the helper and the chrome: 200 fields, 32 KB per value, 256 KB per
+  page, keys up to 256 characters, and the serialized record at most 384 KB
+  (oldest tombstones go first). A refused value, a storage quota error or an
+  oversized record shows "Answers not kept on this device: …" in the chrome
+  instead of "Answers kept on this device", and `draft-state` tells the
+  document. An explicit guest **Sign out**, from the chrome or the review
+  page, removes every key of that reader on the device and writes a
+  sign-out marker (`agnes.draft.signout.v1:{reader}`); any other open tab of
+  that reader drops its answers and stops writing when it sees the marker.
+- *Leaving.* While a field changed after it was last sent, the chrome holds
+  a `beforeunload` warning, and its own navigation (a document link to
+  another version or page) asks first. A form sent through its submit button
+  (the bridged `submit`) marks that form's fields as sent when `respond()`
+  opens the confirmation window; a direct `respond()` call from a click
+  handler marks nothing, because the helper cannot tell which fields it
+  carried. The answers themselves stay until the reader edits or clears
+  them, since the document never learns whether Save was pressed.
 
-Offline copies of a draft stay in a browser after the guest's access ends
-until that guest signs out there; only the same reader on the same device can
-read them.
+Limits: copies stay in a browser after the guest's access ends until that
+guest signs out there; only the same reader on the same device can read them.
+A tab that is already open keeps answers locally after an admin turns form
+responses or guests off; the next load stops it.
 
 ### Mentions and comment links
 
@@ -4938,7 +4961,7 @@ guest authors of comments and replies as "<name> (guest)", never with their
 address or guest id. A guest's form helper (`agnes-artifact.js` with
 `data-form-responses`) is served only to a guest Commenter, never with a data
 token, and the guest chrome keeps what the guest types there on the device
-(*Form responses* → *Drafts in the guest chrome*); the guest chrome's comments link opens the review page of the page and
+(*Form responses* → *Answers kept in the guest chrome*); the guest chrome's comments link opens the review page of the page and
 version being read. The audit
 records `artifact.view` once per guest per window and every comment action
 with `guest_id` in `params` and `user_id` empty, form answers included.

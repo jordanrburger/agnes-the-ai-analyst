@@ -3,6 +3,6 @@
   artifact with form responses on, what a guest Commenter types into the
   document's form is kept in their browser, on that device only, for the
   version and page they read, and is back in the form after a reload. The bar
-  says "Draft kept on this device", leaving the page asks first while the text
-  was not sent, and signing out removes it from the device. Nobody else sees
-  it. See /documentation/artifact-guests.
+  says "Answers kept on this device" (or why they are not kept), leaving the
+  page asks first while answers were not sent, and signing out removes them
+  from the device. Nobody else sees them. See /documentation/artifact-guests.

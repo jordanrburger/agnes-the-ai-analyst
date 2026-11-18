@@ -973,16 +973,24 @@ def test_only_a_guest_commenter_chrome_keeps_drafts_and_only_with_form_responses
     reader = f'data-draft-reader="g:{guest["id"]}"'
     assert page.text.count(reader) == 2
     assert 'data-draft-page=""' in page.text
-    assert 'id="gr-draft"' in page.text
+    assert '<span class="gr-draft" id="gr-draft" role="status"></span>' in page.text
+    assert '<script src="/_static/guest-drafts.js"></script>' in page.text
+    version = re.search(r'data-draft-version="(\d+)"', page.text).group(1)
+    frame_src = unescape(_marked(page, 'id="gr-frame"', "src"))
+    assert f"v={version}&" in frame_src and "latest=1" in frame_src
+    frame = client.get(frame_src)
+    assert f'data-version="{version}"' in frame.text and f'data-share="{share}"' in frame.text
 
     guest = _signed_in_guest(client, doc, "ada@example.org", level="read")
     page = client.get(f"/p/{share}", headers=NAVIGATE)
     assert page.text.count(f'data-draft-reader="g:{guest["id"]}"') == 1
     assert 'id="gr-draft"' not in page.text
+    assert '<script src="/_static/guest-drafts.js"></script>' in page.text
 
     _signed_in_guest(client, doc, "ada@example.org", level="contribute")
     doc["svc"].update_settings(actor=doc["owner"], artifact_id=artifact_id, form_responses=False)
-    assert "data-draft-reader" not in client.get(f"/p/{share}", headers=NAVIGATE).text
+    off = client.get(f"/p/{share}", headers=NAVIGATE).text
+    assert "data-draft-reader" not in off and "guest-drafts.js" not in off
     assert 'data-form-responses="1"' not in client.get(f"/p/{share}/guest/frame").text
 
     doc["svc"].update_settings(actor=doc["owner"], artifact_id=artifact_id, form_responses=True)

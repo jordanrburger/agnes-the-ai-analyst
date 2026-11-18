@@ -147,6 +147,7 @@ def test_guest_frame_is_the_document_framed_by_the_reader_host_only(guest):
         "guest-reader.js",
         "guest-reader.css",
         "guest-frame.js",
+        "guest-drafts.js",
         "guest-theme.js",
         "style-custom.css",
         "design-tokens.css",
@@ -321,3 +322,4 @@ def test_an_anonymous_reader_gets_no_drafts_even_with_form_responses_on(guest, r
     assert 'class="gr-bar"' in body
     assert "data-draft-reader" not in body
     assert 'id="gr-draft"' not in body
+    assert "guest-drafts.js" not in body

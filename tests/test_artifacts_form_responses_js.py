@@ -181,10 +181,12 @@ const winListeners = {};
 const posted = [];
 const all = [];
 const timers = [];
+const observers = [];
 class El {
   constructor(tag, props) {
-    Object.assign(this, {nodeType: 1, tagName: tag.toUpperCase(), attrs: {}, children: [], parentElement: null,
-      value: '', checked: false, textContent: '', isContentEditable: false, options: [], multiple: false, type: '', id: ''}, props || {});
+    Object.assign(this, {nodeType: 1, tagName: tag.toUpperCase(), attrs: {}, children: [], parentElement: null, form: null,
+      value: '', checked: false, textContent: '', isContentEditable: false, options: [], multiple: false, type: '', id: '',
+      isConnected: true}, props || {});
   }
   getAttribute(n) { return n in this.attrs ? this.attrs[n] : null; }
   hasAttribute(n) { return n in this.attrs; }
@@ -200,6 +202,10 @@ class El {
     }
     return null;
   }
+  contains(other) {
+    for (let node = other; node; node = node.parentElement) { if (node === this) { return true; } }
+    return false;
+  }
   dispatchEvent(event) {
     event.target = this;
     (docListeners[event.type] || []).forEach(fn => fn(event));
@@ -209,19 +215,33 @@ class El {
 const html = new El('html');
 const body = new El('body', {parentElement: html});
 html.children.push(body);
+const forms = [];
 function add(tag, props, attributes, parent) {
   const el = new El(tag, props);
   const holder = parent || body;
   Object.assign(el.attrs, attributes || {});
   el.parentElement = holder;
+  if (holder.tagName === 'FORM') { el.form = holder; }
   holder.children.push(el);
-  all.push(el);
+  if (tag === 'form') { forms.push(el); } else { all.push(el); }
   return el;
+}
+function remove(el) {
+  el.isConnected = false;
+  el.parentElement.children.splice(el.parentElement.children.indexOf(el), 1);
+  all.splice(all.indexOf(el), 1);
+}
+const mutate = () => observers.slice().forEach(o => o.callback([]));
+class MutationObserver {
+  constructor(callback) { this.callback = callback; }
+  observe() { observers.push(this); }
+  disconnect() { observers.splice(observers.indexOf(this), 1); }
 }
 const document = {
   currentScript: {getAttribute: n => (n in attrs ? attrs[n] : null)},
   hidden: false,
   documentElement: html,
+  forms,
   dispatchEvent: () => true,
   addEventListener: (type, fn) => { (docListeners[type] = docListeners[type] || []).push(fn); },
   querySelectorAll: () => all.filter(e => ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.tagName) || 'contenteditable' in e.attrs),
@@ -230,7 +250,7 @@ const document = {
 const parent = {postMessage: message => posted.push(JSON.parse(JSON.stringify(message)))};
 const stranger = {postMessage: () => {}};
 const window = {
-  setTimeout: fn => { timers.push(fn); return timers.length; }, clearTimeout: () => {},
+  setTimeout: (fn, ms) => { timers.push({fn, ms: ms || 0}); return timers.length; }, clearTimeout: () => {},
   setInterval: () => 0, clearInterval: () => {},
   open: () => ({}),
   btoa: s => Buffer.from(s, 'binary').toString('base64'),
@@ -242,10 +262,20 @@ window.window = window;
 window.document = document;
 class Event { constructor(type, options) { this.type = type; this.bubbles = !!(options && options.bubbles); } }
 class CustomEvent extends Event {}
+class SubmitEvent extends Event { constructor(type, options) { super(type, options); this.submitter = options.submitter; } }
+const Element = {prototype: {hasAttribute(name) { return this.hasAttribute(name); }}};
+const HTMLFormElement = {prototype: {reportValidity() { return true; }}};
+const EventTarget = {prototype: {dispatchEvent(event) { return this.dispatchEvent(event); }}};
 const fetch = async () => ({ok: true, status: 200, json: async () => ({})});
-vm.runInNewContext(SOURCE, {window, document, navigator: {}, fetch, Event, CustomEvent, Promise, encodeURIComponent, parseInt, isFinite});
+vm.runInNewContext(SOURCE, {window, document, navigator: {}, fetch, Event, CustomEvent, SubmitEvent, Element, HTMLFormElement,
+  EventTarget, MutationObserver, TextEncoder, Promise, encodeURIComponent, parseInt, isFinite});
 const fromParent = (data, source, origin) => (winListeners.message || []).forEach(fn => fn({source: source || parent, origin: origin || ORIGIN, data}));
 const user = (el, type) => el.dispatchEvent(new Event(type || 'input', {bubbles: true}));
+const runZero = () => {
+  for (let i = 0; i < timers.length; i++) {
+    if (timers[i].ms === 0) { const [t] = timers.splice(i, 1); i -= 1; t.fn(); }
+  }
+};
 const sets = nonce => {
   const out = {};
   posted.filter(m => m.type === 'draft-set' && (!nonce || m.nonce === nonce)).forEach(m => { out[m.key] = m.value; });
@@ -291,6 +321,8 @@ const scenarios = {
     const f = form();
     const seen = [];
     document.addEventListener('input', e => seen.push(e.target.attrs.name || e.target.id || e.target.tagName));
+    let editorChanged = 0;
+    document.addEventListener('change', e => { if (e.target === f.editor) { editorChanged += 1; } });
     fromParent({type: 'guest-config', nonce: N1});
     f.q0.value = 'mine'; user(f.q0);
     const before = posted.length;
@@ -302,7 +334,7 @@ const scenarios = {
     return {
       q0: f.q0.value, q1: f.q1.value, red: f.red.checked, blue: f.blue.checked,
       tags: f.tags.options.map(o => o.selected), agree: f.agree.checked, notes: f.notes.value,
-      editorText: f.editor.textContent, editorHtml: f.editor.innerHTML === undefined,
+      editorText: f.editor.textContent, editorHtml: f.editor.innerHTML === undefined, editorChanged,
       score: window.Agnes.draft.get('score'),
       echoed: posted.slice(before).filter(m => m.type === 'draft-set' || m.type === 'draft-clear').length,
       authorSaw: seen.length > 2,
@@ -324,6 +356,61 @@ const scenarios = {
     try { window.Agnes.draft.set('k', 5); } catch (e) { code = e.code; }
     return {noNonce, afterStale, q0: f.q0.value, replayed: sets(N2), hellos: posted.filter(m => m.type === 'draft-hello').map(m => m.nonce), code};
   },
+  async limits_count_utf8_bytes() {
+    const notes = add('textarea', {id: 'notes'});
+    fromParent({type: 'guest-config', nonce: N1});
+    notes.value = '€'.repeat(11000); user(notes);
+    const skipped = posted.filter(m => m.type === 'draft-skip').map(m => m.key);
+    notes.value = '€'.repeat(10000); user(notes);
+    let code = null;
+    try { window.Agnes.draft.set('k', '€'.repeat(11000)); } catch (e) { code = e.code; }
+    return {skipped, kept: (sets(N1)['f:i:notes'] || '').length, code};
+  },
+  async radios_group_per_form() {
+    const one = add('form');
+    const two = add('form');
+    const a1 = add('input', {type: 'radio', value: 'x'}, {name: 'pick'}, one);
+    const a2 = add('input', {type: 'radio', value: 'y'}, {name: 'pick'}, one);
+    const b1 = add('input', {type: 'radio', value: 'x'}, {name: 'pick'}, two);
+    add('input', {type: 'radio', value: 'y'}, {name: 'pick'}, two);
+    fromParent({type: 'guest-config', nonce: N1});
+    a2.checked = true; user(a2, 'change');
+    b1.checked = true; user(b1, 'change');
+    a1.checked = false;
+    return sets(N1);
+  },
+  async a_field_the_document_re_renders_is_restored_into_its_new_element() {
+    const country = add('select', {}, {name: 'country'});
+    let city = add('select', {}, {name: 'city'});
+    const oldCity = city;
+    document.addEventListener('change', e => {
+      if (e.target !== country) { return; }
+      remove(city);
+      city = add('select', {}, {name: 'city'});
+      mutate();
+    });
+    fromParent({type: 'guest-config', nonce: N1});
+    const before = posted.length;
+    fromParent({type: 'draft-restore', nonce: N1, fields: {'f:n:country#0': 'cz', 'f:n:city#0': 'prague'}});
+    const oldValue = oldCity.value;
+    runZero();
+    return {country: country.value, city: city.value, oldValue, replaced: city !== oldCity,
+      echoed: posted.slice(before).filter(m => m.type === 'draft-set').length};
+  },
+  async only_a_bridged_submit_marks_its_form_fields_sent() {
+    const box = add('form');
+    const inside = add('input', {type: 'text'}, {name: 'q'}, box);
+    add('input', {type: 'text'}, {name: 'z'});
+    const button = add('button', {type: 'submit'}, {}, box);
+    document.addEventListener('submit', () => { window.Agnes.respond({body: 'answer'}); });
+    fromParent({type: 'guest-config', nonce: N1});
+    inside.value = 'typed'; user(inside);
+    window.Agnes.respond({body: 'direct'});
+    const direct = posted.filter(m => m.type === 'respond-opened').length;
+    (winListeners.click || []).forEach(fn => fn({composedPath: () => [button], target: button, defaultPrevented: false}));
+    runZero();
+    return {direct, opened: posted.filter(m => m.type === 'respond-opened').map(m => m.keys)};
+  },
 };
 scenarios[SCENARIO]().then(r => console.log(JSON.stringify(r)), e => { console.error(e); process.exit(1); });
 """
@@ -334,11 +421,12 @@ const SOURCE = __SOURCE__;
 const SCENARIO = __SCENARIO__;
 const rootAttrs = {'data-share': 's1', 'data-draft-reader': 'g:me', 'data-draft-version': '2', 'data-draft-page': ''};
 const store = new Map([['agnes.draft.v1:s1:2::g:other', '{"fields":{}}'], ['agnes.draft.v1:s9:1::g:me', '{"fields":{}}']]);
+let full = false;
 const localStorage = {
   get length() { return store.size; },
   key: i => Array.from(store.keys())[i] ?? null,
   getItem: k => (store.has(k) ? store.get(k) : null),
-  setItem: (k, v) => { store.set(k, String(v)); },
+  setItem: (k, v) => { if (full) { throw new Error('QuotaExceededError'); } store.set(k, String(v)); },
   removeItem: k => { store.delete(k); },
 };
 const toFrame = [];
@@ -352,7 +440,7 @@ const frameWindow = {postMessage: message => toFrame.push(JSON.parse(JSON.string
 const stranger = {};
 const frameListeners = {};
 const frame = {contentWindow: frameWindow, addEventListener: (t, fn) => { frameListeners[t] = fn; }, getAttribute: () => '/p/s1/guest/frame', setAttribute: () => {}};
-const status = {hidden: true};
+const status = {textContent: ''};
 const root = {getAttribute: k => rootAttrs[k] ?? null, querySelector: () => null, querySelectorAll: () => [], classList: {contains: () => false},
   addEventListener: (t, fn) => { (rootListeners[t] = rootListeners[t] || []).push(fn); }};
 const document = {
@@ -369,53 +457,138 @@ const window = {
   removeEventListener: (t, fn) => { winListeners[t] = (winListeners[t] || []).filter(f => f !== fn); },
 };
 vm.runInNewContext(SOURCE, {window, document, navigator: {}, URL, TextEncoder});
+const D = window.AgnesDrafts;
 const fromFrame = (data, source) => (winListeners.message || []).forEach(fn => fn({source: source || frameWindow, data}));
+const hello = (nonce, extra) => fromFrame(Object.assign({type: 'draft-hello', nonce, share: 's1', version: '2', page: ''}, extra || {}));
 const nonce = () => toFrame.filter(m => m.type === 'guest-config').slice(-1)[0].nonce;
 const runTimers = () => { while (timers.length) { timers.shift()(); } };
-const saved = () => JSON.parse(store.get('agnes.draft.v1:s1:2::g:me') || 'null');
+const saved = key => JSON.parse(store.get(key || 'agnes.draft.v1:s1:2::g:me') || 'null');
 const warned = () => (winListeners.beforeunload || []).length;
+const storageEvent = (key, newValue, skipLast) => (winListeners.storage || [])
+  .slice(0, skipLast ? -1 : undefined).forEach(fn => fn({key, newValue}));
 
 const scenarios = {
-  async a_message_of_an_earlier_load_or_another_window_is_ignored() {
+  async a_message_of_an_earlier_load_another_window_or_another_document_is_ignored() {
     const first = nonce();
     fromFrame({type: 'guest-ready'});
     const second = nonce();
+    hello(first);
+    hello(second, {share: 's2'});
+    hello(second, {version: '3'});
+    fromFrame({type: 'draft-set', nonce: second, key: 'f:n:q#0', value: 'unbound'});
+    hello(second);
     fromFrame({type: 'draft-set', nonce: first, key: 'f:n:q#0', value: 'stale'});
     fromFrame({type: 'draft-set', nonce: second, key: 'f:n:q#0', value: 'forged'}, stranger);
     fromFrame({type: 'draft-set', nonce: second, key: 'f:n:q#0', value: 'current'});
-    fromFrame({type: 'draft-hello', nonce: first});
-    fromFrame({type: 'draft-hello', nonce: second});
     frameListeners.load();
     const third = nonce();
     fromFrame({type: 'draft-set', nonce: second, key: 'f:n:q#1', value: 'previous load'});
+    fromFrame({type: 'draft-set', nonce: third, key: 'f:n:q#1', value: 'before hello'});
+    hello(third);
     window.AgnesGuestDrafts.mayLeave();
     fromFrame({type: 'draft-set', nonce: third, key: 'f:n:q#1', value: 'after leaving'});
     runTimers();
     const restores = toFrame.filter(m => m.type === 'draft-restore');
-    return {distinct: new Set([first, second, third]).size, fields: saved().fields, restores};
+    return {distinct: new Set([first, second, third]).size, fields: saved().fields, restores: restores.map(r => r.fields)};
   },
-  async limits_are_kept_by_the_chrome() {
+  async limits_are_kept_by_the_chrome_and_shown() {
     fromFrame({type: 'guest-ready'});
     const n = nonce();
-    for (let i = 0; i < 201; i++) { fromFrame({type: 'draft-set', nonce: n, key: 'k' + i, value: 'v'}); }
+    hello(n);
+    const empty = status.textContent;
+    fromFrame({type: 'draft-set', nonce: n, key: 'k0', value: 'v'});
+    const kept = status.textContent;
+    for (let i = 1; i < 201; i++) { fromFrame({type: 'draft-set', nonce: n, key: 'k' + i, value: 'v'}); }
     fromFrame({type: 'draft-set', nonce: n, key: 'k0', value: 'x'.repeat(32769)});
     fromFrame({type: 'draft-set', nonce: n, key: 'k'.repeat(300), value: 'v'});
     runTimers();
     const fields = saved().fields;
-    return {count: Object.keys(fields).length, k0: fields.k0.v, has200: 'k200' in fields,
+    return {empty, kept, shown: status.textContent, count: Object.keys(fields).length, k0: fields.k0.v, has200: 'k200' in fields,
       states: toFrame.filter(m => m.type === 'draft-state').map(m => m.state)};
+  },
+  async bytes_quota_and_a_refused_key_reach_the_status() {
+    const a = D.store('agnes.draft.v1:s1:7::g:me', 'g:me');
+    const euro = [a.set('a', '€'.repeat(11000)), a.set('a', '€'.repeat(10000))];
+    const b = D.store('agnes.draft.v1:s1:8::g:me', 'g:me');
+    b.set('k'.repeat(300), 'v');
+    b.set('ok', 'v');
+    const refused = b.status();
+    const c = D.store('agnes.draft.v1:s1:9::g:me', 'g:me');
+    c.set('a', 'v');
+    full = true;
+    c.flush();
+    const quota = c.status();
+    full = false;
+    c.flush();
+    c.set('b', 'w');
+    c.flush();
+    return {euro, refused, quota, recovered: c.status()};
+  },
+  async the_record_stays_bounded() {
+    const key = 'agnes.draft.v1:s1:6::g:me';
+    const opened = {};
+    const fields = {a: {v: '1', rev: 1, at: 1, deleted: false}};
+    for (let i = 0; i < 2000; i++) { opened['gone' + i] = 3; }
+    for (let i = 0; i < 500; i++) { fields['t' + i] = {v: '', rev: 2, at: i, deleted: true}; }
+    store.set(key, JSON.stringify({fields, opened, acked: opened}));
+    const s = D.store(key, 'g:me');
+    s.markOpened(['a', 'missing']);
+    s.set('b', 'v');
+    s.flush();
+    const record = JSON.parse(store.get(key));
+    const tombs = Object.keys(record.fields).filter(k => record.fields[k].deleted);
+    return {opened: Object.keys(record.opened), acked: Object.keys(record.acked).length, tombs: tombs.length,
+      oldestKept: tombs.includes('t0'), size: store.get(key).length};
+  },
+  async two_tabs_keep_both_answers_and_tombstones() {
+    const key = 'agnes.draft.v1:s1:5::g:me';
+    let refreshed = 0;
+    const tabA = D.store(key, 'g:me', () => { refreshed += 1; });
+    const tabB = D.store(key, 'g:me');
+    tabA.set('f1', 'a');
+    tabA.flush();
+    tabB.set('f2', 'b');
+    tabB.flush();
+    const afterB = Object.keys(saved(key).fields).sort();
+    storageEvent(key, store.get(key));
+    const seenByA = tabA.values();
+    tabA.clear('f1');
+    tabA.flush();
+    storageEvent(key, store.get(key));
+    tabB.set('f2', 'b2');
+    tabB.flush();
+    return {afterB, seenByA, refreshed: refreshed > 0, final: tabB.values(), stored: saved(key).fields.f1.deleted};
+  },
+  async a_stale_tab_stops_after_sign_out_elsewhere() {
+    const key = 'agnes.draft.v1:s1:4::g:me';
+    const listening = D.store(key, 'g:me');
+    listening.set('f', 'x');
+    listening.flush();
+    const missed = D.store('agnes.draft.v1:s1:3::g:me', 'g:me');
+    missed.set('f', 'y');
+    D.wipe('g:me');
+    storageEvent('agnes.draft.signout.v1:g:me', store.get('agnes.draft.signout.v1:g:me'), true);
+    const refused = listening.set('f', 'again');
+    listening.flush();
+    missed.flush();
+    const other = D.store('agnes.draft.v1:s1:2::g:other', 'g:other');
+    return {gone: listening.gone(), refused, missedGone: missed.gone(), chromeGone: status.textContent,
+      keys: Array.from(store.keys()).sort(), otherAlive: !other.gone()};
   },
   async leaving_warns_only_while_text_is_unsent_and_sign_out_wipes_this_reader() {
     fromFrame({type: 'guest-ready'});
     const n = nonce();
+    hello(n);
     const idle = warned();
     fromFrame({type: 'draft-set', nonce: n, key: 'f:i:notes', value: 'typed'});
     const typing = warned();
-    const shown = !status.hidden;
+    const shown = status.textContent;
     confirmAnswer = false;
     fromFrame({type: 'guest-open', path: '/p/s1/v/1'});
     const stayed = assigned.length;
     fromFrame({type: 'respond-opened', nonce: n});
+    const unnamed = warned();
+    fromFrame({type: 'respond-opened', nonce: n, keys: ['f:i:notes']});
     const handed = warned();
     fromFrame({type: 'draft-set', nonce: n, key: 'f:i:notes', value: 'typed more'});
     runTimers();
@@ -424,11 +597,22 @@ const scenarios = {
     confirmAnswer = true;
     rootListeners.submit.forEach(fn => fn({target: form, preventDefault: () => { prevented = true; }}));
     runTimers();
-    return {idle, typing, shown, stayed, handed, prevented, keys: Array.from(store.keys())};
+    return {idle, typing, shown, stayed, unnamed, handed, prevented, keys: Array.from(store.keys())};
   },
 };
 scenarios[SCENARIO]().then(r => console.log(JSON.stringify(r)), e => { console.error(e); process.exit(1); });
 """
+
+
+def _run_sources(harness: str, sources: list[Path], scenario: str):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node is needed to execute the helper scripts")
+    source = "\n".join(path.read_text() for path in sources)
+    script = harness.replace("__SOURCE__", json.dumps(source)).replace("__SCENARIO__", json.dumps(scenario))
+    run = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=20, check=False)
+    assert run.returncode == 0, run.stderr
+    return json.loads(run.stdout.strip().splitlines()[-1])
 
 
 def _draft_helper(scenario: str):
@@ -436,12 +620,12 @@ def _draft_helper(scenario: str):
 
 
 def _chrome(scenario: str):
-    return _run(_CHROME_HARNESS, STATIC / "guest-reader.js", scenario)
+    return _run_sources(_CHROME_HARNESS, [STATIC / "guest-drafts.js", STATIC / "guest-reader.js"], scenario)
 
 
 def test_drafts_serialize_each_kind_of_field_and_skip_secret_ones():
     result = _draft_helper("serializes_each_kind")
-    assert result["hello"] == {"type": "draft-hello", "nonce": "a" * 32}
+    assert result["hello"] == {"type": "draft-hello", "share": "sh1", "version": "3", "page": "", "nonce": "a" * 32}
     assert result["sets"] == {
         "f:n:q#0": "a",
         "f:n:q#1": "b",
@@ -464,6 +648,7 @@ def test_a_restore_fills_only_untouched_fields_once_as_text_and_sends_nothing_ba
     assert result["notes"] == "note"
     assert result["editorText"] == "<img src=x onerror=alert(1)>"
     assert result["editorHtml"] is True
+    assert result["editorChanged"] == 1
     assert result["score"] == "7"
     assert result["echoed"] == 0
     assert result["authorSaw"] is True
@@ -479,28 +664,93 @@ def test_the_document_ignores_a_stale_nonce_and_other_senders_and_replays_on_a_n
     assert result["code"] == "invalid_value"
 
 
-def test_the_chrome_takes_drafts_only_from_its_frame_with_the_current_load_nonce():
-    result = _chrome("a_message_of_an_earlier_load_or_another_window_is_ignored")
+def test_the_document_counts_value_limits_in_utf8_bytes():
+    result = _draft_helper("limits_count_utf8_bytes")
+    assert result["skipped"] == ["f:i:notes"]
+    assert result["kept"] == 10000
+    assert result["code"] == "too_large"
+
+
+def test_radio_groups_are_one_field_per_form_and_name():
+    assert _draft_helper("radios_group_per_form") == {"f:n:pick@0": "y", "f:n:pick@1": "x"}
+
+
+def test_a_restored_field_the_document_re_renders_is_filled_in_its_new_element():
+    result = _draft_helper("a_field_the_document_re_renders_is_restored_into_its_new_element")
+    assert result["country"] == "cz"
+    assert result["replaced"] is True
+    assert result["city"] == "prague"
+    assert result["echoed"] == 0
+
+
+def test_only_a_bridged_form_submit_marks_that_forms_fields_as_sent():
+    result = _draft_helper("only_a_bridged_submit_marks_its_form_fields_sent")
+    assert result["direct"] == 0
+    assert result["opened"] == [["f:n:q#0"]]
+
+
+def test_the_chrome_binds_a_load_only_to_its_own_document_and_current_nonce():
+    result = _chrome("a_message_of_an_earlier_load_another_window_or_another_document_is_ignored")
     assert result["distinct"] == 3
     assert {key: entry["v"] for key, entry in result["fields"].items()} == {"f:n:q#0": "current"}
     assert result["fields"]["f:n:q#0"]["rev"] == 1
-    assert [r["fields"] for r in result["restores"]] == [{"f:n:q#0": "current"}]
+    assert result["restores"] == [{}, {"f:n:q#0": "current"}]
 
 
-def test_the_chrome_keeps_the_field_count_value_and_key_limits():
-    result = _chrome("limits_are_kept_by_the_chrome")
+def test_the_chrome_keeps_the_field_count_value_and_key_limits_and_says_so():
+    result = _chrome("limits_are_kept_by_the_chrome_and_shown")
+    assert result["empty"] == ""
+    assert result["kept"] == "Answers kept on this device"
+    assert result["shown"] == "Answers not kept on this device: too much text"
     assert result["count"] == 200
     assert result["k0"] == "v"
     assert result["has200"] is False
     assert result["states"] == ["kept", "full"]
 
 
+def test_bytes_a_quota_error_and_a_refused_key_reach_the_status():
+    result = _chrome("bytes_quota_and_a_refused_key_reach_the_status")
+    assert result["euro"] == ["full", "kept"]
+    assert result["refused"] == "refused"
+    assert result["quota"] == "quota"
+    assert result["recovered"] == "kept"
+
+
+def test_the_stored_record_prunes_metadata_and_tombstones():
+    result = _chrome("the_record_stays_bounded")
+    assert result["opened"] == ["a"]
+    assert result["acked"] == 0
+    assert result["tombs"] == 200
+    assert result["oldestKept"] is False
+    assert result["size"] < 20000
+
+
+def test_two_tabs_merge_per_field_and_respect_tombstones():
+    result = _chrome("two_tabs_keep_both_answers_and_tombstones")
+    assert result["afterB"] == ["f1", "f2"]
+    assert result["seenByA"] == {"f1": "a", "f2": "b"}
+    assert result["refreshed"] is True
+    assert result["final"] == {"f2": "b2"}
+    assert result["stored"] is True
+
+
+def test_a_stale_tab_drops_its_answers_after_a_sign_out_in_another_tab():
+    result = _chrome("a_stale_tab_stops_after_sign_out_elsewhere")
+    assert result["gone"] is True
+    assert result["refused"] == "refused"
+    assert result["missedGone"] is True
+    assert result["chromeGone"] == ""
+    assert result["keys"] == ["agnes.draft.signout.v1:g:me", "agnes.draft.v1:s1:2::g:other"]
+    assert result["otherAlive"] is True
+
+
 def test_the_leave_warning_follows_unsent_text_and_sign_out_wipes_only_this_reader():
     result = _chrome("leaving_warns_only_while_text_is_unsent_and_sign_out_wipes_this_reader")
     assert result["idle"] == 0
     assert result["typing"] == 1
-    assert result["shown"] is True
+    assert result["shown"] == "Answers kept on this device"
     assert result["stayed"] == 0
+    assert result["unnamed"] == 1
     assert result["handed"] == 0
     assert result["prevented"] is False
-    assert result["keys"] == ["agnes.draft.v1:s1:2::g:other"]
+    assert result["keys"] == ["agnes.draft.v1:s1:2::g:other", "agnes.draft.signout.v1:g:me"]

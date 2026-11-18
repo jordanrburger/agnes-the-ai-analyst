@@ -2216,6 +2216,7 @@ def review_page(
         if signed_in
         else "Sign in to this Agnes instance to comment."
     )
+    drafts_tag = '\n<script src="/_static/guest-drafts.js"></script>' if draft_reader else ""
     sign_out = (
         guest_sign_out_form(share_id, sign_out_csrf, "btn btn-sm", draft_reader=draft_reader)
         if identity and sign_out_csrf
@@ -2353,7 +2354,7 @@ it</button>
 <link rel="stylesheet" href="/_static/review.css">
 <script src="/_static/marked.min.js"></script>
 <script src="/_static/markdown-safe.js"></script>
-<script src="/_static/when.js"></script>
+<script src="/_static/when.js"></script>{drafts_tag}
 <script src="/_static/review.js" data-share="{safe_id}"{flow_attr}{page_attrs}
   data-origin="{html.escape(base_url.rstrip("/"), quote=True)}"></script>{embeds_tag}
 {agent_note(base_url, share_id) if base_url else ""}"""
@@ -2868,7 +2869,12 @@ def guest_reader_page(
             + _html_attr("data-draft-version", str(int(version)) if version else "")
             + _html_attr("data-draft-page", draft_page)
         )
-        draft_chip = '<span class="gr-chip" id="gr-draft" role="status" hidden>Draft kept on this device</span>'
+        draft_chip = '<span class="gr-draft" id="gr-draft" role="status"></span>'
+    drafts_script = (
+        '\n<script src="/_static/guest-drafts.js"></script>'
+        if draft_reader or (guest is not None and guest.draft_reader)
+        else ""
+    )
     body = f"""<div class="gr" data-share="{html.escape(share_id, quote=True)}"
  data-copy-url="{html.escape(copy_url, quote=True)}"{passage_attr}{draft_attr} data-title="{html.escape(page_title or title, quote=True)}">
 <header class="gr-bar">
@@ -2892,7 +2898,7 @@ def guest_reader_page(
 </div>
 <p class="gr-toast" id="gr-toast" role="status" hidden></p>
 </div>
-<script src="/_static/when.js"></script>
+<script src="/_static/when.js"></script>{drafts_script}
 <script src="/_static/guest-reader.js"></script>{_GUEST_EMBED_PLAYER if embeds else ""}{tail}"""
     return (
         _app_head(shown, theme=theme, look_next=look_next, theme_head_html=theme_head, head_prefix=head_prefix)
