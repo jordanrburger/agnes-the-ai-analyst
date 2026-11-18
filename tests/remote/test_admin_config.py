@@ -66,6 +66,7 @@ EXCLUDED_FROM_SWEEP = {
     "sso_group_sync": "an auth surface, not toggled on a shared instance",
     "google_group_source": "an auth surface, not toggled on a shared instance",
     "data_sync_cancel": "turning it on lets the sweep's admin persona stop a data sync running on the shared instance",
+    "sharepoint_site_registration": "its surfaces act on a SharePoint connection, and the shared instance has none",
     "session_analysis": "turning it on starts a paid LLM backfill over all conversation history",
     "facts_exclude_paths": "its surfaces act on a SharePoint connection, and the shared instance has none",
     "facts_extract_since": "its surfaces act on a SharePoint connection, and the shared instance has none",
@@ -270,6 +271,7 @@ SWEEP: dict[str, SweptFlag] = {
     "extraction_facts_coverage_manifest": SweptFlag(("extraction", "facts", "coverage_manifest_enabled")),
     "extraction_facts_coverage_second_pass": SweptFlag(("extraction", "facts", "coverage_second_pass_enabled")),
     "extraction_facts_table_parts": SweptFlag(("extraction", "facts", "table_parts_enabled")),
+    "chat_vertex_background_default": SweptFlag(("chat", "vertex_background_default")),
     "extraction_facts_batch_default": SweptFlag(("extraction", "facts", "batch_by_default")),
     "extraction_facts_empty_reply_guard": SweptFlag(("extraction", "facts", "empty_reply_guard_enabled")),
     "extraction_facts_table_relationships": SweptFlag(("extraction", "facts", "table_relationships_enabled")),
@@ -558,6 +560,9 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "memory_team_hint_scope": SweptFlag(
         ("features", "memory_team_hint_scope"), inert_while_off=("corporate_memory_v2",)
+    ),
+    "memory_group_checks": SweptFlag(
+        ("features", "memory_group_checks"), inert_while_off=("corporate_memory_v2",)
     ),
     "memory_impact_honest_numbers": SweptFlag(
         ("corporate_memory_v2", "impact_honest_numbers"), inert_while_off=("corporate_memory_v2",)

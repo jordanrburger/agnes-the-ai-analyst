@@ -413,6 +413,16 @@ FIELDS: dict[str, _Field] = {
         "address. Off by default.",
         "control": "toggle",
     },
+    "chat.vertex_background_default": {
+        "label": "Latest Haiku for chat background work on Vertex AI",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "control": "toggle",
+        "help": "When the model for chat background work is blank, the chat CLI's background work on Vertex AI "
+        "runs on the latest Haiku instead of its own default, which answers 404 in a project that has not "
+        "enabled it. Haiku must be enabled in the project. Applies to the next chat session.",
+    },
     "chat.vertex_background_model": {
         "label": "Model for chat background work on Vertex AI",
         "area": "chat",
@@ -420,8 +430,8 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "control": "text",
         "help": "The Vertex model id the chat CLI uses for background work such as reading a web page it fetched, "
-        "for example claude-haiku-5-5. Leave blank to keep the CLI's own default, which "
-        "answers 404 in a project that has not enabled it. An agent pinned to another model also needs "
+        "for example claude-haiku-5-5. Leave blank to use the latest Haiku while the switch above is on; "
+        "with it off, the CLI's own default answers 404 in a project that has not enabled it. An agent pinned to another model also needs "
         "this model listed in chat.agent_api_utility_models, or the broker refuses the call. Applies to "
         "the next chat session.",
     },
@@ -3935,6 +3945,16 @@ FIELDS: dict[str, _Field] = {
         "control": "text",
         "essential": 38,
     },
+    "instance.slug": {
+        "label": "Instance slug",
+        "area": "ai",
+        "group": "AI provider",
+        "tier": "advanced",
+        "help": "Short machine name of this instance: lower-case letters, digits and hyphens, starting with "
+        "a letter. Vertex AI calls carry it as agnes_instance. Leave empty to use the product events name, "
+        "else the host of the public URL.",
+        "control": "text",
+    },
     "instance.brand": {
         "label": "Product name",
         "area": "look",
@@ -4711,6 +4731,16 @@ FIELDS: dict[str, _Field] = {
         "reaching everyone on one person's word. Off by default.",
         "control": "toggle",
     },
+    "features.memory_group_checks": {
+        "label": "Check knowledge kept for one group",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Memory checks run for knowledge kept for one group, reading only what that group's members see. "
+        "A group that was deleted or has no members is never checked as everyone, and its proposals wait for a "
+        "person. Off by default.",
+        "control": "toggle",
+    },
     "corporate_memory_v2.knowledge_groups": {
         "label": "Groups that keep their own knowledge",
         "area": "knowledge",
@@ -4835,6 +4865,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Lets admins stop a queued or running data sync from the Sync page or with the CLI. "
         "The next scheduled sync starts as usual; the Admin guide says what data a cancelled run keeps.",
+        "control": "toggle",
+    },
+    "features.sharepoint_site_registration": {
+        "label": "Register SharePoint sites by API",
+        "area": "server",
+        "group": "Data sources",
+        "tier": "advanced",
+        "help": "Lets a service account named on a SharePoint connection add, remove and list its sites by URL. "
+        "A removed site, or one whose grant SharePoint confirms is revoked, is purged from Agnes.",
         "control": "toggle",
     },
     "features.google_group_source": {

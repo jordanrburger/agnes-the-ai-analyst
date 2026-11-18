@@ -104,7 +104,7 @@ from src.sql_gate.authorization import INTERNAL_EXTRACT_TABLE_MESSAGE, INTERNAL_
 from src.sql_gate.parse import inspection_scope
 from src.sql_ident import quote_ident
 from src.sql_length import SqlTooLongError, check_sql_length
-from src.sql_masking import strip_trailing_statement_separator, terminate_subquery_body
+from src.sql_masking import find_sql_keyword, strip_trailing_statement_separator, terminate_subquery_body
 from src.sql_safe import SQL_EMBEDDED_CATALOG_STATEMENT_RE, SQL_INTROSPECTION_RE
 from src.table_registry_read_scope import table_registry_read_scope
 
@@ -1202,11 +1202,17 @@ def _assert_sql_within_length_cap(*statements: str | None) -> None:
         ) from None
 
 
-def _masked_text(lexed: DuckdbLexed, *, mask_literals: bool, mask_comments: bool) -> str:
+def _masked_text(
+    lexed: DuckdbLexed, *, mask_literals: bool, mask_comments: bool, mask_identifiers: bool = False
+) -> str:
     pieces: list[str] = []
     copied = 0
     for span in lexed.spans:
-        if (span.kind == "literal" and mask_literals) or (span.kind == "comment" and mask_comments):
+        if (
+            (span.kind == "literal" and mask_literals)
+            or (span.kind == "comment" and mask_comments)
+            or (span.kind == "identifier" and mask_identifiers)
+        ):
             pieces.append(lexed.text[copied : span.start])
             pieces.append(" " * (span.end - span.start))
             copied = span.end
@@ -1254,6 +1260,7 @@ def _scan_and_mask_sql(
     mask_comments: bool,
     strict: bool,
     mask_literals: bool = True,
+    mask_identifiers: bool = False,
 ) -> str:
     if strict:
         _assert_sql_within_length_cap(sql)
@@ -1275,7 +1282,9 @@ def _scan_and_mask_sql(
                 "backticks enclose a quote or comment marker, which DuckDB and backtick-quoting engines "
                 "read differently"
             )
-    return _masked_text(lexed, mask_literals=mask_literals, mask_comments=mask_comments)
+    return _masked_text(
+        lexed, mask_literals=mask_literals, mask_comments=mask_comments, mask_identifiers=mask_identifiers
+    )
 
 
 def _mask_sql_noise(sql: str) -> str:
@@ -1507,22 +1516,24 @@ def _first_table_from_sql(sql: str) -> str | None:
 # being multi-statement or non-SELECT. `_assert_select_only` below raises
 # the MATCHED CLASS's own message — naming the class already implied by the
 # caller's own statement, never the rest of the blocklist.
-_BLOCKED_DML_DDL_TOKENS: tuple[str, ...] = (
-    "drop ",
-    "delete ",
-    "insert ",
-    "update ",
-    "alter ",
-    "create ",
-    "copy ",
-    "attach ",
-    "detach ",
-    "load ",
-    "install ",
-    "export ",
-    "import ",
-    "pragma ",
-    "call ",
+_BLOCKED_DML_DDL_KEYWORDS: frozenset[str] = frozenset(
+    {
+        "drop",
+        "delete",
+        "insert",
+        "update",
+        "alter",
+        "create",
+        "copy",
+        "attach",
+        "detach",
+        "load",
+        "install",
+        "export",
+        "import",
+        "pragma",
+        "call",
+    }
 )
 _DML_DDL_MESSAGE = (
     "Only read-only SELECT/WITH statements are allowed; this statement "
@@ -1637,7 +1648,6 @@ _MULTI_STATEMENT_MESSAGE = (
 # reported under whichever comes first here.
 _BLOCKED_TOKEN_CLASSES: tuple[tuple[str, tuple[str, ...]], ...] = (
     (_MULTI_STATEMENT_MESSAGE, _BLOCKED_MULTI_STATEMENT_TOKENS),
-    (_DML_DDL_MESSAGE, _BLOCKED_DML_DDL_TOKENS),
     (_FILE_ACCESS_MESSAGE, _BLOCKED_FILE_ACCESS_TOKENS),
     (_URL_SCHEME_MESSAGE, _BLOCKED_URL_SCHEME_TOKENS),
     (_CATALOG_METADATA_MESSAGE, _BLOCKED_CATALOG_METADATA_TOKENS),
@@ -1648,10 +1658,12 @@ _BLOCKED_TOKEN_CLASSES: tuple[tuple[str, tuple[str, ...]], ...] = (
 # still "on `_BLOCKED_SQL_TOKENS`" in that sense, and this is kept as the one
 # list a future audit can diff against DuckDB's own function catalog without
 # needing to care which class a token belongs to.
-_BLOCKED_SQL_TOKENS: tuple[str, ...] = tuple(token for _, tokens in _BLOCKED_TOKEN_CLASSES for token in tokens)
+_BLOCKED_SQL_TOKENS: tuple[str, ...] = tuple(sorted(_BLOCKED_DML_DDL_KEYWORDS)) + tuple(
+    token for _, tokens in _BLOCKED_TOKEN_CLASSES for token in tokens
+)
 
 
-def _blocked_token_message(masked_body: str, *, scan_statement_separator: bool = True) -> str | None:
+def _blocked_token_message(masked_body: str, keyword_body: str, *, scan_statement_separator: bool = True) -> str | None:
     """The reason-class message for the first blocked token found in
     ``masked_body``, or ``None`` if none match.
 
@@ -1664,8 +1676,12 @@ def _blocked_token_message(masked_body: str, *, scan_statement_separator: bool =
     class from the sweep, for a caller that checks ``;`` itself over a
     comments-MASKED copy — see ``_STATEMENT_SEPARATOR_TOKEN``. Every other
     class stays scanned with comments visible either way."""
+    if scan_statement_separator and any(token in masked_body for token in _BLOCKED_MULTI_STATEMENT_TOKENS):
+        return _MULTI_STATEMENT_MESSAGE
+    if find_sql_keyword(keyword_body, _BLOCKED_DML_DDL_KEYWORDS):
+        return _DML_DDL_MESSAGE
     for message, tokens in _BLOCKED_TOKEN_CLASSES:
-        if not scan_statement_separator and tokens is _BLOCKED_MULTI_STATEMENT_TOKENS:
+        if tokens is _BLOCKED_MULTI_STATEMENT_TOKENS:
             continue
         if any(token in masked_body for token in tokens):
             return message
@@ -2002,7 +2018,8 @@ def _assert_select_only(sql_lower: str) -> None:
         body, mask_comments=True
     ):
         raise HTTPException(status_code=400, detail=_MULTI_STATEMENT_MESSAGE)
-    _blocked_message = _blocked_token_message(masked_body, scan_statement_separator=False)
+    keyword_body = _scan_and_mask_sql(body, mask_comments=False, strict=True, mask_identifiers=True)
+    _blocked_message = _blocked_token_message(masked_body, keyword_body, scan_statement_separator=False)
     if _blocked_message is not None:
         raise HTTPException(status_code=400, detail=_blocked_message)
     # File-path table source anywhere in the FROM graph (direct / comma-list /

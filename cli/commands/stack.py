@@ -25,15 +25,17 @@ from typing import Optional
 
 import typer
 
-from cli.client import api_get, api_post, api_delete
+from cli.client import AgnesMaintenanceError, AgnesTransportError, api_get, api_post, api_delete
 
 stack_app = typer.Typer(
-    help="Manage your stack (data packages + memory domains) — see also `agnes library` for the unified view"
+    help="Manage your stack (data packages, memory domains, collections) — see also `agnes library` for the unified view"
 )
 
 
 _SUPPORTED_TYPES = ("data_package", "memory_domain")
+_LIST_TYPES = (*_SUPPORTED_TYPES, "collection")
 _PLUGIN_HINT = "Plugins are managed via the marketplace flow — see `agnes marketplace`."
+_COLLECTION_HINT = "Collections are added and removed with `agnes stack collections add|remove <id>`."
 
 
 def _fail(resp, *, expected: tuple[int, ...] = (200, 201)) -> None:
@@ -53,13 +55,16 @@ def _fail(resp, *, expected: tuple[int, ...] = (200, 201)) -> None:
     raise typer.Exit(1)
 
 
-def _validate_type(value: str, *, allow_plugin_for_list: bool = False) -> str:
+def _validate_type(value: str, *, allowed: tuple[str, ...] = _SUPPORTED_TYPES) -> str:
     if value == "plugin":
         typer.echo(_PLUGIN_HINT, err=True)
         raise typer.Exit(2)
-    if value not in _SUPPORTED_TYPES:
+    if value == "collection" and value not in allowed:
+        typer.echo(_COLLECTION_HINT, err=True)
+        raise typer.Exit(2)
+    if value not in allowed:
         typer.echo(
-            f"Unknown --type {value!r}. Supported: {', '.join(_SUPPORTED_TYPES)}.",
+            f"Unknown --type {value!r}. Supported: {', '.join(allowed)}.",
             err=True,
         )
         raise typer.Exit(2)
@@ -79,10 +84,15 @@ def _tier_word(raw: str) -> str:
 
 @stack_app.command("list")
 def stack_list(
-    type_filter: Optional[str] = typer.Option(None, "--type", help="data_package | memory_domain (omit for both)"),
+    type_filter: Optional[str] = typer.Option(
+        None, "--type", help="data_package | memory_domain | collection (omit for all)"
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """List items in your effective stack.
+
+    Collections you added with ``agnes stack collections add`` are listed
+    too; ``agnes pull`` never downloads them.
 
     By default (classic membership) the effective stack is the subscribe
     model — required grants plus the ``available`` ones you added via
@@ -95,11 +105,14 @@ def stack_list(
     keeps the API contract narrow).
     """
     if type_filter:
-        types = [_validate_type(type_filter)]
+        types = [_validate_type(type_filter, allowed=_LIST_TYPES)]
     else:
-        types = list(_SUPPORTED_TYPES)
+        types = list(_LIST_TYPES)
     aggregated: list[dict] = []
     for t in types:
+        if t == "collection":
+            aggregated.extend(_stack_collections(strict=bool(type_filter)))
+            continue
         resp = api_get("/api/stack", params={"type": t})
         if resp.status_code != 200:
             _fail(resp)
@@ -129,9 +142,51 @@ def stack_list(
         typer.echo(
             f"{it.get('name', '')[:name_w]:<{name_w}}  "
             f"{it.get('type', ''):<{type_w}}  "
-            f"{_tier_word(it.get('requirement', '')):<{req_w}}  "
+            f"{_tier_word(it.get('requirement', 'added')):<{req_w}}  "
             f"{desc}"
         )
+
+
+def _stack_collections(*, strict: bool) -> list[dict]:
+    params: dict = {"section": "files", "in_stack": "true"}
+    items: list[dict] = []
+    incomplete = False
+    while True:
+        try:
+            resp = api_get("/api/library", params=params)
+        except AgnesMaintenanceError:
+            raise
+        except AgnesTransportError:
+            if strict:
+                raise
+            incomplete = True
+            break
+        if resp.status_code != 200:
+            if strict:
+                _fail(resp)
+            incomplete = True
+            break
+        body = resp.json() or {}
+        incomplete = incomplete or bool(body.get("load_errors"))
+        for tab in body.get("tabs", []):
+            for section in tab.get("sections", []):
+                for row in section.get("rows", []):
+                    if row.get("kind") == "files":
+                        items.append(
+                            {
+                                "id": row.get("id"),
+                                "name": row.get("name") or "",
+                                "description": row.get("description") or "",
+                                "type": "collection",
+                            }
+                        )
+        cursor = body.get("next_cursor")
+        if not cursor:
+            break
+        params = {**params, "cursor": cursor}
+    if incomplete:
+        typer.echo("Warning: your collections could not all be loaded — the list may be incomplete.", err=True)
+    return items
 
 
 @stack_app.command("browse")
@@ -368,7 +423,10 @@ def artefacts_add(collection_id: str = typer.Argument(..., help="Collection id")
     resp = api_post(f"/api/stack/artefacts/{collection_id}")
     if resp.status_code != 200:
         _fail(resp)
-    typer.echo(f"Added {collection_id} to your Stack.")
+    typer.echo(
+        f"Added {collection_id} to your Stack. This downloads nothing: `agnes query` runs its tables "
+        "on the server unless a data package you pulled holds them."
+    )
 
 
 @stack_collections_app.command("remove")

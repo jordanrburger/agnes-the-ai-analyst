@@ -2049,7 +2049,12 @@ is held for a check, a note says so with **Contact the author**, and it stays
 on screen while presenting. **Present** shows the same page full screen: the
 arrow keys move between slides and Escape leaves; an artifact the author set
 to open as a presentation starts presenting by itself, and a link ending in
-`#present=3` starts on slide 3. Pages can be presented too. When live cursors
+`#present=3` starts on slide 3. Pages can be presented too. **Opens in** in the
+artifact's settings picks how members open it: **Agnes** (the default) in the
+normal viewer, or **Full page**, the standalone viewer that gives the artifact
+the whole window. Use Full page for HTML app prototypes
+and mockups; a change applies the next time someone opens it. `agnes artifact settings <id> --open-as viewer|full-page` and the
+`artifact_settings` tool's `open_as` (`viewer` or `full_page`) set it. When live cursors
 are on, the bar shows who is reading now, and the first time you are asked
 whether to show your cursor and name to others; you can change it from the
 same menu at any time. A link inside the document to another page or version
@@ -2063,6 +2068,15 @@ About items from readers. A comment's author and an Editor can delete it, and
 **Copy link** on a comment copies a link straight to that thread. When a space
 turns its navigation off, readers do not see the space trail or the space's
 contents.
+**Open in new tab** (the expand button in the bar, also in the **⋯** menu) opens
+the page or version you are reading full screen in a new tab, with only the
+artifact's own bar above it. In a space, **Open map** under **Contents** shows the map of
+the space over the page; click a document on it to open it.
+Drag the edge of **Contents** or of
+the side panel to make it wider or narrower (or focus the edge and use the arrow
+keys); the width is remembered, and a double click puts it back. While {{ brand }}
+is restarting, the open document stays as it is, with anything you typed into it;
+a note says {{ brand }} is restarting or cannot be reached and goes away when it is back.
 
 On the
 Artifacts page, Space (or the expand button on a row) opens a **Quick look**
