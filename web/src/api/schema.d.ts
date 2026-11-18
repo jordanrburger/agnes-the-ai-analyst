@@ -16527,6 +16527,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/memory/open-questions/{question_id}/draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["draft_memory_open_question_answer_api_memory_open_questions__question_id__draft_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/memory/open-questions/{question_id}/resolution": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["resolve_memory_open_question_api_memory_open_questions__question_id__resolution_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/memory/open-questions/{question_id}/split": {
         parameters: {
             query?: never;
@@ -39759,7 +39791,9 @@ export interface components {
             curator_tools?: boolean | null;
             data_requests?: boolean | null;
             five_tabs?: boolean | null;
+            metric_notes?: boolean | null;
             metric_owner: boolean;
+            question_decide?: boolean | null;
             questions?: boolean | null;
             review_status?: boolean | null;
             skill_proposals?: boolean | null;
@@ -40957,6 +40991,17 @@ export interface components {
         OpenQuestionAnswerIn: {
             answer: string;
         };
+        OpenQuestionAskerOut: {
+            first_asked_at: string;
+            last_asked_at: string;
+            name: string;
+            times: number;
+            user_id: string;
+        };
+        OpenQuestionAskersOut: {
+            named: components["schemas"]["OpenQuestionAskerOut"][];
+            others: number;
+        };
         OpenQuestionConversationOut: {
             conversation_end: string | null;
             prompt_version: number;
@@ -40966,6 +41011,7 @@ export interface components {
             topic_name: string | null;
         };
         OpenQuestionDetailOut: {
+            askers?: components["schemas"]["OpenQuestionAskersOut"] | null;
             conversations: components["schemas"]["OpenQuestionConversationOut"][];
             paraphrase_group: components["schemas"]["OpenQuestionGroupOut"];
             question: components["schemas"]["OpenQuestionOut"];
@@ -40984,6 +41030,12 @@ export interface components {
             domain_id: string;
             name: string;
             owners: components["schemas"]["OpenQuestionOwnerOut"][];
+        };
+        OpenQuestionDraftOut: {
+            answer: string | null;
+            destination: ("memory" | "decision" | "metric") | null;
+            failure?: ("no_model" | "model_failed" | "nothing_drafted") | null;
+            reason: string | null;
         };
         OpenQuestionGapOut: {
             gap_id: string;
@@ -41037,6 +41089,19 @@ export interface components {
         OpenQuestionOwnerOut: {
             name: string;
             user_id: string;
+        };
+        OpenQuestionResolutionIn: {
+            metric_address?: string | null;
+            target: "memory" | "decision" | "metric";
+            text: string;
+            title?: string | null;
+        };
+        OpenQuestionResolutionOut: {
+            decision_id: string | null;
+            notified: number;
+            proposal_id: string | null;
+            question: components["schemas"]["OpenQuestionOut"];
+            target: "memory" | "decision" | "metric";
         };
         OpenQuestionSampleOut: {
             conversation_end: string | null;
@@ -105811,6 +105876,96 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OpenQuestionOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    draft_memory_open_question_answer_api_memory_open_questions__question_id__draft_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                question_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenQuestionDraftOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resolve_memory_open_question_api_memory_open_questions__question_id__resolution_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                question_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpenQuestionResolutionIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenQuestionResolutionOut"];
                 };
             };
             401: {

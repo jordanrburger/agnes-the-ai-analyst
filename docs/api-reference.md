@@ -11369,6 +11369,8 @@ answered meanwhile.
 - /api/memory/open-questions/{question_id}
 - /api/memory/open-questions/{question_id}/answer
 - /api/memory/open-questions/{question_id}/dismissal
+- /api/memory/open-questions/{question_id}/draft
+- /api/memory/open-questions/{question_id}/resolution
 - /api/memory/reach
 - /api/memory/open-questions/{question_id}/domain
 - /api/memory/open-questions/{question_id}/split
@@ -11504,6 +11506,44 @@ whole group as `decided` too. Answer and dismissal return the group
 (`OpenQuestionOut`); all three answer `404 question_not_found` for an unknown
 id, and an answer is refused with `422 empty_answer` when blank and `409
 question_decided` when the group is already closed (reopen it first).
+While deciding in place is on (`memory_question_decide`, off by default; every
+route below answers `404 not_found` while it is off), the single question
+also carries `askers`: `{named, others}`, where `named` lists each person the
+viewer may see as `{user_id, name, times, first_asked_at, last_asked_at}`,
+most times first, and `others` counts the people not named because a signal
+of theirs is personal or meant for a team the viewer is not in.
+`POST /api/memory/open-questions/{question_id}/draft` makes one model call on
+the group's wordings, Conversation Topics, domain and counts (no conversation
+text) and returns `{answer, destination, reason, failure}`: `destination` is
+`decision`, `metric` or `memory` with a one-sentence `reason`, and on no model
+or a failed call `answer` is null and `failure` is `no_model`, `model_failed`
+or `nothing_drafted`. The call is priced in `llm_calls` for the caller under
+purpose `open_question_draft`; 20 drafts per person an hour, then `429
+rate_limited`. Nothing is stored; `409 question_decided` for a closed
+group. Audited as `memory.open_question_draft`.
+`POST /api/memory/open-questions/{question_id}/resolution`
+(`{"target", "text", "title"?, "metric_address"?}`, `text` 1-2000 characters)
+decides the group in one step and returns `{question, target, decision_id,
+proposal_id, notified}`. `memory` takes the answer path above. `decision`
+records an active company decision in the caller's name in the group's domain
+(`title` defaults to the question, source ref `open_question`) and closes the
+group as `decided` in the same transaction; `403 decision_rights_required`
+without decision rights on that domain, `409 decisions_unavailable` while the
+company decision log is off. `metric` proposes `text` as a note
+appended to the existing metric at `metric_address` for semantic review
+(`409 feature_disabled` while annotations are off) and closes the group as
+`answered`. For `decision` and `metric`, every asker except the caller who can
+see the result (inside the group's domain, and able to see the decision) gets
+an `open_question_resolved` notification titled with their own wording now;
+`notified` counts them. For `memory` `notified` is 0: the askers are told when
+the proposal is applied, by a reviewer or by policy, and never if it is
+rejected; only for a proposal that carries the group's current answer, and
+never to askers the item's memory domains or its SharePoint sources do not
+reach. A decision request that closes a group tells its askers the same way, whether
+the decision is recorded or linked on the request or confirmed later, leaving
+out the requester and voters, who already hear from the request. `409
+question_decided` for a closed group or one being decided at that moment.
+Audited as `memory.open_question_resolved`.
 `POST /api/memory/open-questions/merge` (`{"question_ids"}`, 2-200 ids) puts
 the groups of those questions into one stored group and returns it (`422
 nothing_to_merge` when the ids name fewer than two groups); a closed group

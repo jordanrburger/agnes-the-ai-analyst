@@ -147,9 +147,14 @@ class CompanyDecisionsPgRepository:
         with self._engine.connect() as conn:
             return [dict(r) for r in conn.execute(stmt).mappings()]
 
-    def insert(self, row: dict[str, Any]) -> dict[str, Any]:
+    def insert(
+        self, row: dict[str, Any], *, then: Callable[[Connection, dict[str, Any]], None] | None = None
+    ) -> dict[str, Any]:
         with self._engine.begin() as conn:
-            return self._insert(conn, row)
+            created = self._insert(conn, row)
+            if then is not None:
+                then(conn, created)
+            return created
 
     def insert_pending_successor(self, row: dict[str, Any]) -> dict[str, Any]:
         with self._engine.begin() as conn:

@@ -1559,6 +1559,67 @@ dismiss <id> [--note …] | reopen <id>`. Audit actions:
 `memory.open_question_reopened`; the list and the single question are
 audited as `memory.signals_browse`.
 
+#### Decided in place (`memory_question_decide`)
+
+Behind the rollout switch `memory_question_decide` (off by default, needs
+`corporate_memory_v2`; Postgres-only), an admin decides an open question from
+its panel and the people who asked are told. Code:
+`src/corporate_memory/question_decide.py`.
+
+- **Who asked.** `askers(question, viewer_id)` names an asker only when every
+  signal of theirs in the group reaches the viewer under
+  `question_asks.signal_reach` (a `personal` signal never does; a `team` one
+  only a member of the asker's groups, or the listed knowledge group); the rest
+  are counted in `others`. Each named asker carries times asked and first and
+  last asked, from `OpenQuestion.asks`.
+- **Draft.** `draft_answer` makes one `extract_json` call through
+  `build_memory_extractor` (`llm_context` workload `corporate_memory`, purpose
+  `open_question_draft`) on the group's wordings, topic names, domain and
+  counts, never conversation text, with `user_id` set to the caller so the
+  `llm_calls` ledger prices it per person under purpose `open_question_draft`.
+  The route allows 20 drafts per person an hour through the shared limiter
+  (`429 rate_limited`). It returns the answer, a destination (`decision`,
+  `metric`, `memory`) and a reason; the admin picks.
+- **Resolution.** `resolve` takes `memory` (the existing answer path),
+  `decision` (only while the company decision log is on,
+  `409 decisions_unavailable` otherwise; `prepare_record` in the caller's name, in the group's domain,
+  source ref `open_question`; `company_decisions_repo().insert(row, then=…)`
+  closes the group as `decided` with the decision id in the same transaction,
+  under the question's advisory lock) or `metric` (`annotation_review.submit_finding`
+  `append_caveat` on `<address>/ai_context`, and the group closes as
+  `answered` with the proposal id in its note).
+- **When askers hear.** A decision or a metric note announces at once. A
+  memory answer announces only when its proposal is applied:
+  `review.decide` calls `announce_applied_answer` after an approval (by a
+  reviewer or by policy), which finds evidence with source `open_question`,
+  takes the answered group by its id and tells its askers, leaving out the
+  approver and the person who wrote the answer. It announces only when the
+  evidence carries the group's current answer (its statement matches the
+  current answer signal's, `memory_signals_pg.statement_of`), which holds for
+  a policy approval inside the improvement run and for a proposal the answer
+  was merged into, while an older answer's proposal never speaks for a newer
+  answer; the notice key carries the proposal id.
+  Only an item scoped `all` is announced, and only to askers its domains reach
+  and its SharePoint sources allow (`delivery.sharepoint_readable`). A rejection announces
+  nothing. One person gets one notice per question: the requester and voters
+  of a decision request get `decision_request_resolved` and never
+  `open_question_resolved` for the same decision.
+- **Announcement.** `announce` publishes `open_question_resolved` to each
+  asker except the person who decided, titled with the wording that asker last used, when
+  the group's domain is in their memory audience and, for a decision, when
+  `can_see_row` lets them open it. `request_links.announce_to_askers` runs
+  after `request_notify.resolved` wherever a decision request with a question
+  key is decided (a decision recorded or linked in `decide_request`, or one
+  confirmed later through `announce_answered`), leaving out the requester and
+  voters that `request_notify.resolved` already told.
+
+Routes (admin only, person credential and transcript access, like the rest of
+open questions; `404 not_found` while off): `POST /api/memory/open-questions/{id}/draft`,
+`POST /api/memory/open-questions/{id}/resolution`;
+`GET /api/memory/open-questions/{id}` adds `askers`. CLI: `agnes admin memory
+questions draft|decide`. Audit actions: `memory.open_question_draft`,
+`memory.open_question_resolved`.
+
 #### Offered in chat (`memory_question_offers`)
 
 Behind the rollout switch `memory_question_offers` (off by default, needs

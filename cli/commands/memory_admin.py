@@ -662,6 +662,16 @@ def questions_show(question_id: str, as_json: bool = typer.Option(False, "--json
         typer.echo(
             f"  domain: {_plain_excerpt(question['domain']['name'])}  owners: {_plain_excerpt(owners) or 'admins'}"
         )
+    typer.echo(f"  first asked: {question['first_seen_at'] or '-'}  last asked: {question['last_seen_at'] or '-'}")
+    askers = body.get("askers")
+    if askers:
+        for person in askers["named"]:
+            typer.echo(
+                f"  asked by {_plain_excerpt(person['name'])}  times={person['times']}  "
+                f"first={person['first_asked_at']}  last={person['last_asked_at']}"
+            )
+        if askers["others"]:
+            typer.echo(f"  and {askers['others']} more you cannot see")
     for row in body["conversations"]:
         typer.echo(
             f"  {_plain_excerpt(row['source'])}/{_plain_excerpt(row['thread_id'])}  v{row['prompt_version']}  "
@@ -682,6 +692,59 @@ def questions_answer(question_id: str, answer: str = typer.Option(..., "--answer
     if resp.status_code != 200:
         _fail(resp, "answer open knowledge question")
     _echo_question(resp.json())
+
+
+@questions_app.command("draft")
+def questions_draft(question_id: str, as_json: bool = typer.Option(False, "--json")):
+    """Ask Agnes to draft an answer to an open knowledge question.
+
+    Draft an answer with a suggested destination (memory, decision or metric) and why; nothing is stored. Makes
+    one model call. Needs deciding in place (memory_question_decide) on.
+    """
+    resp = api_post(f"/api/memory/open-questions/{question_id}/draft", json={})
+    if resp.status_code != 200:
+        _fail_not_found(resp, "draft an answer", open_question_not_found_hint())
+    body = resp.json()
+    if as_json:
+        _echo_json(body)
+        return
+    if body["answer"] is None:
+        typer.echo(f"no draft: {body['failure']}")
+        return
+    typer.echo(_plain_excerpt(body["answer"]))
+    typer.echo(f"suggested destination: {body['destination'] or 'none'}  {_plain_excerpt(body['reason'] or '')}")
+
+
+@questions_app.command("decide")
+def questions_decide(
+    question_id: str,
+    target: str = typer.Option(..., "--target", help="memory, decision or metric"),
+    text: str = typer.Option(..., "--text", help="The approved answer"),
+    title: Optional[str] = typer.Option(None, "--title", help="Decision title; defaults to the question"),
+    metric: Optional[str] = typer.Option(None, "--metric", help="Metric address, for --target metric"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Decide an open knowledge question in one step and tell the people who asked.
+
+    Send the approved answer to company memory (through review), record it as a company decision in your name
+    that closes the question, or propose it as a note on an existing metric. Needs deciding in place
+    (memory_question_decide) on.
+    """
+    payload: dict = {"target": target, "text": text}
+    if title:
+        payload["title"] = title
+    if metric:
+        payload["metric_address"] = metric
+    resp = api_post(f"/api/memory/open-questions/{question_id}/resolution", json=payload)
+    if resp.status_code != 200:
+        _fail_not_found(resp, "decide open knowledge question", open_question_not_found_hint())
+    body = resp.json()
+    if as_json:
+        _echo_json(body)
+        return
+    _echo_question(body["question"])
+    made = body["decision_id"] or body["proposal_id"]
+    typer.echo(f"  {body['target']}{f' {made}' if made else ''}  people told: {body['notified']}")
 
 
 @questions_app.command("dismiss")

@@ -100,6 +100,14 @@ export function curatorRoutingOn(bootstrap: Bootstrap): boolean {
   return bootstrap.memory_review?.curator_routing === true
 }
 
+export function questionDecideOn(bootstrap: Bootstrap): boolean {
+  return bootstrap.memory_review?.question_decide === true
+}
+
+export function metricNotesOn(bootstrap: Bootstrap): boolean {
+  return bootstrap.memory_review?.metric_notes === true
+}
+
 export function dataRequestsOn(bootstrap: Bootstrap): boolean {
   return bootstrap.memory_review?.data_requests === true
 }

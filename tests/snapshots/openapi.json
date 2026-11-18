@@ -91561,9 +91561,31 @@
             ],
             "title": "Five Tabs"
           },
+          "metric_notes": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metric Notes"
+          },
           "metric_owner": {
             "title": "Metric Owner",
             "type": "boolean"
+          },
+          "question_decide": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question Decide"
           },
           "questions": {
             "anyOf": [
@@ -99593,6 +99615,61 @@
         "title": "OpenQuestionAnswerIn",
         "type": "object"
       },
+      "OpenQuestionAskerOut": {
+        "properties": {
+          "first_asked_at": {
+            "title": "First Asked At",
+            "type": "string"
+          },
+          "last_asked_at": {
+            "title": "Last Asked At",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "times": {
+            "title": "Times",
+            "type": "integer"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "name",
+          "times",
+          "first_asked_at",
+          "last_asked_at"
+        ],
+        "title": "OpenQuestionAskerOut",
+        "type": "object"
+      },
+      "OpenQuestionAskersOut": {
+        "properties": {
+          "named": {
+            "items": {
+              "$ref": "#/components/schemas/OpenQuestionAskerOut"
+            },
+            "title": "Named",
+            "type": "array"
+          },
+          "others": {
+            "description": "People who asked but are not named, because a signal of theirs is personal or meant for a team the viewer is not in.",
+            "title": "Others",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "named",
+          "others"
+        ],
+        "title": "OpenQuestionAskersOut",
+        "type": "object"
+      },
       "OpenQuestionConversationOut": {
         "properties": {
           "conversation_end": {
@@ -99654,6 +99731,17 @@
       },
       "OpenQuestionDetailOut": {
         "properties": {
+          "askers": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OpenQuestionAskersOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who asked, while deciding in place (`memory_question_decide`) is on: each person the viewer may see with how many times and when they first and last asked, most times first."
+          },
           "conversations": {
             "items": {
               "$ref": "#/components/schemas/OpenQuestionConversationOut"
@@ -99767,6 +99855,71 @@
           "owners"
         ],
         "title": "OpenQuestionDomainOut",
+        "type": "object"
+      },
+      "OpenQuestionDraftOut": {
+        "properties": {
+          "answer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answer"
+          },
+          "destination": {
+            "anyOf": [
+              {
+                "enum": [
+                  "memory",
+                  "decision",
+                  "metric"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Destination"
+          },
+          "failure": {
+            "anyOf": [
+              {
+                "enum": [
+                  "no_model",
+                  "model_failed",
+                  "nothing_drafted"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "answer",
+          "destination",
+          "reason"
+        ],
+        "title": "OpenQuestionDraftOut",
         "type": "object"
       },
       "OpenQuestionGapOut": {
@@ -100128,6 +100281,107 @@
           "name"
         ],
         "title": "OpenQuestionOwnerOut",
+        "type": "object"
+      },
+      "OpenQuestionResolutionIn": {
+        "additionalProperties": false,
+        "properties": {
+          "metric_address": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metric Address"
+          },
+          "target": {
+            "enum": [
+              "memory",
+              "decision",
+              "metric"
+            ],
+            "title": "Target",
+            "type": "string"
+          },
+          "text": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "target",
+          "text"
+        ],
+        "title": "OpenQuestionResolutionIn",
+        "type": "object"
+      },
+      "OpenQuestionResolutionOut": {
+        "properties": {
+          "decision_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Id"
+          },
+          "notified": {
+            "title": "Notified",
+            "type": "integer"
+          },
+          "proposal_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposal Id"
+          },
+          "question": {
+            "$ref": "#/components/schemas/OpenQuestionOut"
+          },
+          "target": {
+            "enum": [
+              "memory",
+              "decision",
+              "metric"
+            ],
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "question",
+          "target",
+          "decision_id",
+          "proposal_id",
+          "notified"
+        ],
+        "title": "OpenQuestionResolutionOut",
         "type": "object"
       },
       "OpenQuestionSampleOut": {
@@ -252270,6 +252524,146 @@
           }
         },
         "summary": "Set Memory Open Question Domain",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/open-questions/{question_id}/draft": {
+      "post": {
+        "description": "Ask Agnes to draft an answer to an open knowledge question, with the destination it suggests. Admin only.\n\nOne model call reads only the group's wordings, its Conversation Topics, its domain and how many people asked;\nno conversation text is sent; its cost is recorded under purpose `open_question_draft` for the caller, who\nmay draft 20 times an hour (`429 rate_limited`). `destination` is `decision` for a business call or rule, `metric` for how a\nnumber is defined and `memory` for a fact, with a one-sentence `reason`; the admin still picks. Nothing is\nstored. On no configured model or a failed call `answer` is null and `failure` says why. `409 question_decided`\nfor a closed question. `404 not_found` while deciding in place (`memory_question_decide`) is off.",
+        "operationId": "draft_memory_open_question_answer_api_memory_open_questions__question_id__draft_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "title": "Question Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenQuestionDraftOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Draft Memory Open Question Answer",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/open-questions/{question_id}/resolution": {
+      "post": {
+        "description": "Decide an open knowledge question in one step and tell the people who asked. Admin only.\n\n`target` says where the approved `text` goes. `memory`: the answer path, a memory signal that reaches review as\na proposal with its checks. `decision`: a company decision in the caller's name in the question's domain\n(`title` defaults to the question), which closes the question as decided; it needs decision rights on that\ndomain (`403 decision_rights_required`). `metric`: a note appended to the existing metric at `metric_address`,\nproposed for semantic review (`409 feature_disabled` while annotations are off), and the question closes as\nanswered. For `decision` and `metric`, every person who asked, except the caller, is notified now with their own\nwording when they can see the result; `notified` counts them. For `memory` nobody is notified yet: the askers are\ntold when the proposal is applied, by a reviewer or by policy, and never if it is rejected. `409 question_decided` for a closed question or one being decided at the same\nmoment. `404 not_found` while deciding in place (`memory_question_decide`) is off.",
+        "operationId": "resolve_memory_open_question_api_memory_open_questions__question_id__resolution_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "title": "Question Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpenQuestionResolutionIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenQuestionResolutionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resolve Memory Open Question",
         "tags": [
           "memory"
         ]
