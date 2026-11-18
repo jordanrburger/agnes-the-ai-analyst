@@ -1286,6 +1286,10 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "admin_directory_alias_add",
     "admin_directory_alias_remove",
     "admin_directory_departed",
+    "admin_directory_main_source",
+    "admin_directory_main_source_preview",
+    "admin_directory_only_in_provider",
+    "admin_directory_provider_notices",
     "admin_directory_source_rank",
     "admin_directory_source_update",
     "admin_directory_import_plan",
@@ -2346,6 +2350,10 @@ PEOPLE_TOOL_NAMES = frozenset(
         "admin_directory_alias_add",
         "admin_directory_alias_remove",
         "admin_directory_departed",
+        "admin_directory_main_source",
+        "admin_directory_main_source_preview",
+        "admin_directory_only_in_provider",
+        "admin_directory_provider_notices",
     }
 )
 DIRECTORY_TOOL_NAMES = frozenset(
@@ -9655,6 +9663,9 @@ def register_foundation_tools(
         title: str | None = None,
         name: str | None = None,
         hidden: bool | None = None,
+        included: bool | None = None,
+        ignored: bool | None = None,
+        left: bool | None = None,
         reason: str | None = None,
     ) -> dict:
         """Set fields of one person in the directory as admin edits (admin only). An admin edit wins over every source and every sync, survives each import and stays until released with ``admin_directory_person_release``. This is a write to the directory, gated and audited like ``PATCH /api/admin/directory/people/{person}``, so set it only when the admin you work for says so.
@@ -9667,9 +9678,12 @@ def register_foundation_tools(
             title: The job title; an empty string says there is none.
             name: The person's name; an empty string says there is none.
             hidden: ``true`` removes the person from the directory, ``false`` releases that edit.
+            included: ``true`` adds a person only an identity provider lists to the directory, ``false`` releases that.
+            ignored: ``true`` hides a person only an identity provider lists until the provider says something different, ``false`` releases that.
+            left: ``true`` marks a person an admin keeps in the directory as having left, ``false`` takes the mark back.
             reason: Why, up to 500 characters; stored with each edit.
 
-        Only the arguments you pass are set. Answers the person's ``record`` as the directory shows it now plus their ``edits``. Mirrors ``PATCH /api/admin/directory/people/{person}`` and ``agnes admin directory person set``. 404 ``directory_person_not_found``; 422 ``directory_manager_invalid``, ``directory_rows_inconsistent``, ``directory_person_nothing_to_set``.
+        Only the arguments you pass are set. Answers the person's ``record`` as the directory shows it now plus their ``edits``. Mirrors ``PATCH /api/admin/directory/people/{person}`` and ``agnes admin directory person set``. 404 ``directory_person_not_found``; 409 ``directory_person_held_by_main_source``, ``directory_person_not_admin_held``, ``directory_person_not_only_in_provider``; 422 ``directory_manager_invalid``, ``directory_rows_inconsistent``, ``directory_person_nothing_to_set``.
         """
         body: dict[str, Any] = {}
         for key, value in (("unit", unit), ("manager_email", manager_email), ("title", title), ("name", name)):
@@ -9677,8 +9691,9 @@ def register_foundation_tools(
                 body[key] = value.strip() or None
         if unit_path is not None:
             body["unit_path"] = [part.strip() for part in unit_path if part.strip()] or None
-        if hidden is not None:
-            body["hidden"] = hidden
+        for key, flag in (("hidden", hidden), ("included", included), ("ignored", ignored), ("left", left)):
+            if flag is not None:
+                body[key] = flag
         if reason is not None:
             body["reason"] = reason.strip() or None
         async with _self_call_client() as c:
@@ -9697,7 +9712,7 @@ def register_foundation_tools(
 
         Args:
             email: The person's email, or their directory person id.
-            field: ``unit``, ``manager``, ``title``, ``name`` or ``hidden``.
+            field: ``unit``, ``manager``, ``title``, ``name``, ``hidden``, ``included`` or ``ignored``.
 
         Answers the person's ``record`` as the directory shows it now plus the ``edits`` that remain. Mirrors ``DELETE /api/admin/directory/people/{person}/edits/{field}`` and ``agnes admin directory person release``. 404 ``directory_person_not_found`` and ``directory_edit_not_found``.
         """
@@ -9868,6 +9883,73 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
+    @tool(read_only=True)
+    async def admin_directory_main_source() -> dict:
+        """The directory's main source and the sources that can become it (admin only). The main source decides who is listed: a person it does not list leaves the directory unless an admin keeps them, and its primary email wins. ``source`` is ``null`` while the directory has none; ``eligible`` lists the sources that can be it with the ``people`` each holds now. Mirrors ``GET /api/admin/directory/main-source`` and ``agnes admin directory main-source show``."""
+        async with _self_call_client() as c:
+            r = await c.get(f"{base_url}/api/admin/directory/main-source", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def admin_directory_main_source_preview(source: str = "") -> dict:
+        """What making a source the main source would change, written nowhere (admin only): who leaves the directory (``leaving``, and ``edited_leaving`` for people with admin edits that stay), who joins it again (``returning``), whose status changes between active and departed (``departures``) and whose primary email changes (``primary_emails``), each with a ``count`` and a ``sample`` of at most 20, plus the ``plan_id``.
+
+        Args:
+            source: The source to preview as the main source; an empty string previews having no main source.
+
+        Mirrors ``POST /api/admin/directory/main-source/preview`` and ``agnes admin directory main-source preview``. 404 ``directory_source_not_found``; 422 ``main_source_not_eligible``. Setting the main source is not a tool: it changes who is in the directory, so the admin confirms it in Directory → Sources or with ``agnes admin directory main-source set``.
+        """
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/admin/directory/main-source/preview",
+                headers=headers_fn(),
+                json={"source": source.strip() or None},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def admin_directory_only_in_provider(limit: int = 100, cursor: str = "") -> dict:
+        """The people an identity provider lists whom the main source does not (admin only), by email; empty while the directory has no main source. Each item has the person, what each provider says in ``providers``, whether an admin edit is stored (``edited``) and the account. Decide with ``admin_directory_person_set``: ``included`` adds the person to the directory, ``ignored`` hides them until the provider says something different.
+
+        Args:
+            limit: Items per page, 1 to 200.
+            cursor: ``next_cursor`` of the previous page.
+
+        Mirrors ``GET /api/admin/directory/only-in-provider`` and ``agnes admin directory only-in-provider``.
+        """
+        params: dict[str, str | int] = {"limit": limit}
+        if cursor.strip():
+            params["cursor"] = cursor.strip()
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/admin/directory/only-in-provider", headers=headers_fn(), params=params, timeout=30
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def admin_directory_provider_notices(limit: int = 100, cursor: str = "") -> dict:
+        """The people an identity provider reports as having left whom a source still keeps in the directory (admin only), by email. ``held_by`` names the source that keeps the person; ``admin_held`` is true when an admin does, and only then can ``admin_directory_person_set`` with ``left`` mark them as having left.
+
+        Args:
+            limit: Items per page, 1 to 200.
+            cursor: ``next_cursor`` of the previous page.
+
+        Mirrors ``GET /api/admin/directory/provider-notices`` and ``agnes admin directory provider-notices``.
+        """
+        params: dict[str, str | int] = {"limit": limit}
+        if cursor.strip():
+            params["cursor"] = cursor.strip()
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/admin/directory/provider-notices", headers=headers_fn(), params=params, timeout=30
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
     @tool(read_only=False)
     async def admin_directory_source_rank(source: str, rank: int) -> dict:
         """Move an imported directory source to a position in the source order (admin only): per field the source in front wins before the ones behind it, after an admin edit. This changes what the directory shows for people several sources name, gated and audited like ``PATCH /api/admin/directory/sources/{source}``, so do it only when the admin you work for says so.
@@ -9894,16 +9976,18 @@ def register_foundation_tools(
         columns: dict[str, str | None] | None = None,
         stale_after_hours: int | None = None,
         mass_removal_threshold: int | None = None,
+        held_empty: list[str] | None = None,
     ) -> dict:
-        """Change the settings of an imported directory source (admin only): the saved map from file headers to fields, the hours after which it shows as stale and the percent of its people an import may remove before the ``mass_removal`` guard refuses it. Only the settings you send change; send ``0`` for ``stale_after_hours`` or ``mass_removal_threshold`` to clear it, and an empty ``columns`` object to clear the map. Gated and audited like ``PATCH /api/admin/directory/sources/{source}``, so do it only when the admin you work for says so.
+        """Change the settings of a directory source (admin only): the fields it holds when it sends them empty, the saved map from file headers to fields, the hours after which it shows as stale and the percent of its people an import may remove before the ``mass_removal`` guard refuses it. Only the settings you send change; send ``0`` for ``stale_after_hours`` or ``mass_removal_threshold`` to clear it, and an empty ``columns`` object to clear the map. Gated and audited like ``PATCH /api/admin/directory/sources/{source}``, so do it only when the admin you work for says so.
 
         Args:
             source: The imported source's name, as ``admin_directory_sources`` lists it.
             columns: Map from a file header (any case) to ``email``, ``unit``, ``unit_path``, ``manager_email``, ``title`` or ``name``, or to ``null`` to leave that column out of every import.
             stale_after_hours: 1 to 2160, or ``0`` to clear.
             mass_removal_threshold: 1 to 100 percent, or ``0`` to clear (20 percent applies).
+            held_empty: Fields the source holds even when it sends them empty, from ``unit``, ``manager_email``, ``title`` and ``name`` (any source, also ``sync:okta``); an empty list clears it. ``columns``, ``stale_after_hours`` and ``mass_removal_threshold`` apply to imported sources only.
 
-        Answers every source in its order. Mirrors ``PATCH /api/admin/directory/sources/{source}``. 404 ``directory_source_not_found``; 422 ``import_columns_invalid``, ``directory_source_nothing_to_set``.
+        Answers every source in its order. Mirrors ``PATCH /api/admin/directory/sources/{source}`` and ``agnes admin directory source update``. 404 ``directory_source_not_found``; 422 ``import_columns_invalid``, ``directory_source_nothing_to_set``.
         """
         body: dict[str, Any] = {}
         if columns is not None:
@@ -9912,6 +9996,8 @@ def register_foundation_tools(
             body["stale_after_hours"] = stale_after_hours or None
         if mass_removal_threshold is not None:
             body["mass_removal_threshold"] = mass_removal_threshold or None
+        if held_empty is not None:
+            body["held_empty"] = held_empty
         async with _self_call_client() as c:
             r = await c.patch(
                 f"{base_url}/api/admin/directory/sources/{_path_segment(source)}",

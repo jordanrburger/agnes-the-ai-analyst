@@ -5443,7 +5443,7 @@ sources with their `people`. `POST /main-source/preview` (body `source`, `null` 
 `plan_id` and the groups `leaving`, `edited_leaving`, `returning`, `departures` and `primary_emails`, each with a `count` and
 a `sample` of at most 20. `PUT /main-source` (body `source` and the preview's `plan_id`) applies exactly that preview and
 answers the counts, `edited_leaving` included; `409 main_source_plan_stale` when the directory changed since the preview,
-`404 directory_source_not_found`, `422 main_source_not_eligible`. The `PUT` is not offered over MCP. Audited as
+`404 directory_source_not_found`, `422 main_source_not_eligible`. The `PUT` is not offered over MCP; it is `agnes admin directory main-source set`, which previews first and asks. Audited as
 `directory.main_source_read`, `directory.main_source_preview` and `directory.main_source_set`.
 
 `PATCH /sources/{source}` takes `rank` for every kind of source in the one source order, including `sync:entra`,
@@ -5459,7 +5459,7 @@ They are decided with `PATCH /people/{person}`: `included` adds a person to the 
 ignores one until the provider changes what it says (`409 directory_person_not_only_in_provider`), and `left` marks a
 person an admin keeps as having left (`409 directory_person_not_admin_held`, `409 directory_person_held_by_main_source`).
 The answer carries `included` and `ignored`. Audited as `directory.review_include`, `directory.review_ignore` and
-`directory.review_left`. `GET /departed` rows carry `sources` (`source`, `state` of `removed`, `terminated` or `left`).
+`directory.review_left`. CLI: `agnes admin directory only-in-provider|provider-notices` and `person include|ignore|left`; MCP: `admin_directory_only_in_provider`, `admin_directory_provider_notices`, `admin_directory_person_set`. `GET /departed` rows carry `sources` (`source`, `state` of `removed`, `terminated` or `left`).
 
 - /api/admin/directory/main-source
 - /api/admin/directory/main-source/preview

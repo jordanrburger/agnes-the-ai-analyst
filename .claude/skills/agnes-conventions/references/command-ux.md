@@ -57,6 +57,7 @@ work — that is worse than not having the flag.
 | `agnes directory person\|unit\|units\|search\|capabilities` | the directory is imported by an admin and its people, units, Responsibilities and Capabilities are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes directory reporting-lines` | the reporting lines are built on the server from the imported directory, the accounts and the agents the caller may see, never pulled locally; text output ends with `source: server`. |
 | `agnes admin directory differences` | admin edits and the imported directory sources are server app-state, never pulled locally; text output ends with `source: server`. |
+| `agnes admin directory main-source show\|preview`, `only-in-provider`, `provider-notices` | the main source, its preview and the Review lists are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes app labels` | the caller's private labels on apps are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes artifact list` | artifacts, their readership and the caller's tags are server app-state, never pulled locally; output ends with `source: server`. |
 | `agnes artifact knowledge` | the bundle is assembled on the server from an artifact's versions, decisions, comments and links, all server app-state never pulled locally; text output ends with `source: server`. |
@@ -201,6 +202,10 @@ next correct step, not just echo the server error:
 - The stdio server (`cli/mcp/server.py`) is intentionally separate (offline
   filesystem access). When a tool exists on both sides, cross-link the
   docstrings and keep parameter names/defaults identical.
+- A write that changes who is in a shared directory may stay CLI and web
+  only when the preview tool says so in its docstring: `agnes admin directory
+  main-source set` and `agnes admin directory source add` are not MCP tools,
+  and the read and preview tools point the admin to them.
 - Tool docstrings are the agent-facing UX: state the default scope, the
   routing behavior, and the sibling tool to use when scope is wrong.
 
