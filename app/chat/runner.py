@@ -526,6 +526,8 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "directory_search",
         "directory_units",
         "directory_reporting_lines",
+        "directory_groups",
+        "directory_group",
         "directory_route",
         "directory_resolve",
         "directory_changes",

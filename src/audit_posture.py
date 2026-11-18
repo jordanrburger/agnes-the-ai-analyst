@@ -3692,6 +3692,8 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "directory_search": "directory.people_read",
     "directory_units": "directory.units_read",
     "directory_reporting_lines": "directory.reporting_lines_read",
+    "directory_groups": "directory.groups_read",
+    "directory_group": "directory.group_read",
     "directory_route": "directory.route_read",
     "directory_resolve": "directory.resolve_read",
     "directory_changes": "directory.changes_read",

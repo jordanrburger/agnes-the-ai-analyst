@@ -1242,6 +1242,8 @@ TITLE_OVERRIDES: dict[str, str] = {
     "directory_search": "Search People And Agents In The Directory",
     "directory_units": "Read The Units Of The Directory",
     "directory_reporting_lines": "Read The Reporting Lines",
+    "directory_groups": "List The Groups In The Directory",
+    "directory_group": "Read A Group And Its People",
     "directory_route": "Find Directory Route",
     "directory_resolve": "Find Directory Role Holder",
     "directory_changes": "List Directory Changes",

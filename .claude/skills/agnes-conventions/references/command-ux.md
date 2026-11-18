@@ -54,7 +54,7 @@ work — that is worse than not having the flag.
 | `agnes chat sessions model <chat_id>` | the models an admin allows people to choose and a conversation's choice are server app-state, never pulled locally; the list ends with `source: server`. |
 | `agnes marketplace skill read` | a skill is read from the marketplace clones on the server under the caller's access, never from a local copy; the instructions go to stdout and `source: server` with the plugin goes to stderr. |
 | `agnes app alerts [show] <slug>` and `agnes app alerts log <slug>` | an app's alert settings, destinations and delivery log are server app-state, never pulled locally; text output ends with `source: server`. |
-| `agnes directory person\|unit\|units\|search\|capabilities` | the directory is imported by an admin and its people, units, Responsibilities and Capabilities are server app-state, never pulled locally; text output ends with `source: server`. |
+| `agnes directory person\|unit\|units\|search\|capabilities\|groups\|group` | the directory is imported by an admin and its people, units, Responsibilities and Capabilities are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes directory reporting-lines` | the reporting lines are built on the server from the imported directory, the accounts and the agents the caller may see, never pulled locally; text output ends with `source: server`. |
 | `agnes admin directory differences` | admin edits and the imported directory sources are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes app labels` | the caller's private labels on apps are server app-state, never pulled locally; text output ends with `source: server`. |

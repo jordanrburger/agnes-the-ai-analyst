@@ -1956,3 +1956,38 @@ class TestPeopleGroups:
         assert stray.status_code == 422
         assert stray.json()["detail"]["error"] == "reporting_lines_access_group_without_lens"
         assert self._lens(world, world.admin, world.ids.secret).status_code == 200
+
+
+def test_the_mcp_group_tools_read_as_the_person_and_leave_unlisted_groups_out(tmp_path, monkeypatch, pg_engine):
+    import asyncio
+    from urllib.parse import urlsplit
+
+    import httpx
+
+    pytest.importorskip("mcp", reason="mcp package not installed")
+    from app.api import mcp_http
+    from app.api.mcp import foundation_tools
+
+    world = _groups_world(tmp_path, monkeypatch, pg_engine)
+
+    class _Client:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def get(self, url, headers=None, params=None, timeout=None):
+            answer = world.client.get(urlsplit(url).path, params=params, headers=world.analyst)
+            return httpx.Response(answer.status_code, json=answer.json(), request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(foundation_tools, "_self_call_client", lambda: _Client())
+    reset = mcp_http._current_token.set("test-token")
+    try:
+        listed = asyncio.run(mcp_http.mcp.call_tool("directory_groups", {}))
+        text = str(listed)
+        assert "Finance" in text and "Secret" not in text
+        with pytest.raises(Exception, match="people_group_not_found"):
+            asyncio.run(mcp_http.mcp.call_tool("directory_group", {"group_id": world.ids.secret}))
+    finally:
+        mcp_http._current_token.reset(reset)
