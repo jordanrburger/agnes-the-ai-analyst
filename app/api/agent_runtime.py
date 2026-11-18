@@ -1779,6 +1779,25 @@ def _withhold_content(serialized: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+_CHAT_TEXT_RUN_FIELDS = ("attention_reason", "summary", "headline", "error_message", "end_detail")
+
+
+def _withhold_chat_text(serialized: dict[str, Any]) -> dict[str, Any]:
+    return {**serialized, **dict.fromkeys(_CHAT_TEXT_RUN_FIELDS), "content_withheld": True}
+
+
+async def _chats_shown(user: dict[str, Any], rows: list[dict[str, Any]]) -> set[str]:
+    from app.auth.session_sensitivity import chats_shown_in_full
+
+    return await asyncio.to_thread(
+        chats_shown_in_full, user, [str(r["session_id"]) for r in rows if r.get("session_id")]
+    )
+
+
+def _chat_text_shown(run: dict[str, Any], shown: set[str]) -> bool:
+    return not run.get("session_id") or str(run["session_id"]) in shown
+
+
 def _started_by(run: dict[str, Any], caller_id: str) -> str:
     by = run.get("triggered_by_user_id")
     if by and by == caller_id:
@@ -2058,9 +2077,14 @@ async def list_agent_runs(
 
         viewer = dataclasses.replace(viewer, existing_copilot_runs=await asyncio.to_thread(existing_copilot_runs, rows))
     owner_id = principal.agent.get("owner_user_id")
+    shown = await _chats_shown(principal.user, rows)
     return {
         "data": [
-            _serialize_run(r, links, viewer)
+            (
+                _serialize_run(r, links, viewer)
+                if _chat_text_shown(r, shown)
+                else _withhold_chat_text(_serialize_run(r, links, viewer))
+            )
             if _run_content_readable(
                 r,
                 principal,
@@ -2115,6 +2139,8 @@ async def get_agent_run(
         by_agent_pat=agent_id_from_request(request) is not None,
     ):
         return {**_withhold_content(_serialize_run(row, links, viewer)), "prompt": None, "outcome": None}
+    if not _chat_text_shown(row, await _chats_shown(principal.user, [row])):
+        return {**_withhold_chat_text(_serialize_run(row, links, viewer)), "prompt": None, "outcome": None}
     return {**_serialize_run(row, links, viewer), "prompt": row.get("prompt"), "outcome": row.get("outcome_json")}
 
 

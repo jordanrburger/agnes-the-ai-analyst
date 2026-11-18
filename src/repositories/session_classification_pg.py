@@ -344,6 +344,23 @@ class SessionClassificationPgRepository:
             ).all()
         return {row[0]: row[1] for row in rows}
 
+    def unratable_chats(self, chat_ids: Sequence[str]) -> set[str]:
+        ids = [chat_id for chat_id in dict.fromkeys(chat_ids) if chat_id]
+        if not ids:
+            return set()
+        since = self.enabled_since()
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT cs.id FROM chat_sessions cs WHERE cs.id = ANY(:ids) "
+                    "AND (cs.channel_thread_id IS NOT NULL OR cs.started_at < :since) "
+                    "AND NOT EXISTS (SELECT 1 FROM session_classification sc "
+                    "WHERE sc.source = 'chat' AND sc.thread_id = cs.id)"
+                ),
+                {"ids": ids, "since": since},
+            ).all()
+        return {row[0] for row in rows}
+
     def erase_chat_messages(self, chat_id: str, placeholder: str) -> int:
         with self._engine.begin() as conn:
             result = conn.execute(

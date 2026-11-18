@@ -227,17 +227,48 @@ def visibility(
     return _decide(actor, source, thread_id, _row(source, thread_id), owner_id, config, via, True)
 
 
-def analysis_readiness(thread_id: str, owner_id: str | None) -> Literal["ready", "wait", "never"]:
+def analysis_readiness(
+    thread_id: str, owner_id: str | None, source: str = ANALYST
+) -> Literal["ready", "wait", "never"]:
     if _config() is None:
         return "ready"
-    row = _row(ANALYST, thread_id)
+    row = _row(source, thread_id)
     decision = effective_decision(row)
     if row is not None and (row.get("error_mark") or (row.get("rated_at") is not None and decision in HELD)):
         return "never"
     if row is None or row.get("rated_at") is None or decision == "pending":
         return "wait"
     owner = str(row.get("user_id") or owner_id or "") or None
-    return "ready" if _normal(ANALYST, thread_id, owner, row, True).kind == "full" else "wait"
+    return "ready" if _normal(source, thread_id, owner, row, True).kind == "full" else "wait"
+
+
+def chat_analysis_readiness(chat_ids: Iterable[str | None]) -> dict[str, str]:
+    ids = [chat_id for chat_id in dict.fromkeys(chat_ids) if chat_id]
+    if _config() is None:
+        return dict.fromkeys(ids, "ready")
+    readiness: dict[str, str] = {chat_id: analysis_readiness(chat_id, None, CHAT) for chat_id in ids}
+    waiting = [chat_id for chat_id, state in readiness.items() if state == "wait"]
+    if waiting:
+        try:
+            unratable = session_classification_repo().unratable_chats(waiting)
+        except RequiresPostgresBackend:
+            unratable = set()
+        readiness.update(dict.fromkeys(unratable, "never"))
+    return readiness
+
+
+def chats_shown_in_full(actor: dict, chat_ids: Iterable[str | None]) -> set[str]:
+    ids = [chat_id for chat_id in dict.fromkeys(chat_ids) if chat_id]
+    config = _config()
+    if config is None or not ids:
+        return set(ids)
+    joined = chat_participations(actor, ids)
+    return joined | {
+        chat_id
+        for chat_id in ids
+        if chat_id not in joined
+        and _decide(actor, CHAT, chat_id, _row(CHAT, chat_id), None, config, None, True, False).kind == "full"
+    }
 
 
 def listing_visibilities(
@@ -348,7 +379,9 @@ def project(vis: Visibility, projection: tuple[list[dict], str | None, bool] | N
 __all__ = [
     "project",
     "analysis_readiness",
+    "chat_analysis_readiness",
     "chat_message_view",
+    "chats_shown_in_full",
     "chat_participant",
     "chat_participations",
     "SENSITIVITY_RESTRICTED",

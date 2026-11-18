@@ -737,6 +737,12 @@ def _routed_export_calls(repo: Any, session_id: str, messages: list[dict], calls
     return {**calls, "routed_cost_complete": complete}
 
 
+def _shown_feedback(rows: list[Any], hidden: dict[str, Any]) -> list[Any]:
+    if not hidden:
+        return rows
+    return [{**row, "comment": None} for row in rows]
+
+
 def _viewed(bundle: ConversationExportRepoBundle, session_id: str, rows: list[Any]) -> tuple[list[Any], dict[str, Any]]:
     if bundle.message_view is None:
         return rows, {}
@@ -827,7 +833,7 @@ def iter_conversations(
             session_view,
             messages,
             calls,
-            feedback_by_session.get(sid, []),
+            _shown_feedback(feedback_by_session.get(sid, []), hidden),
             memories_by_session.get(sid, []),
             content_mode=repo_bundle.content_mode,
             anonymizer=repo_bundle.anonymizer,
@@ -915,7 +921,7 @@ def records_for_session_ids(
             session_view,
             messages,
             calls,
-            feedback_by_session.get(sid, []),
+            _shown_feedback(feedback_by_session.get(sid, []), hidden),
             memories_by_session.get(sid, []),
             content_mode=repo_bundle.content_mode,
             anonymizer=repo_bundle.anonymizer,

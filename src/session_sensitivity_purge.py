@@ -195,6 +195,8 @@ def _erase_chat(chat_id: str, user_id: str, failed: list[str]) -> bool:
 def _erase_chat_content(chat_id: str) -> None:
     from app.chat.workdir import UPLOAD_STORAGE_FLAT, remove_upload_storage
     from src.repositories import (
+        agent_runs_repo,
+        chat_session_repo,
         chat_turn_outputs_repo,
         chat_upload_conversions_repo,
         chat_uploads_repo,
@@ -202,6 +204,8 @@ def _erase_chat_content(chat_id: str) -> None:
     )
 
     session_classification_repo().erase_chat_messages(chat_id, ERASED)
+    chat_session_repo().set_title(chat_id, ERASED)
+    agent_runs_repo().scrub_sessions([chat_id])
     chat_turn_outputs_repo().delete_for_session(chat_id)
     uploads = chat_uploads_repo()
     for upload in uploads.owned_by_chat(chat_id):

@@ -666,6 +666,15 @@ def test_chat_erase_keeps_usage_and_removes_text_and_export(chat_store, monkeypa
         )
         conn.execute(
             sa.text(
+                "insert into agent_runs (id, agent_id, owner_user_id, trigger_kind, prompt, status, session_id, "
+                "summary, tokens_input, started_at) values ('r1', 'a1', 'owner', 'chat', 'tell me the secret', "
+                "'succeeded', 'c1', 'the secret plan', 120, :at)"
+            ),
+            {"at": ended},
+        )
+        conn.execute(sa.text("update chat_sessions set title = 'the secret plan' where id = 'c1'"))
+        conn.execute(
+            sa.text(
                 "insert into chat_turn_outputs (session_id, turn_id, path, name, size_bytes, change_token) "
                 "values ('c1', 't1', 'outputs/plan.csv', 'plan.csv', 5, 'x')"
             )
@@ -721,12 +730,16 @@ def test_chat_erase_keeps_usage_and_removes_text_and_export(chat_store, monkeypa
         facets = conn.execute(sa.text("select count(*) from session_facets")).scalar()
         sessions = conn.execute(sa.text("select count(*) from chat_sessions")).scalar()
         uploads = conn.execute(sa.text("select count(*) from chat_uploads")).scalar()
+        title = conn.execute(sa.text("select title from chat_sessions")).scalar()
+        run = conn.execute(sa.text("select prompt, summary, status, tokens_input from agent_runs")).one()
     assert [(m.role, m.tokens_in, m.tokens_out) for m in messages] == [("user", None, None), ("assistant", 120, 30)]
     assert all(m.content == purge.ERASED and m.parts == [{"type": "text", "text": purge.ERASED}] for m in messages)
     assert "secret" not in json.dumps([list(m) for m in messages])
     assert [tuple(row) for row in usage] == [("c1", 120)]
     assert (outputs, facets, uploads, sessions) == (0, 0, 0, 1)
     assert not upload.exists()
+    assert title == purge.ERASED
+    assert (run.prompt, run.summary, run.status, run.tokens_input) == ("", None, "succeeded", 120)
     assert _signal_sources(pg_engine_at_head) == {"analyst"}
     assert not export.exists() and not sidecar.exists()
     assert repo.get("chat", "c1")["purged_at"] is not None
