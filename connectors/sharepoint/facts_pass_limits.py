@@ -52,13 +52,13 @@ def _off_state(message: str) -> Dict[str, Any]:
 _spend_reading: Optional[Tuple[float, str, float]] = None
 
 
-def _spent_today(now: datetime) -> float:
+def _spent_today(now: datetime, *, cached: bool) -> float:
     global _spend_reading
     from src.repositories import llm_calls_repo
 
     day = _utc_day_start(now).isoformat()
     reading = _spend_reading
-    if reading is not None and reading[1] == day and time.monotonic() - reading[0] < _SPEND_CHECK_INTERVAL_S:
+    if cached and reading is not None and reading[1] == day and time.monotonic() - reading[0] < _SPEND_CHECK_INTERVAL_S:
         return reading[2]
     spent = llm_calls_repo().cost_usd_since(
         workload="extraction", purposes=FACTS_SPEND_PURPOSES, since=_utc_day_start(now)
@@ -67,7 +67,7 @@ def _spent_today(now: datetime) -> float:
     return spent
 
 
-def facts_spend_cap_state() -> Dict[str, Any]:
+def facts_spend_cap_state(*, cached: bool = False) -> Dict[str, Any]:
     from app.instance_config import get_value
     from app.switches import switch_value
 
@@ -108,7 +108,7 @@ def facts_spend_cap_state() -> Dict[str, Any]:
     now = datetime.now(timezone.utc)
     resets_at = (_utc_day_start(now) + timedelta(days=1)).isoformat()
     try:
-        spent = _spent_today(now)
+        spent = _spent_today(now, cached=cached)
     except Exception as exc:  # noqa: BLE001 - any failure to read the ledger stops spending
         logger.warning("facts extraction: could not read today's spend (%s) — stopping", type(exc).__name__)
         return {
