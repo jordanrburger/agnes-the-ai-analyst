@@ -554,7 +554,7 @@ switched off.
 Each batch deletes at most 1,000 runs, up to 50 batches a sweep, one transaction each. The finish records are
 matched in one hash join over the `workflow.run.finish` audit rows of the workflows in question, and the references
 the delete follows (`seeded_from_run_id`, `replayed_from_run_id`, `workflow_invocations.step_run_id`) are indexed
-(migration `0577_workflow_prune_indexes`; on a table over a million rows the migration skips the index and logs the
+(migration `0578_workflow_prune_indexes`; on a table over a million rows the migration skips the index and logs the
 `CREATE INDEX CONCURRENTLY` statement to run off-peak). Measured on 200,000 finished runs: about one second per
 batch, down from 53 seconds without the indexes and with a per-run audit lookup.
 

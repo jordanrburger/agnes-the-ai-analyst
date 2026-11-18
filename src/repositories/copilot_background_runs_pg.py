@@ -398,13 +398,13 @@ class CopilotBackgroundRunsPgRepository:
             },
         )
 
-    def hold_root(self, binding: dict[str, Any]) -> BackgroundRootClaim:
+    def hold_root(self, binding: dict[str, Any], idle_timeout_ms: int = 60000) -> BackgroundRootClaim:
         conn = self._engine.connect()
         tx = conn.begin()
         try:
             conn.execute(sa.text("SET LOCAL lock_timeout=2000"))
             conn.execute(sa.text("SET LOCAL statement_timeout=2000"))
-            conn.execute(sa.text("SET LOCAL idle_in_transaction_session_timeout=60000"))
+            conn.execute(sa.text(f"SET LOCAL idle_in_transaction_session_timeout={int(idle_timeout_ms)}"))
             row = _binding_on(conn, binding["job_id"])
             if row is None or row["run_id"] != binding["run_id"]:
                 raise BackgroundRunRefused("background_binding_changed")
@@ -427,13 +427,13 @@ class CopilotBackgroundRunsPgRepository:
             conn.close()
             raise
 
-    def hold_parent_root(self, session_id: str) -> BackgroundRootClaim:
+    def hold_parent_root(self, session_id: str, idle_timeout_ms: int = 60000) -> BackgroundRootClaim:
         conn = self._engine.connect()
         tx = conn.begin()
         try:
             conn.execute(sa.text("SET LOCAL lock_timeout=2000"))
             conn.execute(sa.text("SET LOCAL statement_timeout=2000"))
-            conn.execute(sa.text("SET LOCAL idle_in_transaction_session_timeout=60000"))
+            conn.execute(sa.text(f"SET LOCAL idle_in_transaction_session_timeout={int(idle_timeout_ms)}"))
             lock_root_on(conn, session_id)
             return BackgroundRootClaim(conn, tx, {"parent_session_id": session_id})
         except BaseException:

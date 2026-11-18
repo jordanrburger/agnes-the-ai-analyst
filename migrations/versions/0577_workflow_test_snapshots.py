@@ -1,7 +1,7 @@
 """A workflow activation can be a test snapshot of a saved version
 
-Revision ID: 0576_workflow_test_snapshots
-Revises: 0575_artifact_open_as
+Revision ID: 0577_workflow_test_snapshots
+Revises: 0576_sharepoint_facts_docs
 Create Date: 2026-11-16
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0576_workflow_test_snapshots"
-down_revision: str | Sequence[str] | None = "0575_artifact_open_as"
+revision: str = "0577_workflow_test_snapshots"
+down_revision: str | Sequence[str] | None = "0576_sharepoint_facts_docs"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
