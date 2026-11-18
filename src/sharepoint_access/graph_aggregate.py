@@ -374,12 +374,12 @@ class _Builder:
             if typed
             else ""
         )
-        canonical = "canon_typed" if typed else _canonical_sql("val", "num")
+        distinct = "canon_typed" if typed else _canonical_sql("val", "num")
         self.ctes.append(
             f"""{alias} AS MATERIALIZED (
                 SELECT subject_id,
-                       COUNT(DISTINCT {canonical}) AS n,
-                       MIN({canonical}) AS canon,
+                       COUNT(DISTINCT {distinct}) AS n,
+                       MIN({_canonical_sql("val", "num")}) AS canon,
                        MIN(num) AS num{typed_aggregates}{status_aggregate}
                 FROM {values}
                 GROUP BY subject_id
@@ -811,17 +811,20 @@ def _typed_parsed_sql(alias: str, attr_bind: str, declared: Declared, contains: 
     day = "cv.day" if scalar and declared.kind == DATE else "NULL::date"
     at = "cv.at" if scalar and declared.kind == DATETIME else "NULL::timestamptz"
     hit = "NULL::boolean"
+    listed = "jsonb_typeof(k.val) = 'array'"
     if contains is not None:
-        hit = (
-            f"EXISTS (SELECT 1 FROM claim_values ci WHERE ci.claim_id = k.claim_id AND ci.key = :{attr_bind}"
-            f" AND ci.item = :{contains})"
+        items = f"SELECT 1 FROM claim_values ci WHERE ci.claim_id = k.claim_id AND ci.key = :{attr_bind}"
+        hit = f"EXISTS ({items} AND ci.item = :{contains})"
+        listed = (
+            f"CASE WHEN {listed} THEN jsonb_array_length(k.val) = 0 OR EXISTS ({items} AND ci.item IS NOT NULL)"
+            " ELSE FALSE END"
         )
     parsed = "COALESCE(trim_scale(cv.num)::text || ' ' || COALESCE(cv.unit, ''), cv.day::text, cv.at::text)"
     canon = f"COALESCE({parsed}, k.val #>> ARRAY[]::text[])" if scalar else "k.val::text"
     status = ", k.provisional" if status_on else ""
     return (
         f"SELECT k.subject_id, k.val{status}, {num} AS num, {unit} AS unit, {day} AS day, {at} AS at, {hit} AS hit,"
-        f" jsonb_typeof(k.val) = 'array' AS listed, {canon} AS canon_typed"
+        f" {listed} AS listed, {canon} AS canon_typed"
         f" FROM {alias}_claims k"
         f" LEFT JOIN claim_values cv ON cv.claim_id = k.claim_id AND cv.key = :{attr_bind} AND cv.ord = 0"
     )

@@ -6981,7 +6981,10 @@ def register_foundation_tools(
                 (strict; a datetime compares in UTC), {"contains": "ASC 606"}
                 for a declared `list: true` attribute written as a JSON array,
                 or {"gte": 1000} (gt/gte/lt/lte) for a declared number, which
-                reads "$1,200" as 1200.
+                reads "$1,200" as 1200. Several ops in one value all apply:
+                {"after": "2024-01-01", "before": "2025-01-01"}. A list over
+                1,000 items or with an item over 500 characters is never
+                matched.
             q: Optional free-text name lookup (e.g. a person or org name),
                 matched against alias names only, never claim text. An
                 exact or prefix match ranks first. Prefer a full name or

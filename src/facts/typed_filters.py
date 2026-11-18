@@ -5,7 +5,16 @@ from datetime import datetime, time, timedelta, timezone
 from decimal import Decimal
 from typing import Any
 
-from src.facts.typed_values import DATE, DATETIME, INTEGER, NUMBER, Declared, item_key, parse_temporal
+from src.facts.typed_values import (
+    DATE,
+    DATETIME,
+    INTEGER,
+    MAX_ITEM_CHARS,
+    NUMBER,
+    Declared,
+    list_item,
+    parse_temporal,
+)
 
 NUMBER_OPS = {"gt": ">", "gte": ">=", "lt": "<", "lte": "<="}
 DATE_OPS = ("before", "after")
@@ -63,9 +72,12 @@ def condition(op: str, value: Any) -> Condition:
             bound = bound.astimezone(timezone.utc)
         return Condition(op, bound)
     if op in LIST_OPS:
-        if isinstance(value, bool) or not isinstance(value, (str, int, float)) or not str(value).strip():
-            raise ValueError("`contains` matches one list item: pass a string or a number")
-        return Condition(op, item_key(str(value)))
+        item = None if isinstance(value, bool) or not isinstance(value, (str, int, float)) else list_item(value)
+        if item is None:
+            raise ValueError(
+                f"`contains` matches one list item: pass a string or a number of 1 to {MAX_ITEM_CHARS} characters"
+            )
+        return Condition(op, item)
     raise ValueError(f"filter op must be one of {', '.join(TYPED_OPS)}")
 
 
@@ -79,9 +91,7 @@ def misfit(condition: Condition, name: str, declared: Declared | None, where: st
     return f"`{condition.op}` needs `{name}` declared as a date or datetime {where} in the ontology"
 
 
-def from_search_value(value: Any) -> Condition | None:
-    if isinstance(value, dict) and len(value) == 1:
-        op, bound = next(iter(value.items()))
-        if op in TYPED_OPS:
-            return condition(op, bound)
-    return None
+def from_search_value(value: Any) -> tuple[Condition, ...] | None:
+    if not isinstance(value, dict) or not value or not set(value) <= set(TYPED_OPS):
+        return None
+    return tuple(condition(op, bound) for op, bound in value.items())

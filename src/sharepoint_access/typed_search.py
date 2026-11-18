@@ -46,23 +46,27 @@ def plan(
     narrowing: list[str] = []
     for index, (key, value) in enumerate(filters.items()):
         params[f"fkey{index}"] = str(key)
-        condition = typed_filters.from_search_value(value) if typed_on else None
-        if condition is None:
+        conditions = typed_filters.from_search_value(value) if typed_on else None
+        if conditions is None:
             params[f"fval{index}"] = json.dumps(value)
             match = f"ap.key = :fkey{index} AND ap.n_distinct = 1 AND ap.single_value = CAST(:fval{index} AS JSONB)"
             exact.append(f"EXISTS (SELECT 1 FROM attr_proj ap WHERE ap.subject_id = v.subject_id AND {match})")
             flags.append(f"v.subject_id IN (SELECT ap.subject_id FROM attr_proj ap WHERE {match})")
             continue
-        declared = graph_typed_values.require_declared(condition, str(key), subject_type, kind="fact")
-        params[f"fval{index}"] = condition.param(declared)
-        matches = condition.sql("cv", f"fval{index}", declared)
         flags.append(
-            f"v.subject_id IN (SELECT ap.subject_id FROM attr_proj ap WHERE ap.key = :fkey{index} "
-            f"AND ap.n_distinct = 1) AND v.subject_id IN (SELECT w.subject_id FROM winning w "
-            f"JOIN claim_values cv ON cv.claim_id = w.claim_id AND cv.key = w.key "
-            f"WHERE w.key = :fkey{index} AND {matches})"
+            f"v.subject_id IN (SELECT ap.subject_id FROM attr_proj ap WHERE ap.key = :fkey{index} AND ap.n_distinct = 1)"
         )
-        narrowing.append(candidate_ids(index, matches))
+        for position, condition in enumerate(conditions):
+            declared = graph_typed_values.require_declared(condition, str(key), subject_type, kind="fact")
+            bind = f"fval{index}_{position}"
+            params[bind] = condition.param(declared)
+            matches = condition.sql("cv", bind, declared)
+            flags.append(
+                f"v.subject_id IN (SELECT w.subject_id FROM winning w "
+                f"JOIN claim_values cv ON cv.claim_id = w.claim_id AND cv.key = w.key "
+                f"WHERE w.key = :fkey{index} AND {matches})"
+            )
+            narrowing.append(candidate_ids(index, matches))
     if not narrowing:
         filter_sql = ("AND " + " AND ".join(exact)) if exact else ""
         return SearchPlan(

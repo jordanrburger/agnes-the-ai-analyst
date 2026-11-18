@@ -2569,7 +2569,8 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Numbers, dates and lists the ontology declares are also stored as typed values, so graph search and "
         'exact answers can filter on a date range or a list item, and "$1,200" counts as 1200. Values in different '
-        "units are never added together. Off, values stay as text and those filters are refused. Facts stored before "
+        "units are never added together. Off, values stay as text, exact answers refuse those filters, and search "
+        "reads them as plain values, as before. Facts stored before "
         "this was turned on need a one-off rebuild.",
         "control": "toggle",
     },

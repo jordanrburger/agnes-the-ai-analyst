@@ -25,7 +25,8 @@ DATATYPE_KINDS = {
     "datetime": DATETIME,
     "timestamp": DATETIME,
 }
-MAX_LIST_ITEMS = 50
+MAX_LIST_ITEMS = 1000
+MAX_ITEM_CHARS = 500
 MAX_TEXT = 200
 
 _CURRENCY_SYMBOLS = {"$": "$", "€": "EUR", "£": "GBP", "¥": "JPY", "₹": "INR", "₩": "KRW", "₽": "RUB", "₪": "ILS"}
@@ -167,6 +168,14 @@ def parse_instant(raw: Any) -> datetime | None:
     return None
 
 
+def list_item(raw: Any) -> str | None:
+    text = _scalar_text(raw)
+    if text is None:
+        return None
+    item = item_key(text)
+    return item if 0 < len(item) <= MAX_ITEM_CHARS else None
+
+
 def _scalar_text(raw: Any) -> str | None:
     if isinstance(raw, bool):
         return "true" if raw else "false"
@@ -178,10 +187,9 @@ def _scalar_text(raw: Any) -> str | None:
 def _one(raw: Any, declared: Declared, ord_: int) -> ParsedValue | None:
     item = None
     if declared.is_list:
-        text = _scalar_text(raw)
-        if text is None or not text.strip():
+        item = list_item(raw)
+        if item is None:
             return None
-        item = item_key(text)[:MAX_TEXT]
     if declared.kind in (NUMBER, INTEGER):
         number = parse_number(raw, integer=declared.kind == INTEGER)
         if number is None:
@@ -206,13 +214,14 @@ def parse_value(raw: Any, declared: Declared) -> list[ParsedValue]:
     if not declared.is_list:
         parsed = _one(raw, declared, 0)
         return [parsed] if parsed is not None else []
-    if not isinstance(raw, list):
+    if not isinstance(raw, list) or len(raw) > MAX_LIST_ITEMS:
         return []
     out: list[ParsedValue] = []
-    for element in raw[:MAX_LIST_ITEMS]:
+    for element in raw:
         parsed = _one(element, declared, len(out))
-        if parsed is not None:
-            out.append(parsed)
+        if parsed is None:
+            return []
+        out.append(parsed)
     return out
 
 

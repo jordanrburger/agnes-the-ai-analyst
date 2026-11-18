@@ -158,7 +158,11 @@ def refresh_claims(conn: Connection, claim_ids: Iterable[str]) -> int:
     ids = sorted({claim_id for claim_id in claim_ids if claim_id})
     if not ids or not enabled():
         return 0
-    claims = conn.execute(sa.text(_CLAIMS_WITH_TYPE + "WHERE c.id = ANY(:ids)"), {"ids": ids}).mappings().all()
+    claims = (
+        conn.execute(sa.text(_CLAIMS_WITH_TYPE + "WHERE c.id = ANY(:ids) ORDER BY c.id FOR UPDATE OF c"), {"ids": ids})
+        .mappings()
+        .all()
+    )
     return _rewrite(conn, claims, declarations())[1]
 
 
@@ -171,7 +175,7 @@ def rebuild(engine: Any, *, batch_size: int = 5000, after: str | None = None) ->
         with engine.begin() as conn:
             batch = (
                 conn.execute(
-                    sa.text(_CLAIMS_WITH_TYPE + "WHERE c.id > :after ORDER BY c.id LIMIT :limit"),
+                    sa.text(_CLAIMS_WITH_TYPE + "WHERE c.id > :after ORDER BY c.id LIMIT :limit FOR UPDATE OF c"),
                     {"after": cursor, "limit": batch_size},
                 )
                 .mappings()

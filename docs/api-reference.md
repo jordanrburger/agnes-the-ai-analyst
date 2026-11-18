@@ -8932,14 +8932,16 @@ is read from its typed value (separators and currency symbols stripped, the symb
 kept as its unit), and `op` also takes `before`/`after` for an attribute declared `date` or
 `datetime` (strict; a date compares as a date, a datetime in UTC, and a date bound on a
 datetime covers that whole UTC day) and `contains` for one declared `list: true` (one item
-of a JSON array, case and spacing ignored; any other value is `unparsed`, and a subject whose
+of a JSON array, case and spacing ignored; any other value, and a list over 1,000 items or with
+an item over 500 characters, is `unparsed`, and a subject whose
 readable claims give different lists is `conflicted`, not counted). An op on an
 attribute not declared for it is a `422` naming the fix. A measure in more than one unit
 returns `value: null` with `units: [{unit, counted, value}]` (no stated unit is its own
 unit), a group in more than one gets `mixed_units: true` and no value, and each row carries
 its `unit`. `POST /api/graph/search` takes the same typed filters as a filter value
 (`{"start_date": {"after": "2024-11-18"}}`, `{"standards": {"contains": "ASC 606"}}`,
-`{"revenue": {"gte": 1000}}`). Rows and groups
+`{"revenue": {"gte": 1000}}`), and several ops in one value all apply
+(`{"start_date": {"after": "2024-01-01", "before": "2025-01-01"}}`). Rows and groups
 page with stable cursors, and every page recomputes the number. `via` follows one more
 relationship type from the first hop's `from` end (`dst` by default) and joins it the way
 `edges` with `extend_edge_type` does; the far end must pass the same node rule as the

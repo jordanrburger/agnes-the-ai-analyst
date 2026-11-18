@@ -68,6 +68,27 @@ def _parse_filter(raw: str) -> "tuple[str, Any]":
     return key, _filter_value(value)
 
 
+def _merge_filters(pairs: List["tuple[str, Any]"]) -> dict:
+    filters: dict = {}
+    for key, value in pairs:
+        if key not in filters:
+            filters[key] = value
+            continue
+        both_typed = isinstance(filters[key], dict) and isinstance(value, dict) and _typed_value(filters[key])
+        if not both_typed or not _typed_value(value) or set(filters[key]) & set(value):
+            raise typer.BadParameter(
+                f"--filter names {key!r} twice; combine only different typed ops, such as "
+                f"{key}:after=2024-01-01 with {key}:before=2025-01-01"
+            )
+        filters[key] = {**filters[key], **value}
+    return filters
+
+
+def _typed_value(value: dict) -> bool:
+    return bool(value) and all(op in _TYPED_OPS for op in value)
+
+
+_TYPED_OPS = ("gt", "gte", "lt", "lte", "before", "after", "contains")
 _TYPED_FILTER_RE = re.compile(
     r"^(?:(?:node|src|dst|edge|far|via)\.)?([^<>=:]+):(gt|gte|lt|lte|before|after|contains)=(.*)$"
 )
@@ -148,10 +169,7 @@ def search_facts(
     the underlying quotes, or `agnes graph neighbors <id>` to traverse its
     edges.
     """
-    filters: dict = {}
-    for raw in filter:
-        k, v = _parse_filter(raw)
-        filters[k] = v
+    filters = _merge_filters([_parse_filter(raw) for raw in filter])
 
     body: dict = {"type": fact_type, "filters": filters, "limit": limit}
     if q:

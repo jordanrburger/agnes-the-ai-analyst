@@ -6427,7 +6427,8 @@ SWITCHES: tuple[Switch, ...] = (
             "stored parsed when a fact is written, and `list: true` attributes written as JSON arrays are stored as "
             "items. `graph_search` and `graph_aggregate` (REST, CLI, MCP) then take `before`/`after` for dates and "
             "`contains` for list items, and compare declared numbers by their parsed value. Values in different "
-            "units are never added together. Off: nothing is parsed and the new filters are refused. Facts written "
+            "units are never added together. Off: nothing is parsed, exact answers refuse the new ops, and search reads "
+            "such a value as a plain equality, as before. Facts written "
             "before it was turned on need `scripts/graph/rebuild_typed_values.py` once. Read on every graph read."
         ),
     ),

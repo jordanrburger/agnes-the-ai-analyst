@@ -37,9 +37,26 @@ def test_dates_keep_the_stated_day_and_datetimes_compare_in_utc():
     assert parse_value("11/18/2024", Declared("date")) == []
 
 
-def test_only_a_json_array_is_a_list():
-    assert [p.item for p in parse_value(["ASC 606", " asc  842 "], Declared("text", True))] == ["asc 606", "asc 842"]
-    assert parse_value("ASC 606, ASC 842", Declared("text", True)) == []
+def test_only_a_json_array_of_bounded_scalars_is_a_list():
+    listed = Declared("text", True)
+    assert [p.item for p in parse_value(["ASC 606", " asc  842 "], listed)] == ["asc 606", "asc 842"]
+    assert parse_value("ASC 606, ASC 842", listed) == []
+    assert parse_value(["ok", {"nested": 1}], listed) == []
+    assert parse_value(["x" * 501], listed) == []
+    assert parse_value(["a"] * 1001, listed) == []
+    with pytest.raises(ValueError, match="500 characters"):
+        typed_filters.condition("contains", "x" * 501)
+
+
+def test_the_cli_combines_typed_ops_on_one_attribute_and_refuses_a_repeat():
+    import typer
+
+    from cli.commands.graph import _merge_filters, _parse_filter
+
+    merged = _merge_filters([_parse_filter("d:after=2024-01-01"), _parse_filter("d:before=2025-01-01")])
+    assert merged == {"d": {"after": "2024-01-01", "before": "2025-01-01"}}
+    with pytest.raises(typer.BadParameter):
+        _merge_filters([_parse_filter("status=a"), _parse_filter("status=b")])
 
 
 def test_after_a_date_on_a_datetime_attribute_starts_the_next_utc_day():

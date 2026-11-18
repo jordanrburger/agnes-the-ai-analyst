@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 from pathlib import Path
 
@@ -14,15 +13,10 @@ DESCRIPTION = (
     "Rebuild the typed values (claim_values) of every claim from the ontology's current declarations. Run it once "
     "after turning graph_typed_values on, and again after an ontology edit changes which attributes are declared "
     "number, integer, date, datetime or list. It reads claims.attrs, never changes them, and rewrites claim_values "
-    "in batches of --batch claims, one transaction each. --dry-run prints the counts without writing."
+    "in batches of --batch claims, one transaction each, locking each batch's claims so a concurrent merge waits. "
+    "It runs against the instance's own database and reads that database's ontology, so set DATABASE_URL as the "
+    "app does. --dry-run prints the counts without writing."
 )
-
-
-def _dsn(raw: str | None) -> str:
-    dsn = raw or os.environ.get("DATABASE_URL") or os.environ.get("AGNES_DB_URL")
-    if not dsn:
-        raise SystemExit("pass --dsn or set DATABASE_URL")
-    return dsn
 
 
 def _counts(engine: sa.Engine) -> dict[str, int]:
@@ -46,14 +40,13 @@ def _counts(engine: sa.Engine) -> dict[str, int]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=DESCRIPTION)
-    parser.add_argument("--dsn", help="Postgres URL; defaults to DATABASE_URL")
     parser.add_argument("--batch", type=int, default=5000, help="claims per transaction (default 5000)")
     parser.add_argument("--after", help="resume after this claim id")
     parser.add_argument("--dry-run", action="store_true", help="print the counts and write nothing")
     args = parser.parse_args(argv)
-    from src import graph_typed_values
+    from src import db_pg, graph_typed_values
 
-    engine = sa.create_engine(_dsn(args.dsn))
+    engine = db_pg.get_engine()
     report: dict[str, object] = {"before": _counts(engine)}
     if not args.dry_run:
         report["rebuilt"] = graph_typed_values.rebuild(engine, batch_size=max(1, args.batch), after=args.after)

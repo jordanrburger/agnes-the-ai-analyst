@@ -97,6 +97,11 @@ def test_a_declared_number_reads_separators_and_symbols_and_leaves_prose_unparse
 
     assert {row["id"] for row in answer["rows"]} == {plain, dollars}
     assert (answer["counted"], answer["unparsed"]) == (2, 1)
+    equal = repo.aggregate(
+        _scope(),
+        AggregateSpec(metric="count", node_type="client", filters=(RangeFilter(AttributeRef("revenue"), "eq", "1200"),)),
+    )
+    assert {row["id"] for row in equal["rows"]} == {plain, dollars}
 
 
 def test_a_sum_over_two_units_gives_each_unit_and_no_single_value(repo, seed):
@@ -120,6 +125,7 @@ def test_date_filters_are_strict_and_list_contains_matches_one_array_item(repo, 
     after = seed.node("engagement", start_date="November 19, 2024", standards=["asc  606", "ASC 842"])
     seed.node("engagement", start_date="2023-01-01", standards="ASC 606, ASC 842")
     seed.node("engagement", start_date="Q4 2024", standards=["ASC 842"])
+    seed.node("engagement", start_date="2019-01-01", standards=["ASC 606"] * 1001)
 
     later = repo.aggregate(
         _scope(),
@@ -141,14 +147,17 @@ def test_date_filters_are_strict_and_list_contains_matches_one_array_item(repo, 
     assert [row["id"] for row in later["rows"]] == [after]
     assert later["unparsed"] == 1
     assert {row["id"] for row in listed["rows"]} == {on_the_day, after}
-    assert listed["unparsed"] == 1
+    assert listed["unparsed"] == 2
 
 
 def test_search_takes_the_same_filters_and_refuses_an_undeclared_one(repo, seed):
     seed.node("engagement", start_date="2024-11-18", standards=["ASC 606"])
     after = seed.node("engagement", start_date="2024-12-01", standards=["ASC 842"])
+    seed.node("engagement", start_date="2025-02-01", standards=["ASC 815"])
 
-    dated = repo.search(_scope(), type="engagement", filters={"start_date": {"after": "2024-11-18"}})
+    dated = repo.search(
+        _scope(), type="engagement", filters={"start_date": {"after": "2024-11-18", "before": "2025-01-01"}}
+    )
     listed = repo.search(_scope(), filters={"standards": {"contains": "asc 842"}})
 
     assert [s["id"] for s in dated["subjects"]] == [after]

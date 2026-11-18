@@ -70626,7 +70626,7 @@
                 "type": "null"
               }
             ],
-            "description": "Attribute filters. A plain value matches exactly, e.g. {\"status\": \"active\"}. With graph_typed_values on, a value can be {\"after\": \"2024-11-18\"} or {\"before\": ...} for a declared date or datetime (strict, UTC), {\"contains\": \"ASC 606\"} for a declared list attribute, or {\"gte\": 1000} (gt/gte/lt/lte) for a declared number.",
+            "description": "Attribute filters. A plain value matches exactly, e.g. {\"status\": \"active\"}. With graph_typed_values on, a value can be {\"after\": \"2024-11-18\"} or {\"before\": ...} for a declared date or datetime (strict, UTC), {\"contains\": \"ASC 606\"} for a declared list attribute, or {\"gte\": 1000} (gt/gte/lt/lte) for a declared number. Several ops in one value all apply, e.g. {\"after\": \"2024-01-01\", \"before\": \"2025-01-01\"}.",
             "title": "Filters"
           },
           "include_claims": {
