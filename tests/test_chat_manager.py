@@ -1792,6 +1792,92 @@ def test_double_crash_dies_after_three(manager: ChatManager):
     asyncio.run(go())
 
 
+def test_a_fast_runner_left_for_a_chosen_model_is_replaced_before_waiting_for_its_credentials():
+    order: list[str] = []
+    live = LiveSession(
+        "chat-chosen",
+        "u@x",
+        SessionState.ACTIVE,
+        FakeHandle(),
+        datetime.now(UTC),
+        datetime.now(UTC),
+        agent_id="agent",
+        expected_runner_protocol=4,
+    )
+
+    class Delivered(Exception):
+        pass
+
+    async def noted(*_args, **_kwargs):
+        order.append("gate")
+
+    async def leave(target):
+        order.append("leave")
+        target.expected_runner_protocol = None
+
+    async def refresh(_target):
+        order.append("refresh")
+        raise Delivered
+
+    mgr = ChatManager.__new__(ChatManager)
+    mgr._require_current_session_plugins = noted
+    mgr._enforce_companion_turn = noted
+    mgr._leave_fast_conversation_for_fixed_model = leave
+    mgr._refresh_native_exec_profile = refresh
+
+    async def go():
+        with pytest.raises(Delivered):
+            await asyncio.wait_for(mgr._deliver_local_user_message(live, "hello"), timeout=2)
+
+    asyncio.run(go())
+    assert order == ["gate", "gate", "leave", "refresh"]
+
+
+def test_a_respawned_runner_that_exits_before_its_tickets_is_still_watched(manager: ChatManager):
+    from src.computers.runner_client import ComputersRunnerError
+
+    handles = [FakeHandle(), FakeHandle(), FakeHandle()]
+    spawn_calls = iter(handles)
+
+    async def fake_spawn(**kw):
+        return next(spawn_calls)
+
+    manager._provider.spawn = fake_spawn
+    push = manager._push_ticket_frame
+
+    async def refused_by_exited_runner(live):
+        if live.handle is handles[1]:
+            raise ComputersRunnerError(409, "session_exited")
+        await push(live)
+
+    manager._push_ticket_frame = refused_by_exited_runner
+
+    async def go():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        attach_task = asyncio.create_task(manager.attach(s.id, ws))
+        await _wait_until(lambda: _ws_seated(manager, s.id, ws))
+        handles[0].emit_eof()
+        handles[0].killed = True
+        await _wait_until(lambda: manager._live.get(s.id) is not None and manager._live[s.id].handle is handles[1])
+        handles[1].emit_eof()
+        handles[1].killed = True
+        await _wait_until(lambda: manager._live.get(s.id) is not None and manager._live[s.id].handle is handles[2])
+        assert manager._live[s.id].crash_count == 2
+        try:
+            await manager.kill(s.id, reason="test_done")
+        except Exception:
+            pass
+        for h in handles:
+            h.emit_eof()
+        try:
+            await asyncio.wait_for(attach_task, timeout=1.0)
+        except TimeoutError:
+            attach_task.cancel()
+
+    asyncio.run(go())
+
+
 # ---------------------------------------------------------------------------
 # Task 7 tests: per-turn frame buffer — mid-turn sink replay + partial save
 # ---------------------------------------------------------------------------
