@@ -60,9 +60,12 @@ def run_test_a_report(
     if test_a_lock is not None:
         test_a, worlds = load_test_a(test_a_lock)
         pinned = {w.path for w in worlds}
-        unpinned = [p for p in lock_paths if p.resolve() not in pinned]
+        given = [p.resolve() for p in lock_paths]
+        unpinned = [str(p) for p in given if p not in pinned]
         if unpinned:
-            raise CheckRefused(f"{test_a_lock.name} doesn't pin {', '.join(str(p) for p in unpinned)}")
+            raise CheckRefused(f"{test_a_lock.name} doesn't pin {', '.join(unpinned)}")
+        if len(set(given)) != len(given) or set(given) != pinned:
+            raise CheckRefused(f"{test_a_lock.name} pins {len(pinned)} worlds; give each one --lock, once")
         chosen = set(test_a.raw["cases"]["headline"]) | set(test_a.raw["cases"]["guard"])
     cases: list[dict[str, Any]] = []
     rows: list[dict[str, Any]] = []
@@ -73,12 +76,13 @@ def run_test_a_report(
         own = lock_cases(lock)
         names = NameIndex.from_world(load_truth(lock.file("truth"), int(lock.raw["seed"])))
         own_rows = _latest(graded_path)
-        agreements.append(score_agreement(own_rows, {str(c["id"]): c for c in own}, names))
+        if chosen is not None:
+            own = [c for c in own if str(c["id"]) in chosen]
+            own_rows = [r for r in own_rows if str(r["case_id"]) in chosen or r["arm"] == CONTROL_ARM]
+        by_id = {str(c["id"]): c for c in own}
+        agreements.append(score_agreement([r for r in own_rows if str(r["case_id"]) in by_id], by_id, names))
         cases += own
         rows += own_rows
-    if chosen is not None:
-        cases = [c for c in cases if str(c["id"]) in chosen]
-        rows = [r for r in rows if str(r["case_id"]) in chosen or r["arm"] == CONTROL_ARM]
     controls = None
     if controls_paths:
         controls = check_controls(rows, [c for path in controls_paths for c in _jsonl(path)])

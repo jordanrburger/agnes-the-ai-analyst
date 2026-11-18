@@ -478,7 +478,7 @@ BENCH_PREFIX=agnes-test-a-$S BENCH_AGNES_PORT=8767 BENCH_PG_PORT=5437 BENCH_GATE
 
 **Level, not cheaper: what we sell is the context Agnes prepares.** Agnes was ahead by 2 points on the 80 headline
 cases, likely between −8 and +13, ahead on 18 cases, behind on 16, with 46 tied. Its cost per right value was $0.83
-with the $7.29 build, against plain Claude's $0.14. Both guards held, the second judge agreed on 67 of 78 (86%), and
+with the $7.29 build, against plain Claude's $0.14. Both guards held, the second judge agreed on 65 of 76 (86%), and
 all 48 planted controls read as planted.
 
 | Part | Agnes right | Claude right | Agnes cost | Claude cost |
