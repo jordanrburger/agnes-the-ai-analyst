@@ -37,6 +37,9 @@ def _ok(**overrides) -> dict:
         _ok(extras=[]),
         _ok(versions="v1"),
         _ok(chunks=[{"index": 0, "sha256": "ab", "chars": 1, "details": []}]),
+        _ok(categories={"mnpi": {"score": 10**400, "decision": "no"}}),
+        _ok(chunks=[{"index": -1, "sha256": "ab", "chars": 1, "details": {}}]),
+        _ok(chunks=[{"index": 0, "sha256": "ab", "chars": -1, "details": {}}]),
         "not an object",
     ],
 )
@@ -44,6 +47,7 @@ def test_validate_rejects(payload):
     rating = validate_response(payload, _events())
     assert rating.status == "error"
     assert rating.error
+    assert "boom" not in rating.error
 
 
 def test_validate_maps_position_to_key():

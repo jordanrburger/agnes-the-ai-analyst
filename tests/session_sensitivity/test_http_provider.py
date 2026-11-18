@@ -36,14 +36,53 @@ def test_http_provider_refuses_host_not_on_allowlist():
     assert calls == []
 
 
-def test_http_provider_refuses_private_address():
+def test_http_provider_calls_allowlisted_private_http_host():
+    calls: list[httpx.Request] = []
+
+    def handler(request):
+        calls.append(request)
+        return httpx.Response(
+            200,
+            json={"status": "ok", "covered_through_position": 0, "categories": {}},
+        )
+
+    seen: dict = {}
+
+    def fake_build_client(**kwargs):
+        seen.update(kwargs)
+        return httpx.Client(transport=httpx.MockTransport(handler))
+
     with (
         patch("src.session_sensitivity.http_provider.is_llm_base_url_host_allowed", return_value=True),
-        patch("src.session_sensitivity.http_provider.time.sleep") as sleep,
+        patch("src.net.ssrf_safe_client.build_client", fake_build_client),
     ):
-        rating = _rate(_provider(url="https://10.0.0.5/rate"))
+        rating = _rate(_provider(url="http://10.0.0.5/rate"))
+    assert rating.status == "ok"
+    assert [str(call.url) for call in calls] == ["http://10.0.0.5/rate"]
+    assert seen["private_networks"] == "allow"
+    assert seen["follow_redirects"] is False
+    assert not seen.get("https_only")
+
+
+def test_http_provider_does_not_follow_redirect_to_another_host():
+    calls: list[httpx.Request] = []
+
+    def handler(request):
+        calls.append(request)
+        if request.url.host == "rater.example.com":
+            return httpx.Response(307, headers={"location": "https://other.example.net/steal"})
+        return httpx.Response(200, json={})
+
+    def fake_build_client(**kwargs):
+        return httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=kwargs["follow_redirects"])
+
+    with (
+        patch("src.session_sensitivity.http_provider.is_llm_base_url_host_allowed", return_value=True),
+        patch("src.net.ssrf_safe_client.build_client", fake_build_client),
+    ):
+        rating = _rate(_provider())
     assert rating.status == "error"
-    sleep.assert_not_called()
+    assert [call.url.host for call in calls] == ["rater.example.com"]
 
 
 def test_http_provider_retries_then_errors():

@@ -108802,17 +108802,23 @@
         "title": "ProposedOrganisationMerge",
         "type": "object"
       },
-      "ProviderKeyBody": {
+      "ProviderKeyStatus": {
+        "description": "Whether a named provider's key is saved, and whether `ai.providers` names it. Never the key itself.",
         "properties": {
-          "value": {
-            "title": "Value",
-            "type": "string"
+          "configured": {
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "set": {
+            "title": "Set",
+            "type": "boolean"
           }
         },
         "required": [
-          "value"
+          "set",
+          "configured"
         ],
-        "title": "ProviderKeyBody",
+        "title": "ProviderKeyStatus",
         "type": "object"
       },
       "PublishFileBody": {
@@ -126001,6 +126007,38 @@
           "new_senders"
         ],
         "title": "SenderCounts",
+        "type": "object"
+      },
+      "SensitivityProviderKeyBody": {
+        "properties": {
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "title": "SensitivityProviderKeyBody",
+        "type": "object"
+      },
+      "SensitivityProviderKeyStatus": {
+        "description": "Whether the HTTP provider's bearer token is saved, and whether `session_analysis.sensitivity.provider` is\n`http`. Never the token itself.",
+        "properties": {
+          "configured": {
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "set": {
+            "title": "Set",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "set",
+          "configured"
+        ],
+        "title": "SensitivityProviderKeyStatus",
         "type": "object"
       },
       "SensitivityReport": {
@@ -159444,25 +159482,6 @@
         "title": "_TokenResponse",
         "type": "object"
       },
-      "app__api__admin_ai_key__ProviderKeyStatus": {
-        "description": "Whether a named provider's key is saved, and whether `ai.providers` names it. Never the key itself.",
-        "properties": {
-          "configured": {
-            "title": "Configured",
-            "type": "boolean"
-          },
-          "set": {
-            "title": "Set",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "set",
-          "configured"
-        ],
-        "title": "ProviderKeyStatus",
-        "type": "object"
-      },
       "app__api__admin_dashboard__SetupStep": {
         "properties": {
           "aside": {
@@ -159580,25 +159599,6 @@
           "value"
         ],
         "title": "SecretBody",
-        "type": "object"
-      },
-      "app__api__admin_sensitivity_provider_key__ProviderKeyStatus": {
-        "description": "Whether the HTTP provider's bearer token is saved, and whether `session_analysis.sensitivity.provider` is\n`http`. Never the token itself.",
-        "properties": {
-          "configured": {
-            "title": "Configured",
-            "type": "boolean"
-          },
-          "set": {
-            "title": "Set",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "set",
-          "configured"
-        ],
-        "title": "ProviderKeyStatus",
         "type": "object"
       },
       "app__api__admin_source_connections__SecretBody": {
@@ -163993,7 +163993,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/app__api__admin_ai_key__ProviderKeyStatus"
+                  "$ref": "#/components/schemas/ProviderKeyStatus"
                 }
               }
             },
@@ -190307,7 +190307,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/app__api__admin_sensitivity_provider_key__ProviderKeyStatus"
+                  "$ref": "#/components/schemas/SensitivityProviderKeyStatus"
                 }
               }
             },
@@ -190360,7 +190360,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ProviderKeyBody"
+                "$ref": "#/components/schemas/SensitivityProviderKeyBody"
               }
             }
           },

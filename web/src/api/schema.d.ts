@@ -42223,8 +42223,9 @@ export interface components {
             canonical_id: string;
             merged_id: string;
         };
-        ProviderKeyBody: {
-            value: string;
+        ProviderKeyStatus: {
+            configured: boolean;
+            set: boolean;
         };
         PublishFileBody: {
             content_system?: string | null;
@@ -44875,6 +44876,13 @@ export interface components {
         SenderCounts: {
             new_senders: number;
             sent: number;
+        };
+        SensitivityProviderKeyBody: {
+            value: string;
+        };
+        SensitivityProviderKeyStatus: {
+            configured: boolean;
+            set: boolean;
         };
         SensitivityReport: {
             can_override: boolean;
@@ -49799,10 +49807,6 @@ export interface components {
             expires_at: string | null;
             token: string;
         };
-        app__api__admin_ai_key__ProviderKeyStatus: {
-            configured: boolean;
-            set: boolean;
-        };
         app__api__admin_dashboard__SetupStep: {
             aside?: components["schemas"]["SetupStepLink"] | null;
             cta: string;
@@ -49823,10 +49827,6 @@ export interface components {
         };
         app__api__admin_mcp__SecretBody: {
             value: string;
-        };
-        app__api__admin_sensitivity_provider_key__ProviderKeyStatus: {
-            configured: boolean;
-            set: boolean;
         };
         app__api__admin_source_connections__SecretBody: {
             kind: string;
@@ -52017,7 +52017,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["app__api__admin_ai_key__ProviderKeyStatus"];
+                    "application/json": components["schemas"]["ProviderKeyStatus"];
                 };
             };
             401: {
@@ -69092,7 +69092,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["app__api__admin_sensitivity_provider_key__ProviderKeyStatus"];
+                    "application/json": components["schemas"]["SensitivityProviderKeyStatus"];
                 };
             };
             401: {
@@ -69128,7 +69128,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ProviderKeyBody"];
+                "application/json": components["schemas"]["SensitivityProviderKeyBody"];
             };
         };
         responses: {

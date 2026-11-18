@@ -90,7 +90,12 @@ def _is_int(value: object) -> bool:
 
 
 def _is_number(value: object) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(float(value))
+    except OverflowError:
+        return False
 
 
 def _parse_categories(raw: object) -> dict[str, CategoryResult] | str:
@@ -99,13 +104,13 @@ def _parse_categories(raw: object) -> dict[str, CategoryResult] | str:
     parsed: dict[str, CategoryResult] = {}
     for name, entry in raw.items():
         if not isinstance(name, str) or not name or not isinstance(entry, dict):
-            return "a category is malformed"
+            return "invalid category answer"
         score = entry.get("score")
         decision = entry.get("decision")
         if not _is_number(score) or not 0 <= score <= 100:
-            return f"category {name} has no score between 0 and 100"
+            return "invalid category answer"
         if decision not in ("yes", "no"):
-            return f"category {name} has no yes or no decision"
+            return "invalid category answer"
         parsed[name] = CategoryResult(score=float(score), decision=decision)
     return parsed
 
@@ -123,7 +128,14 @@ def _parse_chunks(raw: object) -> list[ChunkRecord] | str:
             entry.get("chars"),
             entry.get("details"),
         )
-        if not _is_int(index) or not isinstance(digest, str) or not digest or not _is_int(chars):
+        if (
+            not _is_int(index)
+            or not isinstance(digest, str)
+            or not digest
+            or not _is_int(chars)
+            or index < 0
+            or chars < 0
+        ):
             return "a chunk is malformed"
         if details is None:
             details = {}
@@ -137,8 +149,7 @@ def validate_response(payload: object, events: list[SessionEvent]) -> Rating:
     if not isinstance(payload, dict):
         return error_rating("response is not an object")
     if payload.get("status") != "ok":
-        reason = payload.get("error")
-        return error_rating(reason[:200] if isinstance(reason, str) and reason else "provider reported an error")
+        return error_rating("provider reported an error")
     position = payload.get("covered_through_position")
     if not _is_int(position) or not 0 <= position < len(events):
         return error_rating("covered_through_position is outside the events sent")

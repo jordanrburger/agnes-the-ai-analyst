@@ -15,11 +15,11 @@ router = APIRouter(prefix="/api/admin/session-analysis/sensitivity/provider-key"
 RESOURCE = "session_analysis.sensitivity"
 
 
-class ProviderKeyBody(BaseModel):
+class SensitivityProviderKeyBody(BaseModel):
     value: str
 
 
-class ProviderKeyStatus(BaseModel):
+class SensitivityProviderKeyStatus(BaseModel):
     """Whether the HTTP provider's bearer token is saved, and whether `session_analysis.sensitivity.provider` is
     `http`. Never the token itself."""
 
@@ -51,18 +51,18 @@ def _vault_unavailable(exc: Exception) -> HTTPException:
     )
 
 
-@router.get("", response_model=ProviderKeyStatus)
-def provider_key_status(admin: dict = Depends(require_admin)) -> ProviderKeyStatus:
+@router.get("", response_model=SensitivityProviderKeyStatus)
+def provider_key_status(admin: dict = Depends(require_admin)) -> SensitivityProviderKeyStatus:
     """Whether the sensitivity HTTP provider has its bearer token saved. Only while the session_sensitivity
     switch is on."""
     _switch_on()
     present = system_secrets_repo().has(PROVIDER_TOKEN_SECRET)
     log_safe(user_id=admin.get("id"), action="sensitivity.provider_key.read", resource=RESOURCE)
-    return ProviderKeyStatus(set=present, configured=_configured())
+    return SensitivityProviderKeyStatus(set=present, configured=_configured())
 
 
 @router.put("", status_code=204)
-def set_provider_key(body: ProviderKeyBody, admin: dict = Depends(require_super_admin)) -> None:
+def set_provider_key(body: SensitivityProviderKeyBody, admin: dict = Depends(require_super_admin)) -> None:
     """Store the bearer token the sensitivity HTTP provider is called with. The provider reads it on its next
     call. Only while the session_sensitivity switch is on."""
     _switch_on()

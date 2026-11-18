@@ -59,7 +59,7 @@ class HttpProvider:
             return self._client, False
         from src.net.ssrf_safe_client import build_client
 
-        return build_client(timeout=self._timeout_s, https_only=True, private_networks="refuse"), True
+        return build_client(timeout=self._timeout_s, private_networks="allow", follow_redirects=False), True
 
     def rate(
         self,
@@ -108,6 +108,8 @@ class HttpProvider:
             response: httpx.Response | None = None
             try:
                 response = client.post(self._url, json=body, headers=headers, timeout=self._timeout_s)
+            except (httpx.UnsupportedProtocol, httpx.InvalidURL):
+                return error_rating("provider URL is not usable")
             except httpx.HTTPError:
                 failure = "provider unreachable"
             except Exception:
