@@ -1974,8 +1974,9 @@ extraction:
     max_documents_per_pass: 1000
     # Daily spend cap across every connection, in US dollars per UTC day. Used
     # only while `spend_cap_enabled` is on (the extraction_facts_spend_cap
-    # switch); on with no amount caps nothing.
-    # spend_cap_enabled: false
+    # switch), on by default; with no amount the cap is 50 US dollars, 0 caps
+    # nothing.
+    # spend_cap_enabled: true
     # daily_spend_cap_usd: 50
 
     # Let fact extraction run WHILE a crawl is still going, without an

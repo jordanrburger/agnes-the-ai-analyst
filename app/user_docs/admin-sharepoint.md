@@ -217,9 +217,8 @@ them, while the browser pages still show an admin everything.
   waiting. `--clear-extract-since` brings them back. A trial on named
   documents still reads them.
 - **Daily spend cap** in Instance settings stops extraction for the rest of the
-  UTC day once it has spent the amount you set, across every connection. Turn
-  it on and set an amount: on with no amount caps nothing, and the source says
-  so.
+  UTC day once it has spent the amount you set, across every connection. It is
+  on by default at 50 US dollars a day; set another amount, or 0 for no cap.
 - **Read long tables in parts** in Instance settings (off by default) reads a
   long table, such as a price list, one table part (a run of rows) at a time. Read in one go,
   a table of a few hundred rows is cut off halfway and the rest of its rows
