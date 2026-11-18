@@ -26,6 +26,8 @@ const syncStatus = (configured: Record<string, boolean>): DirectorySyncStatus =>
       label: provider,
       configured: on,
       counts: { people: 1 },
+      groups: { state: 'ok', summary: 'Syncing.' },
+      people: { state: 'ok', summary: 'Syncing.' },
     })),
   }) as unknown as DirectorySyncStatus
 
