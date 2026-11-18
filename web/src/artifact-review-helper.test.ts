@@ -133,7 +133,8 @@ describe('artifact review helper highlights', () => {
     expect(document.querySelectorAll('td')).toHaveLength(4)
     expect(document.querySelectorAll('li')).toHaveLength(2)
     expect(document.querySelectorAll('mark tr, mark td, mark li')).toHaveLength(0)
-    expect(document.querySelectorAll('mark[data-pub-tid="t1"]')).toHaveLength(2)
+    const highlighted = [...document.querySelectorAll('mark[data-pub-tid="t1"]')]
+    expect(highlighted.map((mark) => mark.textContent).join('')).toBe('environment.Roman')
 
     send([])
     expect(document.body.innerHTML).toBe(table)
