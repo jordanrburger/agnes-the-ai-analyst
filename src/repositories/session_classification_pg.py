@@ -31,6 +31,7 @@ _CHAT_OWNER = (
     "coalesce((select u.id from users u where u.email = cs.user_email order by u.id limit 1), "
     "(select u.id from users u where lower(u.email) = lower(cs.user_email) order by u.id limit 1))"
 )
+_CHAT_RATABLE = "cs.channel_thread_id is null and cs.last_message_at is not null and " + _CHAT_OWNER + " is not null"
 _DUE_CANDIDATES = sa.text(
     "with tracked as (select source, thread_id from session_classification "
     "where source = any(:sources) and purged_at is null and " + _ATTENTION + "), "
@@ -63,9 +64,8 @@ _DUE_CANDIDATES = sa.text(
     "where s.client = any(:clients) and s.client_session_id = u.session_id) "
     "group by u.session_id), "
     "chats as (select cast(:chat as text) as source, cs.id as thread_id, " + _CHAT_OWNER + " as user_id, 1 as owners, "
-    "cs.started_at as first_at, cs.last_message_at as end_at, cs.last_message_at as changed_at "
-    "from chat_sessions cs join chat_keys k on k.thread_id = cs.id "
-    "where cs.channel_thread_id is null and cs.last_message_at is not null), "
+    "cs.last_message_at as first_at, cs.last_message_at as end_at, cs.last_message_at as changed_at "
+    "from chat_sessions cs join chat_keys k on k.thread_id = cs.id where " + _CHAT_RATABLE + "), "
     "sessions as (select * from store union all select * from files "
     "union all select * from chats where user_id is not null) "
     "select c.source, c.thread_id, c.user_id, c.owners, c.first_at, c.end_at, c.changed_at, "
@@ -348,18 +348,24 @@ class SessionClassificationPgRepository:
         ids = [chat_id for chat_id in dict.fromkeys(chat_ids) if chat_id]
         if not ids:
             return set()
-        since = self.enabled_since()
+        since = self.enabled_floor()
+        if since is None:
+            return set()
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT cs.id FROM chat_sessions cs WHERE cs.id = ANY(:ids) "
-                    "AND (cs.channel_thread_id IS NOT NULL OR cs.started_at < :since) "
-                    "AND NOT EXISTS (SELECT 1 FROM session_classification sc "
-                    "WHERE sc.source = 'chat' AND sc.thread_id = cs.id)"
+                    "SELECT cs.id FROM chat_sessions cs WHERE cs.id = ANY(:ids) AND NOT (" + _CHAT_RATABLE + " "
+                    "AND (cs.last_message_at >= :since OR EXISTS (SELECT 1 FROM session_classification sc "
+                    "WHERE sc.source = 'chat' AND sc.thread_id = cs.id AND sc.purged_at IS NULL)))"
                 ),
                 {"ids": ids, "since": since},
             ).all()
         return {row[0] for row in rows}
+
+    def enabled_floor(self) -> datetime | None:
+        with self._engine.connect() as conn:
+            value = conn.execute(sa.select(_STATE.c.value).where(_STATE.c.key == ENABLED_SINCE_KEY)).scalar()
+        return datetime.fromisoformat(value) if value else None
 
     def erase_chat_messages(self, chat_id: str, placeholder: str) -> int:
         with self._engine.begin() as conn:

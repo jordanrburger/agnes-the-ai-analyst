@@ -743,3 +743,30 @@ def test_chat_erase_keeps_usage_and_removes_text_and_export(chat_store, monkeypa
     assert _signal_sources(pg_engine_at_head) == {"analyst"}
     assert not export.exists() and not sidecar.exists()
     assert repo.get("chat", "c1")["purged_at"] is not None
+
+
+def test_a_chat_the_rater_can_never_reach_is_never_and_a_continued_one_is_not(pg_engine_at_head):
+    from datetime import UTC, datetime, timedelta
+
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    now = datetime.now(UTC)
+    with pg_engine_at_head.begin() as conn:
+        conn.execute(sa.text("insert into users (id, email) values ('owner', 'owner@example.com')"))
+        conn.execute(
+            sa.text(
+                "insert into chat_sessions (id, user_email, surface, started_at, last_message_at) values "
+                "('ghost', 'gone@example.com', 'web', :now, :now), "
+                "('continued', 'owner@example.com', 'web', :old, :now)"
+            ),
+            {"now": now, "old": now - timedelta(days=90)},
+        )
+    assert repo.unratable_chats(["ghost", "continued"]) == set()
+    with pg_engine_at_head.begin() as conn:
+        conn.execute(
+            sa.text(
+                "insert into session_sensitivity_state (key, value, updated_at) "
+                "values ('enabled_since', cast(:v as jsonb), now())"
+            ),
+            {"v": f'"{(now - timedelta(days=1)).isoformat()}"'},
+        )
+    assert repo.unratable_chats(["ghost", "continued"]) == {"ghost"}

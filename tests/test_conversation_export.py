@@ -920,6 +920,9 @@ def test_the_push_sink_sends_only_rated_chats_and_stops_at_an_unrated_one(monkey
     from app.worker import kinds_conversation_export as sink
     from src.session_sensitivity.policy import SensitivityConfig
 
+    import src.conversation_export as export_module
+
+    monkeypatch.setattr(sink, "iter_conversations", export_module.iter_conversations)
     states = {"chat_1": "ready", "chat_2": "never", "chat_3": "ready", "chat_4": "wait", "chat_5": "ready"}
     monkeypatch.setattr(instance_config, "get_session_sensitivity_config", lambda: SensitivityConfig())
     monkeypatch.setattr(gate, "analysis_readiness", lambda chat_id, owner, source: states[chat_id])
