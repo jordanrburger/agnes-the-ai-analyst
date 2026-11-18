@@ -56,8 +56,7 @@ export function AskToTrack({
         <Button
           variant="primary"
           type="submit"
-          disabled={!what}
-          disabledReason="Type what you want to follow first"
+          disabledReason={what ? undefined : 'Type what you want to follow first'}
           isLoading={starting}
         >
           <Sparkles size={14} aria-hidden />

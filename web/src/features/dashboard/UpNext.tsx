@@ -271,8 +271,7 @@ function FindingRow({
             variant="invisible"
             size="small"
             aria-label={`Not a problem: ${finding.name}`}
-            disabled={!!monitoring?.busy}
-            disabledReason="Agnes is saving your last change."
+            disabledReason={monitoring?.busy ? 'Agnes is saving your last change.' : undefined}
             onClick={() => monitoring?.dismissFinding(findingId)}
           >
             Not a problem
@@ -792,7 +791,7 @@ function StartCard({ item }: { item: DayItem }) {
         <article className="start-card">
           <p className="start-card__kind">
             <span className="start-card__dot" data-tone="bad" aria-hidden="true" />
-            {[finding.name, finding.value].filter(Boolean).join(' · ')}
+            {finding.name}
           </p>
           <p className="start-card__title">{sentence(finding.headline)}</p>
           {finding.nextStep && (

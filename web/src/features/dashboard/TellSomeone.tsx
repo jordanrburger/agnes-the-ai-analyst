@@ -91,8 +91,9 @@ export function TellSomeone({
           type="submit"
           variant="primary"
           size="small"
-          disabled={!ready}
-          disabledReason={who.trim() ? 'Write the message first.' : 'Say who should get it.'}
+          disabledReason={
+            ready ? undefined : who.trim() ? 'Write the message first.' : 'Say who should get it.'
+          }
         >
           Continue in chat
         </Button>

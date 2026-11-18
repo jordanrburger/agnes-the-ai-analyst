@@ -9,13 +9,10 @@ import { inlineKind, type InboxResolve } from './useInboxResolve'
 export function NotificationResolve({
   item,
   resolve,
-  lead = false,
 }: {
   item: NotificationItem
   resolve: InboxResolve
-  lead?: boolean
 }) {
-  const main = lead ? 'primary' : 'secondary'
   const kind = inlineKind(item)
   const busy = resolve.busy.has(item.id)
   if (kind === 'access')
@@ -23,7 +20,7 @@ export function NotificationResolve({
       <span className="tw:inline-flex tw:gap-1">
         <Button
           type="button"
-          variant={main}
+          variant="secondary"
           size="small"
           aria-label={`Approve: ${item.title}`}
           aria-keyshortcuts="a"
@@ -47,7 +44,7 @@ export function NotificationResolve({
     return (
       <Button
         type="button"
-        variant={main}
+        variant="secondary"
         size="small"
         aria-label={`Confirm: ${item.title}`}
         onClick={() => resolve.confirmDecision(item)}
@@ -59,7 +56,7 @@ export function NotificationResolve({
     return (
       <Button
         type="button"
-        variant={main}
+        variant="secondary"
         size="small"
         aria-expanded={resolve.answering === item.id}
         aria-label={`Answer: ${item.title}`}
@@ -72,7 +69,7 @@ export function NotificationResolve({
     return (
       <Button
         type="button"
-        variant={main}
+        variant="secondary"
         size="small"
         disabled={busy}
         aria-label={`Retry: ${item.title}`}
