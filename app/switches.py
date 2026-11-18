@@ -6158,7 +6158,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="data_request_source_hints",
         purpose="rollout",
-        issue=7799,
+        issue=7774,
         introduced="2026-11-18",
         config_keys=("features", "data_request_source_hints"),
         env_var="",
