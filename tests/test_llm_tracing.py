@@ -50,13 +50,13 @@ def test_a_failing_generation_is_marked_and_the_error_still_propagates(caplog):
 
 
 @pytest.mark.parametrize(
-    ("content_export", "expected"),
-    [(False, None), (True, "upstream rejected " + "x" * 282)],
+    ("mode", "expected"),
+    [("off", None), ("pseudonymized", None), ("full", "upstream rejected " + "x" * 282)],
 )
-def test_a_failing_generation_logs_a_bounded_provider_message_only_under_content_export(
-    caplog, monkeypatch, content_export, expected
+def test_a_failing_generation_logs_a_bounded_provider_message_only_under_full_content_export(
+    caplog, monkeypatch, mode, expected
 ):
-    monkeypatch.setattr("src.observability.otel.capture_content_enabled", lambda workload=None: content_export)
+    monkeypatch.setattr("src.observability.llm_tracing.content_export_mode", lambda workload=None: mode)
     with caplog.at_level(logging.INFO):
         with pytest.raises(RuntimeError):
             with trace_generation(provider="anthropic", model="claude-x"):
