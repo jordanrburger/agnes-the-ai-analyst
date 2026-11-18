@@ -1213,10 +1213,14 @@ from forming in the first place:
   match is on the name, a different spelling of the name itself does not block
   the merge: the kept entity keeps its name and the other stays one of its
   names. A different value for any other attribute still turns the merge into a
-  review item. When matching entities cannot all be merged together, because
-  of their collections or a keep-apart, each one joins the first group, in
-  that same order, it can join with every member; the groups that result
-  become review items against each other.
+  review item. Entities with different values of the same Identifying
+  Attribute, such as two SKUs, are never merged, even when their names match.
+  An entity without that attribute that matches more than one of them, such as
+  a bare "Rain Shell" beside "Rain Shell RS-100" and "Rain Shell RS-200", is
+  merged with none of them. Both become review items. When matching entities
+  cannot all be merged together, because of their collections or a keep-apart,
+  each one joins the first group, in that same order, it can join with every
+  member; the groups that result become review items against each other.
 
 Whether a match may join entities from different collections follows **Who can
 see a graph node**:
@@ -1262,9 +1266,10 @@ suggestions are listed in the order they build on each other: each counts only
 what the ones above it leave apart, and an attribute that joins nothing new is
 left out. A person name also says how many of its joins rest on initials alone.
 Each comes with
-a few example pairs it would join and how many of its joins would put together
-entities with different values of another identifier, such as two SKUs: a
-suggestion with any of those is probably wrong. Read the examples before you
+a few example pairs it would join and how many pairs it matches that hold
+different values of an identifier, such as two SKUs. The plan keeps those pairs
+apart, as the settings do, so they are not counted as joins. A suggestion with
+many of them is probably wrong. Read the examples before you
 mark one. Try a
 suggestion with the `--identity type.attribute=role` it prints, and mark it in
 the ontology once the plan looks right. Apply the plan as above, with
