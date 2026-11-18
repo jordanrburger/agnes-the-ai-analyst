@@ -1387,7 +1387,7 @@ def _health_lines(data: dict) -> list[str]:
         f"  {senders['sent']} people sent telemetry in the period, {senders['new_senders']} for the first time",
         (
             f"  {nobody['sessions_in_period']:,} session(s) in the period belong to no account "
-            f"({nobody['sessions_total']:,} in all); assign them with `agnes admin telemetry identities --unassigned`"
+            f"({nobody['sessions_total']:,} in all); assign them with `agnes admin telemetry identities --without-account`"
         ),
     ]
     rejected = coverage["rejected"]
@@ -1505,20 +1505,36 @@ def worker_load(
 @app.command("identities", rich_help_panel=_SECTION_SESSIONS)
 def identities(
     unassigned: bool = typer.Option(False, "--unassigned", help="Only identities without an account."),
-    limit: int = typer.Option(100, "--limit", min=1, max=500, help="Maximum rows."),
+    without_account: bool = typer.Option(
+        False,
+        "--without-account",
+        help="Only identities with sessions that belong to no account, most such sessions first.",
+    ),
+    limit: int = typer.Option(100, "--limit", min=1, max=500, help="Rows per page."),
+    cursor: str | None = typer.Option(None, "--cursor", help="Continue from the cursor a previous page printed."),
+    follow: bool = typer.Option(False, "--all", help="Follow the cursor to the last page."),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON instead of a list."),
 ):
     """List client identities seen through shared tokens."""
-    resp = api_get(_IDENTITIES_PATH, params={"unassigned": unassigned, "limit": limit})
-    _identity_error(resp, "telemetry identities")
-    rows = resp.json()["identities"]
+    params: dict = {"unassigned": unassigned, "without_account": without_account, "limit": limit}
+    if cursor:
+        params["cursor"] = cursor
+    rows: list[dict] = []
+    while True:
+        resp = api_get(_IDENTITIES_PATH, params=params)
+        _identity_error(resp, "telemetry identities")
+        body = resp.json()
+        rows += body["identities"]
+        if not (follow and body.get("next_cursor")):
+            break
+        params["cursor"] = body["next_cursor"]
     if as_json:
         typer.echo(json.dumps(rows, indent=2, default=str))
         return
     for r in rows:
         typer.echo(
             f"{r['id']}  {r['kind']:8s} {r['value']}  -> {r.get('user_email') or 'unassigned'}  "
-            f"({r.get('sessions', 0)} sessions)"
+            f"({r.get('sessions', 0)} sessions, {r.get('sessions_without_account', 0)} without an account)"
         )
         hint = "  ".join(
             f"{label} {r[field]}"
@@ -1527,6 +1543,9 @@ def identities(
         )
         if hint:
             typer.echo(f"    hint: {hint}")
+    if "total" in body:
+        more = f"; next page: --cursor {body['next_cursor']}" if body["next_cursor"] else ""
+        typer.echo(f"{len(rows)} of {body['total']}{more}")
 
 
 @app.command("claims", rich_help_panel=_SECTION_SESSIONS)

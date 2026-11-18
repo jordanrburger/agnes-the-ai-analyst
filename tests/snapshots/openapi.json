@@ -26418,6 +26418,10 @@
             "title": "Sessions",
             "type": "integer"
           },
+          "sessions_without_account": {
+            "title": "Sessions Without Account",
+            "type": "integer"
+          },
           "user_email": {
             "anyOf": [
               {
@@ -26456,6 +26460,7 @@
           "first_seen_at",
           "last_seen_at",
           "sessions",
+          "sessions_without_account",
           "reowned_sessions"
         ],
         "title": "AssignedIdentityResponse",
@@ -37153,10 +37158,26 @@
             },
             "title": "Identities",
             "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
           }
         },
         "required": [
-          "identities"
+          "identities",
+          "total"
         ],
         "title": "ClientIdentityList",
         "type": "object"
@@ -37242,6 +37263,10 @@
             "title": "Sessions",
             "type": "integer"
           },
+          "sessions_without_account": {
+            "title": "Sessions Without Account",
+            "type": "integer"
+          },
           "user_email": {
             "anyOf": [
               {
@@ -37279,7 +37304,8 @@
           "assigned_at",
           "first_seen_at",
           "last_seen_at",
-          "sessions"
+          "sessions",
+          "sessions_without_account"
         ],
         "title": "ClientIdentityRow",
         "type": "object"
@@ -200872,7 +200898,7 @@
     },
     "/api/admin/telemetry/identities": {
       "get": {
-        "description": "Client identities seen through shared tokens, with the account each is assigned to and, while the telemetry_identity_hints switch is on, the latest `user.email` and `agnes.user` their sessions sent that matched no account (`hint_*`, a hint for assigning, never used to attribute a session).",
+        "description": "Client identities seen through shared tokens, most recently seen first, with the account each is assigned to, its session count, how many of those sessions belong to no account (`sessions_without_account`) and, while the telemetry_identity_hints switch is on, the latest `user.email` and `agnes.user` their sessions sent that matched no account (`hint_*`, a hint for assigning, never used to attribute a session). `total` counts every identity the filters match; pass `next_cursor` back as `cursor` for the next page (`null` on the last). Under `without_account` an identity whose count changes during a walk can move across the cursor.",
         "operationId": "list_identities_api_admin_telemetry_identities_get",
         "parameters": [
           {
@@ -200886,6 +200912,18 @@
             }
           },
           {
+            "description": "Only identities with at least one session that belongs to no account, most such sessions first.",
+            "in": "query",
+            "name": "without_account",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Only identities with at least one session that belongs to no account, most such sessions first.",
+              "title": "Without Account",
+              "type": "boolean"
+            }
+          },
+          {
             "in": "query",
             "name": "limit",
             "required": false,
@@ -200895,6 +200933,24 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "description": "`next_cursor` of the previous page, with the same filters.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`next_cursor` of the previous page, with the same filters.",
+              "title": "Cursor"
             }
           },
           {

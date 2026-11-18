@@ -247,6 +247,12 @@ def _delete_projection(
         conn.execute(sa.text(f"delete from {quote_ident(table)} where session_file = any(:keys)"), {"keys": keys})
 
 
+_WITHOUT_ACCOUNT = (
+    "select identity_id, count(*) as n from client_sessions "
+    "where owner_user_id is null and identity_id is not null group by identity_id"
+)
+
+
 def identity_of(owner_source: str | None, owner_user_id: str | None) -> str:
     if owner_user_id is None:
         return "unassigned"
@@ -1924,29 +1930,53 @@ class ClientSessionsPgRepository:
             "identities": [dict(row) for row in identities],
         }
 
-    def list_identities(self, *, unassigned_only: bool, limit: int) -> list[dict]:
+    def list_identities(
+        self,
+        *,
+        unassigned_only: bool,
+        without_account_only: bool = False,
+        limit: int,
+        after: tuple | None = None,
+    ) -> tuple[list[dict], int]:
+        params: dict[str, Any] = {"all": not unassigned_only, "limit": limit}
+        later = "i.last_seen_at < :ts or (i.last_seen_at = :ts and i.id > :id)"
+        if without_account_only:
+            join, order = "join", "w.n desc, i.last_seen_at desc, i.id"
+            keyset = f"w.n < :n or (w.n = :n and ({later}))"
+            keys: tuple[str, ...] = ("n", "ts", "id")
+        else:
+            join, order, keyset, keys = "left join", "i.last_seen_at desc, i.id", later, ("ts", "id")
+        if after:
+            params.update(zip(keys, after, strict=True))
+        source = (
+            f"from client_identities i {join} ({_WITHOUT_ACCOUNT}) w on w.identity_id = i.id "
+            "where (:all or i.user_id is null)"
+        )
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
                     sa.text(
-                        "select i.*, (select count(*) from client_sessions s where s.identity_id = i.id) as sessions "
-                        "from client_identities i where (:all or i.user_id is null) "
-                        "order by i.last_seen_at desc, i.id limit :limit"
+                        "select i.*, (select count(*) from client_sessions s where s.identity_id = i.id) as sessions, "
+                        f"coalesce(w.n, 0) as sessions_without_account {source}"
+                        f"{f' and ({keyset})' if after else ''} order by {order} limit :limit"
                     ),
-                    {"all": not unassigned_only, "limit": limit},
+                    params,
                 )
                 .mappings()
                 .all()
             )
-        return [dict(r) for r in rows]
+            total = conn.execute(sa.text(f"select count(*) {source}"), {"all": not unassigned_only}).scalar_one()
+        return [dict(r) for r in rows], int(total)
 
     def get_identity(self, identity_id: str) -> dict | None:
         with self._engine.connect() as conn:
             row = (
                 conn.execute(
                     sa.text(
-                        "select i.*, (select count(*) from client_sessions s where s.identity_id = i.id) as sessions "
-                        "from client_identities i where i.id = :id"
+                        "select i.*, c.sessions, c.sessions_without_account from client_identities i "
+                        "cross join lateral (select count(*) as sessions, "
+                        "count(*) filter (where s.owner_user_id is null) as sessions_without_account "
+                        "from client_sessions s where s.identity_id = i.id) c where i.id = :id"
                     ),
                     {"id": identity_id},
                 )

@@ -532,7 +532,7 @@ export function healthSections(report: TelemetryHealth, context: HealthContext):
       footer: (
         <>
           Assign an identity to a person with{' '}
-          <code>agnes admin telemetry identities --unassigned</code> and{' '}
+          <code>agnes admin telemetry identities --without-account</code> and{' '}
           <code>agnes admin telemetry assign</code>.
         </>
       ),

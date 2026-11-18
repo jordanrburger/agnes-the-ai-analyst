@@ -9,6 +9,7 @@ from app.auth.access import require_admin
 from app.auth.dependencies import get_current_user
 from app.auth.group_sources import group_labels
 from app.auth.super_admin import require_transcript_access
+from app.cursor import decode_key_cursor, encode_key_cursor, raise_invalid_cursor
 from app.worker.kinds_client_session_projection import enqueue_projections
 from src.audit_helpers import log_safe
 from src.repositories import (
@@ -72,6 +73,7 @@ class ClientIdentityRow(BaseModel):
     first_seen_at: datetime
     last_seen_at: datetime
     sessions: int
+    sessions_without_account: int
     hint_user_email: str | None = None
     hint_agnes_user: str | None = None
     hint_seen_at: datetime | None = None
@@ -79,6 +81,8 @@ class ClientIdentityRow(BaseModel):
 
 class ClientIdentityList(BaseModel):
     identities: list[ClientIdentityRow]
+    total: int
+    next_cursor: str | None = None
 
 
 class AssignedIdentityResponse(ClientIdentityRow):
@@ -236,14 +240,41 @@ def quiet_telemetry(admin: dict = Depends(require_admin)) -> dict:
     return {"quiet_after_hours": result.quiet_after_hours, "token_holders": len(result.rows), "members": members}
 
 
+def _identity_cursor(listing: str, row: dict) -> str:
+    key = [str(row["sessions_without_account"])] if listing == "without_account" else []
+    return encode_key_cursor([listing, *key, row["last_seen_at"].isoformat(), row["id"]])
+
+
+def _identity_after(listing: str, cursor: str) -> tuple:
+    try:
+        key = decode_key_cursor(cursor, parts=4 if listing == "without_account" else 3)
+        if key is None or key[0] != listing:
+            raise ValueError("cursor from another listing")
+        *count, seen, identity_id = key[1:]
+        return (*(int(n) for n in count), datetime.fromisoformat(seen), identity_id)
+    except ValueError:
+        raise_invalid_cursor()
+
+
 @router.get("/identities", response_model=ClientIdentityList)
 def list_identities(
     unassigned: bool = Query(False),
+    without_account: bool = Query(
+        False,
+        description="Only identities with at least one session that belongs to no account, most such sessions first.",
+    ),
     limit: int = Query(100, ge=1, le=500),
+    cursor: str | None = Query(None, description="`next_cursor` of the previous page, with the same filters."),
     admin: dict = Depends(require_admin),
 ) -> dict:
-    """Client identities seen through shared tokens, with the account each is assigned to and, while the telemetry_identity_hints switch is on, the latest `user.email` and `agnes.user` their sessions sent that matched no account (`hint_*`, a hint for assigning, never used to attribute a session)."""
-    rows = client_sessions_repo().list_identities(unassigned_only=unassigned, limit=limit)
+    """Client identities seen through shared tokens, most recently seen first, with the account each is assigned to, its session count, how many of those sessions belong to no account (`sessions_without_account`) and, while the telemetry_identity_hints switch is on, the latest `user.email` and `agnes.user` their sessions sent that matched no account (`hint_*`, a hint for assigning, never used to attribute a session). `total` counts every identity the filters match; pass `next_cursor` back as `cursor` for the next page (`null` on the last). Under `without_account` an identity whose count changes during a walk can move across the cursor."""
+    listing = "without_account" if without_account else "recent"
+    after = _identity_after(listing, cursor) if cursor else None
+    rows, total = client_sessions_repo().list_identities(
+        unassigned_only=unassigned, without_account_only=without_account, limit=limit + 1, after=after
+    )
+    next_cursor = _identity_cursor(listing, rows[limit - 1]) if len(rows) > limit else None
+    rows = rows[:limit]
     mask_hints(rows)
     emails = users_repo().get_by_ids([r["user_id"] for r in rows if r["user_id"]])
     for r in rows:
@@ -252,9 +283,9 @@ def list_identities(
         user_id=admin["id"],
         action="telemetry.identities.read",
         resource="telemetry:identities",
-        params={"unassigned": unassigned},
+        params={"unassigned": unassigned, "without_account": without_account},
     )
-    return {"identities": rows}
+    return {"identities": rows, "total": total, "next_cursor": next_cursor}
 
 
 def _assignable_user(ref: str) -> dict:

@@ -29791,6 +29791,7 @@ export interface components {
             last_seen_at: string;
             reowned_sessions: number;
             sessions: number;
+            sessions_without_account: number;
             user_email: string | null;
             user_id: string | null;
             value: string;
@@ -31450,6 +31451,8 @@ export interface components {
         };
         ClientIdentityList: {
             identities: components["schemas"]["ClientIdentityRow"][];
+            next_cursor?: string | null;
+            total: number;
         };
         ClientIdentityRow: {
             assigned_at: string | null;
@@ -31462,6 +31465,7 @@ export interface components {
             kind: string;
             last_seen_at: string;
             sessions: number;
+            sessions_without_account: number;
             user_email: string | null;
             user_id: string | null;
             value: string;
@@ -75075,7 +75079,9 @@ export interface operations {
         parameters: {
             query?: {
                 unassigned?: boolean;
+                without_account?: boolean;
                 limit?: number;
+                cursor?: string | null;
             };
             header?: {
                 authorization?: string | null;
