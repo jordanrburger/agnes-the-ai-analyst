@@ -153,7 +153,12 @@ def _ai_provider_options(options: list[str]) -> list[str]:
 
 
 _GROUP_LIST_SETTINGS = frozenset(
-    {"session_telemetry.required_for_groups", "corporate_memory_v2.knowledge_groups", "people.unlisted_groups"}
+    {
+        "session_telemetry.required_for_groups",
+        "corporate_memory_v2.knowledge_groups",
+        "people.hidden_groups",
+        "people.unlisted_groups",
+    }
 )
 
 
