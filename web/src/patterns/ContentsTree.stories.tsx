@@ -54,6 +54,10 @@ export default meta
 type Story = StoryObj<typeof meta>
 
 export const InASpace: Story = {
+  args: { link: { label: 'Open map', onSelect: () => undefined } },
+}
+
+export const WithAnExternalLink: Story = {
   args: { link: { label: 'Open full map', href: '#', external: true } },
 }
 

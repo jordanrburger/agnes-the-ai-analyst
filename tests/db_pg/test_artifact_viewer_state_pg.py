@@ -361,6 +361,7 @@ def test_the_roster_lists_only_shown_readers_to_a_person_in_their_own_session(wo
     monkeypatch.setattr("app.artifacts.presence_hub.hub", lambda: types.SimpleNamespace(rooms=rooms))
     artifact_viewer_state._ROSTER_AUDIT.reset()
     url = f"/api/artifacts/{artifact['id']}/presence"
+    seen = world.client.get(f"/api/artifacts/{artifact['id']}", headers=world.tokens[BOB]).json()["head_version"]
 
     first = world.client.get(url, params={"version": 1}, headers=world.tokens[BOB])
     assert first.status_code == 200, first.text
@@ -369,6 +370,7 @@ def test_the_roster_lists_only_shown_readers_to_a_person_in_their_own_session(wo
         "visibility": "unset",
         "count": 1,
         "people": [{"u": "k1", "name": "Carol", "colour": "#123456"}],
+        "head_version": seen,
     }
     assert first.headers["cache-control"] == NO_STORE
     world.client.get(url, params={"version": 1}, headers=world.tokens[BOB])
@@ -376,7 +378,7 @@ def test_the_roster_lists_only_shown_readers_to_a_person_in_their_own_session(wo
     assert len([r for r in rows if r.get("user_id") == BOB]) == 1
 
     pat = world.client.get(url, params={"version": 1}, headers=_pat(BOB)).json()
-    assert pat == {"enabled": False, "visibility": "unset", "count": 0, "people": []}
+    assert pat == {"enabled": False, "visibility": "unset", "count": 0, "people": [], "head_version": seen}
     assert world.client.get(url, params={"version": 1}, headers=world.tokens[STRANGER]).status_code == 404
     world.switches["artifact_live_cursors"] = False
     assert world.client.get(url, params={"version": 1}, headers=world.tokens[BOB]).json()["enabled"] is False

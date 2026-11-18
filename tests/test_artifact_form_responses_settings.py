@@ -76,6 +76,25 @@ def test_cli_settings_form_responses_flag(monkeypatch):
     assert seen["json"] == {"form_responses": False}
 
 
+def test_cli_settings_open_as_flag(monkeypatch):
+    seen = {}
+
+    def fake_patch(path, json):
+        seen["json"] = json
+        return _resp(200, {"id": "A", "open_as": json["open_as"]})
+
+    monkeypatch.setattr("cli.commands.artifact.api_patch", fake_patch)
+    monkeypatch.setattr("cli.commands.artifact.api_get", lambda path, **kw: _resp(404))
+    result = CliRunner().invoke(app, ["artifact", "settings", "A", "--open-as", "full-page"])
+    assert result.exit_code == 0, result.output
+    assert seen["json"] == {"open_as": "full_page"}
+    assert "open_as" in result.output
+    result = CliRunner().invoke(app, ["artifact", "settings", "A", "--open-as", "viewer"])
+    assert seen["json"] == {"open_as": "viewer"}
+    result = CliRunner().invoke(app, ["artifact", "settings", "A", "--open-as", "sideways"])
+    assert result.exit_code == 2
+
+
 def test_cli_comments_origin_filter(monkeypatch):
     seen = {}
 

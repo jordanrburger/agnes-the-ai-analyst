@@ -46,7 +46,7 @@ _PUB_COLS_BASE = (
     "comments_visible, reader_menu, form_responses, reader_menu_hidden, design_system_ref, content_system_ref, writing_style_ref, data_mode, data_identity_user_id, "
     "refresh_min_interval_s, "
     "remote_allowed, readership_enabled, share_generation, data_generation, public_snapshot_allowed, expires_at, "
-    "presentation, expiry_reminder_days, expiry_remind_editors, expiry_reminder_agent_id, expiry_revision, "
+    "presentation, open_as, expiry_reminder_days, expiry_remind_editors, expiry_reminder_agent_id, expiry_revision, "
     "chat_enabled, chat_agent_id, chat_suggested_questions, live_cursors, cover_key, cover_sha256, cover_updated_at, "
     "original_created_at, original_updated_at, last_edited_at, origin, imported_from, content_kind, created_at, updated_at"
 )
@@ -113,6 +113,7 @@ _SETTINGS_WHITELIST = frozenset(
         "owner_user_id",
         "expires_at",
         "presentation",
+        "open_as",
         # Wave 2 Task 5: readership is toggled through the generic settings
         # PATCH (spec §3), unlike the other wave-2 columns in
         # ``_DATA_SETTINGS_WHITELIST`` above — it carries no extra

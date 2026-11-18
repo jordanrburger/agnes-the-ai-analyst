@@ -46,7 +46,8 @@ import {
 } from './styles'
 import { isInlineImage, uploadUrl } from './uploads'
 import { useReplyFileDrop } from './useReplyFileDrop'
-import { reporterName, viaSuffix } from './via'
+import { PersonName } from './PersonName'
+import { reporterEmail, reporterName, viaSuffix } from './via'
 
 hostedIn('SidePanel')
 
@@ -493,7 +494,8 @@ export function IssueDetailSheetBody({
 
         {reply && (
           <p id="iss-detail-reporter" style={REPORTER}>
-            {'Reported by ' + reporterName(detail)}
+            {'Reported by '}
+            <PersonName name={reporterName(detail)} email={reporterEmail(detail)} />
           </p>
         )}
 

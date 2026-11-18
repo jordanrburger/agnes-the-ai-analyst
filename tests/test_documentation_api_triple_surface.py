@@ -4503,6 +4503,19 @@ _EXEMPT: dict[str, str] = {
         "CLI-reachable (agnes admin sharepoint acl map-site-group) but deliberately not "
         "MCP-exposed: mirrors scopes/scopes-bulk's own group-grant/visibility-write exemption"
     ),
+    "/api/sharepoint/connections/{connection_id}/sites": (
+        "register, remove and list a connection's SharePoint sites by URL: CLI-reachable (agnes admin sharepoint "
+        "site add|remove|list) but deliberately not MCP-exposed, since its callers are an outside onboarding "
+        "script's narrow service-account token and admins, and removing a site purges documents"
+    ),
+    "/api/admin/sharepoint/connections/{connection_id}/site-registration": (
+        "name a connection's site registrars and preset groups: CLI-reachable (agnes admin sharepoint site "
+        "registration) but not MCP-exposed under the admin credential-provisioning exemption"
+    ),
+    "/api/admin/sharepoint/connections/{connection_id}/site-registration/tokens": (
+        "mint a write:sharepoint-sites token for a site registrar: CLI-reachable (agnes admin sharepoint site "
+        "token) but never MCP-exposed under the admin credential-provisioning exemption"
+    ),
     "/api/admin/sharepoint/connections/{connection_id}/manual-sites": (
         "persist/forget a site the admin resolved by URL — the Sites.Selected escape "
         "hatch's other half, keeping the wizard's step-2 sites level populated across "

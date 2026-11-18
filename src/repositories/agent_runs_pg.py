@@ -1154,6 +1154,14 @@ class AgentRunsPgRepository:
             ).first()
         return row.end_detail if row is not None and isinstance(row.end_detail, dict) else None
 
+    def run_id_for_turn(self, session_id: str, turn_id: str) -> str | None:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text("SELECT id FROM agent_runs WHERE session_id = :sid AND turn_id = :tid LIMIT 2"),
+                {"sid": session_id, "tid": turn_id},
+            ).all()
+        return str(rows[0].id) if len(rows) == 1 else None
+
     def record_end_facts(
         self,
         *,

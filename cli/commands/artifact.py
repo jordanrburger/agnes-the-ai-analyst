@@ -2379,6 +2379,7 @@ _SETTINGS_CHOICES: dict[str, tuple[str, ...]] = {
     "--visibility": ("instance", "public"),
     "--audience": ("everyone", "shared"),
     "--presentation": ("off", "available", "start"),
+    "--open-as": ("viewer", "full-page", "full_page"),
 }
 
 
@@ -2431,6 +2432,12 @@ def settings(
         "--presentation",
         help="off | available | start: 'off' drops the reader-menu Present item, 'available' is today's "
         "behaviour, 'start' opens the reader head straight into presentation mode",
+    ),
+    open_as: str | None = typer.Option(
+        None,
+        "--open-as",
+        help="viewer | full-page: how the artifact opens for members. 'viewer' is the in-app viewer (default), "
+        "'full-page' opens the standalone viewer with the whole window",
     ),
     expires: str | None = typer.Option(
         None,
@@ -2509,6 +2516,7 @@ def settings(
         ("--visibility", visibility),
         ("--audience", audience),
         ("--presentation", presentation),
+        ("--open-as", open_as),
     ):
         if value is not None and value not in _SETTINGS_CHOICES[flag]:
             typer.echo(f"Error: {flag} must be one of {', '.join(_SETTINGS_CHOICES[flag])}", err=True)
@@ -2526,6 +2534,7 @@ def settings(
             ("readership_enabled", readership),
             ("live_cursors", live_cursors),
             ("presentation", presentation),
+            ("open_as", open_as.replace("-", "_") if open_as is not None else None),
         )
         if v is not None
     }
@@ -2616,6 +2625,7 @@ def settings(
         "readership_enabled",
         "live_cursors",
         "presentation",
+        "open_as",
         "has_password",
         "expires_at",
         "expiry_reminder_days",

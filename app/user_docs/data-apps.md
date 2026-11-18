@@ -51,12 +51,18 @@ authoring access. Admins give it to a group in [Access](/admin/access) under
 The easiest way is to ask for it in [chat](/chat). {{ brand }} writes the
 code, starts the app and shows you a live preview inside the conversation.
 
-1. **Describe what you want.** Be specific about the data, the audience and
-   the interactions:
+1. **Ask for an app and describe what you want.** Be specific about the
+   data, the audience and the interactions:
 
-   > Build a dashboard of weekly active customers by region from our
+   > Build an app that shows weekly active customers by region from our
    > customer activity data, with a date-range filter and a table of the
    > top 20 accounts underneath.
+
+   Say "app": a request for a dashboard or a report gets an
+   [artifact](/documentation/artifacts) by default, which costs far less to
+   run. {{ brand }} builds an app without being asked only when the need is
+   something an artifact cannot do, such as its own backend, a multi-step
+   workflow or records it stores.
 
 2. **Look at the preview.** {{ brand }} works on a draft copy and opens it
    in a preview pane in the conversation. The first start can take a little while as the app

@@ -2077,6 +2077,18 @@ def get_instance_copyright() -> str:
     return (raw or "").strip()
 
 
+INSTANCE_SLUG_RE = re.compile(r"[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?")
+
+
+def is_valid_instance_slug(value: object) -> bool:
+    return isinstance(value, str) and INSTANCE_SLUG_RE.fullmatch(value) is not None
+
+
+def get_instance_slug() -> str | None:
+    value = get_value("instance", "slug", default="")
+    return value if is_valid_instance_slug(value) else None
+
+
 def get_instance_brand() -> str:
     """Product-name brand string surfaced to end users in the analyst-facing
     UI (``/home`` hero copy, ``/setup``, ``/login``, the clipboard setup
