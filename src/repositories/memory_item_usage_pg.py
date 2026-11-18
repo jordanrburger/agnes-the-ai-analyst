@@ -117,6 +117,24 @@ class MemoryItemUsagePgRepository:
                     found.setdefault((source, thread_id), set()).add(item_id)
         return found
 
+    def kinds_by_conversation(
+        self, keys: Sequence[tuple[str, str]], *, reader: MemoryReader
+    ) -> dict[tuple[str, str], dict[str, set[str]]]:
+        wanted = [(source, thread_id) for source, thread_id in dict.fromkeys(keys) if source and thread_id]
+        usage = self._usage
+        found: dict[tuple[str, str], dict[str, set[str]]] = {}
+        with self._engine.connect() as conn:
+            for start in range(0, len(wanted), _CHUNK):
+                chunk = wanted[start : start + _CHUNK]
+                stmt = (
+                    sa.select(usage.c.source, usage.c.thread_id, usage.c.item_id, usage.c.kind)
+                    .where(sa.tuple_(usage.c.source, usage.c.thread_id).in_(chunk), self._visible_item(reader))
+                    .distinct()
+                )
+                for source, thread_id, item_id, kind in conn.execute(stmt):
+                    found.setdefault((source, thread_id), {}).setdefault(item_id, set()).add(kind)
+        return found
+
     def recent_use_counts(
         self,
         item_ids: Sequence[str],
