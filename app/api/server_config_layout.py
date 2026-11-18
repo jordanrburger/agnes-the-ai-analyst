@@ -3990,6 +3990,15 @@ FIELDS: dict[str, _Field] = {
         "control": "text",
         "essential": 38,
     },
+    "instance.slug": {
+        "label": "Instance slug",
+        "area": "ai",
+        "group": "AI provider",
+        "tier": "advanced",
+        "help": "Short machine name of this instance: lower-case letters, digits and hyphens, starting with "
+        "a letter. Vertex AI calls carry it as agnes_instance. Leave empty to use the host of the public URL.",
+        "control": "text",
+    },
     "instance.brand": {
         "label": "Product name",
         "area": "look",

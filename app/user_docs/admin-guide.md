@@ -808,9 +808,13 @@ needs a region that serves it; the built-in Haiku default is Haiku 5.5, which
 call. To remove a mapping, send `null` for it through the API.
 
 With the **vertex_request_labels** switch on, Vertex calls carry billing
-labels: `agnes_instance` (the instance's name) and, when the call has one,
-`agnes_workload` (chat, extraction, OCR and so on), which Google copies into
-the billing export. Chat models reached through Vertex's OpenAI-compatible
+labels: `agnes_instance` (the instance's name: **Instance slug** under
+**AI → AI provider**, else the host of the public URL), `agnes_hostname` (the
+host of the public URL), when the call has one `agnes_workload` (chat,
+extraction, OCR and so on) and, on Google Cloud, `gcp_project_id` and
+`gcp_project_number` (the project the instance runs in), which Google copies
+into the billing export. An instance outside Google Cloud sends no `gcp_*`
+labels. Chat models reached through Vertex's OpenAI-compatible
 endpoint are not labelled. **AI → vertex → request_labels** adds your own fixed labels, such as
 a cost centre, or replaces `agnes_instance`. Keys and values use lowercase
 letters, digits, `_` and `-`; anything else is cleaned up. Keep the values few

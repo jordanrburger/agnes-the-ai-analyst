@@ -475,7 +475,8 @@ def llm_provision(
     admin's `chat.enabled: false`, `chat.llm.model`, `ai.model` and
     `chat.vertex_background_model` only while unset, and,
     when `request_labels` is sent, `ai.vertex.request_labels` and
-    `features.vertex_request_labels`, through the server-config save path. An
+    `features.vertex_request_labels`, and `instance.slug` when `instance_slug`
+    is sent, through the server-config save path. An
     identical repeat changes nothing; only the keys whose effective value
     differs are saved."""
     from app.api.admin import ServerConfigUpdateRequest, update_server_config
@@ -505,6 +506,7 @@ def llm_provision(
             "vertex_project_id": body.vertex.project_id,
             "vertex_region": body.vertex.region,
             "request_label_keys": sorted(body.request_labels or {}),
+            "instance_slug": body.instance_slug,
             **outcomes,
             "changed": result.changed,
             "restart_required": result.restart_required,

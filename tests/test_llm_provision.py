@@ -33,7 +33,11 @@ REFUSED = [
     ({**BODY, "request_labels": {"agnes_workload": "chat"}}, BOOTSTRAP, 422),
     ({**BODY, "request_labels": {"agnes_instance": "Not Valid"}}, BOOTSTRAP, 422),
     ({**BODY, "request_labels": {"agnes_instance": "-prod-"}}, BOOTSTRAP, 422),
-    ({**BODY, "request_labels": {f"k{i}": "v" for i in range(31)}}, BOOTSTRAP, 422),
+    ({**BODY, "request_labels": {f"k{i}": "v" for i in range(28)}}, BOOTSTRAP, 422),
+    ({**BODY, "request_labels": {"gcp_project_id": "spoof"}}, BOOTSTRAP, 422),
+    ({**BODY, "instance_slug": "9lives"}, BOOTSTRAP, 422),
+    ({**BODY, "instance_slug": "prod-"}, BOOTSTRAP, 422),
+    ({**BODY, "instance_slug": None}, BOOTSTRAP, 422),
     ({**BODY, "chat_enabled": False}, BOOTSTRAP, 422),
     ({**BODY, "chat_enabled": None}, BOOTSTRAP, 422),
     ({**BODY, "chat_enabled": "true"}, BOOTSTRAP, 422),
@@ -53,6 +57,7 @@ def test_refused_calls_change_nothing(client):
     assert get_value("ai", "vertex", "project_id") is None
     assert get_value("chat", "enabled") is None
     assert get_value("ai", "model") is None
+    assert get_value("instance", "slug") is None
 
 
 def test_provision_is_idempotent_reports_restart_only_for_chat_and_keeps_an_admin_chat_off(client):
@@ -95,5 +100,9 @@ def test_request_labels_turn_on_the_label_switch(client):
     assert get_value("features", "vertex_request_labels") is True
     assert _post(client, body).json() == {"changed": False, "restart_required": False}
     assert _post(client, {**BODY, "request_labels": {"team": "x"}}).status_code == 200
-    overflow = _post(client, {**BODY, "request_labels": {f"k{i}": "v" for i in range(30)}})
+    overflow = _post(client, {**BODY, "request_labels": {f"k{i}": "v" for i in range(27)}})
     assert overflow.status_code == 422 and overflow.json()["detail"]["error"] == "too_many_labels"
+    assert _post(client, {**BODY, "instance_slug": "llm-test-b"}).json()["changed"] is True
+    reset_cache()
+    assert get_value("instance", "slug") == "llm-test-b"
+    assert _post(client, {**BODY, "instance_slug": "llm-test-b"}).json()["changed"] is False
