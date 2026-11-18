@@ -300,7 +300,13 @@ it('sends an unanswered question again from its Not answered line', async () => 
   try {
     await waitFor(() => expect(t.sockets).toHaveLength(1))
     t.frame(0, { type: 'admission_ready', protocol: 1 })
-    act(() => t.result.current.send('Which region grew most?'))
+    act(() =>
+      t.result.current.send(
+        'Which region grew most?',
+        { uploads: [], artifacts: [] },
+        { selection: null, run: { runId: 'run-7', headline: 'Weekly sales' }, about: null },
+      ),
+    )
     await waitFor(() =>
       expect(t.sockets[0]!.sent.filter((f) => f.type === 'user_msg')).toHaveLength(1),
     )
@@ -319,8 +325,8 @@ it('sends an unanswered question again from its Not answered line', async () => 
       expect(t.sockets[0]!.sent.filter((f) => f.type === 'user_msg')).toHaveLength(2),
     )
     const again = t.sockets[0]!.sent.filter((f) => f.type === 'user_msg')[1]!
-    expect(again.text).toBe('Which region grew most?')
     expect(again.client_msg_id).not.toBe(first.client_msg_id)
+    expect({ ...again, client_msg_id: first.client_msg_id }).toEqual(first)
   } finally {
     t.cleanup()
   }

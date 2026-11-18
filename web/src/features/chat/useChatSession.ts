@@ -180,6 +180,8 @@ const messageText = (state: TranscriptState, clientMsgId: string) => {
   return ''
 }
 
+const ACCEPTED_REQUESTS_KEPT = 20
+
 const turnQuestion = (state: TranscriptState, turnId: string) => {
   let last = ''
   for (const item of state.items) {
@@ -295,9 +297,13 @@ export const useChatSession = ({
   const sendRef = useRef<
     (text: string, taken?: TakenAttachments, context?: ComposerContext) => void
   >(() => {})
-  const sendAgain = useCallback((text: string) => {
+  const acceptedRequests = useRef(
+    new Map<string, { taken: TakenAttachments; context: ComposerContext }>(),
+  )
+  const sendAgain = useCallback((turnId: string, text: string) => {
+    const request = acceptedRequests.current.get(turnId)
     setLine(null)
-    sendRef.current(text)
+    sendRef.current(text, request?.taken ?? EMPTY_TAKEN, request?.context ?? EMPTY_CONTEXT)
   }, [])
   const [loading, setLoading] = useState(chatId !== null)
   const [revalidating, setRevalidating] = useState(false)
@@ -741,7 +747,9 @@ export const useChatSession = ({
         const outcome =
           turn.stop || turn.state === 'stopped'
             ? null
-            : outcomeLine(turn.state, turnQuestion(live.current.state, turn.turn_id), sendAgain)
+            : outcomeLine(turn.state, turnQuestion(live.current.state, turn.turn_id), (text) =>
+                sendAgain(turn.turn_id, text),
+              )
         if (outcome) setLine(outcome)
       },
       onStopTurns: (turns, id) => {
@@ -904,6 +912,17 @@ export const useChatSession = ({
           const done = frame.client_msg_id
           updatePending(id, (list) => list.filter((s) => s.id !== done))
           if (frame.type === 'user_message_ack') {
+            if (frame.turn_id) {
+              const accepted = acceptedRequests.current
+              accepted.set(frame.turn_id, {
+                taken: { uploads: [], artifacts: submitExtras.current.get(done)?.artifacts ?? [] },
+                context: submitContext.current.get(done) ?? EMPTY_CONTEXT,
+              })
+              for (const key of accepted.keys()) {
+                if (accepted.size <= ACCEPTED_REQUESTS_KEPT) break
+                accepted.delete(key)
+              }
+            }
             submitExtras.current.delete(done)
             submitContext.current.delete(done)
           } else {
@@ -964,7 +983,9 @@ export const useChatSession = ({
     } else {
       const outcome =
         frame.outcome && frame.outcome !== 'stopped'
-          ? outcomeLine(frame.outcome, turnQuestion(live.current.state, frame.turn_id), sendAgain)
+          ? outcomeLine(frame.outcome, turnQuestion(live.current.state, frame.turn_id), (text) =>
+              sendAgain(frame.turn_id, text),
+            )
           : null
       if (outcome) setLine(outcome)
     }
