@@ -148,6 +148,36 @@ only on your own card and to an admin with admin rights active; on anyone else's
 card there is none, so nobody learns that a colleague has private or draft
 agents.
 
+## Groups
+
+A person's **Groups** row lists the access groups they are in, as chips, on
+their panel, on their profile and on the hover card: up to three, then **+N**
+for the rest. A chip opens the **group page**: the group's name, where it comes
+from (a manual group, a directory sync or an identity provider) and its members
+as People rows. **Groups** in the **⋯** menu of People opens the list of every
+group you may see, with a search box and a member count; the groups are also
+reached from the chips. On the Org chart, the **Group** view has a picker and
+lights up the members of the chosen group (`?group=access_group&access_group=ID`
+in the address); the List has no group view.
+
+Who sees which group:
+
+- **Everyone** never shows, and neither does a group of service accounts.
+- The **Super admin** group, and, in super admin mode, groups that guard
+  internal data (transcripts, audit or memory), show only to super admins.
+- A group an admin keeps out with **Groups not shown in People**
+  (`people.unlisted_groups`) shows to nobody; an admin with admin rights active
+  still sees it, marked **Unlisted**.
+- A group that is not shown to you is the same "not found" as a group that does
+  not exist, so its name is not revealed.
+
+The members of a group leave out people of `people.hidden_groups` and
+deactivated accounts, and the member counts leave them out too. A person in an
+unlisted group stays listed in People; only the group is hidden.
+
+Groups here only show who belongs where. They grant nothing: access to data,
+agents and apps is still managed under **Admin → Access**.
+
 ## Finding someone
 
 The search box takes any words: a name, a title, a unit, or something a person
@@ -421,6 +451,9 @@ agnes directory unit "Finance / Treasury"
 agnes directory search --view coverage
 agnes directory reporting-lines --highlight operations
 agnes directory person someone@example.com
+agnes directory groups
+agnes directory group "Finance"
+agnes directory reporting-lines --access-group ID
 agnes directory route "refunds"
 agnes directory resolve "lead:Finance / Controlling"
 agnes directory changes --since 7d
@@ -436,7 +469,7 @@ agnes capabilities confirm KEY
 ```
 
 The MCP tools are `directory_search`, `directory_units`, `directory_route`, `directory_person`,
-`directory_unit` (pass the unit's name or path as `unit`), `directory_resolve`, `directory_changes`, `directory_job_description`, `directory_job_description_set`,
+`directory_unit` (pass the unit's name or path as `unit`), `directory_groups`, `directory_group` (a group's id or name; `directory_reporting_lines` also takes `access_group`), `directory_resolve`, `directory_changes`, `directory_job_description`, `directory_job_description_set`,
 `directory_correction_report`, `directory_correction_confirm`, `record_help`, `help_records_list`,
 `help_record_decide`, `find_capability`, `capabilities_list`,
 `capability_declare` and `capability_confirm`; an agent run also has
@@ -558,6 +591,11 @@ sees:
   listed, not counted in the units and not found by anyone else. Their own card
   tells them they are left out. The people who report to a hidden person still
   see them as their manager on their own card.
+- **Groups not shown in People** (`people.unlisted_groups`, empty by default).
+  Group ids or exact Group Keys. The difference from the setting above: that
+  one hides the members of a group, this one hides the group itself, and its
+  members stay listed. An admin with admin rights active still sees such a
+  group, marked Unlisted.
 
 People is switched on by an admin under **People section** in
 [Instance settings](/admin/server-config); it needs the Postgres app-state
