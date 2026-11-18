@@ -444,5 +444,8 @@ def test_interactive_only_leaves_scheduled_runs_and_notification_feeds_out_of_bo
     assert _by_node(interactive["topics"]) == {"bench questions": (1, 1, 2, 1), "returns": (1, 0, 1, 0)}
     assert interactive["comparison"]["unattributed_conversations"] == 3
     assert interactive["interactive_only"] is True
+    chat = {c["corpus"]: c for c in interactive["corpora"]}["chat"]
+    assert chat["conversations_attributed"] == interactive["conversations_attributed"]
+    assert chat["attributed_success_rate"] == interactive["attributed_success_rate"]
     nodes = node_impact(since=NOW - timedelta(days=14), until=NOW, interactive_only=True)
     assert (nodes["bench questions"]["attributed"], nodes["bench questions"]["unattributed"]) == (1, 2)
