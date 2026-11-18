@@ -384,9 +384,14 @@ def _restore_if_unchanged(
     wanted = {item["name"]: item for item in schedules}
     for name in sorted(was.keys() | wanted.keys()):
         new, old = wanted.get(name), was.get(name)
-        same = new and old and all(new[key] == old[key] for key in ("schedule", "prompt", "enabled"))
-        if not same:
+        if not (new and old and _same_schedule(new, old)):
             repo.restore_schedule_if_unchanged(agent_id, name, new, old)
+
+
+def _same_schedule(new: dict[str, Any], old: dict[str, Any]) -> bool:
+    if any(new[key] != old[key] for key in ("schedule", "prompt", "enabled")):
+        return False
+    return "timezone" not in old or new.get("timezone", old["timezone"]) == old["timezone"]
 
 
 class OwnSettingsOut(BaseModel):
