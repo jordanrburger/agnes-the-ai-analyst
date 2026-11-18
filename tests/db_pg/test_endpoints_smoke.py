@@ -6524,7 +6524,11 @@ class TestCantAnswerReportsSmoke:
         s = seeded_app_both
         c = s["client"]
         real = switches.switch_value
-        monkeypatch.setattr(switches, "switch_value", lambda name: name == "cant_answer_reports" or real(name))
+        monkeypatch.setattr(
+            switches,
+            "switch_value",
+            lambda name: name in ("cant_answer_reports", "data_request_source_hints") or real(name),
+        )
         filed = c.post(
             "/api/cant-answer-reports",
             json={"question": "Refunds per country last week?", "missing": "data", "what": "daily refunds by country"},
@@ -6543,6 +6547,8 @@ class TestCantAnswerReportsSmoke:
         assert item["what"] == "daily refunds by country" and item["people"] == 1
         shown = c.get(f"/api/admin/data-requests/{item['id']}", headers=_admin_headers(s))
         assert shown.status_code == 200 and len(shown.json()["request_reports"]) == 1, shown.text
+        started = c.post(f"/api/admin/data-requests/{item['id']}/start", headers=_admin_headers(s))
+        assert started.status_code == 200 and started.json()["state"] == "in_progress", started.text
         resolved = c.post(
             f"/api/admin/data-requests/{item['id']}/resolve",
             json={"resolution": "declined", "note": "Not a source we connect."},

@@ -1415,6 +1415,18 @@ function AgentsRoute() {
         agentAliases={[search.open, openAgent.slug].filter((v): v is string => Boolean(v))}
         sessionId={search.session}
         onAgentCreated={() => void queryClient.invalidateQueries({ queryKey: QUERY_KEY })}
+        onAgentDeleted={(agentId) => {
+          const gone = index.data?.agents.find((a) => a.id === agentId)
+          deletedIds.current.add(agentId)
+          if (agentId === openAgent.id) {
+            void navigate({
+              search: (s) => ({ ...s, open: undefined, session: undefined, run: undefined }),
+              replace: true,
+            })
+          }
+          void queryClient.invalidateQueries({ queryKey: QUERY_KEY })
+          toast(gone ? `Deleted “${gone.name}”.` : 'Deleted the agent.', 'success')
+        }}
         context={{
           agent: openAgent,
           schedules: schedulesByAgent.get(openAgent.id) ?? [],
