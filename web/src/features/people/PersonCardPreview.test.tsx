@@ -88,6 +88,25 @@ describe('the hover card groups', () => {
   })
 })
 
+describe('the hover card unit', () => {
+  const card = (preview: PeopleSearchRow) =>
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <PersonCardPreview row={preview} />
+      </QueryClientProvider>,
+    )
+
+  it('says Not in the directory only for someone the directory does not know', () => {
+    const known = card(row)
+    expect(screen.queryByText('Not in the directory')).toBeNull()
+    known.unmount()
+    card({ ...row, in_directory: false })
+    expect(screen.getByText('Not in the directory')).toBeTruthy()
+  })
+})
+
 describe('the profile groups section', () => {
   const actions = { onEditJobDescription: () => undefined, onReportCorrection: () => undefined }
 

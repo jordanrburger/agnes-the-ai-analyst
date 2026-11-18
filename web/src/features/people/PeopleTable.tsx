@@ -19,6 +19,7 @@ import { formatNumber } from '../../patterns/numberFormat'
 import { pluralize } from '../../patterns/pluralize'
 import { peopleApi, personKey } from './api'
 import { GroupChips } from './GroupChips'
+import { NOT_IN_DIRECTORY } from './peopleView'
 import {
   needsWord,
   personHref,
@@ -98,7 +99,8 @@ export function PersonCardPreview({ row }: { row: PeopleSearchRow }) {
   const facts: Fact[] = []
   if (row.title) facts.push({ label: 'Title', value: row.title })
   const unit = unitLabel(row.unit_path) || row.unit
-  facts.push({ label: 'Unit', value: unit || 'Not in the directory' })
+  if (unit) facts.push({ label: 'Unit', value: unit })
+  else if (!row.in_directory) facts.push({ label: 'Unit', value: NOT_IN_DIRECTORY })
   if (row.manager) facts.push({ label: 'Reports to', value: personName(row.manager) })
   const chips = rowChips(row, 3)
   if (chips.length > 0)
