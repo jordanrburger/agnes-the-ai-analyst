@@ -10,10 +10,10 @@ from app.api.admin_session_taxonomy_health import window_since
 from app.auth.access import require_admin
 from app.auth.session_sensitivity import actor_reaches_restricted
 from app.auth.super_admin import SUPER_ADMIN_REQUIRED, require_transcript_access
-from app.instance_config import get_session_sensitivity_config
+from app.instance_config import get_session_sensitivity_config, get_session_sensitivity_hold_days
 from src.audit_helpers import log_safe
 from src.repositories import session_classification_repo
-from src.session_sensitivity.policy import DECISIONS
+from src.session_sensitivity.policy import DECISIONS, SensitivityConfig, erase_delay
 
 router = APIRouter(prefix="/api/admin/session-analysis/sensitivity", tags=["admin-session-analysis"])
 
@@ -100,7 +100,11 @@ def set_override(
         raise HTTPException(status_code=403, detail=SUPER_ADMIN_REQUIRED)
     if source != "analyst":
         raise HTTPException(status_code=400, detail="only analyst sessions are classified")
-    if not session_classification_repo().set_override(source, thread_id, body.decision, str(user["id"])):
+    config = get_session_sensitivity_config()
+    erase_after = erase_delay(config or SensitivityConfig(erase_hold_days=get_session_sensitivity_hold_days()))
+    if not session_classification_repo().set_override(
+        source, thread_id, body.decision, str(user["id"]), erase_after=erase_after
+    ):
         raise HTTPException(status_code=404, detail="no classification stored for this session")
     if body.decision in ("restrict", "erase"):
         from src.session_purge import withdraw_held_signals

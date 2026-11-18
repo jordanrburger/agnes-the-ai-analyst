@@ -138,6 +138,24 @@ def _age_all(engine, days=30):
         conn.execute(sa.text(f"update session_classification set classified_at = now() - interval '{days} days'"))
 
 
+def _due_all(repo, threads, days=1):
+    from datetime import UTC, datetime, timedelta
+
+    for thread in threads:
+        repo.set_erase_due("analyst", thread, datetime.now(UTC) - timedelta(days=days))
+
+
+def _insert_store_session(engine, thread_id, received_at):
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "insert into client_sessions (id, client, client_session_id, owner_user_id, first_received_at, part, "
+                "last_received_at) values (:t, 'claude_code', :t, 'owner', :at, current_date, :at)"
+            ),
+            {"t": thread_id, "at": received_at},
+        )
+
+
 def test_purge_skips_unowned_rows_and_reaches_rows_behind_failing_ones(pg_engine_at_head, monkeypatch):
     from datetime import UTC, datetime
 
@@ -147,7 +165,7 @@ def test_purge_skips_unowned_rows_and_reaches_rows_behind_failing_ones(pg_engine
     _classify(repo, "unowned", "erase", user_id=None)
     for thread in ("a-fails", "b-fails", "c-erasable", "d-erasable"):
         _classify(repo, thread, "erase", user_id="owner")
-    _age_all(pg_engine_at_head)
+    _due_all(repo, ("unowned", "a-fails", "b-fails", "c-erasable", "d-erasable"))
     attempted = []
 
     def fake_purge_one(thread_id, user_id, failed):
@@ -174,11 +192,8 @@ def test_an_erase_override_starts_its_own_hold_period(pg_engine_at_head):
 
     repo = SessionClassificationPgRepository(pg_engine_at_head)
     _classify(repo, "old", "normal")
-    repo.schedule_erase_due(7)
-    _age_all(pg_engine_at_head)
-    repo.set_override("analyst", "old", "erase", "admin")
+    repo.set_override("analyst", "old", "erase", "admin", erase_after=timedelta(days=7))
     assert repo.due_for_purge(datetime.now(UTC) + timedelta(days=6), 10) == []
-    repo.schedule_erase_due(7)
     assert repo.due_for_purge(datetime.now(UTC) + timedelta(days=8), 10) != []
 
 
@@ -443,3 +458,84 @@ def test_a_newer_rating_wins_over_redecide(pg_engine_at_head, monkeypatch):
     row = repo.get("analyst", "t1")
     assert (row["decision"], row["categories"], row["versions"]) == ("normal", newer, {"thresholds": "new"})
 
+
+def _purge_run(repo, monkeypatch, config=None):
+    from datetime import UTC, datetime
+
+    from app import instance_config
+    from src import session_sensitivity_purge as purge
+    from src.session_sensitivity.policy import SensitivityConfig
+
+    erased = []
+
+    def fake_purge_one(thread_id, user_id, failed):
+        erased.append(thread_id)
+        return True
+
+    monkeypatch.setattr(purge, "_purge_one", fake_purge_one)
+    monkeypatch.setattr(instance_config, "get_session_sensitivity_config", lambda: config or SensitivityConfig())
+    monkeypatch.setattr("src.repositories.session_classification_repo", lambda: repo)
+    purge.purge_not_saved(7, now=datetime.now(UTC))
+    return erased
+
+
+def test_erase_waits_for_the_end_and_the_hold(pg_engine_at_head, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    now = datetime.now(UTC)
+    ended = now - timedelta(days=8)
+    _rate(repo, "held", "erase", last_event_at=now, content_seen_at=now)
+    _rate(repo, "past", "erase", last_event_at=ended, content_seen_at=ended)
+    repo.set_erase_due("analyst", "held", now + timedelta(days=7, minutes=30))
+    repo.set_erase_due("analyst", "past", ended + timedelta(days=7, minutes=30))
+    assert _purge_run(repo, monkeypatch) == ["past"]
+    assert repo.get("analyst", "held")["purged_at"] is None
+    assert repo.get("analyst", "past")["purged_at"] is not None
+
+
+def test_resumed_session_moves_the_erase(pg_engine_at_head, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from src.session_sensitivity.policy import SensitivityConfig
+
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    config = SensitivityConfig()
+    ended = datetime.now(UTC) - timedelta(days=9)
+    resumed = datetime.now(UTC) - timedelta(minutes=5)
+    _rate(repo, "resumed", "erase", last_event_at=ended, content_seen_at=ended)
+    repo.set_erase_due("analyst", "resumed", ended + timedelta(days=7, minutes=30))
+    _insert_store_session(pg_engine_at_head, "resumed", resumed)
+    assert _purge_run(repo, monkeypatch, config) == []
+    row = repo.get("analyst", "resumed")
+    assert row["purged_at"] is None
+    expected = resumed + timedelta(minutes=config.quiet_minutes, days=config.erase_hold_days)
+    assert abs(row["erase_due_at"] - expected) < timedelta(seconds=1)
+
+
+def test_erase_drops_provider_details_keeps_scores(pg_engine_at_head, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    ended = datetime.now(UTC) - timedelta(days=9)
+    _rate(
+        repo,
+        "gone",
+        "erase",
+        categories=SCORED,
+        chunks=SCORED_CHUNKS,
+        versions={"thresholds": "v"},
+        last_event_at=ended,
+        content_seen_at=ended,
+    )
+    with pg_engine_at_head.begin() as conn:
+        conn.execute(sa.text('update session_classification set extras = \'{"note": "excerpt"}\'::jsonb'))
+    _due_all(repo, ["gone"])
+    assert _purge_run(repo, monkeypatch) == ["gone"]
+    row = repo.get("analyst", "gone")
+    assert row["purged_at"] is not None
+    assert row["extras"] == {}
+    assert row["categories"] == SCORED
+    assert (row["decision"], row["versions"]) == ("erase", {"thresholds": "v"})
+    chunks = repo.chunk_details("analyst", "gone")
+    assert chunks and all(chunk["details"] == {} and chunk["sha256"] and chunk["chars"] for chunk in chunks)

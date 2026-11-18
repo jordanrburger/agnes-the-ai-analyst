@@ -69,8 +69,26 @@ _DUE_CANDIDATES = sa.text(
     "interval '6 hours') end))) "
     "order by coalesce(sc.status = 'error', false), c.changed_at, c.thread_id limit :limit"
 )
+_CLIENT_SESSIONS = sa.table(
+    "client_sessions", sa.column("client"), sa.column("client_session_id"), sa.column("last_received_at")
+)
+_USAGE = sa.table(
+    "usage_session_summary",
+    sa.column("session_id"),
+    sa.column("ended_at"),
+    sa.column("uploaded_at"),
+    sa.column("extracted_at"),
+)
 _UNCHECKED: Any = object()
 _RATING_LEASE_ID = 0x41474E59
+
+
+def _received_at(thread_id: Any) -> Any:
+    return (
+        sa.select(sa.func.max(_CLIENT_SESSIONS.c.last_received_at))
+        .where(_CLIENT_SESSIONS.c.client.in_(STORE_CLIENTS), _CLIENT_SESSIONS.c.client_session_id == thread_id)
+        .scalar_subquery()
+    )
 
 
 def _effective() -> Any:
@@ -227,18 +245,19 @@ class SessionClassificationPgRepository:
                 .values(erase_due_at=at)
             )
 
-    def schedule_erase_due(self, hold_days: int) -> int:
-        decided = sa.func.coalesce(_TABLE.c.override_decision, _TABLE.c.decision)
-        started = sa.func.greatest(
-            _TABLE.c.classified_at, sa.func.coalesce(_TABLE.c.override_at, _TABLE.c.classified_at)
-        )
-        with self._engine.begin() as conn:
-            result = conn.execute(
-                sa.update(_TABLE)
-                .where(decided == "erase", _TABLE.c.erase_due_at.is_(None), _TABLE.c.purged_at.is_(None))
-                .values(erase_due_at=started + timedelta(days=hold_days))
+    def latest_activity(self, source: str, thread_id: str) -> datetime | None:
+        files = (
+            sa.select(sa.func.max(sa.func.greatest(_USAGE.c.ended_at, _USAGE.c.uploaded_at, _USAGE.c.extracted_at)))
+            .where(
+                _USAGE.c.session_id == thread_id,
+                ~sa.exists().where(
+                    _CLIENT_SESSIONS.c.client.in_(STORE_CLIENTS), _CLIENT_SESSIONS.c.client_session_id == thread_id
+                ),
             )
-        return result.rowcount
+            .scalar_subquery()
+        )
+        with self._engine.connect() as conn:
+            return conn.execute(sa.select(sa.func.greatest(_received_at(sa.literal(thread_id)), files))).scalar()
 
     def drop_provider_details(self, source: str, thread_id: str) -> None:
         with self._engine.begin() as conn:
@@ -315,19 +334,7 @@ class SessionClassificationPgRepository:
         return result.rowcount > 0
 
     def actions_stale_page(self, digest: str, limit: int, after: tuple[str, str] | None = None) -> list[dict[str, Any]]:
-        received = (
-            sa.select(sa.func.max(sa.column("last_received_at")))
-            .select_from(
-                sa.table(
-                    "client_sessions",
-                    sa.column("client"),
-                    sa.column("client_session_id"),
-                    sa.column("last_received_at"),
-                )
-            )
-            .where(sa.column("client").in_(STORE_CLIENTS), sa.column("client_session_id") == _TABLE.c.thread_id)
-            .scalar_subquery()
-        )
+        received = _received_at(_TABLE.c.thread_id)
         conditions = [
             _TABLE.c.purged_at.is_(None),
             _TABLE.c.rated_at.is_not(None),
@@ -481,7 +488,14 @@ class SessionClassificationPgRepository:
             conditions.append(sa.tuple_(due_at, _TABLE.c.thread_id) > sa.tuple_(after[0], after[1]))
         with self._engine.connect() as conn:
             rows = conn.execute(
-                sa.select(_TABLE.c.source, _TABLE.c.thread_id, _TABLE.c.user_id, due_at.label("due_at"))
+                sa.select(
+                    _TABLE.c.source,
+                    _TABLE.c.thread_id,
+                    _TABLE.c.user_id,
+                    _TABLE.c.last_event_at,
+                    _TABLE.c.content_seen_at,
+                    due_at.label("due_at"),
+                )
                 .where(*conditions)
                 .order_by(due_at, _TABLE.c.thread_id)
                 .limit(limit)
@@ -607,12 +621,14 @@ class SessionClassificationPgRepository:
             "held": held_rows,
         }
 
-    def set_override(self, source: str, thread_id: str, decision: str | None, by: str) -> bool:
+    def set_override(
+        self, source: str, thread_id: str, decision: str | None, by: str, erase_after: timedelta | None = None
+    ) -> bool:
         values = {
             "override_decision": decision,
             "override_by": by if decision else None,
             "override_at": sa.func.now() if decision else None,
-            "erase_due_at": None,
+            "erase_due_at": sa.func.now() + erase_after if decision == "erase" and erase_after else None,
         }
         with self._engine.begin() as conn:
             result = conn.execute(

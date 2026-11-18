@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import timedelta
 from typing import TYPE_CHECKING, Literal
 
 from src.session_sensitivity.contract import CategoryResult
@@ -80,6 +81,10 @@ class SensitivityConfig:
     error_after_attempts: int = 24
     builtin_categories: Mapping[str, BuiltinCategory] = field(default_factory=lambda: dict(DEFAULT_BUILTIN_CATEGORIES))
     builtin_questions_version: int = 1
+
+
+def erase_delay(config: SensitivityConfig) -> timedelta:
+    return timedelta(minutes=config.quiet_minutes, days=config.erase_hold_days)
 
 
 def decide(

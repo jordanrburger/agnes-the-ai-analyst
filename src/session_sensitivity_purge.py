@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from src.repository_errors import RequiresPostgresBackend
+from src.session_sensitivity.policy import erase_delay
 
 logger = logging.getLogger(__name__)
 
@@ -45,7 +46,7 @@ def redecide_stored(*, now: datetime | None = None) -> dict[str, int]:
         return result
     now = now or datetime.now(UTC)
     digest = thresholds_digest(config.builtin_categories)
-    erase_after = timedelta(minutes=config.quiet_minutes, days=config.erase_hold_days)
+    erase_after = erase_delay(config)
     held: list[str] = []
     after = None
     while True:
@@ -91,28 +92,47 @@ def redecide_stored(*, now: datetime | None = None) -> dict[str, int]:
 
 
 def purge_not_saved(hold_days: int, *, now: datetime | None = None) -> dict[str, Any]:
+    from app.instance_config import get_session_sensitivity_config
     from src.repositories import session_classification_repo
+    from src.session_sensitivity.policy import SensitivityConfig
 
-    result: dict[str, Any] = {"purged": 0, "failed": []}
+    result: dict[str, Any] = {"purged": 0, "failed": [], "deferred": 0}
     if hold_days <= 0:
         return result
     try:
         repo = session_classification_repo()
     except RequiresPostgresBackend:
         return result
+    delay = erase_delay(get_session_sensitivity_config() or SensitivityConfig(erase_hold_days=hold_days))
     now = now or datetime.now(UTC)
-    repo.schedule_erase_due(hold_days)
     after = None
     while True:
         rows = repo.due_for_purge(now, PURGE_PAGE, after)
         for row in rows:
             thread_id = row["thread_id"]
-            if row["source"] == ANALYST_SOURCE and _purge_one(thread_id, row["user_id"], result["failed"]):
+            if row["source"] != ANALYST_SOURCE:
+                continue
+            if _resumed(repo, row, delay):
+                result["deferred"] += 1
+                continue
+            if _purge_one(thread_id, row["user_id"], result["failed"]):
+                repo.drop_provider_details(row["source"], thread_id)
                 repo.mark_purged(row["source"], thread_id)
                 result["purged"] += 1
         if len(rows) < PURGE_PAGE:
             return result
         after = (rows[-1]["due_at"], rows[-1]["thread_id"])
+
+
+def _resumed(repo: Any, row: dict[str, Any], delay: timedelta) -> bool:
+    baseline = row["content_seen_at"] or row["last_event_at"]
+    live = repo.latest_activity(row["source"], row["thread_id"])
+    if live is None or baseline is None or live <= baseline:
+        return False
+    moved = live + delay
+    if moved != row["due_at"]:
+        repo.set_erase_due(row["source"], row["thread_id"], moved)
+    return True
 
 
 def _purge_one(thread_id: str, user_id: str, failed: list[str]) -> bool:

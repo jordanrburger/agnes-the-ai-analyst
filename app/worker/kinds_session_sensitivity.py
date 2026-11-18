@@ -16,6 +16,7 @@ from src.session_sensitivity.policy import (
     NORMAL,
     SensitivityConfig,
     decide,
+    erase_delay,
     missing_required,
     never_looser,
     provider_for,
@@ -71,7 +72,7 @@ def _running(last_event_at: datetime | None, config: SensitivityConfig, now: dat
 def _erase_due(decision: str, last_event_at: datetime, config: SensitivityConfig) -> datetime | None:
     if decision != ERASE:
         return None
-    return last_event_at + timedelta(minutes=config.quiet_minutes, days=config.erase_hold_days)
+    return last_event_at + erase_delay(config)
 
 
 def _due(unrated: Sequence[SessionEvent], last_event_at: datetime, config: SensitivityConfig, now: datetime) -> bool:
@@ -104,7 +105,7 @@ class _Run:
 
     def redecide_on_actions(self, deadline: float) -> None:
         after = None
-        erase_after = timedelta(minutes=self.config.quiet_minutes, days=self.config.erase_hold_days)
+        erase_after = erase_delay(self.config)
         while time.monotonic() < deadline:
             rows = self.repo.actions_stale_page(self.digest, REDECIDE_PAGE, after)
             now = datetime.now(UTC)
@@ -161,7 +162,7 @@ class _Run:
                 decision=final,
                 was_decision=row["decision"],
                 was_rated_at=row["rated_at"],
-                erase_after=timedelta(minutes=self.config.quiet_minutes, days=self.config.erase_hold_days),
+                erase_after=erase_delay(self.config),
             )
         self.repo.mark_seen(SOURCE, row["thread_id"], at=row["changed_at"], was_rated_at=row["rated_at"])
 
