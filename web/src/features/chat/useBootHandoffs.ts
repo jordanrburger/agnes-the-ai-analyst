@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   takeHomeAsk,
   takeHomeFiles,
@@ -57,6 +57,7 @@ export interface BootHandoffsOptions {
 export const useBootHandoffs = (options: BootHandoffsOptions) => {
   const latest = useRef(options)
   const done = useRef(false)
+  const [mountedAt] = useState(() => Date.now())
 
   useEffect(() => {
     latest.current = options
@@ -78,14 +79,14 @@ export const useBootHandoffs = (options: BootHandoffsOptions) => {
       clearQuestion()
       return
     }
-    const ask = takeHomeAsk()
+    const ask = takeHomeAsk(mountedAt)
     const autoSend = handoffSends(ask, chatId, value)
     latest.current.settled(autoSend && !!ask?.text)
     if (ask) {
       if (ask.about) setAbout({ about: ask.about, text: ask.text })
       if (ask.text && !autoSend) setValue(withLinkedQuestion(ask.text, value))
       if (ask.files > 0) {
-        void takeHomeFiles().then((files) => {
+        void takeHomeFiles(mountedAt).then((files) => {
           const { addFiles, submit } = latest.current
           const added = files.length > 0 ? addFiles(files) : 0
           const shortfall = homeFilesShortfall(added, ask.files)
@@ -106,5 +107,5 @@ export const useBootHandoffs = (options: BootHandoffsOptions) => {
     if (!tool) return
     if (tool.draft && !value && !ask?.text) setValue(tool.draft)
     latest.current.openTool(tool.tool)
-  }, [ready])
+  }, [ready, mountedAt])
 }
