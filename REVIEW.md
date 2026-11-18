@@ -216,8 +216,10 @@ this rule. Rules: [`docs/c4/README.md`](docs/c4/README.md).
 **Rule.** A behavior change is verified on the integrated candidate before it
 merges, and a verified feature ships enabled unless it needs a switch: a
 rollout switch for staged enablement, a default-on kill switch for a rapid
-shutdown independent of a deployment. One task is one PR, review fixes
-included; a second PR needs the first one deployed and verified. Full text:
+shutdown independent of a deployment. A new outbound destination, a data
+export, a paid external call and a surface reachable without sign-in always
+have an operator off control. One task is one PR, review fixes included; a
+second PR needs the first one deployed and verified. Full text:
 [`CONTRIBUTING.md` → Dev workflow](CONTRIBUTING.md#dev-workflow) and
 [When a feature needs a rollout switch](CONTRIBUTING.md#when-a-feature-needs-a-rollout-switch).
 
@@ -227,6 +229,12 @@ included; a second PR needs the first one deployed and verified. Full text:
   scenario run on this candidate: name the unverified behavior and cite the
   validation section. A faithful local run is enough; ask for a test
   deployment only for behavior that depends on the deployment environment;
+- a change that sends instance data to a new outbound destination, exports
+  data, adds a paid external call or opens a surface reachable without sign-in,
+  and that an operator cannot turn off without a deployment: no kill or
+  rollout switch on the path, and no configuration without which it does not
+  run. The fleet telemetry export is exempt (`CONTRIBUTING.md` → *Telemetry
+  export*);
 - a change that needs staged enablement or rapid independent shutdown and whose
   control is missing or leaves an API, CLI, MCP, UI or background path
   reachable;

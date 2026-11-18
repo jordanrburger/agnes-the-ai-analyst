@@ -187,7 +187,10 @@ they explicitly asked for a comment on an existing issue.
 ## Step 1a - Feature switch decision
 
 Verified features are available on deployment. Include a switch only when
-the feature needs staged enablement or rapid independent disablement. Look
+the feature needs staged enablement or rapid independent disablement. A new
+outbound destination, data export, paid external call or surface reachable
+without sign-in always needs an off control (`CONTRIBUTING.md` → *When a
+feature needs a rollout switch*). Look
 for an existing switch in `app/switches.py` that controls that same decision
 across all affected surfaces. When a new switch is justified, use a rollout
 switch for staged enablement or a default-on kill switch for emergency

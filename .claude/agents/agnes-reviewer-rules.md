@@ -382,7 +382,11 @@ a control has to cover, not a finding:
         | grep -nE '@router\.(get|post|put|patch|delete)\(|@app\.(get|post|put|patch|delete)\(|@mcp\.tool|FOUNDATION_TOOL_NAMES|@app\.command|typer\.Typer\(|"spa": true|Switch\(|switch_value\('
 
 - **Missing (blocking):** a behavior change whose PR validation section does
-  not show the requested scenario on this candidate; a control the plan or PR
+  not show the requested scenario on this candidate; a new outbound
+  destination, data export, paid external call or surface reachable without
+  sign-in that an operator cannot turn off without a deployment (no switch on
+  the path and no configuration it needs to run; the fleet telemetry export is
+  exempt); a control the plan or PR
   calls for (staged enablement, rapid independent shutdown) that is absent or
   leaves a listed entry point reachable; a new rollout or kill switch with no
   operational reason, or a second one for the same decision; a new rollout

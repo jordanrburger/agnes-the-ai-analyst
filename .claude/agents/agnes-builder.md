@@ -112,6 +112,8 @@ PR descriptions and CHANGELOG stay English.
     Reuse a suitable switch across every entry point, including background jobs.
     If a new control is needed, follow the registry, documentation and lifecycle
     requirements in [When a feature needs a rollout switch](../../CONTRIBUTING.md#when-a-feature-needs-a-rollout-switch).
+    A new outbound destination, data export, paid external call or surface
+    reachable without sign-in always gets the off control that section names.
     Implement all parts of the requested outcome on the same PR. Under
     `/agnes-build` you return commits and the coordinator verifies the
     integrated candidate. On a standalone run you verify the requested
