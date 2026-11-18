@@ -510,9 +510,11 @@ def _actor_role(owner_user_id: str | None, actor_user_id: str) -> str:
 def _fail(user: Any, artifact_id: str, exc: E.WorkflowError) -> HTTPException:
     if isinstance(exc, E.NotEligible) or exc.message == "no such workflow":
         from src.repositories import artifacts_repo
+        from src.workflows.engine.runs import deputy_of
 
         artifact = artifacts_repo().get(artifact_id)
-        if artifact is None or effective_level(user, artifact) is None:
+        hidden = artifact is None or effective_level(user, artifact) is None
+        if hidden and not (artifact is not None and deputy_of(artifact_id, human_id(user))):
             return HTTPException(status_code=404, detail={"error": "artifact_not_found"})
     return _http(exc, viewer=_viewer(user, artifact_id), user=user)
 

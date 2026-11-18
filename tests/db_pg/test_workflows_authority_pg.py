@@ -980,7 +980,6 @@ def test_the_claim_checks_the_pinned_connection_not_a_namesake(world):
         )
 
 
-
 def test_a_claim_on_a_per_person_connection_takes_the_persons_own_token(world, monkeypatch):
     from cryptography.fernet import Fernet
 
@@ -998,6 +997,7 @@ def test_a_claim_on_a_per_person_connection_takes_the_persons_own_token(world, m
     assert workflow_dispatch_repo().claim_attempt(
         _plan_slack(run, "b", credential_subject_user_id=OWNER)["id"], worker="w1"
     )
+
 
 def _publisher(target: str) -> dict:
     return {
@@ -1566,6 +1566,10 @@ def test_a_deputy_sees_the_workflow_reduced_and_a_lender_only_their_own_consent(
     seen = c.get(path, headers=deputy).json()
     assert seen["deputy_view"] is True and seen["version"] is None and seen["versions"] == []
     assert c.get(f"{path}/readiness", headers=deputy).json()["changes"] is None
+    for suffix, body in (("/activation", {"version": 1}), ("/handover", {"new_owner_user_id": DEPUTY})):
+        refused = c.post(f"{path}{suffix}", json=body, headers=deputy)
+        assert refused.status_code == 403, (suffix, refused.json())
+        assert refused.json()["detail"].get("error") != "artifact_not_found", suffix
     assert c.get(path, headers=api.tokens[STRANGER]).status_code == 404
     for method, suffix in (("get", "/readiness"), ("get", "/deputies"), ("post", "/pause")):
         hidden = getattr(c, method)(f"{path}{suffix}", headers=api.tokens[STRANGER])

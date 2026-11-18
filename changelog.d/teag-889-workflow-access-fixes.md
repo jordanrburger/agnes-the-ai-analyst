@@ -9,6 +9,9 @@
   "only an Editor of the workflow or the person who started the run can stop it" to anyone who can open
   the run but may not stop it, such as a deputy or a person who can only settle one of its actions.
   It used to answer `404 run_not_found`.
+- **A deputy who tries an owner-only action is told why.** Activating, handing over and other owner-only
+  actions answer `403` with the reason to an active deputy, even when the workflow is not shared with
+  them; they used to get `404 artifact_not_found`. Anyone else still gets the single `404`.
 - **Admins can read and stop an instance workflow's runs in every mode.** With `agent_workflows_engine`
   off they used to get `403`.
 - **The workflow list no longer shows instance workflows to people who are not admins**, even when one
