@@ -1096,6 +1096,14 @@ _Avoid_: Flagged session, classified session
 The part of an uploaded or telemetry session that its last sensitivity rating covered, whatever the decision: from the first event up to the first event that has changed since or was never rated. While session sensitivity is on, anyone but the person who ran the session reads only this part, as the rated text alone; the rest, and anything that is never rated (such as images), is hidden or shown as a placeholder. Session analysis uses a session only when it is Normal and its checked part is the whole session.
 _Avoid_: Rated prefix, checked extent, visible part
 
+**Sensitivity Provider**:
+What rates a session's sensitivity for Agnes: the built-in provider, which asks the instance's own model about each chunk of the session, or an HTTP provider the organization runs. A provider only scores; Agnes turns the scores into the decision and enforces it.
+_Avoid_: Classifier, scorer, sensitivity engine
+
+**Sensitivity Rating**:
+One Sensitivity Provider's answer for one session: a score and a yes or no per category, when it was rated, by which provider, and the versions it was made with. The decision follows from it. The person who ran the session and a Super admin see the scores; other admins see only whether the session is Restricted or not checked yet. A Super admin can rate earlier sessions, those whose conversation ended in a date range of at most a year, after seeing how many there are and the estimated cost.
+_Avoid_: Classification, verdict, backfill (for rating earlier sessions)
+
 ## Agent Wallet
 
 **Agent Wallet**:

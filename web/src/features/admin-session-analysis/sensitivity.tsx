@@ -287,7 +287,7 @@ function BackfillCost({
     enabled: span !== null && !tooLong,
   })
   if (span === null) return <Note tone="neutral">Pick the days to rate.</Note>
-  if (tooLong) return <Note tone="neutral">A backfill covers at most 366 days.</Note>
+  if (tooLong) return <Note tone="neutral">Pick at most 366 days.</Note>
   if (estimate.isPending) return <StateView state="loading" message="Estimating the cost…" />
   if (estimate.isError)
     return (
@@ -307,8 +307,8 @@ function BackfillAction({ client }: { client: SessionAnalysisApi }) {
       setOpen(false)
       toast.success(
         result.status === 'already_queued'
-          ? 'A backfill for these days is already queued.'
-          : 'Backfill queued. Ratings appear as the run goes.',
+          ? 'Rating these days is already queued.'
+          : 'Rating queued. Ratings appear as the run goes.',
       )
       void queryClient.invalidateQueries({ queryKey: ['admin-session-analysis'] })
     },
@@ -316,18 +316,18 @@ function BackfillAction({ client }: { client: SessionAnalysisApi }) {
   return (
     <>
       <Button type="button" variant="secondary" size="small" onClick={() => setOpen(true)}>
-        Backfill
+        Rate earlier sessions
       </Button>
       <ConfirmAction
         open={open}
         title="Rate earlier sessions?"
         body="Sessions that ended in these days and have no current rating are rated by the configured provider."
-        confirmLabel="Start the backfill"
+        confirmLabel="Start rating"
         busyLabel="Queuing…"
         busy={run.isPending}
         confirmDisabled={span === null || windowTooLong(span)}
         tone="primary"
-        error={run.isError ? `Could not queue the backfill: ${errorDetail(run.error)}` : undefined}
+        error={run.isError ? `Could not queue the rating: ${errorDetail(run.error)}` : undefined}
         onCancel={() => setOpen(false)}
         onConfirm={() => span && run.mutate(span)}
       >

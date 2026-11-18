@@ -32,6 +32,7 @@ REDECIDE_PAGE = 200
 LEASE_SECONDS = 600
 BUDGET_SECONDS = LEASE_SECONDS * 0.8
 BACKFILL_RETRY = timedelta(minutes=5)
+BACKFILL_NEXT = timedelta(seconds=30)
 
 
 def actions_digest(actions: Mapping[str, str]) -> str:
@@ -284,7 +285,15 @@ def run_session_sensitivity(payload: dict) -> dict | Deferred:
             if window is not None:
                 return Deferred(run_after=datetime.now(UTC) + BACKFILL_RETRY)
             return _result("already_running")
-        return _sweep(repo, config, window)
+        result = _sweep(repo, config, window)
+    if window is not None and _left_over(result):
+        return Deferred(run_after=datetime.now(UTC) + BACKFILL_NEXT, payload=dict(payload))
+    return result
+
+
+def _left_over(result: Mapping[str, Any]) -> bool:
+    cut_short = bool(result.get("budget_spent")) or result.get("candidates", 0) >= CANDIDATE_LIMIT
+    return cut_short and result["rated"] + result["errors"] > 0
 
 
 def _sweep(repo: Any, config: SensitivityConfig, window: tuple[datetime, datetime] | None) -> dict[str, Any]:
@@ -292,7 +301,9 @@ def _sweep(repo: Any, config: SensitivityConfig, window: tuple[datetime, datetim
     run = _Run(repo, provider_for(config), config)
     try:
         run.redecide_on_actions(deadline)
-        for row in repo.due_candidates(CANDIDATE_LIMIT, since=repo.enabled_since(), window=window):
+        candidates = repo.due_candidates(CANDIDATE_LIMIT, since=repo.enabled_since(), window=window)
+        run.result["candidates"] = len(candidates)
+        for row in candidates:
             if time.monotonic() >= deadline:
                 run.result["budget_spent"] = True
                 break

@@ -40,7 +40,7 @@ import duckdb
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 
-from app.api.admin_session_sensitivity import CategoryScore, rating_out
+from app.api.session_sensitivity_models import CategoryScore, rating_out
 from app.auth.dependencies import _get_db, get_current_user
 from app.cursor import MAX_OFFSET
 from app.services import usage_stats
@@ -50,6 +50,7 @@ from src.repositories import (
     users_repo,
 )
 from src.session_telemetry.stored import owned_stored_keys
+from src.source_access.principal import is_view_as
 
 logger = logging.getLogger(__name__)
 
@@ -436,7 +437,7 @@ def list_self_sessions(
         else:
             row["download_url"] = None
 
-    sensitivity_enabled = _attach_sensitivity(page, user_id)
+    sensitivity_enabled = _attach_sensitivity(page, user_id, show_scores=not is_view_as(user))
     return {
         "total": total,
         "offset": offset,
@@ -446,7 +447,7 @@ def list_self_sessions(
     }
 
 
-def _attach_sensitivity(rows: list[dict], user_id: str) -> bool:
+def _attach_sensitivity(rows: list[dict], user_id: str, *, show_scores: bool) -> bool:
     from app.auth.session_sensitivity import held_back_threads
     from app.instance_config import get_session_sensitivity_config
     from src.repositories import RequiresPostgresBackend, session_classification_repo
@@ -469,7 +470,7 @@ def _attach_sensitivity(rows: list[dict], user_id: str) -> bool:
             row["sensitivity"] = decisions.get(thread, "pending")
             row["restricted_by_you"] = bool(data and data.get("owner_restricted"))
         row["restrictable"] = thread in analysed
-        if data and data.get("user_id") == user_id and data.get("rated_at") is not None:
+        if show_scores and data and data.get("user_id") == user_id and data.get("rated_at") is not None:
             rating = rating_out(data)
             row["rated_at"] = rating.rated_at
             row["scores"] = rating.categories

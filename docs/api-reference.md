@@ -2515,8 +2515,9 @@ chunks_estimate, estimated_usd, provider}`: the sessions whose conversation ende
 would rate, chunks from the average of stored ratings, and the cost for the built-in provider (`null` for
 the HTTP provider). It spends nothing. `POST .../sensitivity/backfill` with the same body queues the
 `session-sensitivity-rate` job for that window (`{status: "enqueued" | "already_queued", job_id}`; one
-queued job per window) and is audited as `session_analysis.sensitivity_backfill`. A backfill that finds a
-rating run in progress waits five minutes and tries again. Both need a super admin like the ratings list.
+queued job per window) and is audited as `session_analysis.sensitivity_backfill`. The job continues by
+itself, one pass after another, until no session in the window is due; a pass that finds a rating run in
+progress waits five minutes and tries again. Both need a super admin like the ratings list.
 CLI: `agnes admin sensitivity-backfill --from --to [--yes]` (shows the estimate, then asks). MCP:
 `admin_session_sensitivity_backfill_estimate` (the estimate only).
 

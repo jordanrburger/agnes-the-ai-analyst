@@ -89,13 +89,15 @@ def sensitivity_backfill(
         f"{estimate.get('sessions', 0)} sessions, about {estimate.get('chunks_estimate', 0)} chunks, "
         f"provider {estimate.get('provider')}, cost {cost_text}."
     )
-    if not yes and not typer.confirm("Queue the backfill?", default=False):
+    if not yes and not typer.confirm("Queue the rating?", default=False):
         raise typer.Exit(1)
     resp = client.api_post(_BACKFILL, json=window)
     if resp.status_code != 200:
         _fail(resp, "sensitivity-backfill")
     result = resp.json()
     if result.get("status") == "already_queued":
-        typer.echo(f"A backfill for this window is already queued (job {result.get('job_id')}).")
+        typer.echo(f"Rating these sessions is already queued (job {result.get('job_id')}).")
     else:
-        typer.echo(f"Backfill queued (job {result.get('job_id')}).")
+        typer.echo(
+            f"Rating queued (job {result.get('job_id')}). It continues by itself until every session in the range is rated."
+        )

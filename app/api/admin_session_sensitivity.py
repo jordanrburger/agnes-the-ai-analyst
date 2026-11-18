@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.api.admin_session_taxonomy_health import window_since
 from app.auth.access import require_admin
 from app.auth.session_sensitivity import actor_reaches_restricted
+from app.api.session_sensitivity_models import RatingsPage, rating_out
 from app.auth.super_admin import SUPER_ADMIN_REQUIRED, require_super_admin, require_transcript_access
 from app.cursor import MAX_OFFSET
 from app.instance_config import get_session_sensitivity_config, get_session_sensitivity_hold_days
@@ -58,30 +59,6 @@ class OverrideResult(BaseModel):
     source: str
     thread_id: str
     override_decision: str | None = None
-
-
-class CategoryScore(BaseModel):
-    score: float | None = None
-    decision: str
-
-
-class RatingOut(BaseModel):
-    source: str
-    thread_id: str
-    user_id: str | None = None
-    rated_at: str | None = None
-    provider: str | None = None
-    status: str
-    decision: str
-    categories: dict[str, CategoryScore] = {}
-    versions: dict[str, Any] = {}
-
-
-class RatingsPage(BaseModel):
-    total: int
-    offset: int
-    limit: int
-    rows: list[RatingOut]
 
 
 class BackfillWindow(BaseModel):
@@ -190,26 +167,8 @@ def sensitivity_config() -> SensitivityConfig:
     return config
 
 
-def rating_out(row: dict[str, Any]) -> RatingOut:
-    categories = row.get("categories") if isinstance(row.get("categories"), dict) else {}
-    return RatingOut(
-        source=row["source"],
-        thread_id=row["thread_id"],
-        user_id=row.get("user_id"),
-        rated_at=_iso(row.get("rated_at")),
-        provider=row.get("provider"),
-        status=row.get("status") or "pending",
-        decision=row.get("decision") or "pending",
-        categories={
-            name: CategoryScore(
-                score=entry.get("score") if isinstance(entry.get("score"), (int, float)) else None,
-                decision=str(entry.get("decision") or ""),
-            )
-            for name, entry in (categories or {}).items()
-            if isinstance(entry, dict)
-        },
-        versions=row.get("versions") if isinstance(row.get("versions"), dict) else {},
-    )
+def require_rating_store() -> Any:
+    return session_classification_repo()
 
 
 def ratings_page(user_id: str | None, limit: int, offset: int) -> RatingsPage:
@@ -256,7 +215,7 @@ def backfill(body: BackfillWindow, user: dict = Depends(require_super_admin)) ->
     """Queue rating of the sessions whose conversation ended in the window."""
     _require_restricted_reach(user)
     sensitivity_config()
-    session_classification_repo()
+    require_rating_store()
     payload = body.payload()
     job = jobs_repo().enqueue(
         RATE_KIND, payload, idempotency_key=f"{RATE_KIND}:backfill:{payload['from']}:{payload['to']}"

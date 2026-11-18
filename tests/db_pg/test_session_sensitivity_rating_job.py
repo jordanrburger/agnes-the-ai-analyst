@@ -404,3 +404,19 @@ def test_backfill_estimate_counts_sessions_in_range(job, monkeypatch, uploaded_e
     assert estimate.chunks_estimate == 9
     assert estimate.provider == "builtin"
     assert estimate.estimated_usd is not None and estimate.estimated_usd > 0
+
+
+def test_a_backfill_requeues_itself_until_its_window_is_rated(job, uploaded_events, monkeypatch):
+    from app.worker import kinds_session_sensitivity
+    from app.worker.registry import Deferred
+
+    monkeypatch.setattr(kinds_session_sensitivity, "CANDIDATE_LIMIT", 1)
+    _enabled_since(job.engine, NOW - timedelta(minutes=10))
+    for thread_id in ("f7", "f8"):
+        _uploaded(job.engine, thread_id, started_at=None, ended_at=ENDED)
+    window = {"from": (ENDED - timedelta(hours=1)).isoformat(), "to": (ENDED + timedelta(hours=1)).isoformat()}
+    passes = [job.run(window) for _ in range(3)]
+    assert [isinstance(result, Deferred) for result in passes] == [True, True, False]
+    assert passes[0].payload == window
+    assert passes[2]["rated"] == 0
+    assert {job.row("f7")["status"], job.row("f8")["status"]} == {"ok"}

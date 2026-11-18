@@ -322,3 +322,58 @@ def test_backfill_run_enqueues_a_job(seeded_app, monkeypatch):
     assert [kind for kind, _, _ in enqueued] == ["session-sensitivity-rate"] * 2
     assert enqueued[0][1] == {"from": "2026-01-01T00:00:00+00:00", "to": "2026-02-01T00:00:00+00:00"}
     assert enqueued[0][2] != enqueued[1][2]
+
+
+def test_a_plain_admin_in_super_admin_mode_gets_403_on_all_ratings(seeded_app, monkeypatch, super_admin_on):
+    from app.api import admin_session_sensitivity as route
+    from src.session_sensitivity.policy import SensitivityConfig
+
+    monkeypatch.setattr(route, "get_session_sensitivity_config", lambda: SensitivityConfig())
+    super_admin_on(["root@test.com"])
+    resp = seeded_app["client"].get(
+        "/api/admin/session-analysis/sensitivity/ratings", headers=_auth(seeded_app["admin_token"])
+    )
+    assert resp.status_code == 403, resp.text
+
+
+def test_ratings_are_withheld_while_viewing_as(seeded_app, monkeypatch):
+    from types import SimpleNamespace
+
+    from app.api import me_session_ratings, me_stats
+    from app.auth import session_sensitivity as gate
+    from app.auth import view_as
+    from src.session_sensitivity.policy import SensitivityConfig
+
+    monkeypatch.setattr(me_session_ratings, "get_session_sensitivity_config", lambda: SensitivityConfig())
+    monkeypatch.setattr(instance_config, "get_session_sensitivity_config", lambda: SensitivityConfig())
+    ticket = view_as.ViewAsTicket(
+        viewer_user_id="admin1",
+        viewer_email="admin@test.com",
+        target_user_id="analyst1",
+        target_email="analyst@test.com",
+    )
+    monkeypatch.setattr(view_as, "active_ticket", lambda: ticket)
+    resp = seeded_app["client"].get("/api/me/sessions/ratings", headers=_auth(seeded_app["admin_token"]))
+    assert resp.status_code == 403
+    assert resp.json()["detail"]["code"] == "view_as_not_allowed"
+
+    stored = {
+        "t1": {
+            "user_id": "analyst1",
+            "rated_at": "2026-11-18T09:00:00",
+            "source": "analyst",
+            "thread_id": "t1",
+            "categories": {"mnpi": {"score": 81.5, "decision": "yes"}},
+        }
+    }
+    repo = SimpleNamespace(
+        effective_decisions=lambda source, ids: {},
+        rows_for_threads=lambda source, ids: stored,
+        analysed_by_owner=lambda source, ids, user_id: set(),
+    )
+    monkeypatch.setattr("src.repositories.session_classification_repo", lambda: repo)
+    monkeypatch.setattr(gate, "held_back_threads", lambda source, ids: {})
+    for show_scores in (True, False):
+        rows = [{"session_id": "t1"}]
+        me_stats._attach_sensitivity(rows, "analyst1", show_scores=show_scores)
+        assert bool(rows[0].get("scores")) is show_scores
