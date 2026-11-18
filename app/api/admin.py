@@ -9845,6 +9845,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "sharepoint.read_model is document."
             ),
         },
+        "typed_values": {
+            "kind": "bool",
+            "default": _flag_default("graph", "typed_values", False),
+            "hint": (
+                "Parse declared number, date and list attributes when facts are stored, and let graph search and "
+                "exact answers filter on dates (before/after) and list items (contains). OFF: values stay text only "
+                "and those filters are refused."
+            ),
+        },
         "document_status": {
             "kind": "bool",
             "default": _flag_default("graph", "document_status", False),

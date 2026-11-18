@@ -69434,7 +69434,7 @@
             "title": "On"
           },
           "op": {
-            "pattern": "^(eq|gt|gte|lt|lte)$",
+            "pattern": "^(eq|gt|gte|lt|lte|before|after|contains)$",
             "title": "Op",
             "type": "string"
           },
@@ -69480,6 +69480,17 @@
               }
             ],
             "title": "Group"
+          },
+          "mixed_units": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mixed Units"
           },
           "no_value": {
             "title": "No Value",
@@ -69730,6 +69741,20 @@
           "scope_note": {
             "title": "Scope Note",
             "type": "string"
+          },
+          "units": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/GraphAggregateUnit"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Units"
           },
           "unparsed": {
             "title": "Unparsed",
@@ -70073,6 +70098,17 @@
             ],
             "title": "Src"
           },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          },
           "value": {
             "anyOf": [
               {
@@ -70095,6 +70131,47 @@
           "id"
         ],
         "title": "GraphAggregateRow",
+        "type": "object"
+      },
+      "GraphAggregateUnit": {
+        "properties": {
+          "counted": {
+            "title": "Counted",
+            "type": "integer"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "counted"
+        ],
+        "title": "GraphAggregateUnit",
         "type": "object"
       },
       "GraphAggregateVia": {
@@ -70543,6 +70620,7 @@
                 "type": "null"
               }
             ],
+            "description": "Attribute filters. A plain value matches exactly, e.g. {\"status\": \"active\"}. With graph_typed_values on, a value can be {\"after\": \"2024-11-18\"} or {\"before\": ...} for a declared date or datetime (strict, UTC), {\"contains\": \"ASC 606\"} for a declared list attribute, or {\"gte\": 1000} (gt/gte/lt/lte) for a declared number.",
             "title": "Filters"
           },
           "include_claims": {

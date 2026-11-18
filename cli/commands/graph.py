@@ -56,16 +56,28 @@ def _parse_filter(raw: str) -> "tuple[str, Any]":
     attribute was likely ingested) and falls back to the raw string
     otherwise (the common case: ``--filter status=active``).
     """
+    typed = _TYPED_FILTER_RE.match(raw)
+    if typed is not None:
+        key, op, value = typed.groups()
+        return key, {op: _filter_value(value)}
     if "=" not in raw:
         raise typer.BadParameter(f"--filter must be key=value, got {raw!r}")
     key, _, value = raw.partition("=")
     if not key:
         raise typer.BadParameter(f"--filter key must not be empty, got {raw!r}")
+    return key, _filter_value(value)
+
+
+_TYPED_FILTER_RE = re.compile(
+    r"^(?:(?:node|src|dst|edge|far|via)\.)?([^<>=:]+):(gt|gte|lt|lte|before|after|contains)=(.*)$"
+)
+
+
+def _filter_value(value: str) -> Any:
     try:
-        parsed = json_lib.loads(value)
+        return json_lib.loads(value)
     except (json_lib.JSONDecodeError, ValueError):
-        parsed = value
-    return key, parsed
+        return value
 
 
 def _format_attrs(attrs: Optional[dict]) -> str:
@@ -112,7 +124,14 @@ def search_facts(
             "must start a name token ('llr' finds 'llr-corp' and 'acme-llr', not 'fullrange')."
         ),
     ),
-    filter: List[str] = typer.Option([], "--filter", help="Attribute filter key=value (repeatable)"),
+    filter: List[str] = typer.Option(
+        [],
+        "--filter",
+        help=(
+            "Attribute filter key=value, or with typed values on key:after=2024-11-18, key:before=..., "
+            "key:contains=ASC 606, key:gte=1000 (repeatable)"
+        ),
+    ),
     limit: int = typer.Option(20, "--limit", min=1, max=100, help="Max results (server caps at 100)"),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ) -> None:
@@ -473,6 +492,14 @@ def _parse_filter_periods(raw_periods: List[str]) -> dict:
 
 
 def _parse_aggregate_filter(raw: str) -> dict:
+    typed = _TYPED_FILTER_RE.match(raw)
+    if typed is not None:
+        on = raw.split(".", 1)[0] if raw.split(".", 1)[0] in ("node", "src", "dst", "edge", "far", "via") else None
+        attribute, op, value = typed.groups()
+        item_typed: dict = {"attribute": attribute, "op": op, "value": _filter_value(value)}
+        if on:
+            item_typed["on"] = on
+        return item_typed
     match = _FILTER_RE.match(raw)
     if match is None:
         raise typer.BadParameter(f"--filter must look like src.revenue>=100 or status=active, got {raw!r}")
@@ -514,7 +541,14 @@ def facts_aggregate(
     attribute: str = typer.Option("", "--attribute", help="The attribute to calculate over; count takes none"),
     divided_by: str = typer.Option("", "--divided-by", help="Second attribute, for a per-subject ratio"),
     period: str = typer.Option("", "--period", help="attribute=value, exact match, such as fiscal_year=2023"),
-    filter: List[str] = typer.Option([], "--filter", help="src.revenue>=100 or status=active (repeatable)"),
+    filter: List[str] = typer.Option(
+        [],
+        "--filter",
+        help=(
+            "src.revenue>=100 or status=active, or with typed values on start_date:after=2024-11-18 or "
+            "standards:contains=ASC 606 (repeatable)"
+        ),
+    ),
     filter_period: List[str] = typer.Option(
         [], "--filter-period", help="The period one --filter reads, such as revenue:fiscal_year=2023 (repeatable)"
     ),
@@ -607,6 +641,12 @@ def facts_aggregate(
         + (f", no second hop {data['no_via']}" if "no_via" in data else "")
         + _provisional_note(data)
     )
+    units = data.get("units") or []
+    if len(units) > 1:
+        typer.echo(
+            "by unit: "
+            + "; ".join(f"{u.get('unit') or 'no unit'} {u.get('value')} (counted {u['counted']})" for u in units)
+        )
     typer.echo(data["scope_note"], err=True)
     if data.get("groups_overlap"):
         typer.echo("One subject can sit in several groups, so the groups can add up to more than the number.", err=True)
@@ -614,13 +654,16 @@ def facts_aggregate(
     for group in data.get("groups") or []:
         lines.append(
             f"{group.get('group')}: {group.get('value')} (counted {group['counted']}, "
-            f"conflicted {group['conflicted']}, unparsed {group['unparsed']}, no value {group['no_value']})"
+            f"conflicted {group['conflicted']}, unparsed {group['unparsed']}, no value {group['no_value']}"
+            + (", mixed units" if group.get("mixed_units") else "")
+            + ")"
         )
     for row in data.get("rows") or []:
         name = ", ".join(row.get("aliases") or [])
         shown = ", ".join(f"{key}={value}" for key, value in (row.get("attributes") or {}).items())
         marker = "provisional" if row.get("provisional") else ""
-        parts = (row["id"], row.get("value", ""), row.get("group", ""), name, shown, marker)
+        value = f"{row.get('value', '')} {row['unit']}" if row.get("unit") else row.get("value", "")
+        parts = (row["id"], value, row.get("group", ""), name, shown, marker)
         lines.append("  ".join(str(part) for part in parts).rstrip())
     if lines:
         _echo_fenced(lines)
