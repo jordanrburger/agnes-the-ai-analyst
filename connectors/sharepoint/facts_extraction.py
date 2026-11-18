@@ -151,6 +151,7 @@ from connectors.sharepoint.facts_ontology import (
     render_ontology,
     vocabulary_for,
 )
+from src.facts.ontology_attrs import attribute_vocabularies
 from connectors.sharepoint.facts_prompt import (
     attribute_detail_enabled,
     build_system_prompt,
@@ -2970,6 +2971,9 @@ class _Report:
         self.docs_skipped_before_since = 0
         self.facts_dropped_off_ontology = 0
         self.ontology_vocabulary = None if ontology_models is None else ontology_vocabulary(ontology_models)
+        self.attribute_vocabularies = (
+            None if ontology_models is None or not attribute_detail else attribute_vocabularies(ontology_models)
+        )
         #: A document skipped OUTRIGHT — never sent to the model at all —
         #: because :func:`_looks_garbled` classified its text as binary/
         #: decode-garbage (an xlsx-conversion "symbol soup", the live
