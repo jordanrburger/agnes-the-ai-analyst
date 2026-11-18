@@ -233,7 +233,7 @@ def _with_trend(nodes: list[dict[str, Any]], trend_range: TrendRange) -> list[di
             "trend": [
                 {key: point[key] for key in ("since", "until", "conversations", "success_rate", "small_sample")}
                 for point in weekly_series(
-                    buckets.get(node["id"], {}), until=window["until"], weeks=window["weeks"], people=False
+                    buckets.get(node["id"], {}), since=window["since"], until=window["until"], people=False
                 )
             ],
         }

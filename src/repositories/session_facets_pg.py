@@ -727,7 +727,7 @@ class SessionFacetsPgRepository:
     def weekly_history(self, *, since: datetime, until: datetime) -> dict[int, dict[str, int]]:
         table = SessionFacet.__table__
         bucket = sa.cast(
-            sa.func.floor(sa.extract("epoch", sa.literal(until) - table.c.conversation_start) / 604800),
+            sa.func.floor(sa.extract("epoch", table.c.conversation_start - sa.literal(since)) / 604800),
             sa.Integer,
         ).label("bucket")
         stmt = (

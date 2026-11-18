@@ -160,7 +160,7 @@ def _unplaced_health_sql(window_on: WindowOn) -> sa.TextClause:
 def _weekly_trend_sql(path_column: str) -> sa.TextClause:
     return sa.text(
         f"SELECT w.{path_column} AS node_id, "
-        "CAST(floor(extract(epoch FROM (CAST(:until AS timestamptz) - w.conversation_start)) / 604800) AS integer) "
+        "CAST(floor(extract(epoch FROM (w.conversation_start - CAST(:since AS timestamptz))) / 604800) AS integer) "
         "AS bucket, count(*) AS conversations, count(*) FILTER (WHERE w.task_succeeded) AS succeeded "
         f"FROM ({_window_conversations('conversation_start')}) w WHERE w.{path_column} IS NOT NULL "
         "GROUP BY 1, 2"

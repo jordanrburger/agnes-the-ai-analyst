@@ -2514,8 +2514,8 @@ conversation. A dry run, the default, stores nothing; `dry_run=false` stores the
 
 `GET taxonomy?trend=true&trend_range=4w|3m|launch|all` adds each node's
 `trend`: weekly `conversations` and `success_rate`, oldest first, in
-seven-day buckets ending now, each with `small_sample` (fewer than 10
-conversations). `4w` (default) is four weeks, `3m` thirteen, `launch` runs
+seven-day buckets from the start of the range (the last one ends now and can
+be shorter), each with `small_sample` (fewer than 10 conversations). `4w` (default) is four weeks, `3m` thirteen, `launch` runs
 from the launch date and `all` from the first analysed conversation.
 
 `GET /api/admin/session-analysis/history?range=4w|3m|launch|all` is the same
@@ -2535,8 +2535,8 @@ snapshot (`201`): adoption (`conversations`, `people`, `succeeded`,
 `as_of` (default now) and over the four weeks before it, and the same per
 Conversation Theme. Counts only: no user ids, conversations or summaries.
 An `as_of` before today makes it `backdated`: it counts old conversations
-under the Themes that exist when it is taken. `422` for a future `as_of` or
-one before the launch date. Audited as `session_analysis.snapshot.create`.
+under the Themes that exist when it is taken. A future `as_of`, or one before
+the launch date, answers `422` with a validation error on `as_of`. Audited as `session_analysis.snapshot.create`.
 `GET snapshots` lists them newest `as_of` first, `GET snapshots/{id}`
 returns one with its `payload`, and `GET
 snapshots/compare?before=&after=` returns the adoption change and each Theme

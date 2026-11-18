@@ -153,8 +153,8 @@ def launch_info() -> tuple[dict[str, Any], datetime | None]:
 def history_window(trend_range: TrendRange, *, now: datetime | None = None) -> dict[str, Any]:
     until = now or datetime.now(UTC)
     launch, first = launch_info()
-    weeks = history.range_weeks(trend_range, until=until, launch=launch["date"], first_conversation=first)
-    return {"since": until - history.WEEK * weeks, "until": until, "weeks": weeks, "launch": launch}
+    since = history.range_start(trend_range, until=until, launch=launch["date"], first_conversation=first)
+    return {"since": since, "until": until, "launch": launch}
 
 
 @router.get("/history", response_model=SessionAnalysisHistory)
@@ -162,7 +162,7 @@ def get_history(
     range: TrendRange = _RANGE,
     _user: dict = Depends(require_transcript_access),
 ) -> dict:
-    """Success over time for the whole instance, in weekly buckets ending now, oldest first.
+    """Success over time for the whole instance, in weekly buckets from the start of the range, oldest first.
 
     Counts analysed conversations by when they started, leaving out probe and test traffic and
     Correct Refusals. A week with fewer than `min_rate_count` conversations is marked
@@ -178,7 +178,7 @@ def get_history(
         "until": window["until"],
         "launch": window["launch"],
         "min_rate_count": history.MIN_RATE_COUNT,
-        "weeks": history.weekly_series(buckets, until=window["until"], weeks=window["weeks"]),
+        "weeks": history.weekly_series(buckets, since=window["since"], until=window["until"]),
         "totals": history.counts(totals["conversations"], totals["people"], totals["succeeded"]),
     }
 
@@ -213,6 +213,10 @@ def list_snapshots(limit: int = Query(default=100, ge=1, le=200)) -> dict:
     return {"snapshots": session_analysis_snapshots_repo().list(limit=limit)}
 
 
+def _as_of_refused(message: str) -> HTTPException:
+    return HTTPException(status_code=422, detail=[{"loc": ["body", "as_of"], "msg": message, "type": "value_error"}])
+
+
 @router.post("/snapshots", response_model=SessionAnalysisSnapshot, status_code=201)
 def create_snapshot(
     body: SessionAnalysisSnapshotCreate = Body(default_factory=SessionAnalysisSnapshotCreate),
@@ -230,17 +234,18 @@ def create_snapshot(
     as_of = now
     if body.as_of is not None:
         if body.as_of > now.date():
-            raise HTTPException(status_code=422, detail={"code": "invalid", "message": "as_of cannot be in the future"})
-        as_of = min(now, history.day_start(body.as_of) + timedelta(days=1))
+            raise _as_of_refused("Pick today or an earlier day.")
+        as_of = min(now, history.day_start(body.as_of) + timedelta(days=1) - timedelta(microseconds=1))
     launch, _first = launch_info()
     since = history.day_start(launch["date"]) if launch["date"] is not None else None
     if since is not None and since >= as_of:
-        raise HTTPException(status_code=422, detail={"code": "invalid", "message": "as_of is before the launch date"})
-    recent_since = as_of - history.WEEK * history.RECENT_WEEKS
+        raise _as_of_refused(f"Pick the launch day, {since.date().isoformat()}, or a later one.")
+    recent_since = history.recent_since(as_of, since)
     facets = session_facets_repo()
     taxonomy = session_taxonomy_repo()
     payload = history.build_snapshot_payload(
         as_of=as_of,
+        recent_since=recent_since,
         since=since,
         launch=launch,
         adoption=facets.adoption(since=since, until=as_of),

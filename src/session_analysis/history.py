@@ -49,25 +49,26 @@ def day_start(value: date) -> datetime:
     return datetime.combine(value, time.min, tzinfo=UTC)
 
 
-def range_weeks(
+def range_start(
     trend_range: TrendRange, *, until: datetime, launch: date | None, first_conversation: datetime | None
-) -> int:
-    if trend_range == "4w":
-        return RECENT_WEEKS
+) -> datetime:
     if trend_range == "3m":
-        return 13
-    start = day_start(launch) if trend_range == "launch" and launch is not None else first_conversation
-    if start is None or start >= until:
-        return RECENT_WEEKS
+        return until - WEEK * 13
+    if trend_range in ("launch", "all"):
+        start = day_start(launch) if trend_range == "launch" and launch is not None else first_conversation
+        if start is not None and start < until:
+            return start
+    return until - WEEK * RECENT_WEEKS
+
+
+def range_weeks(start: datetime, until: datetime) -> int:
     return max(1, math.ceil((until - start) / WEEK))
 
 
-def week_windows(until: datetime, weeks: int) -> list[tuple[datetime, datetime]]:
-    return [(until - WEEK * (index + 1), until - WEEK * index) for index in range(weeks - 1, -1, -1)]
-
-
-def bucket_index(until: datetime, moment: datetime) -> int:
-    return int((until - moment) // WEEK)
+def week_windows(since: datetime, until: datetime) -> list[tuple[datetime, datetime]]:
+    return [
+        (since + WEEK * index, min(since + WEEK * (index + 1), until)) for index in range(range_weeks(since, until))
+    ]
 
 
 def counts(conversations: int, people: int | None, succeeded: int) -> dict[str, Any]:
@@ -83,14 +84,14 @@ def counts(conversations: int, people: int | None, succeeded: int) -> dict[str, 
 
 
 def weekly_series(
-    buckets: dict[int, dict[str, int]], *, until: datetime, weeks: int, people: bool = True
+    buckets: dict[int, dict[str, int]], *, since: datetime, until: datetime, people: bool = True
 ) -> list[dict[str, Any]]:
     series = []
-    for position, (since, end) in enumerate(week_windows(until, weeks)):
-        row = buckets.get(weeks - 1 - position, {})
+    for index, (start, end) in enumerate(week_windows(since, until)):
+        row = buckets.get(index, {})
         series.append(
             {
-                "since": since,
+                "since": start,
                 "until": end,
                 **counts(
                     int(row.get("conversations", 0)),
@@ -107,9 +108,15 @@ def _theme_counts(row: dict[str, Any] | None) -> dict[str, Any]:
     return counts(int(row.get("conversations", 0)), int(row.get("users", 0)), int(row.get("succeeded", 0)))
 
 
+def recent_since(as_of: datetime, since: datetime | None) -> datetime:
+    start = as_of - WEEK * RECENT_WEEKS
+    return max(start, since) if since is not None else start
+
+
 def build_snapshot_payload(
     *,
     as_of: datetime,
+    recent_since: datetime,
     since: datetime | None,
     launch: dict[str, Any],
     adoption: dict[str, int],
@@ -141,7 +148,7 @@ def build_snapshot_payload(
         },
         "since": since.isoformat() if since else None,
         "as_of": as_of.isoformat(),
-        "recent_since": (as_of - WEEK * RECENT_WEEKS).isoformat(),
+        "recent_since": recent_since.isoformat(),
         "adoption": counts(int(adoption["conversations"]), int(adoption["people"]), int(adoption["succeeded"])),
         "recent": counts(
             int(recent_adoption["conversations"]), int(recent_adoption["people"]), int(recent_adoption["succeeded"])
@@ -214,9 +221,16 @@ def _day(value: str | None) -> str:
     return value[:10] if value else "—"
 
 
+def _recent_label(payload: dict[str, Any]) -> str:
+    full = datetime.fromisoformat(payload["as_of"]) - WEEK * RECENT_WEEKS
+    label = f"Last {RECENT_WEEKS} weeks"
+    return label if datetime.fromisoformat(payload["recent_since"]) <= full else f"{label} (since launch)"
+
+
 def render_markdown(snapshot: dict[str, Any]) -> str:
     payload = snapshot["payload"]
     adoption, recent = payload["adoption"], payload["recent"]
+    recent_label = _recent_label(payload)
     title = snapshot.get("label") or f"Session analysis snapshot {_day(payload['as_of'])}"
     lines = [
         f"# {title}",
@@ -237,12 +251,12 @@ def render_markdown(snapshot: dict[str, Any]) -> str:
         "|---|---:|---:|---:|",
         f"| Since launch | {adoption['conversations']} | {adoption['people']} | "
         f"{_percent(adoption['success_rate'], adoption['small_sample'])} |",
-        f"| Last {RECENT_WEEKS} weeks | {recent['conversations']} | {recent['people']} | "
+        f"| {recent_label} | {recent['conversations']} | {recent['people']} | "
         f"{_percent(recent['success_rate'], recent['small_sample'])} |",
         "",
         "## Success by Theme",
         "",
-        "| Theme | Conversations | People | Success rate | Last 4 weeks | Success rate, last 4 weeks |",
+        f"| Theme | Conversations | People | Success rate | {recent_label} | Success rate, {recent_label.lower()} |",
         "|---|---:|---:|---:|---:|---:|",
     ]
     for row in payload["themes"]:

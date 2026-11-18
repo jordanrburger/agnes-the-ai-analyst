@@ -1,11 +1,10 @@
-import { Badge, Button, FormGroup, Label, TextInput } from '@keboola/design'
+import { Badge, Button, FormGroup, Label, Select, TextInput } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useState } from 'react'
 import { placeErrors } from '../../api/errorMessages'
 import { ApiError } from '../../api/errors'
 import {
   Chart,
-  ChoiceList,
   DialogShell,
   IndexBody,
   KpiTiles,
@@ -113,7 +112,7 @@ export function HistoryBody({ query }: { query: ReturnType<typeof useHistory> })
   const history = query.data
   const small = history.weeks.filter((week) => week.small_sample).length
   const data = history.weeks.map((week) => ({
-    week: formatAbsolute(week.since, { dateOnly: true }),
+    week: formatAbsolute(week.since.slice(0, 10), { dateOnly: true }),
     conversations: week.conversations,
     ...(week.small_sample ? {} : { rate: pct(week.succeeded, week.conversations) }),
   }))
@@ -170,8 +169,12 @@ export function snapshotsOff(query: ReturnType<typeof useSnapshots>): boolean {
   )
 }
 
+function asOfDay(value: string): string {
+  return formatAbsolute(value.slice(0, 10), { dateOnly: true })
+}
+
 function snapshotName(row: SnapshotSummary): string {
-  return row.label || `Snapshot of ${formatAbsolute(row.as_of, { dateOnly: true })}`
+  return row.label || `Snapshot of ${asOfDay(row.as_of)}`
 }
 
 function exportItems(row: SnapshotSummary) {
@@ -188,7 +191,11 @@ const SNAPSHOT_COLUMNS: Column<SnapshotSummary>[] = [
     cell: (row) => (
       <ResourceName
         title={snapshotName(row)}
-        meta={`As of ${formatAbsolute(row.as_of, { dateOnly: true })}`}
+        meta={
+          row.backdated
+            ? `As of ${asOfDay(row.as_of)} · Themes of ${formatAbsolute(row.taken_at, { dateOnly: true })}`
+            : `As of ${asOfDay(row.as_of)}`
+        }
       />
     ),
   },
@@ -200,10 +207,9 @@ const SNAPSHOT_COLUMNS: Column<SnapshotSummary>[] = [
       'A back-dated snapshot counts older conversations under the Themes of the day it was taken.',
     cell: (row) =>
       row.backdated ? (
-        <Badge
-          variant="pill"
-          color="amber-inverse"
-        >{`Back-dated, Themes of ${formatAbsolute(row.taken_at, { dateOnly: true })}`}</Badge>
+        <Badge variant="pill" color="amber-inverse">
+          Back-dated
+        </Badge>
       ) : (
         'Of that day'
       ),
@@ -284,13 +290,13 @@ function TakeDialog({ client, onClose }: { client: SessionAnalysisApi; onClose: 
         ...(label.trim() ? { label: label.trim() } : {}),
         ...(asOf ? { as_of: asOf } : {}),
       }),
-    meta: { success: 'Snapshot saved.' },
+    meta: { success: 'Snapshot saved.', errorShownInline: true },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: SNAPSHOTS_KEY })
       onClose()
     },
   })
-  const server = placeErrors(take.error, { label: [], as_of: ['invalid'] })
+  const server = placeErrors(take.error, { label: [], as_of: [] })
   return (
     <DialogShell
       open
@@ -414,11 +420,11 @@ function CompareDialog({
     queryFn: () => client.compareSnapshots(before, after),
     enabled: Boolean(before && after),
   })
+  const beforeId = useId()
+  const afterId = useId()
   const items = ordered.map((row) => ({
     value: row.id,
-    title: snapshotName(row),
-    detail: `As of ${formatAbsolute(row.as_of, { dateOnly: true })}${row.backdated ? ', back-dated' : ''}`,
-    searchText: snapshotName(row),
+    label: `${snapshotName(row)} · as of ${asOfDay(row.as_of)}${row.backdated ? ', back-dated' : ''}`,
   }))
   return (
     <DialogShell
@@ -433,8 +439,24 @@ function CompareDialog({
         </Button>
       }
     >
-      <ChoiceList label="Earlier snapshot" value={before} onChange={setBefore} items={items} />
-      <ChoiceList label="Later snapshot" value={after} onChange={setAfter} items={items} />
+      <FormGroup>
+        <Label htmlFor={beforeId}>Earlier snapshot</Label>
+        <Select
+          id={beforeId}
+          items={items}
+          value={before}
+          onValueChange={(value) => setBefore(String(value ?? ''))}
+        />
+      </FormGroup>
+      <FormGroup>
+        <Label htmlFor={afterId}>Later snapshot</Label>
+        <Select
+          id={afterId}
+          items={items}
+          value={after}
+          onValueChange={(value) => setAfter(String(value ?? ''))}
+        />
+      </FormGroup>
       {comparison.isPending ? (
         <StateView state="loading" message="Comparing…" />
       ) : comparison.isError ? (

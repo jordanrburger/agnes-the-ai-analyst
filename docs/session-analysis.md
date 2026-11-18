@@ -2413,7 +2413,8 @@ so they refuse too; `taxonomy refit` (`POST /topics/refit?cold=true`) does not.
 
 `GET /history?range=4w|3m|launch|all` and the tree's `trend_range` share one
 window (`history_window` in `app/api/admin_session_history.py`): seven-day
-buckets ending now, as many as the range needs. `launch` starts at
+buckets counted forward from the range's start, the last one ending now (and
+shorter when the range is not a whole number of weeks). `launch` starts at
 `session_analysis.launch_date` (read live; an unparsable value counts as unset)
 or else at the first analysed conversation; `all` starts at the first analysed
 conversation. Conversations count by `conversation_start`, with the same

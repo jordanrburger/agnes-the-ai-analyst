@@ -191329,7 +191329,7 @@
     },
     "/api/admin/session-analysis/history": {
       "get": {
-        "description": "Success over time for the whole instance, in weekly buckets ending now, oldest first.\n\nCounts analysed conversations by when they started, leaving out probe and test traffic and\nCorrect Refusals. A week with fewer than `min_rate_count` conversations is marked\n`small_sample`, so a two-conversation week does not read as a real swing.",
+        "description": "Success over time for the whole instance, in weekly buckets from the start of the range, oldest first.\n\nCounts analysed conversations by when they started, leaving out probe and test traffic and\nCorrect Refusals. A week with fewer than `min_rate_count` conversations is marked\n`small_sample`, so a two-conversation week does not read as a real swing.",
         "operationId": "get_history_api_admin_session_analysis_history_get",
         "parameters": [
           {

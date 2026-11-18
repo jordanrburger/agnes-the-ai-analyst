@@ -3,31 +3,42 @@ from datetime import UTC, date, datetime, timedelta
 from src.session_analysis import history
 
 
-def test_range_weeks_follow_launch_and_first_conversation():
+def test_range_starts_at_launch_or_first_conversation():
     now = datetime(2026, 11, 18, 12, tzinfo=UTC)
     first = now - timedelta(days=60)
-    assert history.range_weeks("4w", until=now, launch=None, first_conversation=first) == 4
-    assert history.range_weeks("3m", until=now, launch=None, first_conversation=first) == 13
-    assert history.range_weeks("all", until=now, launch=date(2026, 11, 1), first_conversation=first) == 9
-    assert history.range_weeks("launch", until=now, launch=date(2026, 11, 1), first_conversation=first) == 3
-    assert history.range_weeks("launch", until=now, launch=None, first_conversation=None) == 4
+    launch = date(2026, 11, 1)
+    start = history.range_start("launch", until=now, launch=launch, first_conversation=first)
+    assert start == datetime(2026, 11, 1, tzinfo=UTC) and history.range_weeks(start, now) == 3
+    assert history.range_start("all", until=now, launch=launch, first_conversation=first) == first
+    assert history.range_start("3m", until=now, launch=None, first_conversation=first) == now - timedelta(weeks=13)
+    assert history.range_start("launch", until=now, launch=None, first_conversation=None) == now - timedelta(weeks=4)
+
+
+def test_recent_window_stops_at_launch():
+    as_of = datetime(2026, 9, 20, 23, 59, tzinfo=UTC)
+    launch = datetime(2026, 9, 9, tzinfo=UTC)
+    assert history.recent_since(as_of, launch) == launch
+    assert history.recent_since(as_of, None) == as_of - timedelta(weeks=4)
 
 
 def test_weekly_series_is_oldest_first_and_marks_small_samples():
     now = datetime(2026, 11, 18, tzinfo=UTC)
     series = history.weekly_series(
-        {0: {"conversations": 12, "people": 3, "succeeded": 9}, 2: {"conversations": 2, "people": 1, "succeeded": 0}},
+        {0: {"conversations": 2, "people": 1, "succeeded": 0}, 2: {"conversations": 12, "people": 3, "succeeded": 9}},
+        since=now - timedelta(days=17),
         until=now,
-        weeks=3,
     )
     assert [week["conversations"] for week in series] == [2, 0, 12]
     assert [week["small_sample"] for week in series] == [True, True, False]
-    assert series[-1]["until"] == now and series[-1]["success_rate"] == 0.75
+    assert series[0]["since"] == now - timedelta(days=17)
+    assert series[-1]["since"] == now - timedelta(days=3) and series[-1]["until"] == now
+    assert series[-1]["success_rate"] == 0.75
 
 
 def _payload(themes):
     return history.build_snapshot_payload(
         as_of=datetime(2026, 11, 18, tzinfo=UTC),
+        recent_since=datetime(2026, 10, 21, tzinfo=UTC),
         since=None,
         launch={"date": None, "source": None},
         adoption={"conversations": sum(t["conversations"] for t in themes), "people": 2, "succeeded": 1},
