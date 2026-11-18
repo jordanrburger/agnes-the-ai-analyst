@@ -145,8 +145,8 @@ def directory_client(cfg: OktaConfig, signing_key: str) -> OktaClient:
             client = build(cfg.domain, cfg.client_id, signing_key)
             if base_url:
                 client.set_base_url(base_url)
+            client.set_scope(USERS_SCOPE)
             _directory_clients[key] = client
-        client.set_scope(USERS_SCOPE)
         return client
 
 

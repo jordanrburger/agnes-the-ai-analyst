@@ -47,7 +47,6 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Any
 
 from app.auth.group_sources.google_config import MOCK_ENV, SA_EMAIL_ENV, SUBJECT_ENV
 
@@ -193,15 +192,6 @@ def _directory_credentials() -> tuple[str, str | None, dict | None]:
                 f"(metadata server unreachable and {SA_EMAIL_ENV} not set)"
             )
     return subject, sa_email, key
-
-
-def admin_directory_service(scope: str) -> Any | None:
-    try:
-        subject, sa_email, key = _directory_credentials()
-        return build_directory_service(subject, sa_email, key, scope)
-    except Exception as e:  # noqa: BLE001 - fail-soft by design
-        logger.warning("Admin SDK init failed: %s", e)
-        return None
 
 
 def _fetch_real_outcome(email: str, *, detect_gone: bool) -> FetchOutcome:

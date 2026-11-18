@@ -165,3 +165,19 @@ def test_a_pass_between_two_group_mode_refreshes_keeps_the_group_client_and_its_
     assert _refresh(alice, "okta_sync") == "applied"
     assert one_sync.okta.calls.count("GET /api/v1/groups/00g1/users") == 1
     assert okta.directory_client(okta_config.load(), _okta_key()) is not okta._client(okta_config.load(), _okta_key())
+
+
+def test_a_cached_okta_directory_client_is_handed_out_while_its_token_request_is_in_flight(one_sync):
+    import threading
+
+    from app.auth.group_sources import okta, okta_config
+
+    _settings(one_sync.tmp_path, okta_mode="group")
+    cfg = okta_config.load()
+    client = okta.directory_client(cfg, _okta_key())
+    handed: list = []
+    with client._lock:
+        worker = threading.Thread(target=lambda: handed.append(okta.directory_client(cfg, _okta_key())), daemon=True)
+        worker.start()
+        worker.join(timeout=5)
+        assert handed == [client]
