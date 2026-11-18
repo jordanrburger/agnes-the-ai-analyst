@@ -1175,9 +1175,10 @@ export function useArtifactViewer(
     return `/artifacts/${encodeURIComponent(id)}?${params.toString()}`
   }
   const opensFullPage = fullPage === true && !standalone() && !bootstrap.framed && !editAsked
+  const fullPageTarget = opensFullPage ? newTabHref() + window.location.hash : null
   useEffect(() => {
-    if (opensFullPage) window.location.replace(newTabHref() + window.location.hash)
-  }, [opensFullPage])
+    if (fullPageTarget) window.location.replace(fullPageTarget)
+  }, [fullPageTarget])
   const offerDecision = useOfferDecision(api, id)
   const outage = data !== undefined ? unreachable(artifact.error) : null
   const restartItems: NoteItem[] = outage

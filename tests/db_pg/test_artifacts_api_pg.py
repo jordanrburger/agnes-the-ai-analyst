@@ -301,8 +301,16 @@ def test_api_invalid_presentation_is_422(state_backend, seeded_app_both):
     assert r.json()["detail"]["error"] == "invalid_presentation"
 
 
+def _viewer(monkeypatch, on: bool) -> None:
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: on if name == "artifact_viewer" else real(name))
+
+
 @pytest.mark.pg_only
-def test_api_open_as_defaults_to_viewer_and_round_trips(state_backend, seeded_app_both):
+def test_api_open_as_defaults_to_viewer_and_round_trips(state_backend, seeded_app_both, monkeypatch):
+    _viewer(monkeypatch, True)
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     pub = c.post("/api/artifacts", json={"markdown": "# X"}, headers=tok).json()
     base = f"/api/artifacts/{pub['id']}"
@@ -316,7 +324,20 @@ def test_api_open_as_defaults_to_viewer_and_round_trips(state_backend, seeded_ap
 
 
 @pytest.mark.pg_only
-def test_api_invalid_open_as_is_422(state_backend, seeded_app_both):
+def test_api_open_as_is_refused_while_the_viewer_is_off(state_backend, seeded_app_both, monkeypatch):
+    _viewer(monkeypatch, False)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = c.post("/api/artifacts", json={"markdown": "# X"}, headers=tok).json()
+
+    r = c.patch(f"/api/artifacts/{pub['id']}", json={"open_as": "full_page"}, headers=tok)
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["error"] == "artifact_viewer_disabled"
+    assert c.get(f"/api/artifacts/{pub['id']}", headers=tok).json()["open_as"] == "viewer"
+
+
+@pytest.mark.pg_only
+def test_api_invalid_open_as_is_422(state_backend, seeded_app_both, monkeypatch):
+    _viewer(monkeypatch, True)
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     pub = c.post("/api/artifacts", json={"markdown": "# X"}, headers=tok).json()
 

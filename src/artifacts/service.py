@@ -2215,6 +2215,7 @@ class ArtifactsService:
                     )
                 patch["presentation"] = str(value)
             elif name == "open_as":
+                self._require_viewer_switch()
                 if value not in OPEN_AS_MODES:
                     raise ArtifactError(
                         "invalid_open_as",
@@ -5141,6 +5142,18 @@ class ArtifactsService:
                 hint="list the owner's agents with `agnes agent list`; a shared agent is named by its id",
             )
         return str(agent["id"])
+
+    @staticmethod
+    def _require_viewer_switch() -> None:
+        from app.instance_config import get_artifact_viewer_enabled
+
+        if not get_artifact_viewer_enabled():
+            raise ArtifactError(
+                "artifact_viewer_disabled",
+                409,
+                "the artifact viewer is off for this instance, so Opens in has no effect",
+                hint="an admin turns it on with features.artifact_viewer in /admin/server-config",
+            )
 
     @staticmethod
     def _require_live_cursors_switch() -> None:
