@@ -1006,9 +1006,9 @@ def _validate_directory_sources(before: dict, prospective: dict) -> None:
         if not isinstance(settings, dict):
             raise _directory_source_refusal(provider, "", "a provider's settings must be an object")
         for key, value in settings.items():
-            if key not in ("kind", "base_url", "login_url", "interval_minutes", "rank"):
+            if key not in ("kind", "base_url", "login_url", "interval_minutes"):
                 raise _directory_source_refusal(
-                    provider, key, f"{key} is not a setting; use kind, base_url, login_url, interval_minutes or rank"
+                    provider, key, f"{key} is not a setting; use kind, base_url, login_url or interval_minutes"
                 )
             if value is None:
                 continue
@@ -1022,8 +1022,6 @@ def _validate_directory_sources(before: dict, prospective: dict) -> None:
                 raise _directory_source_refusal(
                     provider, key, f"interval_minutes must be a whole number from {INTERVAL_MIN} to {INTERVAL_MAX}"
                 )
-            if key == "rank" and (isinstance(value, bool) or not isinstance(value, int) or value < 1):
-                raise _directory_source_refusal(provider, key, "rank must be a whole number from 1")
 
 
 def _validate_ai_providers(before: dict, prospective: dict) -> None:
@@ -7104,7 +7102,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Per identity provider (entra, okta or google): kind (idp:entra, idp:okta or idp:google), an "
                 "optional base_url (https only, with an optional path prefix) for a sovereign cloud, a custom "
                 "domain or a test double, login_url (Entra only, when the sign-in host differs from base_url), "
-                "interval_minutes between sweeps (default 60, 360 for Google) and rank among the providers. "
+                "interval_minutes between sweeps (default 60, 360 for Google). Their order is set in Directory > Sources. "
                 "A provider with a Group Source and no entry here sweeps with the defaults. Read on every call."
             ),
         },

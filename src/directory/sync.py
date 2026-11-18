@@ -116,7 +116,6 @@ class SourceSettings:
     base_url: str | None
     login_url: str | None
     interval_minutes: int
-    rank: int | None
     base_url_invalid: bool = False
 
 
@@ -144,14 +143,12 @@ def source_settings(provider: str) -> SourceSettings:
         else:
             urls[key] = None
             invalid = True
-    rank = block.get("rank")
     return SourceSettings(
         provider=provider,
         kind=SOURCE_KINDS[provider],
         base_url=urls["base_url"],
         login_url=urls["login_url"],
         interval_minutes=_int_in(block.get("interval_minutes"), INTERVAL_MIN, INTERVAL_MAX, INTERVAL_MINUTES[provider]),
-        rank=rank if isinstance(rank, int) and not isinstance(rank, bool) and rank >= 1 else None,
         base_url_invalid=invalid,
     )
 

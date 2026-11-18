@@ -56,13 +56,14 @@ from src.user_identity import normalize_email
 
 _SOURCE_COLUMNS = (
     "source, generated_at, imported_at, imported_by, row_count, matched_count, unmatched_count, "
-    "kind, last_error, last_error_at, missing_scope, renamed_from, rank, version, columns, stale_after_hours, "
+    "kind, last_error, last_error_at, missing_scope, renamed_from, rank, main, held_empty, version, columns, stale_after_hours, "
     "mass_removal_threshold"
 )
 _SYNC_SOURCE_COLUMNS = _SOURCE_COLUMNS + ", sync_cursor, last_sweep_at, last_error_detail"
 _ATTRIBUTE_COLUMNS = "email, source, unit, unit_path, manager_email, title, name, updated_at"
 _PERSON_COLUMNS = "p.id, p.primary_email, p.user_id, p.status"
 _RANKED_KINDS_SQL = "'import', 'scim'"
+_SOURCE_ORDER_SQL = "main DESC, (kind = 'sync'), rank NULLS LAST, source"
 _EDIT_BATCH = 500
 _ACCOUNT_MATCH = "EXISTS (SELECT 1 FROM users u WHERE lower(u.email) = {email})"
 
@@ -71,8 +72,9 @@ def _ensure_sync_source(conn: sa.Connection, source: str) -> None:
     conn.execute(
         sa.text(
             """INSERT INTO org_sources
-                 (source, generated_at, imported_at, imported_by, row_count, matched_count, unmatched_count, kind)
-               VALUES (:source, now(), now(), NULL, 0, 0, 0, 'sync')
+                 (source, generated_at, imported_at, imported_by, row_count, matched_count, unmatched_count, kind, rank)
+               VALUES (:source, now(), now(), NULL, 0, 0, 0, 'sync',
+                       COALESCE((SELECT max(rank) FROM org_sources WHERE kind = 'sync'), 0) + 1)
                ON CONFLICT (source) DO NOTHING"""
         ),
         {"source": source},
@@ -325,6 +327,23 @@ def _ranked_imports(conn: sa.Connection) -> list[str]:
     ]
 
 
+def _ranked_providers(conn: sa.Connection) -> list[str]:
+    return [
+        r[0]
+        for r in conn.execute(
+            sa.text("SELECT source FROM org_sources WHERE kind = 'sync' ORDER BY rank NULLS LAST, source")
+        ).all()
+    ]
+
+
+def _renumber_providers(conn: sa.Connection, ordered: list[str]) -> None:
+    if ordered:
+        conn.execute(
+            sa.text("UPDATE org_sources SET rank = :rank WHERE source = :source AND kind = 'sync'"),
+            [{"source": s, "rank": i} for i, s in enumerate(ordered, 1)],
+        )
+
+
 def drop_source(conn: sa.Connection, source: str) -> list[str] | None:
     exists = conn.execute(
         sa.text("SELECT 1 FROM org_sources WHERE source = :source AND kind = 'import'"), {"source": source}
@@ -490,7 +509,7 @@ class DirectoryPgRepository:
     def list_sources(self) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = (
-                conn.execute(sa.text(f"SELECT {_SOURCE_COLUMNS} FROM org_sources ORDER BY rank NULLS LAST, source"))
+                conn.execute(sa.text(f"SELECT {_SOURCE_COLUMNS} FROM org_sources ORDER BY {_SOURCE_ORDER_SQL}"))
                 .mappings()
                 .all()
             )
@@ -501,7 +520,7 @@ class DirectoryPgRepository:
             conn.execution_options(isolation_level="REPEATABLE READ")
             with conn.begin():
                 sources = (
-                    conn.execute(sa.text(f"SELECT {_SOURCE_COLUMNS} FROM org_sources ORDER BY rank NULLS LAST, source"))
+                    conn.execute(sa.text(f"SELECT {_SOURCE_COLUMNS} FROM org_sources ORDER BY {_SOURCE_ORDER_SQL}"))
                     .mappings()
                     .all()
                 )
@@ -897,6 +916,23 @@ class DirectoryPgRepository:
     def set_source_rank(self, source: str, rank: int) -> bool:
         with self._engine.begin() as conn:
             _lock_all(conn)
+            if source in SYNC_SOURCES:
+                _ensure_sync_source(conn, source)
+                providers = _ranked_providers(conn)
+                providers.remove(source)
+                providers.insert(min(max(rank, 1), len(providers) + 1) - 1, source)
+                _renumber_providers(conn, providers)
+                shared = [
+                    r[0]
+                    for r in conn.execute(
+                        sa.text(
+                            "SELECT person_id FROM directory_sync_rows GROUP BY person_id "
+                            "HAVING count(DISTINCT source) > 1"
+                        )
+                    ).all()
+                ]
+                derive(conn, shared, locked=True)
+                return True
             ordered = _ranked_imports(conn)
             if source not in ordered:
                 return False

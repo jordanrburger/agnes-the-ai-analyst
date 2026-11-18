@@ -136,15 +136,13 @@ def rename_email(conn: sa.Connection, person_id: str, new_email: str) -> str:
     return old
 
 
-def source_order(conn: sa.Connection, source: str) -> tuple[int, int, int, str]:
-    from src.directory.derive import SYNC_SOURCES, sync_rank
+def source_order(conn: sa.Connection, source: str) -> tuple[int, int, int, int, int, str]:
+    from src.directory.derive import SYNC_SOURCES
 
-    if source.startswith(SYNC_PREFIX):
-        rank = sync_rank(source)
-    else:
-        rank = conn.execute(sa.text("SELECT rank FROM org_sources WHERE source = :s"), {"s": source}).scalar()
+    row = conn.execute(sa.text("SELECT main, kind, rank FROM org_sources WHERE source = :s"), {"s": source}).first()
+    main, kind, rank = (row[0], row[1], row[2]) if row else (False, None, None)
     index = SYNC_SOURCES.index(source) if source in SYNC_SOURCES else len(SYNC_SOURCES)
-    return (0 if rank is not None else 1, rank or 0, index, source)
+    return (0 if main else 1, 1 if kind == "sync" else 0, 0 if rank is not None else 1, rank or 0, index, source)
 
 
 def may_set_primary_email(conn: sa.Connection, person_id: str, source: str) -> bool:

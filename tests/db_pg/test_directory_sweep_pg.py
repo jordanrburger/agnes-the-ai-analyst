@@ -411,6 +411,7 @@ def test_a_base_url_with_a_path_prefix_works_and_a_bad_one_is_refused_at_save_ti
         {"entra": {"base_url": "http://graph.example"}},
         {"entra": {"base_url": "https://user:pw@graph.example"}},
         {"okta": {"base_url": "https://okta.example/x?y=1"}},
+        {"okta": {"rank": 1}},
         {"ldap": {}},
         {"google": {"interval_minutes": 1}},
     ]
