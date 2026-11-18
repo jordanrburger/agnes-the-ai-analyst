@@ -120,8 +120,16 @@
 
 .composer--large .composer__input {
   font-size: var(--fs-16, 16px);
-  line-height: var(--lhr-16, 20px);
+  line-height: 24px;
   padding: 12px 8px;
+}
+
+.composer--large :is(.composer__icon, .composer__lead) {
+  margin-bottom: 4px;
+}
+
+.composer--large .composer__send {
+  margin-bottom: 6px;
 }
 
 .composer__menu {
