@@ -57,6 +57,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket
 from fastapi.responses import JSONResponse, RedirectResponse, Response, StreamingResponse
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
+from websockets.typing import Subprotocol
 
 from app.api.data_apps import (
     _PREVIEW_COOKIE_NAME,
@@ -1188,6 +1189,18 @@ def _ws_resolve_caller(websocket: WebSocket, slug: str) -> tuple[dict | None, bo
         return _resolve_proxy_caller(websocket, slug, conn)
 
 
+_WS_MAX_MESSAGE_BYTES = 200 * 1024 * 1024
+
+
+def _offered_subprotocols(websocket: WebSocket) -> list[Subprotocol]:
+    return [
+        Subprotocol(name.strip())
+        for entry in websocket.scope.get("subprotocols") or []
+        for name in entry.split(",")
+        if name.strip()
+    ]
+
+
 @router.websocket("/apps/{slug}/{path:path}")
 async def proxy_ws(websocket: WebSocket, slug: str, path: str):
     from app.instance_config import feature_enabled
@@ -1243,8 +1256,6 @@ async def proxy_ws(websocket: WebSocket, slug: str, path: str):
         await websocket.close(code=4403, reason=refusal.reason)
         return
 
-    await websocket.accept()
-
     query = f"?{websocket.url.query}" if websocket.url.query else ""
     upstream_url = f"ws://agnes-dataapp-{slug}:8888/{path}{query}"
 
@@ -1257,7 +1268,13 @@ async def proxy_ws(websocket: WebSocket, slug: str, path: str):
     # ONLY headers added are the proxy's own viewer identity headers
     # (`app/auth/data_app_viewer.py`), exactly as on the HTTP path.
     try:
-        async with websockets.connect(upstream_url, additional_headers=viewer_headers) as upstream:
+        async with websockets.connect(
+            upstream_url,
+            additional_headers=viewer_headers,
+            subprotocols=_offered_subprotocols(websocket) or None,
+            max_size=_WS_MAX_MESSAGE_BYTES,
+        ) as upstream:
+            await websocket.accept(subprotocol=upstream.subprotocol)
 
             async def client_to_upstream() -> None:
                 try:
