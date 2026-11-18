@@ -299,6 +299,17 @@ def asks_not_me(ask_id: str = typer.Argument(..., help="Ask id"), as_json: bool 
     _ask_result(api_post(f"/api/memory/question-asks/{ask_id}/not-me"), "pass the question on", as_json)
 
 
+@asks_app.command("ask-owners")
+def asks_ask_owners(
+    ask_id: str = typer.Argument(..., help="Ask id"),
+    reason: str = typer.Option(..., "--reason", help="Why the Decision Owners should decide it (280 characters)"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Ask the Decision Owners of the question's domain to decide it, as one of its curators."""
+    resp = api_post(f"/api/memory/question-asks/{ask_id}/decision-owners", json={"reason": reason})
+    _ask_result(resp, "ask the Decision Owners", as_json)
+
+
 @asks_app.command("dismiss")
 def asks_dismiss(
     ask_id: str = typer.Argument(..., help="Ask id"),

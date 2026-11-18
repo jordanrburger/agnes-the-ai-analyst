@@ -2709,9 +2709,10 @@ def _run_admin_queue_notifications(payload: dict) -> dict:
 
 
 def _run_memory_question_asks(payload: dict) -> dict:
+    from src.corporate_memory.owner_digest import run_owner_digest
     from src.corporate_memory.question_inbox import run_asks
 
-    return run_asks()
+    return {**run_asks(), "digest": run_owner_digest()}
 
 
 def _run_sharepoint_crawl_watch(payload: dict) -> dict:

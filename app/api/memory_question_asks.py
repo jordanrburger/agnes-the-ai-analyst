@@ -14,7 +14,7 @@ from src.corporate_memory.question_routing import asks_on
 
 router = APIRouter(prefix="/api/memory/question-asks", tags=["memory"])
 
-AskOutcome = Literal["answered", "not_me", "dismissed", "expired"]
+AskOutcome = Literal["answered", "not_me", "dismissed", "expired", "escalated"]
 
 
 class QuestionAskLookalikeOut(BaseModel):
@@ -29,10 +29,15 @@ class QuestionAskOut(BaseModel):
     reason: str | None = Field(
         None,
         description="Why you were asked: `metric_owner`, `teacher` (you taught or corrected the assistant on the "
-        "same Conversation Topic), `curator` or `admin`.",
+        "same Conversation Topic), `curator`, `decision_owner` (you hold the decision rights of its domain) or "
+        "`admin`.",
     )
     asked_at: str | None
-    outcome: AskOutcome | None = Field(None, description="Empty while the ask waits for you.")
+    outcome: AskOutcome | None = Field(
+        None,
+        description="Empty while the ask waits for you. `escalated` when you asked the domain's Decision Owners "
+        "to decide it.",
+    )
     outcome_at: str | None
     distinct_users: int | None = Field(None, description="How many people asked the question; empty once settled.")
     lookalikes: list[QuestionAskLookalikeOut] = Field(
@@ -40,6 +45,10 @@ class QuestionAskOut(BaseModel):
         description="Other open questions worded alike. Name the ones that are the same question in "
         "`merge_question_ids` when you answer and they are merged first, so one answer closes them all.",
     )
+
+
+class QuestionAskPassedOut(QuestionAskOut):
+    decision_request_id: str = Field(..., description="The Decision Request the domain's Decision Owners decide.")
 
 
 class QuestionAskListResponse(BaseModel):
@@ -51,6 +60,12 @@ class QuestionAskAnswerIn(BaseModel):
 
     answer: str = Field(..., min_length=1, max_length=2000)
     merge_question_ids: list[str] = Field(default_factory=list, max_length=20)
+
+
+class QuestionAskPassOnIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(..., min_length=1, max_length=280, description="Why the Decision Owners should decide it.")
 
 
 class QuestionAskDismissIn(BaseModel):
@@ -168,3 +183,22 @@ def dismiss_my_question_ask(
         raise _error(exc) from exc
     _audit(user, "memory.question_ask_dismissed", ask_id, {})
     return _out(row)
+
+
+@router.post("/{ask_id}/decision-owners", response_model=QuestionAskPassedOut)
+def pass_my_question_ask_to_owners(
+    ask_id: str, body: QuestionAskPassOnIn, user: dict = Depends(require_person_credential)
+) -> QuestionAskPassedOut:
+    """Ask the Decision Owners of the question's domain to decide a question you were asked as one of its curators,
+    with a short reason. It becomes a Decision Request routed to them (or joins the one already open for it), shown
+    first in their list, and nobody else is asked it while that request is open. Only a curator of the question's
+    domain (`403 not_a_curator`); `409 ask_settled` once the ask is settled. Needs question asks and business-owner
+    routing on (`memory_question_routing`, `memory_business_owner_routing`) and company decisions on,
+    `404 not_found` otherwise."""
+    _require_on()
+    try:
+        row, request = question_inbox.pass_on(ask_id, user=user, reason=body.reason)
+    except OpenQuestionError as exc:
+        raise _error(exc) from exc
+    _audit(user, "memory.question_ask_passed_to_owners", ask_id, {"decision_request_id": request["id"]})
+    return QuestionAskPassedOut(**_out(row).model_dump(), decision_request_id=str(request["id"]))

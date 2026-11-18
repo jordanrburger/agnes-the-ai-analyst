@@ -325,6 +325,11 @@ class QuestionAsksHealthOut(BaseModel):
         description="Inbox asks closed in the last 7 days without an answer from the person asked: left for 7 days, "
         "or settled by someone else first.",
     )
+    escalated: int = Field(
+        0,
+        description="Inbox asks a curator passed to the domain's Decision Owners as a Decision Request in the last "
+        "7 days, while `memory_business_owner_routing` is on.",
+    )
 
 
 class PipelineOut(BaseModel):

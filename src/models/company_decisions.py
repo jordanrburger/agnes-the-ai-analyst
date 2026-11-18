@@ -125,6 +125,8 @@ class DecisionRequest(Base):
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     close_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     escalated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    passed_by: Mapped[str | None] = mapped_column(String, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    passed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
@@ -137,7 +139,7 @@ class DecisionRequest(Base):
             "status IN ('draft', 'open', 'decided', 'declined', 'withdrawn')", name="ck_decision_requests_status"
         ),
         CheckConstraint(
-            "origin IN ('open_question', 'memory_conflict', 'decision_review', 'person', 'agent')",
+            "origin IN ('open_question', 'memory_conflict', 'memory_proposal', 'decision_review', 'person', 'agent')",
             name="ck_decision_requests_origin",
         ),
         CheckConstraint("requested_via IN ('web', 'cli', 'mcp', 'chat')", name="ck_decision_requests_via"),

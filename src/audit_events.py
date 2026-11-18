@@ -3304,6 +3304,12 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A person said they were not the one to answer an open knowledge question they were asked.",
     ),
+    "memory.question_ask_passed_to_owners": AuditEvent(
+        "memory.question_ask_passed_to_owners",
+        "mutation",
+        "A curator asked the Decision Owners of an open knowledge question's domain to decide it, as a Decision "
+        "Request.",
+    ),
     "memory.question_ask_dismissed": AuditEvent(
         "memory.question_ask_dismissed",
         "mutation",

@@ -578,6 +578,9 @@ SWEEP: dict[str, SweptFlag] = {
     "memory_question_routing": SweptFlag(
         ("corporate_memory_v2", "question_routing"), inert_while_off=("corporate_memory_v2",)
     ),
+    "memory_business_owner_routing": SweptFlag(
+        ("corporate_memory_v2", "business_owner_routing"), inert_while_off=("corporate_memory_v2",)
+    ),
     "memory_curator_routing": SweptFlag(
         ("corporate_memory_v2", "curator_routing"), inert_while_off=("corporate_memory_v2",)
     ),

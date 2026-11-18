@@ -4766,6 +4766,10 @@ _EXEMPT: dict[str, str] = {
         "a person passes a question they were asked to the next candidate; CLI only (agnes memory asks not-me), "
         "never MCP (spec §7)"
     ),
+    "/api/memory/question-asks/{ask_id}/decision-owners": (
+        "a curator asks the Decision Owners to decide a question they were asked; CLI only "
+        "(agnes memory asks ask-owners), never MCP: passing a question on is the person's own act (spec §7)"
+    ),
     "/api/memory/question-asks/{ask_id}/dismissal": (
         "a person dismisses a question they were asked; CLI only (agnes memory asks dismiss), never MCP (spec §7)"
     ),

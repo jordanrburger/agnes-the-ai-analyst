@@ -9410,6 +9410,19 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Dismiss, three asks a week at most per person."
             ),
         },
+        "business_owner_routing": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Route open questions and memory proposals to their domain's curators and Decision Owners, let "
+                "curators ask the Decision Owners to decide, and send each owner a digest of what waits on them."
+            ),
+        },
+        "owner_digest_days": {
+            "kind": "int",
+            "default": 7,
+            "hint": "How often each owner gets the digest of what waits on them, in days. Clamped 1-30.",
+        },
         "curator_routing": {
             "kind": "bool",
             "default": False,

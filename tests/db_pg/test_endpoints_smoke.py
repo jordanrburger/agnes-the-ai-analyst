@@ -1297,11 +1297,12 @@ class TestMemoryQuestionAsksSmoke:
             c.post(f"{base}/ask_x/answer", json={"answer": "yes"}, headers=h),
             c.post(f"{base}/ask_x/not-me", headers=h),
             c.post(f"{base}/ask_x/dismissal", json={}, headers=h),
+            c.post(f"{base}/ask_x/decision-owners", json={"reason": "a partner call"}, headers=h),
         ]
         if seeded_app_both["backend"] == "duckdb":
-            assert [r.status_code for r in responses] == [501] * 5, [r.text for r in responses]
+            assert [r.status_code for r in responses] == [501] * 6, [r.text for r in responses]
             return
-        assert [r.status_code for r in responses] == [200, 404, 404, 404, 404], [r.text for r in responses]
+        assert [r.status_code for r in responses] == [200, 404, 404, 404, 404, 404], [r.text for r in responses]
         assert responses[0].json() == {"asks": []}
 
 
