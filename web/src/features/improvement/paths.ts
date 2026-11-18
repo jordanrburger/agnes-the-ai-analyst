@@ -100,6 +100,10 @@ export function curatorRoutingOn(bootstrap: Bootstrap): boolean {
   return bootstrap.memory_review?.curator_routing === true
 }
 
+export function businessOwnerRoutingOn(bootstrap: Bootstrap): boolean {
+  return bootstrap.memory_review?.business_owner_routing === true
+}
+
 export function dataRequestsOn(bootstrap: Bootstrap): boolean {
   return bootstrap.memory_review?.data_requests === true
 }

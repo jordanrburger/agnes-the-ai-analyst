@@ -987,6 +987,7 @@ POSTURE: dict[str, str] = {
     "POST /api/memory/question-asks/{ask_id}/not-me": "memory.question_ask_passed",
     "POST /api/memory/question-asks/{ask_id}/dismissal": "memory.question_ask_dismissed",
     "POST /api/memory/question-asks/{ask_id}/decision-owners": "memory.question_ask_passed_to_owners",
+    "POST /api/memory/proposals/{proposal_id}/decision-owners": "memory.proposal_passed_to_owners",
     "PUT /api/memory/open-questions/{question_id}/split": "memory.open_question_split",
     "DELETE /api/memory/open-questions/{question_id}/split": "memory.open_question_unsplit",
     "PUT /api/memory/open-questions/{question_id}/domain": "memory.open_question_domain_set",

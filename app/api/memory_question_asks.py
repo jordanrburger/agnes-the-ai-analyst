@@ -40,6 +40,12 @@ class QuestionAskOut(BaseModel):
     )
     outcome_at: str | None
     distinct_users: int | None = Field(None, description="How many people asked the question; empty once settled.")
+    can_ask_decision_owners: bool = Field(
+        False,
+        description="Whether you may ask the Decision Owners of the question's domain to decide it "
+        "(`POST /api/memory/question-asks/{ask_id}/decision-owners`): you curate its domain, the ask waits for you, "
+        "and business-owner routing and company decisions are on.",
+    )
     lookalikes: list[QuestionAskLookalikeOut] = Field(
         default_factory=list,
         description="Other open questions worded alike. Name the ones that are the same question in "
@@ -78,8 +84,9 @@ def _iso(value: Any) -> str | None:
     return value.isoformat() if isinstance(value, datetime) else None
 
 
-def _out(row: dict[str, Any], question: Any = None) -> QuestionAskOut:
+def _out(row: dict[str, Any], question: Any = None, *, can_pass_on: bool = False) -> QuestionAskOut:
     return QuestionAskOut(
+        can_ask_decision_owners=can_pass_on,
         ask_id=str(row["id"]),
         question_id=str(row["question_id"]),
         subject=str(row["subject"]),
@@ -131,7 +138,7 @@ def get_my_question_ask(ask_id: str, user: dict = Depends(require_person_credent
         row, question = question_inbox.ask_detail(ask_id, user=user)
     except OpenQuestionError as exc:
         raise _error(exc) from exc
-    return _out(row, question)
+    return _out(row, question, can_pass_on=question_inbox.may_pass_on(user, row, question))
 
 
 @router.post("/{ask_id}/answer", response_model=QuestionAskOut)

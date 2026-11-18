@@ -31,6 +31,7 @@ class MemoryReviewPageData(BaseModel):
     team_hint: bool | None = None
     data_requests: bool | None = None
     curator_routing: bool | None = None
+    business_owner_routing: bool | None = None
     questions: bool | None = None
 
 

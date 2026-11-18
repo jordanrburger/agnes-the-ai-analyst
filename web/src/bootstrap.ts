@@ -233,6 +233,7 @@ export const BootstrapSchema = z.object({
       team_hint: z.boolean().optional(),
       data_requests: z.boolean().optional(),
       curator_routing: z.boolean().optional(),
+      business_owner_routing: z.boolean().optional(),
       skill_proposals: z.boolean().optional(),
       skill_apply: z.boolean().optional(),
       questions: z.boolean().optional(),

@@ -386,6 +386,22 @@ def _domain_context(groups: list[OpenQuestion]) -> RoutingContext:
     )
 
 
+def curated_domain_of(user_id: str, question: OpenQuestion, groups: list[OpenQuestion]) -> str | None:
+    context = _domain_context(groups)
+    domain_id = context.domain_for(question)
+    if domain_id is None or user_id not in context.curators_by_domain.get(domain_id, []):
+        return None
+    return domain_id
+
+
+def may_pass_on(user: Mapping[str, Any], row: Mapping[str, Any], question: OpenQuestion | None) -> bool:
+    from app.instance_config import get_company_decisions_enabled
+
+    if question is None or row["outcome"] is not None or not owners_on() or not get_company_decisions_enabled():
+        return False
+    return curated_domain_of(str(user["id"]), question, routed_open_groups()) is not None
+
+
 def pass_on(ask_id: str, *, user: Mapping[str, Any], reason: str) -> tuple[dict[str, Any], dict[str, Any]]:
     from app.instance_config import get_company_decisions_enabled
     from src.company_decisions.errors import DecisionError
@@ -403,9 +419,8 @@ def pass_on(ask_id: str, *, user: Mapping[str, Any], reason: str) -> tuple[dict[
     question = _group_for(str(row["question_id"]), groups)
     if question is None:
         raise OpenQuestionError("ask_not_found", 404)
-    context = _domain_context(groups)
-    domain_id = context.domain_for(question)
-    if domain_id is None or user_id not in context.curators_by_domain.get(domain_id, []):
+    domain_id = curated_domain_of(user_id, question, groups)
+    if domain_id is None:
         raise OpenQuestionError("not_a_curator", 403)
     try:
         request, _outcome = pass_question_on(

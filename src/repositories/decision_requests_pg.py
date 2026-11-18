@@ -25,7 +25,6 @@ ORIGIN_PERSON = "person"
 ORIGIN_AGENT = "agent"
 ORIGIN_DECISION_REVIEW = "decision_review"
 ORIGIN_MEMORY_CONFLICT = "memory_conflict"
-ORIGIN_MEMORY_PROPOSAL = "memory_proposal"
 VIAS = ("web", "cli", "mcp", "chat")
 TEXT_FIELDS = frozenset({"context", "readings"})
 SCOPES = ("mine", "routed", "all")

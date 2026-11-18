@@ -4728,6 +4728,10 @@ _EXEMPT: dict[str, str] = {
         "a reviewer rewrites a waiting memory proposal's statement and checks it again; CLI only "
         "(agnes admin memory proposals edit), never MCP: an agent never curates (spec §7)"
     ),
+    "/api/memory/proposals/{proposal_id}/decision-owners": (
+        "a curator asks the Decision Owners to decide a memory proposal; CLI only "
+        "(agnes admin memory proposals ask-owners), never MCP: an agent never curates (spec §7)"
+    ),
     "/api/memory/proposals/{proposal_id}/cosign": (
         "a curator co-signs a multi-domain memory proposal for one domain; CLI only "
         "(agnes admin memory proposals cosign), never MCP: an agent never curates (spec §7)"

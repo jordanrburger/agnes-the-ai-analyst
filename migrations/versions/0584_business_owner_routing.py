@@ -19,7 +19,6 @@ depends_on: str | Sequence[str] | None = None
 
 _ASK_OUTCOME = "ck_memory_question_asks_outcome"
 _ASK_ROUTE = "ck_memory_question_asks_routed_as"
-_ORIGIN = "ck_decision_requests_origin"
 
 
 def _replace_check(name: str, table: str, condition: str) -> None:
@@ -37,11 +36,6 @@ def upgrade() -> None:
         _ASK_ROUTE,
         "memory_question_asks",
         "routed_as IS NULL OR routed_as IN ('metric_owner', 'teacher', 'curator', 'decision_owner', 'admin')",
-    )
-    _replace_check(
-        _ORIGIN,
-        "decision_requests",
-        "origin IN ('open_question', 'memory_conflict', 'memory_proposal', 'decision_review', 'person', 'agent')",
     )
     op.add_column("decision_requests", sa.Column("passed_by", sa.String(), nullable=True))
     op.add_column("decision_requests", sa.Column("passed_at", sa.DateTime(timezone=True), nullable=True))
@@ -61,11 +55,6 @@ def downgrade() -> None:
     op.drop_constraint("fk_decision_requests_passed_by_users", "decision_requests", type_="foreignkey")
     op.drop_column("decision_requests", "passed_at")
     op.drop_column("decision_requests", "passed_by")
-    _replace_check(
-        _ORIGIN,
-        "decision_requests",
-        "origin IN ('open_question', 'memory_conflict', 'decision_review', 'person', 'agent')",
-    )
     _replace_check(
         _ASK_ROUTE,
         "memory_question_asks",

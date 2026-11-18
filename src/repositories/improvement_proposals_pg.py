@@ -161,6 +161,9 @@ CHECK_KINDS = (
 )
 
 
+PASSED_TO_OWNERS_KEY = "passed_to_owners"
+
+
 @dataclass(frozen=True)
 class ProposalFacets:
     actions: tuple[str, ...] = ()
@@ -1110,9 +1113,17 @@ class ImprovementProposalsPgRepository:
         reader: MemoryReader,
         query: str | None = None,
         facets: ProposalFacets | None = None,
+        passed_within: Sequence[str] | None = None,
     ):
         proposals = self._proposals
         stmt = stmt.where(proposals.c.target_kind == target_kind, reader.proposal_clause(proposals))
+        if passed_within is not None:
+            within = sa.cast(sa.literal(json.dumps(sorted(passed_within))), JSONB)
+            stmt = stmt.where(
+                proposals.c.payload.has_key(PASSED_TO_OWNERS_KEY),
+                sa.func.jsonb_array_length(self._domain_ids_array()) > 0,
+                self._domain_ids_array().contained_by(within),
+            )
         if query:
             stmt = stmt.where(self._matches(query))
         if action is not None:
@@ -1211,6 +1222,7 @@ class ImprovementProposalsPgRepository:
         reader: MemoryReader,
         query: str | None = None,
         facets: ProposalFacets | None = None,
+        passed_within: Sequence[str] | None = None,
     ) -> ProposalFacetCounts:
         proposals = self._proposals
         kept = facets or ProposalFacets()
@@ -1227,6 +1239,7 @@ class ImprovementProposalsPgRepository:
                 reader=reader,
                 query=query,
                 facets=kept.without(facet),
+                passed_within=passed_within,
             )
             return self._with_status(stmt, status)
 
@@ -1287,6 +1300,7 @@ class ImprovementProposalsPgRepository:
         reader: MemoryReader,
         query: str | None = None,
         facets: ProposalFacets | None = None,
+        passed_within: Sequence[str] | None = None,
     ) -> list[dict]:
         proposals = self._proposals
         stmt = self._scoped(
@@ -1300,6 +1314,7 @@ class ImprovementProposalsPgRepository:
             reader=reader,
             query=query,
             facets=facets,
+            passed_within=passed_within,
         )
         if after is not None:
             created, last_id = after
@@ -1325,6 +1340,7 @@ class ImprovementProposalsPgRepository:
         reader: MemoryReader,
         query: str | None = None,
         facets: ProposalFacets | None = None,
+        passed_within: Sequence[str] | None = None,
     ) -> dict[str, int]:
         proposals = self._proposals
         stmt = self._scoped(
@@ -1338,6 +1354,7 @@ class ImprovementProposalsPgRepository:
             reader=reader,
             query=query,
             facets=facets,
+            passed_within=passed_within,
         ).group_by(proposals.c.status)
         with self._engine.connect() as conn:
             return {status: int(count) for status, count in conn.execute(stmt)}

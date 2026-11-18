@@ -7,6 +7,7 @@ from typing import Any
 from urllib.parse import quote
 
 from src.corporate_memory.question_routing import owners_on
+from src.repositories.improvement_proposals_pg import PASSED_TO_OWNERS_KEY as PASSED_KEY
 
 KIND = "memory_owner_digest"
 TARGET_TYPE = "memory_owner_digest"
@@ -123,28 +124,40 @@ def _proposal_title(proposal: Mapping[str, Any]) -> str:
     return str(proposal.get("title") or payload.get("title") or proposal.get("subject") or proposal["id"])
 
 
-def _proposal_items(passed: set[str]) -> dict[str, list[Waiting]]:
+def _proposal_item(proposal: Mapping[str, Any], *, passed_on: bool) -> Waiting:
+    payload = proposal.get("payload") or {}
+    marker = payload.get(PASSED_KEY) if passed_on else None
+    return Waiting(
+        kind=PROPOSAL,
+        item_id=str(proposal["id"]),
+        title=_proposal_title(proposal),
+        people=int(proposal.get("support_distinct_users") or 0),
+        since=proposal.get("created_at"),
+        url=proposal_path(str(proposal["id"])),
+        passed_on=passed_on,
+        reason=str(marker.get("reason")) if isinstance(marker, Mapping) and marker.get("reason") else None,
+    )
+
+
+def _proposal_items(owners: Mapping[str, Sequence[str]]) -> dict[str, list[Waiting]]:
     from src.corporate_memory.curator_queue import decidable_domains, open_memory_proposals
+    from src.corporate_memory.owner_handoff import decision_owner_may_decide, passed
     from src.corporate_memory.who_decides import curated_domains_by_person
 
-    curators = curated_domains_by_person()
-    if not curators:
-        return {}
-    proposals = [p for p in open_memory_proposals() if str(p["id"]) not in passed]
+    proposals = open_memory_proposals()
     found: dict[str, list[Waiting]] = {}
-    for user_id, curated in curators.items():
+    for user_id, curated in curated_domains_by_person().items():
         for proposal in proposals:
-            if decidable_domains(proposal, curated):
-                found.setdefault(user_id, []).append(
-                    Waiting(
-                        kind=PROPOSAL,
-                        item_id=str(proposal["id"]),
-                        title=_proposal_title(proposal),
-                        people=int(proposal.get("support_distinct_users") or 0),
-                        since=proposal.get("created_at"),
-                        url=proposal_path(str(proposal["id"])),
-                    )
-                )
+            if not passed(proposal) and decidable_domains(proposal, curated):
+                found.setdefault(user_id, []).append(_proposal_item(proposal, passed_on=False))
+    decided: dict[str, set[str]] = {}
+    for domain_id, user_ids in owners.items():
+        for user_id in user_ids:
+            decided.setdefault(user_id, set()).add(domain_id)
+    for user_id, domains in decided.items():
+        for proposal in proposals:
+            if decision_owner_may_decide(proposal, domains):
+                found.setdefault(user_id, []).append(_proposal_item(proposal, passed_on=True))
     return found
 
 
@@ -168,14 +181,14 @@ def open_requests() -> list[dict[str, Any]]:
     )
 
 
-def _request_items(requests: Sequence[Mapping[str, Any]]) -> dict[str, list[Waiting]]:
-    from src.company_decisions.routing import owners_by_domain
+def _request_items(
+    requests: Sequence[Mapping[str, Any]], owners: Mapping[str, Sequence[str]]
+) -> dict[str, list[Waiting]]:
     from src.repositories import decision_requests_repo
 
     routed = [r for r in requests if r.get("domain_id")]
     if not routed:
         return {}
-    owners = owners_by_domain()
     votes = decision_requests_repo().vote_counts(str(r["id"]) for r in routed)
     found: dict[str, list[Waiting]] = {}
     for request in routed:
@@ -195,12 +208,6 @@ def _request_items(requests: Sequence[Mapping[str, Any]]) -> dict[str, list[Wait
     return found
 
 
-def _passed_proposals(requests: Sequence[Mapping[str, Any]]) -> set[str]:
-    from src.repositories.decision_requests_pg import ORIGIN_MEMORY_PROPOSAL
-
-    return {str(r["origin_ref"]) for r in requests if r.get("origin") == ORIGIN_MEMORY_PROPOSAL and r.get("origin_ref")}
-
-
 def _decisions_on() -> bool:
     from app.instance_config import get_company_decisions_enabled
 
@@ -208,9 +215,12 @@ def _decisions_on() -> bool:
 
 
 def waiting_by_owner() -> dict[str, list[Waiting]]:
+    from src.company_decisions.routing import owners_by_domain
+
+    owners = owners_by_domain()
     requests = open_requests() if _decisions_on() else []
     merged: dict[str, list[Waiting]] = {}
-    for part in (_question_items(), _proposal_items(_passed_proposals(requests)), _request_items(requests)):
+    for part in (_question_items(), _proposal_items(owners), _request_items(requests, owners)):
         for user_id, items in part.items():
             merged.setdefault(user_id, []).extend(items)
     return {user_id: ordered(items) for user_id, items in merged.items()}
