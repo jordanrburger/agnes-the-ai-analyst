@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import threading
+import time
 
 import pytest
 import sqlalchemy as sa
 
-from src.db_pg import _apply_statement_bound, bounded_statements, install_statement_bounds
+from src.db_pg import _apply_statement_bound, bounded_statements, capped_statements, install_statement_bounds
 
 
 @pytest.fixture
@@ -87,3 +88,24 @@ def test_each_statement_in_one_transaction_gets_the_time_left(bounded_engine):
         conn.execute(sa.text("SELECT pg_sleep(0.2)"))
         conn.execute(sa.text("SELECT pg_sleep(0.2)"))
     assert caught.value.orig.sqlstate == "57014"
+
+
+def test_a_capped_statement_is_cancelled_at_the_cap(bounded_engine):
+    with capped_statements(200), pytest.raises(sa.exc.OperationalError) as caught:
+        with bounded_engine.begin() as conn:
+            conn.execute(sa.text("SELECT pg_sleep(5)"))
+    assert caught.value.orig.sqlstate == "57014"
+
+
+def test_the_item_bound_of_a_crawl_caps_each_statement_instead_of_the_whole_ingest(bounded_engine, monkeypatch):
+    from connectors.sharepoint import crawler
+
+    monkeypatch.setattr(crawler, "_item_timeout_seconds", lambda: 1)
+
+    @crawler._within_item_db_bound
+    def ingest() -> None:
+        time.sleep(1.2)
+        with bounded_engine.begin() as conn:
+            conn.execute(sa.text("SELECT pg_sleep(0.1)"))
+
+    ingest()

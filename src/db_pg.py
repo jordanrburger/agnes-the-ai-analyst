@@ -471,11 +471,31 @@ def bounded_statements(timeout_ms: int) -> Iterator[None]:
         _statement_deadline.reset(token)
 
 
+_statement_cap_ms: contextvars.ContextVar[int | None] = contextvars.ContextVar(
+    "agnes_pg_statement_cap_ms", default=None
+)
+
+
+@contextlib.contextmanager
+def capped_statements(timeout_ms: int) -> Iterator[None]:
+    outer = _statement_cap_ms.get()
+    cap = outer
+    if int(timeout_ms) > 0:
+        cap = int(timeout_ms) if outer is None else min(int(timeout_ms), outer)
+    token = _statement_cap_ms.set(cap)
+    try:
+        yield
+    finally:
+        _statement_cap_ms.reset(token)
+
+
 def statement_budget_ms() -> int | None:
     deadline = _statement_deadline.get()
+    cap = _statement_cap_ms.get()
     if deadline is None:
-        return None
-    return max(0, int((deadline - time.monotonic()) * 1000))
+        return cap
+    remaining = max(0, int((deadline - time.monotonic()) * 1000))
+    return remaining if cap is None else min(remaining, cap)
 
 
 STATEMENT_BOUND_SQLSTATES = frozenset({"55P03", "57014"})
