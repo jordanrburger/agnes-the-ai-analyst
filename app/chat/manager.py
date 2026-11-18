@@ -5749,8 +5749,10 @@ class ChatManager:
                     return
                 if self._config.on_detach == "kill":
                     await self._kill_locked(live.chat_id, reason="unused_preparation")
-                else:
-                    await self._pause_live(live)
+                    return
+            if live.sinks or live.turn_in_flight or live.state != SessionState.ACTIVE:
+                return
+            await self._pause_live(live)
         except Exception:
             logger.debug("chat %s: unused preparation release failed", live.chat_id, exc_info=True)
 
