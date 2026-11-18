@@ -72,6 +72,23 @@ def test_downgrade_then_upgrade_moves_admin_edits_back_and_leaves_a_real_import_
     assert {name for name, (kind, _by) in sources.items() if kind == "import"} == {"admin-edits"}
 
 
+def test_admin_edits_saved_under_an_earlier_revision_id_return_to_admin(pg_engine):
+    from alembic import command
+
+    cfg = _cfg(str(pg_engine.url))
+    command.upgrade(cfg, _PREV)
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text(_SOURCE.format(kind_column="", kind_value="")),
+            {"source": "admin-edits", "by": "migration:0577_directory_sync:downgrade"},
+        )
+        conn.execute(sa.text(_ATTRIBUTE), {"email": "edit@example.com", "source": "admin-edits"})
+
+    command.upgrade(cfg, _THIS)
+    assert set(_sources(pg_engine)) == {"admin"}
+    assert _attribute_sources(pg_engine) == {"edit@example.com": "admin"}
+
+
 def test_a_lone_downgrade_leaves_no_leftover_after_the_round_trip(pg_engine):
     from alembic import command
 
