@@ -553,6 +553,60 @@ or within 15 minutes of their next request.
   other than leaving its stored values as they are. Use the card or
   `agnes admin group-source google`.
 
+## Permissions for groups and for people
+
+A Group Source reads groups. With directory sync on
+(`directory.sync.enabled`, [`app/user_docs/admin-directory.md`](../app/user_docs/admin-directory.md))
+the same credentials also read people, which needs a second permission. A
+missing one never stops the other read: the Sync tab, the Directory banner, the
+group source page, `agnes admin directory sync status` and
+`admin_directory_sync_status` show a `groups` part and a `people` part per
+provider, each saying what works, the permission, where to grant it and what
+stops without it. The group source `GET` routes carry the same report as
+`sync_report`.
+
+Entra:
+
+| | Groups | People |
+|---|---|---|
+| Permission | `GroupMember.Read.All` and `User.Read.All` (application) | `User.Read.All` (application) |
+| Where | App registrations → API permissions → Microsoft Graph → Application → grant admin consent | The same page |
+| Without it | Group memberships from Entra are not refreshed; people keep the groups they had | No titles, managers, units or status changes from Entra; no "Only in Entra" list |
+
+With sign-in only (no Group Source app credentials) the People part reads "Not
+configured: add the Entra Group Source app credentials with User.Read.All."
+
+Okta:
+
+| | Groups | People |
+|---|---|---|
+| Permission | `okta.users.read` and the Read-only Administrator role; in group mode, `okta.groups.read` | `okta.users.read` |
+| Where | Applications → the Agnes app → Okta API Scopes → Grant; Admin roles → Read-only Administrator (group mode: grant `okta.groups.read`) | Applications → the Agnes app → Okta API Scopes → Grant |
+| Without it | Group memberships from Okta are not refreshed; people keep the groups they had | The same as Entra for Okta; in group mode, only people in the mirrored groups (state `partial`) |
+
+Google:
+
+| | Groups | People |
+|---|---|---|
+| Permission | `https://www.googleapis.com/auth/admin.directory.group.readonly` | `https://www.googleapis.com/auth/admin.directory.user.readonly` |
+| Where | Admin console → Security → API controls → Domain-wide delegation → the client id → add the scope | The same entry: add the second scope |
+| Without it | Groups are not read from Google | No titles, managers, units or status changes from Google; no "Only in Google" list |
+| Signing, keyless only | Service Account Token Creator on the service account itself: Google Cloud console → IAM → Service accounts → the account → Permissions → Grant access | The same grant |
+| Without signing | Agnes cannot get a Google token, so no groups or people are read from Google (`signing_not_granted`) | The same |
+
+A stored service account key signs by itself, so the signing row applies only
+without a key. A custom Google `base_url` for directory sync needs a stored
+key: keyless with a custom address answers `not_configured`, so a real Google
+token never goes to a custom host.
+
+A failed group refresh records why it failed (`unavailable:<code>`) for Google
+as it does for Okta and Entra, so the groups part names a missing permission
+too. A failed profile read written with a group refresh shows as "The last
+profile read with a group refresh failed: ..." and never counts as the
+company-wide pass failing. The first time a permission is reported missing the
+instance audits `directory.permission_missing`, and `directory.permission_granted`
+when the next good read clears it.
+
 ## Admin from a directory group
 
 By default no directory group confers Admin. Each group source, Okta and

@@ -568,12 +568,25 @@ without an import. Turn on **Directory sync** (`directory.sync.enabled`, under
 Admin > Settings, next to the People section). While it is off no identity provider is read,
 SCIM pushes are still accepted, and the sync routes, commands and tools answer `409 directory_sync_off`.
 
-A scheduled sweep lists **everyone** the provider has, not only people who
-signed in. People who never signed in appear in the chart with their manager,
-and when they sign in later they are the same person. The sweep follows the
-provider: a new job title, a renamed unit, a new manager and a new email all
-arrive without anyone filing a correction. Nothing is read when someone opens a
-page.
+People are read in two ways, from the identity provider whose Group Source the
+instance already uses:
+
+- **With each group refresh.** When a person's groups are refreshed, that
+  person's profile is written too: Okta from what the refresh already reads,
+  Entra from the same call, Google with one `users.get`.
+- **In a company-wide pass.** A scheduled pass, on its own interval, lists
+  **everyone** the provider has, not only people who signed in, and follows
+  renames and status changes. People who never signed in appear in the chart
+  with their manager, and when they sign in later they are the same person. A
+  new job title, a renamed unit, a new manager and a new email all arrive
+  without anyone filing a correction.
+
+With directory sync off nothing extra is read: no wider profile, no people
+list, no Google `users.get`. A request never waits for a read. With a custom
+address (`base_url` or `login_url`, see [Settings](#settings)) the group
+refresh reads no profiles; the company-wide pass and photos use the address.
+A read that is refused or fails never stops groups from syncing and never
+signs anyone out.
 
 What is read, per provider:
 
@@ -594,7 +607,8 @@ What is read, per provider:
   than the root (otherwise the primary organization's department), the aliases
   and whether the user is suspended, archived or deleted. Google has no
   changed-since query, so every sweep reads everyone, by default every six
-  hours. It needs the service account key stored on the Google group source.
+  hours. It works with a stored service account key and without one (keyless);
+  see [Permissions](#permissions).
 
 An admin edit and an import win, field by field. The sync fills only what they
 leave empty, so a unit from your HR import stays even when the identity
@@ -607,22 +621,65 @@ Directory > Sources.
 
 ### Permissions
 
-Each provider needs one read permission, besides what its Group Source has:
+Each provider needs one read permission for people, besides what its Group
+Source has for groups. The Sync tab, the Directory banner, the group source
+pages, `agnes admin directory sync status` and `admin_directory_sync_status`
+all say it the same way: what still works, the permission, where to grant it
+and what stops without it.
 
-- **Entra**: `User.Read.All` (application, with admin consent) on the app
-  registration, under **API permissions**. It is usually already granted for
-  the Group Source. `ProfilePhoto.Read.All` is needed only for photos, and
-  `User-LifeCycleInfo.Read.All` only for the leave date.
-- **Okta**: `okta.users.read` on the app's **Okta API Scopes** tab, and an
-  admin role that may read users (for example Read-only Administrator), also
-  when the Group Source runs in group membership mode. Okta signs the app in
-  with `private_key_jwt`.
-- **Google**: `https://www.googleapis.com/auth/admin.directory.user.readonly`,
-  added to the service account's domain-wide delegation entry in the Admin
-  console, next to `admin.directory.group.readonly`.
+| Provider | Permission | Where to grant it | Without it |
+|---|---|---|---|
+| Entra | `User.Read.All` (application) | App registrations → API permissions → Microsoft Graph → Application → User.Read.All → Grant admin consent | No titles, managers, units or status changes from Entra; no "Only in Entra" list |
+| Okta | `okta.users.read` | Applications → the Agnes app → Okta API Scopes → Grant | The same for Okta; in group mode, only people in the mirrored groups |
+| Google | `https://www.googleapis.com/auth/admin.directory.user.readonly` | Admin console → Security → API controls → Domain-wide delegation → the client id → add the scope | The same for Google |
 
-Without it the sweep reads nothing and the Sync tab shows the provider's own
-words for the refusal; groups and the import keep working.
+Granting it, per provider:
+
+- **Entra**: open the app registration, then **API permissions → Microsoft
+  Graph → Application → User.Read.All** and choose **Grant admin consent**. It
+  is usually already granted for the Group Source. `ProfilePhoto.Read.All` is
+  needed only for photos, and `User-LifeCycleInfo.Read.All` only for the
+  leave date. With sign-in only (no Group Source app credentials) the People
+  part reads "Not configured: add the Entra Group Source app credentials with
+  User.Read.All."
+- **Okta**: open **Applications → the Agnes app → Okta API Scopes** and grant
+  `okta.users.read`. The app also needs an admin role that may read users (for
+  example Read-only Administrator), also when the Group Source runs in group
+  membership mode. Okta signs the app in with `private_key_jwt`. Without
+  `okta.users.read` in group mode, only people in the mirrored groups are
+  read, and the People part is **partial**.
+- **Google**: open **Admin console → Security → API controls → Domain-wide
+  delegation**, find the client id and add
+  `https://www.googleapis.com/auth/admin.directory.user.readonly` next to
+  `admin.directory.group.readonly`. The Sync tab names the client id and the
+  service account.
+
+Google also needs to get a token. With a stored service account key it signs
+its own token. Without a stored key (keyless), the service account must be able
+to sign its own tokens: grant **Service Account Token Creator on the service
+account itself** in Google Cloud console → IAM → Service accounts → the
+account → Permissions → Grant access. Without it Agnes cannot get a Google
+token, so no groups or people are read from Google; the error is
+`signing_not_granted`, shown as a missing permission on both the Groups and
+People parts.
+
+What the Sync tab shows before and after:
+
+- **Before.** The People part reads "‹provider› refused the read. Groups and
+  imports keep working." followed by what stops, with the state *missing
+  permission*. A **Grant** line gives the permission and where to grant it, an
+  "In ‹provider›'s words" line quotes the provider's own message, and a banner
+  at the top of the Directory page says "‹provider›: ‹permission› is missing"
+  with **Open settings**. The Groups part names a missing group permission the
+  same way, because a failed group refresh records why it failed.
+- **After the next good read.** The People part reads "Syncing.", the Grant
+  line and the banner are gone, and the group source page agrees. A failed
+  profile read that came with a group refresh shows as "The last profile read
+  with a group refresh failed: ‹reason›" and does not count as the company-wide
+  pass failing.
+
+After granting there is nothing more to set in {{ brand }}: the next group
+refresh or pass reads again, or press **Sync now**.
 
 ### Settings
 
@@ -652,10 +709,14 @@ directory:
   calls, so a private network address is refused. Entra's sign-in host differs
   in a sovereign cloud: set `login_url` too. Without `login_url`, Entra signs
   in at the public Microsoft sign-in host, so the client secret never goes to a
-  host that was not named for it. `base_url` and `login_url` apply to directory
-  sync only; the Group Source that decides sign-in access keeps using the
-  provider's public addresses. A saved change link for another address is
-  dropped and the next sweep reads everyone again.
+  host that was not named for it. `base_url` and `login_url` apply to the
+  company-wide pass and to photos only; the Group Source that decides sign-in
+  access keeps using the provider's public addresses, and with either address
+  set the group refresh reads no profiles. A saved change link for another
+  address is dropped and the next pass reads everyone again. A custom Google
+  `base_url` needs a stored service account key: keyless with a custom address
+  answers `not_configured`, so a real Google token never goes to a custom
+  host.
 
 ### Departures
 
@@ -764,7 +825,9 @@ instead of being remembered as missing. Reporting Lines marks each person with
 
 [Admin → Directory](/admin/directory) lists each provider among the sources,
 after the imports: how many people it reported, when its last sweep finished and
-what it said last. A missing permission shows on its row and at the top of the
+what it said last. The count of people there is labelled **Known people**
+because **People** is the part that says how profiles are read, next to
+**Groups**. A missing permission shows on its row and at the top of the
 page as "Grant ‹permission› in ‹provider›, then sync again", with **Open
 settings**. **Sync now** sweeps the connected providers at once; `agnes admin
 directory sync status` gives the filled, shadowed and stale counts, the people

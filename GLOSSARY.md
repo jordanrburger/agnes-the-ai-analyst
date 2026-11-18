@@ -1574,7 +1574,7 @@ Per source, the fields (unit, manager, title, name) for which an empty value sto
 _Avoid_: pinned fields, locked fields
 
 **Directory sync**:
-A scheduled sweep of the identity provider the instance's Group Source already uses (Microsoft Entra, Okta or Google Workspace): it lists everyone, including people who never signed in, follows renames and Departures, and pairs people by the provider's own id, then email, then alias. It fills the Directory as a sync source, field by field and only where an admin edit or an import leaves the field empty. It never deletes, and grants nothing.
+Reads people from the identity provider whose Group Source the instance already uses (Microsoft Entra, Okta or Google Workspace), in two ways: each group refresh also writes that person's profile, and a company-wide pass on a schedule lists everyone, including people who never signed in, follows renames and Departures, and pairs people by the provider's own id, then email, then alias. A missing read permission is reported per provider in plain words: what still works, the permission, where to grant it. It fills the Directory as a sync source, field by field and only where an admin edit or an import leaves the field empty. It never deletes, and grants nothing.
 _Avoid_: org sync, HR sync, directory import (that is the admin's import), user provisioning
 
 **Departure**:
