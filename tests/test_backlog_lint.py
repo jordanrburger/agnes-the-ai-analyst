@@ -238,6 +238,7 @@ CASES: list[tuple[str, str, dict[str, Any], str]] = [
         )
         for line, verdict in (
             ("Existing switch: agent_topics", "pass"),
+            ("New kill switch: agent_topics", "pass"),
             ("Not needed: refactor", "pass"),
             ("It is gated by some switch", "fail"),
             ("New rollout switch: `backlog_lint`\nExisting switch: agent_topics", "fail"),
@@ -247,7 +248,7 @@ CASES: list[tuple[str, str, dict[str, Any], str]] = [
         "F5-feature-switch",
         "feature",
         {"body": _body("feature", "## Feature switch\nNew rollout switch: `backlog_lint`\n\n", "")},
-        "fail",
+        "n/a",
     ),
     ("F4-feature-label", "feature", {"features": FEATURES, "labels": ("feature:memory-rebuild",)}, "pass"),
     ("F4-feature-label", "feature", {"features": FEATURES, "labels": ("feature:unknown",)}, "fail"),

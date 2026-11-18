@@ -7,7 +7,7 @@ every pull request) and for humans. The project conventions live in
 check on every diff and what counts as a violation.
 
 Report every violation in sections 1-6 and 8-9 below as a **bug**, with the `file:line`
-of the added line (for section 9, cite the PR body's `Ticket` section).
+of the added line (for missing scenario evidence in section 6, cite the PR's validation section, and for section 9 its ticket section).
 Each one blocks the merge. Section 7 is advice: post it as a
 suggestion, never as a bug. For code findings, judge only lines the pull
 request adds or changes — never flag code the diff does not touch.
@@ -211,31 +211,28 @@ this rule. Rules: [`docs/c4/README.md`](docs/c4/README.md).
   those, as advisory;
 - `docs/c4/MODEL.md` and `docs/c4/DIAGRAMS.md`, which are generated.
 
-## 6. New features ship behind a rollout switch
+## 6. Verified feature delivery and operational switches
 
-**Rule.** A new feature (as `CLAUDE.md` defines it: something a user, admin or
-agent can newly see or use, or a changed behaviour of an existing capability;
-not a bug or security fix, copy, refactor, tooling, test or docs change, nor
-an additive low-risk improvement whose PR description says why it needs no
-switch) is gated by a `Switch` in `app/switches.py` with `purpose="rollout"`,
-`default=False`, an `issue` and an `introduced` date, and its code path is
-unreachable while the switch is off. When in doubt, it is a feature.
-Full text: [`CONTRIBUTING.md` → "New features ship behind a rollout switch"](CONTRIBUTING.md#new-features-ship-behind-a-rollout-switch).
+A verified feature is available immediately. Permanent configuration switches
+remain available for durable per-instance settings. Review the evidence for the
+requested scenario on the integrated candidate. A faithful local run suffices.
+When the outcome depends on the deployment environment, review the observation
+from a test deployment. Keep fixes on this PR. A separate delivery step needs
+a dependency on deploying and verifying the previous one.
 
-**Flag:**
+Report a finding when:
 
-- a new route, page record, CLI command, MCP tool, agent behaviour, integration
-  or user-visible background job whose code path is reachable with no rollout
-  switch, and no existing switch the PR names as its gate;
-- a new rollout switch that is `default=True` without `default_on_since`, or
-  that has no `issue` or no `introduced`;
-- a switch that gates the feature only in the UI while the API, CLI or MCP path
-  stays reachable.
+- The change needs staged enablement or rapid independent shutdown and the
+  control is missing or fails to cover a reachable API, CLI, MCP, UI or
+  background path.
+- The change adds a rollout or kill switch without either operational need,
+  or adds another control for surfaces governed by the same rollout decision.
+- A new temporary rollout switch omits its issue or introduction date, starts
+  enabled, or lacks the required registry, documentation or sweep coverage.
+- The supplied evidence does not demonstrate the requested scenario. Identify
+  the unverified behavior and cite the PR's validation section.
 
-**Do not flag:** a bug fix, security fix, copy change, refactor, CI or tooling
-change, test, documentation, or a performance change with no behaviour change;
-a PR that flips an existing switch to `default=True` or deletes a switch past
-its window, which is the lifecycle working as designed.
+See [When a feature needs a rollout switch](CONTRIBUTING.md#when-a-feature-needs-a-rollout-switch).
 
 ## 7. Tests are the exception, not the default
 

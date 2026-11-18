@@ -109,7 +109,7 @@ kinds:
         check: review
         rule: "Says where it was seen: instance and build, or main @ sha."
   feature:
-    required_sections: [Why, Acceptance criteria, Feature switch, Out of scope, Open questions, Related]
+    required_sections: [Why, Acceptance criteria, Out of scope, Open questions, Related]
     rules:
       - id: F1-why
         severity: error
@@ -132,8 +132,8 @@ kinds:
       - id: F5-feature-switch
         severity: error
         check: lint
-        rule: "Has a '## Feature switch' section holding exactly one line: 'New rollout switch: <name>', 'Existing switch: <name>' or 'Not needed: <reason>'. <name> is the switch's registry name (Switch.name in app/switches.py, e.g. agent_topics), not its config key; the reason comes from the not-a-feature list in docs/feature-flags.md."
-        pattern: '\A(?:(?:New rollout switch|Existing switch): `?[a-z][a-z0-9_]*`?|Not needed: \S.{2,})\Z'
+        rule: "A feature with staged enablement or a need for rapid independent disablement may declare one switch by registry name. Omit the section for ordinary delivery. Existing 'Not needed' declarations remain valid."
+        pattern: '\A(?:(?:New rollout switch|New kill switch|Existing switch): `?[a-z][a-z0-9_]*`?|Not needed: \S.{2,})\Z'
   task:
     required_sections: [Goal, Done when, Related]
     rules:

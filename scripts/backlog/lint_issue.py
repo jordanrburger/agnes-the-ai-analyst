@@ -377,6 +377,8 @@ def check_section_pattern(rule: Rule, ctx: Context) -> Verdict:
     name = _section_name(rule)
     content = _section(ctx, name)
     if content is None:
+        if name.casefold() not in ctx.own_sections:
+            return NOT_APPLICABLE, f"optional '## {name}' section omitted"
         return FAIL, f"no '## {name}' section"
     if _search(rule.params["pattern"], content):
         return PASS, f"'## {name}' matches {rule.params['pattern']!r}"

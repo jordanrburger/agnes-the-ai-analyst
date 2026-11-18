@@ -177,23 +177,10 @@ that shipped `mcp.allow_query_param_token` without a write path.
 
 ## Lifecycle of a feature switch
 
-**What needs a switch.** A *feature* is a change that a user, an admin or an
-agent can newly see or use, or that changes how an existing capability behaves
-for them: a new page or route, an API endpoint, a CLI command, an MCP tool,
-agent behaviour, an integration or a new outbound destination, a background
-job with a user-visible effect, a changed behaviour of an existing feature.
-*Not a feature*, so no switch: a bug fix that restores intended behaviour, a
-security fix, a copy or text change, a refactor, internal tooling, CI, tests,
-dev skills and agents, documentation, a performance change with no behaviour
-change, and an additive low-risk improvement to an existing capability (it adds
-a field, a link or a clearer message and removes or changes nothing a user,
-caller or test relies on) when the PR author judges it so and says why in the
-PR description. Otherwise, when in doubt, it is a feature.
-
-**Every new feature ships behind a rollout switch**: a `Switch` with
-`purpose="rollout"` and `default=False`, whose feature code path is unreachable
-while it is off. One switch gates one feature; a feature split across several
-PRs reuses its switch.
+Verified features ship enabled by default. Use a rollout switch for staged enablement
+or a default-on kill switch when the capability needs an emergency off control. Reuse the capability's switch across its surfaces. A new rollout
+switch starts with `purpose="rollout"` and `default=False`, and gates every
+entry point while off. See [When a feature needs a rollout switch](../CONTRIBUTING.md#when-a-feature-needs-a-rollout-switch).
 
 **The three purposes** (the `purpose` field):
 
@@ -255,7 +242,7 @@ a pull request.
 
 ## How to add a switch
 
-1. Choose the purpose. A new feature is `purpose="rollout"` with `default=False`,
+1. Choose the purpose. A temporary rollout switch uses `purpose="rollout"` with `default=False`,
    `issue=<the feature's GitHub issue number>` and `introduced="<today, ISO>"`.
    A permanent kill switch is `kill`, a permanent per-instance setting is
    `config`. See "Lifecycle of a feature switch" above.

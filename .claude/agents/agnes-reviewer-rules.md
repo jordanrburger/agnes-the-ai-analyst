@@ -371,29 +371,14 @@ each principle the diff's UI touches.
   to one picker, and no principle covers it. Suggest `Skill(agnes-ux-principles)`.
 - **Done:** the diff honours every accepted principle it touches, or touches no UI.
 
-### 15. New features ship behind a rollout switch (BLOCKING)
+### 15. Verified feature delivery and operational switches (BLOCKING)
 
-`CONTRIBUTING.md` → *New features ship behind a rollout switch*. A feature is
-something a user, admin or agent can newly see or use, or a changed behaviour
-of an existing capability; bug and security fixes, copy, refactors, tooling,
-tests, docs and behaviour-neutral performance changes are not, nor is an
-additive low-risk improvement to an existing capability (adds a field, link or
-clearer message, removes or changes nothing callers rely on) whose PR
-description says why it needs no switch. Otherwise, when in doubt it is a
-feature.
-
-    git diff -U0 <base>...HEAD -- app src cli connectors services web/pages web/src/routes \
-        | grep '^+' | grep -v '^+++' \
-        | grep -nE '@router\.(get|post|put|patch|delete)\(|@app\.(get|post|put|patch|delete)\(|@mcp\.tool|FOUNDATION_TOOL_NAMES|@app\.command|typer\.Typer\(|"spa": true|Switch\(|switch_value\('
-
-Report as Missing, severity BLOCKING, when the diff adds a route, page record,
-CLI command, MCP tool, agent behaviour, integration or user-visible job and
-adds no `Switch` and references no existing one through `switch_value(...)` on
-that path. Also Missing: a new `Switch` with `purpose="rollout"` that has no
-`issue` or no `introduced`, is `default=True` without `default_on_since`, or
-gates only the UI while the API, CLI or MCP path stays reachable. Done when the
-diff is not a feature (say which not-a-feature kind; for the additive
-exemption, quote the PR description's reason) or the path is gated.
+Apply [REVIEW.md section 6](../../REVIEW.md#6-verified-feature-delivery-and-operational-switches).
+Read the PR's scenario evidence. If the plan calls for staged enablement or
+rapid independent shutdown, confirm the control exists and trace each affected
+entry point to it. Apply the separate registry rules for permanent per-instance
+settings. Cite the specific
+missing observation, rollout decision or reachable path in a finding.
 
 ## Output format
 
