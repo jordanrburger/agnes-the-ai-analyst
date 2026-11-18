@@ -202,7 +202,7 @@ def classify(value: str | None, policy: UrlPolicy, *, max_length: int | None = N
         browser_view = _INTERNAL_NOISE.sub("", v)
         if not browser_view.startswith("/"):
             return UrlCheck(UrlReason.NOT_RELATIVE, v)
-        if _PROTOCOL_RELATIVE.match(browser_view) or _PROTOCOL_RELATIVE.match(unquote(browser_view)):
+        if _PROTOCOL_RELATIVE.match(_INTERNAL_NOISE.sub("", unquote(browser_view))):
             return UrlCheck(UrlReason.PROTOCOL_RELATIVE, v)
         return UrlCheck(UrlReason.OK, v)
 

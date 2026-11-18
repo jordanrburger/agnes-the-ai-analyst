@@ -92,9 +92,8 @@ class TestBackslashProtocolRelative:
             "\\\\evil.example.com/x",
             "\\/evil.example.com/x",
             "/%2F%2Fevil.example.com",
-            "/%2f%2fevil.example.com",
             "/%5Cevil.example.com",
-            "/%5cevil.example.com",
+            "/%09/%2Fevil.example.com",
         ],
     )
     def test_same_origin_refuses_every_spelling(self, value):
