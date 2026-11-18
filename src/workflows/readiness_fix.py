@@ -428,6 +428,15 @@ def _lender_page(encoded_id: str) -> str:
     return absolute_url(path) or path
 
 
+def _fill(text: str, encoded_id: str, **values: str) -> str:
+    from string import Formatter
+
+    slots = {name for _literal, name, _spec, _conversion in Formatter().parse(text) if name}
+    if "page" in slots:
+        values["page"] = _lender_page(encoded_id)
+    return text.format(**values) if slots else text
+
+
 def designer_link(workflow_id: str) -> str:
     return DESIGNER.format(wf=quote(workflow_id, safe=""))
 
@@ -443,8 +452,7 @@ def default_fix(
     encoded = quote(workflow_id, safe="")
     link = rule.link.format(wf=encoded) if rule.link else None
     if person and rule.person_text:
-        page = _lender_page(encoded) if "{page}" in rule.person_text else ""
-        text = rule.person_text.format(who=person, page=page)
+        text = _fill(rule.person_text, encoded, who=person)
         if rule.person_text in _OWNER_RELAYED:
             return Fix(text=text, actor="owner", link=link, owner_only=True, others_text=text)
         return Fix(text=text, actor=f"person:{person}")
@@ -452,7 +460,7 @@ def default_fix(
     if rule.actor == "admin":
         return admin_fix(rule.text, link, settings_only=rule.settings)
     if rule.link == WORKFLOW_SETTINGS:
-        text = rule.text.format(page=_lender_page(encoded)) if "{page}" in rule.text else rule.text
+        text = _fill(rule.text, encoded)
         return Fix(text=text, actor=rule.actor, link=link, owner_only=True, others_text=text)
     if designer_what is not None:
         return Fix(
