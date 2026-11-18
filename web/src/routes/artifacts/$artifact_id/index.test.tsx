@@ -1220,7 +1220,13 @@ describe('artifact viewer parity with the reader', () => {
     fromFrame(frame, { type: 'pub-select', exact: 'APAC fell', prefix: '', suffix: '' })
     expect(await screen.findByText('On “APAC fell”')).toBeInTheDocument()
     await user.type(screen.getByPlaceholderText('Comment on this passage…'), 'Why?')
-    fromFrame(frame, { type: 'pub-select', exact: 'LATAM flat', prefix: '', suffix: '', pending: true })
+    fromFrame(frame, {
+      type: 'pub-select',
+      exact: 'LATAM flat',
+      prefix: '',
+      suffix: '',
+      pending: true,
+    })
     fromFrame(frame, { type: 'pub-select', exact: 'LATAM flat', prefix: '', suffix: '' })
     await user.click(await screen.findByRole('button', { name: 'Move it there' }))
     expect(await screen.findByText('On “LATAM flat”')).toBeInTheDocument()

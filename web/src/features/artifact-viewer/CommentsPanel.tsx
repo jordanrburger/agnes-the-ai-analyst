@@ -773,6 +773,7 @@ export function CommentComposer({
       )}
       {passage && state.offer && (
         <Note
+          tone="neutral"
           actions={[
             {
               label: 'Move it there',

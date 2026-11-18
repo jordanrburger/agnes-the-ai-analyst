@@ -1264,18 +1264,18 @@ export function useArtifactViewer(
           composer={
             head === null ? undefined : (
               <CommentComposer
-            state={comments}
-            head={head}
-            showing={showing}
-            trashed={trashed}
-            page={
-              viewedPage
-                ? { id: viewedPage.id, title: viewedPage.title, version: pageVersion }
-                : null
-            }
-            artifactId={id}
-            imagesEnabled={!!spaceContext.data?.knowledge_spaces_enabled}
-          />
+                state={comments}
+                head={head}
+                showing={showing}
+                trashed={trashed}
+                page={
+                  viewedPage
+                    ? { id: viewedPage.id, title: viewedPage.title, version: pageVersion }
+                    : null
+                }
+                artifactId={id}
+                imagesEnabled={!!spaceContext.data?.knowledge_spaces_enabled}
+              />
             )
           }
         />
