@@ -1115,6 +1115,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "agent_handoff_chain_get",
     "agent_handoff_chain_stop",
     "agent_handoff_deny",
+    "agent_handoff_permissions_list",
     "approval_level_get",
     "my_schedules_list",
     "my_schedule_set",
@@ -2015,6 +2016,7 @@ AGENT_PROFILE_TOOL_NAMES: frozenset[str] = frozenset(
         "agent_handoff_chain_get",
         "agent_handoff_chain_stop",
         "agent_handoff_deny",
+        "agent_handoff_permissions_list",
         "agent_schedule_list",
         "agent_computer",
         "agent_computer_start",
@@ -2047,9 +2049,13 @@ PERSON_HANDOFF_TOOL_NAMES: frozenset[str] = frozenset(
     {"agent_handoff_chains_list", "agent_handoff_chain_get", "agent_handoff_chain_stop", "agent_handoff_deny"}
 )
 
+PERSON_HANDOFF_PERMISSION_TOOL_NAMES: frozenset[str] = frozenset({"agent_handoff_permissions_list"})
+
 PERSON_APPROVAL_LEVEL_TOOL_NAMES: frozenset[str] = frozenset({"approval_level_get"})
 
-PERSON_PARITY_TOOL_NAMES: frozenset[str] = PERSON_HANDOFF_TOOL_NAMES | PERSON_APPROVAL_LEVEL_TOOL_NAMES
+PERSON_PARITY_TOOL_NAMES: frozenset[str] = (
+    PERSON_HANDOFF_TOOL_NAMES | PERSON_HANDOFF_PERMISSION_TOOL_NAMES | PERSON_APPROVAL_LEVEL_TOOL_NAMES
+)
 
 INTERACTIVE_SESSION_ONLY_TOOL_NAMES: frozenset[str] = frozenset(
     {
@@ -2801,6 +2807,14 @@ def feature_hidden_tool_names() -> frozenset[str]:
         person_handoffs_on = False
     if not person_handoffs_on:
         hidden |= PERSON_HANDOFF_TOOL_NAMES
+    try:
+        from app.auth.agent_surface_parity import enabled as surface_parity_enabled
+
+        person_permissions_on = handoffs_on and surface_parity_enabled()
+    except Exception:  # noqa: BLE001
+        person_permissions_on = False
+    if not person_permissions_on:
+        hidden |= PERSON_HANDOFF_PERMISSION_TOOL_NAMES
     try:
         from app.auth.agent_surface_parity import enabled as surface_parity_enabled
         from app.chat.approval_level import enabled as approval_levels_enabled
@@ -5932,7 +5946,7 @@ def register_foundation_tools(
 
     @tool(read_only=False, idempotent=False)
     async def hand_off_to_agent(agent: str, goal: str, context: str = "") -> dict:
-        """Hand work to another of your owner's own agents and carry on: it works on it in the background as your owner, and its result is posted into this conversation when it lands, or into the conversation the answer names, whose link you pass on (in a run that holds a task, your task waits and continues with the result: stop at once). Use it when your owner asks you to have another of their agents do something that takes longer than this reply ("ask my data agent to prepare the weekly numbers"); use `delegate_to_agent` only when you need the answer within this reply. `agent` is the other agent's name, slug or id (several or none matching come back as `candidates`); `goal` says what to do and what done looks like; `context` is what it needs to know. Only your owner can hand work off: in a turn someone else started it is refused (`handoff_owner_only`). Where agent chains are on, you may also hand work to an agent shared with your owner and hand on work handed to you, but never back to an agent already in the chain (`handoff_loop`); otherwise work handed to you cannot be handed on. The first handoff to a given agent returns `status: needs_permission`: your owner allows it once in a card, where the answer says, so tell them in one line and stop. After `status: handed_off`, tell your owner in one line and do not offer to check back. Runs without a prompt.
+        """Hand work to another of your owner's own agents and carry on: it works on it in the background as your owner, and its result is posted into this conversation when it lands, or into the conversation the answer names, whose link you pass on (in a run that holds a task, your task waits and continues with the result: stop at once). Use it when your owner asks you to have another of their agents do something that takes longer than this reply ("ask my data agent to prepare the weekly numbers"); use `delegate_to_agent` only when you need the answer within this reply. `agent` is the other agent's name, slug or id (several or none matching come back as `candidates`); `goal` says what to do and what done looks like; `context` is what it needs to know. Only your owner can hand work off: in a turn someone else started it is refused (`handoff_owner_only`). Where agent chains are on, you may also hand on work handed to you, but never back to an agent already in the chain (`handoff_loop`); otherwise work handed to you cannot be handed on. The first handoff to a given agent returns `status: needs_permission`: your owner allows it once in a card, where the answer says, so tell them in one line and stop. In a run nobody is watching, a handoff your owner has not allowed is refused with `handoff_needs_permission` and a `message`: follow it. After `status: handed_off`, tell your owner in one line and do not offer to check back. Runs without a prompt.
 
         Args:
             agent: The other agent of your owner, by name, slug or id.
@@ -5952,6 +5966,10 @@ def register_foundation_tools(
         denied: dict[str, Any] = {"status": "denied", "reason": reason or f"http_{status}"}
         if isinstance(detail, dict) and detail.get("candidates") is not None:
             denied["candidates"] = detail["candidates"]
+        if isinstance(detail, dict):
+            for key in ("handoff_id", "waiting", "message"):
+                if key in detail:
+                    denied[key] = detail[key]
         if reason == "handoff_owner_only":
             denied["hint"] = (
                 "Only your owner can hand work to their other agents; this turn was started by someone else. "
@@ -6026,6 +6044,19 @@ def register_foundation_tools(
         """
         status, data = await _wallet_call("POST", f"/api/v1/agent-handoffs/{_path_segment(handoff_id)}/deny")
         return _exchange_result(status, data)
+
+    @tool(read_only=True)
+    async def agent_handoff_permissions_list(agent_id: str = "") -> dict:
+        """Which of the person's agents may hand work to which without asking (`data`, each pair with `allowed_at` and, when the receiving agent is someone else's, `to_agent_owner`: that owner's name), and handoffs waiting for the person to allow them (`waiting`). With `agent_id`, only the pairs where that agent hands work on, plus `candidates`: the agents it could still be allowed to hand work to, each with `owner` when it is someone else's agent shared with the person. For the person themselves from their Claude connector; an agent run gets `sandbox_credential_not_allowed`. Read-only: the person allows a pair on the agent's page or with `agnes agent handoff-permission allow`, and takes one back there or with `agnes agent handoff-permission revoke`. Free.
+
+        Args:
+            agent_id: An agent the person may use, by id or slug.
+
+        Mirrors ``GET /api/v1/agent-handoff-permissions``.
+        """
+        params = {"agent_id": agent_id.strip()} if agent_id.strip() else None
+        status, data = await _wallet_call("GET", "/api/v1/agent-handoff-permissions", params=params)
+        return _server_origin(_exchange_result(status, data))
 
     @tool(read_only=True)
     async def approval_level_get(agent_id: str = "") -> dict:
