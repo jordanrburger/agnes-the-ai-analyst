@@ -1004,3 +1004,58 @@ def memory_impact(
                 f" {_percent(row['unattributed_success_rate'])} succeeded"
                 + ("  [did worse with an item]" if row.get("worse_with_items") else "")
             )
+
+
+def _count(value) -> str:
+    return "—" if value is None else str(value)
+
+
+@memory_admin_app.command("use-report")
+def memory_use_report(
+    days: int = typer.Option(30, "--days", min=1, max=90),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Show whether approved memory items are loaded, searched for and cited.
+
+    Per active item: conversations it was loaded into, searched for and cited in, the context it cost, and
+    candidate misses, conversations where it may have applied but was neither loaded nor cited. Candidates are
+    not confirmed. Searched and cited are told apart only in chat.
+    """
+    resp = api_get("/api/memory/use-report", params={"days": days})
+    if resp.status_code != 200:
+        _fail_not_found(resp, "read the memory use report", "Turn on the memory_use_report switch.")
+    body = resp.json()
+    if as_json:
+        _echo_json(body)
+        return
+    totals = body["totals"]
+    for corpus in body["corpora"]:
+        separable = "" if corpus["kind_separable"] else "  (searched and cited not separable)"
+        typer.echo(
+            f"{corpus['source']} conversations: {corpus['conversations_with_facets']}  "
+            f"reached by an item: {corpus['conversations_reached']}{separable}"
+        )
+    typer.echo(
+        f"conversations loaded: {totals['conversations_loaded']}  retrieved: {totals['conversations_retrieved']}  "
+        f"searched: {_count(totals['conversations_searched'])}  cited: {_count(totals['conversations_cited'])}"
+    )
+    typer.echo(f"loaded but never cited: {_percent(totals['loaded_never_cited_share'])}")
+    typer.echo(
+        f"context loaded: {totals['context_tokens_loaded']} tokens  budget per conversation: {totals['budget_tokens']}"
+    )
+    typer.echo(f"candidate misses ({totals['candidate_misses_label']}): {_count(totals['candidate_misses'])}")
+    if not body["transcript_derived"]:
+        typer.echo("searched, cited and candidate counts need transcript access")
+    for item in body["items"]:
+        misses = item["candidate_misses"]
+        missed = (
+            "—"
+            if misses is None
+            else f"{misses['either']} (same topic {misses['same_topic']}, terms {misses['entity_terms']})"
+        )
+        typer.echo(
+            f"  {item['item_id']} {_plain_excerpt(item['title'])}: loaded {item['loaded']}  "
+            f"searched {_count(item['searched'])}  cited {_count(item['cited'])}  "
+            f"analyst retrieved {item['retrieved_unsplit']}  tokens {item['context_tokens']}  "
+            f"succeeded when loaded {_percent(item['success_rate_when_loaded'])}  candidate misses {missed}"
+        )

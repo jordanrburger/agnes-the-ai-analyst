@@ -4720,6 +4720,10 @@ _EXEMPT: dict[str, str] = {
         "admin reads corporate memory's impact on chat and analyst conversations; CLI only (agnes admin memory impact), "
         "never MCP: an agent never curates (spec §7)"
     ),
+    "/api/memory/use-report": (
+        "admin reads whether approved memory items are loaded, searched and cited; CLI only "
+        "(agnes admin memory use-report), never MCP: an agent never curates (spec §7)"
+    ),
     "/api/memory/proposals/{proposal_id}/promotion": (
         "an admin promotes a source gap into a memory or semantic-layer proposal; CLI only "
         "(agnes admin memory proposals promote), never MCP: an agent never curates (spec §7)"

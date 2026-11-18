@@ -9442,6 +9442,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "and API runs and notification feeds."
             ),
         },
+        "use_report": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Memory use report: per approved item, the conversations it was loaded into, searched for and "
+                "cited in, its context cost, and conversations it may have missed."
+            ),
+        },
     },
     "wallet": {
         "enabled": {

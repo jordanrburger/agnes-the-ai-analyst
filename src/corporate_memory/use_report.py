@@ -13,7 +13,7 @@ from src.session_analysis.record import SOURCES
 CANDIDATES_LABEL = "candidates, unconfirmed"
 MIN_RATE_CONVERSATIONS = 10
 MIN_TERM_LENGTH = 6
-SESSION_PAGE = 100
+STATEMENT_TIMEOUT_MS = 15_000
 DELIVERED = "delivered"
 RETRIEVED = "retrieved"
 _WORD_RE = re.compile(r"[^\W_]+")
@@ -35,15 +35,12 @@ class Conversation:
         return (self.source, self.thread_id)
 
 
-def cited_item_ids(contents: Iterable[str]) -> set[str]:
-    from app.chat.sources import extract_block, parse_claims
+def cited_item_ids(blocks: Iterable[str]) -> set[str]:
+    from app.chat.sources import parse_claims
 
     cited: set[str] = set()
-    for content in contents:
-        body = extract_block(content or "")
-        if not body:
-            continue
-        for claim in parse_claims(body):
+    for block in blocks:
+        for claim in parse_claims(block or ""):
             words = claim.ref.split()
             ref = words[0].strip("`") if words else ""
             if claim.kind == "memory" and SAFE_ITEM_ID_RE.match(ref):
@@ -83,7 +80,9 @@ def build_report(
     budget_tokens: int,
 ) -> dict[str, Any]:
     reports: list[dict[str, Any]] = []
-    totals_keys: dict[str, set[Key]] = {name: set() for name in ("loaded", "searched", "cited", "retrieved_unsplit")}
+    totals_keys: dict[str, set[Key]] = {
+        name: set() for name in ("loaded", "retrieved", "searched", "cited", "retrieved_unsplit")
+    }
     missed_pairs = 0
     loaded_chat_pairs = 0
     loaded_not_cited_pairs = 0
@@ -100,7 +99,8 @@ def build_report(
         searched = [
             c for c in conversations if c.source == CHAT_SOURCE and RETRIEVED in held[c.key] and c.key not in cited_keys
         ]
-        unsplit = [c for c in conversations if c.source != CHAT_SOURCE and RETRIEVED in held[c.key]]
+        retrieved = [c for c in conversations if RETRIEVED in held[c.key]]
+        unsplit = [c for c in retrieved if c.source != CHAT_SOURCE]
         loaded_chat = [c for c in loaded if c.source == CHAT_SOURCE]
         loaded_not_cited = [c for c in loaded_chat if c.key not in cited_keys]
         cited_topics = {c.topic for c in cited_in if c.topic}
@@ -119,6 +119,7 @@ def build_report(
         context_tokens += tokens * len(loaded)
         for name, rows in (
             ("loaded", loaded),
+            ("retrieved", retrieved),
             ("searched", searched),
             ("cited", cited_in),
             ("retrieved_unsplit", unsplit),
@@ -131,6 +132,7 @@ def build_report(
                 "revision": int(item["revision"]),
                 "token_estimate": tokens,
                 "loaded": len(loaded),
+                "retrieved": len(retrieved),
                 "searched": len(searched),
                 "cited": len(cited_in),
                 "retrieved_unsplit": len(unsplit),
@@ -159,6 +161,7 @@ def build_report(
         "totals": {
             "items_active": len(items),
             "conversations_loaded": len(totals_keys["loaded"]),
+            "conversations_retrieved": len(totals_keys["retrieved"]),
             "conversations_searched": len(totals_keys["searched"]),
             "conversations_cited": len(totals_keys["cited"]),
             "conversations_retrieved_unsplit": len(totals_keys["retrieved_unsplit"]),
@@ -206,16 +209,14 @@ def _conversations(since: datetime, until: datetime) -> list[Conversation]:
 
 
 def _cited(kinds: Mapping[Key, Mapping[str, set[str]]]) -> dict[Key, set[str]]:
-    from src.repositories import chat_message_repo
+    from src.repositories import memory_item_usage_repo
 
     threads = [thread_id for source, thread_id in kinds if source == CHAT_SOURCE]
+    blocks = memory_item_usage_repo().memory_source_blocks(threads, timeout_ms=STATEMENT_TIMEOUT_MS)
     cited: dict[Key, set[str]] = {}
-    for start in range(0, len(threads), SESSION_PAGE):
-        page = chat_message_repo().list_for_sessions(threads[start : start + SESSION_PAGE])
-        for thread_id, messages in page.items():
-            key = (CHAT_SOURCE, thread_id)
-            found = cited_item_ids(m.content for m in messages if m.role == "assistant")
-            cited[key] = found & set(kinds.get(key, {}))
+    for thread_id, found in blocks.items():
+        key = (CHAT_SOURCE, thread_id)
+        cited[key] = cited_item_ids(found) & set(kinds.get(key, {}))
     return cited
 
 
@@ -235,7 +236,30 @@ def _eligibility() -> Callable[[Mapping, Conversation], bool]:
     return eligible
 
 
-def compute_use_report(days: int, now: datetime) -> dict[str, Any]:
+TRANSCRIPT_DERIVED_ITEM = (
+    "searched",
+    "cited",
+    "loaded_and_cited",
+    "loaded_not_cited",
+    "cited_without_load",
+    "success_rate_when_cited",
+    "candidate_misses",
+)
+TRANSCRIPT_DERIVED_TOTAL = (
+    "conversations_searched",
+    "conversations_cited",
+    "loaded_never_cited_share",
+    "candidate_misses",
+)
+
+
+def withhold_transcript_derived(report: dict[str, Any]) -> dict[str, Any]:
+    totals = {**report["totals"], **dict.fromkeys(TRANSCRIPT_DERIVED_TOTAL)}
+    items = [{**item, **dict.fromkeys(TRANSCRIPT_DERIVED_ITEM)} for item in report["items"]]
+    return {**report, "totals": totals, "items": items, "transcript_derived": False}
+
+
+def compute_use_report(days: int, now: datetime, *, transcripts: bool) -> dict[str, Any]:
     from app.instance_config import get_memory_rules_budget
     from src.corporate_memory.allocation import ORGANISATION, quota
     from src.corporate_memory.delivery import token_estimate
@@ -253,8 +277,9 @@ def compute_use_report(days: int, now: datetime) -> dict[str, Any]:
         items=items,
         conversations=conversations,
         kinds=kinds,
-        cited=_cited(kinds),
-        eligible=_eligibility(),
+        cited=_cited(kinds) if transcripts else {},
+        eligible=_eligibility() if transcripts else (lambda item, conversation: False),
         budget_tokens=quota(get_memory_rules_budget(), ORGANISATION),
     )
-    return {"days": days, "generated_at": now.isoformat(), **report}
+    body = {"days": days, "generated_at": now.isoformat(), "transcript_derived": True, **report}
+    return body if transcripts else withhold_transcript_derived(body)

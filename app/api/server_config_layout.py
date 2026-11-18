@@ -8125,6 +8125,16 @@ FIELDS: dict[str, _Field] = {
         "comparison of conversations an item reached with those it didn't.",
         "control": "toggle",
     },
+    "corporate_memory_v2.use_report": {
+        "label": "Memory use report",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Turn on GET /api/memory/use-report and agnes admin memory use-report: per approved item, the "
+        "conversations it was loaded into, searched for and cited in, the context it cost, and conversations where "
+        "it may have applied but was neither loaded nor cited.",
+        "control": "toggle",
+    },
     "features.memory_decision_effects": {
         "label": "Show what memory decisions do",
         "area": "knowledge",

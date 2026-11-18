@@ -1824,6 +1824,35 @@ off by default), both responses carry `honest_numbers: true` and the page reads 
   automatic decisions apart. Automatic decisions are those the approval policy applied
   (`auto`), proposals closed as already known or after their evidence was withdrawn.
 
+### Memory use report
+
+Impact says whether a conversation an item reached went well; it cannot say whether the item was
+used, or whether an item that applied never arrived. With the `memory_use_report` switch on
+(`corporate_memory_v2.use_report`, off by default), `GET /api/memory/use-report?days=30`
+(`agnes admin memory use-report [--days N] [--json]`, admin only) counts that per active
+organisation item, over the window's conversations that session analysis analysed and that sit
+on a taxonomy path, the same set impact counts:
+
+- **Loaded** is a `delivered` row in `memory_item_usage`. Chat writes the session's core set when
+  the session starts; the analyst corpus writes it from the upload manifest.
+- **Cited** is a memory claim naming the item in an assistant answer's `sources` block in a chat
+  that also has a usage row for it. **Searched** is a `retrieved` row in a chat that never cited
+  it. Both write `retrieved`, so the split comes from `chat_messages`: the report reads only the
+  `sources` block of assistant messages in chats that have a usage row, in chunks of 500 chats
+  under a 15 second statement timeout. The analyst corpus reports `retrieved_unsplit` and
+  `kind_separable: false`.
+- **Context cost** is `delivery.token_estimate` × the conversations an item was loaded into,
+  beside the organisation share of the memory rules budget.
+- **Candidate misses** are conversations whose user the item could reach (`select_items` for that
+  user), where it was neither loaded nor cited, and either sit in a Conversation Topic where it was
+  cited in another conversation (`same_topic`) or have a facet task summary naming one of its
+  entities or a title word of six letters or more (`entity_terms`). They are candidates, labelled so,
+  with no claimed precision. A model judge that confirms them is a separate, budget-gated step.
+
+Rates are `null` under 10 conversations. An admin without transcript access gets the loaded and
+retrieved counts and `null` for searched, cited and candidates, and the `sources` scan does not
+run for them. The response holds counts and item titles only.
+
 ## Enabling corporate memory on an instance
 
 Enabling an instance is an admin action on that instance: settings in `/admin/server-config` (or `agnes admin config`), plus the operator steps named below. No Terraform, Secret Manager entry or fleet `tfvars` change is involved. Run it on the development instance first, then on the pilot.

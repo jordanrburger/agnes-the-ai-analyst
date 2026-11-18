@@ -135,6 +135,22 @@ class MemoryItemUsagePgRepository:
                     found.setdefault((source, thread_id), {}).setdefault(item_id, set()).add(kind)
         return found
 
+    def memory_source_blocks(self, thread_ids: Sequence[str], *, timeout_ms: int) -> dict[str, list[str]]:
+        wanted = list(dict.fromkeys(t for t in thread_ids if t))
+        found: dict[str, list[str]] = {}
+        stmt = sa.text(
+            "SELECT session_id, block FROM (SELECT session_id, "
+            "substring(content FROM '(?i)```sources[ \\t]*\\r?\\n(.*?)```') AS block FROM chat_messages "
+            "WHERE session_id = ANY(:ids) AND role = 'assistant' AND content ILIKE '%```sources%') b "
+            "WHERE block ILIKE '%memory%'"
+        )
+        for start in range(0, len(wanted), _CHUNK):
+            with self._engine.begin() as conn:
+                conn.execute(sa.text("SELECT set_config('statement_timeout', :ms, true)"), {"ms": str(timeout_ms)})
+                for session_id, block in conn.execute(stmt, {"ids": wanted[start : start + _CHUNK]}):
+                    found.setdefault(session_id, []).append(block)
+        return found
+
     def recent_use_counts(
         self,
         item_ids: Sequence[str],

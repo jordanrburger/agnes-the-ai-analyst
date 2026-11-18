@@ -2468,6 +2468,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/decision-requests/{request_id}": "decision_request.browse",
     "GET /api/memory/pipeline": "exempt:ui_support",
     "GET /api/memory/impact": "exempt:ui_support",
+    "GET /api/memory/use-report": "exempt:ui_support",
     "GET /api/memory/checks": "memory_check.browse",
     "GET /api/memory/checks/{check_id}": "memory_check.browse",
     "GET /api/memory/received": "exempt:self",
