@@ -377,3 +377,33 @@ def test_ratings_are_withheld_while_viewing_as(seeded_app, monkeypatch):
         rows = [{"session_id": "t1"}]
         me_stats._attach_sensitivity(rows, "analyst1", show_scores=show_scores)
         assert bool(rows[0].get("scores")) is show_scores
+
+
+def test_super_admin_overrides_a_chat_rating_and_unknown_sources_are_refused(monkeypatch):
+    from types import SimpleNamespace
+
+    import pytest
+    from fastapi import HTTPException
+
+    from app.api import admin_session_sensitivity as route
+    from src import session_purge
+    from src.session_sensitivity.policy import SensitivityConfig
+
+    calls, withdrawn = [], []
+    repo = SimpleNamespace(
+        set_override=lambda source, thread_id, decision, by, erase_after=None: (
+            calls.append((source, thread_id, decision)) or True
+        )
+    )
+    monkeypatch.setattr(route, "session_classification_repo", lambda: repo)
+    monkeypatch.setattr(route, "get_session_sensitivity_config", lambda: SensitivityConfig())
+    monkeypatch.setattr(route, "actor_reaches_restricted", lambda actor, conn=None: True)
+    monkeypatch.setattr(session_purge, "withdraw_held_signals", lambda ids: withdrawn.extend(ids))
+    body = route.OverrideBody(decision="normal")
+    result = route.set_override("chat", "c1", body, user={"id": "a"})
+    assert (result.source, result.override_decision, calls) == ("chat", "normal", [("chat", "c1", "normal")])
+    route.set_override("chat", "c1", route.OverrideBody(decision="restrict"), user={"id": "a"})
+    assert withdrawn == []
+    with pytest.raises(HTTPException) as refused:
+        route.set_override("telegram", "t1", body, user={"id": "a"})
+    assert refused.value.status_code == 400

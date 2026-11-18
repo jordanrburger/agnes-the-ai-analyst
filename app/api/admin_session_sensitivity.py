@@ -130,6 +130,9 @@ def sensitivity_report(
     )
 
 
+RATED_SOURCES = ("analyst", "chat")
+
+
 @router.put("/{source}/{thread_id}/override", response_model=OverrideResult)
 def set_override(
     source: str,
@@ -139,15 +142,15 @@ def set_override(
 ) -> OverrideResult:
     if not actor_reaches_restricted(user):
         raise HTTPException(status_code=403, detail=SUPER_ADMIN_REQUIRED)
-    if source != "analyst":
-        raise HTTPException(status_code=400, detail="only analyst sessions are classified")
+    if source not in RATED_SOURCES:
+        raise HTTPException(status_code=400, detail="only analyst sessions and chats are rated")
     config = get_session_sensitivity_config()
     erase_after = erase_delay(config or SensitivityConfig(erase_hold_days=get_session_sensitivity_hold_days()))
     if not session_classification_repo().set_override(
         source, thread_id, body.decision, str(user["id"]), erase_after=erase_after
     ):
         raise HTTPException(status_code=404, detail="no classification stored for this session")
-    if body.decision in ("restrict", "erase"):
+    if body.decision in ("restrict", "erase") and source == "analyst":
         from src.session_purge import withdraw_held_signals
 
         withdraw_held_signals([thread_id])
