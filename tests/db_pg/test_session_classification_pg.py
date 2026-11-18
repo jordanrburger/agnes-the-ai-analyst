@@ -1,3 +1,5 @@
+from datetime import UTC, datetime
+
 import sqlalchemy as sa
 
 from src.repositories import session_taxonomy_pg
@@ -14,6 +16,7 @@ def _rate(
     provider="builtin",
     versions=None,
     last_event_at=None,
+    content_seen_at=None,
 ):
     repo.save_rating(
         "analyst",
@@ -30,11 +33,12 @@ def _rate(
         decision=decision,
         last_event_at=last_event_at,
         chunks=chunks,
+        content_seen_at=content_seen_at,
     )
 
 
 def _classify(repo, thread_id, decision, user_id="owner"):
-    _rate(repo, thread_id, decision, user_id=user_id)
+    _rate(repo, thread_id, decision, user_id=user_id, content_seen_at=datetime.now(UTC))
 
 
 def _facet(engine, thread_id, user_id="owner"):

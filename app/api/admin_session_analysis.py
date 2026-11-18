@@ -464,6 +464,7 @@ class RefitResult(BaseModel):
     status: Literal["enqueued", "skipped", "busy"]
     reason: str | None
 
+
 #: Per-conversation token shape, used only for the backfill estimate: a
 #: bounded transcript plus the context block in, a 16-field JSON object out.
 #:
@@ -672,7 +673,8 @@ def _taxonomy(repo: Any) -> dict:
     _cfg, reason = _clustering_availability(needs_embedder=False)
     return {
         "available": False,
-        "reason": reason or "Conversation Topics are placed in Categories after each topic refit, and none has finished yet",
+        "reason": reason
+        or "Conversation Topics are placed in Categories after each topic refit, and none has finished yet",
     }
 
 
@@ -1435,9 +1437,9 @@ def extraction(
 
 
 def _guard_restricted(user: dict, source: str, thread_id: str) -> None:
-    from app.auth.session_sensitivity import denies_restricted_read
+    from app.auth.session_sensitivity import visibility
 
-    if denies_restricted_read(user, source, thread_id, "session_analysis"):
+    if visibility(user, source, thread_id, via="session_analysis").kind != "full":
         raise HTTPException(
             status_code=403,
             detail={
@@ -1662,9 +1664,15 @@ def _clustering_availability(*, needs_embedder: bool = True) -> tuple[dict | Non
                 f"the embedding model degraded on a worker at {degraded['at']} — restart the worker to recover"
             )
         if not embedding_capability():
-            return None, "clustering requires the agnes[embeddings] extra's embedding model, which the standard image ships"
+            return (
+                None,
+                "clustering requires the agnes[embeddings] extra's embedding model, which the standard image ships",
+            )
     if not clustering_available():
-        return None, "clustering requires the agnes[embeddings] extra's scikit-learn dependency, which the standard image ships"
+        return (
+            None,
+            "clustering requires the agnes[embeddings] extra's scikit-learn dependency, which the standard image ships",
+        )
     # LAST, and unconditional on `needs_embedder`: resolving a PG-only repo on
     # a DuckDB instance raises, and both callers need that answer. `/topics`
     # already caught it at its own repo call, but `/topics/refit` touches only

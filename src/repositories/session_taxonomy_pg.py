@@ -53,6 +53,9 @@ _EFFECTIVE_SQL = (
 )
 
 
+_CHECKED_SQL = "sc.rated_at IS NOT NULL AND sc.content_seen_at IS NOT NULL AND sc.error_mark IS NOT TRUE"
+
+
 def _sensitivity_gate_active() -> bool:
     from app.instance_config import get_session_sensitivity_config
 
@@ -64,7 +67,7 @@ def not_held_sql(alias: str) -> str:
         f"SELECT 1 FROM session_classification sc WHERE sc.source = {alias}.source AND sc.thread_id = {alias}.thread_id"
     )
     if _sensitivity_gate_active():
-        return f"({alias}.source <> 'analyst' OR EXISTS ({cleared} AND {_EFFECTIVE_SQL} = 'normal'))"
+        return f"({alias}.source <> 'analyst' OR EXISTS ({cleared} AND {_EFFECTIVE_SQL} = 'normal' AND {_CHECKED_SQL}))"
     return f"NOT EXISTS ({cleared} AND {_EFFECTIVE_SQL} <> 'normal')"
 
 

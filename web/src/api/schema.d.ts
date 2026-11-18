@@ -48045,6 +48045,7 @@ export interface components {
             verified: boolean;
         };
         TranscriptResponse: {
+            content_hidden_after?: string | null;
             counts: components["schemas"]["TranscriptCounts"];
             events: (components["schemas"]["TranscriptTextEvent"] | components["schemas"]["TranscriptToolUseEvent"] | components["schemas"]["TranscriptToolResultEvent"])[];
             freshness?: components["schemas"]["TranscriptFreshness"] | null;

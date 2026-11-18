@@ -10,7 +10,7 @@ from typing import Any
 
 from src.repository_errors import RequiresPostgresBackend
 from src.session_sensitivity.contract import CategoryResult, ChunkRecord, Provider
-from src.session_sensitivity.events import SessionEvent, session_events
+from src.session_sensitivity.events import SessionEvent, checked_prefix, session_events
 from src.session_sensitivity.policy import (
     ERASE,
     NORMAL,
@@ -72,16 +72,6 @@ def _erase_due(decision: str, last_event_at: datetime, config: SensitivityConfig
     if decision != ERASE:
         return None
     return last_event_at + timedelta(minutes=config.quiet_minutes, days=config.erase_hold_days)
-
-
-def _checked_prefix(events: Sequence[SessionEvent], stored: object) -> int:
-    pairs = stored if isinstance(stored, list) else []
-    matched = 0
-    for event, pair in zip(events, pairs, strict=False):
-        if not isinstance(pair, (list, tuple)) or len(pair) != 2 or (event.key, event.sha256) != tuple(pair):
-            break
-        matched += 1
-    return matched
 
 
 def _due(unrated: Sequence[SessionEvent], last_event_at: datetime, config: SensitivityConfig, now: datetime) -> bool:
@@ -183,7 +173,7 @@ class _Run:
         events, raw_lines = session_events(row["thread_id"], row["user_id"])
         now = datetime.now(UTC)
         stored = row["checked"] if isinstance(row["checked"], list) else []
-        matched = _checked_prefix(events, stored)
+        matched = checked_prefix(events, stored)
         rewritten = matched < len(stored)
         if rewritten:
             self.repo.shrink_checked(

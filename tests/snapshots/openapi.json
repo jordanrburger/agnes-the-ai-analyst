@@ -146954,6 +146954,17 @@
       },
       "TranscriptResponse": {
         "properties": {
+          "content_hidden_after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Hidden After"
+          },
           "counts": {
             "$ref": "#/components/schemas/TranscriptCounts"
           },

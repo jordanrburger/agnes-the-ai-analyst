@@ -282,13 +282,21 @@ def _withheld_names(names: list[str]) -> set[str]:
     return {name for chat_id, name in by_chat.items() if chat_id in touched}
 
 
-def _restricted_bytes(data: bytes, actor: dict) -> bool:
-    from app.auth.session_sensitivity import denies_restricted_read
-    from services.session_pipeline.lib import parse_jsonl_text, thread_id_of
+def _visible_bytes(data: bytes, actor: dict, owner_id: str) -> tuple[str, bytes, str | None]:
+    import json
 
-    return denies_restricted_read(
-        actor, "analyst", thread_id_of(parse_jsonl_text(data.decode("utf-8", "replace"))), "admin_user_sessions"
+    from app.auth.session_sensitivity import sensitivity_on, visible_turns
+    from services.session_pipeline.lib import parse_jsonl_text
+
+    if not sensitivity_on():
+        return "full", data, None
+    vis, turns = visible_turns(
+        actor, parse_jsonl_text(data.decode("utf-8", "replace")), owner_id=owner_id, via="admin_user_sessions"
     )
+    if vis.kind != "partial":
+        return vis.kind, data if vis.kind == "full" else b"", None
+    payload = "".join(json.dumps(t, ensure_ascii=False) + "\n" for t in turns).encode("utf-8")
+    return "partial", payload, vis.through_key
 
 
 @router.get("/users/{user_id}/sessions/download-all")
@@ -342,8 +350,8 @@ def download_all_sessions(
                         p.resolve(),
                     )
                     continue
-                data = p.read_bytes()
-                if _restricted_bytes(data, user):
+                kind, data, _ = _visible_bytes(p.read_bytes(), user, user_id)
+                if kind == "none":
                     continue
                 zf.writestr(p.name, data)
                 seen_names.add(p.name)
@@ -435,13 +443,31 @@ def download_session(
     except ValueError:
         raise HTTPException(status_code=400, detail="Resolved path escapes session directory")
 
-    if _restricted_bytes(path.read_bytes(), user):
+    kind, payload, hidden_after = _visible_bytes(path.read_bytes(), user, user_id)
+    if kind == "none":
         raise HTTPException(
             status_code=403,
             detail={
                 "code": "transcript_restricted",
                 "message": "Session analysis marked this session as sensitive, so only a super admin can read its "
                 "messages.",
+            },
+        )
+
+    if kind == "partial":
+        audit_repo().log(
+            user_id=user.get("id"),
+            action="session_download",
+            resource=f"users/{user_id}/sessions/{safe_name}",
+            params={"bytes": len(payload), "session_file": safe_name, "username": username},
+        )
+        return StreamingResponse(
+            iter([payload]),
+            media_type="application/x-ndjson",
+            headers={
+                "Content-Disposition": f'attachment; filename="{safe_name}"',
+                "Content-Length": str(len(payload)),
+                "X-Content-Hidden-After": hidden_after or "",
             },
         )
 

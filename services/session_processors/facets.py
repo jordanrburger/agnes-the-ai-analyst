@@ -30,7 +30,7 @@ import duckdb
 
 from connectors.llm.base import StructuredExtractor
 from connectors.llm.exceptions import LLMTimeoutError
-from services.session_pipeline.contract import TICK_DEADLINE, ProcessorResult
+from services.session_pipeline.contract import TICK_DEADLINE, ProcessorResult, SessionNotSettled
 from services.session_pipeline.lib import (
     CONVERSATION_TURN_TYPES,
     INJECTED_PROMPT_PREFIXES,
@@ -465,6 +465,11 @@ class FacetsProcessor:
         if marked_private(record.user_id, [thread_id]):
             logger.info("facets: analyst/%s is private, skipping", thread_id)
             return ProcessorResult(items_count=0, free=True)
+        readiness = _sensitivity_readiness(thread_id, record.user_id)
+        if readiness == "never":
+            return ProcessorResult(items_count=0, free=True)
+        if readiness == "wait":
+            raise SessionNotSettled(thread_id)
 
         repo = self._repo_factory()
         # (conversation_end, prompt_version) — the version half is what makes a
@@ -547,6 +552,12 @@ class FacetsProcessor:
         if get_session_sensitivity_config() is None:
             return False
         return thread_id in session_classification_repo().held_back("analyst", [thread_id], fail_safe=True)
+
+
+def _sensitivity_readiness(thread_id: str, owner_id: str | None) -> str:
+    from app.auth.session_sensitivity import analysis_readiness
+
+    return analysis_readiness(thread_id, owner_id)
 
 
 def facets_config_fingerprint() -> "tuple | None":

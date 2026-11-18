@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -67,6 +68,32 @@ def _store_session(thread_id: str, user_id: str | None) -> dict | None:
     except RequiresPostgresBackend:
         return None
     return None
+
+
+def has_store_session(thread_id: str, user_id: str | None) -> bool:
+    return _store_session(thread_id, user_id) is not None
+
+
+def checked_prefix(events: Sequence[SessionEvent], stored: object) -> int:
+    pairs = stored if isinstance(stored, list) else []
+    matched = 0
+    for event, pair in zip(events, pairs, strict=False):
+        if not isinstance(pair, (list, tuple)) or len(pair) != 2 or (event.key, event.sha256) != tuple(pair):
+            break
+        matched += 1
+    return matched
+
+
+def file_turn_keys(record: object) -> list[str]:
+    if not isinstance(record, dict) or record.get("isSidechain") or record.get("type") not in ("user", "assistant"):
+        return []
+    uuid = record.get("uuid")
+    message = record.get("message")
+    content = message.get("content") if isinstance(message, dict) else record.get("content")
+    blocks = [content] if isinstance(content, str) else content
+    if not uuid or not isinstance(blocks, list):
+        return []
+    return [f"f:{uuid}:{position}" for position in range(len(blocks))]
 
 
 def _store_events(session: dict) -> list[SessionEvent]:

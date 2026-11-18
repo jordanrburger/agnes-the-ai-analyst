@@ -162,6 +162,7 @@ def test_signals_of_an_unscored_or_restricted_analyst_session_are_not_listed_whi
             decision=decision,
             last_event_at=None,
             chunks=[],
+            content_seen_at=datetime(2026, 10, 1, tzinfo=UTC),
         )
     monkeypatch.setattr(session_taxonomy_pg, "_sensitivity_gate_active", lambda: True)
     body = client.get("/api/memory/signals", headers=_auth(token)).json()

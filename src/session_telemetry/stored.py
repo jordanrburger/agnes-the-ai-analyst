@@ -16,9 +16,13 @@ def find_stored_session(legacy_key: str) -> dict | None:
         return None
 
 
-def stored_session_turns(session: dict) -> list[dict]:
+def stored_session_turns(session: dict, through_key: str | None = None) -> list[dict]:
+    rows = client_sessions_repo().events(session["id"])
+    if through_key is not None:
+        keys = [row["event_key"] for row in rows]
+        rows = rows[: keys.index(through_key) + 1] if through_key in keys else []
     return legacy_turns(
-        client_sessions_repo().events(session["id"]),
+        rows,
         client_session_id=session["client_session_id"],
         client=session["client"],
     )

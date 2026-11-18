@@ -195,6 +195,16 @@ def _texts(obj: Any) -> Iterable[tuple[str | None, str]]:
             yield obj.get("type"), value
 
 
+def search_turns(turns: Iterable[Any], needle: str) -> tuple[str, str | None] | None:
+    folded = needle.casefold()
+    for turn in turns:
+        for role, text in _texts(turn):
+            span = _locate(text, folded)
+            if span is not None:
+                return _snippet(text, span[0], span[1] - span[0]), role
+    return None
+
+
 def _raw_prefilter_is_safe(needle: str) -> bool:
     """True when a raw-line miss COULD prove a decoded miss, for this needle.
 
@@ -284,9 +294,7 @@ def scan_file(
                 span = _locate(text, folded)
                 if span is not None:
                     start, end = span
-                    hit = Hit(
-                        key=key, snippet=_snippet(text, start, end - start), role=role, line_no=line_no
-                    )
+                    hit = Hit(key=key, snippet=_snippet(text, start, end - start), role=role, line_no=line_no)
                     return hit, read, None
     return None, read, None
 
