@@ -241,3 +241,37 @@ def test_a_duplicate_tells_nobody_and_one_failed_notice_stops_no_other(env, monk
     assert merged.status_code == 200 and sent == []
     added = client.post(f"{QUEUE}/{keep}/resolve", json={"resolution": "added"}, headers=_h(admin_token))
     assert added.status_code == 200 and sorted(sent) == ["analyst1", "analyst2"]
+
+
+def test_a_source_hint_reaches_the_admin_and_in_progress_reaches_the_reporter(env, monkeypatch):
+    from app import switches
+
+    client, admin_token, analyst, analyst2 = env
+    hint = {"system": "NetSuite", "location": "finance.vendor_bills", "report": "", "quote": "it's in vendor_bills"}
+    assert _report(client, analyst, source_hint=hint).status_code == 201
+    [request] = client.get(QUEUE, headers=_h(admin_token)).json()["items"]
+    assert client.get(f"{QUEUE}/{request['id']}", headers=_h(admin_token)).json()["source_hints"] == []
+    refused = client.post(
+        f"{QUEUE}/{request['id']}/resolve", json={"resolution": "in_progress"}, headers=_h(admin_token)
+    )
+    assert refused.status_code == 409
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: name == "data_request_source_hints" or real(name))
+    no_quote = _report(client, analyst2, source_hint={**hint, "quote": ""})
+    assert no_quote.status_code == 400 and no_quote.json()["detail"]["code"] == "hint_quote_required"
+    assert _report(client, analyst2, source_hint=hint).status_code == 201
+    detail = client.get(f"{QUEUE}/{request['id']}", headers=_h(admin_token)).json()
+    assert detail["source_hints"] == [hint] and detail["can_mark_in_progress"] is True
+    _notify(monkeypatch)
+    [item] = _admin_items("admin1")
+    assert "In NetSuite / finance.vendor_bills" in item["body"]
+
+    marked = client.post(
+        f"{QUEUE}/{request['id']}/resolve", json={"resolution": "in_progress"}, headers=_h(admin_token)
+    )
+    assert marked.status_code == 200 and marked.json()["state"] == "in_progress"
+    [mine] = client.get(FILE, headers=_h(analyst2)).json()["items"]
+    assert mine["state"] == "in_progress" and mine["resolved_at"] is None
+    added = client.post(f"{QUEUE}/{request['id']}/resolve", json={"resolution": "added"}, headers=_h(admin_token))
+    assert added.status_code == 200 and added.json()["state"] == "added"

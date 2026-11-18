@@ -27,6 +27,7 @@ const SUBTITLE =
   'Data that is not in Agnes, reported by agents when they could not answer without it. One request per missing thing.'
 
 const RESOLVED_WORDS: Record<DataRequestResolution['resolution'], string> = {
+  in_progress: 'Marked as in progress. The people who asked see it on their reports.',
   added: 'Marked as added.',
   duplicate: 'Marked as a duplicate.',
   declined: 'Declined.',
@@ -202,7 +203,15 @@ function DataRequestsRoute() {
             ? detail.data
             : 'loading',
         known,
-        { resolve: setResolving, close: () => show(undefined) },
+        {
+          resolve: setResolving,
+          markInProgress: (row) =>
+            resolve.mutate({
+              id: row.id,
+              body: { resolution: 'in_progress', note: '', duplicate_of: '' },
+            }),
+          close: () => show(undefined),
+        },
       )}
     >
       <DataRequestResolveDialog

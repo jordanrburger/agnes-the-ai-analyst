@@ -30405,6 +30405,7 @@ export interface components {
             detail: string;
             missing: "data" | "definition";
             question: string;
+            source_hint?: components["schemas"]["SourceHint"] | null;
             table_ids?: string[];
             what: string;
         };
@@ -30426,7 +30427,7 @@ export interface components {
             missing: "data" | "definition";
             question: string;
             resolved_at?: string | null;
-            state: "open" | "added" | "duplicate" | "declined" | "resolved";
+            state: "open" | "in_progress" | "added" | "duplicate" | "declined" | "resolved";
             table_ids: string[];
             what: string;
         };
@@ -33816,20 +33817,25 @@ export interface components {
             added_table_ids?: string[];
             created_at: string;
             id: string;
+            in_progress_at?: string | null;
+            in_progress_by?: string | null;
             merged_into?: string | null;
             people: number;
             reports: number;
             resolution_note?: string | null;
             resolved_at?: string | null;
             resolved_by?: string | null;
-            state: "open" | "added" | "duplicate" | "declined";
+            state: "open" | "in_progress" | "added" | "duplicate" | "declined";
             updated_at: string;
             what: string;
         };
         DataRequestDetail: {
             added_table_ids?: string[];
+            can_mark_in_progress: boolean;
             created_at: string;
             id: string;
+            in_progress_at?: string | null;
+            in_progress_by?: string | null;
             merged_into?: string | null;
             people: number;
             reports: number;
@@ -33837,7 +33843,8 @@ export interface components {
             resolution_note?: string | null;
             resolved_at?: string | null;
             resolved_by?: string | null;
-            state: "open" | "added" | "duplicate" | "declined";
+            source_hints?: components["schemas"]["SourceHint"][];
+            state: "open" | "in_progress" | "added" | "duplicate" | "declined";
             updated_at: string;
             what: string;
         };
@@ -33853,6 +33860,7 @@ export interface components {
             id: string;
             question: string;
             reporter?: string | null;
+            source_hint?: components["schemas"]["SourceHint"] | null;
             surface: string;
             table_ids: string[];
             user_id: string;
@@ -33861,7 +33869,7 @@ export interface components {
         DataRequestResolutionBody: {
             duplicate_of: string;
             note: string;
-            resolution: "added" | "duplicate" | "declined";
+            resolution: "in_progress" | "added" | "duplicate" | "declined";
             table_ids?: string[];
         };
         DataSettingsUpdate: {
@@ -46480,6 +46488,12 @@ export interface components {
         SourceGapSuggestionOut: {
             gap_id: string;
             title: string;
+        };
+        SourceHint: {
+            location: string;
+            quote: string;
+            report: string;
+            system: string;
         };
         SourceLastRun: {
             created_at?: string | null;

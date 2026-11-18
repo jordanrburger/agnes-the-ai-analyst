@@ -235,7 +235,9 @@ If you can't find the data you expected, work through these steps:
 
 When an admin has turned on Can't-Answer Reports, the agent does this last step for you: when it cannot answer because the data is not in {{ brand }}, it files a report saying what is missing and tells you it did. Reports from everyone who needs the same data become one **data request** that the admins see in their Inbox. You never see anyone else's report, and nobody else sees yours apart from the admins. From the command line it is `agnes report cant-answer "<your question>" --missing data --what "<the missing data>"`.
 
-When an admin adds the data or declines the request, you get a notification in your own words, with the admin's note. `agnes report cant-answer-list` lists the reports filed for you and what became of each; the agent can show you the same list.
+If you know where the data lives, say so in the conversation: the system it is in, the schema or table, or a report or dashboard that already uses it. When the admin has also turned on source hints, the agent passes what you said, in your own words, with the report, so the admin knows where to look (from the command line: `--source-system`, `--source-location`, `--source-report` and `--source-quote`).
+
+When an admin adds the data or declines the request, you get a notification in your own words, with the admin's note. `agnes report cant-answer-list` lists the reports filed for you and what became of each, including **in progress** once an admin has started on it; the agent can show you the same list.
 
 Every list in {{ brand }} shows only what you have access to. "I can't see it" usually means "not granted to me", not "doesn't exist". The agent follows the same rules and can't query data you haven't been granted.
 

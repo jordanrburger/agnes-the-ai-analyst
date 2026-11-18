@@ -10,10 +10,11 @@ import {
   type Fact,
   type IndexAside,
 } from '../../patterns'
-import type { DataRequest, DataRequestDetail, DataRequestReport } from './api'
+import type { DataRequest, DataRequestDetail, DataRequestReport, SourceHint } from './api'
 
 export const DATA_REQUEST_STATE_WORDS: Record<DataRequest['state'], string> = {
   open: 'Open',
+  in_progress: 'In progress',
   added: 'Added',
   duplicate: 'Duplicate',
   declined: 'Declined',
@@ -25,6 +26,12 @@ export function openDataRequestColumns(openHref: (id: string) => string): Column
       id: 'what',
       header: 'Missing data',
       cell: (row) => <TitleCell href={openHref(row.id)} title={row.what} />,
+    },
+    {
+      id: 'state',
+      header: 'State',
+      compact: 'hide',
+      cell: (row) => (row.state === 'in_progress' ? DATA_REQUEST_STATE_WORDS.in_progress : ''),
     },
     {
       id: 'people',
@@ -69,6 +76,8 @@ function facts(request: DataRequest, others: DataRequest[]): Fact[] {
     { label: 'Reports', value: request.reports },
     { label: 'First asked', value: <Timestamp value={request.created_at} /> },
   ]
+  if (request.state === 'in_progress' && request.in_progress_at)
+    rows.push({ label: 'In progress since', value: <Timestamp value={request.in_progress_at} /> })
   if (request.resolved_at)
     rows.push({ label: 'Resolved', value: <Timestamp value={request.resolved_at} /> })
   if (request.merged_into) {
@@ -81,11 +90,39 @@ function facts(request: DataRequest, others: DataRequest[]): Fact[] {
   return rows
 }
 
+export function hintPlace(hint: SourceHint): string {
+  const place = [hint.system, hint.location].filter(Boolean).join(' / ')
+  if (place && hint.report) return `${place}, used by ${hint.report}`
+  return place || (hint.report ? `Used by ${hint.report}` : '')
+}
+
 function reportNote(report: DataRequestReport): string {
   const parts = [report.reporter ?? 'Unknown reporter']
   if (report.table_ids.length > 0) parts.push(`Tables: ${report.table_ids.join(', ')}`)
   if (report.connector) parts.push(`Connector: ${report.connector}`)
+  if (report.source_hint) parts.push(`Lives in: ${hintPlace(report.source_hint)}`)
   return parts.join(' · ')
+}
+
+function WhereItLives({ detail }: { detail: DataRequestDetail | 'loading' | 'failed' }) {
+  if (typeof detail === 'string' || !detail.source_hints || detail.source_hints.length === 0)
+    return null
+  return (
+    <SidePanelSection
+      title="Where it lives"
+      description="What the people who asked said about where the data is, in their own words."
+    >
+      {detail.source_hints.map((hint) => (
+        <ListRow
+          key={`${hintPlace(hint)}|${hint.quote}`}
+          interactive={false}
+          clamp={20}
+          title={hintPlace(hint)}
+          sub={`“${hint.quote}”`}
+        />
+      ))}
+    </SidePanelSection>
+  )
 }
 
 function Reports({ detail }: { detail: DataRequestDetail | 'loading' | 'failed' }) {
@@ -124,8 +161,17 @@ export function dataRequestAside(
   request: DataRequest | undefined,
   detail: DataRequestDetail | 'loading' | 'failed',
   others: DataRequest[],
-  handlers: { resolve: (request: DataRequest) => void; close: () => void },
+  handlers: {
+    resolve: (request: DataRequest) => void
+    markInProgress: (request: DataRequest) => void
+    close: () => void
+  },
 ): IndexAside {
+  const canMark =
+    request !== undefined &&
+    typeof detail !== 'string' &&
+    detail.id === request.id &&
+    detail.can_mark_in_progress === true
   return {
     open: request !== undefined,
     label: 'Data request details',
@@ -133,18 +179,31 @@ export function dataRequestAside(
     title: request?.what ?? '',
     focusKey: request?.id,
     bar:
-      request?.state === 'open'
+      request?.state === 'open' || request?.state === 'in_progress'
         ? {
             buttons: (
-              <Button type="button" size="small" onClick={() => handlers.resolve(request)}>
-                Resolve
-              </Button>
+              <>
+                {canMark ? (
+                  <Button
+                    type="button"
+                    size="small"
+                    variant="secondary"
+                    onClick={() => handlers.markInProgress(request)}
+                  >
+                    Mark in progress
+                  </Button>
+                ) : null}
+                <Button type="button" size="small" onClick={() => handlers.resolve(request)}>
+                  Resolve
+                </Button>
+              </>
             ),
           }
         : undefined,
     content: request ? (
       <>
         <FactList layout="properties" facts={facts(request, others)} />
+        <WhereItLives detail={detail} />
         <Reports detail={detail} />
       </>
     ) : null,

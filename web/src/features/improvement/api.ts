@@ -39,6 +39,7 @@ import type {
 export type DataRequest = components['schemas']['DataRequest']
 export type DataRequestDetail = components['schemas']['DataRequestDetail']
 export type DataRequestReport = components['schemas']['DataRequestReport']
+export type SourceHint = components['schemas']['SourceHint']
 export type DataRequestResolution = components['schemas']['DataRequestResolutionBody']
 export type DataRequestPage = components['schemas']['DataRequestList']
 

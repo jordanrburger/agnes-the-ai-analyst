@@ -63,6 +63,10 @@ def show(
         _print(data)
         return
     typer.echo(f"{data['what']}  ({data['state']}, {data['people']} people, {data['reports']} reports)")
+    for hint in data.get("source_hints") or []:
+        place = " / ".join(part for part in (hint["system"], hint["location"]) if part)
+        used_by = f"  used by {hint['report']}" if hint["report"] else ""
+        typer.echo(f'Lives in: {place or "?"}{used_by}  "{hint["quote"]}"')
     for report in data["request_reports"]:
         tables = f"  tables: {', '.join(report['table_ids'])}" if report["table_ids"] else ""
         typer.echo(f"- {report.get('reporter') or report['user_id']} via {report['surface']}: {report['question']}{tables}")
@@ -73,13 +77,13 @@ def show(
 @admin_data_request_app.command("resolve")
 def resolve(
     request_id: str = typer.Argument(..., help="Data Request id"),
-    resolution: str = typer.Option(..., "--as", help="added, duplicate or declined"),
+    resolution: str = typer.Option(..., "--as", help="in_progress, added, duplicate or declined"),
     note: str = typer.Option("", "--note", help="Why; required for declined. Reporters may see it"),
     table: list[str] = typer.Option([], "--table", help="With added: a table that now holds the data (repeatable)"),
     duplicate_of: str = typer.Option("", "--duplicate-of", help="With duplicate: the other open Data Request id"),
     as_json: bool = typer.Option(False, "--json", help="Print the resolved request as JSON"),
 ):
-    """Resolve a Data Request as added, a duplicate of another, or declined."""
+    """Mark a Data Request in progress, or resolve it as added, a duplicate of another, or declined."""
     body: dict[str, Any] = {"resolution": resolution, "note": note, "table_ids": table}
     if duplicate_of:
         body["duplicate_of"] = duplicate_of
