@@ -131,7 +131,7 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "the `people` switch is off, both before body validation; see app/api/people_corrections.py"
     ),
     "POST /api/admin/directory/sources": (
-        "adding an HR or SCIM source writes `directory.sources.<name>` and reads `org_sources`, a PG-only "
+        "adding a SCIM source writes `directory.sources.<name>` and reads `org_sources`, a PG-only "
         "table (0377_directory_attributes, A3 ratchet); the gate answers the typed 501 on DuckDB and 409 "
         "directory_disabled on Postgres while the directory is off, both before body validation"
     ),

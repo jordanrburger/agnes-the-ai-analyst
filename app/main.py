@@ -1105,7 +1105,6 @@ from app.api.settings import router as settings_router
 from app.api.setup_advanced import router as setup_advanced_router
 from app.api.setup_install import router as setup_install_router
 from app.api.share_requests_admin import router as share_requests_admin_router  # C6: agent-share approval queue
-from app.api.directory_webhooks import router as directory_webhooks_router
 from app.api.scim import router as scim_router
 from app.api.scim import scim_error_handler
 from src.directory.scim import ScimError
@@ -4234,7 +4233,6 @@ def create_app() -> FastAPI:
     app.include_router(admin_sharepoint_router)
     app.include_router(admin_sharepoint_access_router)
     app.include_router(sharepoint_webhooks_router)
-    app.include_router(directory_webhooks_router)
     app.include_router(scim_router)
     app.include_router(admin_extraction_router)
     app.include_router(admin_processes_router)
@@ -5055,7 +5053,6 @@ _PUBLIC_API_PATHS = frozenset(
         # a session/PAT (see app/api/sharepoint_webhooks.py). It can never
         # answer 401/403.
         "/api/webhooks/sharepoint/{connection_id}",
-        "/api/directory/sources/{name}/webhook",
         # Inbound agent-trigger receiver — an external system is the caller,
         # admitted by the trigger's own HMAC signature and gated by
         # agents.inbound_triggers.enabled (404 when off), never a session/PAT
