@@ -58,6 +58,11 @@ function DashboardRoute() {
   )
   const { layout, update } = useHomeLayout(bootstrap.user.id ?? '', remote)
   const [arranging, setArranging] = useState(false)
+  const [before, setBefore] = useState<HomeLayout | null>(null)
+  const startArranging = () => {
+    setBefore(layout)
+    setArranging(true)
+  }
   const [briefSlot, setBriefSlot] = useState<HTMLDivElement | null>(null)
   const [draft, setDraft] = useState<{ text: string; caret: number; at: number } | null>(null)
   const change = useCallback(
@@ -107,7 +112,7 @@ function DashboardRoute() {
             <CustomizeLink onClick={() => undefined} />
           </span>
         ) : (
-          <CustomizeLink onClick={() => setArranging(true)} />
+          <CustomizeLink onClick={startArranging} />
         )
       }
       variant={column ? 'column' : undefined}
@@ -158,7 +163,14 @@ function DashboardRoute() {
         {column &&
           briefSlot &&
           createPortal(
-            <HomeBrief client={client} home={home} layout={layout} now={now} />,
+            <HomeBrief
+              client={client}
+              home={home}
+              layout={layout}
+              now={now}
+              isAdmin={!!bootstrap.user.is_admin}
+              brand={brand}
+            />,
             briefSlot,
           )}
         {column ? (
@@ -180,7 +192,7 @@ function DashboardRoute() {
             home={home}
             isAdmin={!!bootstrap.user.is_admin}
             layout={layout}
-            onCustomize={() => setArranging(true)}
+            onCustomize={startArranging}
             askHref={askHref}
             editing={arranging}
             onLayout={change}
@@ -199,7 +211,15 @@ function DashboardRoute() {
             layout={layout}
             onLayout={change}
             onReset={() => change(DEFAULT_LAYOUT)}
-            onDone={() => setArranging(false)}
+            onDone={() => {
+              setBefore(null)
+              setArranging(false)
+            }}
+            onCancel={() => {
+              if (before && JSON.stringify(before) !== JSON.stringify(layout)) update(before)
+              setBefore(null)
+              setArranging(false)
+            }}
             features={client.features}
             numbers={{ client, brand, onTrack }}
             column={column}

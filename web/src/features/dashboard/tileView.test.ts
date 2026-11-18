@@ -8,6 +8,7 @@ import {
   tileBlocked,
   tileLabel,
   givesOneNumber,
+  tileStatus,
   tileView,
   waitingTitle,
   waitsForApproval,
@@ -311,5 +312,25 @@ describe('Target line on a tile', () => {
     expect(tone(100, 'up')).toBe('bad')
     expect(tone(95, 'up')).toBe('good')
     expect(tone(100, 'down')).toBe('good')
+  })
+})
+
+describe('tileStatus', () => {
+  const ready = (planTone: 'good' | 'bad', planRatio: number, plan: string) =>
+    ({ kind: 'ready', value: 'x', planTone, planRatio, plan }) as const
+
+  it('gives one status per number, attention first, then the target band', () => {
+    expect(tileStatus(ready('bad', 0.98, '98% of target'), true)).toEqual({
+      label: 'Needs attention',
+      tone: 'bad',
+    })
+    expect(tileStatus(ready('bad', 0.98, '98% of target'), false)).toEqual({
+      label: 'Close to target',
+      tone: 'warn',
+      detail: '98%',
+    })
+    expect(tileStatus(ready('bad', 0.8, '80% of target'), false)?.label).toBe('Off target')
+    expect(tileStatus(ready('good', 1.02, '102% of target'), false)?.label).toBe('On target')
+    expect(tileStatus({ kind: 'ready', value: 'x' }, false)).toBeUndefined()
   })
 })

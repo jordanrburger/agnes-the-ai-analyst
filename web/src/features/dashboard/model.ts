@@ -358,18 +358,23 @@ function agentQuestion(
   }
 }
 
+export const STARTER_MAX = 60
+
 function reportQuestion(results: AgentResult[]): PersonalSuggestion | null {
   const report = results[0]
   if (!report) return null
   const headline = reportHeadline(report.run.summary)
   const name = report.schedule.name
-  const finding = headline ? unquote(withoutFigure(headline, keyFigure(headline))) : null
+  const finding =
+    headline && !WORK_DONE.test(headline)
+      ? unquote(withoutFigure(headline, keyFigure(headline)))
+      : null
+  const behind = finding ? `What’s behind “${finding}” in the ${name} report?` : null
   return {
     id: `report:${report.run.id}`,
     kind: 'report',
-    label: finding
-      ? `What’s behind “${finding}” in the ${name} report?`
-      : `What did the latest ${name} report find?`,
+    label:
+      behind && behind.length <= STARTER_MAX ? behind : `What did the latest ${name} report find?`,
     reason: `From ${name}`,
     tone: 'good',
   }
@@ -527,6 +532,8 @@ export interface SuggestedNumber {
   at: string
   change?: MetricChange
   stale: boolean
+  agentId: string
+  headline: string
 }
 
 const SCALE: Record<string, number> = { k: 1e3, m: 1e6 }
@@ -638,6 +645,8 @@ export function suggestedNumbers(
         { headline: before, figure: keyFigure(before) },
       ),
       stale: staleSince(schedule, run.finished_at!, now),
+      agentId: schedule.agent_id,
+      headline,
     })
     if (out.length >= room) break
   }
@@ -646,6 +655,7 @@ export function suggestedNumbers(
 
 export interface RecentArtifact {
   id: string
+  owner_name?: string | null
   title?: string | null
   updated_at?: string | null
   created_by_agent_name?: string | null
@@ -673,10 +683,16 @@ const ownCover = (artifact: RecentArtifact) =>
 export function recentArtifacts(
   artifacts: RecentArtifact[],
   now: Date = new Date(),
+  shared = false,
 ): RecentArtifactCard[] {
-  return artifacts
-    .filter((a) => a.title?.trim())
-    .sort((a, b) => (Date.parse(b.updated_at ?? '') || 0) - (Date.parse(a.updated_at ?? '') || 0))
+  const rows = artifacts.filter((a) => a.title?.trim())
+  return (
+    shared
+      ? rows
+      : rows.sort(
+          (a, b) => (Date.parse(b.updated_at ?? '') || 0) - (Date.parse(a.updated_at ?? '') || 0),
+        )
+  )
     .slice(0, PICKUP_SHOWN)
     .map((a) => ({
       key: a.id,
@@ -684,7 +700,12 @@ export function recentArtifacts(
       href: `/artifacts/${encodeURIComponent(a.id)}`,
       seed: a.id,
       cover: ownCover(a),
-      meta: [a.created_by_agent_name?.trim() || 'You', relativeAgo(a.updated_at, now)]
+      meta: [
+        (shared ? a.owner_name?.trim() : undefined) ||
+          a.created_by_agent_name?.trim() ||
+          (shared ? undefined : 'You'),
+        relativeAgo(a.updated_at, now),
+      ]
         .filter(Boolean)
         .join(' · '),
     }))

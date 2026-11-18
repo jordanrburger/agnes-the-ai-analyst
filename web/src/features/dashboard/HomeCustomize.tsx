@@ -105,6 +105,7 @@ export function HomeArrangeBar({
   onLayout,
   onReset,
   onDone,
+  onCancel,
   features = ALL_FEATURES,
   numbers,
   column = false,
@@ -113,6 +114,7 @@ export function HomeArrangeBar({
   onLayout: (layout: HomeLayout, message?: string) => void
   onReset: () => void
   onDone: () => void
+  onCancel?: () => void
   features?: HomeFeatures
   numbers?: AddNumberEntry
   column?: boolean
@@ -130,7 +132,11 @@ export function HomeArrangeBar({
   return (
     <LandingArrangeBar
       title="Arranging Home"
-      hint="Drag sections and numbers by their handles, hide what you don’t need"
+      hint={
+        column
+          ? 'Drag sections and numbers into your order. Numbers that need attention still show first.'
+          : 'Drag sections and numbers by their handles, hide what you don’t need'
+      }
     >
       {!column && (
         <LandingArrangeMenu
@@ -189,6 +195,11 @@ export function HomeArrangeBar({
         <RotateCcw size={14} aria-hidden />
         <span className="landing-arrange-bar__label">Reset</span>
       </Button>
+      {onCancel && (
+        <Button variant="invisible" size="small" onClick={onCancel}>
+          Cancel
+        </Button>
+      )}
       <Button variant="primary" size="small" onClick={onDone}>
         <Check size={14} aria-hidden />
         Done

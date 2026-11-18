@@ -242,5 +242,24 @@ export function homeDashboardApi(api: ApiClient, features: HomeFeatures = ALL_FE
           ).data,
         [],
       ),
+    sharedArtifacts: (): Promise<ArtifactRow[]> =>
+      artifacts(
+        async () =>
+          (
+            await unwrap(
+              api.GET('/api/artifacts', {
+                params: {
+                  query: {
+                    view: 'shared',
+                    include_trashed: false,
+                    sort: 'opens',
+                    limit: RECENT_ARTIFACTS,
+                  },
+                },
+              }),
+            )
+          ).data,
+        [],
+      ),
   }
 }

@@ -60,13 +60,17 @@ export function LandingSection({
   title,
   count,
   aside,
+  quiet,
+  quietPending = false,
   children,
 }: {
   id?: string
   title: string
   count?: number
   aside?: ReactNode
-  children: ReactNode
+  quiet?: ReactNode
+  quietPending?: boolean
+  children?: ReactNode
 }) {
   const id = `landing-${title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`
   return (
@@ -81,6 +85,11 @@ export function LandingSection({
             </>
           )}
         </h2>
+        {(quiet != null || quietPending) && (
+          <p className="landing-section__quiet" aria-busy={quietPending || undefined}>
+            {quietPending ? <Skeleton className="landing-section__quiet-skeleton" /> : quiet}
+          </p>
+        )}
         {aside && <div className="landing-section__aside">{aside}</div>}
       </div>
       {children}

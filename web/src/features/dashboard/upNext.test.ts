@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { DayGroup, DayItem } from './dayModel'
 import { columnOrder, columnReordered } from './homeLayout'
-import { triage, upkeepLinks } from './UpNext'
+import { adminOnly, triage, upkeepLinks } from './UpNext'
 
 const now = new Date('2026-11-16T09:00:00Z')
 const action = { label: 'Open', href: '/inbox' }
@@ -43,6 +43,21 @@ function task(id: string, status = 'in_progress'): DayItem {
     action,
     status,
     stage: status,
+  } as unknown as DayItem
+}
+
+function agent(
+  id: string,
+  label: string,
+  flags: { stuck?: boolean; failed?: boolean } = {},
+): DayItem {
+  return {
+    kind: 'agent',
+    id,
+    at: '2026-11-16T08:00:00Z',
+    title: id,
+    action: { label, href: '/agents' },
+    agent: { id, stuck: !!flags.stuck, failed: !!flags.failed },
   } as unknown as DayItem
 }
 
@@ -92,12 +107,40 @@ describe('Home triage', () => {
   })
 })
 
+describe('What a member can finish', () => {
+  it('moves an agent stuck running out of Needs you for a member, not for an admin', () => {
+    const needs = group('agent', [agent('emea', 'Check', { stuck: true })])
+    const member = triage({ needs, now, isAdmin: false })
+    expect(member.needs).toEqual([])
+    expect(member.info.map((item) => item.id)).toEqual(['emea'])
+    const admin = triage({ needs, now, isAdmin: true })
+    expect(admin.needs.map((item) => item.id)).toEqual(['emea'])
+    expect(admin.info).toEqual([])
+  })
+
+  it('asks an admin only for fixes a member cannot make', () => {
+    expect(adminOnly(agent('a', 'Allow tool'), false)).toBe(true)
+    expect(adminOnly(agent('a', 'Allow tool'), true)).toBe(false)
+    expect(adminOnly(agent('a', 'Reconnect'), false)).toBe(false)
+  })
+
+  it('lists work nobody has touched for a while under For your information', () => {
+    const quiet = {
+      ...(task('old', 'in_progress') as object),
+      updatedAt: '2026-09-01T00:00:00Z',
+    } as unknown as DayItem
+    const tiers = triage({ needs: group('agent', []), tasks: group('task', [quiet]), now })
+    expect(tiers.coming.map((item) => item.id)).not.toContain('old')
+    expect(tiers.info.map((item) => item.id)).toEqual(['old'])
+  })
+})
+
 describe('Column order', () => {
-  it('leads with Done for you, then numbers, what needs you and artifacts until moved, and keeps a moved order', () => {
+  it('leads with numbers, then what needs you, Done for you and artifacts until moved, and keeps a moved order', () => {
     expect(columnOrder({ sections: {}, today: {} })).toEqual([
-      'done',
       'numbers',
       'triage',
+      'done',
       'pickup',
     ])
     const moved = columnReordered({ sections: {}, today: {}, order: ['needs'] }, [

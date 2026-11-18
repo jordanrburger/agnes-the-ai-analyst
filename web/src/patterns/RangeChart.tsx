@@ -48,41 +48,54 @@ export function RangeChart({
   const last = values.length - 1
   const first = series[0]?.period
   const end = series[last]?.period
+  const top = Math.max(...values)
+  const bottom = Math.min(...values)
+  const at = (v: number) => `${(y(v) / H) * 100}%`
+  const bandStart = range ? x(Math.max(0, last - range.periods)) : PAD
   return (
     <figure className="range-chart">
-      <svg
-        viewBox={`0 0 ${W} ${H}`}
-        preserveAspectRatio="none"
-        role="img"
-        aria-label={`${label}: ${series.map((p) => `${p.period} ${format(p.value)}`).join(', ')}`}
-      >
-        {range && (
-          <rect
-            className="range-chart__band"
-            x={PAD}
-            width={W - PAD * 2}
-            y={y(range.high)}
-            height={Math.max(1, y(range.low) - y(range.high))}
-          />
-        )}
-        {typeof target === 'number' && (
-          <line
-            className="range-chart__target"
-            x1={PAD}
-            x2={W - PAD}
-            y1={y(target)}
-            y2={y(target)}
-          />
-        )}
-        <polyline className="range-chart__line" points={line} />
-        <circle
+      <div className="range-chart__plot">
+        <svg
+          viewBox={`0 0 ${W} ${H}`}
+          preserveAspectRatio="none"
+          role="img"
+          aria-label={`${label}: ${series.map((p) => `${p.period} ${format(p.value)}`).join(', ')}`}
+        >
+          {range && (
+            <rect
+              className="range-chart__band"
+              x={bandStart}
+              width={x(last - 1) - bandStart}
+              y={y(range.high)}
+              height={Math.max(1, y(range.low) - y(range.high))}
+            />
+          )}
+          {typeof target === 'number' && (
+            <line
+              className="range-chart__target"
+              x1={PAD}
+              x2={W - PAD}
+              y1={y(target)}
+              y2={y(target)}
+            />
+          )}
+          <polyline className="range-chart__line" points={line} />
+        </svg>
+        <span
           className="range-chart__dot"
-          cx={x(last)}
-          cy={y(values[last]!)}
-          r={3.5}
           data-alert={alert || undefined}
+          style={{ left: `calc(52px + (100% - 52px) * ${x(last) / W})`, top: at(values[last]!) }}
+          aria-hidden="true"
         />
-      </svg>
+        <span className="range-chart__axis" style={{ top: at(top) }} aria-hidden="true">
+          {format(top)}
+        </span>
+        {bottom !== top && (
+          <span className="range-chart__axis" style={{ top: at(bottom) }} aria-hidden="true">
+            {format(bottom)}
+          </span>
+        )}
+      </div>
       <figcaption className="range-chart__legend">
         <span>
           {first} – {end}

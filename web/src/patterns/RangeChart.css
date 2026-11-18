@@ -2,6 +2,26 @@
   margin: 12px 0 0;
 }
 
+.range-chart__plot {
+  position: relative;
+  padding-left: 52px;
+}
+
+.range-chart__axis {
+  position: absolute;
+  left: 0;
+  width: 46px;
+  transform: translateY(-50%);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-11, 11px);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: var(--ds-text-muted);
+}
+
 .range-chart svg {
   display: block;
   width: 100%;
@@ -29,11 +49,16 @@
 }
 
 .range-chart__dot {
-  fill: var(--ds-primary);
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  margin: -4px 0 0 -4px;
+  border-radius: 50%;
+  background: var(--ds-primary);
 }
 
 .range-chart__dot[data-alert] {
-  fill: var(--ds-accent-danger-ink);
+  background: var(--ds-accent-danger-ink);
 }
 
 .range-chart__legend {

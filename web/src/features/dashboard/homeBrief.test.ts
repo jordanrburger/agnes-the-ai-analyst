@@ -38,12 +38,13 @@ describe('Where you stand counts', () => {
       },
     }) as never
 
-  it('counts numbers on and below target, and the ones that need attention', () => {
-    const pins = [pin('a', 98, 100), pin('b', 105, 100), pin('c', 50, 100)]
+  it('counts each number once: attention first, then on, close to or off target', () => {
+    const pins = [pin('a', 98, 100), pin('b', 105, 100), pin('c', 50, 100), pin('d', 80, 100)]
     expect(standCounts(pins, (p: { id: string }) => p.id === 'c')).toEqual({
       attention: 1,
       onTarget: 1,
-      belowTarget: 2,
+      closeToTarget: 1,
+      offTarget: 1,
     })
   })
 

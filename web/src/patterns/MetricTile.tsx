@@ -39,6 +39,7 @@ export type MetricTileState =
       change?: MetricChange
       plan?: string
       planTone?: 'good' | 'bad'
+      planRatio?: number
       spark?: number[]
       note?: ReactNode
     }
@@ -66,9 +67,14 @@ export interface MetricTileProps {
   problem?: MetricProblem
   select?: MetricTileSelect
   after?: ReactNode
-  status?: { label: string; tone: 'good' | 'bad' | 'neutral' }
+  status?: MetricStatus
   onOpen?: () => void
-  alert?: boolean
+}
+
+export interface MetricStatus {
+  label: string
+  tone: 'good' | 'warn' | 'bad' | 'neutral'
+  detail?: string
 }
 
 export interface MetricTileSelect {
@@ -283,6 +289,16 @@ function selectProps(label: string, select?: MetricTileSelect) {
   }
 }
 
+function StatusLine({ status }: { status: MetricStatus }) {
+  return (
+    <p className="metric-tile__state" data-tone={status.tone}>
+      <span className="metric-tile__state-dot" aria-hidden="true" />
+      {status.label}
+      {status.detail && <span className="metric-tile__state-plan"> · {status.detail}</span>}
+    </p>
+  )
+}
+
 function ReadyTile({
   props,
   state,
@@ -300,16 +316,7 @@ function ReadyTile({
       label={label}
       href={onOpen ? undefined : href}
       onOpen={onOpen}
-      alert={props.alert}
-      mark={
-        status ? (
-          <span className="metric-tile__status" data-tone={status.tone}>
-            {status.label}
-          </span>
-        ) : (
-          picked.mark
-        )
-      }
+      mark={picked.mark}
       state="ready"
       stale={stale}
       value={shown}
@@ -328,7 +335,11 @@ function ReadyTile({
         ) : undefined
       }
     >
-      {state.plan && <p className="metric-tile__plan">{state.plan}</p>}
+      {status ? (
+        <StatusLine status={status} />
+      ) : (
+        state.plan && <p className="metric-tile__plan">{state.plan}</p>
+      )}
       {state.note && <p className="metric-tile__why">{state.note}</p>}
       {problem && <Problem problem={problem} />}
       {props.after}
@@ -365,6 +376,7 @@ export function MetricTile(props: MetricTileProps) {
       ) : (
         <Unavailable state={state} />
       )}
+      {props.status && <StatusLine status={props.status} />}
       {props.after}
     </MetricCard>
   )
@@ -453,6 +465,7 @@ export function MetricTileSuggested({
   tagHint,
   change,
   stale,
+  note,
 }: {
   label: string
   value: string
@@ -463,6 +476,7 @@ export function MetricTileSuggested({
   tagHint?: string
   change?: MetricChange
   stale?: boolean
+  note?: string
 }) {
   return (
     <AppLink
@@ -473,15 +487,31 @@ export function MetricTileSuggested({
       data-stale={stale ? '' : undefined}
     >
       <span className="metric-tile__head">
-        <span className="metric-tile__label">{label}</span>
-        <span className="metric-tile__tag" title={tagHint}>
-          {tag}
+        <span className="metric-tile__label" title={label}>
+          {label}
         </span>
+        {!note && (
+          <span className="metric-tile__tag" title={tagHint}>
+            {tag}
+          </span>
+        )}
       </span>
       <span className="metric-tile__top">
         <span className="metric-tile__value">{value}</span>
       </span>
       <span className="metric-tile__chips">{change && <DeltaChip {...change} />}</span>
+      {note && (
+        <span className="metric-tile__why" title={note}>
+          {note}
+        </span>
+      )}
+      {note && (
+        <span className="metric-tile__source-line" title={tagHint}>
+          {tag}
+          {at ? ' · ' : ''}
+          {at && <Timestamp value={at} mode="relative" focusable={false} />}
+        </span>
+      )}
       <span className="metric-tile__trend" />
       <span className="metric-tile__foot">
         {from && (

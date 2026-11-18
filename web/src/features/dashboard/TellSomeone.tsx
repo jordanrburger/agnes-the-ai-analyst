@@ -32,16 +32,22 @@ export function TellSomeone({
   headline,
   about,
   startOpen = false,
+  message,
+  whoHint = 'A person or a Slack channel',
+  onCancel,
 }: {
   name: string
   headline?: string
   about: string
   startOpen?: boolean
+  message?: string
+  whoHint?: string
+  onCancel?: () => void
 }) {
   const id = useId()
   const [open, setOpen] = useState(startOpen)
   const [who, setWho] = useState('')
-  const [draft, setDraft] = useState(() => draftMessage(name, headline))
+  const [draft, setDraft] = useState(() => message ?? draftMessage(name, headline))
   if (!open)
     return (
       <span className="tw:inline-flex tw:gap-2">
@@ -64,7 +70,7 @@ export function TellSomeone({
         <TextInput
           id={`${id}-who`}
           value={who}
-          placeholder="A person or a Slack channel"
+          placeholder={whoHint}
           onChange={(event) => setWho(event.target.value)}
           autoFocus
         />
@@ -90,10 +96,19 @@ export function TellSomeone({
         >
           Continue in chat
         </Button>
-        <Button type="button" variant="invisible" size="small" onClick={() => setOpen(false)}>
+        <Button
+          type="button"
+          variant="invisible"
+          size="small"
+          onClick={() => (onCancel ? onCancel() : setOpen(false))}
+        >
           Cancel
         </Button>
       </span>
     </form>
   )
+}
+
+export function adminMessage(agent: string, problem: string): string {
+  return `Hi, my agent ${agent} is stuck: ${sentence(problem)}. Only an admin can fix this. Could you take a look, or tell me what to use instead?`
 }

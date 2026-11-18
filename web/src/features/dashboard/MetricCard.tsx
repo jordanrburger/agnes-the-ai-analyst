@@ -32,6 +32,11 @@ function stateOf(value: TileData | undefined, failed: boolean, retry: () => void
   return { kind: 'loading' }
 }
 
+const category = (raw: string) =>
+  /^[a-z0-9]+(_[a-z0-9]+)*$/.test(raw)
+    ? (raw.charAt(0).toUpperCase() + raw.slice(1)).replace(/_/g, ' ')
+    : raw
+
 export function MetricCard({
   client,
   candidate,
@@ -62,7 +67,7 @@ export function MetricCard({
       <MetricTile
         label={candidate.label}
         state={state}
-        source={candidate.category ?? METRIC_SOURCE}
+        source={candidate.category ? category(candidate.category) : METRIC_SOURCE}
         updated={data.data?.refreshed_at}
         select={{ pressed, onToggle, busy, disabled: (disabled || broken) && !pressed }}
       />

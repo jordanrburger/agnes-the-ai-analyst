@@ -20,6 +20,7 @@ type Kind =
   | 'builder'
   | 'settings'
   | 'inbox'
+  | 'home'
 
 const KIND_SOURCES: Record<Kind, { module: string; component: string; props?: object }> = {
   page: { module: '/src/patterns/PageSkeleton.tsx', component: 'PageSkeleton' },
@@ -60,6 +61,11 @@ const KIND_SOURCES: Record<Kind, { module: string; component: string; props?: ob
   },
   settings: { module: '/src/patterns/settingsParts.tsx', component: 'SettingsPending' },
   inbox: { module: '/src/features/notifications/skeletons.tsx', component: 'InboxSkeleton' },
+  home: {
+    module: '/src/patterns/PageSkeleton.tsx',
+    component: 'PageSkeleton',
+    props: { kind: 'home' },
+  },
 }
 
 const ARCHETYPE_KINDS: Record<string, Kind> = {
@@ -74,7 +80,7 @@ const ARCHETYPE_KINDS: Record<string, Kind> = {
   SettingsArea: 'settings',
 }
 
-const BESPOKE_KINDS: Record<string, Kind> = { 'routes/inbox': 'inbox' }
+const BESPOKE_KINDS: Record<string, Kind> = { 'routes/inbox': 'inbox', 'routes/dashboard': 'home' }
 
 function routeFiles(routeTree: string): Map<string, string> {
   const files = new Map<string, string>()

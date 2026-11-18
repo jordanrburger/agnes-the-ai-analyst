@@ -8,6 +8,7 @@ import type { AgentIndexRow } from '../agents-list/model'
 import type { AgentResult, Loaded } from './api'
 import { reportHeadline } from './model'
 import { LoadingRows } from './YourDay'
+import { lastShape, useRememberShape } from './lastShape'
 
 export const DONE_SHOWN = 4
 export const DONE_ID = 'home-done-for-you'
@@ -33,6 +34,8 @@ export function DoneForYou({
   onRetry?: () => void
 }) {
   const rows = doneRows(results ?? [])
+  useRememberShape('done', results ? rows.length : undefined)
+  const remembered = lastShape('done')
   return (
     <LandingSection
       id={DONE_ID}
@@ -42,14 +45,16 @@ export function DoneForYou({
           All agents
         </AppLink>
       }
+      quietPending={results === undefined && remembered === 0}
+      quiet={results && rows.length === 0 ? 'Nothing finished this week' : undefined}
     >
       {results === undefined ? (
-        <LoadingRows count={2} />
+        remembered === 0 ? null : (
+          <LoadingRows count={Math.min(remembered ?? 2, 2)} />
+        )
       ) : results === null ? (
         <SectionFailed title="Your agents’ recent work couldn’t be loaded" onRetry={onRetry} />
-      ) : rows.length === 0 ? (
-        <p className="landing-quiet tw:m-0">Your agents haven’t finished anything this week.</p>
-      ) : (
+      ) : rows.length === 0 ? null : (
         <ul className="landing-agent-cards" aria-label="Done for you">
           {rows.map(({ run, schedule }) => {
             const agent = agents?.find((row) => row.id === schedule.agent_id)
@@ -67,7 +72,9 @@ export function DoneForYou({
                     look={agent?.avatar}
                   />
                   <span className="landing-agent-card__text">
-                    <span className="landing-agent-card__name">{keepAcronyms(schedule.name)}</span>
+                    <span className="landing-agent-card__name">
+                      {keepAcronyms(agent?.name ?? schedule.name)}
+                    </span>
                     <span className="landing-agent-card__did">
                       <Timestamp value={run.finished_at!} mode="relative" focusable={false} />
                       {' · '}
@@ -75,7 +82,8 @@ export function DoneForYou({
                     </span>
                     <span className="landing-agent-card__meta">
                       {[
-                        waits > 0 && `Waits for you: ${formatNumber(waits)}`,
+                        agent?.name && agent.name !== schedule.name && keepAcronyms(schedule.name),
+                        waits > 0 && `${formatNumber(waits)} waiting for you in Needs you`,
                         schedule.schedule_label,
                       ]
                         .filter(Boolean)

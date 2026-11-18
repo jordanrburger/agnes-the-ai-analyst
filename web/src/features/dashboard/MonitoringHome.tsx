@@ -20,7 +20,7 @@ import {
 } from '../../patterns'
 import { DeltaChip } from '../../patterns/DeltaChip'
 import { LandingList } from '../../patterns/LandingPage'
-import { MetricTile } from '../../patterns/MetricTile'
+import { MetricTile, type MetricStatus } from '../../patterns/MetricTile'
 import { ProseBlock } from '../../patterns/ProseView'
 import { SectionFailed } from '../../patterns/SectionEmpty'
 import { RangeChart } from '../../patterns/RangeChart'
@@ -143,7 +143,7 @@ interface MonitoringSurface {
   dismissFinding: (findingId: string) => void
   findingSettled: (findingId: string) => boolean
   busy: boolean
-  opener: (pin: HomePin) => (() => void) | undefined
+  opener: (pin: HomePin, status?: MetricStatus) => (() => void) | undefined
   summary?: string
   extras: (pins: HomePin[]) => Array<{ key: string; label: string; node: ReactNode }>
   controls: ReactNode
@@ -160,6 +160,11 @@ export interface DescribedFinding {
   severity: string
   settled: boolean
 }
+
+const readable = (name: string) =>
+  /^[a-z0-9]+(_[a-z0-9]+)+$/.test(name)
+    ? (name.charAt(0).toUpperCase() + name.slice(1)).replace(/_/g, ' ')
+    : name
 
 const MonitoringContext = createContext<MonitoringSurface | null>(null)
 export const useMonitoringHome = () => useContext(MonitoringContext)
@@ -185,6 +190,7 @@ export function MonitoringHome({
   const [adding, setAdding] = useState(false)
   const [removing, setRemoving] = useState<PinRemoval | null>(null)
   const [shownName, setShownName] = useState<string>()
+  const [shownStatus, setShownStatus] = useState<MetricStatus>()
   const [draftFirst, setDraftFirst] = useState(false)
   const [selected, setSelected] = useState<{
     setId: string
@@ -435,8 +441,9 @@ export function MonitoringHome({
           monitoringSourceKey(entry.indicator.source) === monitoringSourceKey(source),
       )
   }
-  const openEntry = (entry: Entry, displayName?: string) => {
+  const openEntry = (entry: Entry, displayName?: string, status?: MetricStatus) => {
     setDraftFirst(false)
+    setShownStatus(status)
     const open = (brief.data?.findings ?? []).filter(
       (row) => row.indicator_id === entry.indicator.id && row.status === 'open',
     )
@@ -485,13 +492,6 @@ export function MonitoringHome({
     const text = `${alias}${named || entry.set.scope === 'shared' ? `${entry.set.name}: ` : ''}${[lead, ...notes].join(' · ')}`
     return (
       <p className="metric-tile__why" key={entry.indicator.id}>
-        {attention && (
-          <StatusMark
-            tone="needs-you"
-            label="Needs attention"
-            className="tw:mr-1.5 tw:align-middle"
-          />
-        )}
         <ButtonInline
           variant="link-reverse"
           color="muted"
@@ -516,15 +516,15 @@ export function MonitoringHome({
       forPin(pin).some((entry) => {
         if (entry.set.enabled === false || entry.set.evaluation?.outdated) return false
         if (assessmentFor(entry)?.status !== 'attention') return false
-        const finding = brief.data?.findings.find(
+        const open = (brief.data?.findings ?? []).filter(
           (row) => row.indicator_id === entry.indicator.id && row.status === 'open',
         )
-        return !finding || (!finding.acknowledged && !finding.snoozed)
+        return open.length === 0 || open.some((row) => !row.acknowledged && !row.snoozed)
       }),
-    opener: (pin) => {
+    opener: (pin, status) => {
       const entry = forPin(pin)[0]
       return entry
-        ? () => openEntry(entry, tileLabel(pin.query_name, pin.query_description))
+        ? () => openEntry(entry, tileLabel(pin.query_name, pin.query_description), status)
         : undefined
     },
     summary: (brief.data?.data ?? [])
@@ -698,7 +698,7 @@ export function MonitoringHome({
     followSets: () => setAdding(true),
     controls: (
       <ButtonInline color="link" onClick={() => setAdding(true)}>
-        Follow indicator sets
+        Follow number sets
       </ButtonInline>
     ),
     status: (
@@ -747,6 +747,7 @@ export function MonitoringHome({
     setDraftFirst(false)
     setSelected(null)
     setShownName(undefined)
+    setShownStatus(undefined)
     onQuery({ finding: undefined, set: undefined })
   }
   const panelName =
@@ -801,9 +802,25 @@ export function MonitoringHome({
         : assessment
           ? { tone: 'unavailable', label: 'Couldn’t judge' }
           : { tone: 'scheduled', label: 'Not checked yet' }
+  const numberStatus: MetricStatus | undefined =
+    panelTone.tone === 'needs-you'
+      ? { label: 'Needs attention', tone: 'bad' }
+      : panelTone.tone === 'ready' && !resolvedFinding && !wholeSet
+        ? shownStatus
+        : undefined
   const panelSubtitle = opened ? (
     <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-x-2 tw:gap-y-1">
-      <StatusMark tone={panelTone.tone} label={panelTone.label} />
+      {numberStatus ? (
+        <span className="metric-tile__state" data-tone={numberStatus.tone} style={{ margin: 0 }}>
+          <span className="metric-tile__state-dot" aria-hidden="true" />
+          {numberStatus.label}
+        </span>
+      ) : (
+        <StatusMark
+          tone={panelTone.tone}
+          label={panelTone.label === 'Normal' ? 'Within its usual range' : panelTone.label}
+        />
+      )}
       <span>
         {opened.set.scope === 'shared'
           ? `Shared check · ${opened.set.name}`
@@ -883,7 +900,7 @@ export function MonitoringHome({
       {enabled && (
         <ResourcePicker
           open={adding}
-          title="Follow indicator sets"
+          title="Follow number sets"
           kinds={kinds}
           submitLabel={(count) => `Follow ${count}`}
           onSubmit={async (chosen) => {
@@ -918,6 +935,72 @@ export function MonitoringHome({
           )}
           {opened && (
             <div className="tw:flex tw:flex-col tw:gap-8 tw:pt-4">
+              {observation && checkedAt && (
+                <SidePanelSection
+                  title="The number"
+                  description={
+                    observation.refreshed_at ? (
+                      <>
+                        Value as of <Timestamp value={observation.refreshed_at} mode="relative" />
+                        {observation.period ? ` · ${observation.period}` : ''}
+                      </>
+                    ) : (
+                      observation.period
+                    )
+                  }
+                  end={
+                    sourceHref(observation.source) ? (
+                      <AppLink href={sourceHref(observation.source)!}>
+                        {observation.source.kind === 'metric' ? 'Open metric' : 'Open artifact'}
+                      </AppLink>
+                    ) : undefined
+                  }
+                >
+                  <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
+                    <span className="tw:text-xl tw:font-semibold">
+                      {typeof observation.value === 'number'
+                        ? formatValue(observation.value, observation.unit ?? null)
+                        : 'Couldn’t read the value'}
+                    </span>
+                    {typeof observation.value === 'number' &&
+                      planOf(
+                        observation.value,
+                        observation.target ?? null,
+                        observation.unit ?? null,
+                      ) && (
+                        <span className="tw:text-sm tw:font-medium">
+                          {planOf(
+                            observation.value,
+                            observation.target ?? null,
+                            observation.unit ?? null,
+                          )}
+                        </span>
+                      )}
+                    {snapshotChanges.previous && (
+                      <DeltaChip {...snapshotChanges.previous} short={undefined} />
+                    )}
+                  </span>
+                  {observation.series && observation.series.length > 1 && (
+                    <RangeChart
+                      alert={assessment?.status === 'attention'}
+                      series={observation.series}
+                      target={observation.target}
+                      format={(value) => formatValue(value, observation.unit ?? null)}
+                      label={panelName}
+                    />
+                  )}
+                  <StatusMark
+                    tone={verification(observation) === 'Verified' ? 'ready' : 'unavailable'}
+                    label={
+                      verification(observation) === 'Verified'
+                        ? 'Approved definition'
+                        : verification(observation) === 'Verification lapsed'
+                          ? 'Approval lapsed'
+                          : 'Definition not approved yet'
+                    }
+                  />
+                </SidePanelSection>
+              )}
               <SidePanelSection
                 title="What Agnes found"
                 description={
@@ -1033,90 +1116,33 @@ export function MonitoringHome({
                   />
                 </SidePanelSection>
               )}
-              {evidence.length > 0 && (
+              {evidence.some(
+                (item) =>
+                  readable(
+                    item.title ??
+                      item.source?.metric_id ??
+                      item.source?.key ??
+                      item.source?.query_name ??
+                      item.id,
+                  ).toLowerCase() !== panelName.toLowerCase(),
+              ) && (
                 <SidePanelSection title="Sources">
                   <LandingList label="Sources">
                     {evidence.map((item) => (
                       <ListRow
                         key={item.id}
-                        title={
+                        title={readable(
                           item.title ??
-                          item.source?.metric_id ??
-                          item.source?.key ??
-                          item.source?.query_name ??
-                          item.id
-                        }
+                            item.source?.metric_id ??
+                            item.source?.key ??
+                            item.source?.query_name ??
+                            item.id,
+                        )}
                         href={item.source ? sourceHref(item.source) : undefined}
                         interactive={!!item.source && !!sourceHref(item.source)}
                       />
                     ))}
                   </LandingList>
-                </SidePanelSection>
-              )}
-              {observation && checkedAt && (
-                <SidePanelSection
-                  title="The number at that check"
-                  description={
-                    observation.refreshed_at ? (
-                      <>
-                        Value as of <Timestamp value={observation.refreshed_at} mode="relative" />
-                        {observation.period ? ` · ${observation.period}` : ''}
-                      </>
-                    ) : (
-                      observation.period
-                    )
-                  }
-                  end={
-                    sourceHref(observation.source) ? (
-                      <AppLink href={sourceHref(observation.source)!}>
-                        {observation.source.kind === 'metric' ? 'Open metric' : 'Open artifact'}
-                      </AppLink>
-                    ) : undefined
-                  }
-                >
-                  <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
-                    <span className="tw:text-xl tw:font-semibold">
-                      {typeof observation.value === 'number'
-                        ? formatValue(observation.value, observation.unit ?? null)
-                        : 'Couldn’t read the value'}
-                    </span>
-                    {typeof observation.value === 'number' &&
-                      planOf(
-                        observation.value,
-                        observation.target ?? null,
-                        observation.unit ?? null,
-                      ) && (
-                        <span className="tw:text-sm tw:font-medium">
-                          {planOf(
-                            observation.value,
-                            observation.target ?? null,
-                            observation.unit ?? null,
-                          )}
-                        </span>
-                      )}
-                    {snapshotChanges.previous && (
-                      <DeltaChip {...snapshotChanges.previous} short={undefined} />
-                    )}
-                  </span>
-                  {observation.series && observation.series.length > 1 && (
-                    <RangeChart
-                      alert={assessment?.status === 'attention'}
-                      series={observation.series}
-                      target={observation.target}
-                      format={(value) => formatValue(value, observation.unit ?? null)}
-                      label={panelName}
-                    />
-                  )}
-                  <StatusMark
-                    tone={verification(observation) === 'Verified' ? 'ready' : 'unavailable'}
-                    label={
-                      verification(observation) === 'Verified'
-                        ? 'Approved definition'
-                        : verification(observation) === 'Verification lapsed'
-                          ? 'Approval lapsed'
-                          : 'Definition not approved yet'
-                    }
-                  />
                 </SidePanelSection>
               )}
             </div>

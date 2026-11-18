@@ -1,6 +1,6 @@
 import { Button, ButtonInline } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
-import { Fragment, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import { AppLink, ListRow, Timestamp } from '../../patterns'
 import { formatNumber } from '../../patterns/numberFormat'
@@ -9,6 +9,7 @@ import { LandingList, LandingSection } from '../../patterns/LandingPage'
 import { InlineAnswer, ResolveRow } from '../../patterns/Resolve'
 import { SectionFailed } from '../../patterns/SectionEmpty'
 import { SidePanel, SidePanelSection } from '../../patterns/SidePanel'
+import { decisionsApi } from '../decisions/api'
 import { decideRequestPath, decisionRequestsApi } from '../decisions/requests'
 import { InboxMark } from '../notifications/InboxMark'
 import { kindLabel } from '../notifications/kinds'
@@ -18,7 +19,10 @@ import { inlineKind, useInboxResolve, type InboxResolve } from '../notifications
 import { upcomingItems, type DayGroup, type DayItem } from './dayModel'
 import { taskFact } from './rowFacts'
 import { LoadingRows, NeedItemRow } from './YourDay'
+import { AgentAvatar } from '../../patterns/AgentAvatar'
+import { TellSomeone, adminMessage } from './TellSomeone'
 import { useMonitoringHome, type DescribedFinding } from './MonitoringHome'
+import { lastShape, useRememberShape, useSettledHeight } from './lastShape'
 
 export const NEEDS_SHOWN = 5
 export const COMING_SHOWN = 3
@@ -27,6 +31,7 @@ export const UP_NEXT_ID = 'home-up-next'
 export type Tier = 'needs' | 'coming' | 'info'
 
 type InboxDay = Extract<DayItem, { kind: 'inbox' }>
+type AgentDay = Extract<DayItem, { kind: 'agent' }>
 
 const TITLE_PREFIX = /^(a decision is needed|confirm a decision recorded in your name)\s*:\s*/i
 
@@ -49,6 +54,10 @@ function needRank(item: DayItem, now: Date): number {
   return 6
 }
 
+function quietTask(item: DayItem, now: Date) {
+  return item.kind === 'task' && taskFact(item, now)?.kind === 'quiet'
+}
+
 function pressing(item: DayItem, now: Date) {
   if (item.kind !== 'task') return false
   const kind = taskFact(item, now)?.kind
@@ -57,20 +66,30 @@ function pressing(item: DayItem, now: Date) {
 
 const ready = (group: DayGroup | undefined) => (group?.state === 'ready' ? group.items : [])
 
+export const ADMIN_FIXES: ReadonlySet<string> = new Set(['Allow tool', 'Raise budget'])
+
+export const adminOnly = (item: DayItem, isAdmin: boolean) =>
+  !isAdmin && item.kind === 'agent' && ADMIN_FIXES.has(item.action.label)
+
+const stuckForMember = (item: DayItem, isAdmin: boolean) =>
+  !isAdmin && item.kind === 'agent' && item.agent.stuck && !item.agent.failed
+
 export function triage({
   needs,
   meetings,
   tasks,
   now,
+  isAdmin = true,
 }: {
   needs: DayGroup
   meetings?: DayGroup
   tasks?: DayGroup
   now: Date
+  isAdmin?: boolean
 }): Record<Tier, DayItem[]> {
   const taskItems = ready(tasks)
   const asked = [
-    ...ready(needs).filter((item) => !isWorkspaceItem(item)),
+    ...ready(needs).filter((item) => !isWorkspaceItem(item) && !stuckForMember(item, isAdmin)),
     ...taskItems.filter((item) => pressing(item, now)),
   ]
     .map((item, index) => ({ item, index }))
@@ -80,9 +99,18 @@ export function triage({
     needs: asked,
     coming: [
       ...upcomingItems(ready(meetings), now),
-      ...taskItems.filter((item) => !pressing(item, now)),
+      ...taskItems.filter(
+        (item) =>
+          !pressing(item, now) &&
+          !quietTask(item, now) &&
+          !(item.kind === 'task' && item.stage === 'backlog' && !item.due),
+      ),
     ],
-    info: ready(needs).filter(isWorkspaceItem),
+    info: [
+      ...ready(needs).filter(isWorkspaceItem),
+      ...ready(needs).filter((item) => stuckForMember(item, isAdmin)),
+      ...taskItems.filter((item) => quietTask(item, now)),
+    ],
   }
 }
 
@@ -247,6 +275,40 @@ function FindingRow({
   )
 }
 
+function AgentMark({ agent }: { agent: AgentDay['agent'] }) {
+  return (
+    <AgentAvatar
+      seed={agent.id}
+      size={28}
+      kind={agent.is_default ? 'default' : 'named'}
+      look={agent.avatar}
+    />
+  )
+}
+
+function AskAdminRow({ item, onAsk }: { item: AgentDay; onAsk: (item: AgentDay) => void }) {
+  return (
+    <ListRow
+      href={`/agents?open=${encodeURIComponent(item.agent.id)}`}
+      mark={<AgentMark agent={item.agent} />}
+      title={item.title}
+      sub={item.context}
+      clamp={1}
+      action={
+        <Button
+          type="button"
+          variant="secondary"
+          size="small"
+          aria-label={`Ask an admin about ${item.title}`}
+          onClick={() => onAsk(item)}
+        >
+          Ask an admin
+        </Button>
+      }
+    />
+  )
+}
+
 function Rows({
   items,
   now,
@@ -255,6 +317,8 @@ function Rows({
   onOpen,
   onFinding,
   answerHere,
+  isAdmin,
+  onAskAdmin,
 }: {
   items: DayItem[]
   now: Date
@@ -263,6 +327,8 @@ function Rows({
   onOpen: (day: InboxDay) => void
   onFinding: (findingId: string, draft?: boolean) => void
   answerHere: boolean
+  isAdmin: boolean
+  onAskAdmin: (item: AgentDay) => void
 }) {
   const describe = useMonitoringHome()?.describeFinding
   return (
@@ -283,6 +349,8 @@ function Rows({
               onFinding={onFinding}
             />
           )
+        if (item.kind === 'agent' && adminOnly(item, isAdmin))
+          return <AskAdminRow key={item.id} item={item} onAsk={onAskAdmin} />
         return item.kind === 'inbox' ? (
           <InboxRow
             key={item.id}
@@ -331,6 +399,50 @@ function DecisionDetails({ api, requestId }: { api: ApiClient; requestId: string
 
 const DECISION_REQUEST = 'decision_request_routed'
 
+function ConfirmDetails({
+  api,
+  decisionId,
+  fallback,
+}: {
+  api: ApiClient
+  decisionId: string
+  fallback: ReactNode
+}) {
+  const decision = useQuery({
+    queryKey: ['decisions', 'detail', decisionId],
+    queryFn: () => decisionsApi(api).detail(decisionId),
+  })
+  if (decision.isPending) return <LoadingRows count={3} />
+  if (decision.isError || !decision.data) return fallback
+  const row = decision.data
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-8 tw:pt-4">
+      <SidePanelSection title="The decision">
+        <p className="up-next__panel-text">{row.statement}</p>
+        {row.rationale && <p className="up-next__panel-meta">Why: {row.rationale}</p>}
+      </SidePanelSection>
+      <SidePanelSection title="Where it came from">
+        <p className="up-next__panel-meta">
+          {[
+            'Recorded as your decision',
+            row.domain_name,
+            row.supersedes && `Replaces “${row.supersedes.title}”`,
+          ]
+            .filter(Boolean)
+            .join(' · ')}
+        </p>
+      </SidePanelSection>
+      <SidePanelSection title="If you confirm">
+        <p className="up-next__panel-text">
+          Agnes and your agents treat this as settled
+          {row.domain_name ? ` and use it in answers about ${row.domain_name}` : ''}. You can retire
+          or replace it later from Decisions.
+        </p>
+      </SidePanelSection>
+    </div>
+  )
+}
+
 function NeedPanel({
   api,
   day,
@@ -346,7 +458,29 @@ function NeedPanel({
   const inline = item ? inlineKind(item) : null
   const parts = bodyParts(item?.body)
   const requestId = item?.kind === DECISION_REQUEST ? item.target_id : null
+  const decisionId = item && inline === 'confirm' ? item.target_id : null
   const primary = requestId ? decideRequestPath(requestId) : item?.url || day?.action.href
+  const details =
+    day && item ? (
+      <div className="tw:flex tw:flex-col tw:gap-8 tw:pt-4">
+        <SidePanelSection title="What it is">
+          <p className="up-next__panel-text">{parts.event || day.context || kindLabel(item)}</p>
+          {parts.details.length > 0 && (
+            <p className="up-next__panel-meta">{parts.details.join(' · ')}</p>
+          )}
+        </SidePanelSection>
+        {resolve.answering === item.id && (
+          <SidePanelSection title="Your answer">
+            <InlineAnswer
+              label={`Answer: ${day.title}`}
+              busy={resolve.busy.has(item.id)}
+              onSend={(text) => resolve.answer(item, text)}
+              onCancel={() => resolve.setAnswering(null)}
+            />
+          </SidePanelSection>
+        )}
+      </div>
+    ) : null
   return (
     <SidePanel
       open={!!day}
@@ -388,26 +522,10 @@ function NeedPanel({
       }
     >
       {day && item && requestId && <DecisionDetails api={api} requestId={requestId} />}
-      {day && item && !requestId && (
-        <div className="tw:flex tw:flex-col tw:gap-8 tw:pt-4">
-          <SidePanelSection title="What it is">
-            <p className="up-next__panel-text">{parts.event || day.context || kindLabel(item)}</p>
-            {parts.details.length > 0 && (
-              <p className="up-next__panel-meta">{parts.details.join(' · ')}</p>
-            )}
-          </SidePanelSection>
-          {resolve.answering === item.id && (
-            <SidePanelSection title="Your answer">
-              <InlineAnswer
-                label={`Answer: ${day.title}`}
-                busy={resolve.busy.has(item.id)}
-                onSend={(text) => resolve.answer(item, text)}
-                onCancel={() => resolve.setAnswering(null)}
-              />
-            </SidePanelSection>
-          )}
-        </div>
+      {day && item && decisionId && (
+        <ConfirmDetails api={api} decisionId={decisionId} fallback={details} />
       )}
+      {day && item && !requestId && !decisionId && details}
     </SidePanel>
   )
 }
@@ -417,14 +535,27 @@ function Drawer({
   onClose,
   title,
   count,
+  from = 0,
   children,
 }: {
   open: boolean
   onClose: () => void
   title: string
   count: number
+  from?: number
   children: ReactNode
 }) {
+  const body = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open || from <= 0) return
+    const frame = requestAnimationFrame(() => {
+      const rows = body.current?.querySelectorAll<HTMLElement>('[role="list"] > *')
+      const row = rows?.[from]
+      row?.scrollIntoView({ block: 'start' })
+      row?.querySelector<HTMLElement>('.list-row__main, a, button')?.focus({ preventScroll: true })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [open, from])
   return (
     <SidePanel
       open={open}
@@ -432,7 +563,7 @@ function Drawer({
       title={title}
       subtitle={pluralize(count, 'item')}
     >
-      {children}
+      <div ref={body}>{children}</div>
     </SidePanel>
   )
 }
@@ -446,6 +577,7 @@ function focusNext(id: string) {
 
 export function UpNext({
   api,
+  isAdmin = true,
   needs,
   meetings,
   tasks,
@@ -455,6 +587,7 @@ export function UpNext({
   onRetryTasks,
 }: {
   api: ApiClient
+  isAdmin?: boolean
   needs: DayGroup & { agentsFailed?: boolean }
   meetings?: DayGroup
   tasks?: DayGroup
@@ -464,10 +597,12 @@ export function UpNext({
   onRetryTasks?: () => void
 }) {
   const [drawer, setDrawer] = useState<Tier | null>(null)
+  const [from, setFrom] = useState(0)
+  const [asking, setAsking] = useState<AgentDay | null>(null)
   const [picked, setPicked] = useState<InboxDay | null>(null)
   const resolve = useInboxResolve({ api, onFocusNext: focusNext })
   const monitoring = useMonitoringHome()
-  const tiers = triage({ needs, meetings, tasks, now })
+  const tiers = triage({ needs, meetings, tasks, now, isAdmin })
   const named = (item: DayItem): DayItem => {
     if (item.kind !== 'inbox') return item
     const found =
@@ -491,7 +626,7 @@ export function UpNext({
   const opened = picked && !resolve.leaving.has(picked.item.id) ? picked : null
   const asked = live(tiers.needs)
   const coming = live(tiers.coming)
-  const upkeep = upkeepLinks(tiers.info)
+  const upkeep = upkeepLinks(tiers.info.filter(isWorkspaceItem))
   const open = (day: InboxDay) => {
     setDrawer(null)
     const findingId = day.item.kind === 'monitoring_finding' ? day.item.target_id : null
@@ -512,22 +647,51 @@ export function UpNext({
         monitoring?.openFinding(findingId, draft)
       }}
       answerHere={answerHere}
+      isAdmin={isAdmin}
+      onAskAdmin={(item) => {
+        setDrawer(null)
+        setAsking(item)
+      }}
     />
   )
   const onPage = !opened && !drawer
   const extra = asked.slice(NEEDS_SHOWN)
+  const showDrawer = (tier: Tier, start = 0) => {
+    setFrom(start)
+    setDrawer(tier)
+  }
   const seeAll = (tier: Tier) => (
-    <ButtonInline color="link" onClick={() => setDrawer(tier)}>
+    <ButtonInline color="link" onClick={() => showDrawer(tier)}>
       See all
     </ButtonInline>
   )
+  const quietTasks = tiers.info.filter((item) => item.kind === 'task')
+  const stuck = tiers.info.filter((item): item is AgentDay => item.kind === 'agent')
+  const infoCount = upkeep.length + quietTasks.length + stuck.length
+  useRememberShape('needs', pending ? undefined : Math.min(asked.length, NEEDS_SHOWN))
+  useRememberShape('coming', pending ? undefined : Math.min(coming.length, COMING_SHOWN))
+  useRememberShape('info', pending ? undefined : infoCount)
+  const loading = (section: string, fallback: number) => {
+    const rows = lastShape(section) ?? fallback
+    return rows > 0 ? <LoadingRows count={rows} /> : undefined
+  }
+  const quietLoading = (section: string) => pending && lastShape(section) === 0
+  const needsFailed = needs.state === 'error' || !!needs.agentsFailed
+  const stable = useSettledHeight<HTMLDivElement>('triage', !pending)
+  const comingFailed = meetings?.state === 'error' || tasks?.state === 'error'
   return (
-    <div className="up-next-tiers">
+    <div className="up-next-tiers" ref={stable.ref} style={stable.style}>
       <LandingSection
         id={UP_NEXT_ID}
         title="Needs you"
         count={pending ? undefined : asked.length}
         aside={asked.length > NEEDS_SHOWN ? seeAll('needs') : undefined}
+        quietPending={quietLoading('needs')}
+        quiet={
+          !pending && asked.length === 0 && !needsFailed
+            ? 'You’re clear. Nothing needs you right now.'
+            : undefined
+        }
       >
         {needs.state === 'error' && (
           <SectionFailed title="What needs you couldn’t be loaded" onRetry={onRetryNeeds} />
@@ -535,28 +699,31 @@ export function UpNext({
         {needs.agentsFailed && (
           <SectionFailed title="Your agents couldn’t be loaded" onRetry={onRetryNeeds} />
         )}
-        {pending ? (
-          <LoadingRows count={4} />
-        ) : asked.length > 0 ? (
-          <>
-            {rows(asked.slice(0, NEEDS_SHOWN), 'Needs you', onPage)}
-            {extra.length > 0 && (
-              <p className="landing-quiet tw:m-0">
-                <ButtonInline color="link" onClick={() => setDrawer('needs')}>
-                  {formatNumber(extra.length)} more
-                </ButtonInline>
-                : {extra.map((item) => item.title).join(', ')}
-              </p>
+        {pending
+          ? loading('needs', 4)
+          : asked.length > 0 && (
+              <>
+                {rows(asked.slice(0, NEEDS_SHOWN), 'Needs you', onPage)}
+                {extra.length > 0 && (
+                  <ButtonInline
+                    color="link"
+                    className="up-next__more"
+                    onClick={() => showDrawer('needs', NEEDS_SHOWN)}
+                  >
+                    Show {formatNumber(extra.length)} more
+                  </ButtonInline>
+                )}
+              </>
             )}
-          </>
-        ) : needs.state === 'error' ? null : (
-          <p className="landing-quiet tw:m-0">You’re clear. Nothing needs you right now.</p>
-        )}
       </LandingSection>
       <LandingSection
         title="Coming up"
         count={pending ? undefined : coming.length}
         aside={coming.length > COMING_SHOWN ? seeAll('coming') : undefined}
+        quietPending={quietLoading('coming')}
+        quiet={
+          !pending && coming.length === 0 && !comingFailed ? 'Nothing scheduled today' : undefined
+        }
       >
         {meetings?.state === 'error' && (
           <SectionFailed title="Your meetings couldn’t be loaded" onRetry={onRetryMeetings} />
@@ -564,35 +731,52 @@ export function UpNext({
         {tasks?.state === 'error' && (
           <SectionFailed title="Your tasks couldn’t be loaded" onRetry={onRetryTasks} />
         )}
-        {pending ? (
-          <LoadingRows count={2} />
-        ) : coming.length > 0 ? (
-          rows(coming.slice(0, COMING_SHOWN), 'Coming up', onPage)
-        ) : meetings?.state === 'error' || tasks?.state === 'error' ? null : (
-          <p className="landing-quiet tw:m-0">Nothing else coming up today.</p>
-        )}
+        {pending
+          ? loading('coming', 2)
+          : coming.length > 0 && rows(coming.slice(0, COMING_SHOWN), 'Coming up', onPage)}
       </LandingSection>
-      <LandingSection title="For your information" count={pending ? undefined : upkeep.length}>
-        {pending ? (
-          <LoadingRows count={1} />
-        ) : upkeep.length > 0 ? (
-          <p className="landing-quiet tw:m-0">
-            {upkeep.map((link, index) => (
-              <Fragment key={link.key}>
-                {index > 0 && ' · '}
-                <AppLink href={link.href}>{link.label}</AppLink>
-              </Fragment>
-            ))}
-          </p>
-        ) : (
-          <p className="landing-quiet tw:m-0">Nothing new in your workspace.</p>
-        )}
+      <LandingSection
+        title="For your information"
+        count={pending ? undefined : infoCount}
+        quietPending={quietLoading('info')}
+        quiet={!pending && infoCount === 0 ? 'Nothing new in your workspace' : undefined}
+      >
+        {pending
+          ? loading('info', 1)
+          : infoCount > 0 && (
+              <LandingList label="For your information">
+                {[
+                  ...upkeep.map((link) => (
+                    <ListRow
+                      key={link.key}
+                      href={link.href}
+                      mark={<InboxMark kind="admin_queue" size={28} />}
+                      title={link.label}
+                    />
+                  )),
+                  ...stuck.map((item) => (
+                    <ListRow
+                      key={item.id}
+                      href={`/agents?open=${encodeURIComponent(item.agent.id)}`}
+                      mark={<AgentMark agent={item.agent} />}
+                      title={item.title}
+                      sub={`${item.context} · only an admin can stop it`}
+                      clamp={1}
+                    />
+                  )),
+                  ...quietTasks.map((item) => (
+                    <NeedItemRow key={item.id} item={item} now={now} opensRow dense />
+                  )),
+                ]}
+              </LandingList>
+            )}
       </LandingSection>
       <Drawer
         open={drawer === 'needs'}
         onClose={() => setDrawer(null)}
         title="Needs you"
         count={asked.length}
+        from={from}
       >
         {rows(asked, 'Everything that needs you', !opened)}
       </Drawer>
@@ -605,6 +789,27 @@ export function UpNext({
         {rows(coming, 'Everything coming up', !opened)}
       </Drawer>
       <NeedPanel api={api} day={opened} resolve={resolve} onClose={() => setPicked(null)} />
+      <SidePanel
+        open={!!asking}
+        onOpenChange={(next) => !next && setAsking(null)}
+        title={asking ? `Ask an admin about ${asking.title}` : ''}
+        lead={asking ? <AgentMark agent={asking.agent} /> : undefined}
+        subtitle={asking?.context}
+      >
+        {asking && (
+          <div className="tw:pt-4">
+            <TellSomeone
+              key={asking.id}
+              startOpen
+              name={asking.title}
+              message={adminMessage(asking.title, asking.context ?? 'it needs an admin')}
+              whoHint="Your workspace admin, by name or Slack channel"
+              about={`agent ${asking.agent.id}`}
+              onCancel={() => setAsking(null)}
+            />
+          </div>
+        )}
+      </SidePanel>
     </div>
   )
 }

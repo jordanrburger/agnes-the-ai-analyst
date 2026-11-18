@@ -234,6 +234,7 @@ export function TodayLine({
 }
 
 const RECENT_ARTIFACTS_KEY = ['home-dashboard', 'recent-artifacts'] as const
+const SHARED_ARTIFACTS_KEY = ['home-dashboard', 'shared-artifacts'] as const
 const UPDATES_KEY = ['home-dashboard', 'updates'] as const
 
 function MorningBrief({
@@ -299,6 +300,30 @@ function PickUp({ client }: { client: Client }) {
   const artifacts = useQuery({ queryKey: RECENT_ARTIFACTS_KEY, queryFn: client.recentArtifacts })
   const items = recentArtifacts(artifacts.data ?? [])
   const link = { label: 'All artifacts', href: '/artifacts' }
+  const noneOwn = artifacts.isSuccess && items.length === 0
+  const shared = useQuery({
+    queryKey: SHARED_ARTIFACTS_KEY,
+    queryFn: client.sharedArtifacts,
+    enabled: noneOwn,
+  })
+  const sharedItems = recentArtifacts(shared.data ?? [], new Date(), true)
+  if (noneOwn && (shared.isPending || sharedItems.length > 0))
+    return (
+      <LandingSection
+        title="Shared with you"
+        aside={
+          <AppLink href="/artifacts?view=shared" className="landing-card__link">
+            All shared
+          </AppLink>
+        }
+      >
+        <LandingArtifacts
+          label="Artifacts shared with you, most opened first"
+          items={sharedItems}
+          loading={shared.isPending}
+        />
+      </LandingSection>
+    )
   if (artifacts.isError)
     return (
       <LandingCard title="Your artifacts" link={link}>
@@ -811,6 +836,7 @@ export function HomeColumn({
         onTrack={onTrack}
         brand={brand}
         byAttention
+        agents={summary.agents}
       />
     ) : null,
     done: on('done') ? (
@@ -827,6 +853,7 @@ export function HomeColumn({
     triage: on('triage') ? (
       <UpNext
         api={api}
+        isAdmin={isAdmin}
         needs={home.needs.group}
         meetings={dayGroups(summary, layout)[0]}
         tasks={tasksGroup(summary)}

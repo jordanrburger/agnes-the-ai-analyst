@@ -26,7 +26,9 @@ Write the summary for the person's Home: two to four plain sentences that name
 the indicators that changed, their values against target or the previous period,
 the likely cause when the evidence supports it, and what needs them.
 For an indicator that needs attention, add one concrete next step when the
-evidence supports it; leave it empty otherwise.
+evidence supports it; leave it empty otherwise. When the evidence names the
+accounts, items or owners behind the change, name them in the next step instead
+of describing them as a group.
 Return only a JSON object matching the supplied schema, covering every indicator.
 Use only evidence IDs supplied by the monitoring tools. Do not invent evidence,
 plans, numbers or approval. Say when context is insufficient.

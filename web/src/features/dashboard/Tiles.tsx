@@ -58,18 +58,32 @@ import { NEEDS_CHAT, NoNumbersYet } from './NoNumbersYet'
 import { SuggestedNumbers } from './SuggestedNumbers'
 import { candidateKey, candidateTileQuery, metricTileKey, tileQuery } from './livePins'
 import { NUMBERS_ID, suggestedNumbers } from './model'
+import { useSettledHeight } from './lastShape'
+import { keepAcronyms } from '../../patterns/titleText'
 import {
   failureFix,
   reviewHref,
   tileBlocked,
   humanFailure,
   tileLabel,
+  tileStatus,
   tileView,
   waitingTitle,
   waitsForApproval,
 } from './tileView'
 
 type Client = ReturnType<typeof homeDashboardApi>
+
+const reportTag = (agent?: string) => (agent ? `From ${keepAcronyms(agent)}` : 'From a report')
+
+const calm = (state: MetricTileState): MetricTileState =>
+  state.kind === 'ready'
+    ? {
+        ...state,
+        count: undefined,
+        change: state.change && { ...state.change, tone: 'neutral' },
+      }
+    : state
 
 const CANDIDATES_KEY = ['home-dashboard', 'tile-candidates'] as const
 
@@ -197,6 +211,7 @@ function PinnedTile({
   onRemove: (pin: HomePin) => void
 }) {
   const monitoring = useMonitoringHome()
+  const flagged = tileStatus({ kind: 'loading' }, !!monitoring?.attention(pin))
   const after = monitoring?.decoration(pin)
   const label = tileLabel(pin.query_name, pin.query_description)
   const href = pinHref(pin)
@@ -218,6 +233,7 @@ function PinnedTile({
     return (
       <MetricTile
         after={after}
+        status={flagged}
         label={label}
         state={{
           kind: 'unavailable',
@@ -236,6 +252,7 @@ function PinnedTile({
     return (
       <MetricTile
         after={after}
+        status={flagged}
         label={label}
         href={href}
         onRemove={remove}
@@ -252,6 +269,7 @@ function PinnedTile({
       return (
         <MetricTile
           after={after}
+          status={flagged}
           label={label}
           href={href}
           source={source}
@@ -271,6 +289,7 @@ function PinnedTile({
     return (
       <MetricTile
         after={after}
+        status={flagged}
         label={label}
         href={href}
         source={source}
@@ -290,6 +309,7 @@ function PinnedTile({
     return (
       <MetricTile
         after={after}
+        status={flagged}
         label={label}
         href={href}
         source={source}
@@ -303,6 +323,7 @@ function PinnedTile({
         }}
       />
     )
+  const status = tileStatus(view.state, !!monitoring?.attention(pin))
   const moved =
     view.state.kind === 'ready' &&
     (view.state.change?.movement === 'up' || view.state.change?.movement === 'down')
@@ -314,17 +335,9 @@ function PinnedTile({
       source={source}
       onRemove={remove}
       onAsk={moved ? () => askInChat(whyQuestion(label, pin)) : undefined}
-      onOpen={monitoring?.opener(pin)}
-      alert={!!monitoring?.attention(pin)}
-      status={
-        view.state.kind === 'ready' && view.state.planTone
-          ? {
-              label: view.state.planTone === 'good' ? 'On target' : 'Below target',
-              tone: view.state.planTone,
-            }
-          : undefined
-      }
-      state={view.state}
+      onOpen={monitoring?.opener(pin, status)}
+      status={status}
+      state={calm(view.state)}
       stale={view.stale || data.isError}
       updated={value.refreshed_at}
       problem={
@@ -673,8 +686,24 @@ export function AddTileDialog({
       retry: false,
     })),
   })
+  const [known, setKnown] = useState<Set<string> | null>(null)
+  useEffect(() => {
+    if (!open) setKnown(null)
+    else if (!known && catalog.isSuccess)
+      setKnown(
+        new Set(
+          (catalog.data?.metrics ?? [])
+            .filter((m) =>
+              unpinnableReason(queryClient.getQueryData<TileData>(metricTileKey(m.metric_id))),
+            )
+            .map((m) => m.metric_id),
+        ),
+      )
+  }, [open, known, catalog.isSuccess, catalog.data, queryClient])
   const reasons = metrics.map((m, index) =>
-    metricPressed(m) ? null : unpinnableReason(metricValues[index]?.data),
+    metricPressed(m) || !known?.has(m.metric_id)
+      ? null
+      : unpinnableReason(metricValues[index]?.data),
   )
   const pinnable = metrics.filter((_, index) => reasons[index] === null)
   const unpinnable = metrics.flatMap((metric, index) => {
@@ -837,7 +866,7 @@ export function AddTileDialog({
                 monitoring.followSets()
               }}
             >
-              Follow indicator sets
+              Follow number sets
             </ButtonInline>
           )}
           <span className="metric-gallery__count" aria-live="polite">
@@ -944,6 +973,7 @@ export function Tiles({
   brand = 'Agnes',
   onTrack,
   byAttention = false,
+  agents,
 }: {
   client: Client
   isAdmin?: boolean
@@ -952,6 +982,7 @@ export function Tiles({
   brand?: string
   onTrack?: (text: string) => void
   byAttention?: boolean
+  agents?: { id: string; name: string }[] | null
 }) {
   const queryClient = useQueryClient()
   const monitoring = useMonitoringHome()
@@ -1183,150 +1214,157 @@ export function Tiles({
       })}
     />
   )
+  const numbersSettled =
+    !pins.isPending && tiles.every((tile) => !tile.isPending) && (!monitoring || monitoring.settled)
+  const stable = useSettledHeight<HTMLDivElement>('numbers', numbersSettled)
   return (
-    <LandingSection
-      id={NUMBERS_ID}
-      title="Your numbers"
-      aside={
-        <>
-          {monitoring?.controls}
-          {filled > 0 && !addTile ? (
-            canAdd ? (
-              <Button
-                variant="invisible"
-                size="small"
-                aria-label="Add a number"
-                onClick={() => setAdding(true)}
-              >
-                <Plus size={14} aria-hidden />
-                Add
-              </Button>
-            ) : (
-              <Button variant="invisible" size="small" onClick={() => setAdding(true)}>
-                <Pencil size={14} aria-hidden />
-                Edit numbers
-              </Button>
-            )
-          ) : undefined}
-        </>
-      }
-    >
-      {monitoring?.status}
-      {monitoring && (filled > 6 || !!numberSearch) && (
-        <DebouncedSearchInput
-          q={numberSearch}
-          onCommit={monitoring.onSearch}
-          label="Find your numbers"
-          placeholder="Find your numbers"
-        />
-      )}
-      {numberSearch &&
-        monitoring?.settled &&
-        !pins.isPending &&
-        !pins.isError &&
-        shownCells.length === 0 &&
-        shownExtras.length === 0 &&
-        shownSuggested.length === 0 && (
-          <StateView
-            state="nothing_found"
-            message="No numbers match."
-            action={
-              <ButtonInline color="link" onClick={() => monitoring?.onSearch('')}>
-                Clear search
-              </ButtonInline>
-            }
+    <div ref={stable.ref} style={stable.style}>
+      <LandingSection
+        id={NUMBERS_ID}
+        title="Your numbers"
+        aside={
+          <>
+            {monitoring?.controls}
+            {filled > 0 && !addTile ? (
+              canAdd ? (
+                <Button
+                  variant="invisible"
+                  size="small"
+                  aria-label="Add a number"
+                  onClick={() => setAdding(true)}
+                >
+                  <Plus size={14} aria-hidden />
+                  Add
+                </Button>
+              ) : (
+                <Button variant="invisible" size="small" onClick={() => setAdding(true)}>
+                  <Pencil size={14} aria-hidden />
+                  Edit numbers
+                </Button>
+              )
+            ) : undefined}
+          </>
+        }
+      >
+        {monitoring?.status}
+        {monitoring && (filled > 6 || !!numberSearch) && (
+          <DebouncedSearchInput
+            q={numberSearch}
+            onCommit={monitoring.onSearch}
+            label="Find your numbers"
+            placeholder="Find your numbers"
           />
         )}
-      {pins.isPending ? (
-        <MetricTileGrid label="Your numbers">
-          {[0, 1, 2, 3].map((i) => (
-            <MetricTile key={i} label="Loading" state={{ kind: 'loading' }} />
-          ))}
-        </MetricTileGrid>
-      ) : pins.isError ? (
-        <SectionFailed title="Your numbers didn’t load" onRetry={() => void pins.refetch()} />
-      ) : filled === 0 ? (
-        guided ? (
-          <SuggestedNumbers
-            client={client}
-            candidates={starters.data ?? []}
-            shown={ROW - 1}
-            busy={pinStarter.isPending}
-            onPin={(c) => pinStarter.mutate(c)}
-            more={addNumber}
-            fallback={noneYet}
-          />
+        {numberSearch &&
+          monitoring?.settled &&
+          !pins.isPending &&
+          !pins.isError &&
+          shownCells.length === 0 &&
+          shownExtras.length === 0 &&
+          shownSuggested.length === 0 && (
+            <StateView
+              state="nothing_found"
+              message="No numbers match."
+              action={
+                <ButtonInline color="link" onClick={() => monitoring?.onSearch('')}>
+                  Clear search
+                </ButtonInline>
+              }
+            />
+          )}
+        {pins.isPending ? (
+          <MetricTileGrid label="Your numbers">
+            {[0, 1, 2, 3].map((i) => (
+              <MetricTile key={i} label="Loading" state={{ kind: 'loading' }} />
+            ))}
+          </MetricTileGrid>
+        ) : pins.isError ? (
+          <SectionFailed title="Your numbers didn’t load" onRetry={() => void pins.refetch()} />
+        ) : filled === 0 ? (
+          guided ? (
+            <SuggestedNumbers
+              client={client}
+              candidates={starters.data ?? []}
+              shown={ROW - 1}
+              busy={pinStarter.isPending}
+              onPin={(c) => pinStarter.mutate(c)}
+              more={addNumber}
+              fallback={noneYet}
+            />
+          ) : (
+            <>
+              {noneYet}
+              {pinnable.length > 0 && (
+                <MetricTileGrid label="Numbers you could pin">
+                  {pinnable.map((c) => (
+                    <MetricTileNotice
+                      key={`${c.artifact_id}:${c.query_name}`}
+                      title={tileLabel(c.query_name, c.description)}
+                      hint={c.artifact_title ?? 'Artifact'}
+                      action={
+                        <Button
+                          variant="secondary"
+                          size="small"
+                          disabled={pinStarter.isPending}
+                          onClick={() => pinStarter.mutate(c)}
+                        >
+                          Pin
+                        </Button>
+                      }
+                    />
+                  ))}
+                </MetricTileGrid>
+              )}
+            </>
+          )
         ) : (
-          <>
-            {noneYet}
-            {pinnable.length > 0 && (
-              <MetricTileGrid label="Numbers you could pin">
-                {pinnable.map((c) => (
-                  <MetricTileNotice
-                    key={`${c.artifact_id}:${c.query_name}`}
-                    title={tileLabel(c.query_name, c.description)}
-                    hint={c.artifact_title ?? 'Artifact'}
-                    action={
-                      <Button
-                        variant="secondary"
-                        size="small"
-                        disabled={pinStarter.isPending}
-                        onClick={() => pinStarter.mutate(c)}
-                      >
-                        Pin
-                      </Button>
+          <LandingArrange
+            kind="tiles"
+            label="Your numbers"
+            items={shownCells}
+            editing={editing && cells.length > 1 && !numberSearch}
+            onReorder={arrange}
+            trailing={
+              <>
+                {shownExtras.map((cell) => (
+                  <Fragment key={cell.key}>{cell.node}</Fragment>
+                ))}
+                {shownSuggested.map((n) => (
+                  <MetricTileSuggested
+                    key={n.key}
+                    label={n.label}
+                    value={n.value}
+                    href={n.href}
+                    at={n.at}
+                    change={n.change && { ...n.change, tone: 'neutral' }}
+                    stale={n.stale}
+                    tag={reportTag(agents?.find((agent) => agent.id === n.agentId)?.name)}
+                    note={byAttention ? n.headline : undefined}
+                    tagHint={
+                      n.stale
+                        ? 'The latest run failed, so this is from the last report that finished'
+                        : 'From your agent’s latest report. Pin a number to keep it live.'
                     }
                   />
                 ))}
-              </MetricTileGrid>
-            )}
-          </>
-        )
-      ) : (
-        <LandingArrange
-          kind="tiles"
-          label="Your numbers"
-          items={shownCells}
-          editing={editing && cells.length > 1 && !numberSearch}
-          onReorder={arrange}
-          trailing={
-            <>
-              {shownExtras.map((cell) => (
-                <Fragment key={cell.key}>{cell.node}</Fragment>
-              ))}
-              {shownSuggested.map((n) => (
-                <MetricTileSuggested
-                  key={n.key}
-                  label={n.label}
-                  value={n.value}
-                  href={n.href}
-                  at={n.at}
-                  change={n.change}
-                  stale={n.stale}
-                  tagHint={
-                    n.stale
-                      ? 'The latest run failed, so this is from the last report that finished'
-                      : 'From your agent’s latest report. Pin a number to keep it live.'
-                  }
-                />
-              ))}
-              {addTile && addNumber}
-            </>
-          }
+                {addTile && addNumber}
+              </>
+            }
+          />
+        )}
+        <AddTileDialog
+          open={adding}
+          client={client}
+          full={list.length >= limit}
+          onClose={() => {
+            setAdding(false)
+            setAskFirst(false)
+          }}
+          brand={brand}
+          onTrack={onTrack}
+          startAsking={askFirst}
         />
-      )}
-      <AddTileDialog
-        open={adding}
-        client={client}
-        full={list.length >= limit}
-        onClose={() => {
-          setAdding(false)
-          setAskFirst(false)
-        }}
-        brand={brand}
-        onTrack={onTrack}
-        startAsking={askFirst}
-      />
-    </LandingSection>
+      </LandingSection>
+    </div>
   )
 }

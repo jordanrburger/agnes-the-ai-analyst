@@ -14,7 +14,11 @@ import { sectionOn, type HomeLayout } from './homeLayout'
 import type { DayItem } from './dayModel'
 import { useLivePins } from './livePins'
 import { useMonitoringHome } from './MonitoringHome'
-import { tileLabel, tileView } from './tileView'
+import { tileLabel, tileStatus, tileView } from './tileView'
+import { RAIL_SESSIONS_KEY } from '../../chrome/history/RailHistory'
+import { agentResults, isResumableChat } from './model'
+import { isNewcomer } from './starters'
+import { useSettledHeight } from './lastShape'
 import { UP_NEXT_ID, plainTitle, triage } from './UpNext'
 
 const NUMBERS_ANCHOR = '#home-numbers'
@@ -80,16 +84,19 @@ function firstTitle(items: DayItem[]): string | undefined {
 }
 
 export function standCounts(pins: HomePin[], attention: (pin: HomePin) => boolean) {
-  let onTarget = 0
-  let belowTarget = 0
+  const counts = { attention: 0, onTarget: 0, closeToTarget: 0, offTarget: 0 }
   for (const pin of pins) {
+    if (attention(pin)) {
+      counts.attention += 1
+      continue
+    }
     if (!pin.available || !pin.last_value) continue
-    const view = tileView(pin.last_value)
-    if (view.state.kind !== 'ready') continue
-    if (view.state.planTone === 'good') onTarget += 1
-    if (view.state.planTone === 'bad') belowTarget += 1
+    const status = tileStatus(tileView(pin.last_value).state, false)
+    if (status?.label === 'On target') counts.onTarget += 1
+    if (status?.label === 'Close to target') counts.closeToTarget += 1
+    if (status?.label === 'Off target') counts.offTarget += 1
   }
-  return { attention: pins.filter(attention).length, onTarget, belowTarget }
+  return counts
 }
 
 export function HomeBrief({
@@ -97,33 +104,72 @@ export function HomeBrief({
   home,
   layout,
   now,
+  isAdmin = true,
+  brand = 'Agnes',
 }: {
   client: ReturnType<typeof homeDashboardApi>
   home: ReturnType<typeof useHomeSummary>
   layout: HomeLayout
   now: Date
+  isAdmin?: boolean
+  brand?: string
 }) {
   const monitoring = useMonitoringHome()
   const pins = useQuery({ queryKey: PINS_KEY, queryFn: client.pins })
+  const chats = useQuery({
+    queryKey: RAIL_SESSIONS_KEY,
+    queryFn: client.recentChats,
+    select: (rows) => rows.filter(isResumableChat),
+  })
   const live = useLivePins(client)
   const group = home.needs.group
   const meetings = dayGroups(home.summary, layout)[0]
   const tasks = tasksGroup(home.summary)
-  const tiers = triage({ needs: group, meetings, tasks, now })
+  const tiers = triage({ needs: group, meetings, tasks, now, isAdmin })
   const settled =
     group.state !== 'loading' &&
     tasks.state !== 'loading' &&
     meetings?.state !== 'loading' &&
     !pins.isPending &&
+    !chats.isPending &&
     (!monitoring || monitoring.settled)
+  const stable = useSettledHeight<HTMLElement>('brief', settled)
   if (!settled)
     return (
-      <section className="landing-stand" aria-busy="true" aria-label="Where you stand">
+      <section
+        className="landing-stand"
+        aria-busy="true"
+        aria-label="Where you stand"
+        ref={stable.ref}
+        style={stable.style}
+      >
         <p className="landing-stand__title">Where you stand</p>
         <LoadingRows count={2} />
       </section>
     )
   const list = pins.data?.pins ?? []
+  const newcomer =
+    tiers.needs.length === 0 &&
+    isNewcomer({
+      pins: list,
+      results: agentResults(home.summary.schedules),
+      chats: chats.data ?? [],
+    })
+  if (newcomer)
+    return (
+      <section className="landing-stand" aria-labelledby="landing-stand-title" ref={stable.ref}>
+        <div className="landing-stand__head">
+          <AgentAvatar seed="agnes" kind="default" size={24} />
+          <h2 id="landing-stand-title" className="landing-stand__title">
+            Welcome to {brand}
+          </h2>
+        </div>
+        <p className="landing-stand__summary tw:m-0">
+          {brand} answers questions about your company’s data. Ask your first one below. Your
+          numbers, your agents’ work and what needs you will fill this page as you go.
+        </p>
+      </section>
+    )
   const flagged = monitoring
     ? list
         .filter((pin) => monitoring.attention(pin))
@@ -156,20 +202,25 @@ export function HomeBrief({
       tone: 'bad',
       text: `${pluralize(counts.attention, 'number')} ${pluralWord(counts.attention, 'needs', 'need')} attention`,
     },
+    counts.offTarget > 0 && {
+      key: 'off',
+      tone: 'bad',
+      text: `${formatNumber(counts.offTarget)} off target`,
+    },
+    counts.closeToTarget > 0 && {
+      key: 'close',
+      tone: 'warn',
+      text: `${formatNumber(counts.closeToTarget)} close to target`,
+    },
     counts.onTarget > 0 && {
       key: 'on',
       tone: 'good',
       text: `${formatNumber(counts.onTarget)} on target`,
     },
-    counts.belowTarget > 0 && {
-      key: 'below',
-      tone: 'bad',
-      text: `${formatNumber(counts.belowTarget)} below target`,
-    },
   ].filter((chip): chip is { key: string; tone: string; text: string } => !!chip)
   const summary = monitoring?.summary
   return (
-    <section className="landing-stand" aria-labelledby="landing-stand-title">
+    <section className="landing-stand" aria-labelledby="landing-stand-title" ref={stable.ref}>
       <div className="landing-stand__head">
         <AgentAvatar seed="agnes" kind="default" size={24} />
         <h2 id="landing-stand-title" className="landing-stand__title">
@@ -190,7 +241,10 @@ export function HomeBrief({
           <ProseInline source={summary} />
         </div>
       )}
-      <FactLine facts={facts} label="Today" />
+      <FactLine
+        facts={monitoring?.summary ? facts.filter((fact) => fact.id !== 'numbers') : facts}
+        label="Today"
+      />
       {monitoring?.lastCheckedAt && (
         <p className="landing-stand__meta">
           Agnes checked your numbers <Timestamp value={monitoring.lastCheckedAt} mode="relative" />

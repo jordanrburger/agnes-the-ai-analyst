@@ -256,6 +256,8 @@ describe('suggestedNumbers', () => {
         at: '2026-10-21T06:00:00Z',
         change: undefined,
         stale: false,
+        agentId: 'agent-1',
+        headline: expect.any(String),
       },
     ])
     expect(suggestedNumbers(results, 0)).toEqual([])
@@ -462,7 +464,7 @@ describe('personalSuggestions', () => {
     expect(out.map((s) => [s.label, s.reason, s.tone])).toEqual([
       ['Why did open tickets go up 26%?', 'Your number · Open tickets', 'bad'],
       [
-        'What’s behind “Revenue is 2% ahead” in the Morning variance scan report?',
+        'What did the latest Morning variance scan report find?',
         'From Morning variance scan',
         'good',
       ],
@@ -528,7 +530,7 @@ describe('personalSuggestions', () => {
         },
         {
           id: 's1',
-          title: 'What’s behind “Revenue is 2% ahead” in the Morning variance…',
+          title: 'What did the latest Morning variance scan report find?',
           message_count: 2,
           last_message_at: '2026-10-21T08:00:00Z',
         },

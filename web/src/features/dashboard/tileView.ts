@@ -1,5 +1,5 @@
 import type { components } from '../../api/schema'
-import type { MetricChange, MetricTileState } from '../../patterns/MetricTile'
+import type { MetricChange, MetricStatus, MetricTileState } from '../../patterns/MetricTile'
 import { pluralize } from '../../patterns/pluralize'
 import { formatMoney, formatNumber, formatPercent } from '../../patterns/numberFormat'
 
@@ -219,6 +219,8 @@ export function tileView(result: QueryResult, dataMode?: 'shared' | 'viewer'): T
       : onTarget || (good === 'up' ? value >= target : value <= target)
         ? ('good' as const)
         : ('bad' as const)
+  const planRatio =
+    planTone && target ? (good === 'down' ? target / value : value / target) : undefined
   return {
     stale,
     previous,
@@ -232,6 +234,7 @@ export function tileView(result: QueryResult, dataMode?: 'shared' | 'viewer'): T
       change,
       plan,
       planTone,
+      planRatio,
       spark,
       note: asText(current.note) ?? undefined,
     },
@@ -427,4 +430,17 @@ export function fixPrompt({
     ? `fails with: ${said.length > ERROR_MAX ? `${said.slice(0, ERROR_MAX)}…` : said}`
     : 'returns no number'
   return `The live number “${query}” in artifact “${title}” ${reason}. Fix the query so it returns a number.`
+}
+
+export const CLOSE_TO_TARGET = 0.95
+
+export function tileStatus(state: MetricTileState, attention: boolean): MetricStatus | undefined {
+  if (attention) return { label: 'Needs attention', tone: 'bad' }
+  if (state.kind !== 'ready' || !state.planTone) return undefined
+  const detail = state.plan?.replace(/ of target$/, '').replace(/ target$/, '')
+  if (state.planTone === 'good')
+    return { label: 'On target', tone: 'good', detail: detail === 'On' ? undefined : detail }
+  return (state.planRatio ?? 0) >= CLOSE_TO_TARGET
+    ? { label: 'Close to target', tone: 'warn', detail }
+    : { label: 'Off target', tone: 'bad', detail }
 }
