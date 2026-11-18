@@ -618,6 +618,7 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "cant_answer_reports"),
         (StatusProbe("admin", "/api/admin/data-requests", (404,), (200,)),),
     ),
+    "data_request_source_hints": SweptFlag(("features", "data_request_source_hints")),
     "table_retirement": SweptFlag(("features", "table_retirement")),
     "quick_choices": SweptFlag(("features", "quick_choices")),
     "short_answers": SweptFlag(("features", "short_answers")),

@@ -10542,6 +10542,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Postgres-backed instance."
             ),
         },
+        "data_request_source_hints": {
+            "kind": "bool",
+            "default": _flag_default("features", "data_request_source_hints", False),
+            "hint": (
+                "Data Requests keep where the person said the data lives (system, table, report) with their "
+                "words, show it to admins, and can be marked in progress. OFF ignores and hides the hints and "
+                "refuses in progress. Needs Can't-Answer Reports on and a Postgres-backed instance."
+            ),
+        },
         "access_policy_remote_surfaces": {
             "kind": "bool",
             "default": _flag_default("features", "access_policy_remote_surfaces", False),

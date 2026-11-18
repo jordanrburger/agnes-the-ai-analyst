@@ -1382,6 +1382,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "capabilities_list": "List Your Capabilities",
     "capability_declare": "Declare A Capability",
     "capability_confirm": "Confirm That Someone Helped You",
+    "data_request_start": "Start Data Request",
     "decision_request_file": "Open Decision Request Draft",
     "semantic_feedback_resolve": "Close Semantic Layer Issue Report",
     "apply_semantic_model": "Apply Semantic Model Document",
