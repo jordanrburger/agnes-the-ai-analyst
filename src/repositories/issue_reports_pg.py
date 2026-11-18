@@ -2924,6 +2924,21 @@ class IssueReportsPgRepository:
     _DELIVERY_LEASE_SECONDS = 600
 
     @contextmanager
+    def exclusive_sync_run(self) -> Iterator[bool]:
+        conn = self._engine.connect()
+        try:
+            acquired = bool(conn.execute(sa.text("SELECT pg_try_advisory_lock(hashtext('support-sync'))")).scalar())
+            conn.commit()
+            try:
+                yield acquired
+            finally:
+                if acquired:
+                    conn.execute(sa.text("SELECT pg_advisory_unlock(hashtext('support-sync'))"))
+                    conn.commit()
+        finally:
+            conn.close()
+
+    @contextmanager
     def claim_comment_delivery(self, comment_id: str) -> Iterator[bool]:
         """Hold the right to deliver one comment, across every process.
 

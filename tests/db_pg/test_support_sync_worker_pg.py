@@ -616,6 +616,21 @@ def test_a_wedged_prefix_does_not_starve_newer_reports(state_backend, seeded_app
 
 
 @pytest.mark.pg_only
+def test_two_support_sync_runs_never_overlap(state_backend, seeded_app_both, configured, monkeypatch):
+    from app.worker.kinds_support_sync import run_support_sync
+    from app.worker.registry import Deferred
+
+    monkeypatch.setattr("app.worker.kinds_support_sync._drain", lambda repo: {"drained": True})
+
+    with _repo().exclusive_sync_run() as held:
+        assert held
+        assert run_support_sync({}) == {"skipped": "another_run"}
+        deferred = run_support_sync({"retry": True})
+    assert isinstance(deferred, Deferred) and deferred.run_after > datetime.now(UTC), "the early retry waits its turn"
+    assert run_support_sync({"retry": True}) == {"drained": True}
+
+
+@pytest.mark.pg_only
 def test_a_tick_leaves_a_new_report_to_the_immediate_send(state_backend, seeded_app_both, monkeypatch, request):
     import httpx
 
