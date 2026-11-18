@@ -1688,6 +1688,9 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "artifact_decision_delete",
     "artifact_decision_suggest",
     "workflow_dsl",
+    "workflow_templates",
+    "workflow_template_get",
+    "workflow_recipients_preview",
     "workflow_validate",
     "workflow_import_bpmn",
     "workflow_list",
@@ -1713,7 +1716,9 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "workflow_pause",
     "workflow_resume",
     "workflow_consents",
+    "workflow_consent_request",
     "workflow_consent_grant",
+    "workflow_consent_ask",
     "workflow_consent_revoke",
     "workflow_deputies",
     "workflow_deputy_set",
@@ -2163,6 +2168,9 @@ DECISION_TOOL_NAMES: frozenset[str] = frozenset(
 WORKFLOW_TOOL_NAMES: frozenset[str] = frozenset(
     {
         "workflow_dsl",
+        "workflow_templates",
+        "workflow_template_get",
+        "workflow_recipients_preview",
         "workflow_validate",
         "workflow_import_bpmn",
         "workflow_list",
@@ -2181,7 +2189,9 @@ WORKFLOW_TOOL_NAMES: frozenset[str] = frozenset(
         "workflow_pause",
         "workflow_resume",
         "workflow_consents",
+        "workflow_consent_request",
         "workflow_consent_grant",
+        "workflow_consent_ask",
         "workflow_consent_revoke",
         "workflow_deputies",
         "workflow_deputy_set",
@@ -19754,6 +19764,63 @@ def register_foundation_tools(
         """
         return await _artifact_call("get", "/api/workflows/dsl")
 
+    @tool(read_only=True, title="List Workflow Templates")
+    async def workflow_templates(department: str | None = None) -> dict:
+        """List the curated workflow templates, grouped by department, to start a new workflow from.
+
+        A template is inspiration: pick the one closest to the person's process, read it with
+        ``workflow_template_get`` and adapt it (bindings, queries, approvals, schedule, budgets) before
+        validating and saving. A template whose ``available`` is false uses an action or feature that is
+        off on this instance (``missing`` names the actions).
+
+        Args:
+            department: Only this department's templates (for example ``Finance``).
+
+        Returns ``{"templates": [{"id", "title", "department", "summary", "actions", "missing",
+        "available"}], "departments"}``. Mirrors ``GET /api/workflows/templates`` and ``agnes workflow templates``.
+        """
+        query = urlencode({"department": department}) if department else ""
+        return await _artifact_call("get", "/api/workflows/templates" + (f"?{query}" if query else ""))
+
+    @tool(read_only=True, title="Read A Workflow Template")
+    async def workflow_template_get(template_id: str) -> dict:
+        """Read one curated workflow template: what it does and its definition, as data and as YAML.
+
+        Nothing is saved. The definition holds placeholder bindings (``your-...``, ``example.com``) and
+        placeholder tables in its queries; replace every one with the person's own before validating.
+
+        Args:
+            template_id: The template's ``id`` from ``workflow_templates``.
+
+        Returns the template's fields plus ``definition`` and ``yaml``. Mirrors
+        ``GET /api/workflows/templates/{template_id}`` and ``agnes workflow template``.
+        """
+        return await _artifact_call("get", f"/api/workflows/templates/{_path_segment(template_id)}")
+
+    @tool(read_only=True, title="Preview Who A Workflow Would Contact")
+    async def workflow_recipients_preview(artifact_id: str, step: str, version: int | None = None) -> dict:
+        """Preview who an ``agnes.recipients`` step would contact if the workflow ran now. Nothing is sent.
+
+        Runs the step's query read-only with the owner's data access and applies the same rules as a run:
+        addresses are checked and normalised, rows without a key or a valid address and duplicates are
+        skipped, and a list longer than the step's ``max`` (cut to the instance limit) is ``over_cap``.
+        The owner only.
+
+        Args:
+            artifact_id: The workflow's artifact id, share id, or reader link.
+            step:        The name of the ``agnes.recipients`` step.
+            version:     A saved version number; omitted, the newest saved version.
+
+        Returns ``{"step", "count", "cap", "over_cap", "truncated", "recipients": [{"key", "name", "email",
+        "phone"}] (first 100), "skipped": [{"key", "reason"}], "skipped_count", "sources"}``. Mirrors
+        ``POST /api/workflows/{id}/recipients-preview`` and ``agnes workflow recipients``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        body: dict[str, Any] = {"step": step, **({"version": version} if version else {})}
+        return await _artifact_call(
+            "post", f"/api/workflows/{_path_segment(artifact_id)}/recipients-preview", json=body
+        )
+
     @tool(read_only=True, title="Check A Workflow Definition")
     async def workflow_validate(definition: dict[str, Any] | None = None, yaml: str | None = None) -> dict:
         """Check a workflow definition without saving it; every problem comes back with a code and a path.
@@ -19814,9 +19881,10 @@ def register_foundation_tools(
             versions_before: Page the version list (50 per page): only versions below this number; the
                          response names the next page in ``versions_next_before``.
 
-        Returns ``{"artifact_id", "title", "owner_user_id", "paused", "active_version", "versions": [...],
-        "version": {"version_number", "digest", "definition", "yaml", "contract_drift"}}``. Mirrors
-        ``GET /api/workflows/{id}`` and ``agnes workflow show``.
+        Returns ``{"artifact_id", "title", "owner_user_id", "paused", "active_version", "can_test_versions",
+        "versions": [...], "version": {"version_number", "digest", "definition", "yaml", "contract_drift",
+        "test_refusal"}}``; ``test_refusal`` says why the caller may not test that version, null when they may.
+        Mirrors ``GET /api/workflows/{id}`` and ``agnes workflow show``.
         """
         artifact_id = await _artifact_id(artifact_id)
         query = {
@@ -19945,8 +20013,9 @@ def register_foundation_tools(
         input: dict[str, Any] | None = None,
         replay_run_id: str | None = None,
         expected_activation_id: str | None = None,
+        version: int | None = None,
     ) -> dict:
-        """Start a test run: reads run live, writes are simulated and labelled. Only the owner may.
+        """Start a test run: reads run live, writes are simulated and labelled. The owner or the workflow's Editors may; from a step or as a replay, only the owner.
 
         Args:
             artifact_id:     The workflow's artifact id, share id, or reader link.
@@ -19959,6 +20028,12 @@ def register_foundation_tools(
                              event context. Not combined with ``from_step`` or ``seed_run_id``.
             expected_activation_id: With ``replay_run_id``: refuse with ``version_changed`` if the active
                              activation is another one.
+            version:         A saved version to test instead of the active one. Its readiness check must show no
+                             problem except the data-sharing acknowledgements (``409 not_ready`` otherwise). Not
+                             combined with ``from_step``, ``seed_run_id`` or ``replay_run_id``. A test reads with
+                             the owner's access, so an Editor may test only a version the owner saved or one that
+                             was activated (``403 owner_must_test``; ``workflow_show`` gives each version's
+                             ``test_refusal``).
 
         Returns the run. Mirrors ``POST /api/workflows/{id}/test-runs`` and ``agnes workflow test-run``.
         """
@@ -19972,6 +20047,7 @@ def register_foundation_tools(
                 "input": input,
                 "replay_run_id": replay_run_id,
                 "expected_activation_id": expected_activation_id,
+                "version": version,
             }.items()
             if v is not None
         }
@@ -20068,7 +20144,7 @@ def register_foundation_tools(
             status:      Only runs in these groups: ``running``, ``needs_you``, ``failed``, ``stopped``, ``finished``.
             mode:        ``live`` or ``test``; omitted: both.
 
-        Returns ``runs``, ``steps_executed``, ``total_usd``, ``average_usd`` (null without runs), ``includes_reserved`` and ``has_runs``.
+        Returns ``runs``, ``steps_executed``, ``total_usd`` and ``average_usd`` (what the runs cost, settled; average null without runs), ``cost_final`` (false while a step is still running or its cost is not known yet) and ``has_runs``.
         Mirrors ``GET /api/workflows/{id}/runs/summary`` and ``agnes workflow runs-summary``.
         """
         artifact_id = await _artifact_id(artifact_id)
@@ -20141,7 +20217,9 @@ def register_foundation_tools(
         its authority is current and all performed readiness checks pass), ``ready_to_activate`` (nothing blocks
         activating this version; disclosures may still need confirming, or the activation needs renewing) or
         ``needs_attention`` (a check blocks activation). ``ready`` only says whether activating now would need
-        no new acknowledgement.
+        no new acknowledgement. An ``ok`` check ``tool_changed_since_activation`` means a connected tool changed
+        since the active version was activated: its runs stop before calling the tool, and activating pins the
+        tool as it is now; tell the owner and give its fix.
 
         Returns ``{"ready", "readiness_state", "version_number", "digest", "authority_epoch",
         "current_activation_id",
@@ -20242,6 +20320,20 @@ def register_foundation_tools(
         artifact_id = await _artifact_id(artifact_id)
         return await _artifact_call("get", f"/api/workflows/{_path_segment(artifact_id)}/consents")
 
+    @tool(read_only=True, title="Show What A Workflow Asks You To Lend")
+    async def workflow_consent_request(artifact_id: str) -> dict:
+        """Show what a workflow asks you to lend: one of your agents or connections, for which steps or operations.
+
+        Works without access to the workflow itself, for the person it asks. Returns ``{"artifact_id",
+        "workflow_title", "owner_name", "owner_email", "asks": [{"kind", "connection", "name", "operations",
+        "steps", "expires_at", "disclosure", "consent"}], "other_consents"}``; lend one with
+        ``workflow_consent_grant`` (its ``connection`` and ``operations``), withdraw with
+        ``workflow_consent_revoke`` (``consent.id``). Mirrors ``GET /api/workflows/{id}/consent-request`` and
+        ``agnes workflow consent asked``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        return await _artifact_call("get", f"/api/workflows/{_path_segment(artifact_id)}/consent-request")
+
     @tool(read_only=False, title="Grant A Workflow Consent")
     async def workflow_consent_grant(
         artifact_id: str,
@@ -20296,6 +20388,25 @@ def register_foundation_tools(
                 payload[key] = value
         return await _artifact_call("post", f"/api/workflows/{_path_segment(artifact_id)}/consents", json=payload)
 
+    @tool(read_only=False, idempotent=True, title="Ask Lenders For A Workflow")
+    async def workflow_consent_ask(artifact_id: str, version: int | None = None) -> dict:
+        """Ask the people a workflow still waits for to lend their connection or agent — its owner only, a person.
+
+        Each person whose consent or lent agent the version misses gets one notification that opens the page
+        where they lend it; asking again in the same authority epoch notifies nobody twice. Checking readiness
+        never asks anyone, and a refused activation asks too.
+
+        Args:
+            artifact_id: The workflow's artifact id, share id, or reader link.
+            version:     The version to check; the active one, else the latest.
+
+        Returns ``{"version_number", "asked"}``. Mirrors ``POST /api/workflows/{id}/consent-asks`` and
+        ``agnes workflow consent ask``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        payload: dict[str, Any] = {} if version is None else {"version": version}
+        return await _artifact_call("post", f"/api/workflows/{_path_segment(artifact_id)}/consent-asks", json=payload)
+
     @tool(read_only=False, destructive=True, idempotent=True, title="Revoke A Workflow Consent")
     async def workflow_consent_revoke(artifact_id: str, consent_id: str) -> dict:
         """Withdraw a consent — the person who gave it or the workflow's owner. An active workflow is paused.
@@ -20329,7 +20440,7 @@ def register_foundation_tools(
 
         Args:
             artifact_id:    The workflow's artifact id, share id, or reader link.
-            deputy_user_id: The deputy's user id.
+            deputy_user_id: The deputy's email or user id.
             ends_at:        ISO timestamp when the grant ends.
 
         Mirrors ``PUT /api/workflows/{id}/deputies/{user}`` and ``agnes workflow deputy add``.
@@ -20343,7 +20454,8 @@ def register_foundation_tools(
 
     @tool(read_only=False, destructive=True, idempotent=True, title="Remove A Workflow Deputy")
     async def workflow_deputy_remove(artifact_id: str, deputy_user_id: str) -> dict:
-        """End a deputy grant — owner only. Returns ``{"ok": true}``. Mirrors
+        """End a deputy grant — owner only; ``deputy_user_id`` is the deputy's email or user id.
+        Returns ``{"ok": true}``. Mirrors
         ``DELETE /api/workflows/{id}/deputies/{user}`` and ``agnes workflow deputy remove``.
         """
         artifact_id = await _artifact_id(artifact_id)
@@ -20353,7 +20465,7 @@ def register_foundation_tools(
 
     @tool(read_only=False, title="Hand Over A Workflow")
     async def workflow_handover(artifact_id: str, new_owner_user_id: str) -> dict:
-        """Hand a workflow to another person — its owner only, and only a person.
+        """Hand a workflow to another person — its owner only, and only a person, named by email or user id.
 
         The workflow is paused, its authority epoch moves, pending approvals are void, deputies are removed
         and every consent that does not allow succession lapses. The new owner resumes it, asks for the

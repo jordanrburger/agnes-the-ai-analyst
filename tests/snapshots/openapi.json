@@ -68100,6 +68100,12 @@
             "title": "Artifact Id",
             "type": "string"
           },
+          "can_open_workflow": {
+            "default": false,
+            "description": "True when you may open the workflow's own page; a submitter usually may not.",
+            "title": "Can Open Workflow",
+            "type": "boolean"
+          },
           "can_submit": {
             "description": "False while the workflow is paused.",
             "title": "Can Submit",
@@ -104619,6 +104625,18 @@
             "title": "At",
             "type": "string"
           },
+          "deputy_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The deputy who paused the workflow, when a deputy paused it; empty otherwise.",
+            "title": "Deputy Name"
+          },
           "reason": {
             "title": "Reason",
             "type": "string"
@@ -107537,6 +107555,52 @@
           }
         },
         "title": "PreviewNewAccess",
+        "type": "object"
+      },
+      "PreviewRecipient": {
+        "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "title": "PreviewRecipient",
         "type": "object"
       },
       "PreviewRequest": {
@@ -111748,6 +111812,102 @@
           "name"
         ],
         "title": "RecipeRelatedTable",
+        "type": "object"
+      },
+      "RecipientsPreviewIn": {
+        "properties": {
+          "step": {
+            "description": "The agnes.recipients step to preview.",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Step",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The saved version; omitted, the newest one.",
+            "title": "Version"
+          }
+        },
+        "required": [
+          "step"
+        ],
+        "title": "RecipientsPreviewIn",
+        "type": "object"
+      },
+      "RecipientsPreviewOut": {
+        "properties": {
+          "cap": {
+            "description": "The most it may contact in one run: its max, cut to the instance limit.",
+            "title": "Cap",
+            "type": "integer"
+          },
+          "count": {
+            "description": "How many people the step would contact now.",
+            "title": "Count",
+            "type": "integer"
+          },
+          "over_cap": {
+            "description": "True when a run now would fail before anyone is contacted.",
+            "title": "Over Cap",
+            "type": "boolean"
+          },
+          "recipients": {
+            "description": "The first 100 of them.",
+            "items": {
+              "$ref": "#/components/schemas/PreviewRecipient"
+            },
+            "title": "Recipients",
+            "type": "array"
+          },
+          "skipped": {
+            "description": "Rows left out (no key, no valid address, a duplicate), first 100.",
+            "items": {
+              "$ref": "#/components/schemas/SkippedRow"
+            },
+            "title": "Skipped",
+            "type": "array"
+          },
+          "skipped_count": {
+            "title": "Skipped Count",
+            "type": "integer"
+          },
+          "sources": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "step": {
+            "title": "Step",
+            "type": "string"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "step",
+          "count",
+          "cap",
+          "over_cap",
+          "truncated",
+          "recipients",
+          "skipped",
+          "skipped_count",
+          "sources"
+        ],
+        "title": "RecipientsPreviewOut",
         "type": "object"
       },
       "ReconcileBody": {
@@ -117669,34 +117829,6 @@
         "title": "RuleListOut",
         "type": "object"
       },
-      "RunBudgetOut": {
-        "properties": {
-          "accounted_usd": {
-            "title": "Accounted Usd",
-            "type": "string"
-          },
-          "includes_reserved": {
-            "title": "Includes Reserved",
-            "type": "boolean"
-          },
-          "reserved_usd": {
-            "title": "Reserved Usd",
-            "type": "string"
-          },
-          "settled_usd": {
-            "title": "Settled Usd",
-            "type": "string"
-          }
-        },
-        "required": [
-          "accounted_usd",
-          "settled_usd",
-          "reserved_usd",
-          "includes_reserved"
-        ],
-        "title": "RunBudgetOut",
-        "type": "object"
-      },
       "RunCard": {
         "properties": {
           "background_updates": {
@@ -118171,8 +118303,8 @@
             "title": "Blocked Checks",
             "type": "array"
           },
-          "budget": {
-            "$ref": "#/components/schemas/RunBudgetOut"
+          "cost": {
+            "$ref": "#/components/schemas/RunCostOut"
           },
           "definition": {
             "anyOf": [
@@ -118196,6 +118328,14 @@
               }
             ],
             "title": "Definition Version"
+          },
+          "disclosure_not_acknowledged": {
+            "description": "For a test run of a version that was not active: the data-sharing sentences an activation would ask the owner to acknowledge. Nothing was acknowledged; the run only simulated those writes.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Disclosure Not Acknowledged",
+            "type": "array"
           },
           "field_origins": {
             "additionalProperties": {
@@ -118221,12 +118361,18 @@
           },
           "progress": {
             "$ref": "#/components/schemas/ProgressOut"
+          },
+          "version_test": {
+            "default": false,
+            "description": "True for a test run of a saved version that was not active when it started.",
+            "title": "Version Test",
+            "type": "boolean"
           }
         },
         "required": [
           "progress",
           "activity",
-          "budget"
+          "cost"
         ],
         "title": "RunConsoleDetailOut",
         "type": "object"
@@ -118241,16 +118387,6 @@
             "title": "Artifact Id",
             "type": "string"
           },
-          "budget": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/RunBudgetOut"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "cancel_requested_at": {
             "anyOf": [
               {
@@ -118262,6 +118398,16 @@
               }
             ],
             "title": "Cancel Requested At"
+          },
+          "cost": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunCostOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "created": {
             "anyOf": [
@@ -118479,6 +118625,26 @@
           "corpus"
         ],
         "title": "RunCorpusDetail",
+        "type": "object"
+      },
+      "RunCostOut": {
+        "properties": {
+          "final": {
+            "description": "False while a step is still running or its cost is not known yet; the amount can still grow.",
+            "title": "Final",
+            "type": "boolean"
+          },
+          "usd": {
+            "description": "What the run has cost so far: the settled cost of its steps and nested runs.",
+            "title": "Usd",
+            "type": "string"
+          }
+        },
+        "required": [
+          "usd",
+          "final"
+        ],
+        "title": "RunCostOut",
         "type": "object"
       },
       "RunDetailConsoleOut": {
@@ -119685,12 +119851,12 @@
             ],
             "title": "Average Usd"
           },
-          "has_runs": {
-            "title": "Has Runs",
+          "cost_final": {
+            "title": "Cost Final",
             "type": "boolean"
           },
-          "includes_reserved": {
-            "title": "Includes Reserved",
+          "has_runs": {
+            "title": "Has Runs",
             "type": "boolean"
           },
           "runs": {
@@ -119720,7 +119886,7 @@
           "runs",
           "steps_executed",
           "total_usd",
-          "includes_reserved",
+          "cost_final",
           "has_runs",
           "since",
           "until"
@@ -127088,7 +127254,7 @@
           },
           "run_failure": {
             "default": false,
-            "description": "This problem describes this run failing. For a child job of an instance workflow, the workflow reports its terminal failure once and this report closes no earlier problems. Other problems and jobs keep their own reports.",
+            "description": "This problem describes this run failing. For a child job of an instance workflow, it is shown on the workflow's own alert, opened now unless one is already open, and the workflow reports how the run ended on that same alert; this report closes no earlier problems. Other problems and jobs keep their own reports.",
             "title": "Run Failure",
             "type": "boolean"
           },
@@ -134831,6 +134997,30 @@
           "artifact_id"
         ],
         "title": "SkippedEventOut",
+        "type": "object"
+      },
+      "SkippedRow": {
+        "properties": {
+          "key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "SkippedRow",
         "type": "object"
       },
       "SlackSecretBody": {
@@ -144552,6 +144742,19 @@
             ],
             "description": "The saved run whose step outputs seed the test run.",
             "title": "Seed Run Id"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A saved version to test instead of the active one. Its readiness check must show no problem except the data-sharing acknowledgements. Not combined with from_step, seed_run_id or replay_run_id.",
+            "title": "Version"
           }
         },
         "title": "TestRunStart",
@@ -156073,6 +156276,7 @@
           },
           "rejected_24h": {
             "default": 0,
+            "description": "Signed calls turned away because too many runs were open, or because the call used an old address (the start was turned on again or its secret replaced since). Calls with a wrong signature or an old timestamp are not counted here; the audit log records them as workflow_trigger.rejected.",
             "title": "Rejected 24H",
             "type": "integer"
           }
@@ -156298,6 +156502,7 @@
           },
           "rejected_24h": {
             "default": 0,
+            "description": "Signed calls turned away because too many runs were open, or because the call used an old address (the start was turned on again or its secret replaced since). Calls with a wrong signature or an old timestamp are not counted here; the audit log records them as workflow_trigger.rejected.",
             "title": "Rejected 24H",
             "type": "integer"
           },
@@ -156739,6 +156944,50 @@
         "title": "WorkflowActivationOut",
         "type": "object"
       },
+      "WorkflowAskLendersBody": {
+        "properties": {
+          "version": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The version whose missing consents to ask for; the active one, else the latest.",
+            "title": "Version"
+          }
+        },
+        "title": "WorkflowAskLendersBody",
+        "type": "object"
+      },
+      "WorkflowAskLendersOut": {
+        "properties": {
+          "asked": {
+            "description": "How many people the version still waits for were asked to lend; someone already asked in this authority epoch is not notified twice.",
+            "title": "Asked",
+            "type": "integer"
+          },
+          "version_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version Number"
+          }
+        },
+        "required": [
+          "asked"
+        ],
+        "title": "WorkflowAskLendersOut",
+        "type": "object"
+      },
       "WorkflowChangesOut": {
         "properties": {
           "against_activation_id": {
@@ -156877,6 +157126,84 @@
           "message"
         ],
         "title": "WorkflowCheckOut",
+        "type": "object"
+      },
+      "WorkflowConsentAskOut": {
+        "properties": {
+          "connection": {
+            "description": "Send this as connection when you lend it, e.g. agent:reviewer or linear.",
+            "title": "Connection",
+            "type": "string"
+          },
+          "consent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkflowConsentOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Your consent that lends it now; withdraw it with its id."
+          },
+          "disclosure": {
+            "description": "What lending it means, to be shown before you lend it.",
+            "title": "Disclosure",
+            "type": "string"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The latest end the workflow allows, if any.",
+            "title": "Expires At"
+          },
+          "kind": {
+            "description": "agent: one of your agents; connection: one of yours.",
+            "enum": [
+              "agent",
+              "connection"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "description": "The agent's slug or the connection's name.",
+            "title": "Name",
+            "type": "string"
+          },
+          "operations": {
+            "description": "What the workflow asks for; send these as operations to lend it.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Operations",
+            "type": "array"
+          },
+          "steps": {
+            "description": "The steps of the workflow that would use it.",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowStepRefOut"
+            },
+            "title": "Steps",
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind",
+          "connection",
+          "name",
+          "operations",
+          "steps",
+          "disclosure"
+        ],
+        "title": "WorkflowConsentAskOut",
         "type": "object"
       },
       "WorkflowConsentBody": {
@@ -157131,6 +157458,80 @@
           "granted_at"
         ],
         "title": "WorkflowConsentOut",
+        "type": "object"
+      },
+      "WorkflowConsentRequestOut": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "asks": {
+            "description": "What this workflow asks you to lend.",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowConsentAskOut"
+            },
+            "title": "Asks",
+            "type": "array"
+          },
+          "other_consents": {
+            "description": "Your live consents on this workflow that its current definition no longer asks for.",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowConsentOut"
+            },
+            "title": "Other Consents",
+            "type": "array"
+          },
+          "owner_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Email"
+          },
+          "owner_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Name"
+          },
+          "owner_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner User Id"
+          },
+          "workflow_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workflow Title"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "asks"
+        ],
+        "title": "WorkflowConsentRequestOut",
         "type": "object"
       },
       "WorkflowCreate": {
@@ -157896,6 +158297,12 @@
             "title": "Can Manage",
             "type": "boolean"
           },
+          "can_test_versions": {
+            "default": false,
+            "description": "True when the caller may start a test run of any saved version, not only the active one.",
+            "title": "Can Test Versions",
+            "type": "boolean"
+          },
           "deputy_view": {
             "default": false,
             "title": "Deputy View",
@@ -157906,6 +158313,14 @@
             "description": "An instance workflow: owned by Agnes, operated by admins.",
             "title": "Instance",
             "type": "boolean"
+          },
+          "instance_operations": {
+            "description": "What the caller may do to an instance workflow as an admin (activate, deactivate, pause, resume, start_run, test_run, save_version, resolve_outcome_unknown); with the engine switch off only the stopping ones; empty otherwise.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Instance Operations",
+            "type": "array"
           },
           "job_grant": {
             "anyOf": [
@@ -158216,6 +158631,145 @@
         "title": "WorkflowTaskList",
         "type": "object"
       },
+      "WorkflowTemplateDetailOut": {
+        "properties": {
+          "actions": {
+            "description": "The actions the template uses, by their contract titles.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Actions",
+            "type": "array"
+          },
+          "available": {
+            "description": "True when nothing it uses is off here.",
+            "title": "Available",
+            "type": "boolean"
+          },
+          "definition": {
+            "additionalProperties": true,
+            "title": "Definition",
+            "type": "object"
+          },
+          "department": {
+            "title": "Department",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "missing": {
+            "description": "The actions and workflow features it uses that are off on this instance.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "yaml": {
+            "title": "Yaml",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "department",
+          "summary",
+          "actions",
+          "missing",
+          "available",
+          "definition",
+          "yaml"
+        ],
+        "title": "WorkflowTemplateDetailOut",
+        "type": "object"
+      },
+      "WorkflowTemplateListOut": {
+        "properties": {
+          "departments": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Departments",
+            "type": "array"
+          },
+          "templates": {
+            "items": {
+              "$ref": "#/components/schemas/WorkflowTemplateOut"
+            },
+            "title": "Templates",
+            "type": "array"
+          }
+        },
+        "required": [
+          "templates",
+          "departments"
+        ],
+        "title": "WorkflowTemplateListOut",
+        "type": "object"
+      },
+      "WorkflowTemplateOut": {
+        "properties": {
+          "actions": {
+            "description": "The actions the template uses, by their contract titles.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Actions",
+            "type": "array"
+          },
+          "available": {
+            "description": "True when nothing it uses is off here.",
+            "title": "Available",
+            "type": "boolean"
+          },
+          "department": {
+            "title": "Department",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "missing": {
+            "description": "The actions and workflow features it uses that are off on this instance.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "department",
+          "summary",
+          "actions",
+          "missing",
+          "available"
+        ],
+        "title": "WorkflowTemplateOut",
+        "type": "object"
+      },
       "WorkflowVersionOut": {
         "properties": {
           "contract_drift": {
@@ -158257,6 +158811,19 @@
             "title": "Digest",
             "type": "string"
           },
+          "form_fields": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With the definition: the form this version starts from, as the JSON Schema a test run's input is checked against; null when it does not start from a form.",
+            "title": "Form Fields"
+          },
           "last_activation": {
             "anyOf": [
               {
@@ -158277,6 +158844,18 @@
               }
             ],
             "title": "Restored From"
+          },
+          "test_refusal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the caller may test saved versions but not this one, why: an Editor tests only a version the owner saved or one that was activated. Null otherwise.",
+            "title": "Test Refusal"
           },
           "version_number": {
             "title": "Version Number",
@@ -293276,7 +293855,7 @@
     },
     "/api/workflow-runs/{run_id}": {
       "get": {
-        "description": "One run: its steps, nested runs, every attempt and receipt, and which paths it exercised.",
+        "description": "One run: its steps, nested runs, every attempt and receipt, and which paths it exercised. An Editor, the person who started it or an active deputy may open it; a deputy who cannot read the workflow gets no definition.",
         "operationId": "show_run_api_workflow_runs__run_id__get",
         "parameters": [
           {
@@ -294000,6 +294579,146 @@
         ]
       }
     },
+    "/api/workflows/templates": {
+      "get": {
+        "description": "The curated workflow templates, grouped by department: starting points the designer adapts to a case.",
+        "operationId": "list_workflow_templates_api_workflows_templates_get",
+        "parameters": [
+          {
+            "description": "Only this department's templates.",
+            "in": "query",
+            "name": "department",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this department's templates.",
+              "title": "Department"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowTemplateListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Workflow Templates",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflows/templates/{template_id}": {
+      "get": {
+        "description": "One curated workflow template with its definition, as data and as YAML. Nothing is saved.",
+        "operationId": "get_workflow_template_api_workflows_templates__template_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "template_id",
+            "required": true,
+            "schema": {
+              "title": "Template Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowTemplateDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Workflow Template",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
     "/api/workflows/validate": {
       "post": {
         "description": "Check a definition without saving it. Returns every problem, each with a code and a path.",
@@ -294286,6 +295005,146 @@
           }
         },
         "summary": "Activate",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflows/{artifact_id}/consent-asks": {
+      "post": {
+        "description": "Ask each person whose consent or lent agent the version still misses to lend it (owner only, a person). Each gets one notification per missing consent and authority epoch; reading readiness asks nobody.",
+        "operationId": "ask_lenders_api_workflows__artifact_id__consent_asks_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkflowAskLendersBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowAskLendersOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ask Lenders",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflows/{artifact_id}/consent-request": {
+      "get": {
+        "description": "What this workflow asks you to lend (your agent or your connection), for which steps, and your consents on it. It needs no access to the workflow itself; anyone it asks nothing of gets 404.",
+        "operationId": "consent_request_api_workflows__artifact_id__consent_request_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowConsentRequestOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Consent Request",
         "tags": [
           "workflows"
         ]
@@ -295646,6 +296505,81 @@
         ]
       }
     },
+    "/api/workflows/{artifact_id}/recipients-preview": {
+      "post": {
+        "description": "Who a recipients step would contact if it ran now: its query, run read-only with the owner's data access. Nothing is sent. The owner only.",
+        "operationId": "preview_recipients_api_workflows__artifact_id__recipients_preview_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecipientsPreviewIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecipientsPreviewOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Recipients",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
     "/api/workflows/{artifact_id}/resume": {
       "post": {
         "description": "Resume a paused workflow (the owner; a deputy only after a pause the owner or a failure limit set).",
@@ -295713,7 +296647,7 @@
     },
     "/api/workflows/{artifact_id}/runs": {
       "get": {
-        "description": "The workflow's runs, newest first, optionally filtered by date, status group, mode and saved version. An Editor sees them; stays available when workflows are turned off.",
+        "description": "The workflow's runs, newest first, optionally filtered by date, status group, mode and saved version. An Editor or an active deputy sees them; stays available when workflows are turned off.",
         "operationId": "list_runs_api_workflows__artifact_id__runs_get",
         "parameters": [
           {
@@ -296218,7 +297152,7 @@
     },
     "/api/workflows/{artifact_id}/test-runs": {
       "post": {
-        "description": "Start a test run: reads run live, writes are simulated. With from_step and seed_run_id it starts at that step; with replay_run_id it runs the active version over that run's input.",
+        "description": "Start a test run: reads run live, writes are simulated. With from_step and seed_run_id it starts at that step; with replay_run_id it runs the active version over that run's input; with version it tests that saved version. A test reads with the owner's access, so an Editor tests only a version the owner saved or one that was activated (`403 owner_must_test` otherwise).",
         "operationId": "start_test_run_api_workflows__artifact_id__test_runs_post",
         "parameters": [
           {
