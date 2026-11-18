@@ -477,7 +477,7 @@ How an Artifact opens and which presentation choices, reader-menu shortcuts and 
 _Avoid_: Reader permissions (when only display choices are meant)
 
 **Full page**:
-An Artifact reader experience choice: members open the Artifact in its standalone viewer, which keeps the Artifact's own bar but leaves out the app's navigation, so the document has the whole window. It suits HTML app prototypes and mockups. The default opens the Artifact inside Agnes. The choice applies the next time someone opens the Artifact and does not change who can open it.
+An Artifact reader experience choice that opens the Artifact for members in its own viewer without the app's navigation, giving the document the whole window, as HTML app prototypes need. By default Artifacts open inside Agnes; the choice applies on the next opening and does not change who can open them.
 _Avoid_: Full screen (Present's browser full screen), standalone mode (implementation term)
 
 **Space**:
