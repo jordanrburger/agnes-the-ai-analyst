@@ -12,8 +12,8 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "0584_people_section"
-down_revision: str | None = "0583_tool_admin_read_only"
+revision: str = "0585_people_section"
+down_revision: str | None = "0584_usage_lookup_idx"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -992,7 +992,7 @@ These run on every PR and protect against the most dangerous mistakes:
 ## The People and Directory downgrade stash
 
 Rolling back to `0572_client_identity_hints` or any revision between it and
-`0590_directory_names` keeps what people and admins wrote. Each People downgrade
+`0591_directory_names` keeps what people and admins wrote. Each People downgrade
 (`0573`, `0574`, `0576`, `0578`, `0579`) copies every row and value it drops or
 rewrites into the table `directory_downgrade_stash (field, key, value jsonb)`:
 job descriptions, help records, directory corrections, Capabilities and their

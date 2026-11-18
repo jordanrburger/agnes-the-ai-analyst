@@ -10,7 +10,8 @@
     "0580_workflow_test_snapshots",
     "0581_workflow_prune_indexes",
     "0582_service_problem_posts",
-    "0583_tool_admin_read_only"
+    "0583_tool_admin_read_only",
+    "0584_usage_lookup_idx"
   ],
-  "stamp": "0584_people_section"
+  "stamp": "0585_people_section"
 }

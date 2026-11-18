@@ -6,7 +6,7 @@ import sqlalchemy as sa
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-_HEAD = "0590_directory_names"
+_HEAD = "0591_directory_names"
 _BASE = "0572_client_identity_hints"
 
 
