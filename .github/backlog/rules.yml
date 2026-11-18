@@ -7,6 +7,7 @@ definitions:
     lint: "Deterministic, done by the issue lint (scripts/backlog/lint_issue.py)."
     review: "Judgement, done by the checker agent; never auto-fixed."
   pattern: "A Python re expression, searched with re.MULTILINE. Title rules match the title; body rules match the section the rule names (Cause, Acceptance criteria, Done when) or, when it names none, the whole body."
+  optional: "A section rule with 'optional: true' is n/a when its section is absent and checked when the section is present. Without it a missing section fails the rule."
   kind_resolution:
     - kind: initiative
       when: "The issue is an epic in features.yml, or it has sub-issues and no '## Pattern' section."
@@ -133,6 +134,7 @@ kinds:
         severity: error
         check: lint
         rule: "A feature with staged enablement or a need for rapid independent disablement may declare one switch by registry name. Omit the section for ordinary delivery. Existing 'Not needed' declarations remain valid."
+        optional: true
         pattern: '\A(?:(?:New rollout switch|New kill switch|Existing switch): `?[a-z][a-z0-9_]*`?|Not needed: \S.{2,})\Z'
   task:
     required_sections: [Goal, Done when, Related]

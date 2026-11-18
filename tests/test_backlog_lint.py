@@ -226,6 +226,7 @@ CASES: list[tuple[str, str, dict[str, Any], str]] = [
     ("required-sections", "feature", {"body": _body("feature", "## Out of scope", "## Not doing")}, "fail"),
     ("B2-cause", "bug", {}, "pass"),
     ("B2-cause", "bug", {"body": _body("bug", "`src/db.py:42` drops", "Something drops")}, "fail"),
+    ("B2-cause", "bug", {"body": _body("bug", "## Cause", "## Mechanism")}, "fail"),
     ("F2-ears", "feature", {}, "pass"),
     ("F2-ears", "feature", {"body": _body("feature", "IF the rules file", "The rules file")}, "fail"),
     ("F5-feature-switch", "feature", {}, "pass"),
@@ -561,6 +562,11 @@ def test_load_rules_ignores_unknown_top_level_keys_and_accepts_single_inherits(t
             + " rule: r}\n"
             + MINIMAL_TAIL,
             "min_words is larger than max_words",
+        ),
+        (
+            "common:\n  - {id: C1-title-format, severity: error, check: lint, pattern: x, optional: maybe, rule: r}\n"
+            + MINIMAL_TAIL,
+            "optional must be true or false",
         ),
         (
             "common: []\nkinds: {sub-issue: {inherits: [bug], rules: []}}\nreadiness: {r0: a, r1: b, r2: c, r3: d}\n",
