@@ -1230,6 +1230,10 @@ _Avoid_: user, device
 The latest e-mails a client identity's sessions sent (`user.email`, `agnes.user`) that matched no account, shown to admins to help them assign it. Never used to attribute a session.
 _Avoid_: claimed e-mail, suggested owner
 
+**Suggested Account**:
+The one active account an identity's Identity Hint points at, shown to admins beside a client identity without an account: the same e-mail, the hint without a contractor `c_` prefix, or, at lower confidence, a name in the hint that matches exactly one account. Never applied on its own; an admin assigns.
+_Avoid_: suggested owner, automatic assignment
+
 **Identity Claims**:
 What a client identity's stored telemetry batches from the last 7 days say about who sent them: per batch, the `agnes.user`, `user.email`, `service.name` and `os.type` values and whether no e-mail arrived. Admins read them to decide whom to assign the identity to. Not a Knowledge Graph Claim.
 _Avoid_: identity attributes, sender details

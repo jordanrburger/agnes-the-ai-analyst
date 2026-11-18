@@ -144,6 +144,7 @@ class TestRegisterAllKinds:
         "admin-queue-notifications",
         "memory-question-asks",
         "sharepoint-crawl-watch",
+        "telemetry-identity-watch",
         "service-account-token-expiry",
         "data-app-jobs-due",
         "sharepoint-origin-classify",

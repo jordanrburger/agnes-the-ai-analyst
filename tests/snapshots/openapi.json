@@ -130473,6 +130473,21 @@
       },
       "SessionsWithoutAccount": {
         "properties": {
+          "assign": {
+            "anyOf": [
+              {
+                "enum": [
+                  "allowed",
+                  "needs_transcript_access"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assign"
+          },
           "identities": {
             "items": {
               "$ref": "#/components/schemas/UnassignedIdentity"
@@ -140822,6 +140837,54 @@
         "title": "SuggestRequest",
         "type": "object"
       },
+      "SuggestedAccount": {
+        "properties": {
+          "confidence": {
+            "enum": [
+              "high",
+              "low"
+            ],
+            "title": "Confidence",
+            "type": "string"
+          },
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "reason": {
+            "enum": [
+              "email",
+              "contractor",
+              "name"
+            ],
+            "title": "Reason",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "email",
+          "reason",
+          "confidence"
+        ],
+        "title": "SuggestedAccount",
+        "type": "object"
+      },
       "SuggestedCertifiedQuery": {
         "properties": {
           "id": {
@@ -149171,6 +149234,16 @@
           "sessions": {
             "title": "Sessions",
             "type": "integer"
+          },
+          "suggestion": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SuggestedAccount"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "value": {
             "title": "Value",
@@ -201233,7 +201306,7 @@
     },
     "/api/admin/telemetry/health": {
       "get": {
-        "description": "Session telemetry health for one period: whether the OTLP receiver refused requests, how close its slots are to the limit, how far the usage reports are behind what was received, and who is covered. Every figure covers the same minutes (`period`) except `freshness`, which is the state now. `verdict.loss_measured` is false until event completeness is measured, so `ok` never means nothing was lost. Answers 404 while the telemetry health switch is off.",
+        "description": "Session telemetry health for one period: whether the OTLP receiver refused requests, how close its slots are to the limit, how far the usage reports are behind what was received, and who is covered. Every figure covers the same minutes (`period`) except `freshness`, which is the state now. `verdict.loss_measured` is false until event completeness is measured, so `ok` never means nothing was lost. While the telemetry_identity_assign switch is on, each identity under `coverage.sessions_without_account` carries a `suggestion` (an account its hint points at, never applied on its own) and `assign` says whether this admin may assign identities. Answers 404 while the telemetry health switch is off.",
         "operationId": "telemetry_health_api_admin_telemetry_health_get",
         "parameters": [
           {
