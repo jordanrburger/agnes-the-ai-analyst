@@ -152,7 +152,9 @@ def _ai_provider_options(options: list[str]) -> list[str]:
     return [*options, *sorted(RUNTIME_ONLY_PROVIDERS - set(options))]
 
 
-_GROUP_LIST_SETTINGS = frozenset({"session_telemetry.required_for_groups", "corporate_memory_v2.knowledge_groups"})
+_GROUP_LIST_SETTINGS = frozenset(
+    {"session_telemetry.required_for_groups", "corporate_memory_v2.knowledge_groups", "people.unlisted_groups"}
+)
 
 
 def _group_option_labels() -> dict[str, list[str]]:
