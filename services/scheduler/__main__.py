@@ -582,6 +582,19 @@ def _corporate_memory_improve_schedule() -> "str | None":
     return _seconds_to_schedule(3600)
 
 
+def _session_sensitivity_schedule() -> "str | None":
+    try:
+        from app.instance_config import get_session_sensitivity_config
+        from src.repositories import use_pg
+
+        if not use_pg() or get_session_sensitivity_config() is None:
+            return None
+    except Exception:
+        logger.exception("scheduler: could not read session sensitivity config; no session-sensitivity-rate row")
+        return None
+    return _seconds_to_schedule(600)
+
+
 def _corporate_memory_check_schedule() -> "str | None":
     try:
         from app.instance_config import get_memory_config
@@ -1223,6 +1236,7 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     # unconditionally — harmless on a legacy-backend instance.
     "ducklake-maintenance": {"kind": "ducklake-maintenance", "idempotency_key": "ducklake-maintenance"},
     "jobs-prune": {"kind": "jobs-prune", "idempotency_key": "jobs-prune"},
+    "session-sensitivity-rate": {"kind": "session-sensitivity-rate", "idempotency_key": "session-sensitivity-rate"},
     # Jira organizations dimension. Daily rather than interval-driven: organization
     # names and detail fields change on a scale of weeks, and the refresh costs one
     # API request per organization. The handler no-ops when Jira is unconfigured, so
@@ -1898,6 +1912,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["session-facets"],
+            )
+        )
+
+    sensitivity_sched = _session_sensitivity_schedule()
+    if sensitivity_sched is not None:
+        jobs.append(
+            (
+                "session-sensitivity-rate",
+                sensitivity_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["session-sensitivity-rate"],
             )
         )
 

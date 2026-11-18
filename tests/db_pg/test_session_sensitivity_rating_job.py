@@ -1,0 +1,202 @@
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+
+import pytest
+import sqlalchemy as sa
+
+from src.session_sensitivity.contract import CategoryResult, Rating, error_rating
+from src.session_sensitivity.policy import SensitivityConfig
+
+NOW = datetime.now(UTC)
+ENDED = NOW - timedelta(hours=2)
+RUNNING = NOW - timedelta(minutes=3)
+
+
+class FakeProvider:
+    name = "fake"
+
+    def __init__(self):
+        self.calls = []
+        self.answer = {}
+        self.covered = None
+        self.fail = False
+
+    def rate(self, *, content_id, source, events, raw_lines, previous):
+        self.calls.append([event.key for event in events])
+        if self.fail:
+            return error_rating("provider down")
+        categories = {
+            name: CategoryResult(score=90.0, decision="yes") if name in self.answer else CategoryResult(1.0, "no")
+            for name in ("mnpi", "personal", "pii_high")
+        }
+        position = len(events) - 1 if self.covered is None else self.covered
+        return Rating(
+            status="ok",
+            covered_through_key=events[position].key,
+            categories=categories,
+            versions={"model": "m"},
+        )
+
+
+@pytest.fixture
+def job(pg_engine_at_head, monkeypatch):
+    from app import instance_config
+    from app.worker import kinds_session_sensitivity
+    from src import session_purge
+    from src.repositories.client_sessions_pg import ClientSessionsPgRepository
+    from src.repositories.session_classification_pg import SessionClassificationPgRepository
+    from src.repositories.usage_pg import UsagePgRepository
+
+    state = {"config": SensitivityConfig(), "withdrawn": []}
+    provider = FakeProvider()
+    repo = SessionClassificationPgRepository(pg_engine_at_head)
+    monkeypatch.setattr(instance_config, "get_session_sensitivity_config", lambda: state["config"])
+    monkeypatch.setattr("src.repositories.session_classification_repo", lambda: repo)
+    monkeypatch.setattr("src.repositories.client_sessions_repo", lambda: ClientSessionsPgRepository(pg_engine_at_head))
+    monkeypatch.setattr("src.repositories.usage_repo", lambda: UsagePgRepository(pg_engine_at_head))
+    monkeypatch.setattr(kinds_session_sensitivity, "provider_for", lambda config: provider)
+    monkeypatch.setattr(session_purge, "withdraw_held_signals", lambda ids: state["withdrawn"].extend(ids))
+    _enabled_since(pg_engine_at_head, NOW - timedelta(days=1))
+
+    class Job:
+        engine = pg_engine_at_head
+
+        def __init__(self):
+            self.repo = repo
+            self.provider = provider
+            self.state = state
+
+        def run(self, payload=None, **config):
+            state["config"] = replace(SensitivityConfig(), **config)
+            return kinds_session_sensitivity.run_session_sensitivity(payload or {})
+
+        def row(self, thread_id):
+            return repo.get("analyst", thread_id)
+
+    return Job()
+
+
+def _enabled_since(engine, at):
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "insert into session_sensitivity_state (key, value, updated_at) values ('enabled_since', cast(:v as jsonb), now()) "
+                "on conflict (key) do update set value = excluded.value"
+            ),
+            {"v": f'"{at.isoformat()}"'},
+        )
+
+
+def _append(engine, thread_id, texts, start, *, source="telemetry", first=0):
+    from src.repositories.client_sessions_pg import ClientSessionsPgRepository, Owner
+    from src.session_telemetry.events import SessionEvent
+
+    events = [
+        SessionEvent(
+            client="claude_code",
+            client_session_id=thread_id,
+            event_key=f"k{first + index}",
+            kind="prompt" if (first + index) % 2 == 0 else "response",
+            occurred_at=start + timedelta(seconds=first + index),
+            rank=0,
+            seq=first + index,
+            content=text,
+        )
+        for index, text in enumerate(texts)
+    ]
+    ClientSessionsPgRepository(engine).append(events, source=source, owner=Owner("owner", "token"))
+
+
+def _keys(row):
+    return [pair[0] for pair in row["checked"]]
+
+
+def test_unrated_session_is_rated_and_checked_part_stored(job):
+    _append(job.engine, "s1", ["hello", "world", "again"], ENDED)
+    assert job.run()["rated"] == 1
+    row = job.row("s1")
+    assert (row["status"], row["decision"], row["provider"]) == ("ok", "normal", "fake")
+    assert _keys(row) == ["k0", "k1", "k2"]
+    assert row["checked_chars"] == len("hello" + "world" + "again")
+    assert row["last_event_at"] is not None and row["content_seen_at"] is not None
+    assert "actions" in row["versions"]
+    assert job.run()["rated"] == 0
+    assert len(job.provider.calls) == 1
+
+
+def test_partial_coverage_never_marks_more_than_covered(job):
+    _append(job.engine, "s2", ["a", "b", "c", "d", "e"], ENDED)
+    job.provider.covered = 2
+    job.run()
+    assert _keys(job.row("s2")) == ["k0", "k1", "k2"]
+
+
+def test_rewritten_event_shrinks_checked_part(job):
+    _append(job.engine, "s3", ["one", "two", "three"], RUNNING)
+    job.run(seal_chars=1)
+    assert _keys(job.row("s3")) == ["k0", "k1", "k2"]
+    _append(job.engine, "s3", ["TWO rewritten"], RUNNING, source="file", first=1)
+    job.provider.fail = True
+    job.run()
+    assert len(job.provider.calls) == 2
+    assert _keys(job.row("s3")) == ["k0"]
+
+
+def test_error_keeps_previous_rating_and_counts_attempts(job):
+    _append(job.engine, "s4", ["a", "b"], ENDED)
+    job.provider.answer = {"mnpi"}
+    job.run()
+    _append(job.engine, "s4", ["c"], ENDED, first=2)
+    job.provider.fail = True
+    assert job.run()["errors"] == 1
+    job.run()
+    row = job.row("s4")
+    assert (row["status"], row["attempts"], row["decision"]) == ("error", 2, "restrict")
+    assert _keys(row) == ["k0", "k1"]
+
+
+def test_running_session_never_loosens(job):
+    _append(job.engine, "s5", ["a", "b"], RUNNING)
+    job.provider.answer = {"mnpi"}
+    job.run(seal_chars=1)
+    assert job.row("s5")["decision"] == "restrict"
+    assert job.state["withdrawn"] == ["s5"]
+    _append(job.engine, "s5", ["c"], RUNNING, first=2)
+    job.provider.answer = set()
+    job.run(seal_chars=1)
+    row = job.row("s5")
+    assert row["decision"] == "restrict"
+    assert row["categories"]["mnpi"]["decision"] == "no"
+    assert row["content_seen_at"] is None
+
+
+def test_sessions_before_switch_on_are_skipped(job):
+    _append(job.engine, "s6", ["old", "talk"], ENDED)
+    _enabled_since(job.engine, NOW - timedelta(minutes=30))
+    assert job.run()["rated"] == 0
+    assert job.row("s6") is None
+    window = {"from": (ENDED - timedelta(hours=1)).isoformat(), "to": (ENDED + timedelta(hours=1)).isoformat()}
+    assert job.run(window)["rated"] == 1
+
+
+def test_changed_actions_redecide_stored_ratings_without_the_provider(job):
+    _append(job.engine, "s7", ["a", "b"], ENDED)
+    job.provider.answer = {"personal"}
+    job.run()
+    row = job.row("s7")
+    assert row["decision"] == "erase"
+    assert row["erase_due_at"] == row["last_event_at"] + timedelta(minutes=30, days=7)
+    result = job.run(actions={"personal": "restrict", "pii_high": "erase", "mnpi": "restrict"})
+    row = job.row("s7")
+    assert (result["redecided"], row["decision"], row["erase_due_at"]) == (1, "restrict", None)
+    assert len(job.provider.calls) == 1
+    assert job.run(actions={"personal": "erase", "pii_high": "erase", "mnpi": "restrict"})["redecided"] == 1
+    assert job.row("s7")["decision"] == "erase"
+
+
+def test_session_without_events_is_not_due(job):
+    _append(job.engine, "s8", ["<system-reminder>only injected</system-reminder>"], ENDED)
+    result = job.run()
+    assert (result["rated"], result["errors"]) == (0, 0)
+    assert job.provider.calls == []
+    assert job.row("s8") is None

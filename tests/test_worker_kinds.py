@@ -134,6 +134,7 @@ class TestRegisterAllKinds:
         "product-events-flush",
         "product-events-prune",
         "jobs-prune",
+        "session-sensitivity-rate",
         "product-events-unfinished-turns",
         "product-events-backfill",
         "wallet-reconcile",

@@ -40,6 +40,7 @@ class SessionClassification(Base):
     rated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_event_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     erase_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    content_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         CheckConstraint(

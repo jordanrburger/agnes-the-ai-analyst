@@ -20,6 +20,37 @@ _CHUNKS = SessionClassificationChunk.__table__
 _HISTORY = SessionClassificationHistory.__table__
 _STATE = SessionSensitivityState.__table__
 ENABLED_SINCE_KEY = "enabled_since"
+ANALYST_SOURCE = "analyst"
+STORE_CLIENTS = ("claude_code", "codex")
+CONTENT_KINDS = ("prompt", "response", "tool_call", "tool_result")
+_DUE_CANDIDATES = sa.text(
+    "with sessions as ("
+    "select s.client_session_id as thread_id, s.owner_user_id as user_id, "
+    "coalesce(s.first_event_at, s.first_received_at) as first_at, "
+    "coalesce(s.last_event_at, s.last_received_at) as end_at, s.last_received_at as changed_at "
+    "from client_sessions s where s.client = any(:clients) and s.owner_user_id is not null "
+    "and exists (select 1 from client_session_events e where e.part = s.part and e.session_id = s.id "
+    "and e.kind = any(:kinds)) "
+    "union all "
+    "select u.session_id, min(u.user_id), min(coalesce(u.started_at, u.uploaded_at, u.extracted_at)), "
+    "max(coalesce(u.ended_at, u.started_at, u.uploaded_at, u.extracted_at)), "
+    "max(greatest(u.uploaded_at, u.extracted_at)) "
+    "from usage_session_summary u where u.user_id is not null and not exists ("
+    "select 1 from client_sessions s where s.client = any(:clients) and s.client_session_id = u.session_id) "
+    "group by u.session_id having count(distinct u.user_id) = 1 "
+    "and sum(u.user_messages + u.assistant_messages + u.tool_calls) > 0) "
+    "select c.thread_id, c.user_id, c.first_at, c.end_at, c.changed_at, "
+    "sc.checked, sc.decision, sc.status, sc.rated_at, sc.categories "
+    "from sessions c left join session_classification sc on sc.source = :source and sc.thread_id = c.thread_id "
+    "where sc.purged_at is null "
+    "and not exists (select 1 from private_client_sessions pc "
+    "where pc.client_session_id = c.thread_id and pc.user_id = c.user_id) "
+    "and (c.first_at >= :since or sc.rated_at is not null or sc.status = 'error' "
+    "or c.end_at between cast(:window_from as timestamptz) and cast(:window_to as timestamptz)) "
+    "and (sc.thread_id is null or sc.rated_at is null or sc.status <> 'ok' or sc.content_seen_at is null "
+    "or c.changed_at > sc.content_seen_at) "
+    "order by c.changed_at, c.thread_id limit :limit"
+)
 
 
 def _effective() -> Any:
@@ -49,6 +80,8 @@ class SessionClassificationPgRepository:
         last_event_at: datetime | None,
         chunks: Sequence[Mapping[str, Any]],
         thresholds_version: int = 1,
+        erase_due_at: datetime | None = None,
+        content_seen_at: datetime | None = None,
     ) -> None:
         values = {
             "user_id": user_id,
@@ -65,7 +98,8 @@ class SessionClassificationPgRepository:
             "last_event_at": last_event_at,
             "rated_at": sa.func.now(),
             "classified_at": sa.func.now(),
-            "erase_due_at": None,
+            "erase_due_at": erase_due_at,
+            "content_seen_at": content_seen_at,
         }
         if status == "ok":
             values.update(attempts=0, error_mark=False, error=None)
@@ -197,6 +231,85 @@ class SessionClassificationPgRepository:
             )
             value = conn.execute(sa.select(_STATE.c.value).where(_STATE.c.key == ENABLED_SINCE_KEY)).scalar_one()
         return datetime.fromisoformat(value)
+
+    def due_candidates(
+        self, limit: int, *, since: datetime, window: tuple[datetime, datetime] | None = None
+    ) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                _DUE_CANDIDATES,
+                {
+                    "source": ANALYST_SOURCE,
+                    "clients": list(STORE_CLIENTS),
+                    "kinds": list(CONTENT_KINDS),
+                    "since": since,
+                    "window_from": window[0] if window else None,
+                    "window_to": window[1] if window else None,
+                    "limit": limit,
+                },
+            ).mappings()
+            return [dict(row) for row in rows]
+
+    def shrink_checked(
+        self,
+        source: str,
+        thread_id: str,
+        *,
+        checked: Sequence[Sequence[str]],
+        checked_chars: int,
+        was_rated_at: datetime | None,
+    ) -> bool:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.update(_TABLE)
+                .where(
+                    _TABLE.c.source == source,
+                    _TABLE.c.thread_id == thread_id,
+                    _TABLE.c.rated_at.is_not_distinct_from(was_rated_at),
+                )
+                .values(checked=[list(pair) for pair in checked], checked_chars=checked_chars, content_seen_at=None)
+            )
+        return result.rowcount > 0
+
+    def mark_seen(self, source: str, thread_id: str, *, at: datetime, was_rated_at: datetime | None) -> bool:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.update(_TABLE)
+                .where(
+                    _TABLE.c.source == source,
+                    _TABLE.c.thread_id == thread_id,
+                    _TABLE.c.rated_at.is_not_distinct_from(was_rated_at),
+                )
+                .values(content_seen_at=at)
+            )
+        return result.rowcount > 0
+
+    def actions_stale_page(self, digest: str, limit: int, after: tuple[str, str] | None = None) -> list[dict[str, Any]]:
+        conditions = [
+            _TABLE.c.purged_at.is_(None),
+            _TABLE.c.rated_at.is_not(None),
+            _TABLE.c.thresholds_version != 0,
+            _TABLE.c.categories != sa.text("'{}'::jsonb"),
+            _TABLE.c.versions["actions"].astext.is_distinct_from(digest),
+        ]
+        if after is not None:
+            conditions.append(sa.tuple_(_TABLE.c.source, _TABLE.c.thread_id) > sa.tuple_(after[0], after[1]))
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.select(
+                    _TABLE.c.source,
+                    _TABLE.c.thread_id,
+                    _TABLE.c.categories,
+                    _TABLE.c.versions,
+                    _TABLE.c.decision,
+                    _TABLE.c.rated_at,
+                    _TABLE.c.last_event_at,
+                )
+                .where(*conditions)
+                .order_by(_TABLE.c.source, _TABLE.c.thread_id)
+                .limit(limit)
+            )
+            return [dict(row) for row in rows.mappings()]
 
     def get(self, source: str, thread_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
