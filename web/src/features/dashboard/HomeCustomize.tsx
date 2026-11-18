@@ -52,9 +52,9 @@ const SECTION_ICON: Record<HomeSection, ReactNode> = {
 
 export function CustomizeLink({ onClick }: { onClick: () => void }) {
   return (
-    <Button variant="invisible" size="small" onClick={onClick}>
+    <Button variant="invisible" size="small" aria-label="Customize" onClick={onClick}>
       <LayoutDashboard size={16} aria-hidden />
-      Customize
+      <span className="landing-hero__aside-label">Customize</span>
     </Button>
   )
 }

@@ -1247,7 +1247,7 @@ export function Tiles({
         }
       >
         {monitoring?.status}
-        {monitoring && (filled > 6 || !!numberSearch) && (
+        {monitoring && (filled > 12 || !!numberSearch) && (
           <DebouncedSearchInput
             q={numberSearch}
             onCommit={monitoring.onSearch}

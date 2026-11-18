@@ -22,8 +22,6 @@ import { LoadingRows, NeedItemRow } from './YourDay'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { TellSomeone, adminMessage } from './TellSomeone'
 import { useMonitoringHome, type DescribedFinding } from './MonitoringHome'
-import { DeltaChip } from '../../patterns/DeltaChip'
-import { Sparkline } from '../../patterns/Sparkline'
 import { askInChat } from '../../patterns/askHandoff'
 import { FactBadge } from './FactBadge'
 import { helpQuestion } from './YourDay'
@@ -125,7 +123,9 @@ const UPKEEP: Record<string, (n: number) => string> = {
   agent_share_requests: (n) => `${pluralize(n, 'agent share request')} to answer`,
 }
 
-export function upkeepLinks(items: DayItem[]): { key: string; label: string; href: string }[] {
+export function upkeepLinks(
+  items: DayItem[],
+): { key: string; label: string; href: string; queue?: string }[] {
   const kindOf = (item: DayItem) =>
     item.kind === 'inbox' && item.item.kind === 'admin_queue'
       ? (item.item.target_type ?? undefined)
@@ -139,11 +139,13 @@ export function upkeepLinks(items: DayItem[]): { key: string; label: string; hre
   return items.flatMap((item) => {
     const kind = kindOf(item)
     const grouped = kind && UPKEEP[kind] && (sizes.get(kind) ?? 0) > 1
-    if (!grouped) return [{ key: item.id, label: item.title, href: item.action.href }]
+    if (!grouped) return [{ key: item.id, label: item.title, href: item.action.href, queue: kind }]
     if (seen.has(kind)) return []
     seen.add(kind)
     const label = UPKEEP[kind]
-    return label ? [{ key: kind, label: label(sizes.get(kind)!), href: item.action.href }] : []
+    return label
+      ? [{ key: kind, label: label(sizes.get(kind)!), href: item.action.href, queue: kind }]
+      : []
   })
 }
 
@@ -594,7 +596,7 @@ interface TriageState {
   pending: boolean
   asked: DayItem[]
   coming: DayItem[]
-  upkeep: { key: string; label: string; href: string }[]
+  upkeep: { key: string; label: string; href: string; queue?: string }[]
   quietTasks: DayItem[]
   stuck: AgentDay[]
   needsFailed: boolean
@@ -790,23 +792,15 @@ function StartCard({ item }: { item: DayItem }) {
         <article className="start-card">
           <p className="start-card__kind">
             <span className="start-card__dot" data-tone="bad" aria-hidden="true" />
-            Number needs attention
+            {[finding.name, finding.value].filter(Boolean).join(' · ')}
           </p>
-          <div className="start-card__figure">
-            {finding.value && <span className="start-card__value">{finding.value}</span>}
-            {finding.change && <DeltaChip {...finding.change} tone="neutral" />}
-            <span className="start-card__name">{finding.name}</span>
-          </div>
-          {finding.series && finding.series.length > 1 && (
-            <Sparkline values={finding.series} className="start-card__spark" />
+          <p className="start-card__title">{sentence(finding.headline)}</p>
+          {finding.nextStep && (
+            <p className="start-card__body">Next: {sentence(finding.nextStep)}</p>
           )}
-          <p className="start-card__body">
-            {sentence(finding.headline)}
-            {finding.nextStep ? ` Next: ${sentence(finding.nextStep)}` : ''}
-          </p>
           <div className="start-card__actions">
             <Button
-              variant="primary"
+              variant="secondary"
               size="small"
               aria-label={`Draft a message about ${finding.name}`}
               onClick={() => onFinding(findingId, true)}
@@ -834,9 +828,9 @@ function StartCard({ item }: { item: DayItem }) {
           )}
           <div className="start-card__actions">
             {inline ? (
-              <NotificationResolve item={item.item} resolve={resolve} lead />
+              <NotificationResolve item={item.item} resolve={resolve} />
             ) : (
-              <Button variant="primary" size="small" onClick={() => open(item)}>
+              <Button variant="secondary" size="small" onClick={() => open(item)}>
                 {item.action.label}
               </Button>
             )}
@@ -869,11 +863,11 @@ function StartCard({ item }: { item: DayItem }) {
         <p className="start-card__title">{item.context || 'Needs you'}</p>
         <div className="start-card__actions">
           {adminOnly(item, isAdmin) ? (
-            <Button variant="primary" size="small" onClick={() => onAskAdmin(item)}>
+            <Button variant="secondary" size="small" onClick={() => onAskAdmin(item)}>
               Ask an admin
             </Button>
           ) : (
-            <Button asChild variant="primary" size="small">
+            <Button asChild variant="secondary" size="small">
               <AppLink href={item.action.href}>{item.action.label}</AppLink>
             </Button>
           )}
@@ -897,7 +891,7 @@ function StartCard({ item }: { item: DayItem }) {
         <p className="start-card__title">{item.title}</p>
         <div className="start-card__actions">
           <Button
-            variant="primary"
+            variant="secondary"
             size="small"
             onClick={() => void askInChat(helpQuestion(item), [], item.about)}
           >
@@ -1089,7 +1083,7 @@ export function UpNext() {
                     <ListRow
                       key={link.key}
                       href={link.href}
-                      mark={<InboxMark kind="admin_queue" size={28} />}
+                      mark={<InboxMark kind="admin_queue" targetType={link.queue} size={28} />}
                       title={link.label}
                     />
                   )),
