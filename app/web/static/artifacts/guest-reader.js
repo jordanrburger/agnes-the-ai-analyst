@@ -40,6 +40,7 @@
   var drafts = draftApi && draftReader && frame && /^[0-9a-f]{32}$/.test(draftLoad) ?
     draftApi.store(draftApi.PREFIX + share + ":" + draftVersion + ":" + draftPage + ":" + draftReader, draftReader, showDraft) : null;
   var draftPort = null;
+  var draftDoc = "";
   var draftState = "";
   var leaving = false;
   var warning = false;
@@ -85,6 +86,7 @@
 
   function draftMessage(data) {
     if (!drafts || leaving || drafts.gone() || data.load !== draftLoad || !sameDocument(data)) { return; }
+    if (typeof data.doc !== "string" || !/^[0-9a-f]{32}$/.test(data.doc) || data.doc === draftDoc) { return; }
     if (typeof MessageChannel !== "function" || !frame.contentWindow) { return; }
     if (draftPort) {
       draftPort.onmessage = null;
@@ -93,7 +95,8 @@
     var channel = new MessageChannel();
     draftPort = channel.port1;
     draftPort.onmessage = portMessage;
-    frame.contentWindow.postMessage({ type: "draft-bind" }, "*", [channel.port2]);
+    draftDoc = data.doc;
+    frame.contentWindow.postMessage({ type: "draft-bind", doc: draftDoc }, "*", [channel.port2]);
     draftState = "";
     toDocument({ type: "draft-restore", fields: drafts.values() });
     showDraft();

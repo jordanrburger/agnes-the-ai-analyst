@@ -4117,11 +4117,14 @@ Anonymous readers keep nothing. The store is `guest-drafts.js`
   share id, version and page from its own script tag. The chrome answers
   only a hello whose token, share, version and page equal what it loaded:
   it opens a `MessageChannel` and transfers one port to the document with
-  `draft-bind`. From then on every draft message in both directions
+  `draft-bind`. Each hello also names a random document id the helper
+  makes once per document; the chrome binds only the first hello of a
+  document id (repeats get nothing), a new id closes the old port and
+  binds again, and the helper takes only a `draft-bind` that echoes its
+  own id. From then on every draft message in both directions
   (`draft-restore`, `draft-set`, `draft-clear`, `draft-skip`,
   `respond-opened`, `draft-state`) travels only over that port; the chrome
-  ignores draft messages posted to its window, and a new matching hello
-  closes the old port. The port dies with the document, so a document the
+  ignores draft messages posted to its window. The port dies with the document, so a document the
   frame navigates to afterwards, or before its first load, has neither the
   port nor the token and gets nothing, whatever the order of `load` and
   `guest-ready`. The reader, version and page in the key come from what

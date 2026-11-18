@@ -275,7 +275,8 @@ const fromParent = (data, source, origin, ports) => (winListeners.message || [])
   .forEach(fn => fn({source: source || parent, origin: origin || ORIGIN, data, ports: ports || []}));
 const makePort = log => ({onmessage: null, postMessage(m) { log.push(Object.assign(JSON.parse(JSON.stringify(m)), {via: 'port'})); }});
 const port = makePort(posted);
-const connect = () => fromParent({type: 'draft-bind'}, parent, ORIGIN, [port]);
+const helloDoc = () => (posted.find(m => m.type === 'draft-hello') || {}).doc;
+const connect = () => fromParent({type: 'draft-bind', doc: helloDoc()}, parent, ORIGIN, [port]);
 const restore = fields => {
   if (!port.onmessage) { connect(); }
   if (port.onmessage) { port.onmessage({data: {type: 'draft-restore', fields}}); }
@@ -326,7 +327,9 @@ const scenarios = {
     f.hidden.value = 'x'; user(f.hidden);
     f.secret.value = 'no'; user(f.secret);
     f.named.value = 'me@example.org'; user(f.named);
-    return {sets: sets(N1), hello: posted[0]};
+    const {doc, ...hello} = posted[0];
+    return {sets: sets(N1), hello, doc: /^[0-9a-f]{32}$/.test(doc),
+      sameDoc: posted.filter(m => m.type === 'draft-hello').every(m => m.doc === doc)};
   },
   async restores_once_into_untouched_fields_without_echo() {
     const f = form();
@@ -356,20 +359,22 @@ const scenarios = {
     const unbound = posted.filter(m => m.type === 'draft-set').length;
     fromParent({type: 'guest-config'});
     const strangerPort = makePort([]);
-    fromParent({type: 'draft-bind'}, stranger, ORIGIN, [strangerPort]);
+    fromParent({type: 'draft-bind', doc: helloDoc()}, stranger, ORIGIN, [strangerPort]);
     const otherOriginPort = makePort([]);
-    fromParent({type: 'draft-bind'}, parent, 'null', [otherOriginPort]);
-    fromParent({type: 'draft-bind'}, parent, ORIGIN, []);
+    fromParent({type: 'draft-bind', doc: helloDoc()}, parent, 'null', [otherOriginPort]);
+    fromParent({type: 'draft-bind', doc: helloDoc()}, parent, ORIGIN, []);
+    const otherDocPort = makePort([]);
+    fromParent({type: 'draft-bind', doc: 'e'.repeat(32)}, parent, ORIGIN, [otherDocPort]);
     fromParent({type: 'draft-restore', fields: {'f:n:q#0': 'window restore'}});
     const afterRefused = f.q0.value;
     restore({'f:n:q#0': 'current'});
     const latePort = makePort([]);
-    fromParent({type: 'draft-bind'}, parent, ORIGIN, [latePort]);
+    fromParent({type: 'draft-bind', doc: helloDoc()}, parent, ORIGIN, [latePort]);
     fromParent({type: 'guest-config'});
     let code = null;
     try { window.Agnes.draft.set('k', 5); } catch (e) { code = e.code; }
     return {unbound, afterRefused, q0: f.q0.value, replayed: sets(),
-      otherPorts: [strangerPort, otherOriginPort, latePort].filter(p => p.onmessage !== null).length,
+      otherPorts: [strangerPort, otherOriginPort, otherDocPort, latePort].filter(p => p.onmessage !== null).length,
       windowDrafts: posted.filter(m => m.via !== 'port' && m.type !== 'draft-hello').length,
       hellos: posted.filter(m => m.type === 'draft-hello').map(m => m.load), code};
   },
@@ -558,9 +563,11 @@ const window = {
 vm.runInNewContext(SOURCE, {window, document, navigator: {}, URL, TextEncoder, Date, MessageChannel});
 const D = window.AgnesDrafts;
 const fromFrame = (data, source) => (winListeners.message || []).forEach(fn => fn({source: source || frameWindow, data}));
+const DOC1 = '1'.repeat(32);
+const DOC2 = '2'.repeat(32);
 const hello = extra => {
   const before = framePorts.length;
-  fromFrame(Object.assign({type: 'draft-hello', load: LOAD, share: 's1', version: '2', page: ''}, extra || {}));
+  fromFrame(Object.assign({type: 'draft-hello', load: LOAD, doc: DOC1, share: 's1', version: '2', page: ''}, extra || {}));
   return framePorts.length > before ? framePorts[framePorts.length - 1] : null;
 };
 const runTimers = () => { while (timers.length) { timers.shift()(); } };
@@ -580,7 +587,7 @@ const scenarios = {
     frameListeners.load();
     fromFrame({type: 'guest-ready'});
     n.postMessage({type: 'draft-set', key: 'f:n:q#1', value: 'after events'});
-    const again = hello();
+    const again = hello({doc: DOC2});
     n.postMessage({type: 'draft-set', key: 'f:n:q#1', value: 'old port'});
     window.AgnesGuestDrafts.mayLeave();
     again.postMessage({type: 'draft-set', key: 'f:n:q#1', value: 'after leaving'});
@@ -588,6 +595,22 @@ const scenarios = {
     return {refused, rebound: again !== null && again !== n, fields: saved().fields,
       restores: portInbox.filter(m => m.type === 'draft-restore').map(r => r.fields),
       windowDrafts: toFrame.filter(m => m.type !== 'guest-config' && m.type !== 'draft-bind').length};
+  },
+  async duplicate_hellos_of_one_document_keep_one_channel() {
+    const first = hello();
+    const repeated = hello();
+    fromFrame({type: 'guest-config'});
+    const badDoc = hello({doc: 'not hex'});
+    first.postMessage({type: 'draft-set', key: 'f:i:notes', value: 'one'});
+    first.postMessage({type: 'respond-opened', keys: ['f:i:notes']});
+    runTimers();
+    const afterFirst = {stored: saved().fields['f:i:notes'].v, warned: warned()};
+    const reloaded = hello({doc: DOC2});
+    first.postMessage({type: 'draft-set', key: 'f:i:notes', value: 'dead port'});
+    reloaded.postMessage({type: 'draft-set', key: 'f:i:notes', value: 'two'});
+    runTimers();
+    return {repeated, badDoc, afterFirst, reloaded: reloaded !== null, stored: saved().fields['f:i:notes'].v,
+      binds: toFrame.filter(m => m.type === 'draft-bind').map(m => m.doc)};
   },
   async a_replacement_after_binding_gets_no_state_and_cannot_write() {
     const n = hello();
@@ -876,6 +899,8 @@ def _chrome(scenario: str):
 def test_drafts_serialize_each_kind_of_field_and_skip_secret_ones():
     result = _draft_helper("serializes_each_kind")
     assert result["hello"] == {"type": "draft-hello", "load": "c" * 32, "share": "sh1", "version": "3", "page": ""}
+    assert result["doc"] is True
+    assert result["sameDoc"] is True
     assert result["sets"] == {
         "f:n:q#0": "a",
         "f:n:q#1": "b",
@@ -978,6 +1003,16 @@ def test_the_chrome_binds_a_load_only_to_its_own_token_and_document_over_a_port(
     }
     assert result["restores"] == [{}, {"f:n:q#0": "current", "f:n:q#1": "after events"}]
     assert result["windowDrafts"] == 0
+
+
+def test_repeated_hellos_of_one_document_keep_one_channel_and_a_reload_rebinds():
+    result = _chrome("duplicate_hellos_of_one_document_keep_one_channel")
+    assert result["repeated"] is None
+    assert result["badDoc"] is None
+    assert result["afterFirst"] == {"stored": "one", "warned": 0}
+    assert result["reloaded"] is True
+    assert result["stored"] == "two"
+    assert result["binds"] == ["1" * 32, "2" * 32]
 
 
 def test_a_replacement_document_after_binding_gets_no_state_and_cannot_write():

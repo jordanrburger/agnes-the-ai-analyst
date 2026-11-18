@@ -88,7 +88,7 @@
   var DRAFT_RESTORE_MS = 5000;
   var DRAFT_RESTORE_WRITES = 5;
   var drafts = {
-    port: null, restored: false, restoring: false, touched: {}, latest: {},
+    port: null, doc: "", restored: false, restoring: false, touched: {}, latest: {},
     custom: {}, customSet: {}, pending: {}, written: {}, writes: {}, observer: null, scheduled: false,
     state: "", submitKeys: null
   };
@@ -1170,11 +1170,23 @@
     }
   }
 
+  function draftDocument() {
+    var bytes = new Uint8Array(16);
+    if (window.crypto && typeof window.crypto.getRandomValues === "function") {
+      window.crypto.getRandomValues(bytes);
+    } else {
+      for (var i = 0; i < bytes.length; i++) { bytes[i] = Math.floor(Math.random() * 256); }
+    }
+    return Array.prototype.map.call(bytes, function (b) { return (b < 16 ? "0" : "") + b.toString(16); }).join("");
+  }
+
   function draftHello(load) {
     if (!window.parent || window.parent === window) { return; }
+    if (!drafts.doc) { drafts.doc = draftDocument(); }
     window.parent.postMessage({
       type: "draft-hello",
       load: load,
+      doc: drafts.doc,
       share: share,
       version: script.getAttribute("data-version") || "",
       page: script.getAttribute("data-page") || ""
@@ -1199,7 +1211,8 @@
       if (!data || typeof data !== "object") { return; }
       if (data.type === "guest-config") {
         if (!drafts.port) { draftHello(load); }
-      } else if (data.type === "draft-bind" && !drafts.port && event.ports && event.ports[0]) {
+      } else if (data.type === "draft-bind" && !drafts.port && drafts.doc && data.doc === drafts.doc &&
+          event.ports && event.ports[0]) {
         drafts.port = event.ports[0];
         drafts.port.onmessage = draftPortMessage;
         draftReplay();
