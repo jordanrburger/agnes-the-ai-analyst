@@ -5057,6 +5057,16 @@ FIELDS: dict[str, _Field] = {
         "is shared at once with an Undo. Sharing with everyone still asks. Off by default.",
         "control": "toggle",
     },
+    "features.settings_follow_approval_level": {
+        "label": "Agent settings changes follow the approval level",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "Changes an agent makes to its own settings and schedules from a person's chat follow how much that "
+        "person lets the agent do without asking. Deleting an agent, raising its autonomy, sharing with everyone "
+        "and removing every limit always ask. Off by default.",
+        "control": "toggle",
+    },
     "features.approval_levels": {
         "label": "Choose how much agents may do without asking",
         "area": "ai",
@@ -8135,6 +8145,16 @@ FIELDS: dict[str, _Field] = {
         "help": "On Health & impact and the Conversation Taxonomy, count only conversations a person started that "
         "ran at least one turn, so scheduled, delegated and API runs and notification feeds don't skew the "
         "comparison of conversations an item reached with those it didn't.",
+        "control": "toggle",
+    },
+    "corporate_memory_v2.use_report": {
+        "label": "Memory use report",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Turn on GET /api/memory/use-report and agnes admin memory use-report: per approved item, the "
+        "conversations it was loaded into, searched for and cited in, the context it cost, and conversations where "
+        "it may have applied but was neither loaded nor cited.",
         "control": "toggle",
     },
     "features.memory_decision_effects": {

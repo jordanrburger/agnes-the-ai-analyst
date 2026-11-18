@@ -9442,6 +9442,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "and API runs and notification feeds."
             ),
         },
+        "use_report": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Memory use report: per approved item, the conversations it was loaded into, searched for and "
+                "cited in, its context cost, and conversations it may have missed."
+            ),
+        },
     },
     "wallet": {
         "enabled": {
@@ -11519,6 +11527,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Share artifacts from chat: in a person's own live chat, sharing with people and groups happens at "
                 "once, with an Undo. OFF by default. Takes effect on the next approval card."
+            ),
+        },
+        "settings_follow_approval_level": {
+            "kind": "bool",
+            "default": _flag_default("features", "settings_follow_approval_level", False),
+            "hint": (
+                "Settings and schedule changes an agent makes from a person's chat follow that person's approval "
+                "level; a few always ask. OFF by default. Takes effect on the next request."
             ),
         },
         "approval_levels": {
