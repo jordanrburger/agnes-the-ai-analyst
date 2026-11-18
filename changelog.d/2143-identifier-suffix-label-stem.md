@@ -1,8 +1,9 @@
 ### Fixed
-- **Entity resolution no longer joins different products because their names hold only an identifier
-  label.** With an identifying attribute such as a product's SKU, a node named after its label and value,
-  like `SKU STRS-5562332`, used to get the name key `sku`, so every product named that way merged into one
-  node; projects named `Project PRJ-104` had the same hole. The identifier-suffix key is now kept only when
-  what remains after the identifier names something besides the attribute's label, the type's name or a
-  word such as `id`, `no` or `code`, so `Tarnside Ridge Rain Shell TRRS-9419527` still joins
-  `Tarnside Ridge Rain Shell`.
+- **Entity resolution no longer merges two records that hold different values of an identifying
+  attribute.** With an identifying attribute such as a product's SKU, products named like
+  `SKU STRS-5562332` all shared the name key `sku`, and `Rain Shell RS-100` and `Rain Shell RS-200`
+  shared `rain shell`, so automatic reconciliation could fold different products into one node.
+  Reconciliation and the resolution review plan now keep records whose identifier values differ apart,
+  and hold a record without one apart when it matches several such records, proposing it for review
+  instead (`identifier_conflict` or `several_candidates`). The identifier-suffix name key is also no
+  longer made when what is left names only the attribute or the type.

@@ -37,7 +37,6 @@ _TOKEN_SPLIT = re.compile(r"[^0-9a-z]+")
 _MAX_QUALIFIER_TOKENS = 3
 _MIN_CORE_CHARS = 3
 _AGNES_VENDOR = "agnes"
-_IDENTIFIER_LABEL_TOKENS = frozenset({"id", "no", "nr", "num", "number", "code", "ref", "reference"})
 
 
 @dataclass(frozen=True)
@@ -88,12 +87,7 @@ def _name_key(words: Sequence[str], type_: str, rule: str) -> MatchKey | None:
 
 
 def _names_something(words: Sequence[str], attr: str, type_: str) -> bool:
-    label = (
-        set(tokens(attr.replace("_", " ")))
-        | set(tokens(type_.replace("_", " ")))
-        | AUTOMATIC_GENERIC_TOKENS
-        | _IDENTIFIER_LABEL_TOKENS
-    )
+    label = set(tokens(attr.replace("_", " "))) | set(tokens(type_.replace("_", " ")))
     return any(t not in label for t in words)
 
 
@@ -136,6 +130,19 @@ def identifier_value(attr: str, words: Sequence[str]) -> str:
 
 def identifier_values(attrs: Mapping[str, Any], attr: str) -> frozenset[str]:
     return frozenset("-".join(w) for w in (tokens(v) for v in _values(attrs, [attr])) if w)
+
+
+def held_identifier_values(attrs: Mapping[str, Any], names: Iterable[str]) -> dict[str, frozenset[str]]:
+    held = {name: identifier_values(attrs, name) for name in names}
+    return {name: values for name, values in held.items() if values}
+
+
+def clashing_identifier(left: Mapping[str, frozenset[str]], right: Mapping[str, frozenset[str]]) -> str | None:
+    return next((name for name, values in sorted(left.items()) if name in right and not values & right[name]), None)
+
+
+def identifiers_clash(left: Mapping[str, frozenset[str]], right: Mapping[str, frozenset[str]]) -> bool:
+    return clashing_identifier(left, right) is not None
 
 
 def match_keys(
