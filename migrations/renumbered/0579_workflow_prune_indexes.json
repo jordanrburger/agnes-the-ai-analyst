@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0578_identity_admin_notified"
+    "0578_identity_admin_notified",
+    "0579_usage_events_time_idx"
   ],
-  "stamp": "0580_workflow_prune_indexes"
+  "stamp": "0581_workflow_prune_indexes"
 }
