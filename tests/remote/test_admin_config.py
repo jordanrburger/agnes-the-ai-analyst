@@ -274,6 +274,7 @@ SWEEP: dict[str, SweptFlag] = {
     "extraction_facts_table_parts": SweptFlag(("extraction", "facts", "table_parts_enabled")),
     "chat_vertex_background_default": SweptFlag(("chat", "vertex_background_default")),
     "extraction_facts_batch_default": SweptFlag(("extraction", "facts", "batch_by_default")),
+    "extraction_facts_ledger_rows": SweptFlag(("extraction", "facts", "ledger_rows_enabled")),
     "extraction_facts_empty_reply_guard": SweptFlag(("extraction", "facts", "empty_reply_guard_enabled")),
     "extraction_facts_table_relationships": SweptFlag(("extraction", "facts", "table_relationships_enabled")),
     "mcp_query_param_token": SweptFlag(
@@ -495,6 +496,7 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "improvement_review_counts"), inert_while_off=("corporate_memory_v2",)
     ),
     "memory_check_recovery": SweptFlag(("features", "memory_check_recovery"), inert_while_off=("corporate_memory_v2",)),
+    "memory_check_backfill": SweptFlag(("features", "memory_check_backfill"), inert_while_off=("corporate_memory_v2",)),
     "admin_queue_skips_linked_reports": SweptFlag(("features", "admin_queue_skips_linked_reports")),
     "keboola_precision_notice": SweptFlag(("features", "keboola_precision_notice")),
     "native_table_definition_push": SweptFlag(("features", "native_table_definition_push")),
@@ -632,6 +634,10 @@ SWEEP: dict[str, SweptFlag] = {
     "telemetry_health": SweptFlag(
         ("features", "telemetry_health"),
         (StatusProbe("admin", "/api/admin/telemetry/health", (404,), (200,)),),
+    ),
+    "worker_load_metrics": SweptFlag(
+        ("features", "worker_load_metrics"),
+        (StatusProbe("admin", "/api/admin/telemetry/worker-load", (404,), (200,)),),
     ),
     "report_actions": SweptFlag(("features", "report_actions_enabled")),
     "watch_channel_edit": SweptFlag(("features", "watch_channel_edit")),

@@ -1,6 +1,8 @@
 {
   "apply": [
-    "0575_artifact_open_as"
+    "0575_artifact_open_as",
+    "0576_sharepoint_facts_docs",
+    "0577_worker_load_minutes"
   ],
-  "stamp": "0576_workflow_test_snapshots"
+  "stamp": "0578_workflow_test_snapshots"
 }

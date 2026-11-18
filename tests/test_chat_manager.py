@@ -4779,7 +4779,9 @@ def test_concurrent_resume_live_serialized_no_double_spawn(tmp_path, monkeypatch
         )
         assert not provider.paused, f"no sandbox should be left parked/leaked in the provider: {provider.paused}"
         assert live.state == SessionState.ACTIVE
-        alive_tasks = [t for t in live.tasks if not t.done()]
+        alive_tasks = [
+            t for t in live.tasks if not t.done() and t.get_coro().__qualname__ != "ChatManager._run_auto_title"
+        ]
         assert len(alive_tasks) == 2, (
             f"expected exactly 2 live tasks (pump+wait), got {len(alive_tasks)} "
             "— extra tasks are orphaned pump/wait survivors from a double-resume"

@@ -1121,8 +1121,8 @@ retry-empty, a sharded crawl's parent, streamed passes and folder reindexes.
   `interrupted_reason: spend_cap`, manual triggers answer `409
   facts_spend_cap_reached` and streamed enqueues skip; nothing restarts by
   itself. If the ledger cannot be read, or the amount is not a usable number, the pass stops with
-  `spend_cap_unreadable`. On with no amount caps nothing, and
-  `facts_spend_cap.status` says `no_cap_set`. It can overshoot by the calls in
+  `spend_cap_unreadable`. With no amount set the cap is 50 US dollars a day; an
+  amount of 0 caps nothing, and `facts_spend_cap.status` says `no_cap_set`. It can overshoot by the calls in
   flight, and batch results count only once collected, so the document limit is
   what bounds a batch pass.
 

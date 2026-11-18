@@ -128,6 +128,8 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "otlp_outcome_minutes": ["minute", "replica", "signal", "outcome"],
     "otlp_rejected_token_minutes": ["minute", "replica", "token_id", "user_id", "reason", "scheme", "user_agent"],
     "otlp_lock_wait_minutes": ["minute", "replica"],
+    "worker_route_minutes": ["minute", "replica", "method", "route"],
+    "worker_load_minutes": ["minute", "replica"],
     "private_client_sessions": ["client_session_id", "user_id"],
     "artifact_user_grants": ["artifact_id", "user_id"],
     "artifact_access_ends": ["artifact_id", "target_kind", "target_id"],
@@ -274,6 +276,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     # SharePoint crawl per-file state (0110) — PG-only with no DuckDB
     # source; PK is (connection_id, kind, stable_id), not "id".
     "sharepoint_crawl_items": ["connection_id", "kind", "stable_id"],
+    "sharepoint_facts_docs": ["connection_id", "doc_key"],
     # per-collection fact stats (0105) — PG-only with no DuckDB source; the
     # summary row is keyed by the collection alone, the two membership
     # tables by (collection, fact) / (collection, edge). `extraction_

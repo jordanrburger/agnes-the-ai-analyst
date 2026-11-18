@@ -1,7 +1,7 @@
 """Outbox of service problem posts to the instance alert webhook
 
-Revision ID: 0578_service_problem_posts
-Revises: 0577_workflow_prune_indexes
+Revision ID: 0580_service_problem_posts
+Revises: 0579_workflow_prune_indexes
 Create Date: 2026-11-18
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0578_service_problem_posts"
-down_revision: str | Sequence[str] | None = "0577_workflow_prune_indexes"
+revision: str = "0580_service_problem_posts"
+down_revision: str | Sequence[str] | None = "0579_workflow_prune_indexes"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
