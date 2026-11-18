@@ -4221,6 +4221,15 @@ FIELDS: dict[str, _Field] = {
         "start where telemetry is off and not required.",
         "control": "toggle",
     },
+    "features.worker_load_metrics": {
+        "label": "Measure API worker load",
+        "area": "server",
+        "group": "Observability",
+        "tier": "advanced",
+        "help": "Records per minute what each route costs every server process in requests, wall time and CPU, "
+        "the event-loop lag and the wait for a database connection, and keeps seven days of it.",
+        "control": "toggle",
+    },
     "features.telemetry_health": {
         "label": "Show session telemetry health",
         "area": "privacy",

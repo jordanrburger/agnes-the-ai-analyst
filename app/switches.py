@@ -5576,6 +5576,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="worker_load_metrics",
+        purpose="rollout",
+        issue=7708,
+        introduced="2026-11-18",
+        config_keys=("features", "worker_load_metrics"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="operations",
+        editable=True,
+        description=(
+            "API worker load metrics: every server process records, per minute, the request count, wall time "
+            "and CPU time of each route, its event-loop lag and how long requests waited for a database "
+            "connection, and keeps seven days of it. `GET /api/admin/telemetry/worker-load`, `agnes admin "
+            "telemetry worker-load` and the MCP tool `admin_telemetry_worker_load` show the routes that use "
+            "the most CPU and the state of each process. Off: nothing is measured or stored, the route "
+            "answers 404 and the command and the tool are hidden. A change reaches every process within ten "
+            "seconds. Postgres only."
+        ),
+    ),
+    Switch(
         name="agent_instruction_history",
         purpose="rollout",
         issue=4330,

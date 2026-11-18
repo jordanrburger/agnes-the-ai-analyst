@@ -1283,6 +1283,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "admin_telemetry_required",
     "admin_telemetry_quiet",
     "admin_telemetry_health",
+    "admin_telemetry_worker_load",
     "telemetry_status",
     "admin_telemetry_identity_assign",
     "admin_telemetry_identity_unassign",
@@ -2857,6 +2858,14 @@ def feature_hidden_tool_names() -> frozenset[str]:
         health_on = False
     if not health_on:
         hidden.add("admin_telemetry_health")
+    try:
+        from src.observability.worker_load import enabled as worker_load_enabled
+
+        worker_load_on = worker_load_enabled()
+    except Exception:  # noqa: BLE001
+        worker_load_on = False
+    if not worker_load_on:
+        hidden.add("admin_telemetry_worker_load")
     try:
         from src.issue_triage import triage_on
 
@@ -9724,6 +9733,22 @@ def register_foundation_tools(
                 f"{base_url}/api/admin/telemetry/health",
                 headers=headers_fn(),
                 params={"window": window},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True, title="Read API Worker Load")
+    async def admin_telemetry_worker_load(window: str = "1h", limit: int = 50) -> dict:
+        """API worker load (admin only): the routes that used the most CPU, with request count, wall time and CPU on the event loop and in worker threads, and per server process the event-loop lag, the CPU not attributed to a route and the database connection pool waits. `window` is 15m, 1h, 6h or 24h; `limit` caps the routes listed.
+
+        Mirrors ``GET /api/admin/telemetry/worker-load`` and ``agnes admin telemetry worker-load``.
+        """
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/admin/telemetry/worker-load",
+                headers=headers_fn(),
+                params={"window": window, "limit": limit},
                 timeout=30,
             )
             _raise_for_status_with_detail(r)

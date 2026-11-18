@@ -1622,6 +1622,86 @@ module puts on the VM and narrows with `compose_service` and `process_role`.
 A series that no dashboard or monitor reads is cost without use: ship it
 together with the widget or monitor that needs it.
 
+## API worker load
+
+With the `worker_load_metrics` switch on (off by default,
+[`feature-flags.md`](feature-flags.md)), every server process measures what its
+own work costs and writes it to Postgres once every 10 seconds, the same way the
+OTLP receiver keeps its outcome ledger: counters in memory, one upsert per open
+minute, 7 days kept, pruned hourly. Off, nothing is measured: a request pays one
+flag check in each of the two middlewares and nothing else runs. Each process rereads the
+switch every 10 seconds, so a change needs no restart. Postgres only.
+
+Read it with `GET /api/admin/telemetry/worker-load` (`agnes admin telemetry
+worker-load`, MCP `admin_telemetry_worker_load`), which sums a period, or from
+the two tables for per-minute detail. `replica` is `host:pid:start`, one value
+per process lifetime, as in `otlp_outcome_minutes`, so the two join on
+`minute` and `replica`.
+
+`worker_route_minutes`, one row per minute, process, method and route template
+(never the raw path; an unmatched request is `__unmatched__`, an unusual method
+`OTHER`):
+
+| Column | Meaning |
+|---|---|
+| `requests` | requests that ended in this minute |
+| `wall_ms_sum`, `wall_ms_max` | time from the first middleware to the end of the response |
+| `loop_cpu_ms_sum` | CPU the event-loop thread spent in the route's own task |
+| `thread_cpu_ms_sum` | CPU worker threads spent on work this request handed them |
+| `cpu_ms_max` | the most CPU (loop plus threads) one request used |
+
+`worker_load_minutes`, one row per minute and process:
+
+| Column | Meaning |
+|---|---|
+| `lag_samples`, `lag_ms_sum`, `lag_ms_max` | event-loop lag: how late a 250 ms timer fired, four samples a second; the mean is `lag_ms_sum / lag_samples` |
+| `process_cpu_ms` | CPU of the whole process, every thread, from the operating system |
+| `loop_thread_cpu_ms` | CPU of the event-loop thread alone |
+| `background_thread_cpu_ms` | CPU of threads working for no request: jobs, background loops, work that outlived its request |
+| `pool_acquires` | connections taken from the app-state pool |
+| `pool_waits`, `pool_wait_ms_sum`, `pool_wait_ms_max` | acquisitions that took 1 ms or longer (timed-out attempts included), and the time from asking to holding a connection, which includes opening a new one when the pool grows |
+| `pool_timeouts` | acquisitions that gave up |
+| `pool_in_use_max`, `pool_capacity` | most connections checked out at once, against pool size plus overflow |
+
+### What CPU per route means
+
+A worker runs many requests on one event-loop thread, so a clock read at the
+start and the end of a request would count everyone else's work too. Two
+things are measured instead, both with the CPU clock of the running thread
+(`time.thread_time`), which does not advance while the thread waits for the
+interpreter lock, a database or a socket:
+
+- `loop_cpu_ms_sum`: the route's own task, innermost in the middleware stack,
+  is timed step by step: every stretch between two points where it yields to
+  the event loop. It covers routing, the dependencies, the handler and
+  serialising and writing the response.
+- `thread_cpu_ms_sum`: work a request hands to a thread through
+  `asyncio.to_thread` or the threadpool that runs synchronous handlers and
+  dependencies is timed inside that thread, whichever task of the request
+  handed it over.
+
+Both are measurements of every request, not samples. What they leave out is
+measured too, per process and minute:
+`process_cpu_ms - sum(loop_cpu_ms_sum + thread_cpu_ms_sum) - background_thread_cpu_ms`,
+returned as `unattributed_cpu_ms`. It holds:
+
+- the middleware around the route and the HTTP server itself (reading
+  sockets, parsing, timers), which cost about the same for every route;
+  `loop_thread_cpu_ms` minus the loop CPU of the routes shows how much of the
+  event-loop thread that is;
+- tasks a handler starts itself (`asyncio.gather`, a background task) and the
+  server's own background loops on the event loop;
+- native threads a library starts on its own (a DuckDB query runs mostly
+  there), so a query route's CPU is understated by that amount;
+- threads started any other way (`loop.run_in_executor` directly, a library's
+  own pool), and garbage collection, which is charged to whichever step
+  triggered it.
+
+A request is booked in the minute it ends, so a long request's CPU can land in
+a later minute than the process CPU it belongs to; compare over several
+minutes. A WebSocket is not measured; a streamed response counts until its
+last byte.
+
 ## OpenTelemetry export — opt-in, one span per LLM completion
 
 Agnes can ship traces to any OTLP/HTTP collector. It is off until an admin

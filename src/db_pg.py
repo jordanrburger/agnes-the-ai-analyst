@@ -44,6 +44,7 @@ import sqlalchemy as sa
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from src.audit_context import auto_correlation_id
+from src.observability import worker_load
 
 
 class Base(DeclarativeBase):
@@ -396,10 +397,18 @@ class LoopReservedQueuePool(sa.pool.QueuePool):
         except sa.exc.TimeoutError:
             holds.end(hold)
             holds.report_exhaustion(capacity=self.size() + max(self._max_overflow, 0))
+            if worker_load.active():
+                worker_load.pool_timed_out(
+                    time.monotonic() - hold.since, self.checkedout(), self.size() + max(self._max_overflow, 0)
+                )
             raise
         except BaseException:
             holds.end(hold)
             raise
+        if worker_load.active():
+            worker_load.pool_acquired(
+                time.monotonic() - hold.since, self.checkedout(), self.size() + max(self._max_overflow, 0)
+            )
         record_info = connection.record_info
         if record_info is None:
             holds.end(hold)

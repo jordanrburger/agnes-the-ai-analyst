@@ -638,6 +638,10 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "telemetry_health"),
         (StatusProbe("admin", "/api/admin/telemetry/health", (404,), (200,)),),
     ),
+    "worker_load_metrics": SweptFlag(
+        ("features", "worker_load_metrics"),
+        (StatusProbe("admin", "/api/admin/telemetry/worker-load", (404,), (200,)),),
+    ),
     "report_actions": SweptFlag(("features", "report_actions_enabled")),
     "watch_channel_edit": SweptFlag(("features", "watch_channel_edit")),
     "session_analysis_failure_issues": SweptFlag(
