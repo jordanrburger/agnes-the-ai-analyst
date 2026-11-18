@@ -23,8 +23,10 @@ from __future__ import annotations
 
 import datetime as dt
 
+import pytest
 import sqlalchemy as sa
 
+import src.sharepoint_access.scope as scope_module
 from src.sharepoint_access.scope import read_scope_for_user as _scope
 
 from tests.db_pg.test_graph_read_pg import (  # noqa: F401  (pg_env/repo are fixtures)
@@ -322,7 +324,9 @@ def test_edges_extension_is_capped_and_flagged_independently(pg_env, repo):
     assert len([e for e in result["edges"] if e["type"] == "in_industry"]) == 1
 
 
-def test_edges_endpoint_filtered_reads_match_the_unfiltered_read(pg_env, repo):
+@pytest.mark.parametrize("wide_share", [0.0, 1.1])
+def test_edges_endpoint_filtered_reads_match_the_unfiltered_read(pg_env, repo, monkeypatch, wide_share):
+    monkeypatch.setattr(scope_module, "WIDE_READER_SHARE", wide_share)
     _seed_two_collections()
     ids = _seed_g1_graph(repo)
     c3 = repo.create_node(type="client")

@@ -433,6 +433,40 @@ def test_endpoint_only_fact_visible_in_search_via_readable_edge_claim(pg_env, re
     assert subjects[dst]["claim_count"] == 0  # own-claims-only, matching claims()
 
 
+def test_type_only_search_reads_the_same_through_the_narrowed_candidates(pg_env, repo, monkeypatch):
+    import src.repositories.graph_pg as graph_pg_module
+    from src.repositories import users_repo
+
+    _seed_uploader("uploader1")
+    _seed_collection(collection_id=CORPUS_A, created_by="uploader1")
+    _seed_collection(collection_id=CORPUS_B, created_by="uploader1")
+    _seed_corpus_file(corpus_id=CORPUS_A, file_id="cf_a1")
+    _seed_corpus_file(corpus_id=CORPUS_B, file_id="cf_b1")
+    own_a = repo.create_node(type="engagement")
+    repo.add_claim(fact_id=own_a, corpus_file_id="cf_a1", corpus_id=CORPUS_A, file_sha256="sha1", quote="In A.")
+    own_b = repo.create_node(type="engagement")
+    repo.add_claim(fact_id=own_b, corpus_file_id="cf_b1", corpus_id=CORPUS_B, file_sha256="sha1", quote="In B.")
+    via_a = repo.create_node(type="engagement")
+    via_b = repo.create_node(type="engagement")
+    for end, file_id, corpus in ((via_a, "cf_a1", CORPUS_A), (via_b, "cf_b1", CORPUS_B)):
+        edge = repo.create_edge(src=own_b, type="relates_to", dst=end)
+        repo.add_claim(edge_id=edge, corpus_file_id=file_id, corpus_id=corpus, file_sha256="sha1", quote="Linked.")
+    for user, corpora in (("rex", [CORPUS_A]), ("wanda", [CORPUS_A, CORPUS_B])):
+        users_repo().create(id=user, email=f"{user}@test.com", name=user)
+        for corpus in corpora:
+            _make_group_with_grant(pg_env, group_name=f"g-{user}-{corpus}", collection_id=corpus, member_user_id=user)
+
+    expected = {"rex": {own_a, via_a}, "wanda": {own_a, own_b, via_a, via_b}}
+    for user, ids in expected.items():
+        narrowed = [repo.search(_scope(_dict_user(user)), type="engagement", limit=k) for k in (1, 100)]
+        with monkeypatch.context() as patched:
+            patched.setattr(graph_pg_module, "SUPERSET_MAX_CLAIMS", -1)
+            walked = [repo.search(_scope(_dict_user(user)), type="engagement", limit=k) for k in (1, 100)]
+        assert narrowed == walked, user
+        assert {s["id"] for s in walked[1]["subjects"]} == ids, user
+        assert walked[0]["limit_applied"] is True, user
+
+
 def test_endpoint_only_fact_visible_in_neighbors_via_readable_edge_claim(pg_env, repo):
     """Bullet 1: neighbors() from the src also reaches the endpoint-only
     dst — this is exactly the shape of the live Run P failure."""
@@ -908,6 +942,23 @@ def test_search_applies_a_statement_timeout(pg_env, repo):
         event.remove(repo._engine, "before_cursor_execute", _capture)
 
     assert any("SET LOCAL statement_timeout" in s for s in statements)
+
+
+@pytest.mark.parametrize(
+    "probe_sql, expected", [("SELECT pg_sleep(2)::text AS v", "fallback"), ("SELECT 'probe' AS v", "probe")]
+)
+def test_a_plan_probe_keeps_the_read_statement_bound(pg_env, repo, probe_sql, expected):
+    import sqlalchemy as sa
+    from src.repositories.graph_pg import _STATEMENT_TIMEOUT_MS, _first_plan_to_finish
+
+    with repo._engine.begin() as conn:
+        conn.execute(sa.text(f"SET LOCAL statement_timeout = {_STATEMENT_TIMEOUT_MS}"))
+        rows = _first_plan_to_finish(
+            conn, [(sa.text(probe_sql), {}, 50), (sa.text("SELECT 'fallback' AS v"), {}, None)]
+        )
+        bound = conn.execute(sa.text("SELECT setting FROM pg_settings WHERE name = 'statement_timeout'")).scalar()
+    assert [r["v"] for r in rows] == [expected]
+    assert int(bound) == _STATEMENT_TIMEOUT_MS
 
 
 # ---------------------------------------------------------------------------

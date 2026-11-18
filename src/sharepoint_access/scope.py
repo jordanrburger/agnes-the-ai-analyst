@@ -31,6 +31,9 @@ from src.source_anchors import (
 )
 
 MAX_FILE_ID_ARRAY = 100_000
+EDGE_WALK_PROBE_MS = 2_000
+WIDE_READER_SHARE = 0.5
+SUPERSET_MAX_CLAIMS = 50_000
 FOLDER_COUNT_KEYS = ("files_seen", "files_indexed", "files_unchanged", "files_failed", "files_removed")
 SEARCH_WORK_MEM = "16MB"
 _RAISE_WORK_MEM = sa.text(
@@ -44,6 +47,24 @@ _CORE_EDGE_TYPE_NAMES = frozenset(edge_type for _, edge_type, _ in CORE_EDGE_TYP
 _LACKS_EDGE_COLLECTION = sa.text(
     "SELECT NOT EXISTS (SELECT 1 FROM graph_collection_stats) OR EXISTS (SELECT 1 FROM graph_collection_stats"
     f" WHERE edges_count > 0 AND NOT (corpus_id = ANY(:rs_readable)) AND {not_anchor_sql('corpus_id')})"
+)
+
+_READABLE_EDGE_SHARE = sa.text(
+    "SELECT CAST(SUM(CASE WHEN corpus_id = ANY(:rs_readable) THEN edges_count ELSE 0 END) AS FLOAT)"
+    f" / NULLIF(SUM(edges_count), 0) FROM graph_collection_stats WHERE {not_anchor_sql('corpus_id')}"
+)
+_READABLE_CLAIMS = sa.text(
+    "SELECT CASE WHEN EXISTS (SELECT 1 FROM graph_collection_stats) THEN"
+    " COALESCE(SUM(claims_count) FILTER (WHERE corpus_id = ANY(:rs_readable)), 0) END FROM graph_collection_stats"
+)
+_CLAIMS_PER_FILE = sa.text(
+    "SELECT CAST(SUM(claims_count) AS FLOAT) / NULLIF(SUM(documents_with_claims), 0)"
+    " FROM graph_collection_stats WHERE corpus_id = ANY(:rs_readable)"
+)
+_READABLE_FILE_COUNT = sa.text(
+    "SELECT (SELECT COUNT(*) FROM corpus_files f WHERE f.corpus_id = ANY(:rs_readable) AND f.sp_origin <> 'sharepoint')"
+    " + (SELECT COUNT(*) FROM sp_file_bindings b WHERE b.binding_state = 'verified'"
+    " AND b.acl_set_id = ANY(:rs_sp_sets) AND b.corpus_id = ANY(:rs_readable))"
 )
 
 
@@ -93,6 +114,18 @@ def edges_at_nodes(
     if not clauses:
         return None
     return Sql(f"SELECT e.id FROM edges e WHERE e.type = :edge_type AND {' AND '.join(clauses)}", params)
+
+
+def with_endpoint_types(pin: Sql, src_type: str | None, dst_type: str | None) -> Sql:
+    clauses = [pin.text]
+    params = dict(pin.params)
+    if src_type:
+        clauses.append("e.src IN (SELECT tn.id FROM nodes tn WHERE tn.type = :pin_src_type)")
+        params["pin_src_type"] = src_type
+    if dst_type:
+        clauses.append("e.dst IN (SELECT tn.id FROM nodes tn WHERE tn.type = :pin_dst_type)")
+        params["pin_dst_type"] = dst_type
+    return Sql(" AND ".join(clauses), params)
 
 
 def edges_of_type(edge_type: str, src_id: str | None = None, dst_id: str | None = None) -> Sql:
@@ -151,7 +184,13 @@ def gated_edges_select(src_type: str | None, dst_type: str | None, *, type_bind:
     )
 
 
-def edge_page(
+@dataclass(frozen=True)
+class EdgePlan:
+    sql: Sql
+    probe_ms: int | None = None
+
+
+def edge_plans(
     scope: ReadScope,
     edge_type: str,
     node_pin: Sql | None,
@@ -160,10 +199,28 @@ def edge_page(
     src_type: str | None,
     dst_type: str | None,
     conn: Any,
-) -> Sql:
+) -> list[EdgePlan]:
+    walk = _walk_edge_page(edge_type, node_pin, gate, endpoint_visible, src_type, dst_type)
     if node_pin is None and _type_first_plan(scope, conn, edge_type, src_type, dst_type):
         page = _type_first_edge_page(scope, edge_type, gate, endpoint_visible, src_type, dst_type)
-        return Sql(page.text, {**page.params, "edge_type": edge_type})
+        first = EdgePlan(Sql(page.text, {**page.params, "edge_type": edge_type}))
+        if scope.sp_active:
+            return [first]
+        share = scope.readable_edge_share(conn)
+        if share is not None and share < WIDE_READER_SHARE:
+            return [first]
+        return [EdgePlan(walk, EDGE_WALK_PROBE_MS), first]
+    return [EdgePlan(walk)]
+
+
+def _walk_edge_page(
+    edge_type: str,
+    node_pin: Sql | None,
+    gate: Callable[[Sql | None], Sql],
+    endpoint_visible: Callable[[str], Sql],
+    src_type: str | None,
+    dst_type: str | None,
+) -> Sql:
     visible = gate(node_pin)
     src_ok, dst_ok = endpoint_visible("e.src"), endpoint_visible("e.dst")
     clauses = ["e.type = :edge_type"]
@@ -216,7 +273,7 @@ def _type_first_edge_page(
     src_type: str | None,
     dst_type: str | None,
 ) -> Sql:
-    visible = gate(scope.edges_of_type_candidates(edge_type, None, None))
+    visible = gate(scope.edges_of_type_candidates(edge_type, None, None, src_type=src_type, dst_type=dst_type))
     late = not scope.sp_active
     selected = gated_edges_select(None, None) if late else gated_edges_select(src_type, dst_type)
     src_ok, dst_ok = endpoint_visible("g.src"), endpoint_visible("g.dst")
@@ -972,9 +1029,9 @@ class ReadScope:
             },
         )
 
-    def any_evidence_sql(self, vis_ec: Sql) -> AnyEvidenceSql:
+    def any_evidence_sql(self, vis_ec: Sql, *, unbounded: bool = False) -> AnyEvidenceSql:
         reads = self._anchor_reads
-        if not reads.exist or reads.disabled or self.all_evidence:
+        if self.all_evidence or ((not reads.exist or reads.disabled) and not unbounded):
             return AnyEvidenceSql(
                 test="EXISTS (SELECT 1 FROM counted_claims cc WHERE cc.subject_id = cand.subject_id)\n"
                 f"                            OR EXISTS (SELECT 1 FROM endpoint_claims ec WHERE ec.subject_id = cand.subject_id AND {vis_ec})"
@@ -1065,6 +1122,63 @@ class ReadScope:
             dict(vis.params),
         )
 
+    def readable_edge_share(self, conn: Any) -> float | None:
+        readable = self.accessible_collection_ids
+        if readable is None:
+            return None
+        share = conn.execute(_READABLE_EDGE_SHARE, {"rs_readable": sorted(readable)}).scalar()
+        return None if share is None else float(share)
+
+    def readable_claims_estimate(self, conn: Any) -> float | None:
+        readable = self.accessible_collection_ids
+        if readable is None:
+            return None
+        claims = conn.execute(_READABLE_CLAIMS, {"rs_readable": sorted(readable)}).scalar()
+        if claims is None:
+            return None
+        if not self.sp_active:
+            return float(claims)
+        per_file = conn.execute(_CLAIMS_PER_FILE, {"rs_readable": sorted(readable)}).scalar()
+        if per_file is None:
+            return 0.0
+        files = conn.execute(
+            _READABLE_FILE_COUNT,
+            {"rs_readable": sorted(readable), "rs_sp_sets": list(self.readable_sets.set_ids)},
+        ).scalar()
+        return float(files or 0) * float(per_file)
+
+    def readable_subject_superset(self) -> Sql | None:
+        readable = self.accessible_collection_ids
+        if readable is None:
+            return None
+        reads = self._anchor_reads
+        params: dict[str, Any] = {"rs_superset_readable": sorted(readable)}
+        in_readable = "sc.corpus_id = ANY(:rs_superset_readable)"
+        wheres: list[str] = []
+        if self.sp_active:
+            wheres.append(
+                f"{in_readable} AND sc.corpus_file_id = ANY(ARRAY(SELECT sf.id FROM corpus_files sf"
+                " WHERE sf.corpus_id = ANY(:rs_superset_readable) AND sf.sp_origin <> 'sharepoint'))"
+            )
+            if self.readable_sets.set_ids:
+                bound, bound_params = bound_file_ids_sql(self.readable_sets)
+                params.update(bound_params)
+                wheres.append(f"{in_readable} AND sc.corpus_file_id = ANY(ARRAY({bound}))")
+        else:
+            wheres.append(in_readable)
+        if reads.file_ids:
+            params["rs_superset_anchor_files"] = sorted(reads.file_ids)
+            wheres.append("sc.corpus_file_id = ANY(:rs_superset_anchor_files)")
+        if reads.all_collections:
+            params["rs_superset_anchor_all"] = sorted(reads.all_collections)
+            wheres.append("sc.corpus_id = ANY(:rs_superset_anchor_all)")
+        parts = [
+            f"SELECT unnest(ARRAY[sc.fact_id, se.src, se.dst]) FROM claims sc LEFT JOIN edges se ON se.id = sc.edge_id WHERE {where}"
+            for where in wheres
+        ]
+        parts.append("SELECT subject_id FROM corrections WHERE subject_kind = 'fact' AND verdict = 'revealed'")
+        return Sql(f"SELECT id FROM ({' UNION '.join(parts)}) superset_ids(id) WHERE id IS NOT NULL", params)
+
     def node_candidates(self) -> Sql | None:
         readable = self.accessible_collection_ids
         if readable is None:
@@ -1116,8 +1230,16 @@ class ReadScope:
         second = second_hops_at(edges_of_type(edge_type, src_id, dst_id), via_type, from_side, far_id)
         return Sql(f"{first} UNION {second}", merge_params(first, second))
 
-    def edges_of_type_candidates(self, edge_type: str, src_id: str | None, dst_id: str | None) -> Sql:
-        pin = edges_of_type(edge_type, src_id, dst_id)
+    def edges_of_type_candidates(
+        self,
+        edge_type: str,
+        src_id: str | None,
+        dst_id: str | None,
+        *,
+        src_type: str | None = None,
+        dst_type: str | None = None,
+    ) -> Sql:
+        pin = with_endpoint_types(edges_of_type(edge_type, src_id, dst_id), src_type, dst_type)
         narrowing = self._edge_narrowing("e.id")
         if narrowing is None:
             return pin
