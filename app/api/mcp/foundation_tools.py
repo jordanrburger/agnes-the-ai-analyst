@@ -1715,6 +1715,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "workflow_pause",
     "workflow_resume",
     "workflow_consents",
+    "workflow_consent_request",
     "workflow_consent_grant",
     "workflow_consent_revoke",
     "workflow_deputies",
@@ -2186,6 +2187,7 @@ WORKFLOW_TOOL_NAMES: frozenset[str] = frozenset(
         "workflow_pause",
         "workflow_resume",
         "workflow_consents",
+        "workflow_consent_request",
         "workflow_consent_grant",
         "workflow_consent_revoke",
         "workflow_deputies",
@@ -20245,6 +20247,20 @@ def register_foundation_tools(
         """
         artifact_id = await _artifact_id(artifact_id)
         return await _artifact_call("get", f"/api/workflows/{_path_segment(artifact_id)}/consents")
+
+    @tool(read_only=True, title="Show What A Workflow Asks You To Lend")
+    async def workflow_consent_request(artifact_id: str) -> dict:
+        """Show what a workflow asks you to lend: one of your agents or connections, for which steps or operations.
+
+        Works without access to the workflow itself, for the person it asks. Returns ``{"artifact_id",
+        "workflow_title", "owner_name", "owner_email", "asks": [{"kind", "connection", "name", "operations",
+        "steps", "expires_at", "disclosure", "consent"}], "other_consents"}``; lend one with
+        ``workflow_consent_grant`` (its ``connection`` and ``operations``), withdraw with
+        ``workflow_consent_revoke`` (``consent.id``). Mirrors ``GET /api/workflows/{id}/consent-request`` and
+        ``agnes workflow consent asked``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        return await _artifact_call("get", f"/api/workflows/{_path_segment(artifact_id)}/consent-request")
 
     @tool(read_only=False, title="Grant A Workflow Consent")
     async def workflow_consent_grant(

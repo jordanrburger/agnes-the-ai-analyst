@@ -480,7 +480,14 @@ class AgentStepExecutor:
                 return StepFailed(error="the agent returned no structured output", retryable=True, agent_run_id=run_id)
             self._label(run_id, ctx)
             return StepDone(output=parsed, cost_usd=spend, agent_run_id=run_id)
+        from src.workflows import step_network
+
         error = str(job.get("error") or status or "the agent run failed")[:500]
+        network = step_network.sidecar_problem(error)
+        if network is not None:
+            return StepFailed(
+                error=network, retryable=True, agent_run_id=run_id, error_code=step_network.UNAVAILABLE_CODE
+            )
         return StepFailed(error=error, retryable=True, agent_run_id=run_id)
 
     @staticmethod

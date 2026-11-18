@@ -68044,6 +68044,12 @@
             "title": "Artifact Id",
             "type": "string"
           },
+          "can_open_workflow": {
+            "default": false,
+            "description": "True when you may open the workflow's own page; a submitter usually may not.",
+            "title": "Can Open Workflow",
+            "type": "boolean"
+          },
           "can_submit": {
             "description": "False while the workflow is paused.",
             "title": "Can Submit",
@@ -155922,6 +155928,7 @@
           },
           "rejected_24h": {
             "default": 0,
+            "description": "Signed calls turned away because too many runs were open, or because the call used an old address (the start was turned on again or its secret replaced since). Calls with a wrong signature or an old timestamp are not counted here; the audit log records them as workflow_trigger.rejected.",
             "title": "Rejected 24H",
             "type": "integer"
           }
@@ -156147,6 +156154,7 @@
           },
           "rejected_24h": {
             "default": 0,
+            "description": "Signed calls turned away because too many runs were open, or because the call used an old address (the start was turned on again or its secret replaced since). Calls with a wrong signature or an old timestamp are not counted here; the audit log records them as workflow_trigger.rejected.",
             "title": "Rejected 24H",
             "type": "integer"
           },
@@ -156585,6 +156593,84 @@
         "title": "WorkflowCheckOut",
         "type": "object"
       },
+      "WorkflowConsentAskOut": {
+        "properties": {
+          "connection": {
+            "description": "Send this as connection when you lend it, e.g. agent:reviewer or linear.",
+            "title": "Connection",
+            "type": "string"
+          },
+          "consent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkflowConsentOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Your consent that lends it now; withdraw it with its id."
+          },
+          "disclosure": {
+            "description": "What lending it means, to be shown before you lend it.",
+            "title": "Disclosure",
+            "type": "string"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The latest end the workflow allows, if any.",
+            "title": "Expires At"
+          },
+          "kind": {
+            "description": "agent: one of your agents; connection: one of yours.",
+            "enum": [
+              "agent",
+              "connection"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "description": "The agent's slug or the connection's name.",
+            "title": "Name",
+            "type": "string"
+          },
+          "operations": {
+            "description": "What the workflow asks for; send these as operations to lend it.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Operations",
+            "type": "array"
+          },
+          "steps": {
+            "description": "The steps of the workflow that would use it.",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowStepRefOut"
+            },
+            "title": "Steps",
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind",
+          "connection",
+          "name",
+          "operations",
+          "steps",
+          "disclosure"
+        ],
+        "title": "WorkflowConsentAskOut",
+        "type": "object"
+      },
       "WorkflowConsentBody": {
         "properties": {
           "connection": {
@@ -156837,6 +156923,80 @@
           "granted_at"
         ],
         "title": "WorkflowConsentOut",
+        "type": "object"
+      },
+      "WorkflowConsentRequestOut": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "asks": {
+            "description": "What this workflow asks you to lend.",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowConsentAskOut"
+            },
+            "title": "Asks",
+            "type": "array"
+          },
+          "other_consents": {
+            "description": "Your live consents on this workflow that its current definition no longer asks for.",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowConsentOut"
+            },
+            "title": "Other Consents",
+            "type": "array"
+          },
+          "owner_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Email"
+          },
+          "owner_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Name"
+          },
+          "owner_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner User Id"
+          },
+          "workflow_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workflow Title"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "asks"
+        ],
+        "title": "WorkflowConsentRequestOut",
         "type": "object"
       },
       "WorkflowCreate": {
@@ -294109,6 +294269,71 @@
           }
         },
         "summary": "Activate",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflows/{artifact_id}/consent-request": {
+      "get": {
+        "description": "What this workflow asks you to lend (your agent or your connection), for which steps, and your consents on it. It needs no access to the workflow itself; anyone it asks nothing of gets 404.",
+        "operationId": "consent_request_api_workflows__artifact_id__consent_request_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowConsentRequestOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Consent Request",
         "tags": [
           "workflows"
         ]

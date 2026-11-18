@@ -517,6 +517,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "workflow_runs",
         "workflow_runs_summary",
         "workflow_consents",
+        "workflow_consent_request",
         "workflow_deputies",
         "workflow_import_bpmn",
         "workflow_readiness",

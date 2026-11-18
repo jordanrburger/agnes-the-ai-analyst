@@ -42,3 +42,9 @@ def workflow_title(artifact_id: str) -> str | None:
         logger.warning("the title of workflow %s could not be read for a notice", artifact_id, exc_info=True)
         return None
     return clip_text(raw, MAX_NOTICE_TITLE_CHARS)
+
+
+def workflow_url(artifact_id: str) -> str:
+    from urllib.parse import quote
+
+    return f"/workflows/{quote(str(artifact_id), safe='')}"

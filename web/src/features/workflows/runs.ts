@@ -63,10 +63,57 @@ export function stepState(step: StepLike): string {
   return step.state === 'failed' && step.decision?.cancelled === true ? 'cancelled' : step.state
 }
 
+export const SENT_BACK = 'sent_back'
+
+export function sentBackSteps(
+  steps: Pick<RunStep, 'id' | 'run_id' | 'step_path' | 'branch' | 'state' | 'decision'>[],
+): Set<string> {
+  const rounds = steps.flatMap((step) => {
+    const iteration = step.decision?.iteration
+    return typeof iteration === 'number' && step.decision && 'phase' in step.decision
+      ? [{ runId: step.run_id, prefix: `${step.branch}${step.step_path}~`, current: iteration }]
+      : []
+  })
+  const found = new Set<string>()
+  for (const step of steps) {
+    if (step.state !== 'failed' && step.state !== 'rejected') continue
+    for (const { runId, prefix, current } of rounds) {
+      if (runId !== step.run_id || !step.branch.startsWith(prefix)) continue
+      const round = step.branch.slice(prefix.length).split('/')[0] ?? ''
+      if (/^\d+$/.test(round) && Number(round) < current) found.add(step.id)
+    }
+  }
+  return found
+}
+
+export function inReworkRound(step: Pick<RunStep, 'branch'>): boolean {
+  return step.branch.includes('~')
+}
+
+export function runProblem(run: Pick<WorkflowRun, 'state' | 'error'>): {
+  heading: string
+  text: string
+} | null {
+  if (run.state === 'cancelled')
+    return {
+      heading: 'This run was cancelled',
+      text:
+        run.error && run.error !== 'cancelled'
+          ? run.error
+          : 'Someone cancelled it. Steps that had not started did not start.',
+    }
+  if (!run.error) return null
+  return {
+    heading: isOpen(run) ? 'This run needs attention' : 'This run did not finish',
+    text: run.error,
+  }
+}
+
 export function stepMark(step: StepLike): Mark {
   switch (stepState(step)) {
     case 'pending':
     case 'skipped':
+    case SENT_BACK:
       return { tone: 'stopped', label: STATUS_WORDS.stopped }
     case 'succeeded':
       return { tone: 'stopped', label: FINISHED_WORD }
@@ -331,6 +378,7 @@ const MILESTONES: Record<string, string> = {
   task_opened: 'Task opened',
   task_answered: 'Task answered',
   action_sent: 'Action sent',
+  data_read: 'Data read',
 }
 
 export function milestoneText(item: RunActivity): string {

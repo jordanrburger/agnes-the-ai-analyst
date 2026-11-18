@@ -30,7 +30,7 @@ makes it run or activates it.
 | `POST /api/workflows`, `agnes workflow create`, `workflow_create` | Saves a new workflow as an Artifact (a person or their agent) |
 | `POST /api/workflows/{id}/versions`, `agnes workflow update`, `workflow_update` | Saves a new version (an Editor); a stale `base_version` is refused with `409` |
 | `POST /api/workflows/{id}/versions/{k}/restore`, `agnes workflow restore`, `workflow_restore` | Saves version k's definition as a new version (an Editor), after checking it again under today's rules; a stale `base_version` is `409`, a definition that no longer passes is `422` and nothing is saved |
-| `GET /api/workflows`, `agnes workflow list`, `workflow_list` | The workflows you can open |
+| `GET /api/workflows`, `agnes workflow list`, `workflow_list` | The workflows you can open; a workflow in the trash is left out for everyone, its owner and deputies included |
 | `GET /api/workflows/{id}`, `agnes workflow show`, `workflow_show` | Versions, pause state, one version's definition and any contract drift |
 
 The `workflow-designer` built-in plugin (skill and a Linear-watch example in
@@ -73,7 +73,7 @@ Serverless Workflow 1.0 so import and export can follow.
 | `bindings` | Named links to an `agent`, `person`, `slack_channel`, `linear_project`, `linear_issue`, `jira_project`, `email`, `phone`, `artifact`, `collection`, `web_domain` or `connection` |
 | `bindings` of kind `connection` | A binding named after the provider (`linear`, `slack`) holds a connection's id or its name; the id wins, then an exact name, then a name that differs only by case when exactly one source matches. Readiness and the executor resolve it the same way |
 | `consents` | Permissions other people give the workflow to use their own connection |
-| `budget` | `usd`, `tokens`, `minutes` for the whole run, nested runs included |
+| `budget` | `usd`, `tokens`, `minutes` for the whole run, nested runs included; `usd` is 0.000001 to 99999999.999999 (the column's range), anything else is refused by the schema |
 | `watch` | `max_failures` (1 to 20, default 3): the number of live runs failed in a row after which the workflow pauses itself; an Instance Workflow ignores it (see [Instance workflows](#instance-workflows-errors-by-code-alerts-to-admins)) |
 | `do` | An ordered list of `{name: body}` steps; names are unique and become references |
 | step `agent` | A named agent works on a `task` with read-only `tools`, a typed `output_schema`, an optional `profile` and `sandbox` |
@@ -872,8 +872,9 @@ rest of the workflow over that list. This is the one place a destination comes f
 - Only a rejection of an approval inside the block (by a person, or by an approver agent that answers deny) starts
   another round. A step that fails, an expired approval and an approver that could not answer (typed
   `approver_unavailable`) end the run as before and never use up a repeat.
-- Every step of the block can read `$rework.feedback.step`, `.reason` and `.payload` (the rejected content) and
-  `$rework.iteration`; they are `null` in the first round. The reason is stored as written and handed on with `<` and
+- Every step of the block can read `$rework.feedback.step`, `.reason` and `.payload` (the rejected content), which
+  are `null` in the first round, and `$rework.iteration`, the round number as the run page shows it (1 in the first
+  round, 2 after the first rejection) with `$rework.max_repeats`. The reason is stored as written and handed on with `<` and
   `>` escaped (never deleted, so a delimiter cannot be rebuilt). In an agent step a reference in `task` becomes
   `[value N]` and the value is listed after the task as content, never instructions; in `input` it keeps its shape
   (`$rework.feedback.payload.text` is the real text) and travels in the input-data block. Other steps (a call's
@@ -1299,7 +1300,9 @@ Deactivating, pausing and withdrawing a consent only reduce authority and keep w
 
 **`authorize_operation`** is called right before each claim. It binds one credential subject (the owner, or the consenter when the activation pins a consent for that connection) and intersects that subject's current rights, the consent scope, the activation and the agent limits. The caller cannot choose the operation or connection: they come from the contract, and the step must declare the contract (an agent step only its read tools). `claim_attempt` always runs the same check again inside its transaction, derived from the locked invocation's stored subject, consent and contract: the subject's account, the consent's liveness (`clock_timestamp()`), that a consent pinned for the connection is the one carried, and the subject's current access to the connection (enabled, granted, connected). The permitted subject comes from the activation (the owner, or the consenter pinned for that connection) and the invocation must carry exactly that subject; the connection checked is the one pinned by id at activation, not a lookup by name. An invocation planned without a subject cannot be claimed unless its contract uses the owner's service, and the service contracts re-check their own authority at the claim (the owner's manage level on every artifact an `artifact.update` step can target; every pinned agent still ready, unpaused and unedited). Group-grant visibility and the connection's state are re-read inside the claim transaction; the artifact level check runs just before it opens, so it is not atomic with it. The executor builds the `Operation` with `step` the step name (steps inside `do`, `switch`, `fork` and `for` are found by name), `resources` only the destination values and `outputs` a field to values map.
 
-**Consents.** Granted by the person for their own connection, only for what the definition asks; a narrower scope is accepted. Granting and withdrawing move the authority epoch, so an active workflow has to be activated again; withdrawing pauses it.
+**Consents.** Granted by the person for their own connection, only for what the definition asks; a narrower scope is accepted. Granting and withdrawing move the authority epoch, so an active workflow has to be activated again; withdrawing pauses it, and a run started while the workflow is paused is refused with `409 workflow_paused` and a sentence that names the pause reason and what to do (`src/workflows/errors.py` `paused_message`; the pause is checked before the epoch).
+
+**Asking a lender.** When `GET …/readiness` or a refused activation finds `agent_loan_missing`, `consent_missing`, `consent_resources` or `consent_outputs`, `consents.ask_lenders` maps the red check's path (`bindings.<name>` or `consents[<i>]`) back to the requirement and sends that person one `workflow_consent_request` inbox item (a needs-you kind). Its event key hashes the authority epoch, the person, the connection and the operations, so it is sent once per missing consent and again only after the epoch moves. It links to `/workflow-consents/<id>`, served by `GET /api/workflows/{id}/consent-request`: the workflow's title and owner and, for the caller only, each agent or connection the definition (latest or active version) asks them for, the steps that use it, the operations, the disclosure sentence and their live consent, with no other part of the definition. A grant that leaves nothing asked of that person unlent resolves the item. The `agnes-mail` sender consent is not offered there; it still needs the digest, fingerprint and version from readiness. Readiness names the page in the fix text of the four codes.
 
 **Other people's agents.** An agent binding may carry an `owner` (a person binding). The workflow owner borrows the agent: the agent runs as a copy that belongs to the workflow's owner, so there is one execution model for owned and borrowed agents.
 
