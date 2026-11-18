@@ -1788,6 +1788,16 @@ recorded usage in the window is shown as not attributable yet and left out
 of the comparison. Both routes are admin only; on the DuckDB app-state backend
 they answer the typed `501`.
 
+With the `memory_impact_interactive_only` switch on (`corporate_memory_v2.impact_interactive_only`,
+off by default), `compute_impact` and the taxonomy's node impact count only interactive conversations
+on both sides: those `started_by_sql` classifies as `person` with a `turn_count` above 0. Automated
+runs (schedule, webhook, delegation, event and task triggers, delegated chats), API runs and
+notification feeds with no turn are left out. `session_facets.agent_id` cannot serve as the marker,
+because ordinary web chat runs on the default agent and carries it too. Without this switch, a node
+can be flagged only because scheduled runs that get no items succeed at a different rate from chats
+that get every item. The response carries `interactive_only: true`, and the page's comparison note
+says so.
+
 With the `memory_impact_honest_numbers` switch on (`corporate_memory_v2.impact_honest_numbers`,
 off by default), both responses carry `honest_numbers: true` and the page reads them:
 
