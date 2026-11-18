@@ -207,6 +207,20 @@ If an admin has also turned on **Mark facts from drafts as provisional**, every 
 
 The status comes from the source when it reports one for the file. Otherwise it comes from the document itself: the status the graph read off it, a `Status:` line near the top, a status word in its first heading such as "(draft)", or one in its file name. A sentence in the body that mentions a draft doesn't count. A draft that says so nowhere in those places still goes unmarked. An admin sets which statuses count as provisional, and can turn off a place that marks final documents by mistake, such as file names on an instance with a `proposal-template` folder; each extraction pass reports how many documents each place marked.
 
+If an admin has also turned on **Typed numbers, dates and lists in the graph**, attributes the ontology declares as numbers, dates or lists are read as such when a document is read into the graph:
+
+- A declared number reads "1,200" and "$1,200" both as 1200, and keeps `$` as its unit. Text such as "about a dozen" still counts as **unparsed**.
+- Values in different units are never added together. A sum or average over several units shows no single number; it lists each unit's own count and value instead, and a value with no unit counts as its own unit.
+- Dates can be filtered with `after` and `before`, and both are strict: after 2024-11-18 starts on the 19th. A date and time compares in UTC.
+- A list attribute, written as a list in the document's facts, can be filtered with `contains`, which matches one item. If two documents you can read give a thing different lists, it counts as **conflicted**, not as a match.
+
+```bash
+agnes graph search engagement --filter start_date:after=2024-11-18
+agnes graph aggregate count --type engagement --filter "standards:contains=ASC 606"
+```
+
+The value as written and its quote stay unchanged. Facts read before the setting was turned on need a one-off rebuild by an admin.
+
 A period is a value on the fact itself, such as a fiscal year, and it has to match exactly: `FY22` and `2022` are different. If the server is busy, or the read can't finish in 20 seconds, you get no number at all, never a partial one, so retry or narrow the question.
 
 ### The knowledge map

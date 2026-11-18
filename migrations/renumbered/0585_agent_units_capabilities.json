@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0584_usage_lookup_idx"
+    "0584_usage_lookup_idx",
+    "0585_claim_values"
   ],
-  "stamp": "0586_agent_units_capabilities"
+  "stamp": "0587_agent_units_capabilities"
 }

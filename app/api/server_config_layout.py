@@ -2562,6 +2562,18 @@ FIELDS: dict[str, _Field] = {
         "permissions are read per document, because that mode's timing hasn't been measured.",
         "control": "toggle",
     },
+    "graph.typed_values": {
+        "label": "Typed numbers, dates and lists in the graph",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": "Numbers, dates and lists the ontology declares are also stored as typed values, so graph search and "
+        'exact answers can filter on a date range or a list item, and "$1,200" counts as 1200. Values in different '
+        "units are never added together. Off, values stay as text, exact answers refuse those filters, and search "
+        "reads them as plain values, as before. Facts stored before "
+        "this was turned on need a one-off rebuild.",
+        "control": "toggle",
+    },
     "graph.document_status": {
         "label": "Mark facts from drafts as provisional",
         "area": "knowledge",
@@ -4137,6 +4149,17 @@ FIELDS: dict[str, _Field] = {
         "help": "A session started in a workspace whose session_content_export is false is marked private as it "
         "starts: its content is erased and its usage still counts. Sessions in other folders are unaffected. Applied "
         "on each person's next agnes update.",
+        "control": "toggle",
+    },
+    "features.telemetry_opt_in": {
+        "label": "Let people choose where session telemetry is sent",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "People can set session telemetry up so it sends only from folders where they turn it on (agnes "
+        "telemetry enable --mode opt-in, then agnes telemetry on), or keep a folder out with agnes telemetry off. "
+        "Members of a group that must send session telemetry cannot choose. Applied on each person's next agnes "
+        "update.",
         "control": "toggle",
     },
     "features.otlp_store_first": {
@@ -8222,7 +8245,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "characters",
         "help": "When a re-read misses a lesson, its evidence stays only if the quote is still in the conversation "
-        "and at least this long, so a short reply such as \"yes\" never keeps evidence. Between 1 and 500.",
+        'and at least this long, so a short reply such as "yes" never keeps evidence. Between 1 and 500.',
     },
     "corporate_memory_v2.stale_after_days": {
         "label": "Propose retiring unused items after",

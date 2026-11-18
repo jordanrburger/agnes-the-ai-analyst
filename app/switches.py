@@ -5654,6 +5654,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="telemetry_opt_in",
+        purpose="rollout",
+        issue=7766,
+        introduced="2026-11-18",
+        config_keys=("features", "telemetry_opt_in"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Let a person choose where live session telemetry is sent. `agnes telemetry enable --mode opt-in` "
+            "keeps it off until AGNES_TELEMETRY=on, which `agnes telemetry on` writes for one folder or "
+            "`agnes telemetry on --everywhere` for all; in the default mode AGNES_TELEMETRY=off keeps one folder "
+            "or session out. A person whose group must send telemetry sends from every folder: the helper ignores AGNES_TELEMETRY and `on` / `off` refuse. Off: the CLI "
+            "writes the telemetry header helper exactly as before and has no `on` or `off`. Advertised to the CLI "
+            "as the `telemetry-opt-in` token of the `X-Agnes-Accepts` header; the CLI applies it on its next "
+            "`agnes update`."
+        ),
+    ),
+    Switch(
         name="grok_bot_skills",
         purpose="rollout",
         issue=6598,
@@ -6509,6 +6531,28 @@ SWITCHES: tuple[Switch, ...] = (
             "caller can read: `POST /api/graph/aggregate`, `agnes graph aggregate` and the `graph_aggregate` tool. "
             "Off: all three answer as if they don't exist. While `sharepoint_read_model` is `document` they refuse, "
             "because that mode's timing hasn't been measured."
+        ),
+    ),
+    Switch(
+        name="graph_typed_values",
+        purpose="rollout",
+        issue=6500,
+        introduced="2026-11-18",
+        config_keys=("graph", "typed_values"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Typed graph values: attributes the ontology declares `number`, `integer`, `date` or `datetime` are also "
+            "stored parsed when a fact is written, and `list: true` attributes written as JSON arrays are stored as "
+            "items. `graph_search` and `graph_aggregate` (REST, CLI, MCP) then take `before`/`after` for dates and "
+            "`contains` for list items, and compare declared numbers by their parsed value. Values in different "
+            "units are never added together. Off: nothing is parsed, exact answers refuse the new ops, and search reads "
+            "such a value as a plain equality, as before. Facts written "
+            "before it was turned on need `scripts/graph/rebuild_typed_values.py` once. Read on every graph read."
         ),
     ),
     Switch(

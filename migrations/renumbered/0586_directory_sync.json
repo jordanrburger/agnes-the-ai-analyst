@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0584_usage_lookup_idx"
+    "0584_usage_lookup_idx",
+    "0585_claim_values"
   ],
-  "stamp": "0587_directory_sync"
+  "stamp": "0588_directory_sync"
 }

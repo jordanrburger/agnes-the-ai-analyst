@@ -31,7 +31,8 @@
     "0581_workflow_prune_indexes",
     "0582_service_problem_posts",
     "0583_tool_admin_read_only",
-    "0584_usage_lookup_idx"
+    "0584_usage_lookup_idx",
+    "0585_claim_values"
   ],
-  "stamp": "0588_agent_contact_backup_only"
+  "stamp": "0589_agent_contact_backup_only"
 }
