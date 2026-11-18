@@ -156731,6 +156731,50 @@
         "title": "WorkflowActivationOut",
         "type": "object"
       },
+      "WorkflowAskLendersBody": {
+        "properties": {
+          "version": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The version whose missing consents to ask for; the active one, else the latest.",
+            "title": "Version"
+          }
+        },
+        "title": "WorkflowAskLendersBody",
+        "type": "object"
+      },
+      "WorkflowAskLendersOut": {
+        "properties": {
+          "asked": {
+            "description": "How many people the version still waits for were asked to lend; someone already asked in this authority epoch is not notified twice.",
+            "title": "Asked",
+            "type": "integer"
+          },
+          "version_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version Number"
+          }
+        },
+        "required": [
+          "asked"
+        ],
+        "title": "WorkflowAskLendersOut",
+        "type": "object"
+      },
       "WorkflowChangesOut": {
         "properties": {
           "against_activation_id": {
@@ -294718,6 +294762,81 @@
           }
         },
         "summary": "Activate",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflows/{artifact_id}/consent-asks": {
+      "post": {
+        "description": "Ask each person whose consent or lent agent the version still misses to lend it (owner only, a person). Each gets one notification per missing consent and authority epoch; reading readiness asks nobody.",
+        "operationId": "ask_lenders_api_workflows__artifact_id__consent_asks_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkflowAskLendersBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowAskLendersOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ask Lenders",
         "tags": [
           "workflows"
         ]

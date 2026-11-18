@@ -24735,6 +24735,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workflows/{artifact_id}/consent-asks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["ask_lenders_api_workflows__artifact_id__consent_asks_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workflows/{artifact_id}/consent-request": {
         parameters: {
             query?: never;
@@ -49423,6 +49439,13 @@ export interface components {
             owner_user_id: string;
             state: string;
             version_number: number;
+        };
+        WorkflowAskLendersBody: {
+            version?: number | null;
+        };
+        WorkflowAskLendersOut: {
+            asked: number;
+            version_number?: number | null;
         };
         WorkflowChangesOut: {
             against_activation_id?: string | null;
@@ -132607,6 +132630,53 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ask_lenders_api_workflows__artifact_id__consent_asks_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkflowAskLendersBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowAskLendersOut"];
+                };
             };
             401: {
                 headers: {

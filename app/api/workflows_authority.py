@@ -95,6 +95,22 @@ class WorkflowReadinessOut(BaseModel):
     )
 
 
+class WorkflowAskLendersBody(BaseModel):
+    version: int | None = Field(
+        default=None,
+        ge=1,
+        description="The version whose missing consents to ask for; the active one, else the latest.",
+    )
+
+
+class WorkflowAskLendersOut(BaseModel):
+    version_number: int | None = None
+    asked: int = Field(
+        description="How many people the version still waits for were asked to lend; someone already asked in this "
+        "authority epoch is not notified twice."
+    )
+
+
 class WorkflowActivateBody(BaseModel):
     version: int | None = Field(default=None, ge=1, description="The version to activate; the latest when omitted.")
     acknowledged: list[str] = Field(
@@ -281,6 +297,7 @@ _STATUS: dict[type[Exception], int] = {
     operators.InvalidDeputy: 422,
     activation_rules.FeatureOff: 404,
     activation_rules.ActiveChanged: 409,
+    activation_rules.VersionNotFound: 404,
     job_grants.GrantRefused: 409,
 }
 
@@ -454,7 +471,6 @@ def get_readiness(
         acknowledged=acknowledged or (),
         probe=probe and not reduced and _is_person_credential(request, user),
     )
-    consent_rules.ask_lenders(checked)
     report = checked.public(**_viewer(user, artifact_id))
     return _reduced_readiness(report) if reduced else _with_artifact_titles(report, user)
 
@@ -493,6 +509,25 @@ def activate(artifact_id: str, body: WorkflowActivateBody, user: Any = Depends(r
         },
     )
     return activation
+
+
+@router.post("/{artifact_id}/consent-asks", response_model=WorkflowAskLendersOut)
+def ask_lenders(artifact_id: str, body: WorkflowAskLendersBody, user: Any = Depends(require_person_credential)) -> dict:
+    """Ask each person whose consent or lent agent the version still misses to lend it (owner only, a person). Each gets one notification per missing consent and authority epoch; reading readiness asks nobody."""
+    owner = human_id(user)
+    try:
+        result = activation_rules.ask_lenders(
+            user_id=owner, artifact_id=artifact_id, version_number=body.version, principal=user
+        )
+    except E.WorkflowError as exc:
+        raise _fail(user, artifact_id, exc) from exc
+    log_safe(
+        user_id=owner,
+        action="workflow.consent.ask",
+        resource=artifact_id,
+        params={"version": result["version_number"], "asked": result["asked"]},
+    )
+    return result
 
 
 @safety_router.delete("/{artifact_id}/activation", status_code=204, response_class=Response)
