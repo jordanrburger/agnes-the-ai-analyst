@@ -681,6 +681,25 @@ approves a call that the gate refuses or asks about, and a call needing approval
 still raises the card. `updatedInput` from a hook is ignored on Copilot: the
 card must show the call that runs. Action-mode sessions load no plugin hooks.
 
+**Refused tool calls on Copilot are audited.** Each refusal by
+`CopilotBridge.pre_tool`, and the approval gate's refusal of a `bash` command,
+is sent to the host as a `tool_denied` frame on the runner's frame channel
+(`{turn_id, tool, reason}`, at most 100 per turn) and never reaches a client.
+The manager writes it, while `copilot_conversations` is on, as one
+`chat.tool_denied` audit row (`result: denied`) whose `params` hold
+`session_id`, `run_id`, `turn_id`, the tool name and a reason class from
+`COPILOT_TOOL_DENIAL_REASONS` in `app/chat/types.py` (`not_authorized`,
+`unpaired`, `subagent_disallowed`, `subagent_refused`, `plugin_hook`,
+`approval_denied`, `approval_gate_unavailable`, `tool_call_budget`,
+`plan_mode`, `root_session_required`, `bound_conversation_required`,
+`tool_discovery_unavailable`, `routing_unavailable`); a tool name or reason
+outside that shape is stored as `other`. Arguments and refusal text are never
+stored. The turn's Copilot diagnostics in `agent_runs.end_detail` count
+`tool_denials` and `unpaired_tool_calls`. Count refusals per day with the
+Activity Center action filter `chat.tool_denied` (`GET
+/api/admin/activity?action_prefix=chat.tool_denied&since_minutes=1440`,
+`agnes admin activity --action chat.tool_denied --since 24h`).
+
 **Workspace instructions on Copilot** (`app/chat/copilot_instructions.py`).
 The session keeps `enable_config_discovery: false` and
 `skip_custom_instructions: true`, so the SDK reads no instruction or MCP file on

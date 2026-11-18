@@ -1016,6 +1016,7 @@ _TURN_FRAME_TYPES = frozenset(
 
 _RUN_BINDINGS_MAX = 256
 _RUN_END_FRAME_TYPES = frozenset({"run_progress", "run_end"})
+_DENIED_TOOL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")
 
 #: How a turn's outcome ratchets when several frames in one turn have an
 #: opinion (see ``ChatManager._note_turn_outcome``). A cancel is the loudest
@@ -8400,6 +8401,9 @@ class ChatManager:
             if frame.get("type") in _RUN_END_FRAME_TYPES:
                 await self._handle_run_end_frame(live, frame)
                 continue
+            if frame.get("type") == "tool_denied":
+                self._audit_tool_denied(live, frame)
+                continue
             if frame.get("type") == "done" and await self._durable.route_late_done(
                 live, frame, self._done_completion(frame, live)
             ):
@@ -9145,6 +9149,30 @@ class ChatManager:
             details=details,
             duration_ms=duration_ms,
             result="error" if frame.get("is_error") else "success",
+        )
+
+    def _audit_tool_denied(self, live: LiveSession, frame: dict) -> None:
+        from app.chat.types import COPILOT_TOOL_DENIAL_REASONS
+        from app.switches import switch_value
+
+        if not switch_value("copilot_conversations"):
+            return
+        turn_id = frame.get("turn_id")
+        turn_id = turn_id if isinstance(turn_id, str) and 0 < len(turn_id) <= 64 else None
+        tool = frame.get("tool")
+        reason = frame.get("reason")
+        self._write_audit_off_loop(
+            user_email=live.user_email,
+            action="chat.tool_denied",
+            details={
+                "session_id": live.chat_id,
+                "run_id": live.run_bindings.get(turn_id) if turn_id else None,
+                "turn_id": turn_id,
+                "tool": tool if isinstance(tool, str) and _DENIED_TOOL_NAME.fullmatch(tool) else "other",
+                "reason": reason if reason in COPILOT_TOOL_DENIAL_REASONS else "other",
+            },
+            duration_ms=None,
+            result="denied",
         )
 
     def _write_audit_off_loop(self, **kwargs: Any) -> None:

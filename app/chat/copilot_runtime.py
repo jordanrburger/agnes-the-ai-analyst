@@ -108,6 +108,15 @@ _PLAN_APPROVED = (
 _PLAN_MODE_REFUSAL = (
     "You are in plan mode: do not hand work to a background run until the user approves your plan with ExitPlanMode."
 )
+
+
+def _deny(reason: str, text: str | None = None) -> dict[str, Any]:
+    verdict: dict[str, Any] = {"permissionDecision": "deny", "denial": reason}
+    if text is not None:
+        verdict["permissionDecisionReason"] = text
+    return verdict
+
+
 _BUILTIN_SUBAGENTS = frozenset({"general-purpose", "explore"})
 _EXCLUDED_BUILTIN_SUBAGENTS = ["task", "code-review", "research", "security-review"]
 _SUBAGENT_TOOLS = {
@@ -597,6 +606,7 @@ class CopilotBridge:
             "maintenance_uncertainties",
             "executor_retired",
             "unpaired_tool_calls",
+            "tool_denials",
         ):
             self.diagnostics[key] = 0
         self.turn_id, self.model, self.effort, self.wire = turn_id, model, effort, wire
@@ -709,13 +719,28 @@ class CopilotBridge:
         )
 
     async def pre_tool(self, data: dict, context: dict) -> dict:
+        verdict = await self.decide_pre_tool(data, context)
+        reason = verdict.pop("denial", None)
+        if verdict.get("permissionDecision") == "deny":
+            self.record_denial(str(data.get("toolName", "")), reason or "not_authorized")
+        return verdict
+
+    def record_denial(self, tool: str, reason: str) -> None:
+        from app.chat.types import COPILOT_TOOL_DENIAL_FRAMES_PER_TURN
+
+        count = min(100_000, int(self.diagnostics.get("tool_denials", 0)) + 1)
+        self.diagnostics["tool_denials"] = count
+        if count <= COPILOT_TOOL_DENIAL_FRAMES_PER_TURN:
+            self.emit({"type": "tool_denied", "turn_id": self.turn_id, "tool": tool[:128], "reason": reason})
+
+    async def decide_pre_tool(self, data: dict, context: dict) -> dict:
         from app.chat import copilot_native_tools, runner
 
         if data.get("toolName") == _ROUTING_TOOL:
             root = isinstance(context, dict) and context.get("agent_id", context.get("agentId")) is None
             root = root and not data.get("agentId") and not data.get("parentAgentId")
             root = root and self.native_session_id is not None and data.get("sessionId") == self.native_session_id
-            return {"permissionDecision": "allow" if self.routing_active() and root else "deny"}
+            return {"permissionDecision": "allow"} if self.routing_active() and root else _deny("routing_unavailable")
         candidates = mcp_tool_candidates(str(data.get("toolName", "")), servers=self.known_servers())
         name = canonical_tool(str(data.get("toolName", "")), servers=self.known_servers()) or next(
             iter(candidates), None
@@ -729,18 +754,12 @@ class CopilotBridge:
                 or self.native_session_id is None
                 or data.get("sessionId") != self.native_session_id
             ):
-                return {
-                    "permissionDecision": "deny",
-                    "permissionDecisionReason": "Plan mode belongs to the conversation",
-                }
+                return _deny("plan_mode", "Plan mode belongs to the conversation")
             if name == "ExitPlanMode" and not self.plan_mode:
-                return {
-                    "permissionDecision": "deny",
-                    "permissionDecisionReason": "You are not in plan mode. Carry out the task, or enter plan mode first.",
-                }
+                return _deny("plan_mode", "You are not in plan mode. Carry out the task, or enter plan mode first.")
         if name in {"BackgroundRun", "BackgroundRunUpdate"}:
             if self.plan_mode:
-                return {"permissionDecision": "deny", "permissionDecisionReason": _PLAN_MODE_REFUSAL}
+                return _deny("plan_mode", _PLAN_MODE_REFUSAL)
             root = isinstance(context, dict) and context.get("agent_id", context.get("agentId")) is None
             if (
                 not self.background_runs
@@ -750,11 +769,11 @@ class CopilotBridge:
                 or self.native_session_id is None
                 or data.get("sessionId") != self.native_session_id
             ):
-                return {"permissionDecision": "deny", "permissionDecisionReason": "The bound conversation is required"}
+                return _deny("bound_conversation_required", "The bound conversation is required")
         if name == "Task":
             refusal = self.subagent_refusal(data)
             if refusal:
-                return {"permissionDecision": "deny", "permissionDecisionReason": refusal}
+                return _deny("subagent_refused", refusal)
         child = bool(data.get("agentId") or data.get("parentAgentId"))
         rules = self.subagent_denials.get(str(data.get("agentType"))) if child else None
         if (
@@ -765,11 +784,11 @@ class CopilotBridge:
                 or (not name.startswith("mcp__") and _disallowed(name, rules))
             )
         ):
-            return {"permissionDecision": "deny", "permissionDecisionReason": "This subagent may not use this tool"}
+            return _deny("subagent_disallowed", "This subagent may not use this tool")
         if child and str(data.get("toolName", "")).startswith(copilot_native_tools.PREFIXES):
-            return {"permissionDecision": "deny", "permissionDecisionReason": "The root session is required"}
+            return _deny("root_session_required", "The root session is required")
         if data.get("toolName") == "agnes_tools_search" and self.lazy_tools is None:
-            return {"permissionDecision": "deny", "permissionDecisionReason": "Tool discovery is unavailable"}
+            return _deny("tool_discovery_unavailable", "Tool discovery is unavailable")
         if self.lazy_tools is not None and (
             data.get("toolName") == "agnes_tools_search"
             or str(data.get("toolName", "")).startswith("agnes-foundation-")
@@ -784,20 +803,20 @@ class CopilotBridge:
                 and data.get("parentAgentId") == self.native_session_id
             )
             if not root and not direct_child:
-                return {"permissionDecision": "deny", "permissionDecisionReason": "The root session is required"}
+                return _deny("root_session_required", "The root session is required")
         confined = self.action_mode() and not runner._action_mode_tool_allowed(name)
         if self.halted() or name is None or confined:
-            return {"permissionDecision": "deny", "permissionDecisionReason": "Tool is not authorized for this session"}
+            return _deny("not_authorized", "Tool is not authorized for this session")
         self.tool_count += 1
         if self.tool_count > self.budget:
             self.cause = "tool_call_budget"
             self.emit({"type": "confirmation_required", "reason": self.cause, "budget": self.budget})
             self.stop_signal.request_stop()
-            return {"permissionDecision": "deny", "permissionDecisionReason": "Tool call budget reached"}
+            return _deny("tool_call_budget", "Tool call budget reached")
         args = data.get("toolArgs")
         args = args if isinstance(args, dict) else {}
         if self.gate is None:
-            return {"permissionDecision": "deny", "permissionDecisionReason": "Approval gate is unavailable"}
+            return _deny("approval_gate_unavailable", "Approval gate is unavailable")
         if name == "Bash":
             return await self.pre_tool_hooks(name, args)
         tool_id = ""
@@ -811,31 +830,22 @@ class CopilotBridge:
             if tool_id and name.startswith("mcp__"):
                 name = self.tools.get(tool_id, "")
             if self.halted() or (self.action_mode() and not runner._action_mode_tool_allowed(name)):
-                return {
-                    "permissionDecision": "deny",
-                    "permissionDecisionReason": "Tool is not authorized for this session",
-                }
+                return _deny("not_authorized", "Tool is not authorized for this session")
             if not tool_id:
                 self.diagnostics["unpaired_tool_calls"] = min(
                     100_000, int(self.diagnostics.get("unpaired_tool_calls", 0)) + 1
                 )
-                return {
-                    "permissionDecision": "deny",
-                    "permissionDecisionReason": "The tool call cannot be uniquely paired with its registered execution",
-                }
+                return _deny("unpaired", "The tool call cannot be uniquely paired with its registered execution")
             self.claimed_calls.add(tool_id)
             if _disallowed(name, rules):
-                return {"permissionDecision": "deny", "permissionDecisionReason": "This subagent may not use this tool"}
+                return _deny("subagent_disallowed", "This subagent may not use this tool")
         allowed = await self.pre_tool_hooks(name, args)
         if allowed["permissionDecision"] == "deny":
             return allowed
         result = await self.gate.check({"tool_name": name, "tool_input": args}, tool_id, {})
         verdict = result.get("hookSpecificOutput", {})
         if verdict.get("permissionDecision") == "deny":
-            return {
-                "permissionDecision": "deny",
-                "permissionDecisionReason": verdict.get("permissionDecisionReason", "Denied"),
-            }
+            return _deny("approval_denied", verdict.get("permissionDecisionReason", "Denied"))
         if tool_id:
             self.approved_calls.add(tool_id)
         return allowed
@@ -843,7 +853,7 @@ class CopilotBridge:
     async def pre_tool_hooks(self, name: str, args: dict) -> dict[str, Any]:
         hooked = await self.plugin_hooks.run("PreToolUse", name, self.hook_fields(tool_name=name, tool_input=args))
         if hooked.blocked:
-            return {"permissionDecision": "deny", "permissionDecisionReason": hooked.reason}
+            return _deny("plugin_hook", hooked.reason)
         allowed: dict[str, Any] = {"permissionDecision": "allow"}
         if hooked.context:
             allowed["additionalContext"] = hooked.context
@@ -1158,6 +1168,7 @@ class CopilotBridge:
             return ToolResult(result_type="denied", text_result_for_llm="Turn is stopped or approval gate unavailable")
         verdict = await self.gate.check({"tool_name": "Bash", "tool_input": args}, invocation.tool_call_id, {})
         if verdict.get("hookSpecificOutput", {}).get("permissionDecision") == "deny":
+            self.record_denial("bash", "approval_denied")
             return ToolResult(
                 result_type="denied",
                 text_result_for_llm=verdict["hookSpecificOutput"].get("permissionDecisionReason", "Denied"),
