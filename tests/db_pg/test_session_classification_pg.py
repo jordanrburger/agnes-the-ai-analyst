@@ -185,12 +185,34 @@ def test_uploaded_files_are_found_for_the_owner_only(pg_engine_at_head):
     assert repo.session_files_for_owner("s1", "nobody") == []
 
 
+def _stricter_mnpi():
+    from dataclasses import replace
+
+    from src.session_sensitivity.policy import DEFAULT_BUILTIN_CATEGORIES, SensitivityConfig
+
+    return SensitivityConfig(
+        builtin_categories={
+            **DEFAULT_BUILTIN_CATEGORIES,
+            "mnpi": replace(DEFAULT_BUILTIN_CATEGORIES["mnpi"], threshold=50.0),
+        }
+    )
+
+
+SCORED = {
+    "mnpi": {"score": 60.0, "decision": "no"},
+    "personal": {"score": 0.0, "decision": "no"},
+    "pii_high": {"score": 0.0, "decision": "no"},
+}
+SCORED_CHUNKS = [
+    {"idx": 0, "sha256": "a", "chars": 10, "details": {"scores": {"mnpi": 60.0, "personal": 0.0, "pii_high": 0.0}}}
+]
+
+
 def test_a_threshold_change_redecides_stored_scores_without_touching_erased_or_overridden_rows(
     pg_engine_at_head, monkeypatch
 ):
     from app import instance_config
     from src import session_purge, session_sensitivity_purge
-    from src.session_analysis.sensitivity import DEFAULT_CATEGORIES, Category, SensitivityConfig
 
     repo = SessionClassificationPgRepository(pg_engine_at_head)
     for thread in ("borderline", "erased", "overridden", "probe"):
@@ -198,21 +220,12 @@ def test_a_threshold_change_redecides_stored_scores_without_touching_erased_or_o
             repo,
             thread,
             "normal",
-            categories={}
-            if thread == "probe"
-            else {
-                "mnpi": {"score": 0.6, "decision": "no"},
-                "personal": {"score": 0.1, "decision": "no"},
-                "pii_high": {"score": 0.1, "decision": "no"},
-            },
+            categories={} if thread == "probe" else SCORED,
+            chunks=SCORED_CHUNKS,
         )
     repo.mark_purged("analyst", "erased")
     repo.set_override("analyst", "overridden", "normal", "super")
-    stricter = SensitivityConfig(
-        version=2,
-        categories={**DEFAULT_CATEGORIES, "mnpi": Category(DEFAULT_CATEGORIES["mnpi"].definition, "restrict", 0.5)},
-    )
-    monkeypatch.setattr(instance_config, "get_session_sensitivity_config", lambda: stricter)
+    monkeypatch.setattr(instance_config, "get_session_sensitivity_config", _stricter_mnpi)
     monkeypatch.setattr("src.repositories.session_classification_repo", lambda: repo)
     withdrawn: list[str] = []
     monkeypatch.setattr(session_purge, "withdraw_held_signals", lambda ids: withdrawn.extend(ids))
@@ -220,10 +233,12 @@ def test_a_threshold_change_redecides_stored_scores_without_touching_erased_or_o
     result = session_sensitivity_purge.redecide_stored()
 
     rows = repo.rows_for_threads("analyst", ["borderline", "erased", "overridden", "probe"])
-    assert (rows["borderline"]["decision"], rows["borderline"]["thresholds_version"]) == ("restrict", 2)
+    assert rows["borderline"]["decision"] == "restrict"
+    assert rows["borderline"]["categories"]["mnpi"] == {"score": 60.0, "decision": "yes"}
+    assert rows["borderline"]["versions"]["thresholds"]
     assert rows["erased"]["decision"] == "normal"
     assert repo.effective_decisions("analyst", ["overridden"]) == {"overridden": "normal"}
-    assert (rows["probe"]["decision"], rows["probe"]["thresholds_version"]) == ("normal", 1)
+    assert rows["probe"]["decision"] == "normal"
     assert rows["overridden"]["decision"] == "normal"
     assert withdrawn == ["borderline"]
     assert result["changed"] == 1
@@ -264,15 +279,11 @@ def test_enabled_since_is_set_once(pg_engine_at_head):
 def test_redecide_leaves_other_providers_rows_alone(pg_engine_at_head, monkeypatch):
     from app import instance_config
     from src import session_purge, session_sensitivity_purge
-    from src.session_analysis.sensitivity import DEFAULT_CATEGORIES, SensitivityConfig
 
     repo = SessionClassificationPgRepository(pg_engine_at_head)
-    rating = {"mnpi": {"score": 95, "decision": "no"}}
-    _rate(repo, "builtin-row", "normal", categories={"mnpi": {"score": 0.9, "decision": "no"}})
-    _rate(repo, "http-row", "normal", categories=rating, provider="http")
-    monkeypatch.setattr(
-        instance_config, "get_session_sensitivity_config", lambda: SensitivityConfig(2, DEFAULT_CATEGORIES)
-    )
+    _rate(repo, "builtin-row", "normal", categories=SCORED, chunks=SCORED_CHUNKS)
+    _rate(repo, "http-row", "normal", categories=SCORED, chunks=SCORED_CHUNKS, provider="http")
+    monkeypatch.setattr(instance_config, "get_session_sensitivity_config", _stricter_mnpi)
     monkeypatch.setattr("src.repositories.session_classification_repo", lambda: repo)
     monkeypatch.setattr(session_purge, "withdraw_held_signals", lambda ids: None)
     session_sensitivity_purge.redecide_stored()

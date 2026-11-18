@@ -13,7 +13,7 @@ from app.auth.super_admin import SUPER_ADMIN_REQUIRED, require_transcript_access
 from app.instance_config import get_session_sensitivity_config
 from src.audit_helpers import log_safe
 from src.repositories import session_classification_repo
-from src.session_analysis.sensitivity import DECISIONS
+from src.session_sensitivity.policy import DECISIONS
 
 router = APIRouter(prefix="/api/admin/session-analysis/sensitivity", tags=["admin-session-analysis"])
 
@@ -80,7 +80,7 @@ def sensitivity_report(
         enabled=config is not None,
         can_override=reaches,
         days=days,
-        thresholds_version=config.version if config else None,
+        thresholds_version=config.builtin_questions_version if config else None,
         counts={decision: int(data["counts"].get(decision, 0)) for decision in DECISIONS},
         overridden=int(data["overridden"]),
         purged=int(data["purged"]),

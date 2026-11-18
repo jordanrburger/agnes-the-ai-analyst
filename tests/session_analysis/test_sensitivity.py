@@ -1,39 +1,26 @@
-from src.session_analysis.sensitivity import (
-    DEFAULT_CATEGORIES,
-    ERASE,
-    NORMAL,
-    RESTRICT,
-    SensitivityConfig,
-    decide,
-)
-
-CONFIG = SensitivityConfig(version=1, categories=DEFAULT_CATEGORIES)
-
-
-def test_decision_ranks_not_saved_over_restricted_and_fails_safe():
-    assert decide({"mnpi": 0.1, "personal": 0.1, "pii_high": 0.1}, CONFIG) == NORMAL
-    assert decide({"mnpi": 0.9, "personal": 0.1, "pii_high": 0.1}, CONFIG) == RESTRICT
-    assert decide({"mnpi": 0.9, "personal": 0.9, "pii_high": 0.9}, CONFIG) == ERASE
-    assert decide({"mnpi": 0.1}, CONFIG) == RESTRICT
-    assert decide({}, CONFIG) == RESTRICT
-
-
-def test_a_partial_category_config_keeps_the_shipped_categories(monkeypatch):
+def test_sensitivity_config_merges_shipped_defaults_and_reads_retired_keys(monkeypatch):
     import app.instance_config as cfg
 
     values = {
-        ("session_analysis", "sensitivity", "categories"): {
-            "mnpi": {"threshold": 0.5},
-            "legal": {"definition": "legal"},
-        }
+        ("session_analysis", "sensitivity", "categories"): {"mnpi": {"action": "not_saved"}},
+        ("session_analysis", "sensitivity", "actions"): {"legal": "restrict", "personal": "bogus"},
+        ("session_analysis", "sensitivity", "not_saved_hold_days"): 3,
+        ("session_analysis", "sensitivity", "builtin", "categories"): {
+            "mnpi": {"threshold": 55},
+            "legal": {"question": "Is the text legal advice?"},
+        },
     }
     monkeypatch.setattr(cfg, "get_session_analysis_config", lambda: {"enabled": True})
     monkeypatch.setattr("app.switches.switch_value", lambda name: True)
     monkeypatch.setattr(cfg, "get_value", lambda *keys, default=None: values.get(keys, default))
     config = cfg.get_session_sensitivity_config()
-    assert set(config.categories) == {"mnpi", "personal", "pii_high", "legal"}
-    assert config.categories["mnpi"].threshold == 0.5
-    assert config.categories["personal"].action == ERASE
+    assert config.provider == "builtin"
+    assert dict(config.actions) == {"mnpi": "erase", "personal": "erase", "pii_high": "erase", "legal": "restrict"}
+    assert config.erase_hold_days == 3
+    assert set(config.builtin_categories) == {"mnpi", "personal", "pii_high", "legal"}
+    assert config.builtin_categories["mnpi"].threshold == 55.0
+    assert config.builtin_categories["personal"].aggregate == "share"
+    assert (config.seal_chars, config.error_after_attempts) == (8000, 24)
 
 
 def test_purge_one_erases_only_the_owners_uploaded_files(monkeypatch):

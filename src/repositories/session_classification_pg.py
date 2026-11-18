@@ -319,6 +319,7 @@ class SessionClassificationPgRepository:
                     _TABLE.c.source,
                     _TABLE.c.thread_id,
                     _TABLE.c.categories,
+                    _TABLE.c.versions,
                     _TABLE.c.decision,
                     _TABLE.c.thresholds_version,
                 )
@@ -338,6 +339,7 @@ class SessionClassificationPgRepository:
         was_decision: str,
         was_version: int,
         categories: Mapping[str, Any] | None = None,
+        versions: Mapping[str, Any] | None = None,
     ) -> bool:
         values: dict[str, Any] = {
             "decision": decision,
@@ -346,6 +348,8 @@ class SessionClassificationPgRepository:
         }
         if categories is not None:
             values["categories"] = dict(categories)
+        if versions is not None:
+            values["versions"] = dict(versions)
         with self._engine.begin() as conn:
             result = conn.execute(
                 sa.update(_TABLE)

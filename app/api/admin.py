@@ -2182,6 +2182,9 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
         SESSION_ANALYSIS_FINDINGS_INT_BOUNDS,
         SESSION_ANALYSIS_TAXONOMY_FLOAT_BOUNDS,
         SESSION_ANALYSIS_TAXONOMY_INT_BOUNDS,
+        SESSION_SENSITIVITY_FLOAT_BOUNDS,
+        SESSION_SENSITIVITY_INT_BOUNDS,
+        SESSION_SENSITIVITY_THRESHOLD_BOUNDS,
     )
     from src.corporate_memory.allocation import MAX_TOTAL, REPOSITORY_SETTING_KEY, SETTING_KEYS, TOTAL_KEY
     from src.ingest.scan_ocr import MAX_CONCURRENCY as SCAN_OCR_MAX_CONCURRENCY
@@ -2230,10 +2233,15 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
         rules[("session_analysis", key)] = (int, lo, hi)
     for key, (_default, lo, hi) in SESSION_ANALYSIS_FAILURE_ISSUES_BOUNDS.items():
         rules[("session_analysis", "failure_issues", key)] = (int, lo, hi)
-    rules[("session_analysis", "sensitivity", "thresholds_version")] = (int, 1, 1_000_000)
-    rules[("session_analysis", "sensitivity", "not_saved_hold_days")] = (int, 1, 3650)
+    for keys, (_default, lo, hi) in SESSION_SENSITIVITY_INT_BOUNDS.items():
+        rules[("session_analysis", "sensitivity", *keys)] = (int, lo, hi)
+    for keys, (_fdefault, flo, fhi) in SESSION_SENSITIVITY_FLOAT_BOUNDS.items():
+        rules[("session_analysis", "sensitivity", *keys)] = (float, flo, fhi)
     for category in ("mnpi", "personal", "pii_high"):
-        rules[("session_analysis", "sensitivity", "categories", category, "threshold")] = (float, 0.0, 1.0)
+        rules[("session_analysis", "sensitivity", "builtin", "categories", category, "threshold")] = (
+            float,
+            *SESSION_SENSITIVITY_THRESHOLD_BOUNDS,
+        )
     for key, (lo, hi) in SESSION_ANALYSIS_FINDINGS_INT_BOUNDS.items():
         rules[("session_analysis", "findings", key)] = (int, lo, hi)
     for key, (flo, fhi) in SESSION_ANALYSIS_FINDINGS_FLOAT_BOUNDS.items():
@@ -8982,93 +8990,186 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "sensitivity": {
             "kind": "object",
             "hint": (
-                "Scores each analysed session per category and restricts or erases the ones that look "
-                "confidential or personal. Nothing is scored until `enabled` is on. Categories beyond the "
+                "Rates each session per category with a provider and restricts or erases the ones that look "
+                "confidential or personal. Nothing is rated until `enabled` is on. Categories beyond the "
                 "three shipped ones are set in instance.yaml."
             ),
             "fields": {
                 "enabled": {
                     "kind": "bool",
                     "default": _flag_default_path(("session_analysis", "sensitivity", "enabled"), False),
-                    "hint": "Off by default. Sessions analysed with it on are analysed once more so they get scores.",
+                    "hint": "Off by default.",
                 },
-                "thresholds_version": {
-                    "kind": "int",
-                    "default": 1,
-                    "hint": "Recorded with each decision. Raise it after changing a definition or threshold. Clamped 1-1000000.",
+                "provider": {
+                    "kind": "select",
+                    "options": ["builtin", "http"],
+                    "default": "builtin",
+                    "hint": "builtin rates on this instance's own model; http calls an outside rating service.",
                 },
-                "not_saved_hold_days": {
-                    "kind": "int",
-                    "default": 7,
-                    "hint": "Days a session marked not saved is kept before its content is erased. Clamped 1-3650.",
-                },
-                "categories": {
+                "http": {
                     "kind": "object",
-                    "hint": "The shipped categories. A blank definition keeps the shipped wording.",
+                    "hint": "The outside rating service. Its bearer token is saved with `agnes admin sensitivity-key set`.",
+                    "fields": {
+                        "url": {
+                            "kind": "string",
+                            "default": "",
+                            "hint": "HTTPS address the rating request is posted to. Its host must be on the LLM egress allowlist.",
+                        },
+                        "timeout_s": {
+                            "kind": "float",
+                            "default": 120.0,
+                            "hint": "Seconds one request may take. Clamped 1-600.",
+                        },
+                        "retries": {
+                            "kind": "int",
+                            "default": 5,
+                            "hint": "Retries on 429, 5xx and network errors, with backoff. Clamped 0-10.",
+                        },
+                    },
+                },
+                "actions": {
+                    "kind": "object",
+                    "hint": "What a category rated yes does to a session. A category not listed here restricts.",
                     "fields": {
                         "mnpi": {
-                            "kind": "object",
-                            "hint": "Material non-public information about the organization.",
-                            "fields": {
-                                "definition": {
-                                    "kind": "string",
-                                    "default": "",
-                                    "hint": "What the model scores. Empty keeps the shipped definition.",
-                                },
-                                "action": {
-                                    "kind": "select",
-                                    "options": ["restrict", "erase"],
-                                    "default": "restrict",
-                                    "hint": "What a score at or above the threshold does to the session.",
-                                },
-                                "threshold": {
-                                    "kind": "float",
-                                    "default": 0.7,
-                                    "hint": "The probability, 0 to 1, at which the action applies.",
-                                },
-                            },
+                            "kind": "select",
+                            "options": ["restrict", "erase"],
+                            "default": "restrict",
+                            "hint": "Confidential company information.",
                         },
                         "personal": {
-                            "kind": "object",
-                            "hint": "Content that has nothing to do with the user's work.",
-                            "fields": {
-                                "definition": {
-                                    "kind": "string",
-                                    "default": "",
-                                    "hint": "What the model scores. Empty keeps the shipped definition.",
-                                },
-                                "action": {
-                                    "kind": "select",
-                                    "options": ["restrict", "erase"],
-                                    "default": "erase",
-                                    "hint": "What a score at or above the threshold does to the session.",
-                                },
-                                "threshold": {
-                                    "kind": "float",
-                                    "default": 0.8,
-                                    "hint": "The probability, 0 to 1, at which the action applies.",
-                                },
-                            },
+                            "kind": "select",
+                            "options": ["restrict", "erase"],
+                            "default": "erase",
+                            "hint": "Content unrelated to work.",
                         },
                         "pii_high": {
+                            "kind": "select",
+                            "options": ["restrict", "erase"],
+                            "default": "erase",
+                            "hint": "High-risk personal data.",
+                        },
+                    },
+                },
+                "erase_hold_days": {
+                    "kind": "int",
+                    "default": 7,
+                    "hint": "Days after a session ends before an erased session's content is removed. Clamped 1-3650.",
+                },
+                "owner_reads_restricted": {
+                    "kind": "bool",
+                    "default": True,
+                    "hint": "Whether the people in a restricted session still read it.",
+                },
+                "triggers": {
+                    "kind": "object",
+                    "hint": "When a session is rated again.",
+                    "fields": {
+                        "seal_chars": {
+                            "kind": "int",
+                            "default": 8000,
+                            "hint": "Characters of unrated text that make a session due, and the size of each rated piece. Clamped 1000-200000.",
+                        },
+                        "tail_after_minutes": {
+                            "kind": "int",
+                            "default": 60,
+                            "hint": "Minutes the oldest unrated text may wait before a shorter tail is rated. Clamped 1-10080.",
+                        },
+                        "quiet_minutes": {
+                            "kind": "int",
+                            "default": 30,
+                            "hint": "Minutes without new text after which a session counts as ended and is rated. Clamped 1-10080.",
+                        },
+                        "min_tail_chars": {
+                            "kind": "int",
+                            "default": 500,
+                            "hint": "Smallest unrated tail rated on the time trigger. Clamped 0-200000.",
+                        },
+                    },
+                },
+                "error_after_attempts": {
+                    "kind": "int",
+                    "default": 24,
+                    "hint": "Failed rating attempts before a session gets an error mark and only a super admin reads it. Clamped 1-1000.",
+                },
+                "builtin": {
+                    "kind": "object",
+                    "hint": "The built-in provider's questions and thresholds.",
+                    "fields": {
+                        "questions_version": {
+                            "kind": "int",
+                            "default": 1,
+                            "hint": "Raise it after changing a question, so stored pieces are rated again. Clamped 1-1000000.",
+                        },
+                        "categories": {
                             "kind": "object",
-                            "hint": "Personal data of customers or employees beyond a name and work email, or bulk personal data.",
+                            "hint": "The shipped categories. A blank question keeps the shipped wording.",
                             "fields": {
-                                "definition": {
-                                    "kind": "string",
-                                    "default": "",
-                                    "hint": "What the model scores. Empty keeps the shipped definition.",
+                                "mnpi": {
+                                    "kind": "object",
+                                    "hint": "Material non-public information about the organization.",
+                                    "fields": {
+                                        "question": {
+                                            "kind": "string",
+                                            "default": "",
+                                            "hint": "The question the model answers for each piece. Empty keeps the shipped wording.",
+                                        },
+                                        "threshold": {
+                                            "kind": "float",
+                                            "default": 70.0,
+                                            "hint": "The score, 0 to 100, at or above which the category applies.",
+                                        },
+                                        "aggregate": {
+                                            "kind": "select",
+                                            "options": ["max", "share"],
+                                            "default": "max",
+                                            "hint": "max: the highest piece's score. share: the percent of text in pieces scoring 50 or more.",
+                                        },
+                                    },
                                 },
-                                "action": {
-                                    "kind": "select",
-                                    "options": ["restrict", "erase"],
-                                    "default": "restrict",
-                                    "hint": "What a score at or above the threshold does to the session.",
+                                "personal": {
+                                    "kind": "object",
+                                    "hint": "Content that has nothing to do with the user's work.",
+                                    "fields": {
+                                        "question": {
+                                            "kind": "string",
+                                            "default": "",
+                                            "hint": "The question the model answers for each piece. Empty keeps the shipped wording.",
+                                        },
+                                        "threshold": {
+                                            "kind": "float",
+                                            "default": 30.0,
+                                            "hint": "The score, 0 to 100, at or above which the category applies.",
+                                        },
+                                        "aggregate": {
+                                            "kind": "select",
+                                            "options": ["max", "share"],
+                                            "default": "share",
+                                            "hint": "max: the highest piece's score. share: the percent of text in pieces scoring 50 or more.",
+                                        },
+                                    },
                                 },
-                                "threshold": {
-                                    "kind": "float",
-                                    "default": 0.7,
-                                    "hint": "The probability, 0 to 1, at which the action applies.",
+                                "pii_high": {
+                                    "kind": "object",
+                                    "hint": "Personal data of customers or employees beyond a name and work email, or bulk personal data.",
+                                    "fields": {
+                                        "question": {
+                                            "kind": "string",
+                                            "default": "",
+                                            "hint": "The question the model answers for each piece. Empty keeps the shipped wording.",
+                                        },
+                                        "threshold": {
+                                            "kind": "float",
+                                            "default": 90.0,
+                                            "hint": "The score, 0 to 100, at or above which the category applies.",
+                                        },
+                                        "aggregate": {
+                                            "kind": "select",
+                                            "options": ["max", "share"],
+                                            "default": "max",
+                                            "hint": "max: the highest piece's score. share: the percent of text in pieces scoring 50 or more.",
+                                        },
+                                    },
                                 },
                             },
                         },
@@ -25688,7 +25789,7 @@ async def run_retention_prune(
     (OTLP request bodies the worker failed to process, fixed at 7 days) and
     ``notifications`` (the notification inbox, fixed at 90 days, Postgres-only) and
     ``session_not_saved`` (content of sessions session analysis decided not saved, after
-    ``session_analysis.sensitivity.not_saved_hold_days``).
+    ``session_analysis.sensitivity.erase_hold_days``).
 
     Wraps :func:`src.audit_retention.run_retention_sweep`. The scheduler
     service hits this endpoint daily (under ``SCHEDULER_API_TOKEN``, same as

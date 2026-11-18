@@ -28,7 +28,8 @@ def retention_days() -> int:
 def redecide_stored() -> dict[str, int]:
     from app.instance_config import get_session_sensitivity_config
     from src.repositories import session_classification_repo
-    from src.session_analysis.sensitivity import NORMAL, decide
+    from src.session_sensitivity.builtin import aggregate, thresholds_digest
+    from src.session_sensitivity.policy import NORMAL, decide, missing_required
 
     result = {"checked": 0, "changed": 0}
     config = get_session_sensitivity_config()
@@ -38,33 +39,33 @@ def redecide_stored() -> dict[str, int]:
         repo = session_classification_repo()
     except RequiresPostgresBackend:
         return result
+    digest = thresholds_digest(config.builtin_categories)
     held: list[str] = []
     after = None
     while True:
         rows = repo.scored_page(PURGE_PAGE, after)
         for row in rows:
             result["checked"] += 1
-            scores = {name: float(value["score"]) for name, value in (row["categories"] or {}).items()}
-            decision = decide(scores, config)
-            if decision == row["decision"] and row["thresholds_version"] == config.version:
+            chunks = repo.chunk_details(row["source"], row["thread_id"])
+            rated = aggregate(
+                [(chunk["chars"], (chunk["details"] or {}).get("scores")) for chunk in chunks],
+                config.builtin_categories,
+            )
+            if rated is None or missing_required(rated, config.actions):
                 continue
-            categories = {
-                name: {
-                    "score": value["score"],
-                    "decision": "yes"
-                    if name in config.categories and value["score"] >= config.categories[name].threshold
-                    else "no",
-                }
-                for name, value in (row["categories"] or {}).items()
-            }
+            decision = decide(rated, config.actions)
+            categories = {name: {"score": value.score, "decision": value.decision} for name, value in rated.items()}
+            if decision == row["decision"] and categories == row["categories"]:
+                continue
             if repo.redecide(
                 row["source"],
                 row["thread_id"],
                 decision=decision,
-                thresholds_version=config.version,
+                thresholds_version=row["thresholds_version"],
                 was_decision=row["decision"],
                 was_version=row["thresholds_version"],
                 categories=categories,
+                versions={**(row["versions"] or {}), "thresholds": digest},
             ):
                 result["changed"] += int(decision != row["decision"])
                 if decision != NORMAL and row["source"] == ANALYST_SOURCE:

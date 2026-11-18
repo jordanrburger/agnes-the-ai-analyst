@@ -52,6 +52,7 @@ CALL_SITE_DEFAULTS: dict[str, tuple[str | None, str | None]] = {
     "chat/standing_instruction_capture": ("src.standing_instructions.settings:extractor_model", None),
     "session_analysis/session_facets": ("app.worker.kinds_session_facets:facets_legacy_model", None),
     "session_analysis/session_taxonomy": ("app.worker.kinds_session_taxonomy:naming_legacy_model", None),
+    "session_analysis/sensitivity": ("app.worker.kinds_session_facets:facets_legacy_model", None),
     "corporate_memory": ("src.corporate_memory.llm_client:memory_legacy_model", None),
     "issue_triage/issue_triage": ("src.issue_triage:triage_legacy_model", None),
     "session_analysis/skill_draft": ("app.worker.kinds_session_facets:facets_legacy_model", None),

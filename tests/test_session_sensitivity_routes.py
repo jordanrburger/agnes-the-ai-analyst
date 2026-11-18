@@ -29,7 +29,7 @@ def test_categories_are_blanked_for_an_admin_who_cannot_read_restricted_sessions
     from types import SimpleNamespace
 
     from app.api import admin_session_sensitivity as route
-    from src.session_analysis.sensitivity import DEFAULT_CATEGORIES, SensitivityConfig
+    from src.session_sensitivity.policy import SensitivityConfig
 
     row = {
         "source": "analyst",
@@ -47,7 +47,7 @@ def test_categories_are_blanked_for_an_admin_who_cannot_read_restricted_sessions
         report=lambda since, limit: {"held": [row], "counts": {}, "overridden": 0, "purged": 0, "unclassified": 0}
     )
     monkeypatch.setattr(route, "session_classification_repo", lambda: repo)
-    monkeypatch.setattr(route, "get_session_sensitivity_config", lambda: SensitivityConfig(1, DEFAULT_CATEGORIES))
+    monkeypatch.setattr(route, "get_session_sensitivity_config", lambda: SensitivityConfig())
     for reaches in (False, True):
         monkeypatch.setattr(route, "actor_reaches_restricted", lambda actor, conn=None, reaches=reaches: reaches)
         held = route.sensitivity_report(days=30, user={"id": "a"}).held[0]

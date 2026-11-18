@@ -516,23 +516,32 @@ auth:
 #                          # applies and the tighter of the two wins.
 #   max_concurrent: 8      # in-flight LLM calls — chat corpus only; the
 #                          # analyst corpus is walked one session at a time
-#   sensitivity:              # score each session per category (rollout switch,
-#     enabled: false          # off by default; needs session_analysis on)
-#     thresholds_version: 1   # raise it when you change a threshold or a definition
-#     not_saved_hold_days: 7  # days a not_saved session stays before its content is erased
-#     categories:
-#       mnpi:
-#         definition: "material non-public information about the organization"
-#         action: restricted  # restricted | not_saved
-#         threshold: 0.7      # 0 to 1: scores at or above it fire the action
-#       personal:
-#         definition: "content that has nothing to do with the user's work"
-#         action: not_saved
-#         threshold: 0.8
-#       pii_high:
-#         definition: "personal data beyond a name and work email, or bulk personal data"
-#         action: restricted
-#         threshold: 0.7
+#   sensitivity:              # rate each session per category (rollout switch
+#     enabled: false          # session_sensitivity; off by default; needs session_analysis on)
+#     provider: builtin       # builtin (this instance's model) | http (an outside rating service)
+#     http:                   # bearer token: `agnes admin sensitivity-key set` (vault)
+#       url: ""               # HTTPS; the host must be on the LLM egress allowlist
+#       timeout_s: 120
+#       retries: 5            # on 429, 5xx and network errors, with backoff
+#     actions:                # what a category rated yes does; an unlisted category restricts
+#       mnpi: restrict        # restrict | erase
+#       personal: erase
+#       pii_high: erase
+#     erase_hold_days: 7      # days after the session ends before erased content is removed
+#     owner_reads_restricted: true
+#     triggers:
+#       seal_chars: 8000      # unrated characters that make a session due; also the piece size
+#       tail_after_minutes: 60
+#       quiet_minutes: 30     # quiet this long = the session ended
+#       min_tail_chars: 500
+#     error_after_attempts: 24
+#     builtin:
+#       questions_version: 1  # raise it after changing a question
+#       categories:           # score 0-100; max = highest piece, share = % of text in pieces scoring >= 50
+#         mnpi: {threshold: 70, aggregate: max}
+#         personal: {threshold: 30, aggregate: share}
+#         pii_high: {threshold: 90, aggregate: max}
+#         # each category also takes `question:` (blank keeps the shipped wording)
 #   clustering:               # leaf topics over facet embeddings (increment 2)
 #     enabled: true
 #     target_topic_size: 20
