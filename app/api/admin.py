@@ -10216,15 +10216,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
                 "spend_cap_enabled": {
                     "kind": "bool",
-                    "default": _flag_default_path(("extraction", "facts", "spend_cap_enabled"), False),
+                    "default": _flag_default_path(("extraction", "facts", "spend_cap_enabled"), True),
                     "hint": (
                         "Turns on the daily spend cap on fact extraction (the extraction_facts_spend_cap "
-                        "switch). On with no amount in daily_spend_cap_usd caps nothing."
+                        "switch). With no amount in daily_spend_cap_usd the cap is 50 US dollars a day; "
+                        "0 caps nothing."
                     ),
                 },
                 "daily_spend_cap_usd": {
                     "kind": "float",
-                    "default": 0,
+                    "default": 50,
                     "hint": (
                         "Most fact extraction may spend in one UTC day, in US dollars, across every "
                         "connection. Only used while extraction_facts_spend_cap is on; 0 caps "

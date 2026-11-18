@@ -12,6 +12,7 @@ from connectors.sharepoint.document_dates import now_iso as _now_iso
 logger = logging.getLogger(__name__)
 
 DEFAULT_MAX_DOCUMENTS_PER_PASS = 1000
+DEFAULT_DAILY_SPEND_CAP_USD = 50.0
 FACTS_SPEND_PURPOSES = ("facts_extraction", "facts_retry", "facts_batch", "facts_second_pass")
 FACTS_COST_HISTORY_DAYS = 30
 _SPEND_CHECK_INTERVAL_S = 5.0
@@ -41,6 +42,17 @@ def facts_spend_cap_state() -> Dict[str, Any]:
     from app.instance_config import get_value
     from app.switches import switch_value
 
+    from src.repositories import use_pg
+
+    if not use_pg():
+        return {
+            "status": "off",
+            "cap_usd": None,
+            "spent_usd": None,
+            "resets_at": None,
+            "blocks_extraction": False,
+            "message": "The daily spend cap needs the Postgres app-state backend. Extraction spending is not capped.",
+        }
     if not switch_value("extraction_facts_spend_cap"):
         return {
             "status": "off",
@@ -52,7 +64,7 @@ def facts_spend_cap_state() -> Dict[str, Any]:
         }
     raw = get_value("extraction", "facts", "daily_spend_cap_usd", default=None)
     try:
-        cap = float(raw) if raw is not None and raw != "" else 0.0
+        cap = float(raw) if raw is not None and raw != "" else DEFAULT_DAILY_SPEND_CAP_USD
     except (TypeError, ValueError):
         cap = math.nan
     if not math.isfinite(cap) or cap < 0:
