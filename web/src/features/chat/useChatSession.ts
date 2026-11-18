@@ -74,6 +74,7 @@ export interface StatusLine {
   text: string
   tone: NoticeTone
   origin?: 'startup'
+  action?: { label: string; run: () => void }
 }
 
 export type ToolsSnapshot = Pick<
@@ -179,6 +180,29 @@ const messageText = (state: TranscriptState, clientMsgId: string) => {
   return ''
 }
 
+const turnQuestion = (state: TranscriptState, turnId: string) => {
+  let last = ''
+  for (const item of state.items) {
+    if (item.kind !== 'message' || item.message.role !== 'user') continue
+    const text = item.message.parts.flatMap((p) => (p.type === 'text' ? [p.text] : [])).join('')
+    if (item.message.turnId === turnId) return text
+    if (text.trim()) last = text
+  }
+  return last
+}
+
+const outcomeLine = (
+  outcome: string,
+  question: string,
+  sendAgain: (text: string) => void,
+): StatusLine | null => {
+  const text = TURN_OUTCOME_COPY[outcome]
+  if (!text) return null
+  return outcome === 'not_answered' && question.trim()
+    ? { text, tone: 'info', action: { label: 'Send again', run: () => sendAgain(question) } }
+    : { text, tone: 'info' }
+}
+
 const lastPersistedId = (state: TranscriptState): string | null => {
   for (let i = state.items.length - 1; i >= 0; i -= 1) {
     const item = state.items[i]
@@ -268,6 +292,13 @@ export const useChatSession = ({
   const preparationExpired = useRef(false)
   const preparationTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [line, setLine] = useState<StatusLine | null>(null)
+  const sendRef = useRef<
+    (text: string, taken?: TakenAttachments, context?: ComposerContext) => void
+  >(() => {})
+  const sendAgain = useCallback((text: string) => {
+    setLine(null)
+    sendRef.current(text)
+  }, [])
   const [loading, setLoading] = useState(chatId !== null)
   const [revalidating, setRevalidating] = useState(false)
   const [topNotice, setTopNotice] = useState<ChatNotice | null>(null)
@@ -707,8 +738,11 @@ export const useChatSession = ({
       onTurnOutcome: (turn) => {
         const id = live.current.chatId
         if (id) holder.stream?.noteTurnStatus(id, { state: 'idle', turns: [turn] })
-        const copy = turn.stop || turn.state === 'stopped' ? null : TURN_OUTCOME_COPY[turn.state]
-        if (copy) setLine({ text: copy, tone: 'info' })
+        const outcome =
+          turn.stop || turn.state === 'stopped'
+            ? null
+            : outcomeLine(turn.state, turnQuestion(live.current.state, turn.turn_id), sendAgain)
+        if (outcome) setLine(outcome)
       },
       onStopTurns: (turns, id) => {
         if (live.current.chatId !== id) return
@@ -928,9 +962,11 @@ export const useChatSession = ({
       ])
       if (frame.stop === 'confirmed') watcher.untrack(id, frame.turn_id)
     } else {
-      const copy =
-        frame.outcome && frame.outcome !== 'stopped' ? TURN_OUTCOME_COPY[frame.outcome] : undefined
-      if (copy) setLine({ text: copy, tone: 'info' })
+      const outcome =
+        frame.outcome && frame.outcome !== 'stopped'
+          ? outcomeLine(frame.outcome, turnQuestion(live.current.state, frame.turn_id), sendAgain)
+          : null
+      if (outcome) setLine(outcome)
     }
     const attempt = () => {
       if (live.current.chatId !== id) return
@@ -1118,10 +1154,6 @@ export const useChatSession = ({
     historyFailure,
     readHistory,
   ])
-
-  const sendRef = useRef<
-    (text: string, taken?: TakenAttachments, context?: ComposerContext) => void
-  >(() => {})
 
   const releasePrepared = useCallback(() => {
     preparationEpoch.current += 1

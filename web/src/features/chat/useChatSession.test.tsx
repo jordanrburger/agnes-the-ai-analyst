@@ -295,6 +295,37 @@ it('settles a lost terminal answer while preserving the queued follow-up and its
   }
 })
 
+it('sends an unanswered question again from its Not answered line', async () => {
+  const t = preparationSetup({ enabled: false, initialChatId: 'c1' })
+  try {
+    await waitFor(() => expect(t.sockets).toHaveLength(1))
+    t.frame(0, { type: 'admission_ready', protocol: 1 })
+    act(() => t.result.current.send('Which region grew most?'))
+    await waitFor(() =>
+      expect(t.sockets[0]!.sent.filter((f) => f.type === 'user_msg')).toHaveLength(1),
+    )
+    const first = t.sockets[0]!.sent.find((f) => f.type === 'user_msg')!
+    t.frame(0, {
+      type: 'user_message_ack',
+      client_msg_id: first.client_msg_id,
+      turn_id: 'unanswered',
+      state: 'queued',
+    })
+    t.frame(0, { type: 'turn_state', turn_id: 'unanswered', outcome: 'not_answered' })
+    expect(t.result.current.line?.text).toBe('Not answered')
+    act(() => t.result.current.line?.action?.run())
+    expect(t.result.current.line).toBeNull()
+    await waitFor(() =>
+      expect(t.sockets[0]!.sent.filter((f) => f.type === 'user_msg')).toHaveLength(2),
+    )
+    const again = t.sockets[0]!.sent.filter((f) => f.type === 'user_msg')[1]!
+    expect(again.text).toBe('Which region grew most?')
+    expect(again.client_msg_id).not.toBe(first.client_msg_id)
+  } finally {
+    t.cleanup()
+  }
+})
+
 it.each(['done', 'cancelled', 'status', 'closed'] as const)(
   'ends an unacknowledged steering update as unconfirmed without blocking history reconciliation: %s',
   async (terminal) => {
