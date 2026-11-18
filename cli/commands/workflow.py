@@ -309,6 +309,8 @@ def workflow_show(
     chosen = body.get("version")
     if chosen:
         typer.echo(f"v{chosen['version_number']} digest {chosen['digest']}")
+        if chosen.get("test_refusal"):
+            typer.echo(chosen["test_refusal"])
         for drift in chosen["contract_drift"]:
             typer.echo(f"  contract {drift['name']} {drift['code']} since this version was written")
         typer.echo("")

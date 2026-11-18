@@ -152,3 +152,33 @@ def test_a_version_with_a_blocker_or_combined_with_a_seed_is_refused(svc, seeded
     assert (missing.status_code, missing.json()["detail"]["error"]) == (404, "version_not_found")
     mixed = client.post(path, json={"version": 2, "replay_run_id": "wfr_x"}, headers=owner)
     assert (mixed.status_code, mixed.json()["detail"]["error"]) == (422, "invalid_request")
+
+
+def test_an_editor_tests_only_a_version_the_owner_saved_or_activated(svc, seeded_app_both, switch):
+    from src.db_pg import get_engine
+    from src.repositories import artifacts_repo
+
+    client = seeded_app_both["client"]
+    aid = _world(svc)
+    owner, editor = _token(OWNER), _token(OTHER)
+    with get_engine().begin() as conn:
+        artifacts_repo().upsert_user_grant_in(conn, aid, OTHER, "manage", actor_id=OWNER)
+    saved = client.post(
+        f"/api/workflows/{aid}/versions",
+        json={"definition": _flow("Say what changed, by the Editor"), "base_version": 2},
+        headers=editor,
+    )
+    assert saved.status_code == 201, saved.text
+    path = f"/api/workflows/{aid}/test-runs"
+
+    refused = client.post(path, json={"version": 3}, headers=editor)
+    assert (refused.status_code, refused.json()["detail"]["error"]) == (403, "owner_must_test"), refused.text
+    shown = {v["version_number"]: v for v in client.get(f"/api/workflows/{aid}", headers=editor).json()["versions"]}
+    assert shown[3]["test_refusal"] and shown[2]["test_refusal"] is None
+    owners_view = client.get(f"/api/workflows/{aid}", headers=owner).json()["versions"]
+    assert all(v["test_refusal"] is None for v in owners_view)
+    assert client.post(path, json={"version": 3}, headers=owner).status_code == 201
+
+    act.activate(user_id=OWNER, artifact_id=aid, version_number=3, acknowledged=[], prober=None)
+    act.activate(user_id=OWNER, artifact_id=aid, version_number=1, acknowledged=[], prober=None)
+    assert client.post(path, json={"version": 3}, headers=editor).status_code == 201
