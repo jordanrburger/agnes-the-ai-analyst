@@ -7,6 +7,7 @@ from typing import Any
 from src.directory.names import with_directory_names
 from src.people import place
 from src.people.also_owns import also_owns
+from src.people.groups import person_groups, viewer_of
 from src.people.hidden import hidden_people, is_hidden
 from src.people.search import agent_status
 from src.people.status import DEACTIVATED
@@ -178,6 +179,7 @@ def enrich(card: dict[str, Any], user: dict[str, Any], *, admin: bool) -> dict[s
     with_directory_names([backup, *(step["person"] for step in card["escalation"])])
     card["also_owns"] = also_owns(owner_id, user)
     card["ask_agent"] = _ask_agent(owner_id, caller_id)
+    card["groups"] = person_groups(card, viewer_of(user))
     if people_enabled():
         from src.people.capabilities import for_person_card
 

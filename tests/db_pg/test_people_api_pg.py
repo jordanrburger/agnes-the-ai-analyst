@@ -1720,3 +1720,117 @@ class TestUnitHomeAndLenses:
         covered = client.get("/api/directory/people", params={"view": "coverage"}, headers=_auth(petra)).json()
         assert {r["key"] for r in covered["data"]} == {"petra@test.com", "ag_fin"}
         assert covered["view_counts"]["coverage"] == 2
+
+
+def _groups_world(tmp_path, monkeypatch, pg_engine, sections: dict | None = None) -> SimpleNamespace:
+    from src.repositories import user_group_members_repo, user_groups_repo, users_repo
+    from src.service_accounts import own_group_name
+
+    client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+    _seed_directory(client, admin_token)
+    users_repo().create(id="gone1", email="gone@test.com", name="Gone")
+    users_repo().update("gone1", active=False)
+    groups, members = user_groups_repo(), user_group_members_repo()
+
+    def make(name, description, who, created_by="test"):
+        group = groups.create(name=name, description=description, created_by=created_by)
+        for user_id in who:
+            members.add_member(user_id, group["id"], source="admin", added_by="test")
+        return group["id"]
+
+    ids = SimpleNamespace(
+        finance=make("Finance", "Finance team", ["admin1", "analyst1", "petra1", "loner1", "gone1"]),
+        guests=make("Guests", "Guests", ["petra1"]),
+        secret=make("Secret", "Secret", ["analyst1"]),
+        okta=make("okta:00gsales", "Sales EMEA", ["analyst1"], created_by="system:okta-sync"),
+        svc=make(own_group_name("bot"), "Bot", ["analyst1"]),
+    )
+    everyone = groups.ensure_system("Everyone", "System: everyone")
+    members.add_member("analyst1", everyone["id"], source="admin", added_by="test")
+    ids.everyone = everyone["id"]
+    _set_switches(
+        tmp_path,
+        sections={"people": {"hidden_groups": ["Guests"], "unlisted_groups": ["Secret"]}, **(sections or {})},
+    )
+    return SimpleNamespace(
+        client=client,
+        admin=_auth(admin_token),
+        analyst=_auth(create_access_token("analyst1", "analyst@test.com")),
+        petra=_auth(create_access_token("petra1", "petra@test.com")),
+        ids=ids,
+    )
+
+
+def _card_groups(world, email, headers):
+    card = world.client.get("/api/directory/person", params={"email": email}, headers=headers)
+    assert card.status_code == 200, card.text
+    return card.json()
+
+
+class TestPeopleGroups:
+    def test_a_card_lists_the_persons_groups_with_label_and_origin(self, tmp_path, monkeypatch, pg_engine):
+        world = _groups_world(tmp_path, monkeypatch, pg_engine)
+        card = _card_groups(world, "analyst@test.com", world.petra)
+        assert [(g["label"], g["origin"]) for g in card["groups"]] == [("Finance", "agnes"), ("Sales EMEA", "okta")]
+        assert all(set(g) == {"id", "label", "origin", "unlisted"} for g in card["groups"])
+        loner = _card_groups(world, "loner@test.com", world.analyst)
+        assert loner["in_directory"] is False
+        assert [g["label"] for g in loner["groups"]] == ["Finance"]
+        boss = _card_groups(world, "admin@test.com", world.analyst)
+        assert "Admin" in [g["label"] for g in boss["groups"]]
+        _set_switches(tmp_path, people=False)
+        assert "groups" not in _card_groups(world, "analyst@test.com", world.petra)
+
+    def test_an_unlisted_group_is_off_every_card_but_marked_for_an_admin(self, tmp_path, monkeypatch, pg_engine):
+        world = _groups_world(tmp_path, monkeypatch, pg_engine)
+        own = _card_groups(world, "analyst@test.com", world.analyst)
+        assert "Secret" not in [g["label"] for g in own["groups"]]
+        seen = _card_groups(world, "analyst@test.com", world.admin)
+        assert [(g["label"], g["unlisted"]) for g in seen["groups"] if g["label"] == "Secret"] == [("Secret", True)]
+        _set_switches(tmp_path, sections={"people": {"unlisted_groups": [world.ids.okta]}})
+        by_id = _card_groups(world, "analyst@test.com", world.analyst)
+        assert [g["label"] for g in by_id["groups"]] == ["Finance", "Secret"]
+        _set_switches(tmp_path, sections={"people": {"unlisted_groups": ["Nope"]}})
+        unknown = _card_groups(world, "analyst@test.com", world.analyst)
+        assert [g["label"] for g in unknown["groups"]] == ["Finance", "Sales EMEA", "Secret"]
+
+    def test_protected_groups_on_a_card_are_for_a_super_admin_only(self, tmp_path, monkeypatch, pg_engine):
+        from app.auth.super_admin import add_super_admin_member
+
+        world = _groups_world(
+            tmp_path,
+            monkeypatch,
+            pg_engine,
+            sections={
+                "people": {"hidden_groups": [], "unlisted_groups": []},
+                "access": {"super_admin_enabled": True, "super_admins": ["admin@test.com"]},
+            },
+        )
+        add_super_admin_member("petra1", "super_admin", "test")
+        petra_seen = _card_groups(world, "petra@test.com", world.analyst)
+        assert "Super admin" not in [g["label"] for g in petra_seen["groups"]]
+        admin_seen = _card_groups(world, "admin@test.com", world.analyst)
+        assert "Content admin" not in [g["label"] for g in admin_seen["groups"]]
+        by_admin = _card_groups(world, "petra@test.com", world.admin)
+        assert "Super admin" in [g["label"] for g in by_admin["groups"]]
+
+    def test_an_agent_session_reads_groups_as_a_person(self, tmp_path, monkeypatch, pg_engine):
+        from app.auth.dependencies import get_current_user
+        from app.auth.session_principal import AgentPrincipal
+
+        world = _groups_world(tmp_path, monkeypatch, pg_engine)
+        world.client.app.dependency_overrides[get_current_user] = lambda: AgentPrincipal(
+            session_id="s-groups",
+            agent_id="ag-groups",
+            owner_user_id="admin1",
+            owner_email="admin@test.com",
+            intersection={},
+        )
+        try:
+            card = world.client.get("/api/directory/person", params={"email": "analyst@test.com"})
+        finally:
+            world.client.app.dependency_overrides.pop(get_current_user, None)
+        assert card.status_code == 200, card.text
+        groups = card.json()["groups"]
+        assert [g["label"] for g in groups] == ["Finance", "Sales EMEA"]
+        assert not any(g["unlisted"] for g in groups)

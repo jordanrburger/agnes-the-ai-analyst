@@ -35120,6 +35120,7 @@ export interface components {
             field_sources?: {
                 [key: string]: string;
             } | null;
+            groups?: components["schemas"]["PersonGroupOut"][];
             helped_count?: number | null;
             hidden_from_listing: boolean;
             in_directory: boolean;
@@ -42727,6 +42728,12 @@ export interface components {
             name?: string | null;
             title?: string | null;
             user_id?: string | null;
+        };
+        PersonGroupOut: {
+            id: string;
+            label: string;
+            origin: "google" | "okta" | "microsoft" | "keboola" | "agnes";
+            unlisted: boolean;
         };
         PersonOut: {
             email?: string | null;

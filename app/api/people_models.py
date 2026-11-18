@@ -52,6 +52,21 @@ class AgentResponsibility(BaseModel):
     approved_at: datetime | None = None
 
 
+GroupOrigin = Literal["google", "okta", "microsoft", "keboola", "agnes"]
+
+
+class PersonGroupOut(BaseModel):
+    id: str
+    label: str
+    origin: GroupOrigin = Field(
+        description="Where the group comes from: `google` (Google Workspace), `okta`, `microsoft` (Microsoft Entra ID), `keboola` or `agnes`."
+    )
+    unlisted: bool = Field(
+        default=False,
+        description="Set only for an admin with admin rights active: the group is in `people.unlisted_groups`.",
+    )
+
+
 class AlsoOwnsItem(BaseModel):
     kind: Literal["metric", "decision_domain", "curated_domain"]
     id: str
