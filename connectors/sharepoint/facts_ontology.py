@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Callable, Dict, List, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from src.facts.ontology_attrs import (
     VOCAB_REF_KEY,
@@ -136,13 +136,39 @@ def drop_off_ontology(result: Any, vocabulary: Tuple[Set[str], Set[str]]) -> int
     return dropped
 
 
-def off_vocabulary_for(report: Any, load_models: Callable[[], List[Dict[str, Any]]]) -> Dict[Any, frozenset]:
-    cached = getattr(report, "attribute_vocabularies", None)
-    if cached is None:
-        cached = attribute_vocabularies(load_models())
-        report.attribute_vocabularies = cached
-    return cached
+def attribute_detail_on() -> bool:
+    from connectors.sharepoint.facts_prompt import attribute_detail_enabled
+
+    return attribute_detail_enabled()
 
 
-def count_off_vocabulary_in(result: Any, vocabularies: Dict[Any, frozenset]) -> Dict[str, int]:
-    return count_off_vocabulary([*result.nodes, *result.edges], vocabularies)
+class _GateReport:
+    @staticmethod
+    def start(report: Any, ontology_models: Optional[List[Dict[str, Any]]]) -> None:
+        report.facts_dropped_off_ontology = 0
+        armed = attribute_detail_on()
+        report.facts_off_vocabulary = {} if armed else None
+        report.attribute_vocabularies = (
+            attribute_vocabularies(ontology_models) if armed and ontology_models is not None else None
+        )
+
+    @staticmethod
+    def fold(report: Any, result: Any, load_models: Callable[[], List[Dict[str, Any]]]) -> None:
+        report.facts_dropped_off_ontology += drop_off_ontology(result, vocabulary_for(report, load_models))
+        if report.facts_off_vocabulary is None:
+            return
+        if report.attribute_vocabularies is None:
+            report.attribute_vocabularies = attribute_vocabularies(load_models())
+        counts = count_off_vocabulary([*result.nodes, *result.edges], report.attribute_vocabularies)
+        for key, count in counts.items():
+            report.facts_off_vocabulary[key] = report.facts_off_vocabulary.get(key, 0) + count
+
+    @staticmethod
+    def render(report: Any) -> Dict[str, Any]:
+        out: Dict[str, Any] = {"facts_dropped_off_ontology": report.facts_dropped_off_ontology}
+        if report.facts_off_vocabulary is not None:
+            out["facts_off_vocabulary"] = dict(sorted(report.facts_off_vocabulary.items()))
+        return out
+
+
+gate_report = _GateReport()

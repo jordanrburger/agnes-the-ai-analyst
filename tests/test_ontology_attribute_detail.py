@@ -6,13 +6,8 @@ import yaml
 
 from app.api.ontology import _dry_run_system_prompt
 from connectors.sharepoint.facts_extraction import _Report
-from connectors.sharepoint.facts_ontology import (
-    count_off_vocabulary_in,
-    drop_off_ontology,
-    off_vocabulary_for,
-    render_ontology,
-    vocabulary_for,
-)
+from connectors.sharepoint import facts_ontology
+from connectors.sharepoint.facts_ontology import gate_report, render_ontology
 from scripts.ontology.import_ontology import translate_ontology
 
 SYNTHETIC = {
@@ -83,8 +78,9 @@ def test_dry_run_prompt_switch_off_is_unchanged_and_on_shows_attribute_detail():
     assert "    - resolution (string; one of: fixed | duplicate)" in on
 
 
-def test_an_off_list_value_is_kept_and_counted_per_attribute():
-    report = _Report(_models(), attribute_detail=True)
+def test_an_off_list_value_is_kept_and_counted_per_attribute(monkeypatch):
+    monkeypatch.setattr(facts_ontology, "attribute_detail_on", lambda: True)
+    report = _Report(_models())
     result = SimpleNamespace(
         nodes=[
             {"id": "ticket:t1", "type": "ticket", "attrs": {"priority": "Critical", "resolution": "Fixed"}},
@@ -96,9 +92,20 @@ def test_an_off_list_value_is_kept_and_counted_per_attribute():
     def reloaded():
         raise AssertionError("the counter must use the ontology the pass prompted with")
 
-    drop_off_ontology(result, vocabulary_for(report, reloaded))
-    counts = count_off_vocabulary_in(result, off_vocabulary_for(report, reloaded))
+    gate_report.fold(report, result, reloaded)
 
-    assert counts == {"ticket.priority": 2}
+    assert gate_report.render(report) == {
+        "facts_dropped_off_ontology": 0,
+        "facts_off_vocabulary": {"ticket.priority": 2},
+    }
     assert [n["attrs"]["priority"] for n in result.nodes] == ["Critical", '["high", "blocker"]']
-    assert _Report(_models()).facts_off_vocabulary is None
+
+
+def test_switch_off_counts_nothing_and_reports_no_new_key():
+    report = _Report(_models())
+    gate_report.fold(
+        report,
+        SimpleNamespace(nodes=[{"id": "ticket:t1", "type": "ticket", "attrs": {"priority": "x"}}], edges=[]),
+        _models,
+    )
+    assert gate_report.render(report) == {"facts_dropped_off_ontology": 0}
